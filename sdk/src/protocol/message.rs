@@ -148,6 +148,70 @@ impl FinishReason {
     }
 }
 
+/// How hard a model should think before answering, when its endpoint offers a
+/// control for it.
+///
+/// Levels are provider-defined tokens (`low`, `high`, ...): the config decides
+/// which ones a model supports and whether one is its default, so a new level
+/// never requires a harness change. The value is a single token so it can be
+/// written in config, on the command line, and on the wire without quoting.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ReasoningEffort(String);
+
+impl ReasoningEffort {
+    /// Parse a level, rejecting empty or multi-token values.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message naming the problem when `value` is not a single
+    /// non-empty token without control characters.
+    pub fn parse(value: impl Into<String>) -> Result<Self, String> {
+        let value = value.into();
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            return Err("a reasoning effort cannot be empty".to_owned());
+        }
+        if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(format!(
+                "reasoning effort `{trimmed}` must be a single token without spaces"
+            ));
+        }
+        Ok(Self(trimmed.to_owned()))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for ReasoningEffort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::str::FromStr for ReasoningEffort {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::parse(value)
+    }
+}
+
+impl Serialize for ReasoningEffort {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for ReasoningEffort {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Self::parse(raw).map_err(serde::de::Error::custom)
+    }
+}
+
 /// The whole request the model answers, in servo's own shape.
 ///
 /// `params` holds provider knobs (temperature, reasoning effort) and is the only
@@ -158,6 +222,10 @@ pub struct ModelRequest {
     pub messages: Vec<Message>,
     pub tools: Vec<ToolDefinition>,
     pub params: Map<String, Value>,
+    /// The effort this request asks for, when the model supports effort
+    /// control. Absent means the model's own default or no control at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<ReasoningEffort>,
 }
 
 /// A reply the model gave, in servo's own shape: what `model.response` records,
@@ -282,6 +350,7 @@ mod tests {
             messages: vec![Message::user("hi")],
             tools: Vec::new(),
             params,
+            reasoning_effort: None,
         };
         let body = serde_json::to_string(&request).unwrap();
         let effort = body.find("effort").unwrap();
@@ -331,6 +400,46 @@ mod tests {
             serde_json::json!({ "type": "reasoning", "text": "weighing it" })
         );
         assert_eq!(serde_json::from_value::<ModelDelta>(json).unwrap(), delta);
+    }
+
+    #[test]
+    fn reasoning_effort_trims_and_rejects_bad_tokens() {
+        let effort = ReasoningEffort::parse("  high\t").unwrap();
+        assert_eq!(effort.as_str(), "high");
+        assert_eq!(effort.to_string(), "high");
+        assert_eq!("low".parse::<ReasoningEffort>().unwrap().as_str(), "low");
+        assert!(ReasoningEffort::parse("").is_err());
+        assert!(ReasoningEffort::parse("   ").is_err());
+        assert!(ReasoningEffort::parse("very high").is_err());
+        assert!(ReasoningEffort::parse("high\n").unwrap().as_str() == "high");
+        assert!(ReasoningEffort::parse("hi\u{0007}gh").is_err());
+        let json = serde_json::to_value(&effort).unwrap();
+        assert_eq!(json, serde_json::json!("high"));
+        assert_eq!(
+            serde_json::from_value::<ReasoningEffort>(json).unwrap(),
+            effort
+        );
+        assert!(serde_json::from_value::<ReasoningEffort>(serde_json::json!("")).is_err());
+    }
+
+    #[test]
+    fn request_effort_is_optional_and_round_trips() {
+        let mut request = ModelRequest {
+            system_prompt: "sys".to_owned(),
+            messages: vec![Message::user("hi")],
+            tools: Vec::new(),
+            params: Map::new(),
+            reasoning_effort: Some(ReasoningEffort::parse("high").unwrap()),
+        };
+        let json = serde_json::to_value(&request).unwrap();
+        assert_eq!(json["reasoning_effort"], "high");
+        assert_eq!(
+            serde_json::from_value::<ModelRequest>(json).unwrap(),
+            request
+        );
+        request.reasoning_effort = None;
+        let json = serde_json::to_value(&request).unwrap();
+        assert!(json.get("reasoning_effort").is_none());
     }
 
     /// A thought is recorded on the message it preceded, and a message without

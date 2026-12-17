@@ -188,6 +188,7 @@ impl Sessions {
             // A surface renders what it subscribes to; the log is written either
             // way, so nothing is forwarded anywhere else.
             params: serde_json::Map::new(),
+            effort: None,
             forward: Arc::new(DiscardEvents),
             telemetry: self.telemetry.clone(),
             logging: self.logging.clone(),

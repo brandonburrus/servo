@@ -30,7 +30,7 @@ use crate::config::{DEFAULT_API, Endpoint, KeySource};
 use crate::redact::Redactions;
 
 /// Bumped whenever the bytes `encode` produces would change.
-pub(crate) const ENCODER_VERSION: u32 = 3;
+pub(crate) const ENCODER_VERSION: u32 = 4;
 
 /// How long a whole non-streaming reply may take before the request is abandoned.
 ///
@@ -144,6 +144,19 @@ pub(crate) fn encode_body(
         body.insert(key.clone(), value.clone());
     }
     body.insert("model".to_owned(), Value::String(model.to_owned()));
+    // The canonical effort wins over `extra_body` and `params` for this key, and
+    // an absent one leaves no stale value from either behind.
+    match &req.reasoning_effort {
+        Some(effort) => {
+            body.insert(
+                "reasoning_effort".to_owned(),
+                Value::String(effort.as_str().to_owned()),
+            );
+        }
+        None => {
+            body.remove("reasoning_effort");
+        }
+    }
     body.insert("messages".to_owned(), Value::Array(wire_messages(req)?));
     // Streaming is the default, because it is what lets a turn show text while
     // the model is still writing it. `params` may turn it off: `--no-stream` is
@@ -1080,6 +1093,7 @@ mod tests {
             }],
             tools: ToolDefinition::bash(),
             params: Map::new(),
+            reasoning_effort: None,
         }
     }
 
@@ -1107,6 +1121,33 @@ mod tests {
         // clock-derived.
         let third = subject(Map::new()).encode(&request).expect("encodes");
         assert_eq!(first.body, third.body);
+    }
+
+    #[test]
+    fn canonical_reasoning_effort_sets_the_field_and_overrides_configured_values() {
+        let mut extra_body = Map::new();
+        extra_body.insert("reasoning_effort".to_owned(), json!("low"));
+        let mut req = request();
+        req.params
+            .insert("reasoning_effort".to_owned(), json!("medium"));
+        req.reasoning_effort = Some(servo_agent_sdk::ReasoningEffort::parse("high").unwrap());
+        let wire = subject(extra_body).encode(&req).expect("encodes");
+        let body: Value = serde_json::from_slice(&wire.body).expect("the body is json");
+        assert_eq!(body["reasoning_effort"], "high");
+    }
+
+    #[test]
+    fn an_absent_reasoning_effort_leaves_no_configured_field_behind() {
+        let mut extra_body = Map::new();
+        extra_body.insert("reasoning_effort".to_owned(), json!("low"));
+        let body = body_with(&request(), extra_body);
+        assert!(body.get("reasoning_effort").is_none(), "{body}");
+
+        let mut req = request();
+        req.params
+            .insert("reasoning_effort".to_owned(), json!("medium"));
+        let body = body_with(&req, Map::new());
+        assert!(body.get("reasoning_effort").is_none(), "{body}");
     }
 
     #[test]
@@ -2414,7 +2455,7 @@ mod tests {
     fn the_encoder_version_is_pinned() {
         // Changing this without changing the bytes, or the other way round, makes
         // stored `body_sha256` values uninterpretable.
-        assert_eq!(subject(Map::new()).encoder_version(), 3);
+        assert_eq!(subject(Map::new()).encoder_version(), 4);
         assert_eq!(subject(Map::new()).id(), "chat_completions");
     }
 

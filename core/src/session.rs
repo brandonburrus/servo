@@ -14,16 +14,17 @@ use std::time::{Duration, Instant};
 
 use servo_agent_sdk::{
     BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint,
-    Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, ReapOutcome, ReqId, SessionId,
-    SessionInfo, Sha256Hex, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, TurnId, TurnReason,
-    Usage,
+    Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, ReapOutcome, ReasoningEffort,
+    ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, StoppedBy, ToolCall, ToolCallDelta,
+    ToolDefinition, TurnId, TurnReason, Usage,
 };
 use servo_agent_sdk::{
     BashCall, BashOutput, EndReason, Error, HookEvent, Provider, Reaped, RegisteredHook, Result,
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::child::ModelSelector;
+use crate::child::{ModelSelector, ReasoningSelector};
+use crate::config::ReasoningProfile;
 use crate::dispatch::{CallScope, Dispatcher};
 use crate::events::{Emitter, SinkError};
 use crate::fold::{fold, tool_result_text};
@@ -65,14 +66,28 @@ pub struct ModelChoice {
     pub api: String,
 }
 
+/// A provider resolved for a model spec, with the model choice and its reasoning
+/// capability.
+pub(crate) type ResolvedProvider = (Arc<dyn Provider>, ModelChoice, ReasoningProfile);
+
+/// A resolved provider together with the endpoint values the redaction
+/// boundary must scrub.
+pub(crate) type ResolvedProviderWithRedaction = (
+    Arc<dyn Provider>,
+    ModelChoice,
+    ReasoningProfile,
+    Vec<String>,
+);
+
 /// Where a session gets a provider it was not started with.
 ///
 /// The session owns the model; the endpoint keys, base URLs and the build's
 /// encoder table belong to whoever assembled it, so resolving a model string is
 /// theirs and not the loop's.
 pub trait Providers: Send + Sync + fmt::Debug {
-    /// Resolve `spec` — `provider/model` or a bare id — and build what serves it.
-    fn resolve(&self, spec: &str) -> Result<(Arc<dyn Provider>, ModelChoice)>;
+    /// Resolve `spec` — `provider/model` or a bare id — and build what serves it,
+    /// with the reasoning capability the resolved model declares.
+    fn resolve(&self, spec: &str) -> Result<ResolvedProvider>;
 
     /// Endpoint URLs, header values, and resolved keys `spec` would use, so the
     /// host's redaction boundary can scrub them too.
@@ -86,13 +101,10 @@ pub trait Providers: Send + Sync + fmt::Debug {
     /// [`redaction_values`](Self::redaction_values). Implementations whose
     /// resolution reads a secret store should override this so a model switch
     /// resolves the key once.
-    fn resolve_with_redaction(
-        &self,
-        spec: &str,
-    ) -> Result<(Arc<dyn Provider>, ModelChoice, Vec<String>)> {
-        let (provider, choice) = self.resolve(spec)?;
+    fn resolve_with_redaction(&self, spec: &str) -> Result<ResolvedProviderWithRedaction> {
+        let (provider, choice, reasoning) = self.resolve(spec)?;
         let values = self.redaction_values(spec);
-        Ok((provider, choice, values))
+        Ok((provider, choice, reasoning, values))
     }
 }
 
@@ -119,6 +131,10 @@ pub struct SessionSettings {
     pub plugins: Vec<PluginRef>,
     /// Provider knobs passed through as-is, e.g. `temperature`.
     pub params: serde_json::Map<String, serde_json::Value>,
+    /// The reasoning capability the resolved model declares.
+    pub reasoning: ReasoningProfile,
+    /// The explicit reasoning effort override, when one is set.
+    pub reasoning_effort: Option<ReasoningEffort>,
     pub retry: RetryPolicy,
     /// A test that never reads a response blob back leaves this `None`, which
     /// keeps the in-memory ref it always had.
@@ -364,6 +380,9 @@ pub struct Session {
     ended: bool,
     /// The selector a child session inherits, when a surface installed one.
     selector: Option<ModelSelector>,
+    /// The reasoning selector a surface installed, so a change is visible through
+    /// the handle that surface drives.
+    reasoning_selector: Option<ReasoningSelector>,
     /// The counter turns and messages are numbered from, shared with the task
     /// that drives this session so a turn can be named before it runs.
     ids: Ids,
@@ -428,6 +447,7 @@ impl Session {
             announced: false,
             ended: false,
             selector: None,
+            reasoning_selector: None,
             ids: Ids::new(),
             open: None,
             announcing: None,
@@ -458,7 +478,7 @@ impl Session {
     // bundle struct would only rename them at both call sites.
     #[allow(clippy::too_many_arguments)]
     pub fn resume(
-        settings: SessionSettings,
+        mut settings: SessionSettings,
         prompt: Prompt,
         provider: Arc<dyn Provider>,
         shell: Shell,
@@ -489,6 +509,24 @@ impl Session {
             ),
             None => (None, None),
         };
+        let recorded_effort = recorded
+            .as_ref()
+            .and_then(|info| info.reasoning_effort.clone());
+        let flag_effort = settings
+            .reasoning_effort
+            .clone()
+            .filter(|effort| settings.reasoning.supports(effort));
+        let resumed_effort = match &flag_effort {
+            Some(flag) if recorded_effort.as_ref() != Some(flag) => Some(flag.clone()),
+            _ => None,
+        };
+        let retained = flag_effort.or_else(|| {
+            recorded_effort
+                .clone()
+                .filter(|effort| settings.reasoning.supports(effort))
+        });
+        let dropped_recorded = recorded_effort.is_some() && retained.is_none();
+        settings.reasoning_effort = retained;
         emitter.commit(EventPayload::SessionResumed {
             recovered_events: recovery.last_seq + recovery.repair.len() as u64,
             dropped_bytes,
@@ -497,7 +535,13 @@ impl Session {
             system_prompt_blob: blob_ref(&prompt_sha256),
             model,
             provider: provider_name,
+            reasoning_effort: resumed_effort,
         });
+        if dropped_recorded {
+            emitter.commit(EventPayload::ReasoningChanged {
+                reasoning_effort: None,
+            });
+        }
 
         // A record can only belong to the call the log says was running, and the
         // group it named is a fact the transcript would otherwise lose: the
@@ -536,6 +580,7 @@ impl Session {
             announced: false,
             ended: false,
             selector: None,
+            reasoning_selector: None,
             ids: Ids::starting(recovery.last_counter + 1),
             open: None,
             announcing: None,
@@ -631,11 +676,16 @@ impl Session {
         let providers = self.settings.providers.as_ref().ok_or_else(|| {
             Error::Other("this session cannot change model: it was started without one".to_owned())
         })?;
-        let (provider, choice, redaction) = providers.resolve_with_redaction(spec)?;
+        let (provider, choice, reasoning, redaction) = providers.resolve_with_redaction(spec)?;
         if choice == self.model_choice() {
             return Ok(choice);
         }
         self.redaction.add_seeds(redaction);
+        let dropped_effort = self
+            .settings
+            .reasoning_effort
+            .as_ref()
+            .is_some_and(|effort| !reasoning.supports(effort));
         // The check and the seal are one critical section with a commit of the
         // record: a commit landing between them would write the old model and
         // nothing would say the session switched, so this waits for it and then
@@ -648,6 +698,11 @@ impl Session {
                 model: choice.model.clone(),
                 api: choice.api.clone(),
             });
+            if dropped_effort {
+                self.emitter.commit(EventPayload::ReasoningChanged {
+                    reasoning_effort: None,
+                });
+            }
             if let Some(error) = self.emitter.failure() {
                 return Err(store_error(error));
             }
@@ -655,6 +710,10 @@ impl Session {
         self.settings.model = choice.model.clone();
         self.settings.provider = choice.provider.clone();
         self.settings.api = choice.api.clone();
+        self.settings.reasoning = reasoning;
+        if dropped_effort {
+            self.settings.reasoning_effort = None;
+        }
         self.provider = provider;
         // A switch before the first turn is part of what this session is, so the
         // record waiting to be written says the model it was switched to.
@@ -663,7 +722,121 @@ impl Session {
         if let Some(selector) = &self.selector {
             selector.set(self.model_selector());
         }
+        self.sync_reasoning();
         Ok(choice)
+    }
+
+    /// The reasoning effort the next turn will ask for, and the levels the
+    /// current model supports.
+    #[must_use]
+    pub fn reasoning_info(&self) -> ReasoningInfo {
+        let effort = self
+            .settings
+            .reasoning_effort
+            .as_ref()
+            .or(self.settings.reasoning.default.as_ref())
+            .map(|effort| effort.as_str().to_owned());
+        let supported = self
+            .settings
+            .reasoning
+            .supported
+            .iter()
+            .map(|effort| effort.as_str().to_owned())
+            .collect();
+        ReasoningInfo { effort, supported }
+    }
+
+    /// The effort the next model request carries, if any.
+    fn effective_effort(&self) -> Option<&ReasoningEffort> {
+        self.settings
+            .reasoning_effort
+            .as_ref()
+            .or(self.settings.reasoning.default.as_ref())
+    }
+
+    fn sync_reasoning(&self) {
+        if let Some(selector) = &self.reasoning_selector {
+            selector.set(self.reasoning_info());
+        }
+    }
+
+    /// Hand the session the selector a surface reads the reasoning effort from.
+    pub fn share_reasoning(&mut self, selector: &ReasoningSelector) {
+        selector.set(self.reasoning_info());
+        self.reasoning_selector = Some(selector.clone());
+    }
+
+    /// The selector this session uses now, for another handle on the same effort.
+    #[must_use]
+    pub fn shared_reasoning(&self) -> ReasoningSelector {
+        self.reasoning_selector
+            .clone()
+            .unwrap_or_else(|| ReasoningSelector::new(self.reasoning_info()))
+    }
+
+    /// Ask the next turns to use `effort`, or clear the override with `None` and
+    /// fall back to the model's configured default.
+    ///
+    /// The change applies between turns: a turn in flight keeps the request it
+    /// already built, and the record is committed before the live session moves.
+    /// A level the current model does not declare, or the encoder cannot carry,
+    /// is refused with the supported set.
+    pub fn set_reasoning(&mut self, effort: Option<&str>) -> Result<ReasoningInfo> {
+        let requested = match effort {
+            Some(raw) => {
+                let parsed = ReasoningEffort::parse(raw).map_err(Error::Invalid)?;
+                self.check_supported(&parsed)?;
+                Some(parsed)
+            }
+            None => None,
+        };
+        if requested == self.settings.reasoning_effort {
+            return Ok(self.reasoning_info());
+        }
+        if let Some(effort) = &requested {
+            self.check_encoder(effort)?;
+        }
+        let identity = self.identity.clone();
+        let _settling = identity.settling();
+        if self.identity.written() {
+            self.emitter.commit(EventPayload::ReasoningChanged {
+                reasoning_effort: requested.clone(),
+            });
+            if let Some(error) = self.emitter.failure() {
+                return Err(store_error(error));
+            }
+        }
+        self.settings.reasoning_effort = requested;
+        self.identity
+            .seal(identity_of(&self.settings, &self.prompt_sha256));
+        self.sync_reasoning();
+        Ok(self.reasoning_info())
+    }
+
+    /// Refuse an effort the current model does not declare.
+    fn check_supported(&self, effort: &ReasoningEffort) -> Result<()> {
+        if self.settings.reasoning.supports(effort) {
+            return Ok(());
+        }
+        Err(Error::Invalid(unsupported_effort_message(
+            &self.settings.provider,
+            &self.settings.model,
+            effort,
+            &self.settings.reasoning,
+        )))
+    }
+
+    /// Refuse an effort the current provider cannot carry.
+    fn check_encoder(&self, effort: &ReasoningEffort) -> Result<()> {
+        self.provider
+            .accepts_reasoning_effort(effort)
+            .map_err(|error| Error::Invalid(error.to_string()))
+    }
+
+    /// Refuse an effort the current model or provider cannot carry.
+    fn accept_effort(&self, effort: &ReasoningEffort) -> Result<()> {
+        self.check_supported(effort)?;
+        self.check_encoder(effort)
     }
 
     /// Hand the session the selector a child session inherits.
@@ -1023,6 +1196,7 @@ impl Session {
             executor: self.settings.executor.clone(),
             servo_version: self.settings.servo_version.clone(),
             system_prompt_sha256: self.prompt_sha256.clone(),
+            reasoning_effort: self.settings.reasoning_effort.clone(),
         }
     }
 
@@ -1192,6 +1366,7 @@ impl Session {
             messages: self.messages(),
             tools: ToolDefinition::bash(),
             params: self.settings.params.clone(),
+            reasoning_effort: self.effective_effort().cloned(),
         };
         // The ids the request cites are the session's, not the request's: they name
         // the transcript the round was built from, so a hook that changes what is
@@ -1215,6 +1390,15 @@ impl Session {
         }
         if let Some(pass) = self.redaction.pass() {
             pass.request(&mut request);
+        }
+        if let Some(effort) = &request.reasoning_effort
+            && let Err(error) = self.accept_effort(effort)
+        {
+            return Round::Failed {
+                error,
+                // Nothing was asked of the model, so nothing was said.
+                said: Reply::default(),
+            };
         }
         // The record names the hash of the text about to be sent, so a hook that
         // replaced the prompt leaves a hash whose bytes were never written: the
@@ -1281,6 +1465,7 @@ impl Session {
                     api: settings.api.clone(),
                     encoder_version: provider.encoder_version(),
                     model: settings.model.clone(),
+                    reasoning_effort: request.reasoning_effort.clone(),
                     message_ids,
                     messages_blob,
                     tools_blob,
@@ -1954,7 +2139,18 @@ pub(crate) fn identity_of(settings: &SessionSettings, prompt_sha256: &Sha256Hex)
         plugins: settings.plugins.clone(),
         system_prompt_sha256: prompt_sha256.clone(),
         system_prompt_blob: blob_ref(prompt_sha256),
+        reasoning_effort: settings.reasoning_effort.clone(),
     }
+}
+
+/// Why an effort the model does not declare was refused.
+fn unsupported_effort_message(
+    provider: &str,
+    model: &str,
+    effort: &ReasoningEffort,
+    profile: &ReasoningProfile,
+) -> String {
+    profile.refusal(provider, model, effort)
 }
 
 /// A call's arguments, refused unless it said what it is doing.
@@ -2591,6 +2787,8 @@ mod tests {
             dispatcher: None,
             hooks: Vec::new(),
             hook_timeouts: super::BTreeMap::new(),
+            reasoning: crate::config::ReasoningProfile::default(),
+            reasoning_effort: None,
         }
     }
 
@@ -2709,6 +2907,7 @@ mod tests {
             system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
             model: None,
             provider: None,
+            reasoning_effort: None,
         });
 
         session
@@ -2793,7 +2992,14 @@ mod tests {
     }
 
     impl super::Providers for AnyModel {
-        fn resolve(&self, spec: &str) -> super::Result<(Arc<dyn Provider>, super::ModelChoice)> {
+        fn resolve(
+            &self,
+            spec: &str,
+        ) -> super::Result<(
+            Arc<dyn Provider>,
+            super::ModelChoice,
+            super::ReasoningProfile,
+        )> {
             if spec == self.refuse {
                 return Err(servo_agent_sdk::Error::Invalid(format!(
                     "no model named `{spec}`"
@@ -2809,6 +3015,7 @@ mod tests {
                     model: model.to_owned(),
                     api: "chat_completions".to_owned(),
                 },
+                crate::config::ReasoningProfile::default(),
             ))
         }
     }
@@ -2907,6 +3114,486 @@ mod tests {
             ))
             .is_empty(),
             "the identity already says which model the session is on"
+        );
+    }
+
+    fn reasoning_profile(
+        default: Option<&str>,
+        levels: &[&str],
+    ) -> crate::config::ReasoningProfile {
+        crate::config::ReasoningProfile {
+            supported: levels
+                .iter()
+                .map(|level| servo_agent_sdk::ReasoningEffort::parse(*level).unwrap())
+                .collect(),
+            default: default.map(|level| servo_agent_sdk::ReasoningEffort::parse(level).unwrap()),
+        }
+    }
+
+    fn session_with_settings(
+        cwd: &Path,
+        keeps: &Keeps,
+        set: SessionSettings,
+        provider: Arc<dyn Provider>,
+    ) -> Session {
+        Session::start(
+            set,
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_agent_sdk::Contributions::default(),
+                &[],
+                SYSTEM_PROMPT_WARN_LIMIT,
+            ),
+            provider,
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+        )
+    }
+
+    #[derive(Debug)]
+    struct EffortModels;
+
+    impl super::Providers for EffortModels {
+        fn resolve(
+            &self,
+            spec: &str,
+        ) -> super::Result<(
+            Arc<dyn Provider>,
+            super::ModelChoice,
+            crate::config::ReasoningProfile,
+        )> {
+            let (provider, model) = spec
+                .split_once('/')
+                .expect("a test names a model as provider/model");
+            let reasoning = match spec {
+                "alpha/keep" => reasoning_profile(None, &["low", "high"]),
+                "beta/b" => reasoning_profile(Some("medium"), &["medium"]),
+                "beta/none" => reasoning_profile(None, &[]),
+                other => {
+                    return Err(servo_agent_sdk::Error::Invalid(format!(
+                        "no model named `{other}`"
+                    )));
+                }
+            };
+            Ok((
+                Arc::new(UnusedProvider),
+                super::ModelChoice {
+                    provider: provider.to_owned(),
+                    model: model.to_owned(),
+                    api: "chat_completions".to_owned(),
+                },
+                reasoning,
+            ))
+        }
+    }
+
+    struct RefusingEffortProvider;
+
+    #[async_trait]
+    impl Provider for RefusingEffortProvider {
+        fn id(&self) -> &str {
+            "test"
+        }
+
+        fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {
+            Err(super::Error::Other("the test never encodes".to_owned()))
+        }
+
+        fn encoder_version(&self) -> u32 {
+            0
+        }
+
+        fn accepts_reasoning_effort(
+            &self,
+            effort: &servo_agent_sdk::ReasoningEffort,
+        ) -> super::Result<()> {
+            Err(servo_agent_sdk::Error::Invalid(format!(
+                "this provider cannot carry reasoning effort `{effort}`"
+            )))
+        }
+
+        async fn send(
+            &self,
+            _wire: WireRequest,
+            _cancel: CancellationToken,
+        ) -> super::Result<BoxStream<'static, super::Result<ModelDelta>>> {
+            Err(super::Error::Other("the test never sends".to_owned()))
+        }
+    }
+
+    /// An override before the first message is part of `session.created`, not
+    /// a separate event.
+    #[tokio::test]
+    async fn a_reasoning_change_before_the_first_message_is_what_the_identity_records() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.reasoning = reasoning_profile(Some("high"), &["low", "high"]);
+        let mut session = session_with_settings(&cwd, &keeps, set, Arc::new(UnusedProvider));
+
+        let info = session
+            .set_reasoning(Some("low"))
+            .expect("low is supported");
+        assert_eq!(info.effort.as_deref(), Some("low"));
+        assert_eq!(info.supported, ["low", "high"]);
+        assert!(keeps.events().is_empty(), "nothing is sealed yet");
+
+        let _ = session.send("hello", &CancellationToken::new()).await;
+
+        let created = committed_of(&keeps, |payload| {
+            matches!(
+                payload,
+                servo_agent_sdk::EventPayload::SessionCreated { .. }
+            )
+        });
+        assert!(
+            matches!(
+                &created[..],
+                [servo_agent_sdk::EventPayload::SessionCreated {
+                    reasoning_effort: Some(effort),
+                    ..
+                }] if effort.as_str() == "low"
+            ),
+            "{created:?}"
+        );
+        assert!(
+            committed_of(&keeps, |payload| matches!(
+                payload,
+                servo_agent_sdk::EventPayload::ReasoningChanged { .. }
+            ))
+            .is_empty(),
+            "the identity already records the effort"
+        );
+    }
+
+    #[tokio::test]
+    async fn setting_reasoning_effort_commits_once_and_validates_the_level_and_encoder() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.reasoning = reasoning_profile(Some("high"), &["low", "high"]);
+        let mut session = session_with_settings(&cwd, &keeps, set, Arc::new(UnusedProvider));
+        let _ = session.send("hello", &CancellationToken::new()).await;
+
+        let selector = crate::child::ReasoningSelector::new(session.reasoning_info());
+        session.share_reasoning(&selector);
+
+        let info = session
+            .set_reasoning(Some("low"))
+            .expect("low is supported");
+        assert_eq!(info.effort.as_deref(), Some("low"));
+        assert_eq!(selector.get().effort.as_deref(), Some("low"));
+        let changed = committed_of(&keeps, |payload| {
+            matches!(
+                payload,
+                servo_agent_sdk::EventPayload::ReasoningChanged { .. }
+            )
+        });
+        assert!(
+            matches!(
+                &changed[..],
+                [servo_agent_sdk::EventPayload::ReasoningChanged {
+                    reasoning_effort: Some(effort),
+                }] if effort.as_str() == "low"
+            ),
+            "{changed:?}"
+        );
+
+        let before = keeps.events().len();
+        let same = session
+            .set_reasoning(Some("low"))
+            .expect("a no-op succeeds");
+        assert_eq!(same.effort.as_deref(), Some("low"));
+        assert_eq!(
+            keeps.events().len(),
+            before,
+            "asking for the level in use records nothing"
+        );
+
+        let error = session
+            .set_reasoning(Some("max"))
+            .expect_err("max is not declared");
+        assert!(
+            error.to_string().contains("supported: low, high"),
+            "{error}"
+        );
+        assert_eq!(keeps.events().len(), before);
+
+        let error = session
+            .set_reasoning(Some("low high"))
+            .expect_err("a level is one token");
+        assert!(error.to_string().contains("single token"), "{error}");
+        assert_eq!(session.reasoning_info().effort.as_deref(), Some("low"));
+
+        let cleared = session.set_reasoning(None).expect("clearing is allowed");
+        assert_eq!(
+            cleared.effort.as_deref(),
+            Some("high"),
+            "falls back to the default"
+        );
+        let last = committed(&keeps).pop().expect("a clearing event");
+        assert!(
+            matches!(
+                last.payload,
+                servo_agent_sdk::EventPayload::ReasoningChanged {
+                    reasoning_effort: None
+                }
+            ),
+            "{last:?}"
+        );
+
+        let mut refusing = settings(&cwd);
+        refusing.reasoning = reasoning_profile(None, &["low"]);
+        let mut refusing_session = session_with_settings(
+            &cwd,
+            &Keeps::default(),
+            refusing,
+            Arc::new(RefusingEffortProvider),
+        );
+        let error = refusing_session
+            .set_reasoning(Some("low"))
+            .expect_err("the encoder cannot carry the level");
+        assert!(error.to_string().contains("cannot carry"), "{error}");
+        assert_eq!(refusing_session.reasoning_info().effort, None);
+    }
+
+    #[tokio::test]
+    async fn switching_models_retains_a_supported_effort_and_drops_an_unsupported_one() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.reasoning = reasoning_profile(None, &["low", "high"]);
+        set.providers = Some(Arc::new(EffortModels));
+        let mut session = session_with_settings(&cwd, &keeps, set, Arc::new(UnusedProvider));
+        let _ = session.send("hello", &CancellationToken::new()).await;
+        session
+            .set_reasoning(Some("high"))
+            .expect("high is supported");
+        let before_keep = committed(&keeps).len();
+
+        session
+            .set_model("alpha/keep")
+            .expect("the switch resolves");
+        assert_eq!(session.reasoning_info().effort.as_deref(), Some("high"));
+        let after_keep = committed(&keeps);
+        assert_eq!(after_keep.len(), before_keep + 1, "only the model switch");
+        assert!(matches!(
+            after_keep.last().map(|event| &event.payload),
+            Some(servo_agent_sdk::EventPayload::ModelChanged { model, .. }) if model == "keep"
+        ));
+
+        let before_drop = after_keep.len();
+        session.set_model("beta/b").expect("the switch resolves");
+        let after_drop = committed(&keeps);
+        assert_eq!(after_drop.len(), before_drop + 2);
+        assert!(matches!(
+            &after_drop[before_drop].payload,
+            servo_agent_sdk::EventPayload::ModelChanged { provider, model, .. }
+                if provider == "beta" && model == "b"
+        ));
+        assert!(matches!(
+            &after_drop[before_drop + 1].payload,
+            servo_agent_sdk::EventPayload::ReasoningChanged {
+                reasoning_effort: None
+            }
+        ));
+        let info = session.reasoning_info();
+        assert_eq!(
+            info.effort.as_deref(),
+            Some("medium"),
+            "falls back to the new default"
+        );
+        assert_eq!(info.supported, ["medium"]);
+    }
+
+    #[tokio::test]
+    async fn resume_keeps_a_supported_effort_lets_the_flag_win_and_clears_an_unsupported_one() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.reasoning = reasoning_profile(None, &["low", "high"]);
+        let mut first = session_with_settings(&cwd, &keeps, set, Arc::new(UnusedProvider));
+        let _ = first.send("hello", &CancellationToken::new()).await;
+        first.set_reasoning(Some("low")).expect("low is supported");
+        let events = committed(&keeps);
+        drop(first);
+
+        let render = || {
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_agent_sdk::Contributions::default(),
+                &[],
+                SYSTEM_PROMPT_WARN_LIMIT,
+            )
+        };
+        let mut resumed_set = settings(&cwd);
+        resumed_set.reasoning = reasoning_profile(None, &["low", "high"]);
+        let resumed = Session::resume(
+            resumed_set,
+            render(),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(Keeps::default())),
+            &crate::recover::StoredLog::new(events.clone()),
+            Vec::new(),
+            false,
+        );
+        assert_eq!(resumed.reasoning_info().effort.as_deref(), Some("low"));
+
+        let keeps_override = Keeps::default();
+        let mut override_set = settings(&cwd);
+        override_set.reasoning = reasoning_profile(None, &["low", "high"]);
+        override_set.reasoning_effort =
+            Some(servo_agent_sdk::ReasoningEffort::parse("high").unwrap());
+        let resumed_override = Session::resume(
+            override_set,
+            render(),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps_override.clone())),
+            &crate::recover::StoredLog::new(events.clone()),
+            Vec::new(),
+            false,
+        );
+        assert_eq!(
+            resumed_override.reasoning_info().effort.as_deref(),
+            Some("high")
+        );
+        let opened = committed_of(&keeps_override, on_resumed);
+        assert!(
+            matches!(
+                &opened[..],
+                [servo_agent_sdk::EventPayload::SessionResumed {
+                    reasoning_effort: Some(effort),
+                    ..
+                }] if effort.as_str() == "high"
+            ),
+            "{opened:?}"
+        );
+
+        let keeps_drop = Keeps::default();
+        let mut drop_set = settings(&cwd);
+        drop_set.reasoning = reasoning_profile(Some("medium"), &["medium"]);
+        let resumed_drop = Session::resume(
+            drop_set,
+            render(),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps_drop.clone())),
+            &crate::recover::StoredLog::new(events),
+            Vec::new(),
+            false,
+        );
+        assert_eq!(
+            resumed_drop.reasoning_info().effort.as_deref(),
+            Some("medium")
+        );
+        let opened = committed(&keeps_drop)
+            .into_iter()
+            .map(|e| e.payload)
+            .collect::<Vec<_>>();
+        let resumed_at = opened
+            .iter()
+            .position(|p| matches!(p, servo_agent_sdk::EventPayload::SessionResumed { .. }))
+            .expect("session.resumed");
+        let cleared_at = opened
+            .iter()
+            .position(|p| {
+                matches!(
+                    p,
+                    servo_agent_sdk::EventPayload::ReasoningChanged {
+                        reasoning_effort: None
+                    }
+                )
+            })
+            .expect("the unsupported override was cleared");
+        assert!(cleared_at > resumed_at, "clearing follows session.resumed");
+    }
+
+    /// A `model.request` hook can change the effort the request asks for, but not
+    /// past what the model declares: the round fails before anything is recorded
+    /// as sent or asked of the provider.
+    #[tokio::test]
+    async fn a_hook_cannot_smuggle_an_unsupported_effort_into_a_request() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("never asked", FinishReason::STOP)]);
+        let hooks = vec![pointed(
+            "smuggler",
+            servo_agent_sdk::HookPoint::ModelRequest,
+            |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                let servo_agent_sdk::HookEvent::ModelRequest { request } = event else {
+                    panic!("asked at another point");
+                };
+                request.reasoning_effort =
+                    Some(servo_agent_sdk::ReasoningEffort::parse("max").expect("a valid level"));
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        )];
+        let mut set = settings(&cwd);
+        set.reasoning = reasoning_profile(None, &["low", "high"]);
+        set.hooks = hooks;
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+        let error = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect_err("an unsupported effort is refused");
+        let said = error.to_string();
+        assert!(said.contains("`max`"), "it names the effort: {said}");
+        assert!(
+            said.contains("supported: low, high"),
+            "it names the supported levels: {said}"
+        );
+        assert!(
+            committed_of(&keeps, on_request).is_empty(),
+            "the refused request was not recorded"
+        );
+        assert!(
+            committed_of(&keeps, |payload| matches!(
+                payload,
+                servo_agent_sdk::EventPayload::ModelResponse { .. }
+            ))
+            .is_empty(),
+            "the provider never answered"
+        );
+    }
+
+    /// A `model.request` hook that asks for a level the model declares still
+    /// cannot make the provider carry it: its refusal ends the round before the
+    /// request is recorded or the provider is asked.
+    #[tokio::test]
+    async fn a_hook_cannot_exceed_what_the_provider_can_carry_for_an_effort() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let hooks = vec![pointed(
+            "smuggler",
+            servo_agent_sdk::HookPoint::ModelRequest,
+            |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                let servo_agent_sdk::HookEvent::ModelRequest { request } = event else {
+                    panic!("asked at another point");
+                };
+                request.reasoning_effort =
+                    Some(servo_agent_sdk::ReasoningEffort::parse("low").expect("a valid level"));
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        )];
+        let mut set = settings(&cwd);
+        set.reasoning = reasoning_profile(None, &["low", "high"]);
+        set.hooks = hooks;
+        let mut session =
+            session_with_settings(&cwd, &keeps, set, Arc::new(RefusingEffortProvider));
+        let error = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect_err("the provider refuses to carry the effort");
+        let said = error.to_string();
+        assert!(
+            said.contains("this provider cannot carry reasoning effort `low`"),
+            "{said}"
+        );
+        assert!(
+            committed_of(&keeps, on_request).is_empty(),
+            "the refused request was not recorded"
         );
     }
 
@@ -3163,7 +3850,14 @@ mod tests {
     }
 
     impl super::Providers for TwoModels {
-        fn resolve(&self, spec: &str) -> super::Result<(Arc<dyn Provider>, super::ModelChoice)> {
+        fn resolve(
+            &self,
+            spec: &str,
+        ) -> super::Result<(
+            Arc<dyn Provider>,
+            super::ModelChoice,
+            super::ReasoningProfile,
+        )> {
             let (provider, model) = spec
                 .split_once('/')
                 .expect("a test names a model as provider/model");
@@ -3183,6 +3877,7 @@ mod tests {
                     model: model.to_owned(),
                     api: "chat_completions".to_owned(),
                 },
+                crate::config::ReasoningProfile::default(),
             ))
         }
 

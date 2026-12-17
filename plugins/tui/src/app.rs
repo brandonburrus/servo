@@ -463,6 +463,12 @@ pub(crate) struct App {
     pub(crate) input: Input,
     pub(crate) history: History,
     pub(crate) model: String,
+    /// The reasoning effort the next turn asks for, when one is in effect.
+    ///
+    /// Refreshed from the session rather than derived from the last event: a
+    /// cleared override falls back to the model's own default, which no event
+    /// carries.
+    pub(crate) effort: Option<String>,
     /// The workspace of the session being shown, as the title row shows it.
     ///
     /// It is the session's own directory rather than the one `servo` was typed
@@ -604,6 +610,7 @@ impl App {
             input: Input::default(),
             history,
             model,
+            effort: None,
             cwd: cwd(),
             branch: branch(),
             palette: Palette::detect(),
@@ -1007,6 +1014,10 @@ impl App {
                 self.model = format!("{provider}/{model}");
                 self.committed = true;
                 false
+            }
+            EventPayload::ReasoningChanged { reasoning_effort } => {
+                self.effort = reasoning_effort.map(|effort| effort.to_string());
+                true
             }
             EventPayload::UserMessage { content, .. } => {
                 let text = content
@@ -2633,6 +2644,7 @@ mod tests {
             system_prompt_blob: BlobRef::new("sha256:abc"),
             model: model.map(ToOwned::to_owned),
             provider: None,
+            reasoning_effort: None,
         }
     }
 
@@ -3009,6 +3021,37 @@ mod tests {
         assert_eq!(
             app.model, "other/model",
             "a resume that names no model leaves the one already shown"
+        );
+    }
+
+    #[test]
+    fn a_reasoning_change_sets_or_clears_the_effort_the_app_shows() {
+        let mut app = app();
+        assert_eq!(app.effort, None, "a fresh app has no effort in force");
+        let high = "high".parse().expect("a valid level");
+        app.apply(event(EventPayload::ReasoningChanged {
+            reasoning_effort: Some(high),
+        }));
+        assert_eq!(app.effort.as_deref(), Some("high"));
+        app.apply(event(EventPayload::ReasoningChanged {
+            reasoning_effort: None,
+        }));
+        assert_eq!(app.effort, None, "a cleared override leaves no level shown");
+    }
+
+    #[test]
+    fn a_replayed_reasoning_change_sets_or_clears_the_effort_the_app_shows() {
+        let mut app = app();
+        let high = "high".parse().expect("a valid level");
+        let change = |effort| {
+            event(EventPayload::ReasoningChanged {
+                reasoning_effort: effort,
+            })
+        };
+        app.replay(vec![change(Some(high)), change(None)], &[]);
+        assert_eq!(
+            app.effort, None,
+            "the last change before now is what counts"
         );
     }
 
@@ -4629,6 +4672,7 @@ last line\n",
             plugins: Vec::new(),
             system_prompt_sha256: Sha256Hex::new("abc"),
             system_prompt_blob: BlobRef::new("sha256:abc"),
+            reasoning_effort: None,
         }));
         assert!(
             app.committed,

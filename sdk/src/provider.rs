@@ -1,6 +1,6 @@
 //! What a model endpoint implements.
 
-use crate::protocol::{ModelDelta, ModelRequest, WireRequest};
+use crate::protocol::{ModelDelta, ModelRequest, ReasoningEffort, WireRequest};
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use tokio_util::sync::CancellationToken;
@@ -32,6 +32,15 @@ pub trait Provider: Send + Sync {
     /// Bumped whenever `encode` output changes. Bump it in the same commit as any
     /// change that would alter bytes, so stored hashes stay interpretable.
     fn encoder_version(&self) -> u32;
+
+    /// Whether this dialect can ask for `effort` on the wire.
+    ///
+    /// The default accepts every level: a model's configured capabilities
+    /// decide what is offered, and a dialect that has no such knob refuses
+    /// before the request is built.
+    fn accepts_reasoning_effort(&self, _effort: &ReasoningEffort) -> Result<()> {
+        Ok(())
+    }
 
     /// Send an encoded request and stream deltas back.
     ///

@@ -173,6 +173,7 @@ fn family(model_id: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{ModelProfile, ProviderCapabilities};
     use serde_json::Map;
 
     fn providers(names: &[&str]) -> BTreeMap<String, ProviderConfig> {
@@ -188,6 +189,8 @@ mod tests {
                         api_key_secret: None,
                         extra_body: Map::new(),
                         headers: BTreeMap::new(),
+                        capabilities: ProviderCapabilities::default(),
+                        models: BTreeMap::<String, ModelProfile>::new(),
                     },
                 )
             })

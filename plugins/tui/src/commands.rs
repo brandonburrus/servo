@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, CreateOpts, Error, FrontendServices, ListFilter, PickItem, Result, ResumeOpts,
-    ResumeTarget, SessionHandle, SlashCommand,
+    CommandDoc, CreateOpts, Error, FrontendServices, ListFilter, PickItem, ReasoningInfo, Result,
+    ResumeOpts, ResumeTarget, SessionHandle, SlashCommand,
 };
 
 use crate::frontend::here;
@@ -23,6 +23,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(Resume),
         Arc::new(Model),
         Arc::new(Sandbox),
+        Arc::new(Effort),
         Arc::new(Quit),
     ]
 }
@@ -72,7 +73,9 @@ impl SlashCommand for Help {
 /// reads or changes it, then the way out. A command a plugin registers is none of
 /// these, so it keeps its registered place after them rather than being sorted
 /// among them by a name this file does not own.
-const LISTED: [&str; 6] = ["new", "resume", "model", "sandbox", "help", "quit"];
+const LISTED: [&str; 7] = [
+    "new", "resume", "model", "sandbox", "effort", "help", "quit",
+];
 
 /// What `/help` says, from the commands the build registered.
 ///
@@ -547,6 +550,89 @@ impl SlashCommand for Model {
     }
 }
 
+/// `/effort`: the reasoning effort the next turns ask for.
+struct Effort;
+
+#[async_trait]
+impl SlashCommand for Effort {
+    fn name(&self) -> &str {
+        "effort"
+    }
+
+    fn aliases(&self) -> &[&str] {
+        &["thinking"]
+    }
+
+    fn summary(&self) -> &str {
+        "Show or change the reasoning effort this session asks for"
+    }
+
+    fn usage(&self) -> &str {
+        "[level]"
+    }
+
+    fn details(&self) -> &str {
+        "With no argument it reports the reasoning effort the next turns ask for and \
+         the levels this model supports. With a level it switches the effort; a level \
+         this model does not support is refused and leaves the session unchanged, and \
+         a model that declares no levels refuses every level. A change is applied \
+         between turns, so a turn already running has to be interrupted first."
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let info = session.reasoning();
+        let level = args.trim();
+        if level.is_empty() {
+            services.print(&reasoning_readout(&info));
+            return Ok(());
+        }
+        if running(&*session).await {
+            services.print(
+                "This session is running a turn; interrupt it with Esc, then change the reasoning effort",
+            );
+            return Ok(());
+        }
+        match session.set_reasoning(Some(level)).await {
+            Ok(info) => services.print(&match info.effort.as_deref() {
+                Some(effort) => format!("The reasoning effort is now `{effort}`"),
+                None => "No reasoning effort is set".to_owned(),
+            }),
+            Err(error) => {
+                services.print(&format!(
+                    "The reasoning effort could not be set to `{level}`: {error}"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What `/effort` reports with nothing after it: the effective level and the
+/// levels this model supports, or the plain reason there is none to report.
+fn reasoning_readout(info: &ReasoningInfo) -> String {
+    let mut text = match &info.effort {
+        Some(effort) => format!("Reasoning effort is currently set to `{effort}`"),
+        None => "No reasoning effort is set".to_owned(),
+    };
+    if info.supported.is_empty() {
+        text.push_str(". This model declares no reasoning levels");
+    } else {
+        let levels = info
+            .supported
+            .iter()
+            .map(|level| format!("`{level}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        text.push_str(&format!(". This model supports: {levels}"));
+    }
+    text
+}
+
 /// Whether a turn is in flight, asked of the session and not of the screen.
 ///
 /// The log only gains a turn's reason once it is over, and a turn whose hooks are
@@ -624,6 +710,9 @@ mod tests {
         refuse: bool,
         switches: Mutex<Vec<String>>,
         posture: Option<servo_agent_sdk::SandboxPosture>,
+        reasoning: Mutex<ReasoningInfo>,
+        refuse_reasoning: bool,
+        efforts: Mutex<Vec<Option<String>>>,
     }
 
     impl Fake {
@@ -634,6 +723,9 @@ mod tests {
                 refuse: false,
                 switches: Mutex::new(Vec::new()),
                 posture: None,
+                reasoning: Mutex::new(ReasoningInfo::default()),
+                refuse_reasoning: false,
+                efforts: Mutex::new(Vec::new()),
             })
         }
 
@@ -646,6 +738,9 @@ mod tests {
                 refuse: false,
                 switches: Mutex::new(Vec::new()),
                 posture: None,
+                reasoning: Mutex::new(ReasoningInfo::default()),
+                refuse_reasoning: false,
+                efforts: Mutex::new(Vec::new()),
             })
         }
 
@@ -656,6 +751,9 @@ mod tests {
                 refuse: false,
                 switches: Mutex::new(Vec::new()),
                 posture: None,
+                reasoning: Mutex::new(ReasoningInfo::default()),
+                refuse_reasoning: false,
+                efforts: Mutex::new(Vec::new()),
             })
         }
 
@@ -668,6 +766,9 @@ mod tests {
                 refuse: true,
                 switches: Mutex::new(Vec::new()),
                 posture: None,
+                reasoning: Mutex::new(ReasoningInfo::default()),
+                refuse_reasoning: false,
+                efforts: Mutex::new(Vec::new()),
             })
         }
 
@@ -677,8 +778,41 @@ mod tests {
             session
         }
 
+        /// An idle session whose model offers `supported` and asks for `effort`
+        /// when one is given.
+        fn effort(effort: Option<&str>, supported: &[&str]) -> Arc<Self> {
+            Arc::new(Self {
+                busy: false,
+                current: None,
+                refuse: false,
+                switches: Mutex::new(Vec::new()),
+                posture: None,
+                reasoning: Mutex::new(ReasoningInfo {
+                    effort: effort.map(str::to_owned),
+                    supported: supported.iter().map(|level| (*level).to_owned()).collect(),
+                }),
+                refuse_reasoning: false,
+                efforts: Mutex::new(Vec::new()),
+            })
+        }
+
+        /// A session whose log will not take `reasoning.changed`.
+        fn refusing_effort(supported: &[&str]) -> Arc<Self> {
+            let mut fake = Self::effort(None, supported);
+            let this = Arc::get_mut(&mut fake).expect("the session is not shared yet");
+            this.refuse_reasoning = true;
+            fake
+        }
+
         fn switches(&self) -> Vec<String> {
             self.switches
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn efforts(&self) -> Vec<Option<String>> {
+            self.efforts
                 .lock()
                 .expect("the record is not poisoned")
                 .clone()
@@ -743,6 +877,35 @@ mod tests {
                 reason: TurnReason::Completed,
                 text: String::new(),
             })
+        }
+
+        fn reasoning(&self) -> ReasoningInfo {
+            self.reasoning
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        async fn set_reasoning(&self, effort: Option<&str>) -> Result<ReasoningInfo> {
+            let mut info = self.reasoning.lock().expect("the record is not poisoned");
+            self.efforts
+                .lock()
+                .expect("the record is not poisoned")
+                .push(effort.map(str::to_owned));
+            if self.refuse_reasoning {
+                return Err(Error::Other("the log refused `reasoning.changed`".into()));
+            }
+            if let Some(level) = effort {
+                if !info.supported.iter().any(|supported| supported == level) {
+                    return Err(Error::Invalid(format!(
+                        "`{level}` is not a reasoning effort this model supports"
+                    )));
+                }
+                info.effort = Some(level.to_owned());
+            } else {
+                info.effort = None;
+            }
+            Ok(info.clone())
         }
 
         async fn set_model(&self, spec: &str) -> Result<ModelInfo> {
@@ -1191,7 +1354,9 @@ mod tests {
             .collect();
         assert_eq!(
             named,
-            vec!["/new", "/resume", "/model", "/sandbox", "/help", "/quit"]
+            vec![
+                "/new", "/resume", "/model", "/sandbox", "/effort", "/help", "/quit"
+            ]
         );
     }
 
@@ -1656,6 +1821,163 @@ mod tests {
         );
         assert!(
             said[0].contains("model.changed"),
+            "it quotes the reason the session gave: {said:?}"
+        );
+    }
+
+    /// A bare `/effort` reports the level the next turn asks for and the levels
+    /// the model offers, so the person can choose without guessing.
+    #[tokio::test]
+    async fn a_bare_effort_command_says_the_level_and_the_levels() {
+        let surface = Said::new();
+        let commands = builtins();
+        let command = named(&commands, "effort").expect("`/effort` is a command");
+        command
+            .run("", &surface, Fake::effort(Some("high"), &["low", "high"]))
+            .await
+            .expect("reporting effort is not an error");
+        let said = surface.said();
+        assert_eq!(said.len(), 1, "one line was said: {said:?}");
+        assert!(
+            said[0].contains("currently set to `high`"),
+            "it names the level in effect: {said:?}"
+        );
+        assert!(
+            said[0].contains("`low`, `high`"),
+            "it names every level the model supports: {said:?}"
+        );
+    }
+
+    /// A model with no levels and no level in force says so plainly instead of
+    /// printing an empty list.
+    #[tokio::test]
+    async fn a_bare_effort_command_with_no_levels_says_so() {
+        let surface = Said::new();
+        let commands = builtins();
+        let command = named(&commands, "effort").expect("`/effort` is a command");
+        command
+            .run("", &surface, Fake::effort(None, &[]))
+            .await
+            .expect("reporting effort is not an error");
+        assert_eq!(
+            surface.said(),
+            vec!["No reasoning effort is set. This model declares no reasoning levels".to_owned()]
+        );
+    }
+
+    /// Naming a supported level changes what the session asks for, and the
+    /// confirmation is the level in effect rather than a claim of the request.
+    #[tokio::test]
+    async fn a_supported_effort_is_set_and_reported() {
+        let session = Fake::effort(None, &["low", "medium", "high"]);
+        let surface = Said::new();
+        let commands = builtins();
+        let command = named(&commands, "effort").expect("`/effort` is a command");
+        command
+            .run("medium", &surface, session.clone())
+            .await
+            .expect("a supported level is not an error");
+        assert_eq!(session.efforts(), vec![Some("medium".to_owned())]);
+        assert_eq!(session.reasoning().effort.as_deref(), Some("medium"));
+        assert_eq!(
+            surface.said(),
+            vec!["The reasoning effort is now `medium`".to_owned()]
+        );
+    }
+
+    /// A level the model does not offer is refused, says why, and leaves the
+    /// session's effort alone; the alias is the same command.
+    #[tokio::test]
+    async fn an_unsupported_effort_is_refused_and_leaves_the_session() {
+        let session = Fake::effort(Some("low"), &["low", "high"]);
+        let surface = Said::new();
+        let commands = builtins();
+        let command = named(&commands, "thinking").expect("`/thinking` is an alias");
+        command
+            .run("max", &surface, session.clone())
+            .await
+            .expect("a refusal is said, not raised");
+        assert_eq!(session.efforts(), vec![Some("max".to_owned())]);
+        assert_eq!(
+            session.reasoning().effort.as_deref(),
+            Some("low"),
+            "the session stayed on the level it had"
+        );
+        let said = surface.said();
+        assert_eq!(said.len(), 1, "one line was said: {said:?}");
+        assert!(
+            said[0].contains("could not be set to `max`"),
+            "it names what was asked for: {said:?}"
+        );
+        assert!(
+            said[0].contains("not a reasoning effort this model supports"),
+            "it quotes the reason the session gave: {said:?}"
+        );
+    }
+
+    /// A turn in flight refuses `/effort` before asking the session, telling the
+    /// person to interrupt first instead of changing the level under the turn.
+    #[tokio::test]
+    async fn changing_effort_waits_for_the_turn_to_end() {
+        let surface = Said::new();
+        let commands = builtins();
+        let command = named(&commands, "effort").expect("`/effort` is a command");
+        let busy = Fake::mid_turn();
+        command
+            .run("high", &surface, busy.clone())
+            .await
+            .expect("a running turn is said, not raised");
+        assert_eq!(
+            surface.said(),
+            vec![
+                "This session is running a turn; interrupt it with Esc, then change the reasoning effort"
+                    .to_owned()
+            ]
+        );
+        assert!(
+            busy.efforts().is_empty(),
+            "the running session was not asked"
+        );
+    }
+
+    /// A bare `/effort` only reads state, so a turn in flight can still be
+    /// answered without waiting for it to end.
+    #[tokio::test]
+    async fn a_bare_effort_command_answers_while_a_turn_is_running() {
+        let surface = Said::new();
+        let commands = builtins();
+        let command = named(&commands, "effort").expect("`/effort` is a command");
+        command
+            .run("", &surface, Fake::mid_turn())
+            .await
+            .expect("reading effort is not an error");
+        assert_eq!(
+            surface.said(),
+            vec!["No reasoning effort is set. This model declares no reasoning levels".to_owned()]
+        );
+    }
+
+    /// A session whose log will not take the change says why instead of the
+    /// surface claiming the level moved.
+    #[tokio::test]
+    async fn an_effort_the_session_will_not_take_is_said_rather_than_claimed() {
+        let session = Fake::refusing_effort(&["low", "high"]);
+        let surface = Said::new();
+        let commands = builtins();
+        let command = named(&commands, "effort").expect("`/effort` is a command");
+        command
+            .run("high", &surface, session.clone())
+            .await
+            .expect("a session that will not change is not an error");
+        assert_eq!(session.efforts(), vec![Some("high".to_owned())]);
+        let said = surface.said();
+        assert_eq!(said.len(), 1, "one line was said: {said:?}");
+        assert!(
+            said[0].contains("could not be set to `high`"),
+            "it names what was asked for: {said:?}"
+        );
+        assert!(
+            said[0].contains("reasoning.changed"),
             "it quotes the reason the session gave: {said:?}"
         );
     }

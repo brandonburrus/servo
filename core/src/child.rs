@@ -18,8 +18,8 @@ use servo_agent_sdk::{
     ChildKind, EventPayload, Message, SessionId, SessionSnapshot, TurnId, TurnReason,
 };
 use servo_agent_sdk::{
-    ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo, Result, SessionHandle,
-    Spawned, TurnOutcome,
+    ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo, ReasoningInfo, Result,
+    SessionHandle, Spawned, TurnOutcome,
 };
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -290,6 +290,36 @@ impl ModelSelector {
     }
 }
 
+/// The reasoning level a session uses now and the levels its model declares,
+/// shared with the handles that show or change it.
+#[derive(Clone, Debug)]
+pub struct ReasoningSelector(Arc<Mutex<ReasoningInfo>>);
+
+impl ReasoningSelector {
+    /// `info` is the session's current effective reasoning information.
+    #[must_use]
+    pub fn new(info: ReasoningInfo) -> Self {
+        Self(Arc::new(Mutex::new(info)))
+    }
+
+    /// The reasoning information the session has now.
+    #[must_use]
+    pub fn get(&self) -> ReasoningInfo {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Record a change the session made to its reasoning effort.
+    pub fn set(&self, info: ReasoningInfo) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = info;
+    }
+}
+
 /// What a session is, where it runs, and what it can hand on to a child.
 #[derive(Clone, Debug)]
 pub struct Hosting {
@@ -302,6 +332,9 @@ pub struct Hosting {
     /// The model it asks, as `provider/model`, with the session's own copy so a
     /// child started after a switch inherits the new one.
     model: ModelSelector,
+    /// The reasoning effort the session uses now, shared with the session so a
+    /// change is visible through the handle a surface drives.
+    reasoning: ReasoningSelector,
     /// The record that names this session, shared with the session itself so a
     /// child spawned before the first turn writes it rather than leaving a log
     /// whose first record is `child.spawned`.
@@ -376,6 +409,12 @@ impl Hosting {
         &self.model
     }
 
+    /// The reasoning effort it uses now, as a surface reads it.
+    #[must_use]
+    pub fn reasoning(&self) -> &ReasoningSelector {
+        &self.reasoning
+    }
+
     /// A session that hosts nothing and asks the default model, which a `Hosting`
     /// built from a live session never is.
     #[must_use]
@@ -386,6 +425,7 @@ impl Hosting {
             cwd: cwd.into(),
             commands: Vec::new(),
             model: ModelSelector::new(""),
+            reasoning: ReasoningSelector::new(ReasoningInfo::default()),
             identity: Identity::pending(),
             redaction: RedactionBoundary::default(),
             posture: None,
@@ -427,6 +467,13 @@ impl Hosting {
     #[must_use]
     pub fn with_model(mut self, model: impl Into<ModelSelector>) -> Self {
         self.model = model.into();
+        self
+    }
+
+    /// The same session, using `reasoning` and its supported levels.
+    #[must_use]
+    pub fn with_reasoning(mut self, reasoning: ReasoningSelector) -> Self {
+        self.reasoning = reasoning;
         self
     }
 
@@ -487,6 +534,10 @@ impl SessionHandle for CurrentSession {
         self.lineage.hosting.posture()
     }
 
+    fn reasoning(&self) -> ReasoningInfo {
+        self.lineage.hosting.reasoning().get()
+    }
+
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
         spawn_child(&self.lineage, spec).await
     }
@@ -522,6 +573,10 @@ impl SessionHandle for CurrentSession {
     }
 
     async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
+        Err(self.cannot_drive())
+    }
+
+    async fn set_reasoning(&self, _effort: Option<&str>) -> Result<ReasoningInfo> {
         Err(self.cannot_drive())
     }
 }
@@ -569,6 +624,10 @@ impl SessionHandle for ChildSession {
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.lineage.hosting.posture()
+    }
+
+    fn reasoning(&self) -> ReasoningInfo {
+        self.lineage.hosting.reasoning().get()
     }
 
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
@@ -621,6 +680,10 @@ impl SessionHandle for ChildSession {
     }
 
     async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
+        Err(self.not_a_surface())
+    }
+
+    async fn set_reasoning(&self, _effort: Option<&str>) -> Result<ReasoningInfo> {
         Err(self.not_a_surface())
     }
 }
@@ -689,6 +752,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     let cwd = PathBuf::from(session.cwd());
     let commands = session.commands().to_vec();
     let model = session.shared_model();
+    let reasoning = session.shared_reasoning();
     let identity = session.identity();
     // The child's handle commits to the child's log, so a grandchild is recorded
     // by the session that started it and not by this one.
@@ -750,6 +814,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
                     // commands its own filter left it, which its children inherit.
                     commands,
                     model,
+                    reasoning,
                     identity,
                     redaction: lineage.hosting.redaction.clone(),
                     posture: None,
@@ -998,7 +1063,7 @@ mod tests {
     use futures::stream::BoxStream;
     use servo_agent_sdk::{
         ContentPart, EventPayload, FinishReason, Message, ModelDelta, ModelRequest, PromptEnv,
-        TurnReason,
+        ReasoningEffort, TurnReason,
     };
     use servo_agent_sdk::{Contributions, EndReason, Provider};
     use tokio_util::sync::CancellationToken;
@@ -1151,6 +1216,8 @@ mod tests {
         asked: Mutex<Vec<Ask>>,
         /// The ids of the children that ran their `session.end` hooks.
         ended: std::sync::Arc<Mutex<Vec<String>>>,
+        /// What every child this host builds resolves for itself.
+        reasoning: crate::config::ReasoningProfile,
     }
 
     #[async_trait]
@@ -1169,13 +1236,14 @@ mod tests {
             }
             // Each child gets a directory of its own, so a test can tell whose
             // directory a grandchild defaulted to.
-            Ok(session_with(
+            Ok(session_reasoning(
                 &self.cwd.join(request.depth.to_string()),
                 vec![servo_agent_sdk::RegisteredHook::new(
                     "recorder",
                     std::sync::Arc::new(Ended(std::sync::Arc::clone(&self.ended))),
                 )],
                 std::sync::Arc::new(DiscardEvents),
+                self.reasoning.clone(),
             ))
         }
     }
@@ -1188,11 +1256,36 @@ mod tests {
         session_named("sess_child", cwd, hooks, sink)
     }
 
+    fn session_reasoning(
+        cwd: &Path,
+        hooks: Vec<servo_agent_sdk::RegisteredHook>,
+        sink: std::sync::Arc<dyn crate::EventSink>,
+        reasoning: crate::config::ReasoningProfile,
+    ) -> Session {
+        session_named_reasoning("sess_child", cwd, hooks, sink, reasoning)
+    }
+
     fn session_named(
         id: &str,
         cwd: &Path,
         hooks: Vec<servo_agent_sdk::RegisteredHook>,
         sink: std::sync::Arc<dyn crate::EventSink>,
+    ) -> Session {
+        session_named_reasoning(
+            id,
+            cwd,
+            hooks,
+            sink,
+            crate::config::ReasoningProfile::default(),
+        )
+    }
+
+    fn session_named_reasoning(
+        id: &str,
+        cwd: &Path,
+        hooks: Vec<servo_agent_sdk::RegisteredHook>,
+        sink: std::sync::Arc<dyn crate::EventSink>,
+        reasoning: crate::config::ReasoningProfile,
     ) -> Session {
         Session::start(
             crate::SessionSettings {
@@ -1213,6 +1306,8 @@ mod tests {
                 dispatcher: None,
                 hooks,
                 hook_timeouts: std::collections::BTreeMap::new(),
+                reasoning,
+                reasoning_effort: None,
             },
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
@@ -1247,6 +1342,7 @@ mod tests {
             cwd: cwd.to_path_buf(),
             asked: Mutex::new(Vec::new()),
             ended: std::sync::Arc::new(Mutex::new(Vec::new())),
+            reasoning: crate::config::ReasoningProfile::default(),
         });
         let handle = CurrentSession::handle(
             Hosting::new("sess_parent".into(), depth, cwd).with_identity(Identity::created()),
@@ -1255,6 +1351,63 @@ mod tests {
             children.clone(),
         );
         (handle, host, children)
+    }
+
+    /// A child's reasoning surface is its own: the parent's override and its
+    /// supported levels are not passed down, and the child answers from the
+    /// profile its own model declares.
+    #[tokio::test]
+    async fn a_child_uses_its_own_reasoning_profile_and_does_not_inherit_the_parents_effort() {
+        let dir = tempdir("child-reasoning");
+        let levels = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| ReasoningEffort::parse(*name).expect("a valid level"))
+                .collect::<Vec<_>>()
+        };
+        let host = std::sync::Arc::new(Host {
+            cwd: dir.clone(),
+            asked: Mutex::new(Vec::new()),
+            ended: std::sync::Arc::new(Mutex::new(Vec::new())),
+            reasoning: crate::config::ReasoningProfile {
+                supported: levels(&["low", "medium", "high"]),
+                default: Some(ReasoningEffort::parse("medium").expect("a valid level")),
+            },
+        });
+        let parent_reasoning =
+            crate::child::ReasoningSelector::new(servo_agent_sdk::ReasoningInfo {
+                effort: Some("high".to_owned()),
+                supported: vec!["low".to_owned(), "high".to_owned()],
+            });
+        let parent = CurrentSession::handle(
+            Hosting::new("sess_parent".into(), 0, &dir)
+                .with_identity(Identity::created())
+                .with_reasoning(parent_reasoning.clone()),
+            host,
+            Emitter::new(Arc::new(DiscardEvents)),
+            Children::new(),
+        );
+        let spawned = parent
+            .spawn(servo_agent_sdk::ChildSpec::new("inspect"))
+            .await
+            .expect("the child starts");
+        assert_eq!(
+            parent_reasoning.get(),
+            servo_agent_sdk::ReasoningInfo {
+                effort: Some("high".to_owned()),
+                supported: vec!["low".to_owned(), "high".to_owned()],
+            },
+            "the parent's surface was not changed"
+        );
+        assert_eq!(
+            spawned.session.reasoning(),
+            servo_agent_sdk::ReasoningInfo {
+                effort: Some("medium".to_owned()),
+                supported: vec!["low".to_owned(), "medium".to_owned(), "high".to_owned(),],
+            },
+            "the child starts on its own default and declares its own levels"
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     fn tempdir(name: &str) -> std::path::PathBuf {
@@ -1394,6 +1547,7 @@ mod tests {
             cwd: dir.clone(),
             asked: Mutex::new(Vec::new()),
             ended: std::sync::Arc::new(Mutex::new(Vec::new())),
+            reasoning: crate::config::ReasoningProfile::default(),
         });
         let record = std::sync::Arc::new(Record::default());
         let handle = CurrentSession::handle(
@@ -1442,6 +1596,7 @@ mod tests {
                 cwd: dir.clone(),
                 asked: Mutex::new(Vec::new()),
                 ended: std::sync::Arc::new(Mutex::new(Vec::new())),
+                reasoning: crate::config::ReasoningProfile::default(),
             }),
             session.emitter().clone(),
             Children::new(),
@@ -1492,6 +1647,7 @@ mod tests {
             cwd: dir.clone(),
             asked: Mutex::new(Vec::new()),
             ended: std::sync::Arc::new(Mutex::new(Vec::new())),
+            reasoning: crate::config::ReasoningProfile::default(),
         });
         let record = std::sync::Arc::new(Record::default());
         let handle = CurrentSession::handle(
@@ -1756,6 +1912,7 @@ mod tests {
             cwd: dir.clone(),
             asked: Mutex::new(Vec::new()),
             ended: std::sync::Arc::new(Mutex::new(Vec::new())),
+            reasoning: crate::config::ReasoningProfile::default(),
         });
         let handle = CurrentSession::handle(
             Hosting::new("sess_parent".into(), 0, &dir).with_identity(Identity::created()),
@@ -1812,6 +1969,7 @@ mod tests {
             cwd: dir.clone(),
             asked: Mutex::new(Vec::new()),
             ended: std::sync::Arc::new(Mutex::new(Vec::new())),
+            reasoning: crate::config::ReasoningProfile::default(),
         });
         let redaction = RedactionBoundary::new(Some(Arc::new(KnownRedactor)), None)
             .with_seeds(["sk-inherited"]);
@@ -2082,6 +2240,7 @@ mod tests {
                 cwd: cwd.to_path_buf(),
                 asked: Mutex::new(Vec::new()),
                 ended: std::sync::Arc::new(Mutex::new(Vec::new())),
+                reasoning: crate::config::ReasoningProfile::default(),
             }),
             emitter: Emitter::new(std::sync::Arc::new(DiscardEvents)),
             children: Children::new(),
@@ -2163,6 +2322,7 @@ mod tests {
             reentrant(current.interrupt().await),
             reentrant(current.wait_idle().await),
             reentrant(current.set_model("other/model").await),
+            reentrant(current.set_reasoning(Some("high")).await),
         ] {
             assert!(
                 refusal.starts_with("session sess_parent is running the command that asked"),
@@ -2196,6 +2356,7 @@ mod tests {
             not_a_surface(child.interrupt().await),
             not_a_surface(child.wait_idle().await),
             not_a_surface(child.set_model("other/model").await),
+            not_a_surface(child.set_reasoning(Some("high")).await),
         ] {
             assert!(
                 message.contains("driven by the ask that started it"),

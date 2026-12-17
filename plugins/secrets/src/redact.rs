@@ -1230,6 +1230,7 @@ mod tests {
 
         let mut request = ModelRequest {
             system_prompt: "system speaks stored-secret-value".to_owned(),
+            reasoning_effort: None,
             messages: vec![
                 Message::User {
                     content: vec![ContentPart::Text {
@@ -1305,6 +1306,7 @@ mod tests {
             executor: "local".to_owned(),
             servo_version: "test".to_owned(),
             system_prompt_sha256: Sha256Hex::new("abc"),
+            reasoning_effort: None,
         };
         let outcome = hook
             .call(&mut HookEvent::SessionStart { session: &info }, &ctx)
@@ -1493,6 +1495,7 @@ mod tests {
         let clean_raw = r#"{"z":1,"command":"echo clean"}"#;
         let mut request = ModelRequest {
             system_prompt: "system".to_owned(),
+            reasoning_effort: None,
             messages: vec![Message::Assistant {
                 content: "running".to_owned(),
                 reasoning: None,
