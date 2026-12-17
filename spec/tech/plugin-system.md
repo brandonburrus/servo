@@ -22,22 +22,22 @@ sequenceDiagram
   participant R as Registry
   participant P as Plugin
   participant S as Session
-  CLI->>CLI: load config, compute enabled set
+  CLI->>CLI: load config structurally, compute enabled set
   loop each enabled plugin (static list order)
     CLI->>P: manifest()
     CLI->>P: register(&mut Registry, &PluginConfig)
-    P->>R: add commands / hooks / prompt blocks / frontends / ...
-    Note over P,R: providers and context policies are planned
+    P->>R: add commands / hooks / prompts / frontends / providers / executors / policies / external commands
   end
-  CLI->>R: validate (names, required capabilities)
+  CLI->>R: validate (names, duplicate ids, selected provider/executor ids)
   R-->>CLI: frozen Registry (Arc)
   CLI->>S: create/resume session with Registry
   S->>P: hooks.session_start(...)
   Note over S,P: hooks, commands, policies invoked during turns
+  S->>S: /reload: rebuild fresh PluginSet and call register again
   S->>P: hooks.session_end(...)
 ```
 
-- The registry is **frozen** after validation. Plugins cannot add contributions at runtime. Dynamic sets, such as MCP tools discovered after connect, live *inside* one command (`mcp-<server>`), not as new commands.
+- The registry is **frozen** per `PluginSet`: at startup and again on an explicit session reload (`S131`). `Plugin::register` must therefore tolerate being called again; a reload builds a fresh plugin set and swaps it only after the whole refresh succeeds. Plugins cannot add contributions between turns. Dynamic sets, such as MCP tools discovered after connect, live *inside* one command (`mcp-<server>`), not as new commands.
 - Plugin state lives in the plugin struct (shared across sessions in the process) or in per-session state obtained through `SessionCtx::with_state`. That is a type map keyed by plugin id, created lazily.
 
 ### What the host enforces at startup
@@ -78,7 +78,7 @@ impl Registry {
     pub fn hook(&mut self, point: HookPoint, h: Arc<dyn Hook>);
     pub fn slash_command(&mut self, s: Arc<dyn SlashCommand>);
     pub fn prompt(&mut self, p: Arc<dyn PromptContribution>);
-    pub fn provider(&mut self, p: Arc<dyn Provider>);
+    pub fn provider(&mut self, p: Arc<dyn ProviderFactory>);
     pub fn executor(&mut self, e: Arc<dyn ExecutorFactory>);
     pub fn context_policy(&mut self, c: Arc<dyn ContextPolicy>);
     pub fn frontend(&mut self, f: Arc<dyn Frontend>);
@@ -87,7 +87,7 @@ impl Registry {
 }
 ```
 
-**Built now:** `command`, `hook`, `prompt`, `slash_command`, `executor`, `frontend`, `secret_store`, and `redactor`, plus `with_priority`, `plugin_id`, and `into_contributions`. Executor factories are keyed by executor id and duplicate ids are rejected at startup. The other methods shown are planned: `external_command` (a separate executable), `provider`, and `context_policy`.
+**Built now:** `command`, `external_command`, `hook`, `prompt`, `slash_command`, `provider`, `executor`, `context_policy`, `frontend`, `secret_store`, and `redactor`, plus `with_priority`, `plugin_id`, and `into_contributions`. Provider factories are keyed by `api`, executor factories by `sandbox.mode`, context policies by id, and external commands by command name; duplicate ids and duplicate names are rejected at startup naming both plugins. A configured `providers.*.api` or `sandbox.mode` is validated against the enabled registrations after structural config loading, and the error names the configured key and the registered ids. Context-policy selection stays host code: the host prefers the registered `identity` policy and otherwise takes the first enabled registration; there is no `context.policy` config key.
 
 **Names are checked once, at startup.** A slash command's name and every one of its aliases share one namespace across the whole build, because that is what a person types; a name, an alias, and another command's spelling collide as one error naming both plugins. Frontend IDs share a separate namespace. Each surface is a command rather than a flag or config key: bare `servo` and `servo session resume` request `tui`, `servo app` requests the desktop surface, and `servo web` requests the web surface. A `--frontend` option and a config key were both rejected, because a surface that does not exist is then a parse error instead of a runtime refusal. Frontend IDs reuse the command-name shape, because a surface is named on a command line and one vocabulary for what can be named is easier to hold. Slash spellings are not held to it: a spelling is only ever typed after a `/` and never resolved on `PATH`, so it has no reason to be shaped like a program. Its shape is the character set a person can type — lower case letters, digits, and hyphens, 1-32 characters, starting with a letter — which is why `q` is not a command name but `/q` is a spelling `/quit` carries. Each of these refuses startup with a problem and a how-to-fix line, the way two commands with one name already do.
 
@@ -100,6 +100,7 @@ pub struct CommandSpec {
     pub name: String,       // ^[a-z][a-z0-9-]{1,31}$
     pub summary: String,    // index line: when to use it; ≤60 words (warned)
     pub help: String,       // full `--help` text
+    pub env_allowlist: Vec<String>, // extra caller variables, beyond SERVO_*; default empty
 }
 
 #[async_trait]
@@ -126,6 +127,8 @@ pub struct CommandIo { /* stdout(), stderr(): AsyncWrite streaming back over the
 - `servo`, `bash`, and the binary's own program name cannot be installed as names. The shim directory is the first `PATH` entry the session's shell sees, so a `servo` shim would replace the harness binary the model is told to call, a shim named after a downstream binary (such as `servo-fixture`) would be read as starting the CLI rather than running the command, and a `bash` shim would replace the shell every tool call runs through. All are startup errors.
 - A name `bash` answers itself — `echo`, `printf`, `test`, and the rest of its builtins, or a word it parses as syntax such as `if`, `for`, or `time` — is a startup warning, not an error. The shim is installed and unreachable: the shell answers the name itself, so the command looks hosted and never runs. A command that shadows an ordinary binary (`cat`, `git`) is allowed and does shadow it, which is the point of being able to install one.
 - A summary over 60 words is a warning, not a failure: the session starts and says so on stderr. The command still works; only the index line is over its budget. A summary with no words at all also warns, since the index then lists the name with nothing about when to reach for it.
+- **Environment forwarding is filtered on the host.** A shim forwards its caller environment in `command.invoke`; the dispatcher keeps only `SERVO_*` names plus the command spec's `env_allowlist`, and the external-command runner applies the same filter again. Allowlist entries must match `^[A-Za-z_][A-Za-z0-9_]*$`, be unique, and may not start with `SERVO_` (those are always present). Values never reach a log or an error from the filter.
+- **External executables.** `Registry::external_command(spec, program)` registers an absolute executable path on the same command path as an in-process command. Validation checks the command-name rules, collisions with commands and other external commands (naming both plugins), the reserved names (`servo`, `bash`, and the binary's own program name), the env allowlist, and that the path is an existing executable file. The host wraps it as a `Command` whose invocation runs directly through the session's selected `Executor::spawn` — exact argv, no shell, caller cwd, the filtered environment, stdin, merged streamed output, exit status, process-group guard, and cancellation/reap semantics. `--help`/`-h` interception still happens in the dispatcher before the executable runs. A missing or non-executable file is a clear command error naming the command and path.
 - Hosted invocations run on a separate runtime. A command can use `session.spawn(...)` but cannot drive its **own** session while its turn is waiting for that command. A reentrant `ask` returns `Error::Reentrant`.
 - Each invocation emits a `command.invoked`/`command.finished` event pair nested under the active `tool.started`. That gives the log and traces a `servo.command` span. The recorded `name` and `argv` are redacted before the event is committed while the command still runs the original arguments.
 - A shim holds its connection open until the answer arrives. If it disconnects first — killed, or the pipeline it was in ended — the invocation is aborted and its `command.finished` records exit code 1: the answer has nowhere to go, so the command must not keep running for a session that is not watching.
@@ -183,6 +186,8 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 - **One plugin's bad value is not the session's.** A default value is built outside the lock and then inserted, and every lock read recovers a poisoned guard, so a `Default` that panics costs that one `with_state` call and leaves the rest of the map usable.
 
 **Config shape:** a plugin is configured under a top-level entry keyed by its id, with no `plugin` or `plugins` wrapper. The host reserves `disabled` and `hook_timeout_s` in every entry; an external plugin will use host-owned `command` and `args` in the same top-level shape (no TOML `[[external]]` table), but until the subprocess host ships (`F53`/`S142`) entries setting either field are rejected with a hint naming that ownership. Project config may set plugin entries only after the project is trusted (`F37`, [ADR-0017](../adr/0017-project-trust-store.md)); an untrusted project's gated keys are refused headlessly, asked about in the TUI's startup question box, or skipped per `trust.deny_behavior`, and the project's plugin block is shape-validated only once trust applies.
+
+**Administration and enable/disable (`S355`/`S356`).** Core owns the shared listing, refusal, validation, JSONC writer, and applicability logic used by `servo plugin ls|enable|disable` and the TUI `/plugin` command. A listing includes every contribution kind — commands, hooks, prompts, slash commands, frontends, secret stores, redactors, executors, providers, context policies, and external commands — and is built from the installed plugin list, so a disabled plugin is still named with nothing under it. Enabling removes `<id>.disabled`; disabling writes `<id>.disabled = true` as a surgical JSONC edit that preserves comments, formatting, trailing commas, and unrelated settings, writes atomically via temp+rename in the same directory, creates missing dirs/files as `0700`/`0600`, and preserves an existing file mode. Unknown and required plugins are refused before touching disk; disabling is also refused for the active frontend or a provider api, executor id, or context policy the running session uses, naming the cost. Candidate plugin-set validation runs before the write, and a post-write reload failure says the file was written. A successful toggle reports whether it applies after `/reload` (a plugin without a frontend) or in the next session (a plugin that owns a frontend).
 
 **Ordering:** ascending `priority`, then plugin id. The first `Stop` or `Deny` short-circuits the remaining hooks at that point. Mutations are visible to later hooks.
 
@@ -269,8 +274,8 @@ pub struct FrontendStart {
 - **The index is built from the registered commands**, one line per command `- <name>: <summary>`, ordered by `Manifest::priority` ascending and then by name. The host collapses whitespace in a summary, so a summary may be wrapped in the source and still be one index line. A block that renders nothing leaves no separator behind.
 - **Separators are attributed to the block they introduce**, so the per-contribution byte counts add up to the prompt's size exactly.
 - **`PromptEnv` is the whole vocabulary a contribution may render.** Every field is fixed for the session's lifetime: the prompt is built once and hashed into `session.created`, so a contribution that rendered a clock or a live metric would make two identical sessions differ and defeat provider prompt caching. Anything time-varying belongs in a tool result or a user message.
-- **Slash commands** are frontend-agnostic. `FrontendServices` gives them `print(markdown)`, `ask(question) -> answer` for free text, `pick(title, items: Vec<PickItem>) -> Option<usize>` for a choice, `manager()`, `switch_to(session)`, `slash_commands()`, `slash_aliases()`, and `quit()`; `open_view(view)` is planned with canvases. `PickItem` is a label, an optional second line, and an optional `trailing` column drawn at the right edge and dimmed — the id of what the label names, added with `with_trailing()` and defaulted to absent, so a frontend that draws nothing there still compiles. A pick is interactive wherever the frontend can be: it draws the list, moves it with `j`/`k` and Up/Down, takes the row on `Enter` or Space, and answers `None` on Esc, so a command offers rows rather than asking for a number to be typed. `slash_aliases()` is the other spellings each command answers to, by the command's own name, because routing wants an alias collapsed onto the command while a listing wants it named on that command's row. Each frontend implements those its own way. A command prints to the person, not to the model, so nothing it shows is committed to the log. The TUI's built-ins (`/help`, `/new`, `/resume`, `/model`, `/quit`, with `/exit` an alias of `/quit`) are registered by the TUI plugin itself. `/system-prompt` is planned.
-- **Context policy:** exactly one is active. The current behavior is the identity view. Policy selection is part of the context management work. Policies compose by wrapping explicitly, not through the registry. An auto-compaction policy, for example, delegates to the edit-applying policy.
+- **Slash commands** are frontend-agnostic. `FrontendServices` gives them `print(markdown)`, `ask(question) -> answer` for free text, `pick(title, items: Vec<PickItem>) -> Option<usize>` for a choice, `manager()`, `switch_to(session)`, `slash_commands()`, `slash_aliases()`, and `quit()`; `open_view(view)` is planned with canvases. `PickItem` is a label, an optional second line, and an optional `trailing` column drawn at the right edge and dimmed — the id of what the label names, added with `with_trailing()` and defaulted to absent, so a frontend that draws nothing there still compiles. A pick is interactive wherever the frontend can be: it draws the list, moves it with `j`/`k` and Up/Down, takes the row on `Enter` or Space, and answers `None` on Esc, so a command offers rows rather than asking for a number to be typed. `slash_aliases()` is the other spellings each command answers to, by the command's own name, because routing wants an alias collapsed onto the command while a listing wants it named on that command's row. Each frontend implements those its own way. A command prints to the person, not to the model, so nothing it shows is committed to the log. The TUI's built-ins (`/help`, `/new`, `/resume`, `/model`, `/sandbox`, `/reload`, `/plugin`, `/quit`, with `/exit` and `/q` aliases of `/quit`) are registered by the TUI plugin itself. `/system-prompt` is planned.
+- **Context policy:** the host selects one registered `ContextPolicy` per session and threads it into the request-building point. The default is the identity view; selection prefers the registered `identity` policy, then the first enabled registration, and stays host code with no `context.policy` config key. The selected policy is swapped on `/reload` with the rest of the session wiring. Policies compose by wrapping explicitly, not through the registry. An auto-compaction policy, for example, delegates to the edit-applying policy.
 
 ## Session API
 
@@ -333,6 +338,14 @@ pub trait SessionHandle: Send + Sync {
     async fn interrupt(&self) -> Result<()>;
     async fn wait_idle(&self) -> Result<TurnOutcome>;
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
+    async fn reload(&self) -> Result<ReloadReport>;
+}
+
+pub struct ReloadReport {
+    pub system_prompt_sha256: Sha256Hex,
+    pub system_prompt_blob: BlobRef,
+    pub plugins: Vec<PluginRef>,
+    pub slash_commands: Vec<Arc<dyn SlashCommand>>,
 }
 
 pub enum StreamItem {
@@ -374,6 +387,7 @@ pub struct ForkSpec {
 - **A closed session is over for everything watching it.** `close` waits for the teardown and returns its result, including a log that could not be finished; the turns queued behind the one that was running never run; `wait_idle` reports the session ended instead of the turn it ended on; and every `subscribe` stream ends. A stream that waited on events a finished session can no longer send would be a surface hanging on a session that is gone.
 - **`interrupt` on an idle session is not an error.** A cancel key and a signal both land here without knowing what the session was doing, so it is a no-op rather than a race for the caller to lose.
 - **`set_model` reads the same names `-m` does** and reports the resolved `provider/model/api`, because a switch may cross encoders and the transcript is Servo's own.
+- **`reload` is explicit and all-or-nothing (`S131`).** A host `SessionRefresher` re-reads config/environment and builds a fresh `PluginSet`, re-rendered prompt, hooks, command table, slash commands, provider, executor, and context policy while keeping the session's current model/provider selector. The refresh is refused while a turn or hosted command is active. Before anything swaps, prompt bytes are stored, replacement shims are prepared, and (for a started session) `session.reloaded{system_prompt_sha256, system_prompt_blob, plugins}` is committed; a failure at any step rolls back prepared commands and leaves the old prompt, plugins, hooks, commands, provider, executor, and policy untouched. The active frontend stays, and `FrontendServices::replace_slash_commands` installs the rebuilt list for later input while a running command keeps its own `Arc`. A newly created dispatcher is bound and shimmed during preparation but accepts only after the commit; a failed commit removes its socket and shims.
 - **A child is an ordinary session.** It gets its own directory beside the parent's, its own log, its own provider connection, and its own `bin/` with a dispatcher token of its own; the store records `parent_id` and `depth` in its meta, and the parent's log records `child.spawned{child_id, kind, spec}`. Nothing about a child is special-cased in the loop, so resuming it, listing it, and reading its log work the way they do for the session a person started.
 - **`spawn` runs the task it was given.** A plugin asking a child for work almost always wants the answer to it, so `spawn` does not return until that first turn is over and hands back both the reply and a handle for later turns (`ask`). The turns of one child are serialized by the task that owns it, so two handles asking at once queue rather than interleave.
 - **The handle for the session a command runs inside cannot be asked.** A turn of that session is what is waiting for the command, so `ask` returns `Error::Reentrant` instead of deadlocking. The refusal follows the session rather than the handle: a plugin that kept the handle on a child it started, and whose command then runs inside that child, is asking the session it is already in, so that ask is refused the same way. The dispatcher puts the id of the session it hosts in scope for the command's task, which is what the handle compares against. `spawn` works either way, because a child is a different session.
@@ -435,7 +449,7 @@ job kill <id>                         SIGTERM group, 2s, SIGKILL
 
 ### `hello` command (fixture)
 
-Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-plugin`, which only the unpublished `servo-agent-e2e` fixture binary `servo-fixture` links; the published `servo-agent` crate has no dependency on it, so the hello test cannot pass by accident in a build that would ship without it. Its summary is `Greet someone; use to verify plugin commands work.` and `hello <name>` prints `hello, <name>`. Its stdin, if present, is echoed after the greeting so tests can cover piped input. It also contributes one prompt block at order 50, which is what proves the index lands after a plugin's own block and not before it.
+Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-plugin`, which only the unpublished `servo-agent-e2e` fixture binary `servo-fixture` links; the published `servo-agent` crate has no dependency on it, so the hello test cannot pass by accident in a build that would ship without it. Its summary is `Greet someone; use to verify plugin commands work.` and `hello <name>` prints `hello, <name>`. Its stdin, if present, is echoed after the greeting so tests can cover piped input. It also contributes one prompt block at order 50, which is what proves the index lands after a plugin's own block and not before it; in addition it registers a fixture provider factory, an executor factory, a context policy, and an external `fixture-ext` command so the E2E suite can prove every F47 contribution kind through a real binary.
 
 ## Adapters
 

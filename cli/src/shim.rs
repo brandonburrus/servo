@@ -263,27 +263,30 @@ impl Client {
     }
 }
 
-/// The environment a command is told about: `SERVO_*` only.
+/// The caller's environment, forwarded for the session to filter.
 ///
-/// Everything else is the session's, and sending it would let one command see
-/// variables it was never given.
+/// The session keeps only `SERVO_*` and the names the invoked command's
+/// allowlist grants, so sending everything here lets an allowlisted command
+/// see the caller's value without trusting the shim to decide what is visible.
 fn session_env() -> std::collections::BTreeMap<String, String> {
     from_env(std::env::vars_os())
 }
 
-/// The `SERVO_*` entries of `vars`.
+/// The entries of `vars` the host may pass to an invoked command.
 ///
-/// Decoded lossily rather than with `std::env::vars`, which panics on a value
-/// that is not UTF-8: the environment here is the user's shell's, and a `SERVO_`
-/// variable is no more UTF-8 than any other.
+/// The whole environment is forwarded; the session filters it against the
+/// command's allowlist and the `SERVO_*` names, so a caller cannot see a value
+/// the command is not granted. Decoded lossily rather than with
+/// `std::env::vars`, which panics on a value that is not UTF-8: the environment
+/// here is the user's shell's, and a name or value is no more UTF-8 than any
+/// other.
 fn from_env(
     vars: impl IntoIterator<Item = (OsString, OsString)>,
 ) -> std::collections::BTreeMap<String, String> {
     vars.into_iter()
         .filter_map(|(key, value)| {
             let key = key.into_string().ok()?;
-            key.starts_with("SERVO_")
-                .then(|| (key, value.to_string_lossy().into_owned()))
+            Some((key, value.to_string_lossy().into_owned()))
         })
         .collect()
 }
@@ -761,7 +764,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_session_variables_are_sent_and_none_of_them_have_to_be_utf8() {
+    fn the_caller_environment_is_forwarded_and_a_non_utf8_value_survives_lossily() {
         use std::os::unix::ffi::OsStringExt as _;
 
         let vars = from_env([
@@ -780,6 +783,15 @@ mod tests {
             Some("tok\u{fffd}"),
             "a session variable is sent even when its value is not text"
         );
-        assert_eq!(vars.len(), 1, "nothing else is sent, and nothing panics");
+        assert_eq!(
+            vars.get("PATH").map(String::as_str),
+            Some("/usr/bin"),
+            "the caller's environment is forwarded for the session to filter"
+        );
+        assert_eq!(
+            vars.len(),
+            2,
+            "a non-UTF-8 name is not sent, and nothing panics"
+        );
     }
 }

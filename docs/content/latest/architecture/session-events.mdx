@@ -59,7 +59,7 @@ The default view maps each event to at most one message:
 
 | Event | Contribution to the transcript |
 |---|---|
-| `session.created`, latest `session.resumed` | The system message, pointing at the stored system prompt blob. |
+| `session.created`, latest `session.reloaded`, latest `session.resumed` | The system message, pointing at the stored system prompt blob. |
 | `user.message` | A user message with its content parts. |
 | `model.response` | An assistant message with text, reasoning when present, and any tool calls. |
 | `tool.finished`, `tool.vetoed` | A tool result keyed by call ID. A vetoed call reads `denied by <plugin>: <reason>`. |
@@ -72,9 +72,10 @@ so the pair stays complete across turns and across a crash. The fold also
 tracks session status, current model, and usage from the events it reads.
 
 The system prompt is rendered once when a session starts or resumes, and again
-only when a user reloads it. Servo writes the prompt to a content-addressed blob
-and records its hash and address on `session.created` or `session.resumed`.
-The prompt never appears in `message_ids`.
+only when a user runs `/reload`. Servo writes the prompt to a content-addressed
+blob and records its hash and address on `session.created`, `session.resumed`, or
+`session.reloaded`. A failed reload writes no `session.reloaded`, so the previous
+prompt remains current. The prompt never appears in `message_ids`.
 
 ## A turn in the log
 
@@ -212,7 +213,7 @@ therefore safe to inspect.
 | `events.jsonl` | Append-only authoritative log. Committed records carry `seq` and `ts`. |
 | Transient events | `model.delta` and `tool.output` stream live and are folded into later committed events. |
 | Fold | Pure function turning events into the canonical transcript and state, shared by live and resumed sessions. |
-| System prompt | Stored once as a blob and cited by `session.created` or `session.resumed`; never part of `message_ids`. |
+| System prompt | Stored as a blob and cited by `session.created`, `session.resumed`, or `session.reloaded`; never part of `message_ids`. |
 | Request recipe | `model.request` holds enough to re-encode and verify a request; raw HTTP bodies are not stored. |
 | Reply blob | Content-addressed parsed reply written before `model.response`; raw wire bytes are not stored. |
 | Recovery | Synthetic tool results and `turn.finished` close a crashed turn; `session.resumed` and `command.reaped` record the repair. |

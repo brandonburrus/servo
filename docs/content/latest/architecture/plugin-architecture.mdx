@@ -77,7 +77,10 @@ themselves within their kind, for example prompt blocks with equal `order()` or
 hooks at the same point; it never reorders the plugin list.
 
 A plugin contributes through one registry. The host freezes the registry after
-registration, so all contributions are known before any session starts.
+registration, so all contributions are known before any session starts. An
+explicit `/reload` builds a fresh set and calls `Plugin::register` again, then
+swaps the frozen set into the session only after the whole refresh succeeds;
+contributions are never registered per turn.
 
 <Blocks>
   <Block title="Command" icon="square-terminal">
@@ -99,12 +102,23 @@ registration, so all contributions are known before any session starts.
   <Block title="Executor" icon="cog">
     A factory for one `sandbox.mode` executor id, selected per session.
   </Block>
+  <Block title="Provider factory" icon="route-arrow-right">
+    A factory for one `providers.*.api` encoding dialect, selected by config.
+  </Block>
+  <Block title="Context policy" icon="book-open">
+    A transcript view selected internally by the host; no config key.
+  </Block>
+  <Block title="External command" icon="terminal" wide>
+    An absolute executable registered on the command path, run directly through
+    the selected executor with no shell and a filtered environment.
+  </Block>
 </Blocks>
 
 Each contribution is tagged with the registering plugin's id. That tag appears in
 the prompt budget breakdown and in `servo plugin ls`. Two plugins cannot register
-the same command name, frontend id, or executor id; that is a startup error
-naming both plugins.
+the same command, slash command, frontend id, executor id, provider `api`,
+context-policy id, secret store, redactor, or external command name; that is a
+startup error naming both plugins.
 
 ### Startup checks
 
@@ -118,11 +132,15 @@ Before a contribution runs, Servo validates the installed set:
 3. Required plugins are present, and any plugin configured as `disabled: true`
    is dropped before it registers.
 4. Each enabled plugin registers in load order; the first error stops startup.
+5. Configured `providers.*.api` ids and `sandbox.mode` are validated against the
+   enabled provider and executor factories; an unknown id names the configured
+   key and registered ids.
 
 </Steps>
 
 The enabled plugin ids and versions are written into `session.created`, so a
-stored session names the build that produced it.
+stored session names the build that produced it. After a successful `/reload`,
+`session.reloaded` records the new prompt blob and enabled plugins.
 
 The `core` and `headless` plugins are required; disabling one fails startup
 because the build could not start a session or run headlessly without it. The
@@ -133,9 +151,9 @@ that is not compiled into the build is refused with the installed plugin list.
 
 A plugin does not run its own loop and does not mutate the transcript directly.
 It contributes to the fixed loop through hooks and prompt blocks, or adds a
-command, frontend, slash command, or executor factory. The SDK registry exposes
-commands, hooks, prompt contributions, frontends, slash commands, and executor
-factories. Providers remain compiled-in code behind the core's `Provider` trait.
+command, external command, frontend, slash command, executor factory, provider
+factory, or context policy. The SDK registry exposes all of those contributions.
+The agent loop, the single `bash` tool, and the canonical transcript stay in core.
 
 ## Where a new capability goes
 
@@ -148,9 +166,10 @@ factories. Providers remain compiled-in code behind the core's `Provider` trait.
     `SessionManager`; it can live outside the core and be left out of a build.
   </Block>
   <Block title="Provider or executor" icon="cog">
-    A provider is compiled-in code behind a core trait. An executor is a plugin
-    contribution: an `ExecutorFactory` registers one `sandbox.mode` id and builds
-    the `Executor` for a session. A different sandbox is a different `Executor`.
+    Both are plugin contributions. A `ProviderFactory` registers one
+    `providers.*.api` id and builds the encoder/transport for an endpoint; an
+    `ExecutorFactory` registers one `sandbox.mode` id and builds the `Executor`
+    for a session. A different sandbox is still a different `Executor`.
   </Block>
   <Block title="Shared type" icon="package">
     A type used across the boundary belongs in `servo-agent-sdk` rather than the

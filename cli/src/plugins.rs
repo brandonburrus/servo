@@ -14,10 +14,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use serde_json::Map;
-use servo_agent_core::{CorePlugin, PluginSet};
+use servo_agent_core::{CorePlugin, PluginError, PluginSet, Sources, admin};
 use servo_agent_sdk::{
-    Frontend, Manifest, Plugin, PluginConfig, RegisteredSlashCommand, Registry, Result,
-    SlashCommand,
+    Frontend, Manifest, Plugin, PluginConfig, PluginListing, PluginToggle, RegisteredSlashCommand,
+    Registry, Result, SlashCommand,
 };
 
 use crate::args::Fail;
@@ -139,6 +139,8 @@ impl Plugin for Headless {
 
 /// A surface this build can start, and the slash commands it can offer.
 pub(crate) struct Surface {
+    /// The frontend id the surface started under.
+    pub(crate) id: String,
     /// The frontend registered under the requested id.
     pub(crate) frontend: Arc<dyn Frontend>,
     /// Every slash command the build's plugins registered, in load order.
@@ -166,6 +168,7 @@ pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
         .find(|registered| registered.frontend().id() == id)
         .cloned()
         .map(|registered| Surface {
+            id: id.to_owned(),
             frontend: registered.into_frontend(),
             commands,
         })
@@ -206,9 +209,9 @@ pub(crate) fn owner(id: &str) -> Result<Option<&'static str>> {
 /// One plugin as a listing shows it.
 #[derive(Debug)]
 struct Row {
-    id: &'static str,
-    version: &'static str,
-    description: &'static str,
+    id: String,
+    version: String,
+    description: String,
     enabled: bool,
     required: bool,
     /// Command names, in registration order.
@@ -217,6 +220,54 @@ struct Row {
     hooks: Vec<(String, i32)>,
     /// Prompt block id and order.
     prompts: Vec<(String, i32)>,
+    /// Slash-command names, in registration order.
+    slash_commands: Vec<String>,
+    /// Frontend ids.
+    frontends: Vec<String>,
+    /// Secret-store ids.
+    secret_stores: Vec<String>,
+    /// Redactor ids.
+    redactors: Vec<String>,
+    /// Executor ids.
+    executors: Vec<String>,
+    /// Provider apis.
+    providers: Vec<String>,
+    /// Context-policy ids.
+    context_policies: Vec<String>,
+    /// External command names.
+    external_commands: Vec<String>,
+}
+
+impl From<PluginListing> for Row {
+    fn from(plugin: PluginListing) -> Self {
+        let contributions = plugin.contributions;
+        Self {
+            id: plugin.id,
+            version: plugin.version,
+            description: plugin.description,
+            enabled: plugin.enabled,
+            required: plugin.required,
+            commands: contributions.commands,
+            hooks: contributions
+                .hooks
+                .into_iter()
+                .map(|hook| (hook.point, hook.priority))
+                .collect(),
+            prompts: contributions
+                .prompts
+                .into_iter()
+                .map(|prompt| (prompt.id, prompt.order))
+                .collect(),
+            slash_commands: contributions.slash_commands,
+            frontends: contributions.frontends,
+            secret_stores: contributions.secret_stores,
+            redactors: contributions.redactors,
+            executors: contributions.executors,
+            providers: contributions.providers,
+            context_policies: contributions.context_policies,
+            external_commands: contributions.external_commands,
+        }
+    }
 }
 
 /// `servo plugin ls`: every plugin this build links, in load order.
@@ -238,42 +289,140 @@ pub(crate) fn ls(json: bool) -> Result<u8, Fail> {
     Ok(0)
 }
 
+/// `servo plugin enable|disable <name>`.
+pub(crate) fn set(name: &str, enabled: bool, json: bool) -> Result<u8, Fail> {
+    let sources = Sources::from_process()
+        .map_err(crate::app::fail_from)?
+        .with_project_config(servo_agent_core::ProjectConfigPolicy::RequireTrust);
+    let setup = servo_agent_core::load_prompt_config(&sources).map_err(crate::app::fail_from)?;
+    let set = load_unvalidated(&setup).map_err(crate::app::fail_plugin)?;
+    let runtime = admin::runtime_view_parts(
+        setup.runtime.default_provider_api().as_deref(),
+        Some(setup.runtime.sandbox_mode()),
+        &set,
+        None,
+    );
+    let reload_sources = sources.clone();
+    let toggle = admin::set_enabled(
+        admin::ToggleRequest {
+            sources: &sources,
+            set: &set,
+            id: name,
+            enabled,
+            required: REQUIRED,
+            runtime: &runtime,
+        },
+        || validate_candidate(&setup, name, enabled),
+        || {
+            let (_, set) = load_validated(&reload_sources)?;
+            Ok(set)
+        },
+    )
+    .map_err(|error| Fail::new(error.problem(), error.hint()))?;
+    if json {
+        println!("{}", toggle_json(&toggle));
+    } else {
+        print!("{}", render_toggle(&toggle, enabled));
+    }
+    Ok(0)
+}
+
+/// Load the plugin set without checking the selected provider and executor.
+///
+/// A listing and a toggle have to work even when the configuration names an
+/// unregistered provider or executor, so enabling the plugin that supplies it can
+/// repair the config. Validation happens on the candidate and after the write.
+pub(crate) fn load_unvalidated(
+    setup: &servo_agent_core::PromptSetup,
+) -> Result<PluginSet, PluginError> {
+    PluginSet::load(&builtins(), &setup.plugins, REQUIRED, program())
+}
+
+/// Load and validate the plugin set for a config read without a model.
+pub(crate) fn load_set(setup: &servo_agent_core::PromptSetup) -> Result<PluginSet, PluginError> {
+    load_settings(&setup.plugins, &setup.runtime)
+}
+
+fn load_settings(
+    settings: &servo_agent_core::PluginSettings,
+    runtime: &servo_agent_core::RuntimeSelection,
+) -> Result<PluginSet, PluginError> {
+    let set = PluginSet::load(&builtins(), settings, REQUIRED, program())?;
+    set.validate_runtime(runtime)?;
+    Ok(set)
+}
+
+/// Load a config from disk and validate its plugin set against its provider and
+/// executor selections.
+pub(crate) fn load_validated(
+    sources: &Sources,
+) -> Result<(servo_agent_core::PromptSetup, PluginSet), PluginError> {
+    let setup = servo_agent_core::load_prompt_config(sources)
+        .map_err(|error| PluginError::new(error.problem(), error.hint()))?;
+    let set = load_set(&setup)?;
+    Ok((setup, set))
+}
+
+/// Validate the plugin set a toggle would produce before the config is written.
+pub(crate) fn validate_candidate(
+    setup: &servo_agent_core::PromptSetup,
+    id: &str,
+    enabled: bool,
+) -> Result<(), PluginError> {
+    let mut settings = setup.plugins.clone();
+    if enabled {
+        if let Some(entry) = settings.get_mut(id) {
+            entry.remove("disabled");
+        }
+    } else {
+        settings
+            .entry(id.to_owned())
+            .or_default()
+            .insert("disabled".to_owned(), serde_json::Value::Bool(true));
+    }
+    load_settings(&settings, &setup.runtime).map(|_| ())
+}
+
+fn toggle_json(toggle: &PluginToggle) -> String {
+    let row = Row::from(toggle.plugin.clone());
+    let mut value: serde_json::Value =
+        serde_json::from_str(&row.json()).expect("a listing row is a JSON object");
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "config_path".to_owned(),
+            serde_json::json!(toggle.config_path),
+        );
+        object.insert("changed".to_owned(), serde_json::json!(toggle.changed));
+        object.insert("apply".to_owned(), serde_json::json!(toggle.apply.as_str()));
+    }
+    value.to_string()
+}
+
+fn render_toggle(toggle: &PluginToggle, enabled: bool) -> String {
+    let verb = if enabled { "enabled" } else { "disabled" };
+    let state = if toggle.changed {
+        format!("{verb} `{}`", toggle.plugin.id)
+    } else if enabled {
+        format!("`{}` is already enabled", toggle.plugin.id)
+    } else {
+        format!("`{}` is already disabled", toggle.plugin.id)
+    };
+    let mut text = state;
+    if let Some(path) = &toggle.config_path {
+        text.push_str(&format!(" in {path}"));
+    }
+    text.push_str(&format!("; takes effect {}\n", toggle.apply.as_str()));
+    if toggle.changed {
+        text.push_str(&render_table(&[Row::from(toggle.plugin.clone())]));
+    }
+    text
+}
+
 /// What each installed plugin contributes, attributed back to it.
 fn rows(set: &PluginSet) -> Vec<Row> {
-    set.installed()
-        .iter()
-        .map(|installed| {
-            let id = installed.manifest.id;
-            let mut row = Row {
-                id,
-                version: installed.manifest.version,
-                description: installed.manifest.description,
-                enabled: installed.enabled,
-                required: REQUIRED.contains(&id),
-                commands: Vec::new(),
-                hooks: Vec::new(),
-                prompts: Vec::new(),
-            };
-            for registered in set.commands() {
-                if registered.plugin() == id {
-                    row.commands.push(registered.spec().name.clone());
-                }
-            }
-            for registered in set.hooks() {
-                if registered.plugin() == id {
-                    let hook = registered.hook();
-                    row.hooks
-                        .push((hook.point().as_str().to_owned(), hook.priority()));
-                }
-            }
-            for registered in set.contributions().prompts() {
-                if registered.plugin() == id {
-                    let block = registered.contribution();
-                    row.prompts.push((block.id().to_owned(), block.order()));
-                }
-            }
-            row
-        })
+    admin::listing(set, REQUIRED)
+        .into_iter()
+        .map(Row::from)
         .collect()
 }
 
@@ -285,6 +434,12 @@ fn render_table(rows: &[Row]) -> String {
         "COMMANDS",
         "HOOKS",
         "PROMPTS",
+        "SLASH",
+        "FRONTENDS",
+        "PROVIDERS",
+        "EXECUTORS",
+        "POLICIES",
+        "EXTERNAL",
         "DESCRIPTION",
     ]
     .map(str::to_owned)
@@ -293,8 +448,8 @@ fn render_table(rows: &[Row]) -> String {
         .iter()
         .map(|row| {
             vec![
-                row.id.to_owned(),
-                row.version.to_owned(),
+                row.id.clone(),
+                row.version.clone(),
                 row.state(),
                 column(&row.commands),
                 column(
@@ -309,7 +464,13 @@ fn render_table(rows: &[Row]) -> String {
                         .map(|(id, order)| format!("{id}@{order}"))
                         .collect::<Vec<_>>(),
                 ),
-                row.description.to_owned(),
+                column(&row.slash_commands),
+                column(&row.frontends),
+                column(&row.providers),
+                column(&row.executors),
+                column(&row.context_policies),
+                column(&row.external_commands),
+                row.description.clone(),
             ]
         })
         .collect();
@@ -336,10 +497,6 @@ impl Row {
     }
 
     /// The row as one JSON object, on one line.
-    ///
-    /// A hook is its point and priority, a prompt block its id and order: those
-    /// are the fields that decide what the contribution does, and a name alone
-    /// would leave a script to guess where in the sequence it lands.
     fn json(&self) -> String {
         let hooks: Vec<serde_json::Value> = self
             .hooks
@@ -360,6 +517,14 @@ impl Row {
             "commands": self.commands,
             "hooks": hooks,
             "prompts": prompts,
+            "slash_commands": self.slash_commands,
+            "frontends": self.frontends,
+            "secret_stores": self.secret_stores,
+            "redactors": self.redactors,
+            "executors": self.executors,
+            "providers": self.providers,
+            "context_policies": self.context_policies,
+            "external_commands": self.external_commands,
         })
         .to_string()
     }
@@ -513,6 +678,12 @@ mod tests {
                 "COMMANDS",
                 "HOOKS",
                 "PROMPTS",
+                "SLASH",
+                "FRONTENDS",
+                "PROVIDERS",
+                "EXECUTORS",
+                "POLICIES",
+                "EXTERNAL",
                 "DESCRIPTION"
             ]
         );
@@ -522,13 +693,12 @@ mod tests {
             .find(|line| line.starts_with("headless"))
             .expect("headless is listed");
         assert_eq!(
-            headless.split_whitespace().take(7).collect::<Vec<_>>(),
+            headless.split_whitespace().take(6).collect::<Vec<_>>(),
             [
                 "headless",
                 env!("CARGO_PKG_VERSION"),
                 "on",
                 "(required)",
-                "-",
                 "-",
                 "-"
             ],
@@ -691,5 +861,141 @@ mod tests {
         let commands = row(&rows, "commands");
         assert!(!commands.required, "the plugin is optional");
         assert_eq!(commands.commands, ["first", "second"]);
+    }
+
+    #[test]
+    fn a_listing_row_json_carries_every_contribution_kind() {
+        let listing = PluginListing {
+            id: "alpha".to_owned(),
+            version: "1.2.3".to_owned(),
+            description: "test plugin".to_owned(),
+            enabled: true,
+            required: false,
+            contributions: servo_agent_sdk::PluginContributionsListing {
+                commands: vec!["run".to_owned()],
+                hooks: vec![servo_agent_sdk::HookListing {
+                    point: "session.start".to_owned(),
+                    priority: 3,
+                }],
+                prompts: vec![servo_agent_sdk::PluginPromptListing {
+                    id: "block".to_owned(),
+                    order: 10,
+                }],
+                frontends: vec!["tui".to_owned()],
+                slash_commands: vec!["thing".to_owned()],
+                secret_stores: vec!["store".to_owned()],
+                redactors: vec!["redactor".to_owned()],
+                executors: vec!["mode".to_owned()],
+                providers: vec!["api".to_owned()],
+                context_policies: vec!["policy".to_owned()],
+                external_commands: vec!["ext".to_owned()],
+            },
+        };
+        let row = Row::from(listing.clone());
+        let value: serde_json::Value = serde_json::from_str(&row.json()).expect("a JSON object");
+        assert_eq!(value["id"], "alpha");
+        assert_eq!(value["enabled"], true);
+        assert_eq!(value["required"], false);
+        assert_eq!(value["commands"], serde_json::json!(["run"]));
+        assert_eq!(
+            value["hooks"],
+            serde_json::json!([{"point": "session.start", "priority": 3}])
+        );
+        assert_eq!(
+            value["prompts"],
+            serde_json::json!([{"id": "block", "order": 10}])
+        );
+        assert_eq!(value["slash_commands"], serde_json::json!(["thing"]));
+        assert_eq!(value["frontends"], serde_json::json!(["tui"]));
+        assert_eq!(value["secret_stores"], serde_json::json!(["store"]));
+        assert_eq!(value["redactors"], serde_json::json!(["redactor"]));
+        assert_eq!(value["executors"], serde_json::json!(["mode"]));
+        assert_eq!(value["providers"], serde_json::json!(["api"]));
+        assert_eq!(value["context_policies"], serde_json::json!(["policy"]));
+        assert_eq!(value["external_commands"], serde_json::json!(["ext"]));
+    }
+
+    #[test]
+    fn a_toggle_reports_what_changed_where_and_when_it_applies() {
+        let listing = PluginListing {
+            id: "alpha".to_owned(),
+            version: "1.2.3".to_owned(),
+            description: "test".to_owned(),
+            enabled: false,
+            required: false,
+            contributions: servo_agent_sdk::PluginContributionsListing::default(),
+        };
+        let toggle = PluginToggle {
+            plugin: listing,
+            config_path: Some("/home/me/.servo/config.json".to_owned()),
+            changed: true,
+            apply: servo_agent_sdk::PluginApply::Reload,
+        };
+        let text = render_toggle(&toggle, false);
+        assert!(text.contains("disabled `alpha`"), "{text}");
+        assert!(text.contains("/home/me/.servo/config.json"), "{text}");
+        assert!(text.contains("after /reload"), "{text}");
+        assert!(text.contains("ID"), "the resulting row is printed: {text}");
+
+        let unchanged = PluginToggle {
+            changed: false,
+            ..toggle.clone()
+        };
+        let text = render_toggle(&unchanged, false);
+        assert!(text.contains("already disabled"), "{text}");
+        assert!(!text.contains("ID"), "no row is repeated: {text}");
+        let text = render_toggle(
+            &PluginToggle {
+                plugin: PluginListing {
+                    enabled: true,
+                    ..unchanged.plugin.clone()
+                },
+                changed: false,
+                ..unchanged
+            },
+            true,
+        );
+        assert!(text.contains("already enabled"), "{text}");
+
+        let json: serde_json::Value =
+            serde_json::from_str(&toggle_json(&toggle)).expect("one JSON object");
+        assert_eq!(json["id"], "alpha");
+        assert_eq!(json["changed"], true);
+        assert_eq!(json["apply"], "after /reload");
+        assert_eq!(json["config_path"], "/home/me/.servo/config.json");
+    }
+
+    #[test]
+    fn listing_works_without_selection_validation_but_set_rejects_it() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("config.json");
+        std::fs::write(
+            &path,
+            r#"{"model":{"default":"local/gpt"},"providers":{"local":{"api":"unknown_api","base_url":"http://x"}},"sandbox":{"mode":"none"}}"#,
+        )
+        .expect("write");
+        let sources = Sources::new(dir.path()).with_user_config(&path);
+        let setup =
+            servo_agent_core::load_prompt_config(&sources).expect("structural config loads");
+        let set = load_unvalidated(&setup).expect("listing needs no runtime validation");
+        assert!(
+            admin::listing(&set, REQUIRED)
+                .iter()
+                .any(|row| row.id == "core")
+        );
+        let error = load_set(&setup).expect_err("unknown provider api is rejected");
+        assert!(error.problem().contains("unknown_api"), "{error}");
+        let error = validate_candidate(&setup, "tui", false).expect_err("candidate is invalid too");
+        assert!(error.problem().contains("unknown_api"), "{error}");
+
+        std::fs::write(
+            &path,
+            r#"{"model":{"default":"local/gpt"},"providers":{"local":{"api":"chat_completions","base_url":"http://x","api_key_env":"K"}},"sandbox":{"mode":"none"}}"#,
+        )
+        .expect("write");
+        let setup = servo_agent_core::load_prompt_config(&sources).expect("loads");
+        load_set(&setup).expect("registered ids validate");
+        validate_candidate(&setup, "tui", false).expect("disabling tui keeps the build valid");
+        validate_candidate(&setup, "tui", true).expect("enabling tui is valid");
     }
 }

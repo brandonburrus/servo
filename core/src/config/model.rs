@@ -142,7 +142,7 @@ fn names(defined: &BTreeMap<String, ProviderConfig>) -> String {
 ///
 /// A guess only ever has to be right about the family, because a bare id whose
 /// family names a provider the user has not defined is an error either way.
-fn family(model_id: &str) -> Option<&'static str> {
+pub(super) fn family(model_id: &str) -> Option<&'static str> {
     let id = model_id.trim();
     if id.is_empty() {
         return None;

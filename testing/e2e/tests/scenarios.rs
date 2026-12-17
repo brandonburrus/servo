@@ -104,6 +104,16 @@ fn a_build_lists_its_plugins_and_what_they_contribute() {
 /// Disabling the terminal frontend leaves the headless run working, and the
 /// surface that is off says so instead of starting something else.
 #[test]
+fn a_plugin_can_be_enabled_disabled_and_listed_from_the_cli() {
+    common::run("plugin-admin");
+}
+
+#[test]
+fn a_plugin_external_command_runs_with_only_the_allowed_environment() {
+    common::run("plugin-external");
+}
+
+#[test]
 fn a_headless_run_works_with_the_tui_plugin_disabled() {
     common::run("tui-disabled");
 }

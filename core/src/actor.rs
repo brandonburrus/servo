@@ -47,6 +47,10 @@ enum Call {
         spec: String,
         reply: oneshot::Sender<Result<ModelInfo>>,
     },
+    /// Rebuild config, plugins, and wiring; refused while a turn runs.
+    Reload {
+        reply: oneshot::Sender<Result<servo_agent_sdk::ReloadReport>>,
+    },
     /// End the session, and stop driving it.
     End {
         reason: EndReason,
@@ -283,6 +287,20 @@ impl SessionHandle for Driven {
             })
             .is_err()
         {
+            return Err(gone(&"the session"));
+        }
+        answer.await.map_err(|_| gone(&"the session"))?
+    }
+
+    async fn reload(&self) -> Result<servo_agent_sdk::ReloadReport> {
+        reached_itself(&self.hosted.id())?;
+        if self.idle.busy() > 0 {
+            return Err(Error::Invalid(
+                "the session is busy; wait for the current turn to finish, then reload".to_owned(),
+            ));
+        }
+        let (reply, answer) = oneshot::channel();
+        if self.calls.send(Call::Reload { reply }).is_err() {
             return Err(gone(&"the session"));
         }
         answer.await.map_err(|_| gone(&"the session"))?
@@ -765,6 +783,14 @@ fn serve_while_running(
             Some(call)
         }
         Call::SetModel { .. } => Some(call),
+        // Idle-only: a reload mid-turn would change the prompt and wiring under
+        // the turn that is running, so it is refused at once rather than deferred.
+        Call::Reload { reply } => {
+            let _ = reply.send(Err(Error::Invalid(
+                "the session is busy; wait for the current turn to finish, then reload".to_owned(),
+            )));
+            None
+        }
     }
 }
 
@@ -805,6 +831,10 @@ async fn serve(
                 model: choice.model,
                 api: choice.api,
             }));
+            Served::Continue
+        }
+        Call::Reload { reply } => {
+            let _ = reply.send(session.reload());
             Served::Continue
         }
         // The end itself is run by `end`, which owns the child-first order and is
@@ -1940,5 +1970,65 @@ mod tests {
                 "a hosted handle answered as {refused:?}"
             );
         }
+
+        #[tokio::test]
+        async fn an_idle_reload_reaches_the_driver_and_reports_a_missing_refresher() {
+            let driven = driven(Scripted::new([]), Arc::new(Ended::default()));
+            let error = driven
+                .session
+                .reload()
+                .await
+                .expect_err("no refresher is installed");
+            assert!(error.to_string().contains("no reload wiring"), "{error}");
+            driven
+                .closer
+                .close(EndReason::Completed)
+                .await
+                .expect("the session closes");
+        }
+    }
+
+    #[tokio::test]
+    async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
+        let hosted = SessionId::from("01J0000000000000000000000A");
+        let idle = Arc::new(Idle::default());
+        let (calls, _mailbox) = mpsc::unbounded_channel();
+        let driven = Driven {
+            hosted: Arc::new(Hosted(hosted.clone())),
+            calls,
+            fanout: Fanout::new(
+                Arc::new(DiscardEvents),
+                Arc::new(DiscardEvents),
+                8,
+                Vec::new(),
+            ),
+            idle: Arc::clone(&idle),
+        };
+        idle.begin();
+        let refused = driven
+            .reload()
+            .await
+            .expect_err("a busy driver refuses reload");
+        assert!(
+            matches!(&refused, Error::Invalid(message) if message.contains("the session is busy")),
+            "{refused:?}"
+        );
+        idle.finish(None);
+
+        let mut queue = std::collections::VecDeque::new();
+        let (reply, mut answered) = oneshot::channel();
+        let held = serve_while_running(
+            Call::Reload { reply },
+            &CancellationToken::new(),
+            &Ids::new(),
+            &mut queue,
+        );
+        assert!(held.is_none(), "a reload is refused rather than queued");
+        assert!(queue.is_empty());
+        let answer = answered.try_recv().expect("the reload is answered at once");
+        assert!(
+            matches!(&answer, Err(Error::Invalid(message)) if message.contains("the session is busy")),
+            "{answer:?}"
+        );
     }
 }

@@ -38,7 +38,7 @@ Carries hosted command invocations from the `servo` shim client, running inside 
 ```
 
 - `stdin_b64` is non-null only when the shim's stdin is not a TTY and not `/dev/null`. The shim reads it to EOF, capped at 8 MiB, which is also the server's cap; above it the shim refuses locally with exit 2 rather than growing the session's memory. A command that returns `Err` after reading stdin is answered `-32003`.
-- `env` contains the `SERVO_*` variables only. A per-command `env_allowlist` for additional variables is planned.
+- `env` carries the caller's environment as the shim inherited it, including the `SERVO_*` variables the host added. The host is authoritative: `Server::invoke` filters it to `SERVO_*` names plus the command spec's `env_allowlist`, and the external-command runner applies the same allowlist again. Allowlist entries are validated at startup (`^[A-Za-z_][A-Za-z0-9_]*$`, unique, never `SERVO_*`). Values never appear in logs, events, or errors from the filter. A caller cannot grant itself a variable the command spec did not allow.
 
 ### `command.output` (server → client, notification, 0..n)
 
@@ -76,6 +76,7 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 |---|---|---|
 | `session.created` | yes | `schema_version` (1), `session_id`, `parent_id?`, `depth` (0 for a session a person started), `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [`{id, version}`], `system_prompt_sha256`, `system_prompt_blob` |
 | `session.resumed` | yes | `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`. `model` and `provider` are present only when this run differs from the one the log recorded, which is what `-m` on a resume does. |
+| `session.reloaded` | yes | `system_prompt_sha256`, `system_prompt_blob`, `plugins` [`{id, version}`]. Committed after an explicit `/reload` succeeds, once the session has a `session.created`; never written for a session that has not started. |
 | `model.changed` | yes | `provider`, `model`, `api`. A switch mid-session: the last one in the log is the model the session is on, and a resume starts there. |
 | `user.message` | yes | `msg_id`, `content` [ContentPart] |
 | `turn.started` | yes | `turn_id` |
@@ -132,7 +133,7 @@ The default view (`core.identity` policy) builds the request messages in log ord
 | `tool.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running when a `command.reaped` record says it was still there. |
 | `command.invoked` / `command.finished` | Nothing: an invocation is a record of a plugin command, not a message. A resume writes the missing `command.finished` (exit code 1) before the synthesized `tool.finished` of the call that hosted it. |
 
-The system message is the session's current system prompt: from `session.resumed` when present, otherwise from `session.created`. It is never part of `message_ids`. A `model.request` hook that replaced the prompt changes what was sent without changing this message, so `model.request.system_prompt_sha256` is the hash of the prompt that went out and may differ from the one the session recorded. The same holds for the other two inputs a hook may rewrite: `message_ids` names the transcript the round was built from, and `messages_blob` is present only when a hook replaced that list, holding the JSON array of the `Message` values that were sent; `tools_blob` is present only when a hook changed the tool list, holding the JSON array of the `ToolDefinition` values. Absent means the cited transcript and the built-in `bash` schema are what went out, so a log written before either field existed reads as one.
+The system message is the session's current system prompt: from the latest `session.reloaded` when present, otherwise from `session.resumed` when present, otherwise from `session.created`. A `session.reloaded` is committed only after the refreshed prompt, plugins, hooks, commands, provider, executor, and context policy are all ready, so a failed reload leaves the previous record in force. It is never part of `message_ids`. A `model.request` hook that replaced the prompt changes what was sent without changing this message, so `model.request.system_prompt_sha256` is the hash of the prompt that went out and may differ from the one the session recorded. The same holds for the other two inputs a hook may rewrite: `message_ids` names the transcript the round was built from, and `messages_blob` is present only when a hook replaced that list, holding the JSON array of the `Message` values that were sent; `tools_blob` is present only when a hook changed the tool list, holding the JSON array of the `ToolDefinition` values. Absent means the cited transcript and the built-in `bash` schema are what went out, so a log written before either field existed reads as one.
 
 ## Serve protocol
 

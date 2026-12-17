@@ -155,6 +155,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         forward: sink.clone(),
         telemetry: TelemetryCell::new(),
         logging: LoggingCell::new(),
+        policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
     })
     .await?;
     for warning in &built.warnings {

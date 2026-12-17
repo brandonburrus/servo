@@ -10,10 +10,11 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::admin::{PluginListing, PluginToggle};
 use crate::frontend::{CommandLevel, SlashCommand, TranscriptVerbosity};
 use crate::protocol::SessionMeta;
 use crate::session::SessionHandle;
-use crate::{EndReason, Result};
+use crate::{EndReason, Error, Result};
 use async_trait::async_trait;
 
 /// A session that was opened, and anything worth saying about how.
@@ -323,6 +324,43 @@ pub trait SessionManager: Send + Sync + 'static {
     /// whatever the decision changes.
     async fn answer_startup(&self, _accept: bool) -> Result<StartupAnswer> {
         Ok(StartupAnswer::proceed())
+    }
+
+    /// Every plugin this build links, with its state and contributions.
+    ///
+    /// A frontend lists plugins through its manager rather than loading config
+    /// itself, so the CLI, the terminal surface, and any other surface read the
+    /// same rows and ask the same questions before a change is written.
+    fn plugins(&self) -> Result<Vec<PluginListing>> {
+        Err(Error::Invalid(
+            "this manager cannot list plugins".to_owned(),
+        ))
+    }
+
+    /// Enable or disable one installed plugin for the user config and report the
+    /// rebuilt contributions.
+    ///
+    /// A refusal for the active frontend, a required plugin, or a provider,
+    /// executor, or context policy the running session uses leaves the file
+    /// untouched.
+    fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<PluginToggle> {
+        let _ = (name, enabled);
+        Err(Error::Invalid(
+            "this manager cannot change plugins".to_owned(),
+        ))
+    }
+
+    /// Enable or disable one plugin for a specific session, using that
+    /// session's selected provider, executor, and context policy for runtime
+    /// refusals.
+    fn set_plugin_enabled_for_session(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        name: &str,
+        enabled: bool,
+    ) -> Result<PluginToggle> {
+        let _ = session;
+        self.set_plugin_enabled(name, enabled)
     }
 
     /// End a session and stop driving it.

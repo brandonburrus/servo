@@ -6,12 +6,43 @@ mod chat_completions;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use servo_agent_sdk::{Error, Provider, Result, SecretStore, SecretValue};
+use servo_agent_sdk::{
+    Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretStore, SecretValue,
+};
 
 use crate::config::{Config, Endpoint, KeySource};
 use crate::session::{ModelChoice, Providers};
 
 pub use chat_completions::ChatCompletions;
+
+/// The built-in factory for the OpenAI-compatible Chat Completions dialect.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ChatCompletionsFactory;
+
+impl ProviderFactory for ChatCompletionsFactory {
+    fn api(&self) -> &str {
+        crate::config::DEFAULT_API
+    }
+
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
+        let resolved = Endpoint {
+            api: endpoint.api.clone(),
+            base_url: endpoint
+                .base_url
+                .clone()
+                .unwrap_or_else(|| "https://api.openai.com/v1".to_owned()),
+            key: KeySource::Env("OPENAI_API_KEY".to_owned()),
+            extra_body: endpoint.extra_body.clone(),
+            headers: endpoint.headers.clone(),
+        };
+        let provider = ChatCompletions::with_key(
+            &resolved,
+            model,
+            endpoint.api_key.clone().unwrap_or_default(),
+        )?;
+        Ok(Arc::new(provider))
+    }
+}
 pub(crate) use chat_completions::{ENCODER_VERSION, encode_body};
 
 /// The endpoints a [`Config`] names, built on demand for a model named after the
@@ -24,6 +55,7 @@ pub struct ConfiguredProviders {
     config: Config,
     env: BTreeMap<String, String>,
     store: Option<Arc<dyn SecretStore>>,
+    factories: BTreeMap<String, Arc<dyn ProviderFactory>>,
 }
 
 /// A provider table holds the environment it resolves against, and that
@@ -36,6 +68,7 @@ impl std::fmt::Debug for ConfiguredProviders {
             .field("config", &self.config)
             .field("env", &format_args!("<{} variables>", self.env.len()))
             .field("secret_store", &self.store.as_ref().map(|store| store.id()))
+            .field("providers", &self.factories.keys().collect::<Vec<_>>())
             .finish()
     }
 }
@@ -50,7 +83,31 @@ impl ConfiguredProviders {
         env: BTreeMap<String, String>,
         store: Option<Arc<dyn SecretStore>>,
     ) -> Self {
-        Self { config, env, store }
+        Self {
+            config,
+            env,
+            store,
+            factories: BTreeMap::new(),
+        }
+    }
+
+    /// Replace the provider factories with the enabled plugins' registrations.
+    #[must_use]
+    pub fn with_factories(
+        mut self,
+        factories: impl IntoIterator<Item = Arc<dyn ProviderFactory>>,
+    ) -> Self {
+        self.factories = factories
+            .into_iter()
+            .map(|factory| (factory.api().to_owned(), factory))
+            .collect();
+        self
+    }
+
+    /// The registered factories keyed by api id.
+    #[must_use]
+    pub fn factories(&self) -> &BTreeMap<String, Arc<dyn ProviderFactory>> {
+        &self.factories
     }
 }
 
@@ -107,11 +164,29 @@ impl ConfiguredProviders {
             .map_err(|error| Error::Invalid(error.to_string()))?;
         let key = resolve_key(&endpoint, &self.env, self.store.as_deref())?;
         let values = redaction_values_for(&endpoint, &self.env, Some(key.expose_secret()));
-        let provider =
-            ChatCompletions::with_key(&endpoint, &model.id, key.expose_secret().to_owned())
-                .map_err(|error| Error::Invalid(error.to_string()))?;
+        let Some(factory) = self.factories.get(&endpoint.api) else {
+            let known: Vec<&str> = self.factories.keys().map(String::as_str).collect();
+            return Err(Error::Invalid(format!(
+                "provider `{0}` uses api `{1}`, which no enabled plugin implements (registered: {2})",
+                model.provider,
+                endpoint.api,
+                known.join(", ")
+            )));
+        };
+        let provider = factory
+            .create(
+                &ProviderEndpoint {
+                    api: endpoint.api.clone(),
+                    base_url: Some(endpoint.base_url.clone()),
+                    api_key: Some(key.expose_secret().to_owned()),
+                    extra_body: endpoint.extra_body.clone(),
+                    headers: endpoint.headers.clone(),
+                },
+                &model.id,
+            )
+            .map_err(|error| Error::Invalid(error.to_string()))?;
         Ok((
-            Arc::new(provider),
+            provider,
             ModelChoice {
                 provider: model.provider,
                 model: model.id,
@@ -171,12 +246,12 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex};
 
-    use servo_agent_sdk::{Error, Result, SecretEntry, SecretStore, SecretValue};
+    use servo_agent_sdk::{Error, ProviderFactory, Result, SecretEntry, SecretStore, SecretValue};
 
     use crate::config::{KeySource, Sources, load};
     use crate::session::Providers;
 
-    use super::{ConfiguredProviders, resolve_key};
+    use super::{ChatCompletionsFactory, ConfiguredProviders, resolve_key};
 
     #[derive(Default)]
     struct MemoryStore {
@@ -283,7 +358,8 @@ mod tests {
         sources = sources.with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
         let config = load(&sources, Some("local/qwen3")).expect("loads");
         let store: Arc<dyn SecretStore> = Arc::new(MemoryStore::with("provider/local", "k"));
-        let providers = ConfiguredProviders::new(config, sources.env, Some(store));
+        let providers = ConfiguredProviders::new(config, sources.env, Some(store))
+            .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
         let (_, choice) = providers
             .resolve("local/qwen3")
             .expect("the stored key is found");
@@ -296,7 +372,8 @@ mod tests {
         sources = sources.with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
         let config = load(&sources, Some("local/qwen3")).expect("loads");
         let store: Arc<dyn SecretStore> = Arc::new(MemoryStore::default());
-        let providers = ConfiguredProviders::new(config, sources.env, Some(store));
+        let providers = ConfiguredProviders::new(config, sources.env, Some(store))
+            .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
         let error = match providers.resolve("local/qwen3") {
             Err(error) => error,
             Ok(_) => panic!("an empty store has no key"),
@@ -315,6 +392,7 @@ mod tests {
         let config =
             load(&sources, Some("local/qwen3")).expect("the environment defines an endpoint");
         ConfiguredProviders::new(config, sources.env, None)
+            .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>])
     }
 
     /// The key a switch sends is the one the table was built against. Reading it
@@ -356,7 +434,8 @@ mod tests {
         let config = load(&sources, Some("local/qwen3")).expect("loads");
         let store: Arc<dyn SecretStore> =
             Arc::new(MemoryStore::with("provider/local", "sk-stored"));
-        let stored = ConfiguredProviders::new(config, sources.env, Some(store));
+        let stored = ConfiguredProviders::new(config, sources.env, Some(store))
+            .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
         let values = stored.redaction_values("local/qwen3");
         assert!(values.contains(&"sk-stored".to_owned()), "{values:?}");
     }
@@ -371,7 +450,8 @@ mod tests {
             config,
             sources.env,
             Some(Arc::clone(&store) as Arc<dyn SecretStore>),
-        );
+        )
+        .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
 
         let (_, choice, values) = providers
             .resolve_with_redaction("local/qwen3")

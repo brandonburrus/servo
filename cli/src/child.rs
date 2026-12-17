@@ -265,7 +265,7 @@ impl ChildSessions {
             hooks: prepared.plugins.hooks().to_vec(),
             hook_timeouts: hook_timeouts(&prepared.config.plugins),
         };
-        let mut session = Session::start(settings, prompt, Arc::new(provider), shell, emitter);
+        let mut session = Session::start(settings, prompt, provider, shell, emitter);
         session.set_redaction(redaction);
         session.share_model(&selector);
         session.share_identity(&identity);
@@ -298,9 +298,10 @@ fn allowed_commands(
 /// What a resumed child reads back from the spec its parent recorded.
 #[derive(Debug)]
 pub(crate) struct Resumed {
-    /// The commands it keeps: the ones its spawn allowed, less the ones this run's
-    /// config no longer loads.
-    pub(crate) commands: Vec<RegisteredCommand>,
+    /// The names it keeps: the ones its spawn allowed, less the ones this run's
+    /// config no longer loads. External executables are named here too, so a
+    /// filter cannot be widened by resuming a command the parent withheld.
+    pub(crate) allowed: Vec<String>,
     /// The base prompt its spawn put in place of `core.base`, when it put one.
     pub(crate) base: Option<String>,
 }
@@ -388,16 +389,20 @@ pub(crate) fn resumed_child(
     // From the top down: what the root config loads, narrowed by each spawn on the
     // way here. A command the config no longer loads is gone; one an ancestor
     // withheld stays withheld.
-    let commands = plugins
+    let names = plugins
         .commands()
         .iter()
-        .filter(|registered| {
-            let name = &registered.spec().name;
-            claims.iter().rev().all(|claim| claim.allows(name))
-        })
-        .cloned()
+        .map(|registered| registered.spec().name.clone())
+        .chain(
+            plugins
+                .external_commands()
+                .iter()
+                .map(|registered| registered.command.spec.name.clone()),
+        );
+    let allowed = names
+        .filter(|name| claims.iter().rev().all(|claim| claim.allows(name)))
         .collect();
-    Ok(Some(Resumed { commands, base }))
+    Ok(Some(Resumed { allowed, base }))
 }
 
 /// One spawn's hold on what the session below it may run.
@@ -534,6 +539,10 @@ mod tests {
             .iter()
             .map(|registered| registered.spec().name.as_str())
             .collect()
+    }
+
+    fn resumed_names(resumed: &Resumed) -> Vec<&str> {
+        resumed.allowed.iter().map(String::as_str).collect()
     }
 
     #[test]
@@ -675,11 +684,10 @@ mod tests {
             serde_json::json!({"task": "go", "commands": {"only": ["delegate"]}}),
         ));
         assert_eq!(
-            names(
+            resumed_names(
                 &resumed_child(&store, &child, &hosting())
                     .expect("the parent's log records the spawn")
                     .expect("a spawned session was narrowed")
-                    .commands
             ),
             ["delegate"],
             "the child comes back with what it was spawned with, not what the config hosts now"
@@ -696,11 +704,10 @@ mod tests {
             Some(serde_json::json!({"task": "go", "commands": "all"})),
         ]);
         assert_eq!(
-            names(
+            resumed_names(
                 &resumed_child(&store, &grandchild, &hosting())
                     .expect("the lineage records every spawn")
                     .expect("a spawned session was narrowed")
-                    .commands
             ),
             ["delegate"],
             "a resume reaches no further than the narrowest spawn above it"
@@ -719,11 +726,10 @@ mod tests {
             "granted": [],
         })));
         assert_eq!(
-            names(
+            resumed_names(
                 &resumed_child(&store, &child, &hosting())
                     .expect("the parent's log records the spawn")
                     .expect("a spawned session was narrowed")
-                    .commands
             ),
             Vec::<&str>::new(),
             "the grant, not the filter, is what the child was given"
@@ -735,11 +741,10 @@ mod tests {
             "granted": ["delegate"],
         })));
         assert_eq!(
-            names(
+            resumed_names(
                 &resumed_child(&store, &child, &hosting())
                     .expect("the parent's log records the spawn")
                     .expect("a spawned session was narrowed")
-                    .commands
             ),
             ["delegate"],
             "an `all` that a narrower config settled on comes back narrow"
@@ -760,11 +765,10 @@ mod tests {
             "the parent is held, so anything that opens it has to wait"
         );
         assert_eq!(
-            names(
+            resumed_names(
                 &resumed_child(&store, &child, &hosting())
                     .expect("the parent's log is readable without its lock")
                     .expect("a spawned session was narrowed")
-                    .commands
             ),
             ["delegate"],
         );

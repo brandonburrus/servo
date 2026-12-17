@@ -44,6 +44,7 @@ verbosity (`CommandLevel::Command` by default).
 | `manager` | The `SessionManager` to create, resume, list, or close sessions. |
 | `switch_to` | Move the frontend to another session. |
 | `slash_docs` | Build `CommandDoc` entries for the `/help` surface. |
+| `replace_slash_commands` | Replace the surface's routable slash commands after a session reload. The default is a no-op. |
 | `quit` | Ask the frontend to exit. |
 
 `CommandLevel` is `Description`, `Command`, or `Output`; it parses
@@ -60,8 +61,19 @@ pub trait SessionManager: Send + Sync + 'static {
     async fn list(&self, filter: ListFilter) -> Result<Listing>;
     fn models(&self) -> Vec<String>;
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+    fn plugins(&self) -> Result<Vec<PluginListing>>;
+    fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<PluginToggle>;
+    fn set_plugin_enabled_for_session(
+        &self, session: &Arc<dyn SessionHandle>, name: &str, enabled: bool,
+    ) -> Result<PluginToggle>;
 }
 ```
+
+`plugins`, `set_plugin_enabled`, and `set_plugin_enabled_for_session` default to
+unsupported errors so non-host managers still compile; the CLI manager implements
+them with the shared admin logic. The `_for_session` form uses the running
+session's active frontend, provider `api`, executor id, and context policy for
+refusal and applicability.
 
 | Type | Surface |
 |---|---|
@@ -90,6 +102,7 @@ pub trait SessionHandle: Send + Sync {
     async fn interrupt(&self) -> Result<()>;
     async fn wait_idle(&self) -> Result<TurnOutcome>;
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
+    async fn reload(&self) -> Result<ReloadReport>;
 }
 ```
 
@@ -97,7 +110,14 @@ pub trait SessionHandle: Send + Sync {
 returns its `TurnId`. `subscribe(None)` is the live stream; `subscribe(Some(seq))`
 replays committed events after that sequence number first. `EventStream` yields
 `StreamItem::Event { event, queued_at }` or `StreamItem::Lagged { dropped }`.
-`ask` on a session's own turn returns `Error::Reentrant`.
+`ask` on a session's own turn returns `Error::Reentrant`. `reload` is the
+explicit refresh behind `/reload`: it is refused while a turn is running, rebuilds
+config, plugins, prompt, dispatcher, provider, executor, hooks, commands, and
+context policy as one transaction, commits `session.reloaded` on success, and
+returns `ReloadReport` with the new prompt hash/blob, enabled plugins, and rebuilt
+slash commands. Its default implementation returns an unsupported error so test
+and custom handles need not implement it. A failed reload leaves previous state
+untouched.
 
 `SessionSnapshot` carries `session`, `messages`, `ids`, `turns`,
 `last_message_id`, `warnings`, `model_errors`, `retries`, and `reaped`, plus

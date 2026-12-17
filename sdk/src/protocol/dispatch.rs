@@ -154,7 +154,8 @@ pub struct InvokeParams {
     /// The shim's working directory.
     #[serde(default)]
     pub cwd: String,
-    /// `SERVO_*` only: the rest of the environment is the caller's business.
+    /// The caller's environment; the session keeps `SERVO_*` and the invoked
+    /// command's allowlisted names.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     /// Base64 stdin, absent when the shim had none.

@@ -1,0 +1,28 @@
+---
+title: /reload
+description: "Reload config, plugin registrations, the system prompt, and session wiring for later turns."
+order: 50
+---
+
+`/reload` rebuilds the session from the current configuration without starting a
+new session. It re-reads user and trusted project config, reloads the plugin set
+and re-renders the system prompt, then swaps in rebuilt hook chains, commands,
+provider, executor, context policy, slash commands, prompt, and redaction.
+Subsequent turns use the new wiring; the transcript and session ID stay the same.
+
+It takes no arguments and is idle-only. While a turn or a hosted plugin command is
+running, `/reload` refuses rather than interrupting it. If any step fails, the
+session keeps its previous prompt, plugins, hooks, commands, provider, executor,
+and policy.
+
+On success `/reload` reports the new prompt hash, the enabled plugins, and the
+slash commands now routable by the surface. The prompt body and secrets are not
+printed. A reload is a full prompt-prefix invalidation: the next request starts a
+new cache prefix. A plugin that owns a frontend takes effect only in the next
+session; use `/plugin` to change enablement and see when each change applies.
+
+## See also
+
+- [Slash commands](/reference/slash-commands/)
+- [servo plugin](/reference/commands/plugin/)
+- [Servo Events](/reference/servo-events/)

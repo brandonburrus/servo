@@ -261,6 +261,11 @@ pub trait FrontendServices: Send + Sync {
     /// undescribed, or described and unroutable.
     fn slash_docs(&self) -> Vec<CommandDoc>;
 
+    /// Replace the surface's routable slash-command list after a reload.
+    fn replace_slash_commands(&self, commands: Vec<Arc<dyn SlashCommand>>) {
+        let _ = commands;
+    }
+
     /// Leave the frontend, as `/quit` does.
     fn quit(&self);
 }

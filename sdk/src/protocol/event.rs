@@ -257,6 +257,16 @@ pub enum EventPayload {
         /// encoders, and the transcript is servo's own, so it re-encodes.
         api: String,
     },
+    /// An explicit reload rebuilt the session's prompt and contributions.
+    #[serde(rename = "session.reloaded")]
+    SessionReloaded {
+        /// The new rendered prompt's sha256.
+        system_prompt_sha256: Sha256Hex,
+        /// The new rendered prompt's blob.
+        system_prompt_blob: BlobRef,
+        /// The enabled plugins after the reload.
+        plugins: Vec<PluginRef>,
+    },
     #[serde(rename = "user.message")]
     UserMessage {
         msg_id: MsgId,

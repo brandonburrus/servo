@@ -400,6 +400,47 @@ fn a_slash_command_runs_in_the_surface_and_is_not_a_turn() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// `/reload` rebuilds the session's prompt and slash commands, and `/plugin`
+/// lists contributions, writes the user config, and points at `/reload`.
+#[test]
+fn reload_and_plugin_work_from_the_surface() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start_fixture(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for("The system prompt was re-rendered");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/plugin ls\r");
+    surface.wait_for("fixture_api");
+    surface.wait_for("fixture-ext");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/plugin disable hello\r");
+    surface.wait_for("Config: wrote");
+    surface.wait_for("Applies: after /reload");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/plugin enable hello\r");
+    surface.wait_for("Applies: after /reload");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert_eq!(mock.received(), 0, "reload and plugin are surface commands");
+}
+
 /// `/help` is answered from the registry, so what it lists is what can be typed —
 /// including the commands other plugins contributed.
 #[test]

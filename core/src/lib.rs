@@ -11,6 +11,7 @@
 //! wrapper so far.
 
 mod actor;
+pub mod admin;
 mod child;
 mod clock;
 mod config;
@@ -18,6 +19,7 @@ mod dispatch;
 mod env;
 mod events;
 mod exec;
+mod external_command;
 mod fold;
 mod hash;
 mod hooks;
@@ -44,17 +46,19 @@ pub use child::{
 };
 pub use clock::{rfc3339_millis, today};
 pub use config::{
-    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, Config, ConfigError,
-    DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel, LoggingConfig,
+    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, Config, ConfigEdit,
+    ConfigError, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel, LoggingConfig,
     MACOS_SANDBOX_MODE, ModelRoles, OtlpConfig, OtlpProtocol, ProjectConfigPolicy,
-    ProjectTrustGate, PromptSetup, ProviderConfig, ResolvedModel, SandboxConfig, SandboxSetup,
-    Sources, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode,
-    in_repository, load, load_prompt_config, load_prompt_config_report, load_sandbox_config,
-    load_tui_config, load_with, load_with_report, project_config_files,
+    ProjectTrustGate, PromptSetup, ProviderConfig, ResolvedModel, RuntimeSelection, SandboxConfig,
+    SandboxSetup, Sources, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
+    default_sandbox_mode, in_repository, load, load_prompt_config, load_prompt_config_report,
+    load_sandbox_config, load_tui_config, load_with, load_with_report, project_config_files,
+    set_plugin_disabled,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
 pub use exec::LocalExecutor;
+pub use external_command::ExternalCommand;
 pub use fold::{fold, tool_result_text};
 pub use hash::sha256_hex;
 pub use hooks::{DEFAULT_HOOK_TIMEOUT, HookChain, Verdict};
@@ -70,15 +74,15 @@ pub use prompt::{
     BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, INDEX_ORDER, IndexEntry, Prompt,
     SYSTEM_PROMPT_WARN_LIMIT, Size, estimate_tokens, render, render_with,
 };
-pub use provider::{ChatCompletions, ConfiguredProviders, resolve_key};
+pub use provider::{ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, resolve_key};
 pub use recover::{Leftover, Recovery, StoredLog, recovery, recovery_with};
 pub use replay::{Replay, ReplayError, replay};
 pub use response::{ResponseError, StoredReply, response};
 pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
 pub use servo_agent_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{
-    BlobStore, Identity, Ids, ModelChoice, Providers, SCHEMA_VERSION, Session, SessionSettings,
-    Turn,
+    BlobStore, Identity, Ids, ModelChoice, Providers, SCHEMA_VERSION, Session, SessionRefresh,
+    SessionRefresher, SessionSettings, Turn,
 };
 pub use shell::{
     BASH_ENV, DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, SESSION_ENV, Shell, ShellCall,

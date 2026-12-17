@@ -16,9 +16,23 @@ A provider is a thin deterministic encoder from the canonical transcript to one 
 
 ## Providers
 
-The core ships one provider, `chat_completions`: the OpenAI-compatible `/v1/chat/completions` wire format, `messages[]` plus `tools[]` with SSE streaming. OpenAI, OpenRouter, LiteLLM, vLLM, Ollama, Azure, and GitHub Models all speak it ([ADR-0004](../adr/0004-chat-completions-only-core.md)). Other providers are plugins implementing the same trait. A configured endpoint (`providers.<name>`, see [Configuration](config.md#configuration)) names its implementation through `api`, and one implementation can serve many endpoints:
+The core ships one provider, `chat_completions`: the OpenAI-compatible `/v1/chat/completions` wire format, `messages[]` plus `tools[]` with SSE streaming. OpenAI, OpenRouter, LiteLLM, vLLM, Ollama, Azure, and GitHub Models all speak it ([ADR-0004](../adr/0004-chat-completions-only-core.md)). Other providers are plugins implementing the same trait plus a `ProviderFactory` registered through `Registry::provider`, keyed by the `api` value. A configured endpoint (`providers.<name>`, see [Configuration](config.md#configuration)) names its implementation through `api`; the host resolves the endpoint's URL, key, `extra_body`, and headers, then asks the registered factory to build a provider for that endpoint and model. One factory serves many endpoints, and the built-in `chat_completions` provider is registered through the same path as a plugin (by the required `core` plugin). No API id is special-cased in config extraction: structural config loading reads `providers.*.api` as a string, and post-registration validation in `PluginSet::validate_config`/`validate_runtime` refuses an `api` no enabled plugin implements, naming the configured key and the registered api ids; the `messages` hint names the planned Anthropic provider (`F13`/`S361`).
 
 ```rust
+pub struct ProviderEndpoint {
+    pub api: String,
+    pub base_url: Option<String>,
+    pub api_key: Option<String>,
+    pub extra_body: Map<String, Value>,
+    pub headers: BTreeMap<String, String>,
+}
+
+pub trait ProviderFactory: Send + Sync {
+    fn api(&self) -> &str;
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str)
+        -> Result<Arc<dyn Provider>>;
+}
+
 #[async_trait]
 pub trait Provider: Send + Sync {
     fn id(&self) -> &str;
@@ -46,4 +60,4 @@ Every async trait method in `servo-agent-sdk` is written as `async fn` under `#[
 - **Streaming is the default.** The provider sends `stream: true` and reads the reply as it arrives, decoding each SSE event into the same deltas a whole body produces — text, one delta per tool call, then `finish` — so the loop cannot tell which mode produced them. A chunk's reasoning field is decoded rather than parsed past: `reasoning_content` becomes its own delta kind, and an assistant message's reasoning is echoed back, because a thinking-mode endpoint that is sent tools rejects a request that drops it (`S394`, `S395`). A reply that carried none encodes with no field at all, so an endpoint that never reasons sees exactly the bytes it saw before. It also sends `stream_options.include_usage` so the token counts still arrive, in the final chunk. `--no-stream` (and the evals) send `stream: false` and decode the one body at once. The encoder decides `stream`, so a hook or an endpoint's `extra_body` cannot turn it on or off by accident; the flag travels in `params`, which is also where the record of what was sent keeps it.
 - A streamed reply states `finish_reason` in one chunk and its usage in a later one, so `finish` is held back until the stream ends and is emitted once with both.
 - A single request times out after 600s of wall clock, covering the whole stream, surfacing as a timeout (and so a retry only if no delta arrived).
-- **The model can change mid-session.** A switch resolves the new name against the same config the run started with, builds the provider for the endpoint it lands on, and commits `model.changed{provider, model, api}` before the next turn asks anything; the provider is replaced between turns, never during one, so the reply a turn is waiting on is finished by the encoder that was asked for it. A name that does not resolve, or an endpoint whose key is not set, fails the switch and leaves the session on the model it was using: nothing is committed until the new provider exists. Asking for the model already in use commits nothing. The last `model.changed` in the log is the session's model, so `meta.json`, `session ls`, and a resume all read the switch rather than the model the run began with.
+- **The model can change mid-session.** A switch resolves the new name against the same config the run started with, resolves the key and selects the registered factory for the endpoint's `api`, builds the provider for the endpoint it lands on, and commits `model.changed{provider, model, api}` before the next turn asks anything; the provider is replaced between turns, never during one, so the reply a turn is waiting on is finished by the encoder that was asked for it. A name that does not resolve, an unknown factory, or an endpoint whose key is not set fails the switch and leaves the session on the model it was using: nothing is committed until the new provider exists. Asking for the model already in use commits nothing. The last `model.changed` in the log is the session's model, so `meta.json`, `session ls`, and a resume all read the switch rather than the model the run began with. `/reload` rebuilds the provider from the refreshed config/plugin set while keeping the selected model/provider names; if the endpoint's api is no longer registered, the reload fails and the old provider stays. `servo session inspect request` replays the built-in `chat_completions` encoder and reports an unsupported api rather than guessing; custom API encoders are not part of the stored-request replay contract.

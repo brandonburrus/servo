@@ -94,14 +94,14 @@ The setting arrives with background jobs (`F33`).
 
 - **Providers are named endpoints.** `providers.<name>` holds:
   - `base_url` and a key source: where requests go and where the key comes from. `api_key_env` names an environment variable. `api_key_secret` names a logical secret in the `secrets` plugin's OS keychain store, normally `provider/<name>`; setting both `api_key_env` and `api_key_secret` on one provider is an error because the source is ambiguous. `SERVO_API_KEY_ENV` overrides either source for the resolved provider.
-  - `api`: the `Provider` implementation that encodes for that endpoint. It defaults to `chat_completions`, the only one in core, which is the OpenAI-compatible Chat Completions wire format. The planned Anthropic-compatible API name is `messages`; it is unsupported until its plugin ships.
+  - `api`: the provider factory that encodes for that endpoint. It defaults to `chat_completions`, which the required `core` plugin registers through the same `Registry::provider` path plugins use (the OpenAI-compatible Chat Completions wire format). Config extraction reads `api` structurally; after plugins load, every configured `providers.*.api` is validated against the enabled registrations, and an unknown id is an error naming the key and the registered ids. The planned Anthropic-compatible API name is `messages`; it is unsupported until its plugin ships and its error hint names `F13`/`S361`.
   - `extra_body`: merged into every request body (for example, reasoning params).
   - `headers`: extra request headers, sent on every request to that endpoint. For gateways that route or cache on one, such as OpenCode's `x-opencode-session`, or for a client-specific `user-agent`. Header names are case-insensitive and stored lowercased. The encoder's own headers (`authorization`, `content-type`, `accept`), and the framing headers it must control (`host`, `content-length`, `connection`, `transfer-encoding`), cannot be replaced: setting one is an error at load rather than a duplicate on the wire.
   - `pricing` and `caching`: reserved for cost display, evals, and cache pricing; this build rejects them with hints (`F12`/`S31`, `F102`/`S348`/`S349`, `F118`/`S447`).
   - `models.<id>`: planned per-model profile. Explicit pricing and cache pricing override models.dev inference; `default_reasoning_effort` sets that model's default and is overridden by session flags and slash commands. There is no top-level `reasoning` root.
   - `capabilities` (provider and model): planned declarations of roles, parts, request params, and reasoning echo/efforts. Configured declarations are authoritative; omitted endpoint capabilities are sniffed once per endpoint, cached, and never re-guessed per reply.
 
-  Two names can share an `api`. For example, `openai` and `github` both speak `chat_completions`. Servo ships no built-in provider definitions; plugins may contribute them later. Until then, every provider is defined in config or environment. Every configured provider's `api` is validated eagerly, even if it is not selected, so an unsupported encoder cannot sit dormant until selected.
+  Two names can share an `api`. For example, `openai` and `github` both speak `chat_completions`. Servo ships no built-in provider definitions; plugins may contribute provider factories, and the required `core` plugin contributes the built-in `chat_completions` factory. Every provider is still defined in config or environment. Every configured provider's `api` is validated after plugin registration, even if it is not selected, so an unsupported encoder cannot sit dormant until selected. `sandbox.mode` is validated the same way against registered executor ids. Context policy selection stays host code (identity today) and adds no `context.policy` key; plugin registration, reload, and enable/disable likewise add no config keys.
 - **Model roles and resolution.** `model` is an object:
   - `default`: required after environment and flag precedence. It is the model for the session's primary work.
   - `summarizer`: optional, used when content is summarized; falls back to the resolved default.
@@ -416,7 +416,16 @@ Future domains, owned by existing roadmap slices, are:
   remains user-only session behavior.
 - **Writes:** config writers preserve JSONC and only ever target user config, never
   project `.servo.json` files; provider credentials are stored through the secrets
-  plugin, never in config.
+  plugin, never in config. Plugin enable/disable writes only `<id>.disabled` in the
+  user config: disable writes `"disabled": true`, enable removes that key, and every
+  other key, comment, trailing comma, and formatting decision is left intact. The
+  edit is a JSONC-aware targeted scan (not a parse-and-reserialize), writes through
+  a temp file in the same directory and atomic rename, creates missing directories
+  and files as `0700`/`0600`, preserves an existing file's mode, and leaves an
+  absent file absent when enabling. Empty `SERVO_CONFIG` remains unset, matching
+  config path rules. Refusals (unknown/required plugin, active frontend, or a
+  provider/executor/context policy in use) happen before the file is touched, and
+  the candidate plugin set is validated before writing.
 - **Trust is not a config boolean.** Project trust (`F37`) records canonical project
   roots in `$SERVO_HOME/trust.json` via `servo trust status [--json] | grant | revoke`,
   or through the TUI's startup trust question. Config only adds the user-only `trust.deny_behavior`

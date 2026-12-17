@@ -1004,6 +1004,18 @@ impl SessionTrace {
                 }
                 self.start_session_label(session_id, attrs);
             }
+            EventPayload::SessionReloaded { plugins, .. } => {
+                let session_id = self.session_label();
+                if let Some(session) = &self.session {
+                    session.span.add_event(
+                        "session.reloaded",
+                        vec![
+                            KeyValue::new("session.id", session_id),
+                            KeyValue::new("servo.plugins", plugins.len() as i64),
+                        ],
+                    );
+                }
+            }
             EventPayload::UserMessage { content: parts, .. } => {
                 if content {
                     let text: Vec<&str> = parts

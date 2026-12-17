@@ -1,0 +1,34 @@
+# Plugin enable/disable through the CLI: a surgical edit to the user config,
+# the rebuilt listing, and refusals for required or unknown plugins.
+reply: []
+actions:
+  - bin: servo-fixture
+    run: ["plugin", "disable", "hello", "--json"]
+  - bin: servo-fixture
+    run: ["plugin", "ls", "--json"]
+  - bin: servo-fixture
+    run: ["plugin", "disable", "core"]
+  - bin: servo-fixture
+    run: ["plugin", "enable", "missing"]
+expect:
+  requests: 0
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"id":"hello"'
+        - '"enabled":false'
+        - '"changed":true'
+        - '"apply":"after /reload"'
+        - '"config_path"'
+    - exit: 0
+      stdout_contains:
+        - '"id":"hello"'
+        - '"enabled":false'
+    - exit: 2
+      stderr_contains:
+        - "Error: the core plugin cannot be disabled"
+        - "Hint:"
+    - exit: 2
+      stderr_contains:
+        - "Error: no plugin named missing is installed"
+        - "Hint: installed plugins:"

@@ -32,6 +32,7 @@ use serde_json::{Map, Value};
 use servo_agent_sdk::{CommandLevel, HostPort, NetworkMode, NetworkPolicy, TranscriptVerbosity};
 
 use crate::trust::{ProjectRoot, ProjectTrust, TrustError, TrustStore};
+pub use files::ConfigEdit;
 use files::Origins;
 
 pub use error::{ConfigError, ProjectTrustGate};
@@ -725,6 +726,24 @@ impl Sources {
     }
 }
 
+/// Set or clear `<id>.disabled` in the user config file for `sources`.
+///
+/// Missing directories and files are created privately (0700/0600); existing
+/// comments, formatting, and file modes are preserved.
+pub fn set_plugin_disabled(
+    sources: &Sources,
+    id: &str,
+    disabled: bool,
+) -> Result<ConfigEdit, ConfigError> {
+    let path = sources.user_config.as_ref().ok_or_else(|| {
+        ConfigError::global(
+            "there is no user config file to edit",
+            "set SERVO_CONFIG or SERVO_HOME, or make sure HOME is set",
+        )
+    })?;
+    files::set_plugin_disabled(path, id, disabled)
+}
+
 /// Load and validate the configuration for `sources`, with the `-m` value if given.
 pub fn load(sources: &Sources, model_flag: Option<&str>) -> Result<Config, ConfigError> {
     load_with(sources, model_flag.map(|model| (model, "--model")))
@@ -947,6 +966,63 @@ fn role_error(error: ConfigError, role: &str, origin: Option<&Path>) -> ConfigEr
 /// the plugin table belongs here beside the budget: a surface that renders the
 /// prompt without a model still has to load the same plugins a session would.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimeSelection {
+    providers: BTreeMap<String, ProviderConfig>,
+    default_provider: Option<String>,
+    env_provides: bool,
+    sandbox_mode: String,
+}
+
+impl RuntimeSelection {
+    /// The provider api selected by `model`, or by the configured default when
+    /// `model` is `None`. Returns `None` when the model does not resolve.
+    #[must_use]
+    pub fn provider_api(&self, model: Option<&str>) -> Option<String> {
+        let provider = match model {
+            Some(spec) if !spec.trim().is_empty() => {
+                let spec = spec.trim();
+                if let Some((provider, _)) = spec.split_once('/') {
+                    if provider.is_empty() {
+                        return None;
+                    }
+                    provider.to_owned()
+                } else {
+                    model::family(spec)?.to_owned()
+                }
+            }
+            _ => self.default_provider.clone()?,
+        };
+        if let Some(configured) = self.providers.get(&provider) {
+            Some(configured.api.clone())
+        } else if self.env_provides {
+            Some(DEFAULT_API.to_owned())
+        } else {
+            None
+        }
+    }
+
+    /// The provider api the configured default model selects.
+    #[must_use]
+    pub fn default_provider_api(&self) -> Option<String> {
+        self.provider_api(None)
+    }
+
+    /// The configured `sandbox.mode` value.
+    #[must_use]
+    pub fn sandbox_mode(&self) -> &str {
+        &self.sandbox_mode
+    }
+
+    /// Every configured provider's name and api, for validating the enabled
+    /// plugins without resolving a model or reading credentials.
+    pub fn configured_providers(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.providers
+            .iter()
+            .map(|(name, provider)| (name.as_str(), provider.api.as_str()))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PromptSetup {
     /// Core token budgets, including the system prompt warning limit.
     pub budgets: BudgetsConfig,
@@ -958,6 +1034,8 @@ pub struct PromptSetup {
     pub sensitive_values: Vec<String>,
     /// User-only project-trust preferences.
     pub trust: TrustConfig,
+    /// The provider and sandbox selections resolved without reading credentials.
+    pub runtime: RuntimeSelection,
 }
 
 /// The sandbox settings and plugin entries, read without resolving a model.
@@ -1035,12 +1113,36 @@ pub fn load_prompt_config_report(
     }
     sensitive_values.sort();
     sensitive_values.dedup();
+    let env_provides = ["SERVO_BASE_URL", "SERVO_API_KEY_ENV"].iter().any(|name| {
+        sources
+            .env
+            .get(*name)
+            .is_some_and(|value| !value.is_empty())
+    });
+    let default_provider = if let Some(value) = sources.env.get("SERVO_MODEL") {
+        model::resolve(value, &settings.providers, env_provides, "$SERVO_MODEL")
+            .ok()
+            .map(|resolved| resolved.provider)
+    } else if let Some(value) = merged.pointer("/model/default").and_then(Value::as_str) {
+        model::resolve(value, &settings.providers, env_provides, "model.default")
+            .ok()
+            .map(|resolved| resolved.provider)
+    } else {
+        None
+    };
+    let runtime = RuntimeSelection {
+        providers: settings.providers,
+        default_provider,
+        env_provides,
+        sandbox_mode: settings.sandbox.mode,
+    };
     Ok((
         PromptSetup {
             budgets: settings.budgets,
             plugins: settings.plugins,
             sensitive_values,
             trust: settings.trust,
+            runtime,
         },
         layers.skipped,
     ))
@@ -1879,7 +1981,11 @@ mod tests {
     }
 
     #[test]
-    fn an_api_this_build_does_not_ship_is_rejected() {
+    fn an_api_this_build_does_not_ship_is_rejected_after_registration() {
+        use crate::plugins::{CorePlugin, PluginSet};
+        use servo_agent_sdk::Plugin;
+        use std::sync::Arc;
+
         let dir = tree(&[(
             "home/config.json",
             r#"{"model": {"default": "x/gpt-5"}, "providers": {"x": {"api": "anthropic-messages", "base_url": "u", "api_key_env": "K"}}}"#,
@@ -1887,11 +1993,15 @@ mod tests {
         let sources = Sources::new(dir.path())
             .with_user_config(dir.path().join("home/config.json"))
             .with_env("K", "v");
-        let error = error(&sources, None);
+        let config = load(&sources, None).expect("structural config loads before plugins register");
+        let plugins = vec![Arc::new(CorePlugin) as Arc<dyn Plugin>];
+        let set = PluginSet::load(&plugins, &Default::default(), &["core"], "servo")
+            .expect("the core plugin registers");
+        let error = set
+            .validate_config(&config)
+            .expect_err("unknown api is rejected");
         assert!(
-            error
-                .problem()
-                .contains("providers.x.api is `anthropic-messages`"),
+            error.problem().contains("anthropic-messages"),
             "{}",
             error.problem()
         );

@@ -612,7 +612,7 @@ async fn slash(
     line: &str,
 ) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
     let (name, args) = route(line);
-    let Some(command) = shared.find(&name).cloned() else {
+    let Some(command) = shared.find(&name) else {
         shared.app().failed(
             format!("there is no `/{name}`"),
             Some("/help lists what this build has".to_owned()),

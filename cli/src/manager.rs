@@ -65,6 +65,8 @@ pub(crate) struct Sessions {
     startup: Mutex<Option<trust::Question>>,
     /// Where the surface's session settings come from.
     cwd: Option<PathBuf>,
+    /// The frontend id this surface started, for plugin runtime refusals.
+    frontend: Option<String>,
 }
 
 /// One session this manager opened, and the handle it was opened for.
@@ -129,7 +131,7 @@ impl Sessions {
     /// The manager for a test surface that has already chosen how to treat untrusted config.
     #[cfg(test)]
     pub(crate) fn with_policy(policy: ProjectConfigPolicy) -> Self {
-        Self::with_startup(None, policy, None)
+        Self::with_startup(None, policy, None, None)
     }
 
     /// The manager for a surface that must ask `question` before opening.
@@ -137,6 +139,7 @@ impl Sessions {
         cwd: Option<PathBuf>,
         policy: ProjectConfigPolicy,
         question: Option<trust::Question>,
+        frontend: Option<String>,
     ) -> Self {
         let catalogue = app::prepare_with_policy(None, None, cwd.as_deref(), policy)
             .map(|prepared| vec![prepared.config.model_selector()])
@@ -149,6 +152,7 @@ impl Sessions {
             policy: Mutex::new(policy),
             startup: Mutex::new(question),
             cwd,
+            frontend,
         }
     }
 
@@ -191,6 +195,7 @@ impl Sessions {
             forward: Arc::new(DiscardEvents),
             telemetry: self.telemetry.clone(),
             logging: self.logging.clone(),
+            policy: self.policy(),
         })
         .await
         .map_err(failed)?;
@@ -295,6 +300,60 @@ fn workspace(path: &Path) -> Result<String> {
             path.display()
         ))
     })
+}
+
+impl Sessions {
+    fn toggle_plugin(
+        &self,
+        session: Option<&Arc<dyn SessionHandle>>,
+        name: &str,
+        enabled: bool,
+    ) -> Result<servo_agent_sdk::PluginToggle> {
+        let cwd = self.cwd.clone();
+        let policy = self.policy();
+        let frontend = self.frontend.clone();
+        let sources = app::sources_at(cwd.as_deref(), policy).map_err(failed)?;
+        let setup = servo_agent_core::load_prompt_config(&sources)
+            .map_err(|error| failed(app::fail_from(error)))?;
+        let set = plugins::load_unvalidated(&setup)
+            .map_err(|error| failed(Fail::new(error.problem(), error.hint())))?;
+        let selected_model = session.map(|handle| handle.model());
+        let provider_api = setup
+            .runtime
+            .provider_api(
+                selected_model
+                    .as_deref()
+                    .filter(|model| !model.trim().is_empty()),
+            )
+            .or_else(|| setup.runtime.default_provider_api());
+        let executor = session
+            .and_then(|handle| handle.sandbox())
+            .map(|posture| posture.executor)
+            .or_else(|| Some(setup.runtime.sandbox_mode().to_owned()));
+        let runtime = servo_agent_core::admin::runtime_view_parts(
+            provider_api.as_deref(),
+            executor.as_deref(),
+            &set,
+            frontend.as_deref(),
+        );
+        let reload_sources = sources.clone();
+        servo_agent_core::admin::set_enabled(
+            servo_agent_core::admin::ToggleRequest {
+                sources: &sources,
+                set: &set,
+                id: name,
+                enabled,
+                required: plugins::REQUIRED,
+                runtime: &runtime,
+            },
+            || plugins::validate_candidate(&setup, name, enabled),
+            || {
+                let (_, set) = plugins::load_validated(&reload_sources)?;
+                Ok(set)
+            },
+        )
+        .map_err(|error| failed(Fail::new(error.problem(), error.hint())))
+    }
 }
 
 #[async_trait]
@@ -407,6 +466,29 @@ impl SessionManager for Sessions {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .clone()
+    }
+
+    fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
+        let set =
+            app::load_plugins_at_policy(self.cwd.as_deref(), self.policy()).map_err(failed)?;
+        Ok(servo_agent_core::admin::listing(&set, plugins::REQUIRED))
+    }
+
+    fn set_plugin_enabled(
+        &self,
+        name: &str,
+        enabled: bool,
+    ) -> Result<servo_agent_sdk::PluginToggle> {
+        self.toggle_plugin(None, name, enabled)
+    }
+
+    fn set_plugin_enabled_for_session(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        name: &str,
+        enabled: bool,
+    ) -> Result<servo_agent_sdk::PluginToggle> {
+        self.toggle_plugin(Some(session), name, enabled)
     }
 
     fn startup_question(&self) -> Option<StartupQuestion> {
@@ -709,6 +791,7 @@ mod tests {
             policy: Mutex::new(ProjectConfigPolicy::RequireTrust),
             startup: Mutex::new(None),
             cwd: None,
+            frontend: None,
         };
         let panicked = std::thread::scope(|scope| {
             scope
@@ -745,6 +828,7 @@ mod tests {
             policy: Mutex::new(ProjectConfigPolicy::RequireTrust),
             startup: Mutex::new(None),
             cwd: None,
+            frontend: None,
         };
         let settled = Settled {
             store,

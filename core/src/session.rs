@@ -19,7 +19,8 @@ use servo_agent_sdk::{
     Usage,
 };
 use servo_agent_sdk::{
-    BashCall, BashOutput, EndReason, Error, HookEvent, Provider, Reaped, RegisteredHook, Result,
+    BashCall, BashOutput, ContextPolicy, EndReason, Error, HookEvent, IdentityContextPolicy,
+    Provider, Reaped, RegisteredCommand, RegisteredHook, ReloadReport, Result, SlashCommand,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -94,6 +95,51 @@ pub trait Providers: Send + Sync + fmt::Debug {
         let values = self.redaction_values(spec);
         Ok((provider, choice, values))
     }
+}
+
+/// Everything a refresh rebuilt, ready for the session to install.
+///
+/// The host owns config, plugins, and executor construction; the session owns
+/// the decision to accept the whole bundle or none of it.
+pub struct SessionRefresh {
+    pub prompt: Prompt,
+    pub provider: Arc<dyn Provider>,
+    pub shell: Shell,
+    pub hooks: Vec<RegisteredHook>,
+    pub hook_timeouts: BTreeMap<String, Duration>,
+    pub plugins: Vec<PluginRef>,
+    pub context_policy: Arc<dyn ContextPolicy>,
+    pub providers: Option<Arc<dyn Providers>>,
+    pub redaction: RedactionBoundary,
+    /// The encoder serving the refreshed provider endpoint.
+    pub api: String,
+    /// The executor id the refreshed shell and commands were built for.
+    pub executor: String,
+    /// The commands for an existing dispatcher to install.
+    pub commands: Vec<RegisteredCommand>,
+    /// A dispatcher to adopt when the session had none and now hosts commands.
+    pub dispatcher: Option<Arc<Dispatcher>>,
+    /// Rebuilt slash commands for the active surface.
+    pub slash_commands: Vec<Arc<dyn SlashCommand>>,
+    /// Runs after `session.reloaded` is committed, before the caller is answered.
+    pub on_commit: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl fmt::Debug for SessionRefresh {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SessionRefresh")
+            .field("api", &self.api)
+            .field("executor", &self.executor)
+            .field("plugins", &self.plugins)
+            .field("hooks", &self.hooks)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Rebuilds the host-owned parts of a session for an explicit reload.
+pub trait SessionRefresher: Send + Sync {
+    /// Re-read config and environment and build everything `settings` still names.
+    fn refresh(&self, settings: &SessionSettings) -> Result<SessionRefresh>;
 }
 
 /// What a session is configured with once, when it is created.
@@ -390,6 +436,10 @@ pub struct Session {
     /// reused call id would find the old result and count it, leaving a call the
     /// log announces with no result at all.
     just_announcing: bool,
+    /// The host-selected context policy shaping the messages each round sends.
+    context_policy: Arc<dyn ContextPolicy>,
+    /// The host's explicit reload entry point, when one was installed.
+    refresher: Option<Arc<dyn SessionRefresher>>,
 }
 
 impl fmt::Debug for Session {
@@ -432,6 +482,8 @@ impl Session {
             open: None,
             announcing: None,
             just_announcing: false,
+            context_policy: Arc::new(IdentityContextPolicy),
+            refresher: None,
         }
     }
 
@@ -540,6 +592,8 @@ impl Session {
             open: None,
             announcing: None,
             just_announcing: false,
+            context_policy: Arc::new(IdentityContextPolicy),
+            refresher: None,
         };
         for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
             match id {
@@ -585,11 +639,11 @@ impl Session {
     /// The commands a command of this session can start, which are the ones its
     /// dispatcher installed a shim for. A child's filter narrows this set.
     #[must_use]
-    pub fn commands(&self) -> &[String] {
+    pub fn commands(&self) -> Vec<String> {
         self.settings
             .dispatcher
             .as_ref()
-            .map_or(&[], |dispatcher| dispatcher.commands())
+            .map_or_else(Vec::new, |dispatcher| dispatcher.commands())
     }
 
     /// The model this session asks, as `provider/model`.
@@ -708,6 +762,154 @@ impl Session {
             .iter()
             .map(|(_, message)| message.clone())
             .collect()
+    }
+
+    /// Install the host-selected context policy.
+    pub fn set_context_policy(&mut self, policy: Arc<dyn ContextPolicy>) {
+        self.context_policy = policy;
+    }
+
+    /// Install the host's explicit reload entry point.
+    pub fn set_refresher(&mut self, refresher: Arc<dyn SessionRefresher>) {
+        self.refresher = Some(refresher);
+    }
+
+    /// Builder form of [`set_context_policy`](Self::set_context_policy).
+    #[must_use]
+    pub fn with_context_policy(mut self, policy: Arc<dyn ContextPolicy>) -> Self {
+        self.set_context_policy(policy);
+        self
+    }
+
+    /// Builder form of [`set_refresher`](Self::set_refresher).
+    #[must_use]
+    pub fn with_refresher(mut self, refresher: Arc<dyn SessionRefresher>) -> Self {
+        self.set_refresher(refresher);
+        self
+    }
+
+    /// The snapshot a context policy sees for the current transcript.
+    fn context_snapshot(&self) -> servo_agent_sdk::SessionSnapshot {
+        let mut ids = Vec::with_capacity(self.transcript.len());
+        let mut logged = 0;
+        for (id, _) in &self.transcript {
+            if self.logged.get(logged) == Some(id) {
+                ids.push(Some(id.clone()));
+                logged += 1;
+            } else {
+                ids.push(None);
+            }
+        }
+        servo_agent_sdk::SessionSnapshot {
+            session: Some(servo_agent_sdk::SessionInfo {
+                session_id: self.settings.session_id.clone(),
+                cwd: self.settings.cwd.clone(),
+                model: self.settings.model.clone(),
+                provider: self.settings.provider.clone(),
+                api: self.settings.api.clone(),
+                executor: self.settings.executor.clone(),
+                servo_version: self.settings.servo_version.clone(),
+                system_prompt_sha256: self.prompt_sha256.clone(),
+            }),
+            messages: self.messages(),
+            ids,
+            turns: Vec::new(),
+            last_message_id: self.logged.last().cloned(),
+            warnings: Vec::new(),
+            model_errors: Vec::new(),
+            retries: Vec::new(),
+            reaped: Vec::new(),
+        }
+    }
+
+    /// Explicitly reload config, plugins, the prompt, and session wiring.
+    ///
+    /// The host refresher builds everything first; nothing on the session
+    /// changes until the prompt blob is stored, the replacement shims are
+    /// installed, and (for a started session) `session.reloaded` is committed.
+    /// A failure at any step leaves the previous state in place.
+    pub fn reload(&mut self) -> Result<ReloadReport> {
+        let refresher = self.refresher.clone().ok_or_else(|| {
+            Error::Other("this session has no reload wiring installed".to_owned())
+        })?;
+        let mut refresh = refresher.refresh(&self.settings)?;
+        let prompt_sha256 = sha256_hex(refresh.prompt.text().as_bytes());
+        let stored = match &self.settings.blobs {
+            Some(store) => Some(store.write(refresh.prompt.text().as_bytes())?),
+            None => None,
+        };
+        let prompt_blob = stored.unwrap_or_else(|| blob_ref(&prompt_sha256));
+
+        let existing = self.settings.dispatcher.clone();
+        let prepared = if let Some(dispatcher) = &existing {
+            Some(
+                dispatcher
+                    .prepare_commands(&refresh.commands)
+                    .map_err(|error| Error::Other(error.to_string()))?,
+            )
+        } else {
+            None
+        };
+
+        let identity = self.identity.clone();
+        let _settling = identity.settling();
+        if self.identity.written() {
+            self.emitter.commit(EventPayload::SessionReloaded {
+                system_prompt_sha256: prompt_sha256.clone(),
+                system_prompt_blob: prompt_blob.clone(),
+                plugins: refresh.plugins.clone(),
+            });
+            if let Some(error) = self.emitter.failure() {
+                if let (Some(dispatcher), Some(prepared)) = (&existing, prepared) {
+                    dispatcher.abort_commands(prepared);
+                }
+                return Err(store_error(error));
+            }
+        }
+
+        let report = ReloadReport {
+            system_prompt_sha256: prompt_sha256.clone(),
+            system_prompt_blob: prompt_blob.clone(),
+            plugins: refresh.plugins.clone(),
+            slash_commands: refresh.slash_commands.clone(),
+        };
+        if let (Some(dispatcher), Some(prepared)) = (&existing, prepared) {
+            dispatcher.apply_commands(prepared);
+        } else if let Some(dispatcher) = refresh.dispatcher.take() {
+            // A prepared first dispatcher was bound and shimmed, but not yet
+            // accepting. Start it only now that the event and all other state are
+            // committed; on failure above it drops and removes its socket/shims.
+            dispatcher.activate();
+            self.settings.dispatcher = Some(dispatcher);
+        }
+        self.prompt = refresh.prompt;
+        self.prompt_sha256 = prompt_sha256;
+        self.provider = refresh.provider;
+        self.shell = refresh.shell;
+        self.hooks = HookChain::new(
+            &refresh.hooks,
+            &refresh.hook_timeouts,
+            self.settings.session_id.clone(),
+            PathBuf::from(&self.settings.cwd),
+            self.emitter.clone(),
+        );
+        self.redaction = refresh.redaction;
+        if let Some(dispatcher) = self.settings.dispatcher.as_ref() {
+            dispatcher.set_redaction(self.redaction.clone());
+        }
+        self.context_policy = refresh.context_policy;
+        self.settings.plugins = refresh.plugins;
+        self.settings.providers = refresh.providers;
+        self.settings.hooks = refresh.hooks;
+        self.settings.hook_timeouts = refresh.hook_timeouts;
+        self.settings.api = refresh.api;
+        self.settings.executor = refresh.executor;
+        self.identity
+            .seal(identity_of(&self.settings, &self.prompt_sha256));
+        if let Some(on_commit) = refresh.on_commit {
+            on_commit();
+        }
+        Ok(report)
     }
 
     /// The system prompt, as the model reads it.
@@ -1187,9 +1389,10 @@ impl Session {
     /// One model round: encode, send with retries, and fold the stream back into
     /// a reply. The events it commits are the whole record of the attempt.
     async fn round(&self, turn_id: &TurnId, cancel: &CancellationToken) -> Round {
+        let snapshot = self.context_snapshot();
         let mut request = ModelRequest {
             system_prompt: self.prompt.text().to_owned(),
-            messages: self.messages(),
+            messages: self.context_policy.view(&snapshot),
             tools: ToolDefinition::bash(),
             params: self.settings.params.clone(),
         };
@@ -6511,5 +6714,404 @@ mod tests {
         .expect("the transcript serializes");
         assert!(!transcript.contains("session-secret"), "{transcript}");
         assert!(transcript.contains("[redacted]"), "{transcript}");
+    }
+
+    struct ReversePolicy;
+
+    impl servo_agent_sdk::ContextPolicy for ReversePolicy {
+        fn id(&self) -> &str {
+            "reverse"
+        }
+
+        fn view(&self, snapshot: &servo_agent_sdk::SessionSnapshot) -> Vec<Message> {
+            let mut messages = snapshot.messages.clone();
+            messages.reverse();
+            messages
+        }
+    }
+
+    struct ClosureRefresher<F>(F);
+
+    impl<F> super::SessionRefresher for ClosureRefresher<F>
+    where
+        F: Fn(&SessionSettings) -> super::Result<super::SessionRefresh> + Send + Sync,
+    {
+        fn refresh(&self, settings: &SessionSettings) -> super::Result<super::SessionRefresh> {
+            (self.0)(settings)
+        }
+    }
+
+    fn reload_prompt(text: &str) -> crate::prompt::Prompt {
+        crate::prompt::render(
+            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &servo_agent_sdk::Contributions::default(),
+            &[],
+            SYSTEM_PROMPT_WARN_LIMIT,
+        )
+        .with_text(text)
+    }
+
+    fn refresh(cwd: &Path, prompt: crate::prompt::Prompt) -> super::SessionRefresh {
+        super::SessionRefresh {
+            prompt,
+            provider: Arc::new(UnusedProvider),
+            shell: Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
+            hooks: Vec::new(),
+            hook_timeouts: super::BTreeMap::new(),
+            plugins: vec![servo_agent_sdk::PluginRef {
+                id: "core".to_owned(),
+                version: "2.0.0".to_owned(),
+            }],
+            context_policy: Arc::new(ReversePolicy),
+            providers: None,
+            redaction: crate::plugins::RedactionBoundary::default(),
+            api: "chat_completions".to_owned(),
+            executor: "none".to_owned(),
+            commands: Vec::new(),
+            dispatcher: None,
+            slash_commands: Vec::new(),
+            on_commit: None,
+        }
+    }
+
+    struct ReloadNew;
+
+    #[async_trait]
+    impl servo_agent_sdk::Command for ReloadNew {
+        fn spec(&self) -> servo_agent_sdk::CommandSpec {
+            servo_agent_sdk::CommandSpec::new("reload-new", "a reloaded command", "help")
+        }
+
+        async fn invoke(
+            &self,
+            _: servo_agent_sdk::Invocation,
+            _: servo_agent_sdk::CommandIo,
+        ) -> super::Result<i32> {
+            Ok(0)
+        }
+    }
+
+    fn reload_new_command() -> Vec<servo_agent_sdk::RegisteredCommand> {
+        vec![servo_agent_sdk::RegisteredCommand::from_command(
+            "test",
+            0,
+            servo_agent_sdk::CommandSpec::new("reload-new", "a reloaded command", "help"),
+            Arc::new(ReloadNew),
+        )]
+    }
+
+    struct FailsReloaded {
+        keeps: Keeps,
+    }
+
+    impl crate::EventSink for FailsReloaded {
+        fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
+            if matches!(
+                event.payload,
+                servo_agent_sdk::EventPayload::SessionReloaded { .. }
+            ) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::StorageFull,
+                    "the reload event could not be recorded",
+                ));
+            }
+            crate::EventSink::write(&self.keeps, event)
+        }
+    }
+
+    #[test]
+    fn reload_without_a_refresher_is_refused() {
+        let cwd = std::env::temp_dir();
+        let mut session = session(&cwd);
+        let error = session.reload().expect_err("there is no refresher");
+        assert!(error.to_string().contains("no reload wiring"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_reload_swaps_state_and_commits_session_reloaded() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        assert!(session.identity().ensure_created(session.emitter()));
+        let marked = Arc::new(Mutex::new(false));
+        let committed_marker = Arc::clone(&marked);
+        let cwd_path = cwd.path().to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&cwd_path, reload_prompt("after"));
+            let marker = Arc::clone(&committed_marker);
+            fresh.on_commit = Some(Box::new(move || {
+                *marker.lock().unwrap() = true;
+            }));
+            Ok(fresh)
+        })));
+        let report = session.reload().expect("the reload succeeds");
+        assert_eq!(session.prompt().text(), "after");
+        assert_eq!(session.settings.api, "chat_completions");
+        assert_eq!(session.settings.executor, "none");
+        assert_eq!(session.context_policy.id(), "reverse");
+        assert_eq!(session.settings.plugins.len(), 1);
+        assert_eq!(session.settings.plugins[0].id, "core");
+        assert_eq!(report.plugins[0].version, "2.0.0");
+        assert_eq!(
+            report.system_prompt_sha256,
+            crate::hash::sha256_hex(b"after")
+        );
+        assert!(*marked.lock().unwrap(), "on_commit ran");
+        let reloaded = committed_of(&keeps, |payload| {
+            matches!(
+                payload,
+                servo_agent_sdk::EventPayload::SessionReloaded { .. }
+            )
+        });
+        assert_eq!(reloaded.len(), 1);
+        let servo_agent_sdk::EventPayload::SessionReloaded {
+            system_prompt_sha256,
+            plugins,
+            ..
+        } = &reloaded[0]
+        else {
+            unreachable!()
+        };
+        assert_eq!(system_prompt_sha256, &report.system_prompt_sha256);
+        assert_eq!(plugins, &report.plugins);
+        let folded = crate::fold::fold(committed(&keeps));
+        assert_eq!(
+            folded.session.expect("session info").system_prompt_sha256,
+            report.system_prompt_sha256
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reload_before_the_first_turn_does_not_commit_an_event() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        let cwd_path = cwd.path().to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            Ok(refresh(&cwd_path, reload_prompt("after")))
+        })));
+        session.reload().expect("the reload succeeds");
+        assert_eq!(session.prompt().text(), "after");
+        assert!(committed(&keeps).is_empty(), "no session was started");
+    }
+
+    #[tokio::test]
+    async fn a_refresh_failure_keeps_the_old_session_state() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        assert!(session.identity().ensure_created(session.emitter()));
+        session.set_refresher(Arc::new(ClosureRefresher(|_: &SessionSettings| {
+            Err(super::Error::Other("the config is broken".to_owned()))
+        })));
+        let error = session.reload().expect_err("the refresh fails");
+        assert!(
+            error.to_string().contains("the config is broken"),
+            "{error}"
+        );
+        assert_eq!(session.prompt().text(), "before");
+        assert_eq!(session.settings.plugins.len(), 0);
+        assert!(
+            committed_of(&keeps, |payload| {
+                matches!(
+                    payload,
+                    servo_agent_sdk::EventPayload::SessionReloaded { .. }
+                )
+            })
+            .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_commit_failure_aborts_a_prepared_existing_dispatcher() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        #[cfg(unix)]
+        std::fs::set_permissions(
+            cwd.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .expect("the runtime directory is private");
+        let bin = cwd.path().join("bin");
+        let old_commands = vec![servo_agent_sdk::RegisteredCommand::from_command(
+            "test",
+            0,
+            servo_agent_sdk::CommandSpec::new("old-command", "old", "help"),
+            Arc::new(ReloadNew),
+        )];
+        let dispatcher = crate::dispatch::Dispatcher::start_at(
+            cwd.path().join("dispatch.sock"),
+            None,
+            Some(bin.clone()),
+            &old_commands,
+            Emitter::new(Arc::new(DiscardEvents)),
+            None,
+        )
+        .expect("a dispatcher starts");
+        let mut set = settings(cwd.path());
+        set.dispatcher = Some(Arc::new(dispatcher));
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            set,
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(FailsReloaded {
+                keeps: keeps.clone(),
+            })),
+        );
+        assert!(session.identity().ensure_created(session.emitter()));
+        let new_commands = reload_new_command();
+        let cwd_path = cwd.path().to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&cwd_path, reload_prompt("after"));
+            fresh.commands = new_commands.clone();
+            Ok(fresh)
+        })));
+        let error = session.reload().expect_err("the commit fails");
+        assert!(
+            error.to_string().contains("could not be recorded"),
+            "{error}"
+        );
+        assert_eq!(session.prompt().text(), "before");
+        assert!(bin.join("old-command").symlink_metadata().is_ok());
+        assert!(bin.join("reload-new").symlink_metadata().is_err());
+        assert_eq!(
+            session
+                .settings
+                .dispatcher
+                .as_ref()
+                .expect("the old dispatcher stays")
+                .commands(),
+            ["old-command"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_fresh_dispatcher_is_activated_only_after_commit() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let bin = cwd.path().join("bin");
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        assert!(session.identity().ensure_created(session.emitter()));
+        let commands = reload_new_command();
+        let bin_path = bin.clone();
+        let socket = Arc::new(Mutex::new(None::<std::path::PathBuf>));
+        let socket_cell = Arc::clone(&socket);
+        session.set_refresher(Arc::new(ClosureRefresher(
+            move |settings: &SessionSettings| {
+                let dispatcher = crate::dispatch::Dispatcher::prepare(
+                    Some(settings.session_id.clone()),
+                    Some(bin_path.clone()),
+                    &commands,
+                    Emitter::new(Arc::new(DiscardEvents)),
+                    None,
+                )
+                .expect("a dispatcher prepares");
+                *socket_cell.lock().unwrap() = Some(dispatcher.socket().to_path_buf());
+                let mut fresh = refresh(&bin_path, reload_prompt("after"));
+                fresh.dispatcher = Some(Arc::new(dispatcher));
+                Ok(fresh)
+            },
+        )));
+        session.reload().expect("the reload succeeds");
+        assert!(session.settings.dispatcher.is_some());
+        let socket = socket.lock().unwrap().clone().expect("socket recorded");
+        assert!(socket.exists(), "the fresh socket is bound");
+        assert!(bin.join("reload-new").symlink_metadata().is_ok());
+        let refreshed = session.settings.dispatcher.as_ref().unwrap();
+        assert_eq!(refreshed.commands(), ["reload-new"]);
+        session.end(EndReason::Completed).await.expect("ends");
+        drop(session);
+        assert!(!socket.exists());
+        assert!(bin.join("reload-new").symlink_metadata().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_fresh_dispatcher_rolls_back_when_commit_fails() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let bin = cwd.path().join("bin");
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(FailsReloaded {
+                keeps: keeps.clone(),
+            })),
+        );
+        assert!(session.identity().ensure_created(session.emitter()));
+        let commands = reload_new_command();
+        let bin_path = bin.clone();
+        let socket = Arc::new(Mutex::new(None::<std::path::PathBuf>));
+        let socket_cell = Arc::clone(&socket);
+        session.set_refresher(Arc::new(ClosureRefresher(
+            move |settings: &SessionSettings| {
+                let dispatcher = crate::dispatch::Dispatcher::prepare(
+                    Some(settings.session_id.clone()),
+                    Some(bin_path.clone()),
+                    &commands,
+                    Emitter::new(Arc::new(DiscardEvents)),
+                    None,
+                )
+                .expect("a dispatcher prepares");
+                *socket_cell.lock().unwrap() = Some(dispatcher.socket().to_path_buf());
+                let mut fresh = refresh(&bin_path, reload_prompt("after"));
+                fresh.dispatcher = Some(Arc::new(dispatcher));
+                Ok(fresh)
+            },
+        )));
+        let error = session.reload().expect_err("the commit fails");
+        assert!(
+            error.to_string().contains("could not be recorded"),
+            "{error}"
+        );
+        assert_eq!(session.prompt().text(), "before");
+        assert!(session.settings.dispatcher.is_none());
+        let socket = socket.lock().unwrap().clone().expect("socket recorded");
+        assert!(!socket.exists(), "{}", socket.display());
+        assert!(bin.join("reload-new").symlink_metadata().is_err());
     }
 }

@@ -5,7 +5,52 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use tokio_util::sync::CancellationToken;
 
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use crate::Result;
+
+/// One endpoint a provider factory is asked to serve.
+///
+/// The host resolves keys and config into this type so a plugin never depends on
+/// the host's configuration types.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProviderEndpoint {
+    /// The configured `api` dialect id this endpoint speaks.
+    pub api: String,
+    /// The base URL, without the client's trailing path.
+    pub base_url: Option<String>,
+    /// The resolved API key, when the endpoint requires one.
+    pub api_key: Option<String>,
+    /// Provider-specific knobs passed through to the wire body.
+    pub extra_body: Map<String, Value>,
+    /// Additional request headers.
+    pub headers: BTreeMap<String, String>,
+}
+
+impl ProviderEndpoint {
+    /// An endpoint speaking `api` with defaults for the rest.
+    #[must_use]
+    pub fn new(api: impl Into<String>) -> Self {
+        Self {
+            api: api.into(),
+            base_url: None,
+            api_key: None,
+            extra_body: Map::new(),
+            headers: BTreeMap::new(),
+        }
+    }
+}
+
+/// A plugin-supplied encoder implementation selected by `providers.*.api`.
+pub trait ProviderFactory: Send + Sync {
+    /// The `api` value this factory implements.
+    fn api(&self) -> &str;
+
+    /// Build a provider serving one configured endpoint and model.
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>>;
+}
 
 /// One endpoint dialect, encoding the canonical transcript for the wire.
 ///

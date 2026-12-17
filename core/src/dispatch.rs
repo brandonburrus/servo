@@ -121,12 +121,23 @@ impl fmt::Debug for CallScope {
 }
 
 /// The session's hosted commands, reachable one invocation at a time.
+type CommandTable = BTreeMap<String, (CommandSpec, Arc<dyn Command>)>;
+
 /// Where a dispatcher listens, and which runtime reads the socket.
 struct Place {
     socket: PathBuf,
     /// The runtime a session owns, when the caller knows it: see
     /// [`Dispatcher::start_on`].
     spawn: Option<tokio::runtime::Handle>,
+}
+
+struct Launch<'a> {
+    session_id: Option<SessionId>,
+    bin: Option<PathBuf>,
+    commands: &'a [RegisteredCommand],
+    emitter: Emitter,
+    session: Option<Arc<dyn SessionHandle>>,
+    defer: bool,
 }
 
 pub struct Dispatcher {
@@ -136,14 +147,59 @@ pub struct Dispatcher {
     session_id: Option<SessionId>,
     active: Arc<Mutex<Option<CallId>>>,
     closed: Arc<AtomicBool>,
-    warnings: Vec<String>,
+    warnings: Mutex<Vec<String>>,
     /// The commands this session hosts, as the shims name them.
-    commands: Vec<String>,
+    commands: Mutex<Vec<String>>,
+    /// The live command table, replaceable on reload.
+    table: Arc<Mutex<CommandTable>>,
+    /// Serializes invocation admission with a table replacement.
+    gate: Arc<Mutex<()>>,
+    /// Set between preparing and applying/aborting a replacement table, so no
+    /// invocation can start inside that commit window.
+    reloading: Arc<AtomicBool>,
     listener: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// A prepared dispatcher holds its bound listener and server here until the
+    /// reload commits and [`Dispatcher::activate`] starts accepting.
+    pending: Mutex<Option<(UnixListener, Arc<Server>)>>,
+    /// The runtime the deferred listener is spawned on.
+    spawn: Option<tokio::runtime::Handle>,
     /// The invocations a shutdown still has to stop.
     running: Arc<Running>,
     /// The session's redaction boundary, shared with its serving state.
     redaction: Arc<Mutex<Option<crate::plugins::RedactionBoundary>>>,
+}
+
+/// A replacement command table whose shims are installed but which is not live yet.
+pub struct PreparedCommands {
+    table: CommandTable,
+    names: Vec<String>,
+    warnings: Vec<String>,
+    old: Vec<String>,
+    bin: Option<PathBuf>,
+    reloading: Arc<AtomicBool>,
+    pending: bool,
+}
+
+impl Drop for PreparedCommands {
+    fn drop(&mut self) {
+        if self.pending {
+            self.pending = false;
+            self.reloading.store(false, Ordering::SeqCst);
+            if let Some(bin) = &self.bin {
+                let _ = install_shims(bin, &self.old);
+            }
+        }
+    }
+}
+
+impl fmt::Debug for PreparedCommands {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PreparedCommands")
+            .field("names", &self.names)
+            .field("warnings", &self.warnings)
+            .field("old", &self.old)
+            .finish_non_exhaustive()
+    }
 }
 
 impl fmt::Debug for Dispatcher {
@@ -242,15 +298,96 @@ impl Dispatcher {
         emitter: Emitter,
         session: Option<Arc<dyn SessionHandle>>,
     ) -> Result<Self, DispatchError> {
+        Self::build_where(
+            place,
+            Launch {
+                session_id,
+                bin,
+                commands,
+                emitter,
+                session,
+                defer: false,
+            },
+        )
+    }
+
+    /// Prepare a dispatcher without accepting connections yet.
+    ///
+    /// Used by a reload that creates a session's first dispatcher: the socket and
+    /// shims are prepared before `session.reloaded` is committed, and a failed
+    /// commit drops this value, removing both. [`activate`](Self::activate) starts
+    /// accepting only after the reload has succeeded.
+    pub fn prepare(
+        session_id: Option<SessionId>,
+        bin: Option<PathBuf>,
+        commands: &[RegisteredCommand],
+        emitter: Emitter,
+        session: Option<Arc<dyn SessionHandle>>,
+    ) -> Result<Self, DispatchError> {
+        Self::build_where(
+            Place {
+                socket: socket_path(),
+                spawn: None,
+            },
+            Launch {
+                session_id,
+                bin,
+                commands,
+                emitter,
+                session,
+                defer: true,
+            },
+        )
+    }
+
+    /// Start accepting on a dispatcher built by [`prepare`](Self::prepare).
+    ///
+    /// A dispatcher already accepting is left alone. Starting cannot fail once
+    /// preparation has bound the socket and installed the shims.
+    pub fn activate(&self) {
+        let Some((listener, state)) = self
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        else {
+            return;
+        };
+        let listener = match &self.spawn {
+            Some(handle) => handle.spawn(accept(listener, state)),
+            None => tokio::spawn(accept(listener, state)),
+        };
+        *self.listener.lock().unwrap_or_else(PoisonError::into_inner) = Some(listener);
+    }
+
+    fn build_where(place: Place, launch: Launch<'_>) -> Result<Self, DispatchError> {
         let Place { socket, spawn } = place;
+        let Launch {
+            session_id,
+            bin,
+            commands,
+            emitter,
+            session,
+            defer,
+        } = launch;
+        let spawn = spawn.or_else(|| tokio::runtime::Handle::try_current().ok());
+        if defer && spawn.is_none() {
+            return Err(DispatchError::new(
+                "the session runtime is unavailable".to_owned(),
+                "reload the session from the running frontend",
+            ));
+        }
         // A listener is registered with the reactor of the runtime that will poll
         // it, so the bind below has to happen inside that runtime rather than in
         // whichever one the caller happens to be on.
         let _entered = spawn.as_ref().map(tokio::runtime::Handle::enter);
-        let table = command_table(commands);
+        let table = Arc::new(Mutex::new(command_table(commands)));
         // Read off the table rather than kept from the caller's list: what a session
         // can start is what it installed a shim for, and the two cannot disagree.
-        let commands = table_names(&table);
+        let commands = {
+            let table = table.lock().unwrap_or_else(PoisonError::into_inner);
+            table_names(&table)
+        };
         let token = mint_token()?;
 
         let dir = socket.parent().map_or_else(PathBuf::new, Path::to_path_buf);
@@ -311,31 +448,48 @@ impl Dispatcher {
 
         let running = Running::new();
         let redaction = Arc::new(Mutex::new(None));
+        let gate = Arc::new(Mutex::new(()));
+        let reloading = Arc::new(AtomicBool::new(false));
+        let active = Arc::new(Mutex::new(None));
+        let closed = Arc::new(AtomicBool::new(false));
         let state = Arc::new(Server {
-            table,
+            table: Arc::clone(&table),
+            gate: Arc::clone(&gate),
+            reloading: Arc::clone(&reloading),
             token: token.clone(),
-            active: Arc::new(Mutex::new(None)),
-            closed: Arc::new(AtomicBool::new(false)),
+            active: Arc::clone(&active),
+            closed: Arc::clone(&closed),
             emitter,
             session,
             running: Arc::clone(&running),
             redaction: Arc::clone(&redaction),
         });
-        let listener = match spawn.as_ref() {
-            Some(handle) => handle.spawn(accept(listener, state.clone())),
-            None => tokio::spawn(accept(listener, state.clone())),
+        let (listener_task, pending) = if defer {
+            (None, Some((listener, state)))
+        } else {
+            let task = match spawn.as_ref() {
+                Some(handle) => handle.spawn(accept(listener, state)),
+                None => tokio::spawn(accept(listener, state)),
+            };
+            (Some(task), None)
         };
+        drop(_entered);
 
         Ok(Self {
             socket,
             token,
             bin,
             session_id,
-            commands,
-            active: state.active.clone(),
-            closed: state.closed.clone(),
-            warnings,
-            listener: Mutex::new(Some(listener)),
+            commands: Mutex::new(commands),
+            table,
+            gate,
+            reloading,
+            active,
+            closed,
+            warnings: Mutex::new(warnings),
+            listener: Mutex::new(listener_task),
+            pending: Mutex::new(pending),
+            spawn,
             running,
             redaction,
         })
@@ -367,6 +521,11 @@ impl Dispatcher {
         if let Some(listener) = listener {
             listener.abort();
         }
+        let _ = self
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         self.running.stop();
         // A command that ignores its cancellation is not waited on forever: what
         // it would have written is lost either way, and a close that never
@@ -406,16 +565,115 @@ impl Dispatcher {
     /// Commands that would have been found on `PATH` anyway. Startup prints
     /// these: a shim that replaces `git` for one session is worth saying out loud.
     #[must_use]
-    pub fn warnings(&self) -> &[String] {
-        &self.warnings
+    pub fn warnings(&self) -> Vec<String> {
+        self.warnings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The commands this session hosts, sorted. What a child of this session can be
     /// given is a subset of these: a plugin cannot hand a child a command the
     /// session that started it does not have.
     #[must_use]
-    pub fn commands(&self) -> &[String] {
-        &self.commands
+    pub fn commands(&self) -> Vec<String> {
+        self.commands
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replace the hosted command table atomically.
+    ///
+    /// Refused while any invocation is in flight, so a reload never pulls a
+    /// command table out from under a running command. Shims are installed before
+    /// the table swaps; a shim failure restores the old set and leaves the table
+    /// untouched.
+    pub fn replace_commands(&self, commands: &[RegisteredCommand]) -> Result<(), DispatchError> {
+        let prepared = self.prepare_commands(commands)?;
+        self.apply_commands(prepared);
+        Ok(())
+    }
+
+    /// Build and install the shims for a replacement table without swapping it.
+    ///
+    /// A reload prepares the table, commits `session.reloaded`, and then
+    /// [`apply_commands`](Self::apply_commands) installs it. A failed commit calls
+    /// [`abort_commands`](Self::abort_commands), which restores the old shims and
+    /// leaves the live table untouched.
+    pub fn prepare_commands(
+        &self,
+        commands: &[RegisteredCommand],
+    ) -> Result<PreparedCommands, DispatchError> {
+        let _gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.running.unrecorded() > 0 {
+            return Err(DispatchError::new(
+                "a plugin command is still running".to_owned(),
+                "wait for the command to finish, then reload again",
+            ));
+        }
+        if self.reloading.swap(true, Ordering::SeqCst) {
+            return Err(DispatchError::new(
+                "a reload is already preparing the command table".to_owned(),
+                "wait for the reload to finish, then try again",
+            ));
+        }
+        let fresh = command_table(commands);
+        let names = table_names(&fresh);
+        let old = self
+            .commands
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let warnings = match &self.bin {
+            Some(bin) => match install_shims(bin, &names) {
+                Ok(warnings) => warnings,
+                Err(error) => {
+                    let _ = install_shims(bin, &old);
+                    self.reloading.store(false, Ordering::SeqCst);
+                    return Err(DispatchError::new(
+                        format!(
+                            "the command shims in {} could not be installed: {error}",
+                            bin.display()
+                        ),
+                        "the session directory has to be writable",
+                    ));
+                }
+            },
+            None => Vec::new(),
+        };
+        Ok(PreparedCommands {
+            table: fresh,
+            names,
+            warnings,
+            old,
+            bin: self.bin.clone(),
+            reloading: Arc::clone(&self.reloading),
+            pending: true,
+        })
+    }
+
+    /// Make a prepared command table live.
+    pub fn apply_commands(&self, mut prepared: PreparedCommands) {
+        let _gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        prepared.pending = false;
+        *self.table.lock().unwrap_or_else(PoisonError::into_inner) =
+            std::mem::take(&mut prepared.table);
+        *self.commands.lock().unwrap_or_else(PoisonError::into_inner) =
+            std::mem::take(&mut prepared.names);
+        *self.warnings.lock().unwrap_or_else(PoisonError::into_inner) =
+            std::mem::take(&mut prepared.warnings);
+        prepared.reloading.store(false, Ordering::SeqCst);
+    }
+
+    /// Undo the shim changes of a prepared table that was not applied.
+    pub fn abort_commands(&self, mut prepared: PreparedCommands) {
+        let _gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        prepared.pending = false;
+        prepared.reloading.store(false, Ordering::SeqCst);
+        if let Some(bin) = &self.bin {
+            let _ = install_shims(bin, &prepared.old);
+        }
     }
 
     /// The environment the session's shell runs with, so a command is reachable
@@ -478,7 +736,18 @@ impl Drop for Dispatcher {
         if let Some(listener) = listener {
             listener.abort();
         }
+        let _ = self
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         let _ = std::fs::remove_file(&self.socket);
+        // A dispatcher owns the shims it installed; once it is gone a shell must
+        // not keep a name that answers with nothing. A failed fresh reload drops
+        // the prepared dispatcher here, so this is also its rollback.
+        if let Some(bin) = &self.bin {
+            let _ = install_shims(bin, &[]);
+        }
     }
 }
 
@@ -655,7 +924,9 @@ impl Drop for Tracked {
 
 /// Everything a connection handler needs, shared by every connection.
 struct Server {
-    table: BTreeMap<String, (CommandSpec, Arc<dyn Command>)>,
+    table: Arc<Mutex<CommandTable>>,
+    gate: Arc<Mutex<()>>,
+    reloading: Arc<AtomicBool>,
     token: String,
     active: Arc<Mutex<Option<CallId>>>,
     closed: Arc<AtomicBool>,
@@ -941,20 +1212,6 @@ impl Server {
             );
             return Ok(());
         }
-        let Some((spec, command)) = self.table.get(&params.name) else {
-            reply(
-                frames,
-                refuse(
-                    id,
-                    Refusal::UnknownCommand,
-                    format!("`{}` is not a command this session hosts", params.name),
-                ),
-            );
-            return Ok(());
-        };
-        let spec = spec.clone();
-        let command = Arc::clone(command);
-
         let stdin = match decode_stdin(params) {
             Ok(stdin) => stdin,
             Err(refusal) => {
@@ -963,13 +1220,49 @@ impl Server {
             }
         };
 
-        // Admitted before the invocation is recorded, so an invocation the log
-        // says started is one a shutdown can already see. A command that arrives
-        // once the door has closed is refused here rather than recorded and left
-        // running for a session that has stopped waiting for it.
-        let Some(tracked) = self.running.enter() else {
-            reply(frames, refuse(id, Refusal::Busy, "the session is closing"));
-            return Ok(());
+        // Admission and lookup share the reload gate, so a table replacement can
+        // neither slip between the lookup and the running count nor start while
+        // this invocation is already in flight. Admitted before the invocation is
+        // recorded, so an invocation the log says started is one a shutdown can
+        // already see.
+        let (spec, command, tracked) = {
+            let _gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+            if self.closed.load(Ordering::SeqCst) {
+                reply(frames, refuse(id, Refusal::Busy, "the session is closing"));
+                return Ok(());
+            }
+            if self.reloading.load(Ordering::SeqCst) {
+                reply(
+                    frames,
+                    refuse(
+                        id,
+                        Refusal::Busy,
+                        "the session is reloading; try again shortly",
+                    ),
+                );
+                return Ok(());
+            }
+            let table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some((spec, command)) = table.get(&params.name) else {
+                drop(table);
+                reply(
+                    frames,
+                    refuse(
+                        id,
+                        Refusal::UnknownCommand,
+                        format!("`{}` is not a command this session hosts", params.name),
+                    ),
+                );
+                return Ok(());
+            };
+            let spec = spec.clone();
+            let command = Arc::clone(command);
+            drop(table);
+            let Some(tracked) = self.running.enter() else {
+                reply(frames, refuse(id, Refusal::Busy, "the session is closing"));
+                return Ok(());
+            };
+            (spec, command, tracked)
         };
 
         let invocation_id = id::new_invocation_id();
@@ -1013,7 +1306,7 @@ impl Server {
             emit(frames, Stream::Stdout, help_text(&spec.help));
             0
         } else {
-            let invocation = match invocation_for(params, stdin, self.session.clone()) {
+            let invocation = match invocation_for(params, stdin, self.session.clone(), &spec) {
                 Ok(invocation) => invocation,
                 Err(error) => {
                     self.finish(&invocation_id, 1, started, tracked);
@@ -1267,6 +1560,7 @@ fn invocation_for(
     params: &InvokeParams,
     stdin: Option<Vec<u8>>,
     session: Option<Arc<dyn SessionHandle>>,
+    spec: &CommandSpec,
 ) -> Result<Invocation, String> {
     // An empty `cwd` means the caller did not say, and the session's own directory
     // is the honest answer; a caller that cannot be given one is refused rather
@@ -1277,7 +1571,18 @@ fn invocation_for(
     } else {
         PathBuf::from(&params.cwd)
     };
-    let mut invocation = Invocation::new(params.argv.clone(), cwd).with_env(params.env.clone());
+    // The host is authoritative about what a command may see: the shim forwards
+    // the caller's environment, and only `SERVO_*` plus the command's allowlist
+    // survives here. Values never reach a log or an error from this filter.
+    let env = params
+        .env
+        .iter()
+        .filter(|(key, _)| {
+            key.starts_with("SERVO_") || spec.env_allowlist.iter().any(|name| name == *key)
+        })
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let mut invocation = Invocation::new(params.argv.clone(), cwd).with_env(env);
     if let Some(stdin) = stdin {
         invocation = invocation.with_stdin(stdin);
     }
@@ -1287,9 +1592,7 @@ fn invocation_for(
     Ok(invocation)
 }
 
-fn command_table(
-    commands: &[RegisteredCommand],
-) -> BTreeMap<String, (CommandSpec, Arc<dyn Command>)> {
+fn command_table(commands: &[RegisteredCommand]) -> CommandTable {
     let mut table = BTreeMap::new();
     for registered in commands {
         let spec = registered.spec();
@@ -1302,7 +1605,7 @@ fn command_table(
     table
 }
 
-fn table_names(table: &BTreeMap<String, (CommandSpec, Arc<dyn Command>)>) -> Vec<String> {
+fn table_names(table: &CommandTable) -> Vec<String> {
     table.keys().cloned().collect()
 }
 
@@ -3074,5 +3377,212 @@ mod tests {
             scoped.set_model("other/model").await,
             Err(servo_agent_sdk::Error::Reentrant(_))
         ));
+    }
+
+    struct EnvEcho;
+
+    #[async_trait::async_trait]
+    impl Command for EnvEcho {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("env-echo", "prints granted env", "env-echo")
+                .with_env_allowlist(["ALLOWED"])
+        }
+
+        async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
+            use tokio::io::AsyncWriteExt as _;
+            let value = |name: &str| invocation.env.get(name).cloned().unwrap_or_default();
+            let line = format!(
+                "allowed={} secret={} token={}",
+                value("ALLOWED"),
+                value("SECRET"),
+                value("SERVO_TOKEN")
+            );
+            io.stdout().write_all(line.as_bytes()).await.unwrap();
+            Ok(0)
+        }
+    }
+
+    async fn call_env(
+        dispatcher: &Dispatcher,
+        name: &str,
+        token: &str,
+        env: &[(&str, &str)],
+    ) -> Vec<serde_json::Value> {
+        let stream = UnixStream::connect(dispatcher.socket())
+            .await
+            .expect("the socket is listening");
+        let mut params = InvokeParams::new(token, name);
+        params.cwd = "/tmp".to_owned();
+        for (key, value) in env {
+            params.env.insert((*key).to_owned(), (*value).to_owned());
+        }
+        let mut line = serde_json::to_string(&Request {
+            jsonrpc: VERSION.to_owned(),
+            id: 7,
+            method: METHOD_INVOKE.to_owned(),
+            params,
+        })
+        .unwrap();
+        line.push('\n');
+        let (mut read, mut write) = stream.into_split();
+        write.write_all(line.as_bytes()).await.unwrap();
+        let mut text = String::new();
+        read.read_to_string(&mut text).await.unwrap();
+        text.lines()
+            .map(|line| serde_json::from_str(line).expect("every line is a frame"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn the_dispatcher_filters_caller_environment_to_the_allowlist() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(EnvEcho)]);
+        let frames = call_env(
+            &dispatcher,
+            "env-echo",
+            dispatcher.token(),
+            &[
+                ("ALLOWED", "yes"),
+                ("SECRET", "no"),
+                ("SERVO_TOKEN", "tok"),
+                ("SERVO_EXTRA", "kept"),
+            ],
+        )
+        .await;
+        assert_eq!(exit_of(&frames), 0, "{frames:?}");
+        assert_eq!(
+            outputs(&frames)[0].1,
+            "allowed=yes secret= token=tok",
+            "{frames:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_prepared_dispatcher_serves_only_after_activation_and_drop_cleans_up() {
+        let home = tempfile::tempdir().expect("temp dir");
+        let bin = home.path().join("bin");
+        let commands = registered(vec![Arc::new(Echo)]);
+        let prepared = Dispatcher::prepare(
+            Some(SessionId::from("01J0000000000000000000000A")),
+            Some(bin.clone()),
+            &commands,
+            Emitter::new(Arc::new(DiscardEvents)),
+            None,
+        )
+        .expect("a dispatcher prepares");
+        assert!(
+            prepared.socket().exists(),
+            "the socket is bound before activation"
+        );
+        assert!(
+            bin.join("echo").symlink_metadata().is_ok(),
+            "shims are installed before activation"
+        );
+        assert!(
+            prepared
+                .listener
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_none(),
+            "a prepared dispatcher is not accepting yet"
+        );
+        prepared.activate();
+        assert!(
+            prepared
+                .listener
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some(),
+            "activation starts the listener"
+        );
+        let frames = call(&prepared, "echo", &["ready"], prepared.token()).await;
+        assert_eq!(exit_of(&frames), 0);
+        let socket = prepared.socket().to_path_buf();
+        drop(prepared);
+        assert!(!socket.exists(), "{}", socket.display());
+        assert!(
+            bin.join("echo").symlink_metadata().is_err(),
+            "the dropped dispatcher removes its shims"
+        );
+
+        // Dropping an unactivated preparation also rolls both back.
+        let bin = home.path().join("other-bin");
+        let pending = Dispatcher::prepare(
+            Some(SessionId::from("01J0000000000000000000000B")),
+            Some(bin.clone()),
+            &commands,
+            Emitter::new(Arc::new(DiscardEvents)),
+            None,
+        )
+        .expect("a dispatcher prepares");
+        let socket = pending.socket().to_path_buf();
+        assert!(bin.join("echo").symlink_metadata().is_ok());
+        drop(pending);
+        assert!(!socket.exists());
+        assert!(bin.join("echo").symlink_metadata().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_command_table_replacement_aborts_or_applies_with_its_shims() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+        let bin = dispatcher.bin().expect("a shim dir").to_path_buf();
+        let replacement = registered(vec![Arc::new(Here)]);
+        let prepared = dispatcher
+            .prepare_commands(&replacement)
+            .expect("the replacement prepares");
+        assert!(bin.join("here").symlink_metadata().is_ok());
+        assert!(
+            bin.join("echo").symlink_metadata().is_err(),
+            "a shim for a command the replacement drops is removed"
+        );
+        let token = dispatcher.token().to_owned();
+        let refused = call(&dispatcher, "echo", &[], &token).await;
+        assert_eq!(
+            refused[0]["error"]["message"],
+            "the session is reloading; try again shortly"
+        );
+        dispatcher.abort_commands(prepared);
+        assert!(bin.join("echo").symlink_metadata().is_ok());
+        assert!(bin.join("here").symlink_metadata().is_err());
+        let frames = call(&dispatcher, "echo", &["old"], &token).await;
+        assert_eq!(exit_of(&frames), 0);
+
+        let prepared = dispatcher
+            .prepare_commands(&replacement)
+            .expect("the replacement prepares again");
+        dispatcher.apply_commands(prepared);
+        let frames = call(&dispatcher, "here", &[], &token).await;
+        assert_eq!(exit_of(&frames), 0);
+        let unknown = call(&dispatcher, "echo", &[], &token).await;
+        assert_eq!(unknown[0]["error"]["code"], Refusal::UnknownCommand.code());
+    }
+
+    #[tokio::test]
+    async fn a_replacement_is_refused_while_a_command_is_running() {
+        let entered = Arc::new(Notify::new());
+        let home = tempfile::tempdir().expect("temp dir");
+        let dispatcher = Arc::new(
+            Dispatcher::start(
+                Some(SessionId::from("01J0000000000000000000000F")),
+                Some(home.path().join("bin")),
+                &registered(vec![Arc::new(Blocks(Arc::clone(&entered)))]),
+                Emitter::new(Arc::new(DiscardEvents)),
+                None,
+            )
+            .expect("a dispatcher starts"),
+        );
+        let token = dispatcher.token().to_owned();
+        let calling = {
+            let dispatcher = Arc::clone(&dispatcher);
+            tokio::spawn(async move { call(&dispatcher, "blocks", &[], &token).await })
+        };
+        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+            .await
+            .expect("the command starts");
+        let error = dispatcher
+            .prepare_commands(&registered(vec![Arc::new(Echo)]))
+            .expect_err("a running command blocks replacement");
+        assert!(error.to_string().contains("still running"), "{error}");
+        let _ = tokio::time::timeout(Duration::from_secs(5), dispatcher.shutdown()).await;
+        calling.abort();
     }
 }

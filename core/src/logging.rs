@@ -515,6 +515,17 @@ impl LocalLogHandle {
                     .opt_string("model", model.as_deref())
                     .opt_string("provider", provider.as_deref()),
             ),
+            EventPayload::SessionReloaded {
+                system_prompt_sha256,
+                plugins,
+                ..
+            } => (
+                LogLevel::Info,
+                "session.reloaded",
+                fields()
+                    .string("system_prompt_sha256", system_prompt_sha256.as_str())
+                    .uint("plugins", plugins.len() as u64),
+            ),
             EventPayload::ModelChanged {
                 provider,
                 model,

@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, CreateOpts, Error, FrontendServices, ListFilter, PickItem, Result, ResumeOpts,
+    CommandDoc, CreateOpts, Error, FrontendServices, ListFilter, PickItem, PluginApply,
+    PluginContributionsListing, PluginListing, PluginToggle, ReloadReport, Result, ResumeOpts,
     ResumeTarget, SessionHandle, SlashCommand,
 };
 
@@ -23,6 +24,8 @@ pub(crate) fn builtins() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(Resume),
         Arc::new(Model),
         Arc::new(Sandbox),
+        Arc::new(Reload),
+        Arc::new(Plugin),
         Arc::new(Quit),
     ]
 }
@@ -72,7 +75,9 @@ impl SlashCommand for Help {
 /// reads or changes it, then the way out. A command a plugin registers is none of
 /// these, so it keeps its registered place after them rather than being sorted
 /// among them by a name this file does not own.
-const LISTED: [&str; 6] = ["new", "resume", "model", "sandbox", "help", "quit"];
+const LISTED: [&str; 8] = [
+    "new", "resume", "model", "sandbox", "reload", "plugin", "help", "quit",
+];
 
 /// What `/help` says, from the commands the build registered.
 ///
@@ -560,6 +565,269 @@ pub(crate) async fn running(session: &dyn SessionHandle) -> bool {
         .is_err()
 }
 
+/// `/reload`: rebuild config and plugin contributions for later turns.
+struct Reload;
+
+#[async_trait]
+impl SlashCommand for Reload {
+    fn name(&self) -> &str {
+        "reload"
+    }
+
+    fn summary(&self) -> &str {
+        "Reload config, plugins, and the system prompt"
+    }
+
+    fn details(&self) -> &str {
+        "Re-reads config and plugin registrations, re-renders the system prompt, and \
+         rebuilds the session's hooks, commands, provider, executor, and context policy \
+         for subsequent turns. It is idle-only: a turn or plugin command still running \
+         is refused rather than interrupted. A failed reload leaves the previous prompt, \
+         plugins, hooks, commands, provider, executor, and policy in place."
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        if !args.trim().is_empty() {
+            return Err(Error::Invalid(
+                "`/reload` takes no arguments; reloading is never partial".to_owned(),
+            ));
+        }
+        match session.reload().await {
+            Ok(report) => {
+                services.replace_slash_commands(report.slash_commands.clone());
+                services.print(&reloaded_markdown(&report));
+                Ok(())
+            }
+            Err(error) => Err(Error::Other(format!(
+                "reload failed: {error}; the session kept its previous prompt, plugins, \
+                 hooks, commands, provider, executor, and policy"
+            ))),
+        }
+    }
+}
+
+/// What a successful `/reload` refreshed, without the prompt or any secret.
+fn reloaded_markdown(report: &ReloadReport) -> String {
+    let hash = report.system_prompt_sha256.as_str();
+    let short = hash.get(..12).unwrap_or(hash);
+    let mut text = String::from("**Reloaded**\n\n");
+    let _ = writeln!(
+        text,
+        "The system prompt was re-rendered (`sha256:{short}`) and plugin contributions, \
+         commands, provider, executor, and context policy were rebuilt for subsequent turns."
+    );
+    if report.plugins.is_empty() {
+        text.push_str("\nEnabled plugins: none.");
+    } else {
+        let plugins = report
+            .plugins
+            .iter()
+            .map(|plugin| format!("`{}` {}", plugin.id, plugin.version))
+            .collect::<Vec<String>>()
+            .join(", ");
+        let _ = write!(text, "\nEnabled plugins: {plugins}.");
+    }
+    let commands = report
+        .slash_commands
+        .iter()
+        .map(|command| format!("`/{}`", command.name()))
+        .collect::<Vec<String>>()
+        .join(", ");
+    let _ = write!(text, "\nSlash commands: {commands}.");
+    text
+}
+
+/// `/plugin`: list installed plugins and enable or disable one.
+struct Plugin;
+
+#[async_trait]
+impl SlashCommand for Plugin {
+    fn name(&self) -> &str {
+        "plugin"
+    }
+
+    fn usage(&self) -> &str {
+        "[ls | enable <name> | disable <name>]"
+    }
+
+    fn summary(&self) -> &str {
+        "List installed plugins, or enable or disable one"
+    }
+
+    fn details(&self) -> &str {
+        "With no argument or `ls` it lists every installed plugin with its state and \
+         every contribution kind. `enable` and `disable` write the user config for the \
+         named plugin and report its rebuilt contributions. A required plugin, the \
+         active frontend plugin, or a plugin providing the selected provider, executor, \
+         or context policy is refused before the file is touched. A change to a plugin's \
+         own contributions arrives after `/reload`; a plugin that owns a frontend takes \
+         effect in the next session."
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let words: Vec<&str> = args.split_whitespace().collect();
+        let manager = services.manager();
+        match words.as_slice() {
+            [] | ["ls"] => {
+                let rows = manager.plugins()?;
+                services.print(&plugins_markdown(&rows));
+                Ok(())
+            }
+            ["enable", name] => {
+                let toggle = manager.set_plugin_enabled_for_session(&_session, name, true)?;
+                services.print(&toggle_markdown(&toggle));
+                Ok(())
+            }
+            ["disable", name] => {
+                let toggle = manager.set_plugin_enabled_for_session(&_session, name, false)?;
+                services.print(&toggle_markdown(&toggle));
+                Ok(())
+            }
+            _ => Err(Error::Invalid(
+                "usage: `/plugin`, `/plugin ls`, `/plugin enable <name>`, or \
+                 `/plugin disable <name>`"
+                    .to_owned(),
+            )),
+        }
+    }
+}
+
+/// The installed plugins as `/plugin ls` reads them.
+fn plugins_markdown(rows: &[PluginListing]) -> String {
+    if rows.is_empty() {
+        return "No plugins are installed.".to_owned();
+    }
+    let mut text =
+        String::from("| Plugin | State | Contributions | Applies |\n| - | - | - | - |\n");
+    for row in rows {
+        let state = match (row.enabled, row.required) {
+            (true, true) => "enabled (required)",
+            (true, false) => "enabled",
+            (false, _) => "disabled",
+        };
+        let _ = writeln!(
+            text,
+            "| `{}` {} | {state} | {} | {} |",
+            row.id,
+            row.version,
+            contributions_markdown(&row.contributions),
+            apply_markdown(row)
+        );
+    }
+    text.push_str(
+        "\nEnable or disable with `/plugin enable <name>` or `/plugin disable <name>`. \
+         A plugin's own contributions apply after `/reload`; a frontend plugin applies \
+         in the next session.",
+    );
+    text
+}
+
+/// Whether a plugin's change reaches this session through `/reload` or a new session.
+fn apply_markdown(row: &PluginListing) -> String {
+    if row.needs_new_surface() {
+        "next session".to_owned()
+    } else {
+        format!("`{}`", PluginApply::Reload.as_str())
+    }
+}
+
+/// What one plugin contributes, compact enough for a table row.
+fn contributions_markdown(contributions: &PluginContributionsListing) -> String {
+    let mut parts = Vec::new();
+    let mut add = |label: &str, items: Vec<String>| {
+        if !items.is_empty() {
+            parts.push(format!("{label}: {}", items.join(", ")));
+        }
+    };
+    add("commands", code_list(&contributions.commands));
+    add(
+        "hooks",
+        contributions
+            .hooks
+            .iter()
+            .map(|hook| format!("`{}` ({})", hook.point, hook.priority))
+            .collect(),
+    );
+    add(
+        "prompts",
+        contributions
+            .prompts
+            .iter()
+            .map(|prompt| format!("`{}` ({})", prompt.id, prompt.order))
+            .collect(),
+    );
+    add("slash", code_list(&contributions.slash_commands));
+    add("frontends", code_list(&contributions.frontends));
+    add("secret stores", code_list(&contributions.secret_stores));
+    add("redactors", code_list(&contributions.redactors));
+    add("executors", code_list(&contributions.executors));
+    add("providers", code_list(&contributions.providers));
+    add(
+        "context policies",
+        code_list(&contributions.context_policies),
+    );
+    add("external", code_list(&contributions.external_commands));
+    match parts.is_empty() {
+        true => "-".to_owned(),
+        false => parts.join("; "),
+    }
+}
+
+fn code_list(items: &[String]) -> Vec<String> {
+    items.iter().map(|item| format!("`{item}`")).collect()
+}
+
+/// What `/plugin enable` or `/plugin disable` did.
+fn toggle_markdown(toggle: &PluginToggle) -> String {
+    let row = &toggle.plugin;
+    let state = match (row.enabled, row.required) {
+        (true, true) => "enabled (required)",
+        (true, false) => "enabled",
+        (false, _) => "disabled",
+    };
+    let mut text = format!("**Plugin `{}`** {} — {state}\n\n", row.id, row.version);
+    let _ = writeln!(
+        text,
+        "- Contributions: {}",
+        contributions_markdown(&row.contributions)
+    );
+    match (&toggle.config_path, toggle.changed) {
+        (Some(path), true) => {
+            let _ = writeln!(text, "- Config: wrote `{path}`");
+        }
+        (Some(path), false) => {
+            let _ = writeln!(text, "- Config: `{path}` was already up to date");
+        }
+        (None, _) => text.push_str("- Config: no path was reported\n"),
+    }
+    let _ = writeln!(text, "- Applies: {}", toggle.apply.as_str());
+    if toggle.changed {
+        match toggle.apply {
+            PluginApply::Reload => {
+                text.push_str("\nRun `/reload` to rebuild the plugin set for this session.");
+            }
+            PluginApply::NextSession => {
+                text.push_str(
+                    "\nThis plugin owns a frontend, so the change takes effect in the next \
+                     session. Run `/reload` to rebuild the rest of the plugin set for this \
+                     session.",
+                );
+            }
+        }
+    }
+    text
+}
+
 /// `/quit`: leave, closing the session the way a finished turn does.
 struct Quit;
 
@@ -618,12 +886,14 @@ mod tests {
     /// Busy is "`wait_idle` is pending", which is the question `running` asks and
     /// the one a startup hook turn answers the same way: the turn has started as
     /// far as the session is concerned, whether or not `turn.started` is logged.
+    #[derive(Debug)]
     struct Fake {
         busy: bool,
         current: Option<(String, String)>,
         refuse: bool,
         switches: Mutex<Vec<String>>,
         posture: Option<servo_agent_sdk::SandboxPosture>,
+        reload_error: bool,
     }
 
     impl Fake {
@@ -634,6 +904,7 @@ mod tests {
                 refuse: false,
                 switches: Mutex::new(Vec::new()),
                 posture: None,
+                reload_error: false,
             })
         }
 
@@ -646,6 +917,7 @@ mod tests {
                 refuse: false,
                 switches: Mutex::new(Vec::new()),
                 posture: None,
+                reload_error: false,
             })
         }
 
@@ -656,6 +928,7 @@ mod tests {
                 refuse: false,
                 switches: Mutex::new(Vec::new()),
                 posture: None,
+                reload_error: false,
             })
         }
 
@@ -668,6 +941,7 @@ mod tests {
                 refuse: true,
                 switches: Mutex::new(Vec::new()),
                 posture: None,
+                reload_error: false,
             })
         }
 
@@ -675,6 +949,13 @@ mod tests {
             let mut session = Self::ready();
             Arc::get_mut(&mut session).expect("unique fake").posture = Some(posture);
             session
+        }
+
+        fn reload_failing() -> Arc<Self> {
+            let session = Self::ready();
+            let mut session = Arc::try_unwrap(session).expect("unique fake");
+            session.reload_error = true;
+            Arc::new(session)
         }
 
         fn switches(&self) -> Vec<String> {
@@ -757,6 +1038,22 @@ mod tests {
                 provider: "fake".into(),
                 model: spec.to_owned(),
                 api: "fake".into(),
+            })
+        }
+
+        async fn reload(&self) -> Result<ReloadReport> {
+            if self.reload_error {
+                return Err(Error::Other("the config could not be read".into()));
+            }
+            let hash = "a".repeat(64);
+            Ok(ReloadReport {
+                system_prompt_sha256: servo_agent_sdk::Sha256Hex::new(hash.clone()),
+                system_prompt_blob: servo_agent_sdk::BlobRef::new(format!("sha256:{hash}")),
+                plugins: vec![servo_agent_sdk::PluginRef {
+                    id: "core".into(),
+                    version: "1.0.0".into(),
+                }],
+                slash_commands: builtins(),
             })
         }
     }
@@ -944,6 +1241,7 @@ mod tests {
         asked: Mutex<Vec<Vec<PickItem>>>,
         switched: Mutex<Vec<String>>,
         quit: Mutex<bool>,
+        replaced: Mutex<Option<Vec<Arc<dyn SlashCommand>>>>,
     }
 
     impl Said {
@@ -959,6 +1257,7 @@ mod tests {
                 asked: Mutex::new(Vec::new()),
                 switched: Mutex::new(Vec::new()),
                 quit: Mutex::new(false),
+                replaced: Mutex::new(None),
             }
         }
 
@@ -992,6 +1291,13 @@ mod tests {
 
         fn quit(&self) -> bool {
             *self.quit.lock().expect("the record is not poisoned")
+        }
+
+        fn replaced(&self) -> Option<Vec<Arc<dyn SlashCommand>>> {
+            self.replaced
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
         }
     }
 
@@ -1030,6 +1336,10 @@ mod tests {
 
         fn slash_docs(&self) -> Vec<CommandDoc> {
             crate::surface::listed(&builtins())
+        }
+
+        fn replace_slash_commands(&self, commands: Vec<Arc<dyn SlashCommand>>) {
+            *self.replaced.lock().expect("the record is not poisoned") = Some(commands);
         }
 
         fn quit(&self) {
@@ -1191,7 +1501,9 @@ mod tests {
             .collect();
         assert_eq!(
             named,
-            vec!["/new", "/resume", "/model", "/sandbox", "/help", "/quit"]
+            vec![
+                "/new", "/resume", "/model", "/sandbox", "/reload", "/plugin", "/help", "/quit"
+            ]
         );
     }
 
@@ -1680,5 +1992,224 @@ mod tests {
     async fn a_running_turn_is_told_apart_from_an_idle_session() {
         assert!(running(&*Fake::mid_turn()).await, "a turn is in flight");
         assert!(!running(&*Fake::ready()).await, "nothing is in flight");
+    }
+
+    struct PluginManager {
+        rows: Vec<PluginListing>,
+    }
+
+    #[async_trait]
+    impl SessionManager for PluginManager {
+        async fn create(&self, _: CreateOpts) -> Result<servo_agent_sdk::Opened> {
+            Err(Error::Other("this manager opens nothing".into()))
+        }
+
+        async fn resume(&self, _: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+            Err(Error::Other("this manager resumes nothing".into()))
+        }
+
+        async fn list(&self, _: ListFilter) -> Result<servo_agent_sdk::Listing> {
+            Ok(servo_agent_sdk::Listing::default())
+        }
+
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
+            Ok(())
+        }
+
+        fn plugins(&self) -> Result<Vec<PluginListing>> {
+            Ok(self.rows.clone())
+        }
+
+        fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<PluginToggle> {
+            let mut row = self
+                .rows
+                .iter()
+                .find(|row| row.id == name)
+                .cloned()
+                .ok_or_else(|| Error::Invalid(format!("no plugin named `{name}`")))?;
+            row.enabled = enabled;
+            Ok(PluginToggle {
+                apply: row.apply(),
+                plugin: row,
+                config_path: Some("/home/me/.servo/config.json".into()),
+                changed: true,
+            })
+        }
+    }
+
+    fn plugin_row(
+        id: &str,
+        enabled: bool,
+        contributions: PluginContributionsListing,
+    ) -> PluginListing {
+        PluginListing {
+            id: id.to_owned(),
+            version: "1.2.3".to_owned(),
+            description: "a test plugin".to_owned(),
+            enabled,
+            required: false,
+            contributions,
+        }
+    }
+
+    #[tokio::test]
+    async fn reload_reports_what_it_refreshed_and_replaces_the_slash_commands() {
+        let surface = Said::new();
+        let commands = builtins();
+        let reload = named(&commands, "reload").expect("`/reload` is a command");
+        reload
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("the reload succeeds");
+        let said = surface.said();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("**Reloaded**"), "{}", said[0]);
+        assert!(said[0].contains("sha256:aaaaaaaaaaaa"), "{}", said[0]);
+        assert!(said[0].contains("`core` 1.0.0"), "{}", said[0]);
+        assert!(said[0].contains("`/reload`"), "{}", said[0]);
+        assert!(
+            surface
+                .replaced()
+                .is_some_and(|commands| commands.iter().any(|command| command.name() == "reload")),
+            "the refreshed command list is installed"
+        );
+    }
+
+    #[tokio::test]
+    async fn reload_reports_a_failure_and_keeps_the_session_and_rejects_arguments() {
+        let surface = Said::new();
+        let commands = builtins();
+        let reload = named(&commands, "reload").expect("`/reload` is a command");
+        let error = reload
+            .run("", &surface, Fake::reload_failing())
+            .await
+            .expect_err("the refresh failed");
+        assert!(error.to_string().contains("reload failed"), "{error}");
+        assert!(
+            error.to_string().contains("kept its previous prompt"),
+            "{error}"
+        );
+        assert!(surface.said().is_empty());
+        assert!(surface.replaced().is_none());
+        let error = reload
+            .run("everything", &surface, Fake::ready())
+            .await
+            .expect_err("arguments are refused");
+        assert!(error.to_string().contains("takes no arguments"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn plugin_lists_contributions_and_toggles_through_the_manager() {
+        let contributions = PluginContributionsListing {
+            commands: vec!["run".into()],
+            hooks: vec![servo_agent_sdk::HookListing {
+                point: "session.start".into(),
+                priority: 0,
+            }],
+            prompts: vec![servo_agent_sdk::PluginPromptListing {
+                id: "base".into(),
+                order: 0,
+            }],
+            slash_commands: vec!["slash".into()],
+            frontends: vec!["tui".into()],
+            secret_stores: vec!["store".into()],
+            redactors: vec!["redactor".into()],
+            executors: vec!["mode".into()],
+            providers: vec!["api".into()],
+            context_policies: vec!["policy".into()],
+            external_commands: vec!["ext".into()],
+        };
+        let manager = Arc::new(PluginManager {
+            rows: vec![
+                plugin_row("alpha", true, contributions.clone()),
+                plugin_row("beta", false, PluginContributionsListing::default()),
+            ],
+        });
+        let surface = Said::over(manager);
+        let commands = builtins();
+        let plugin = named(&commands, "plugin").expect("`/plugin` is a command");
+        plugin
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("the listing runs");
+        let said = surface.said();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].contains("| Plugin | State | Contributions | Applies |"),
+            "{}",
+            said[0]
+        );
+        assert!(said[0].contains("`alpha` 1.2.3 | enabled |"), "{}", said[0]);
+        assert!(said[0].contains("commands: `run`"), "{}", said[0]);
+        assert!(
+            said[0].contains("hooks: `session.start` (0)"),
+            "{}",
+            said[0]
+        );
+        assert!(said[0].contains("prompts: `base` (0)"), "{}", said[0]);
+        assert!(said[0].contains("slash: `slash`"), "{}", said[0]);
+        assert!(said[0].contains("frontends: `tui`"), "{}", said[0]);
+        assert!(said[0].contains("secret stores: `store`"), "{}", said[0]);
+        assert!(said[0].contains("redactors: `redactor`"), "{}", said[0]);
+        assert!(said[0].contains("executors: `mode`"), "{}", said[0]);
+        assert!(said[0].contains("providers: `api`"), "{}", said[0]);
+        assert!(
+            said[0].contains("context policies: `policy`"),
+            "{}",
+            said[0]
+        );
+        assert!(said[0].contains("external: `ext`"), "{}", said[0]);
+        assert!(said[0].contains("next session"), "{}", said[0]);
+        assert!(
+            said[0].contains("`beta` 1.2.3 | disabled | -"),
+            "{}",
+            said[0]
+        );
+
+        plugin
+            .run("disable alpha", &surface, Fake::ready())
+            .await
+            .expect("the disable runs");
+        let said = surface.said();
+        assert!(said[1].contains("**Plugin `alpha`**"), "{}", said[1]);
+        assert!(said[1].contains("disabled"), "{}", said[1]);
+        assert!(
+            said[1].contains("Config: wrote `/home/me/.servo/config.json`"),
+            "{}",
+            said[1]
+        );
+        assert!(said[1].contains("next session"), "{}", said[1]);
+
+        plugin
+            .run("enable beta", &surface, Fake::ready())
+            .await
+            .expect("the enable runs");
+        let said = surface.said();
+        assert!(said[2].contains("enabled"), "{}", said[2]);
+        assert!(said[2].contains("Run `/reload`"), "{}", said[2]);
+    }
+
+    #[tokio::test]
+    async fn plugin_refuses_bad_usage_and_an_unknown_plugin() {
+        let surface = Said::over(Arc::new(PluginManager { rows: Vec::new() }));
+        let commands = builtins();
+        let plugin = named(&commands, "plugin").expect("`/plugin` is a command");
+        let error = plugin
+            .run("bogus", &surface, Fake::ready())
+            .await
+            .expect_err("bad usage");
+        assert!(error.to_string().contains("usage: `/plugin`"), "{error}");
+        let error = plugin
+            .run("enable missing", &surface, Fake::ready())
+            .await
+            .expect_err("unknown plugin");
+        assert!(
+            error.to_string().contains("no plugin named `missing`"),
+            "{error}"
+        );
     }
 }
