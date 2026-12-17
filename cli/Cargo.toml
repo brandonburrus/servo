@@ -43,6 +43,9 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "signal", "io-std", "time", "sync"] }
 tokio-util = { workspace = true, features = ["rt"] }
 
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true, features = ["user"] }
+
 [dev-dependencies]
 insta.workspace = true
 servo-agent-plugin-secrets = { workspace = true, features = ["fixtures"] }

@@ -2,7 +2,7 @@
 //! surfaces show a person about it.
 
 use std::fmt;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -98,6 +98,16 @@ impl HostPort {
             return None;
         }
         Some(Self { host, port })
+    }
+
+    /// The parsed IP address when this rule names an IP literal.
+    #[must_use]
+    pub fn ip_literal(&self) -> Option<IpAddr> {
+        self.host
+            .parse::<Ipv4Addr>()
+            .map(IpAddr::V4)
+            .or_else(|_| self.host.parse::<Ipv6Addr>().map(IpAddr::V6))
+            .ok()
     }
 
     /// Whether this rule matches a destination.
@@ -196,6 +206,24 @@ impl NetworkPolicy {
         }
     }
 
+    /// Whether any deny rule names a hostname this broker cannot inspect after
+    /// a CONNECT tunnel is established.
+    #[must_use]
+    pub fn has_hostname_deny(&self) -> bool {
+        self.deny.iter().any(|rule| rule.ip_literal().is_none())
+    }
+
+    /// Why an IP address resolved for a destination was denied by an IP-literal
+    /// deny rule, or `None` when no such rule matches.
+    #[must_use]
+    pub fn ip_denial_reason(&self, address: IpAddr, port: u16) -> Option<&'static str> {
+        let host = address.to_string();
+        self.deny
+            .iter()
+            .any(|rule| rule.ip_literal().is_some() && rule.matches(&host, port))
+            .then_some("deny rule")
+    }
+
     /// The allow rules that no deny rule wholly covers.
     ///
     /// Rules are patterns, so a deny rule that only narrows a wildcard allow rule
@@ -266,18 +294,19 @@ impl SandboxPosture {
     #[must_use]
     pub fn from_executor(executor: &dyn Executor, available: bool) -> Self {
         let info = executor.info();
+        let posture = executor.posture();
         Self {
             executor: executor.id().to_owned(),
             available,
             sandboxed: info.sandboxed,
             summary: info.summary,
-            workspace: None,
-            writable_paths: Vec::new(),
-            protected_paths: Vec::new(),
-            network: NetworkPolicy::default(),
-            egress_broker: None,
-            hosted_boundary_outside_containment: false,
-            escalation_grants: 0,
+            workspace: posture.workspace,
+            writable_paths: posture.writable_paths,
+            protected_paths: posture.protected_paths,
+            network: posture.network,
+            egress_broker: posture.egress_broker,
+            hosted_boundary_outside_containment: posture.hosted_boundary_outside_containment,
+            escalation_grants: posture.escalation_grants,
         }
     }
 }
@@ -311,6 +340,9 @@ pub trait AuditSink: Send + Sync {
     /// Record one denial. Called from an executor's own thread and must not
     /// block or panic; a sink that cannot record drops the record.
     fn record(&self, denial: &NetworkDenial);
+
+    /// Report a problem persisting or delivering an audit record.
+    fn warning(&self, _message: &str) {}
 }
 
 /// Redacts text the host is about to persist or display.
@@ -336,6 +368,8 @@ pub struct ExecutorContext {
     pub home: Option<PathBuf>,
     /// The servo state and configuration home, when it exists.
     pub servo_home: Option<PathBuf>,
+    /// The user config file in effect, which may live outside `servo_home`.
+    pub user_config: Option<PathBuf>,
     /// The temporary directory commands may write to.
     pub temp_dir: PathBuf,
     /// The effective network policy.
@@ -357,6 +391,7 @@ impl fmt::Debug for ExecutorContext {
             .field("session_id", &self.session_id)
             .field("home", &self.home)
             .field("servo_home", &self.servo_home)
+            .field("user_config", &self.user_config)
             .field("temp_dir", &self.temp_dir)
             .field("policy", &self.policy)
             .field("audit_path", &self.audit_path)
@@ -372,14 +407,20 @@ impl ExecutorContext {
     pub fn new(workspace: impl Into<PathBuf>) -> Self {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let servo_home = std::env::var_os("SERVO_HOME")
+            .filter(|home| !home.is_empty())
             .map(PathBuf::from)
             .or_else(|| home.as_ref().map(|home| home.join(".servo")));
+        let user_config = std::env::var_os("SERVO_CONFIG")
+            .filter(|config| !config.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| servo_home.as_ref().map(|home| home.join("config.json")));
         Self {
             workspace: workspace.into(),
             session_dir: None,
             session_id: None,
             home,
             servo_home,
+            user_config,
             temp_dir: std::env::temp_dir(),
             policy: NetworkPolicy::default(),
             audit_path: None,
@@ -503,6 +544,98 @@ mod tests {
             policy.denial_reason("0:0:0:0:0:0:0:1", 443),
             Some("deny rule")
         );
+    }
+
+    #[test]
+    fn ip_literal_rules_are_distinguished_from_hostnames() {
+        assert_eq!(
+            rule("127.0.0.1:80").ip_literal(),
+            Some(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+        );
+        assert_eq!(
+            rule("[2001:0DB8::1]:443").ip_literal(),
+            Some(std::net::IpAddr::V6("2001:0db8::1".parse().expect("addr")))
+        );
+        assert_eq!(rule("localhost:80").ip_literal(), None);
+        assert_eq!(rule("*.example.com:80").ip_literal(), None);
+        let policy = NetworkPolicy {
+            mode: NetworkMode::Allowlist,
+            allow: vec![rule("localhost:80"), rule("127.0.0.1:80")],
+            deny: vec![rule("blocked.test:80")],
+        };
+        assert!(policy.has_hostname_deny());
+        assert_eq!(
+            policy.ip_denial_reason(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 80),
+            None
+        );
+        let policy = NetworkPolicy {
+            mode: NetworkMode::Allowlist,
+            allow: vec![rule("localhost:80")],
+            deny: vec![rule("127.0.0.1:80")],
+        };
+        assert!(!policy.has_hostname_deny());
+        assert_eq!(
+            policy.ip_denial_reason(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 80),
+            Some("deny rule")
+        );
+        assert_eq!(
+            policy.ip_denial_reason(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 81),
+            None
+        );
+        assert_eq!(
+            policy.ip_denial_reason(std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST), 80),
+            None
+        );
+    }
+
+    #[test]
+    fn posture_from_executor_preserves_the_executors_own_report() {
+        use crate::executor::{Executor, ExecutorInfo, SpawnSpec};
+        struct Fake;
+        impl Executor for Fake {
+            fn id(&self) -> &str {
+                "fake"
+            }
+            fn info(&self) -> ExecutorInfo {
+                ExecutorInfo::new(true, "fake summary")
+            }
+            fn spawn(&self, _: SpawnSpec) -> crate::Result<Box<dyn crate::executor::ExecChild>> {
+                Err(crate::Error::Process("unused".to_owned()))
+            }
+            fn posture(&self) -> SandboxPosture {
+                SandboxPosture {
+                    executor: String::new(),
+                    available: false,
+                    sandboxed: false,
+                    summary: String::new(),
+                    workspace: Some(PathBuf::from("/work")),
+                    writable_paths: vec![PathBuf::from("/work/tmp")],
+                    protected_paths: vec![PathBuf::from("/home/me/.ssh")],
+                    network: NetworkPolicy {
+                        mode: NetworkMode::Off,
+                        allow: Vec::new(),
+                        deny: Vec::new(),
+                    },
+                    egress_broker: None,
+                    hosted_boundary_outside_containment: false,
+                    escalation_grants: 0,
+                }
+            }
+        }
+        let posture = SandboxPosture::from_executor(&Fake, true);
+        assert_eq!(posture.executor, "fake");
+        assert!(posture.available);
+        assert!(posture.sandboxed);
+        assert_eq!(posture.summary, "fake summary");
+        assert_eq!(posture.workspace, Some(PathBuf::from("/work")));
+        assert_eq!(posture.writable_paths, vec![PathBuf::from("/work/tmp")]);
+        assert_eq!(
+            posture.protected_paths,
+            vec![PathBuf::from("/home/me/.ssh")]
+        );
+        assert_eq!(posture.network.mode, NetworkMode::Off);
+        assert!(posture.egress_broker.is_none());
+        assert!(!posture.hosted_boundary_outside_containment);
     }
 
     #[test]

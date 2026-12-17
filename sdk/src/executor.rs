@@ -174,9 +174,11 @@ pub trait Executor: Send + Sync {
 
     /// What this executor enforces, as reported by status surfaces.
     ///
-    /// The default contains only the executor id, info, and an off network
-    /// policy; a sandbox that restricts more fills in its writable and protected
-    /// paths and the policy it enforces.
+    /// The default reports the least restrictive network policy, matching an
+    /// executor that enforces none of the configured rules, and marks hosted
+    /// commands as outside containment when the executor confines commands. A
+    /// sandbox that restricts more fills in its writable and protected paths and
+    /// the policy it enforces.
     fn posture(&self) -> crate::SandboxPosture {
         let info = self.info();
         crate::SandboxPosture {
@@ -187,9 +189,13 @@ pub trait Executor: Send + Sync {
             workspace: None,
             writable_paths: Vec::new(),
             protected_paths: Vec::new(),
-            network: crate::NetworkPolicy::default(),
+            network: crate::NetworkPolicy {
+                mode: crate::NetworkMode::Open,
+                allow: Vec::new(),
+                deny: Vec::new(),
+            },
             egress_broker: None,
-            hosted_boundary_outside_containment: false,
+            hosted_boundary_outside_containment: info.sandboxed,
             escalation_grants: 0,
         }
     }
@@ -316,6 +322,47 @@ mod tests {
         assert_send_sync::<dyn Executor>();
         let _: [fn(&dyn Executor); 1] = [executor];
         let _: [fn(Box<dyn ExecChild>); 1] = [child];
+    }
+
+    #[test]
+    fn the_default_posture_reports_open_network_and_hosted_boundary_for_confined_executors() {
+        struct Inert;
+        impl Executor for Inert {
+            fn id(&self) -> &str {
+                "inert"
+            }
+            fn info(&self) -> ExecutorInfo {
+                ExecutorInfo::new(true, "inert")
+            }
+            fn spawn(&self, _: SpawnSpec) -> Result<Box<dyn ExecChild>> {
+                Err(crate::Error::Process("nothing to spawn".to_owned()))
+            }
+        }
+        let posture = Inert.posture();
+        assert_eq!(posture.executor, "inert");
+        assert!(posture.sandboxed);
+        assert_eq!(posture.summary, "inert");
+        assert_eq!(posture.network.mode, crate::NetworkMode::Open);
+        assert!(posture.network.allow.is_empty());
+        assert!(posture.network.deny.is_empty());
+        assert!(posture.egress_broker.is_none());
+        assert!(posture.hosted_boundary_outside_containment);
+
+        struct Unconfined;
+        impl Executor for Unconfined {
+            fn id(&self) -> &str {
+                "unconfined"
+            }
+            fn info(&self) -> ExecutorInfo {
+                ExecutorInfo::new(false, "no sandbox")
+            }
+            fn spawn(&self, _: SpawnSpec) -> Result<Box<dyn ExecChild>> {
+                Err(crate::Error::Process("nothing to spawn".to_owned()))
+            }
+        }
+        let posture = Unconfined.posture();
+        assert!(!posture.sandboxed);
+        assert!(!posture.hosted_boundary_outside_containment);
     }
 
     #[test]

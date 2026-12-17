@@ -45,6 +45,9 @@ pub(crate) struct Prepared {
     /// The resolved servo home, when one exists. The local diagnostic log lives
     /// under it.
     pub home: Option<PathBuf>,
+    /// The user config file that was loaded, resolved so a sandbox can protect
+    /// it even when the path was relative or the file is not there yet.
+    pub user_config: Option<PathBuf>,
 }
 
 /// The environment holds the API keys every endpoint was resolved with, so it is
@@ -60,6 +63,7 @@ impl std::fmt::Debug for Prepared {
             .field("key", &self.key)
             .field("secondary_keys", &self.secondary_keys)
             .field("home", &self.home)
+            .field("user_config", &self.user_config)
             .finish()
     }
 }
@@ -97,9 +101,29 @@ fn with_cwd(mut sources: Sources, cwd: Option<&Path>) -> Sources {
 /// state. Sandbox executors also need the user's own home for protected paths
 /// such as `~/.ssh`, which `SERVO_HOME` does not move.
 pub(crate) fn user_home(env: &BTreeMap<String, String>) -> Option<PathBuf> {
-    let home = env.get("HOME").filter(|home| !home.is_empty())?;
-    let path = PathBuf::from(home);
+    let path = env
+        .get("HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .or_else(account_home)?;
     Some(crate::sessions::absolute_home(&path).unwrap_or(path))
+}
+
+/// The OS account's home when `HOME` is unset or empty in the captured
+/// environment. A process can run with a cleared environment and still have an
+/// account; protecting `~/.ssh` must not depend on a shell having set `HOME`.
+#[cfg(unix)]
+fn account_home() -> Option<PathBuf> {
+    let uid = nix::unistd::getuid();
+    nix::unistd::User::from_uid(uid)
+        .ok()
+        .flatten()
+        .map(|user| user.dir)
+}
+
+#[cfg(not(unix))]
+fn account_home() -> Option<PathBuf> {
+    None
 }
 
 fn prepare_from(
@@ -147,6 +171,17 @@ fn prepare_from(
                 "set SERVO_HOME to a directory servo may write to",
             )
         })?;
+    let user_config = sources
+        .user_config
+        .as_ref()
+        .map(|path| crate::sessions::absolute_home(path))
+        .transpose()
+        .map_err(|error| {
+            Fail::new(
+                format!("the user config path could not be resolved: {error}"),
+                "set SERVO_CONFIG to a path servo may read",
+            )
+        })?;
     Ok(Prepared {
         config,
         cwd: sources.cwd,
@@ -156,6 +191,7 @@ fn prepare_from(
         key,
         secondary_keys,
         home,
+        user_config,
     })
 }
 
@@ -497,6 +533,7 @@ impl Prepared {
             session_id,
             home: user_home(&self.env),
             servo_home: self.home.clone(),
+            user_config: self.user_config.clone(),
             temp_dir: std::env::temp_dir(),
             policy: self.config.sandbox.network.clone(),
             audit_path,
@@ -556,6 +593,13 @@ impl AuditSink for SessionAudit {
             plugin: "sandbox".to_owned(),
             kind: "network.denied".to_owned(),
             data: serde_json::Value::Object(data),
+        });
+    }
+
+    fn warning(&self, message: &str) {
+        self.emitter.commit(EventPayload::Warning {
+            code: "sandbox.audit".to_owned(),
+            message: self.redactor.redact(message),
         });
     }
 }
@@ -1393,6 +1437,11 @@ mod tests {
         assert_eq!(context.workspace, workspace);
         assert_eq!(context.home, Some(user_home));
         assert_eq!(context.servo_home, Some(servo_home.clone()));
+        assert_eq!(
+            context.user_config,
+            Some(dir.path().join("home/config.json")),
+            "the loaded user config path reaches the executor for protection"
+        );
         let meta = session.meta();
         assert_eq!(context.session_id.as_ref(), Some(&meta.id));
         assert_eq!(context.session_dir.as_deref(), Some(session.dir()));
@@ -1435,6 +1484,26 @@ mod tests {
             !posture.protected_paths.contains(&servo_home.join(".ssh")),
             "the servo home is not the user home"
         );
+    }
+
+    #[test]
+    fn user_home_falls_back_to_the_account_home_when_home_is_missing_or_empty() {
+        #[cfg(unix)]
+        {
+            let account = nix::unistd::User::from_uid(nix::unistd::getuid())
+                .expect("account lookup")
+                .map(|user| user.dir);
+            for env in [
+                BTreeMap::new(),
+                BTreeMap::from([("HOME".to_owned(), String::new())]),
+            ] {
+                assert_eq!(user_home(&env), account);
+            }
+        }
+        #[cfg(not(unix))]
+        assert_eq!(user_home(&BTreeMap::new()), None);
+        let explicit = BTreeMap::from([("HOME".to_owned(), "/custom/home".to_owned())]);
+        assert_eq!(user_home(&explicit), Some(PathBuf::from("/custom/home")));
     }
 
     struct CaptureEvents(std::sync::Mutex<Vec<servo_agent_sdk::Event>>);
@@ -1481,5 +1550,23 @@ mod tests {
             assert!(!value.contains("sk-prompt-secret"), "{field}: {value}");
             assert!(value.contains("[redacted]"), "{field}: {value}");
         }
+    }
+    #[test]
+    fn audit_warnings_are_committed_with_the_code_and_redacted() {
+        let (dir, prepared, _user_home, _servo_home) = prepared_with_homes(&[]);
+        let events = Arc::new(CaptureEvents(std::sync::Mutex::new(Vec::new())));
+        let emitter = Emitter::new(events.clone());
+        let context = prepared.executor_context(&dir.path().join("work"), None, Some(&emitter));
+        let audit = context.audit.as_ref().expect("a session audit sink");
+        audit.warning("append failed for host sk-prompt-secret.example.com");
+
+        let captured = events.0.lock().expect("capture lock");
+        let event = captured.first().expect("a committed event");
+        let servo_agent_sdk::EventPayload::Warning { code, message } = &event.payload else {
+            panic!("expected a warning event, got {:?}", event.payload);
+        };
+        assert_eq!(code, "sandbox.audit");
+        assert!(!message.contains("sk-prompt-secret"), "{message}");
+        assert!(message.contains("[redacted]"), "{message}");
     }
 }

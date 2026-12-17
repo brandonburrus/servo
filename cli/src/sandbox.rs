@@ -38,8 +38,25 @@ pub(crate) fn status(json_output: bool) -> Result<u8, Fail> {
             )
         })?;
     let user_home = crate::app::user_home(&sources.env);
+    let user_config = sources
+        .user_config
+        .as_ref()
+        .map(|path| crate::sessions::absolute_home(path))
+        .transpose()
+        .map_err(|error| {
+            Fail::new(
+                format!("the user config path could not be resolved: {error}"),
+                "set SERVO_CONFIG to a path servo may read",
+            )
+        })?;
     let mode = setup.sandbox.mode.clone();
-    let report = describe(&mode, &setup, &set, servo_home, user_home, &sources.cwd);
+    let paths = StatusPaths {
+        servo_home,
+        user_home,
+        user_config,
+        cwd: sources.cwd.clone(),
+    };
+    let report = describe(&mode, &setup, &set, &paths);
     drop(set);
     if json_output {
         let value = report.json();
@@ -58,6 +75,13 @@ pub(crate) fn status(json_output: bool) -> Result<u8, Fail> {
     Ok(0)
 }
 
+struct StatusPaths {
+    servo_home: Option<PathBuf>,
+    user_home: Option<PathBuf>,
+    user_config: Option<PathBuf>,
+    cwd: PathBuf,
+}
+
 struct Report {
     configured_mode: String,
     unavailable_reason: Option<String>,
@@ -70,9 +94,7 @@ fn describe(
     mode: &str,
     setup: &SandboxSetup,
     set: &servo_agent_core::PluginSet,
-    servo_home: Option<PathBuf>,
-    user_home: Option<PathBuf>,
-    cwd: &std::path::Path,
+    paths: &StatusPaths,
 ) -> Report {
     let available_executors: Vec<String> = set
         .contributions()
@@ -99,7 +121,7 @@ fn describe(
             network: setup.sandbox.network.clone(),
         };
     }
-    let context = status_context(setup, servo_home, user_home, cwd);
+    let context = status_context(setup, paths);
     let (posture, reason) = match registered.executor.posture(&context) {
         Ok(mut posture) => {
             posture.egress_broker = (posture.network.mode == NetworkMode::Allowlist)
@@ -125,21 +147,18 @@ fn describe(
 }
 
 /// The read-only context `servo sandbox status` asks a factory about.
-fn status_context(
-    setup: &SandboxSetup,
-    servo_home: Option<PathBuf>,
-    user_home: Option<PathBuf>,
-    cwd: &std::path::Path,
-) -> servo_agent_sdk::ExecutorContext {
-    let audit_path = servo_home
+fn status_context(setup: &SandboxSetup, paths: &StatusPaths) -> servo_agent_sdk::ExecutorContext {
+    let audit_path = paths
+        .servo_home
         .as_ref()
         .map(|home| home.join("logs/network-denials.jsonl"));
     servo_agent_sdk::ExecutorContext {
-        workspace: cwd.to_path_buf(),
+        workspace: paths.cwd.clone(),
         session_dir: None,
         session_id: None,
-        home: user_home,
-        servo_home,
+        home: paths.user_home.clone(),
+        servo_home: paths.servo_home.clone(),
+        user_config: paths.user_config.clone(),
         temp_dir: std::env::temp_dir(),
         policy: setup.sandbox.network.clone(),
         audit_path,
@@ -288,14 +307,19 @@ mod tests {
             .transpose()
             .expect("servo home resolves");
         let user_home = crate::app::user_home(&sources.env);
-        describe(
-            &setup.sandbox.mode,
-            &setup,
-            &set,
+        let user_config = sources
+            .user_config
+            .as_ref()
+            .map(|path| crate::sessions::absolute_home(path))
+            .transpose()
+            .expect("user config resolves");
+        let paths = StatusPaths {
             servo_home,
             user_home,
-            &sources.cwd,
-        )
+            user_config,
+            cwd: sources.cwd.clone(),
+        };
+        describe(&setup.sandbox.mode, &setup, &set, &paths)
     }
 
     #[test]
@@ -310,16 +334,22 @@ mod tests {
             .expect("servo home");
         let user_home = crate::app::user_home(&sources.env).expect("user home");
         assert_ne!(user_home, servo_home);
-
-        let context = status_context(
-            &sandbox_setup,
-            Some(servo_home.clone()),
-            Some(user_home.clone()),
-            &sources.cwd,
+        let user_config = Some(
+            crate::sessions::absolute_home(&sources.user_config.clone().expect("user config"))
+                .expect("absolute user config"),
         );
+
+        let paths = StatusPaths {
+            servo_home: Some(servo_home.clone()),
+            user_home: Some(user_home.clone()),
+            user_config: user_config.clone(),
+            cwd: sources.cwd.clone(),
+        };
+        let context = status_context(&sandbox_setup, &paths);
 
         assert_eq!(context.home, Some(user_home));
         assert_eq!(context.servo_home, Some(servo_home.clone()));
+        assert_eq!(context.user_config, user_config);
         assert_eq!(
             context.audit_path,
             Some(servo_home.join("logs/network-denials.jsonl"))

@@ -613,6 +613,7 @@ pub(crate) mod tests {
     pub(crate) fn prepared(dir: &std::path::Path) -> Prepared {
         let config_path = dir.join("config.json");
         fs::write(&config_path, CONFIG).expect("write the config");
+        let user_config = config_path.clone();
         let sources = Sources::new(dir)
             .with_user_config(config_path)
             .with_env("PATH", "sk-test");
@@ -632,6 +633,7 @@ pub(crate) mod tests {
             cwd: dir.to_path_buf(),
             plugins,
             home: Some(dir.join("home")),
+            user_config: Some(user_config),
             env: sources.env,
             store,
             key,
@@ -1111,6 +1113,7 @@ pub(crate) mod tests {
     fn prepared_with_leaky_redactor(dir: &std::path::Path) -> Prepared {
         let config_path = dir.join("config.json");
         fs::write(&config_path, CONFIG).expect("write the config");
+        let user_config = config_path.clone();
         let sources = Sources::new(dir)
             .with_user_config(config_path)
             .with_env("PATH", "sk-test");
@@ -1128,6 +1131,7 @@ pub(crate) mod tests {
             cwd: dir.to_path_buf(),
             plugins,
             home: Some(dir.join("home")),
+            user_config: Some(user_config),
             env: sources.env,
             store,
             key,

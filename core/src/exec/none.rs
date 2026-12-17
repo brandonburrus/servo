@@ -3,11 +3,16 @@
 //! This is what `sandbox.mode = "none"` selects on Linux. It keeps the process
 //! group guard and reap machinery in the SDK so sandbox plugins share it.
 
+#[cfg(unix)]
 use std::path::Path;
 
+#[cfg(not(unix))]
+use servo_agent_sdk::Error;
+#[cfg(unix)]
+use servo_agent_sdk::ProcessExecutor;
 use servo_agent_sdk::{
-    Executor, ExecutorContext, ExecutorFactory, ExecutorInfo, NetworkMode, NetworkPolicy,
-    ProcessExecutor, Reaped, Result, SandboxPosture, SpawnSpec,
+    Executor, ExecutorContext, ExecutorFactory, ExecutorInfo, NetworkMode, NetworkPolicy, Reaped,
+    Result, SandboxPosture, SpawnSpec,
 };
 
 use crate::config::DEFAULT_SANDBOX_MODE;
@@ -15,6 +20,7 @@ use crate::config::DEFAULT_SANDBOX_MODE;
 /// The unconfined executor: commands run as ordinary child processes.
 #[derive(Clone, Debug)]
 pub struct LocalExecutor {
+    #[cfg(unix)]
     inner: ProcessExecutor,
     context: ExecutorContext,
 }
@@ -39,6 +45,7 @@ impl LocalExecutor {
     #[must_use]
     pub fn with_context(context: ExecutorContext) -> Self {
         Self {
+            #[cfg(unix)]
             inner: ProcessExecutor::new(
                 DEFAULT_SANDBOX_MODE,
                 ExecutorInfo::new(
@@ -53,11 +60,14 @@ impl LocalExecutor {
 
 impl Executor for LocalExecutor {
     fn id(&self) -> &str {
-        self.inner.id()
+        DEFAULT_SANDBOX_MODE
     }
 
     fn info(&self) -> ExecutorInfo {
-        self.inner.info()
+        ExecutorInfo::new(
+            false,
+            "no sandbox: commands run with your files and your network",
+        )
     }
 
     fn posture(&self) -> SandboxPosture {
@@ -81,12 +91,26 @@ impl Executor for LocalExecutor {
         }
     }
 
+    #[cfg(unix)]
     fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn servo_agent_sdk::ExecChild>> {
         self.inner.spawn(spec)
     }
 
+    #[cfg(not(unix))]
+    fn spawn(&self, _spec: SpawnSpec) -> Result<Box<dyn servo_agent_sdk::ExecChild>> {
+        Err(Error::Invalid(
+            "the none executor is unavailable: this build has no process executor".to_owned(),
+        ))
+    }
+
+    #[cfg(unix)]
     fn reap(&self, guard: &Path) -> Result<Reaped> {
         self.inner.reap(guard)
+    }
+
+    #[cfg(not(unix))]
+    fn reap(&self, _guard: &Path) -> Result<Reaped> {
+        Ok(Reaped::Gone)
     }
 }
 

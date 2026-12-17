@@ -2796,6 +2796,7 @@ dependencies = [
  "insta",
  "jiff",
  "lexopt",
+ "nix 0.31.4",
  "serde_json",
  "servo-agent-core",
  "servo-agent-plugin-sandbox",

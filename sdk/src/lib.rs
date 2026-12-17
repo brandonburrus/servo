@@ -29,6 +29,7 @@ mod hooks;
 mod manager;
 mod manifest;
 mod plugin;
+#[cfg(unix)]
 mod process;
 mod prompt;
 mod provider;
@@ -61,6 +62,7 @@ pub use plugin::{
     Contributions, Plugin, PluginConfig, RegisteredCommand, RegisteredExecutor, RegisteredFrontend,
     RegisteredPrompt, RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand, Registry,
 };
+#[cfg(unix)]
 pub use process::ProcessExecutor;
 pub use prompt::PromptContribution;
 pub use protocol::*;
