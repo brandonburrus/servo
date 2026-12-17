@@ -106,7 +106,11 @@ impl HostPort {
         self.host
             .parse::<Ipv4Addr>()
             .map(IpAddr::V4)
-            .or_else(|_| self.host.parse::<Ipv6Addr>().map(IpAddr::V6))
+            .or_else(|_| {
+                self.host
+                    .parse::<Ipv6Addr>()
+                    .map(|address| canonical_ip(IpAddr::V6(address)))
+            })
             .ok()
     }
 
@@ -140,9 +144,18 @@ fn normalize_host(host: &str) -> String {
         return address.to_string();
     }
     if let Ok(address) = host.parse::<Ipv6Addr>() {
-        return address.to_string();
+        return canonical_ip(IpAddr::V6(address)).to_string();
     }
     host
+}
+
+fn canonical_ip(address: IpAddr) -> IpAddr {
+    match address {
+        IpAddr::V6(address) => address
+            .to_ipv4_mapped()
+            .map_or(IpAddr::V6(address), IpAddr::V4),
+        IpAddr::V4(address) => IpAddr::V4(address),
+    }
 }
 
 fn valid_host(host: &str) -> bool {
@@ -217,7 +230,7 @@ impl NetworkPolicy {
     /// deny rule, or `None` when no such rule matches.
     #[must_use]
     pub fn ip_denial_reason(&self, address: IpAddr, port: u16) -> Option<&'static str> {
-        let host = address.to_string();
+        let host = canonical_ip(address).to_string();
         self.deny
             .iter()
             .any(|rule| rule.ip_literal().is_some() && rule.matches(&host, port))
@@ -533,6 +546,31 @@ mod tests {
         let ipv4 = rule("[127.0.0.1]:80");
         assert_eq!(ipv4.host, "127.0.0.1");
         assert!(ipv4.matches("127.0.0.1", 80));
+
+        let mapped = rule("[::ffff:127.0.0.1]:8080");
+        assert_eq!(mapped.host, "127.0.0.1");
+        assert_eq!(mapped.to_string(), "127.0.0.1:8080");
+        assert_eq!(
+            mapped.ip_literal(),
+            Some(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+        );
+        assert!(mapped.matches("127.0.0.1", 8080));
+        assert!(rule("127.0.0.1:8080").matches("::ffff:127.0.0.1", 8080));
+        assert_eq!(rule("[::ffff:7f00:1]").host, "127.0.0.1");
+
+        let mapped_policy = NetworkPolicy {
+            mode: NetworkMode::Allowlist,
+            allow: vec![rule("[::ffff:127.0.0.1]:8080")],
+            deny: vec![rule("127.0.0.1:8080")],
+        };
+        assert!(!mapped_policy.allows("[::ffff:127.0.0.1]", 8080));
+        assert_eq!(
+            mapped_policy.ip_denial_reason(
+                std::net::IpAddr::V6("::ffff:127.0.0.1".parse().expect("mapped")),
+                8080
+            ),
+            Some("deny rule")
+        );
 
         let policy = NetworkPolicy {
             mode: NetworkMode::Allowlist,

@@ -39,17 +39,22 @@ Your Servo home (`SERVO_HOME`, defaulting to `~/.servo`) contributes:
 - `sessions`, except the current command's own session directory, which is
   explicitly allowed
 - `history`
+- `logs`
 
 The resolved user config file (`SERVO_CONFIG`, otherwise
 `<servo_home>/config.json`) is protected wherever it points. Paths are
 canonicalized through their longest existing prefix, so a protected path that
 does not exist yet is still denied.
 
-The profile also denies writes to the session's `run` guard directory,
-`<servo_home>/logs`, and the workspace's Git metadata (`config`,
-`config.worktree`, and `hooks` under `.git`, or under a worktree's resolved
-`gitdir` and `commondir` targets) even though they sit inside otherwise writable
-paths.
+Inside the current command's own session directory, host-owned state stays
+write-denied (`blobs`, `outputs`, `bin`, `run`, `meta.json`, `meta.json.tmp`,
+`events.jsonl`, `lock`, `dropped`, `dropped.tmp`, `reaped`, `reaped.tmp`). Git
+metadata (`config`, `config.worktree`, `hooks`, and `commondir`) is write-denied
+under the workspace's `.git` entries, nested repositories and submodules, and a
+worktree's resolved `gitdir` and `commondir` targets. Literal entry denies keep
+protected paths and their writable ancestors from being renamed, removed, or
+replaced even when they sit inside a writable path. Host-side session and audit
+files are opened without following symlinks.
 
 Everything else is denied unless the profile allows it. In particular, a
 command cannot write outside the workspace, session directory, and temporary
@@ -92,7 +97,7 @@ Inside an interactive session, run `/sandbox`:
     | Containment | macOS seatbelt: workspace, session, and temp writes only |
     | Network | `off` |
     | Writable | `/Users/you/projects/todo-api`, `/private/tmp` |
-    | Protected | `/Users/you/.ssh`, `/Users/you/.servo/config.json`, `/Users/you/.servo/sessions`, `/Users/you/.servo/history` |
+    | Protected | `/Users/you/.ssh`, `/Users/you/.servo/config.json`, `/Users/you/.servo/sessions`, `/Users/you/.servo/history`, `/Users/you/.servo/logs` |
     | Hosted commands outside containment | yes |
 
   </TuiOutput>
@@ -145,7 +150,8 @@ should have:
 | `open` | Allow direct inbound and outbound IP network without a host filter. User configuration only; cannot be combined with deny rules. |
 
 Allow and deny rules take a `host`, `host:port`, or `[ipv6]:port`; a leading
-`*.` matches strict subdomains, and port `0` is rejected. Deny rules always win
+`*.` matches strict subdomains, and port `0` is rejected. IP literals are
+canonicalized, treating IPv4-mapped IPv6 addresses as IPv4. Deny rules always win
 over allow rules; `servo sandbox status --json` shows the effective allowlist
 after deny rules are applied. Setting a non-empty `network.deny` while
 `network.mode` is `open` is a configuration error because open mode cannot
@@ -156,16 +162,22 @@ fresh proxy credential through `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and
 their lowercase forms, replacing inherited values and removing every
 `no_proxy`/`NO_PROXY` variant; the broker never sets `NO_PROXY`, since a bypass
 would escape the allowlist. Requests without a valid credential receive `407`.
-Plain HTTP requests have their `Host` header validated and rewritten to the
-checked destination, hop-by-hop and client proxy headers stripped, and a single
-request forwarded per connection with `Connection: close`; conflicting or
-unsupported transfer framing is rejected. `CONNECT` is refused with `403` and
-audited when any non-IP-literal deny rule exists, because a tunnel cannot
-inspect the hostname inside TLS. IP-literal deny rules are checked against every
-resolved address before connecting. The broker caps active handlers at 128
-(returning `503` beyond the cap), limits headers to 32 KiB, and applies a
-30-second I/O timeout to handlers. Direct egress, DNS, and non-HTTP protocols
-from the command are not proxied and fail closed.
+Plain HTTP accepts only `http://` absolute-form, origin-form, or `*` targets
+with a valid `Host`, rejects other targets and malformed headers with `400`, and
+rewrites `Host` to the checked destination. Hop-by-hop and client proxy headers
+are stripped, a single request is forwarded per connection with
+`Connection: close`, and conflicting or unsupported transfer framing is
+rejected. `Expect: 100-continue` receives the interim `100 Continue` before the
+body is relayed; other expectations receive `417` and `Expect` is stripped
+upstream. `CONNECT` is refused with `403` and audited when any non-IP-literal
+deny rule exists, because a tunnel cannot inspect the hostname inside TLS.
+IP-literal deny rules are checked against every resolved address before
+connecting. Upstream connections share a 30-second dial deadline, dialled in
+short slices that observe shutdown, and transient accept errors are retried
+with bounded backoff. The broker caps active handlers at 128 (returning `503`
+beyond the cap), limits headers to 32 KiB, and applies a 30-second I/O timeout
+to handlers. Direct egress, DNS, and non-HTTP protocols from the command are not
+proxied and fail closed.
 
 ## Project configuration can narrow the policy
 

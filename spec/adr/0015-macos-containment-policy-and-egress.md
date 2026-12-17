@@ -51,22 +51,29 @@ denies reads and writes under protected paths split by root: the OS user home
 (`HOME`, falling back to the account home when unset or empty) contributes
 `.ssh`, `.gnupg`, and `Library/Keychains`; the Servo home (`SERVO_HOME`,
 defaulting to `~/.servo`) contributes `config.json`, `secrets.json`,
-`credentials.json`, `sessions`, and `history`; the resolved user config file
-(`SERVO_CONFIG`, otherwise `<servo_home>/config.json`) is protected wherever it
-points. Protected and write-denied paths are canonicalized through their longest
-existing prefix and then appended lexically, so a path that does not exist yet
-is still denied. Writable allows cover the workspace, the session's own
+`credentials.json`, `sessions`, `history`, and `logs`; the resolved user config
+file (`SERVO_CONFIG`, otherwise `<servo_home>/config.json`) is protected wherever
+it points. Protected and write-denied paths are canonicalized through their
+longest existing prefix and then appended lexically, so a path that does not
+exist yet is still denied. Writable allows cover the workspace, the session's own
 directory, the session temp directory, `/private/tmp`, and `/dev/null`/`/dev/tty`
-(`/dev/random` and `/dev/urandom` are readable). Protected read/write denies are
-emitted after broad writable allows, followed by an own-session read/write
-allow, then write-only denies for `<session>/run`, `<servo_home>/logs`, and the
-workspace's git metadata (`config`, `config.worktree`, and `hooks` under `.git`,
-or under a worktree's resolved `gitdir` and `commondir` targets) so guard
-records, audit logs, and git configuration cannot be replaced through a writable
-path. Network is allowed only as the selected network policy permits, plus
-outbound connections to the session's dispatcher Unix socket (`SERVO_SOCKET`)
-when it is set in every mode, including `open`; those connections are not
-external network access.
+(`/dev/random` and `/dev/urandom` are readable). Profile order emits broad
+writable allows (excluding the own session), protected read/write denies, an
+own-session read/write allow, write-only subpath denies, literal entry denies,
+and regex denies. Subpath write-deny covers the own session's host-owned state
+(`blobs`, `outputs`, `bin`, `run`, `meta.json`, `meta.json.tmp`, `events.jsonl`,
+`lock`, `dropped`, `dropped.tmp`, `reaped`, `reaped.tmp`) and git metadata
+(`config`, `config.worktree`, `hooks`, `commondir`) under the workspace's `.git`
+entries, nested repositories and submodules, and a worktree's resolved `gitdir`
+and `commondir` targets. Literal entry denies include protected paths,
+own-session state entries, and their writable ancestors, so protected roots and
+ancestors cannot be renamed, removed, or replaced even when they sit inside a
+writable path. Regex denies cover nested and submodule `.git` entries and their
+metadata. Host-side session and audit file opens use `O_NOFOLLOW` so these paths
+cannot be swapped through a symlink planted in a writable location. Network is
+allowed only as the selected network policy permits, plus outbound connections
+to the session's dispatcher Unix socket (`SERVO_SOCKET`) when it is set in every
+mode, including `open`; those connections are not external network access.
 
 ### Network policy
 
@@ -74,11 +81,12 @@ external network access.
 is an alias for `off`), `allow`, and `deny`, each rule a host with an optional
 port (`host`, `host:port`, `[ipv6]:port`; a leading `*.` matches strict
 subdomains; an omitted port matches every port). Deny rules always beat allow rules,
-and IPv4/IPv6 literals are canonicalized before comparison. The default is
-`mode = "off"` with empty lists. `open` grants the child direct IP network access
-in both directions with no broker; combining `open` with non-empty `deny` rules is
-rejected by config extraction and by executor/broker validation because open mode
-cannot enforce the denials.
+and IPv4/IPv6 literals are canonicalized before comparison, treating
+IPv4-mapped IPv6 addresses as IPv4. The default is `mode = "off"` with empty
+lists. `open` grants the child direct IP network access in both directions with
+no broker; combining `open` with non-empty `deny` rules is rejected by config
+extraction and by executor/broker validation because open mode cannot enforce
+the denials.
 
 In `allowlist` mode the executor starts a loopback HTTP/CONNECT proxy on
 `127.0.0.1` with an ephemeral port and sets `HTTP_PROXY`, `HTTPS_PROXY`,
@@ -90,20 +98,27 @@ random credential per command, attributes the credential to the command's
 `command_id`, and requires it with a `407` otherwise. It enforces deny-before-allow
 on each destination, caps active handlers at 128 (returning `503` and closing
 beyond the cap), caps headers at 32 KiB, and applies a 30-second handler I/O
-timeout. `CONNECT` is refused with `403` and audited whenever the policy has any
-non-IP-literal deny rule, because a tunnel cannot inspect the hostname inside
-TLS; IP-literal deny rules are enforced against every resolved address before
-connecting. Plain HTTP validates the authority, rewrites `Host` to the checked
-destination, strips hop-by-hop headers (including `Connection`-listed tokens) and
-proxy headers, forwards `Content-Length` or chunked bodies, rejects conflicting
-or unsupported framing, and handles one request per client connection with
-`Connection: close` before relaying the response body. Broker shutdown stops
-accepting, tracks and shuts down active client/upstream streams, waits boundedly
-for handlers, and clears its credential table and listener state; handler I/O
-timeouts are cleared around the bidirectional stream copy. The Seatbelt profile
-permits outbound connections only to the broker's loopback port (plus the
-session's dispatcher Unix socket when present). The allowlist therefore covers
-proxy-aware HTTP/HTTPS clients only; other network traffic fails closed.
+timeout. Upstream connections share a 30-second dial deadline, dialled in short
+slices that observe shutdown, and the accept loop retries transient accept errors
+with bounded 20ms–500ms backoff while stopping on shutdown. `CONNECT` is refused
+with `403` and audited whenever the policy has any non-IP-literal deny rule,
+because a tunnel cannot inspect the hostname inside TLS; IP-literal deny rules are
+enforced against every resolved address before connecting. Plain HTTP accepts only
+`http://` absolute-form, origin-form, or `*` targets with a valid `Host`, rejects
+unsupported targets and malformed headers with `400`, validates the authority,
+rewrites `Host` to the checked destination, strips hop-by-hop headers (including
+`Connection`-listed tokens) and proxy headers, forwards `Content-Length` or
+chunked bodies, rejects conflicting or unsupported framing, supports
+`Expect: 100-continue` by sending the interim response before relaying the body
+while rejecting other expectations with `417` and stripping `Expect` upstream,
+and handles one request per client connection with `Connection: close` before
+relaying the response body. Broker shutdown stops accepting, tracks and shuts
+down active client/upstream streams, waits boundedly for handlers, and clears its
+credential table and listener state; handler I/O timeouts are cleared around the
+bidirectional stream copy. The Seatbelt profile permits outbound connections only
+to the broker's loopback port (plus the session's dispatcher Unix socket when
+present). The allowlist therefore covers proxy-aware HTTP/HTTPS clients only;
+other network traffic fails closed.
 
 ### Project narrowing and trust
 

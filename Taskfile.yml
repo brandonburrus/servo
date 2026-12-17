@@ -110,9 +110,10 @@ tasks:
       - cargo nextest run --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-agent-e2e)'
 
   test:native:
-    desc: Run the platform-gated native sandbox tests
+    desc: Run the platform-gated native sandbox and CLI containment tests
     cmds:
       - cargo nextest run -p servo-agent-plugin-sandbox --no-fail-fast --no-tests=pass
+      - cargo nextest run -p servo-agent --no-fail-fast --no-tests=pass -E 'test(/macos/)'
 
   test:doctests:
     desc: Run doctests, when the workspace has any

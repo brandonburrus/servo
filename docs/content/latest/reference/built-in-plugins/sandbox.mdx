@@ -50,15 +50,20 @@ Protected paths are denied for read and write. The user's home (`HOME`,
 falling back to the account home when unset or empty) contributes `~/.ssh`,
 `~/.gnupg`, and `~/Library/Keychains`; the Servo home (`SERVO_HOME`,
 defaulting to `~/.servo`) contributes `config.json`, `secrets.json`,
-`credentials.json`, `sessions`, and `history`; and the resolved user config file
-(`SERVO_CONFIG`, otherwise `<servo_home>/config.json`) is protected wherever it
-points. Paths are canonicalized through their longest existing prefix, so an
-absent protected path is still denied, then deduplicated. The current command's
-own session directory is allowed after the protected denies, except its `run`
-guard directory, and writes to `<servo_home>/logs` plus the workspace's Git
-metadata (`config`, `config.worktree`, and `hooks` under `.git`, or under a
-worktree's resolved `gitdir` and `commondir` targets) are denied even when the
-surrounding path would otherwise allow them.
+`credentials.json`, `sessions`, `history`, and `logs`; and the resolved user
+config file (`SERVO_CONFIG`, otherwise `<servo_home>/config.json`) is protected
+wherever it points. Paths are canonicalized through their longest existing
+prefix, so an absent protected path is still denied, then deduplicated. The
+current command's own session directory is allowed after the protected denies,
+except its host-owned state (`blobs`, `outputs`, `bin`, `run`, `meta.json`,
+`meta.json.tmp`, `events.jsonl`, `lock`, `dropped`, `dropped.tmp`, `reaped`, and
+`reaped.tmp`). Writes to Git metadata (`config`, `config.worktree`, `hooks`, and
+`commondir`) are denied under the workspace's `.git` entries, nested repositories
+and submodules, and a worktree's resolved `gitdir` and `commondir` targets.
+Literal entry denies keep protected paths, own-session state, and their writable
+ancestors from being renamed, removed, or replaced even when the surrounding path
+would otherwise allow them. Host-side session and audit file opens refuse
+symlinks.
 
 In every mode, including `open`, the profile allows a connection to the
 dispatcher's Unix socket (`SERVO_SOCKET`) when the command has that variable, so
@@ -79,18 +84,26 @@ forms to `http://servo:<token>@127.0.0.1:<port>`, replaces inherited values, and
 removes every `no_proxy`/`NO_PROXY` variant; it never sets `NO_PROXY`, because a
 proxy bypass would escape the allowlist. Requests without a valid credential
 get `407`. A destination outside the effective allowlist or inside the deny list
-is refused and audited; deny rules win over allow rules. The broker caps active
-handlers at 128 (returning `503` and closing beyond the cap), limits request
-headers to 32 KiB, and applies a 30-second read/write timeout to handler I/O.
-`CONNECT` is refused with `403` and audited whenever the policy has any
-non-IP-literal deny rule, because a tunnel cannot inspect the hostname inside
-TLS; IP-literal deny rules are checked against every resolved address before
-connecting. Plain HTTP requests validate the authority, rewrite `Host` to the
-checked destination, strip hop-by-hop headers (including `Connection`-listed
-tokens) and client proxy headers, forward `Content-Length` or chunked bodies,
-reject conflicting or unsupported framing, and handle one request per connection
-with `Connection: close` before relaying the response body. DNS and raw non-HTTP
-egress from a command are not proxied and fail closed.
+is refused and audited; deny rules win over allow rules. IP literals are
+canonicalized, treating IPv4-mapped IPv6 addresses as IPv4. The broker caps
+active handlers at 128 (returning `503` and closing beyond the cap), limits
+request headers to 32 KiB, and applies a 30-second read/write timeout to handler
+I/O. Upstream connections share a 30-second dial deadline, dialled in short
+slices that observe shutdown, and transient accept errors are retried with
+bounded backoff while stopping on shutdown. `CONNECT` is refused with `403` and
+audited whenever the policy has any non-IP-literal deny rule, because a tunnel
+cannot inspect the hostname inside TLS; IP-literal deny rules are checked against
+every resolved address before connecting. Plain HTTP accepts only `http://`
+absolute-form, origin-form, or `*` targets with a valid `Host`, rejects other
+targets and malformed headers with `400`, validates the authority, rewrites
+`Host` to the checked destination, strips hop-by-hop headers (including
+`Connection`-listed tokens) and client proxy headers, forwards `Content-Length`
+or chunked bodies, rejects conflicting or unsupported framing, supports
+`Expect: 100-continue` by sending the interim response before relaying the body
+while rejecting other expectations with `417` and stripping `Expect` upstream,
+and handles one request per connection with `Connection: close` before relaying
+the response body. DNS and raw non-HTTP egress from a command are not proxied
+and fail closed.
 
 `servo sandbox status` reports `egress broker: per-session loopback` in
 `allowlist` mode without starting a broker or minting credentials; a running

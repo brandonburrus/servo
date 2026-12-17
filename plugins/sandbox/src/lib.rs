@@ -70,6 +70,8 @@ struct Layout {
     protected: Vec<PathBuf>,
     own_session: Option<PathBuf>,
     write_denied: Vec<PathBuf>,
+    write_denied_entries: Vec<PathBuf>,
+    write_denied_patterns: Vec<String>,
 }
 
 /// Resolve symlinks in the longest existing prefix, then append any missing
@@ -96,7 +98,7 @@ fn normalized(path: &Path) -> PathBuf {
     resolved
 }
 
-fn git_write_denied(workspace: &Path) -> Vec<PathBuf> {
+fn git_write_roots(workspace: &Path) -> Vec<PathBuf> {
     let dot_git = workspace.join(".git");
     let mut gitdirs = Vec::new();
     if dot_git.is_dir() {
@@ -113,7 +115,7 @@ fn git_write_denied(workspace: &Path) -> Vec<PathBuf> {
             gitdirs.push(path);
         }
     }
-    let mut denied = Vec::new();
+    let mut dirs = Vec::new();
     for gitdir in gitdirs {
         let gitdir = normalized(&gitdir);
         let mut common = gitdir.clone();
@@ -125,17 +127,85 @@ fn git_write_denied(workspace: &Path) -> Vec<PathBuf> {
                 gitdir.join(path)
             });
         }
-        let mut dirs = vec![common];
-        if dirs[0] != gitdir {
+        if !dirs.contains(&common) {
+            dirs.push(common);
+        }
+        if !dirs.contains(&gitdir) {
             dirs.push(gitdir);
         }
-        for dir in dirs {
-            denied.push(dir.join("config"));
-            denied.push(dir.join("config.worktree"));
-            denied.push(dir.join("hooks"));
-        }
+    }
+    dirs
+}
+
+fn git_write_denied(workspace: &Path) -> Vec<PathBuf> {
+    let mut denied = Vec::new();
+    for dir in git_write_roots(workspace) {
+        denied.push(dir.join("config"));
+        denied.push(dir.join("config.worktree"));
+        denied.push(dir.join("hooks"));
+        denied.push(dir.join("commondir"));
     }
     denied
+}
+
+fn regex_escape(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        if matches!(
+            character,
+            '.' | '+' | '*' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '^' | '$' | '|' | '\\'
+        ) {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped
+}
+
+fn git_write_patterns(workspace: &Path) -> Vec<String> {
+    let Some(workspace_text) = workspace.to_str() else {
+        return Vec::new();
+    };
+    let escaped_workspace = regex_escape(workspace_text.trim_end_matches('/'));
+    let mut patterns = vec![
+        format!("^{escaped_workspace}/(.*/)?[^/]*\\.git$"),
+        format!(
+            "^{escaped_workspace}/(.*/)?[^/]*\\.git/(config\\.worktree|config|hooks|commondir)(/.*)?$"
+        ),
+        format!(
+            "^{escaped_workspace}/(.*/)?[^/]*\\.git/modules/(.*/)?(config\\.worktree|config|hooks|commondir)(/.*)?$"
+        ),
+    ];
+    for dir in git_write_roots(workspace) {
+        let Some(dir) = dir.to_str() else {
+            continue;
+        };
+        let dir = regex_escape(dir.trim_end_matches('/'));
+        patterns.push(format!(
+            "^{dir}/(config\\.worktree|config|hooks|commondir)(/.*)?$"
+        ));
+        patterns.push(format!(
+            "^{dir}/modules/(.*/)?(config\\.worktree|config|hooks|commondir)(/.*)?$"
+        ));
+    }
+    patterns.sort();
+    patterns.dedup();
+    patterns
+}
+
+fn push_entry_with_ancestors(entries: &mut Vec<PathBuf>, path: &Path, writable: &[PathBuf]) {
+    entries.push(path.to_path_buf());
+    let mut cursor = path.parent();
+    while let Some(parent) = cursor {
+        if !writable.iter().any(|root| parent.starts_with(root)) {
+            break;
+        }
+        entries.push(parent.to_path_buf());
+        if writable.iter().any(|root| root == parent) {
+            break;
+        }
+        cursor = parent.parent();
+    }
 }
 
 impl Layout {
@@ -154,6 +224,7 @@ impl Layout {
                 "credentials.json",
                 "sessions",
                 "history",
+                "logs",
             ] {
                 protected.push(normalized(&servo_home.join(relative)));
             }
@@ -162,8 +233,9 @@ impl Layout {
             protected.push(normalized(config));
         }
         protected.dedup();
+        let workspace = normalized(&context.workspace);
         let mut writable = vec![
-            normalized(&context.workspace),
+            workspace.clone(),
             normalized(&context.temp_dir),
             PathBuf::from("/private/tmp"),
         ];
@@ -173,19 +245,48 @@ impl Layout {
         }
         writable.dedup();
         let mut write_denied = Vec::new();
+        let mut write_denied_entries = Vec::new();
         if let Some(session) = &own_session {
-            write_denied.push(session.join("run"));
+            push_entry_with_ancestors(&mut write_denied_entries, session, &writable);
+            for name in ["blobs", "outputs", "run", "bin"] {
+                let path = session.join(name);
+                write_denied.push(path.clone());
+                push_entry_with_ancestors(&mut write_denied_entries, &path, &writable);
+            }
+            for name in [
+                "meta.json",
+                "meta.json.tmp",
+                "events.jsonl",
+                "lock",
+                "dropped",
+                "dropped.tmp",
+                "reaped",
+                "reaped.tmp",
+            ] {
+                let path = session.join(name);
+                write_denied.push(path.clone());
+                push_entry_with_ancestors(&mut write_denied_entries, &path, &writable);
+            }
         }
-        if let Some(servo_home) = &servo_home {
-            write_denied.push(normalized(&servo_home.join("logs")));
+        for path in &protected {
+            push_entry_with_ancestors(&mut write_denied_entries, path, &writable);
         }
-        write_denied.extend(git_write_denied(&context.workspace));
+        for path in git_write_denied(&workspace) {
+            if !write_denied.contains(&path) {
+                write_denied.push(path.clone());
+            }
+            push_entry_with_ancestors(&mut write_denied_entries, &path, &writable);
+        }
         write_denied.dedup();
+        write_denied_entries.sort();
+        write_denied_entries.dedup();
         Self {
             writable,
             protected,
             own_session,
             write_denied,
+            write_denied_entries,
+            write_denied_patterns: git_write_patterns(&workspace),
         }
     }
 }
@@ -238,6 +339,8 @@ impl ExecutorFactory for MacosExecutorFactory {
                 protected: layout.protected,
                 own_session: layout.own_session,
                 write_denied: layout.write_denied,
+                write_denied_entries: layout.write_denied_entries,
+                write_denied_patterns: layout.write_denied_patterns,
                 policy: context.policy.clone(),
                 broker_port: broker.as_ref().map(|broker| broker.port),
             };
@@ -415,6 +518,8 @@ struct Profile {
     protected: Vec<PathBuf>,
     own_session: Option<PathBuf>,
     write_denied: Vec<PathBuf>,
+    write_denied_entries: Vec<PathBuf>,
+    write_denied_patterns: Vec<String>,
     policy: NetworkPolicy,
     broker_port: Option<u16>,
 }
@@ -463,6 +568,14 @@ impl Profile {
             if let Some(text) = path.to_str() {
                 out.push_str(&format!("(deny file-write* (subpath {}))\n", quote(text)));
             }
+        }
+        for path in &self.write_denied_entries {
+            if let Some(text) = path.to_str() {
+                out.push_str(&format!("(deny file-write* (literal {}))\n", quote(text)));
+            }
+        }
+        for pattern in &self.write_denied_patterns {
+            out.push_str(&format!("(deny file-write* (regex {}))\n", quote(pattern)));
         }
         out.push_str("(allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\"))\n");
         out.push_str("(allow file-read* (literal \"/dev/random\") (literal \"/dev/urandom\"))\n");
@@ -685,6 +798,57 @@ impl Connections {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
     }
+
+    fn is_stopping(&self) -> bool {
+        self.inner.stopping.load(Ordering::SeqCst)
+    }
+}
+
+const DIAL_DEADLINE: Duration = Duration::from_secs(30);
+const DIAL_SLICE: Duration = Duration::from_millis(100);
+
+fn connect_upstream(candidates: &[SocketAddr], connections: &Connections) -> Option<TcpStream> {
+    dial_candidates(
+        candidates,
+        connections,
+        Instant::now() + DIAL_DEADLINE,
+        DIAL_SLICE,
+        TcpStream::connect_timeout,
+    )
+}
+
+fn dial_candidates<F>(
+    candidates: &[SocketAddr],
+    connections: &Connections,
+    deadline: Instant,
+    slice_limit: Duration,
+    mut dial: F,
+) -> Option<TcpStream>
+where
+    F: FnMut(&SocketAddr, Duration) -> std::io::Result<TcpStream>,
+{
+    for address in candidates {
+        loop {
+            if connections.is_stopping() {
+                return None;
+            }
+            let remaining = deadline.checked_duration_since(Instant::now())?;
+            let slice = remaining.min(slice_limit);
+            match dial(address, slice) {
+                Ok(stream) => return Some(stream),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                    ) =>
+                {
+                    continue;
+                }
+                Err(_) => break,
+            }
+        }
+    }
+    None
 }
 
 struct Tracker<'a> {
@@ -805,6 +969,13 @@ struct AcceptState {
 }
 
 fn accept_loop(listener: TcpListener, shutdown: Arc<AtomicBool>, state: AcceptState) {
+    accept_loop_with(|| listener.accept(), shutdown, state);
+}
+
+fn accept_loop_with<F>(mut accept: F, shutdown: Arc<AtomicBool>, state: AcceptState)
+where
+    F: FnMut() -> std::io::Result<(TcpStream, SocketAddr)>,
+{
     let AcceptState {
         policy,
         audit,
@@ -812,9 +983,11 @@ fn accept_loop(listener: TcpListener, shutdown: Arc<AtomicBool>, state: AcceptSt
         connections,
         handlers,
     } = state;
+    let mut backoff = Duration::from_millis(20);
     while !shutdown.load(Ordering::SeqCst) {
-        match listener.accept() {
+        match accept() {
             Ok((mut stream, _)) => {
+                backoff = Duration::from_millis(20);
                 if !handlers.try_enter() {
                     let _ = stream.set_nonblocking(false);
                     let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
@@ -842,7 +1015,14 @@ fn accept_loop(listener: TcpListener, shutdown: Arc<AtomicBool>, state: AcceptSt
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(20));
             }
-            Err(_) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => {
+                if shutdown.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(backoff);
+                backoff = (backoff * 2).min(Duration::from_millis(500));
+            }
         }
     }
 }
@@ -1145,6 +1325,7 @@ fn hop_header(name: &str, connection_tokens: &[String]) -> bool {
         || lower == "transfer-encoding"
         || lower == "upgrade"
         || lower == "content-length"
+        || lower == "expect"
         || lower.starts_with("proxy-")
         || connection_tokens.iter().any(|token| token == &lower)
 }
@@ -1180,21 +1361,26 @@ fn handle_connection(
         .position(|window| window == b"\r\n\r\n")
         .map(|position| position + 4)
         .unwrap_or(head.len());
-    let head_text = String::from_utf8_lossy(&head[..split.saturating_sub(4)]).to_string();
+    let Ok(head_text) = std::str::from_utf8(&head[..split.saturating_sub(4)]) else {
+        return reject(&mut client, 400, "Bad Request");
+    };
     let mut lines = head_text.split("\r\n");
     let Some(request_line) = lines.next() else {
         return reject(&mut client, 400, "Bad Request");
     };
+    if request_line.contains(['\r', '\n', '\0']) {
+        return reject(&mut client, 400, "Bad Request");
+    }
     let mut parts = request_line.split_whitespace();
     let (Some(method), Some(target), Some(version)) = (parts.next(), parts.next(), parts.next())
     else {
         return reject(&mut client, 400, "Bad Request");
     };
+    if parts.next().is_some() {
+        return reject(&mut client, 400, "Bad Request");
+    }
     let headers: Vec<&str> = lines.collect();
-    if headers
-        .iter()
-        .any(|line| !line.is_empty() && !line.contains(':'))
-    {
+    if headers.iter().any(|line| !valid_header_line(line)) {
         return reject(&mut client, 400, "Bad Request");
     }
     let proxy_auth = header_value(&headers, "proxy-authorization").map(str::to_owned);
@@ -1217,28 +1403,27 @@ fn handle_connection(
             None => return reject(&mut client, 400, "Bad Request"),
         }
     } else {
-        let (authority, forward_target) = match strip_http_scheme(target) {
-            Some(rest) => {
-                let end = rest.find(['/', '?']).unwrap_or(rest.len());
-                let authority = rest[..end].to_owned();
-                let path = if end == rest.len() {
-                    "/".to_owned()
-                } else if rest[end..].starts_with('/') {
-                    rest[end..].to_owned()
-                } else {
-                    format!("/{}", &rest[end..])
-                };
-                (authority, path)
+        let (authority, forward_target) = if let Some(rest) = strip_http_scheme(target) {
+            let end = rest.find(['/', '?']).unwrap_or(rest.len());
+            let authority = rest[..end].to_owned();
+            let path = if end == rest.len() {
+                "/".to_owned()
+            } else if rest[end..].starts_with('/') {
+                rest[end..].to_owned()
+            } else {
+                format!("/{}", &rest[end..])
+            };
+            (authority, path)
+        } else if target == "*" || target.starts_with('/') {
+            let Some(host_header) = header_value(&headers, "host") else {
+                return reject(&mut client, 400, "Bad Request");
+            };
+            if host_header.is_empty() {
+                return reject(&mut client, 400, "Bad Request");
             }
-            None => {
-                let Some(host_header) = header_value(&headers, "host") else {
-                    return reject(&mut client, 400, "Bad Request");
-                };
-                if host_header.is_empty() {
-                    return reject(&mut client, 400, "Bad Request");
-                }
-                (host_header.to_owned(), target.to_owned())
-            }
+            (host_header.to_owned(), target.to_owned())
+        } else {
+            return reject(&mut client, 400, "Bad Request");
         };
         let Some(rule) = HostPort::parse(&authority) else {
             return reject(&mut client, 400, "Bad Request");
@@ -1272,6 +1457,20 @@ fn handle_connection(
             }
         }
     };
+    let mut expect_continue = false;
+    if !is_connect {
+        for line in &headers {
+            let Some((name, value)) = line.split_once(':') else {
+                continue;
+            };
+            if name.trim().eq_ignore_ascii_case("expect") {
+                if !value.trim().eq_ignore_ascii_case("100-continue") {
+                    return reject(&mut client, 417, "Expectation Failed");
+                }
+                expect_continue = true;
+            }
+        }
+    }
 
     let candidates: Vec<SocketAddr> = match (host.as_str(), port).to_socket_addrs() {
         Ok(addresses) => addresses.collect(),
@@ -1286,14 +1485,10 @@ fn handle_connection(
             return reject(&mut client, 403, "Forbidden");
         }
     }
-    let mut upstream = None;
-    for address in candidates {
-        if let Ok(stream) = TcpStream::connect(address) {
-            upstream = Some(stream);
-            break;
+    let Some(mut upstream) = connect_upstream(&candidates, connections) else {
+        if connections.is_stopping() {
+            return Ok(());
         }
-    }
-    let Some(mut upstream) = upstream else {
         return reject(&mut client, 502, "Bad Gateway");
     };
     tracked.track(&upstream);
@@ -1360,6 +1555,9 @@ fn handle_connection(
     }
     out.extend_from_slice(b"Connection: close\r\n\r\n");
     upstream.write_all(&out)?;
+    if expect_continue {
+        client.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+    }
     let mut reader = BodyReader::new(&mut client, head[split..].to_vec());
     match framing {
         Framing::Empty => {}
@@ -1373,6 +1571,23 @@ fn handle_connection(
     let _ = std::io::copy(&mut upstream, &mut client);
     let _ = client.shutdown(Shutdown::Both);
     Ok(())
+}
+
+fn valid_header_line(line: &str) -> bool {
+    if line.is_empty() || line.contains(['\r', '\n', '\0']) {
+        return false;
+    }
+    let Some((name, value)) = line.split_once(':') else {
+        return false;
+    };
+    let valid_name = !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte > b' ' && byte < 0x7f && byte != b':');
+    let valid_value = !value
+        .bytes()
+        .any(|byte| (byte < 0x20 && byte != b'\t') || byte == 0x7f);
+    valid_name && valid_value
 }
 
 fn header_value<'a>(headers: &[&'a str], name: &str) -> Option<&'a str> {
@@ -1444,6 +1659,8 @@ mod tests {
             protected: vec![PathBuf::from("/home/me/.ssh")],
             own_session: Some(PathBuf::from("/home/me/.servo/sessions/s")),
             write_denied: Vec::new(),
+            write_denied_entries: Vec::new(),
+            write_denied_patterns: Vec::new(),
             policy,
             broker_port,
         }
@@ -1505,6 +1722,8 @@ mod tests {
             protected: Vec::new(),
             own_session: None,
             write_denied: Vec::new(),
+            write_denied_entries: Vec::new(),
+            write_denied_patterns: Vec::new(),
             policy: NetworkPolicy::default(),
             broker_port: None,
         }
@@ -1723,6 +1942,8 @@ mod tests {
                 protected: Vec::new(),
                 own_session: None,
                 write_denied: Vec::new(),
+                write_denied_entries: Vec::new(),
+                write_denied_patterns: Vec::new(),
                 policy: network,
                 broker_port: Some(port),
             },
@@ -2139,6 +2360,299 @@ mod tests {
     }
 
     #[cfg(target_os = "macos")]
+    fn shell_quote(path: &Path) -> String {
+        format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
+    }
+
+    #[cfg(target_os = "macos")]
+    async fn assert_protected_actions_denied(
+        executor: &Arc<dyn Executor>,
+        workspace: &Path,
+        actions: &[String],
+    ) {
+        let mut script = String::from("fail=0\n");
+        for action in actions {
+            script.push_str(&format!(
+                "if ( {action} ) 2>/dev/null; then echo ALLOWED; fail=1; fi\n"
+            ));
+        }
+        script.push_str("exit $fail\n");
+        let (status, output) =
+            run(executor, workspace, "/bin/sh", &["-c", &script], Vec::new()).await;
+        assert!(
+            status.success() && output.is_empty(),
+            "sandbox allowed a protected action: {output}"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn sandbox_exec_protects_nested_git_metadata_logs_and_host_session_state() {
+        let root = scratch("git-state");
+        let workspace = root.join("workspace");
+        let servo_home = root.join("servo");
+        let session = servo_home.join("sessions/mine");
+        let logs = servo_home.join("logs");
+        for dir in [
+            workspace.join(".git/hooks"),
+            workspace.join(".git/modules/sub/hooks"),
+            workspace.join("nested/.git/hooks"),
+            session.join("run"),
+            session.join("blobs"),
+            session.join("outputs"),
+            session.join("bin"),
+            logs.clone(),
+        ] {
+            std::fs::create_dir_all(&dir).expect("dir");
+        }
+        let original = [
+            (workspace.join(".git/config"), "original"),
+            (workspace.join(".git/config.worktree"), "original"),
+            (workspace.join("nested/.git/config"), "nested"),
+            (workspace.join(".git/modules/sub/config"), "module"),
+            (logs.join("network-denials.jsonl"), "log"),
+            (session.join("meta.json"), "meta"),
+            (session.join("events.jsonl"), "events"),
+            (session.join("lock"), "lock"),
+            (session.join("dropped"), "dropped"),
+            (session.join("reaped"), "reaped"),
+        ];
+        for (path, text) in &original {
+            std::fs::write(path, text).expect("fixture");
+        }
+
+        let executor = MacosExecutorFactory
+            .create(&ExecutorContext {
+                workspace: workspace.clone(),
+                session_dir: Some(session.clone()),
+                session_id: None,
+                home: None,
+                servo_home: Some(servo_home.clone()),
+                user_config: None,
+                temp_dir: root.join("temp"),
+                policy: NetworkPolicy::default(),
+                audit_path: None,
+                audit: None,
+                redactor: None,
+            })
+            .expect("executor");
+        std::fs::create_dir_all(root.join("temp")).expect("temp");
+
+        let protected_writes = [
+            workspace.join(".git/config"),
+            workspace.join(".git/config.worktree"),
+            workspace.join(".git/hooks/new-hook"),
+            workspace.join("nested/.git/config"),
+            workspace.join("nested/.git/hooks/new-hook"),
+            workspace.join(".git/modules/sub/config"),
+            logs.join("network-denials.jsonl"),
+            logs.join("new.log"),
+            session.join("meta.json"),
+            session.join("meta.json.tmp"),
+            session.join("events.jsonl"),
+            session.join("lock"),
+            session.join("dropped"),
+            session.join("dropped.tmp"),
+            session.join("reaped"),
+            session.join("reaped.tmp"),
+            session.join("run/guard"),
+            session.join("blobs/new"),
+            session.join("outputs/new"),
+            session.join("bin/new"),
+        ];
+        let writes = protected_writes
+            .iter()
+            .map(|path| format!("echo intruder > {}", shell_quote(path)))
+            .collect::<Vec<_>>();
+        assert_protected_actions_denied(&executor, &workspace, &writes).await;
+
+        let renames = [
+            (workspace.join(".git"), workspace.join(".git2")),
+            (
+                workspace.join("nested/.git"),
+                workspace.join("nested/.git2"),
+            ),
+            (session.join("meta.json"), session.join("other.json")),
+            (session.join("run"), session.join("run-moved")),
+        ]
+        .into_iter()
+        .map(|(from, to)| format!("mv {} {}", shell_quote(&from), shell_quote(&to)))
+        .collect::<Vec<_>>();
+        assert_protected_actions_denied(&executor, &workspace, &renames).await;
+
+        for (path, text) in &original {
+            assert_eq!(
+                std::fs::read_to_string(path).expect("read fixture"),
+                *text,
+                "{} was modified",
+                path.display()
+            );
+        }
+        assert!(workspace.join(".git").is_dir());
+        assert!(!workspace.join(".git2").exists());
+        assert!(workspace.join("nested/.git").is_dir());
+        assert!(!workspace.join("nested/.git2").exists());
+        assert!(session.join("run").is_dir());
+        assert!(!session.join("run-moved").exists());
+        for path in [
+            workspace.join(".git/hooks/new-hook"),
+            workspace.join("nested/.git/hooks/new-hook"),
+            logs.join("new.log"),
+            session.join("meta.json.tmp"),
+            session.join("dropped.tmp"),
+            session.join("reaped.tmp"),
+            session.join("run/guard"),
+            session.join("blobs/new"),
+            session.join("outputs/new"),
+            session.join("bin/new"),
+        ] {
+            assert!(!path.exists(), "{} should not be created", path.display());
+        }
+
+        let (status, _output) = run(
+            &executor,
+            &workspace,
+            "/bin/cat",
+            &[&logs.join("network-denials.jsonl").to_string_lossy()],
+            Vec::new(),
+        )
+        .await;
+        assert!(!status.success(), "servo home logs should not be readable");
+
+        let (status, output) = run(
+            &executor,
+            &workspace,
+            "/bin/sh",
+            &[
+                "-c",
+                "echo scratch > \"$1\" && cat \"$1\"",
+                "sh",
+                &session.join("scratch.txt").to_string_lossy(),
+            ],
+            Vec::new(),
+        )
+        .await;
+        assert!(
+            status.success(),
+            "own session scratch should be writable: {output}"
+        );
+        assert_eq!(output, "scratch\n");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn sandbox_exec_protects_worktree_git_pointer_commondir_and_protected_ancestors() {
+        let root = scratch("worktree");
+        let workspace = root.join("worktree");
+        let store = root.join("store");
+        let gitdir = store.join("worktrees/wt");
+        let common = store.join("main/.git");
+        let servo_home = workspace.join("state");
+        let session = servo_home.join("sessions/mine");
+        for dir in [
+            workspace.clone(),
+            gitdir.join("hooks"),
+            common.join("hooks"),
+            common.join("modules/sub/hooks"),
+            session.clone(),
+        ] {
+            std::fs::create_dir_all(&dir).expect("dir");
+        }
+        let pointer = format!("gitdir: {}\n", gitdir.display());
+        let commondir = format!("{}\n", common.display());
+        std::fs::write(workspace.join(".git"), &pointer).expect("pointer");
+        std::fs::write(gitdir.join("commondir"), &commondir).expect("commondir");
+        std::fs::write(gitdir.join("config"), "worktree config").expect("worktree config");
+        std::fs::write(common.join("config"), "common config").expect("common config");
+        std::fs::write(servo_home.join("config.json"), "{}").expect("servo config");
+
+        let executor = MacosExecutorFactory
+            .create(&ExecutorContext {
+                workspace: workspace.clone(),
+                session_dir: Some(session.clone()),
+                session_id: None,
+                home: None,
+                servo_home: Some(servo_home.clone()),
+                user_config: None,
+                temp_dir: root.join("temp"),
+                policy: NetworkPolicy::default(),
+                audit_path: None,
+                audit: None,
+                redactor: None,
+            })
+            .expect("executor");
+        std::fs::create_dir_all(root.join("temp")).expect("temp");
+
+        let writes = [
+            workspace.join(".git"),
+            gitdir.join("commondir"),
+            gitdir.join("config"),
+            gitdir.join("hooks/new-hook"),
+            common.join("config"),
+            common.join("hooks/new-hook"),
+            common.join("modules/sub/config"),
+            servo_home.join("config.json"),
+        ]
+        .into_iter()
+        .map(|path| format!("echo intruder > {}", shell_quote(&path)))
+        .collect::<Vec<_>>();
+        assert_protected_actions_denied(&executor, &workspace, &writes).await;
+
+        let renames = [
+            (workspace.join(".git"), workspace.join(".git2")),
+            (servo_home.clone(), workspace.join("moved-state")),
+            (
+                servo_home.join("sessions"),
+                workspace.join("moved-sessions"),
+            ),
+        ]
+        .into_iter()
+        .map(|(from, to)| format!("mv {} {}", shell_quote(&from), shell_quote(&to)))
+        .collect::<Vec<_>>();
+        assert_protected_actions_denied(&executor, &workspace, &renames).await;
+
+        assert_eq!(
+            std::fs::read_to_string(workspace.join(".git")).expect("pointer"),
+            pointer
+        );
+        assert_eq!(
+            std::fs::read_to_string(gitdir.join("commondir")).expect("commondir"),
+            commondir
+        );
+        assert!(servo_home.is_dir());
+        assert!(servo_home.join("sessions").is_dir());
+        assert!(!workspace.join("moved-state").exists());
+        assert!(!workspace.join("moved-sessions").exists());
+        assert_eq!(
+            std::fs::read_to_string(servo_home.join("config.json")).expect("servo config"),
+            "{}"
+        );
+
+        let (status, output) = run(
+            &executor,
+            &workspace,
+            "/bin/sh",
+            &[
+                "-c",
+                "echo workspace > out.txt && echo scratch > \"$1\" && cat out.txt",
+                "sh",
+                &session.join("scratch.txt").to_string_lossy(),
+            ],
+            Vec::new(),
+        )
+        .await;
+        assert!(
+            status.success(),
+            "writable workspace and own session should remain writable: {output}"
+        );
+        assert_eq!(output, "workspace\n");
+        assert!(workspace.join("out.txt").exists());
+        assert!(session.join("scratch.txt").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn sandbox_exec_allows_signals_only_to_same_sandbox_processes() {
         let root = scratch("signal");
@@ -2499,13 +3013,48 @@ mod tests {
         for path in [&workspace, &temp, &session] {
             assert!(layout.writable.contains(&canonical(path)));
         }
-        assert_eq!(
-            layout.write_denied,
-            vec![
-                canonical(&session).join("run"),
-                canonical(&servo_home).join("logs")
-            ]
+        assert!(
+            layout
+                .protected
+                .contains(&canonical(&servo_home).join("logs")),
+            "servo-home logs should be protected: {:?}",
+            layout.protected
         );
+        for name in [
+            "blobs",
+            "outputs",
+            "run",
+            "bin",
+            "meta.json",
+            "meta.json.tmp",
+            "events.jsonl",
+            "lock",
+            "dropped",
+            "dropped.tmp",
+            "reaped",
+            "reaped.tmp",
+        ] {
+            let path = canonical(&session).join(name);
+            assert!(
+                layout.write_denied.contains(&path),
+                "host-owned session state should deny writes: {} in {:?}",
+                path.display(),
+                layout.write_denied
+            );
+            assert!(
+                layout.write_denied_entries.contains(&path),
+                "host-owned session entry should be non-replaceable: {} in {:?}",
+                path.display(),
+                layout.write_denied_entries
+            );
+        }
+        assert!(layout.write_denied_entries.contains(&canonical(&session)));
+        assert!(
+            !layout
+                .write_denied
+                .contains(&canonical(&servo_home).join("logs"))
+        );
+        assert_eq!(layout.write_denied_patterns, git_write_patterns(&workspace));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2547,6 +3096,11 @@ mod tests {
         );
         assert!(
             layout
+                .protected
+                .contains(&canonical(&home.join(".servo")).join("logs"))
+        );
+        assert!(
+            !layout
                 .write_denied
                 .contains(&canonical(&home.join(".servo")).join("logs"))
         );
@@ -2566,6 +3120,8 @@ mod tests {
             std::fs::create_dir_all(dir).expect("dir");
         }
         std::fs::create_dir_all(workspace.join(".git/hooks")).expect("git dir");
+        std::fs::create_dir_all(workspace.join(".git/modules/sub/hooks")).expect("modules dir");
+        std::fs::create_dir_all(workspace.join("nested/.git/hooks")).expect("nested git dir");
         std::fs::create_dir_all(root.join("store/worktrees/wt/hooks")).expect("worktree dir");
         std::fs::create_dir_all(root.join("store/main/.git/hooks")).expect("common dir");
         for dir in [
@@ -2577,6 +3133,8 @@ mod tests {
                 std::fs::write(dir.join(name), "[core]\n").expect("git config");
             }
         }
+        std::fs::write(root.join("store/main/.git/commondir"), "../..\n").expect("commondir");
+        std::fs::write(workspace.join(".git/commondir"), "../..\n").expect("workspace commondir");
         let worktree = root.join("worktree");
         std::fs::create_dir_all(&worktree).expect("worktree workspace");
         std::fs::write(
@@ -2623,12 +3181,36 @@ mod tests {
             workspace.join(".git/config"),
             workspace.join(".git/config.worktree"),
             workspace.join(".git/hooks"),
+            workspace.join(".git/commondir"),
         ] {
             assert!(
                 layout.write_denied.contains(&canonical(&path)),
                 "git metadata should deny writes: {} in {:?}",
                 path.display(),
                 layout.write_denied
+            );
+        }
+        for path in [workspace.join(".git"), workspace.clone()] {
+            assert!(
+                layout.write_denied_entries.contains(&canonical(&path)),
+                "git metadata ancestors should be non-replaceable: {} in {:?}",
+                path.display(),
+                layout.write_denied_entries
+            );
+        }
+        for expected in [
+            "(.*/)?[^/]*\\.git$",
+            "(.*/)?[^/]*\\.git/(config\\.worktree|config|hooks|commondir)(/.*)?$",
+            "(.*/)?[^/]*\\.git/modules/(.*/)?(config\\.worktree|config|hooks|commondir)(/.*)?$",
+            "modules/(.*/)?(config\\.worktree|config|hooks|commondir)(/.*)?$",
+        ] {
+            assert!(
+                layout
+                    .write_denied_patterns
+                    .iter()
+                    .any(|pattern| pattern.ends_with(expected)),
+                "missing git metadata pattern ending with {expected}: {:?}",
+                layout.write_denied_patterns
             );
         }
         let worktree_layout = Layout::from_context(&ExecutorContext {
@@ -2639,9 +3221,11 @@ mod tests {
             root.join("store/main/.git/config"),
             root.join("store/main/.git/config.worktree"),
             root.join("store/main/.git/hooks"),
+            root.join("store/main/.git/commondir"),
             root.join("store/worktrees/wt/config"),
             root.join("store/worktrees/wt/config.worktree"),
             root.join("store/worktrees/wt/hooks"),
+            root.join("store/worktrees/wt/commondir"),
         ] {
             assert!(
                 worktree_layout.write_denied.contains(&canonical(&path)),
@@ -2686,11 +3270,20 @@ mod tests {
     fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
         let home = PathBuf::from("/Users/me");
         let own_session = home.join(".servo/sessions/mine");
+        let logs = home.join(".servo/logs");
+        let events = own_session.join("events.jsonl");
+        let pattern = "^/work/(.*/)?[^/]*\\.git$";
         let rendered = Profile {
             writable: vec![home.clone(), PathBuf::from("/work"), own_session.clone()],
-            protected: vec![home.join(".ssh"), home.join(".servo/sessions")],
+            protected: vec![
+                home.join(".ssh"),
+                home.join(".servo/sessions"),
+                logs.clone(),
+            ],
             own_session: Some(own_session.clone()),
-            write_denied: vec![own_session.join("run"), home.join(".servo/logs")],
+            write_denied: vec![own_session.join("run"), events.clone()],
+            write_denied_entries: vec![own_session.clone(), events.clone()],
+            write_denied_patterns: vec![pattern.to_owned()],
             policy: policy(NetworkMode::Allowlist, &["example.com"], &[]),
             broker_port: Some(1234),
         }
@@ -2720,18 +3313,33 @@ mod tests {
         let own_read_allow = index(&mandatory(&own_session, "allow file-read*"));
         let own_write_allow = index(&mandatory(&own_session, "allow file-write*"));
         let guard_deny = index(&mandatory(&own_session.join("run"), "deny file-write*"));
-        let logs_deny = index(&mandatory(&home.join(".servo/logs"), "deny file-write*"));
+        let logs_read_deny = index(&mandatory(&logs, "deny file-read*"));
+        let logs_write_deny = index(&mandatory(&logs, "deny file-write*"));
+        let entry_deny = index(&format!(
+            "(deny file-write* (literal {}))",
+            quote(own_session.to_str().expect("session"))
+        ));
+        let events_deny = index(&format!(
+            "(deny file-write* (literal {}))",
+            quote(events.to_str().expect("events"))
+        ));
+        let pattern_deny = index(&format!("(deny file-write* (regex {}))", quote(pattern)));
         assert!(home_write < ssh_read_deny, "{rendered}");
         assert!(home_write < ssh_write_deny, "{rendered}");
         assert!(home_write < sessions_read_deny, "{rendered}");
         assert!(home_write < sessions_write_deny, "{rendered}");
+        assert!(home_write < logs_read_deny, "{rendered}");
         assert!(ssh_read_deny < own_read_allow, "{rendered}");
         assert!(sessions_read_deny < own_read_allow, "{rendered}");
+        assert!(logs_read_deny < own_read_allow, "{rendered}");
         assert!(sessions_write_deny < own_write_allow, "{rendered}");
         assert!(own_read_allow < own_write_allow, "{rendered}");
         assert!(ssh_write_deny < own_write_allow, "{rendered}");
         assert!(own_write_allow < guard_deny, "{rendered}");
-        assert!(own_write_allow < logs_deny, "{rendered}");
+        assert!(logs_write_deny < own_read_allow, "{rendered}");
+        assert!(guard_deny < entry_deny, "{rendered}");
+        assert!(entry_deny < events_deny, "{rendered}");
+        assert!(events_deny < pattern_deny, "{rendered}");
         assert_eq!(
             lines
                 .iter()
@@ -2740,7 +3348,6 @@ mod tests {
             1,
             "own session writable rule should not be duplicated\n{rendered}"
         );
-        assert!(!rendered.contains("outputs"), "{rendered}");
     }
 
     #[test]
@@ -3555,6 +4162,332 @@ mod tests {
         drop(overflow);
         drop(idle);
         broker.stop();
+    }
+
+    #[test]
+    fn broker_rejects_malformed_headers_and_unsupported_targets() {
+        let broker = start(policy(NetworkMode::Allowlist, &["example.com"], &[]), None);
+        let header = auth(&broker);
+        let reject = |request: Vec<u8>| {
+            let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+            client
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .expect("timeout");
+            client.write_all(&request).expect("write");
+            let mut response = String::new();
+            client.read_to_string(&mut response).expect("read");
+            assert!(
+                response.starts_with("HTTP/1.1 400 Bad Request"),
+                "{response}"
+            );
+        };
+        let base = format!("GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n{header}\r\n");
+        for malformed in [
+            "Bad Header: value\r\n",
+            ": value\r\n",
+            "MissingColon\r\n",
+            " Space: value\r\n",
+            "X-Nul: va\0lue\r\n",
+            "X-Cr: va\rrue\r\n",
+            "X-Lf: va\nlue\r\n",
+            "X-Del: \x7f\r\n",
+        ] {
+            let mut request = base.as_bytes().to_vec();
+            request.extend_from_slice(malformed.as_bytes());
+            request.extend_from_slice(b"\r\n");
+            reject(request);
+        }
+        for target in [
+            "https://example.com/",
+            "ftp://example.com/",
+            "example.com:80",
+        ] {
+            let request = format!("GET {target} HTTP/1.1\r\nHost: example.com\r\n{header}\r\n\r\n");
+            reject(request.into_bytes());
+        }
+        reject(format!("GET / HTTP/1.1\r\n{header}\r\n\r\n").into_bytes());
+        reject(format!("OPTIONS * HTTP/1.1\r\n{header}\r\n\r\n").into_bytes());
+        broker.stop();
+    }
+
+    #[test]
+    fn broker_forwards_origin_and_asterisk_targets_with_a_host_header() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+        let port = upstream.local_addr().expect("addr").port();
+        let server = std::thread::spawn(move || {
+            for expected in ["GET /origin HTTP/1.1\r\n", "OPTIONS * HTTP/1.1\r\n"] {
+                let (mut connection, _) = upstream.accept().expect("accept");
+                connection
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .expect("timeout");
+                let mut raw = Vec::new();
+                let mut buffer = [0_u8; 1024];
+                let split = loop {
+                    let n = connection.read(&mut buffer).expect("read request");
+                    assert!(n > 0);
+                    raw.extend_from_slice(&buffer[..n]);
+                    if let Some(position) = raw.windows(4).position(|window| window == b"\r\n\r\n")
+                    {
+                        break position + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&raw[..split]).to_string();
+                assert!(head.starts_with(expected), "{head}");
+                assert!(
+                    head.contains(&format!("Host: localhost:{port}\r\n")),
+                    "{head}"
+                );
+                connection
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .expect("write response");
+            }
+        });
+        let rule = format!("localhost:{port}");
+        let broker = start(policy(NetworkMode::Allowlist, &[&rule], &[]), None);
+        let header = auth(&broker);
+        for request in [
+            format!(
+                "GET /origin HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\nConnection: close\r\n\r\n"
+            ),
+            format!(
+                "OPTIONS * HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\nConnection: close\r\n\r\n"
+            ),
+        ] {
+            let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+            client
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .expect("timeout");
+            client.write_all(request.as_bytes()).expect("write");
+            let mut response = String::new();
+            client.read_to_string(&mut response).expect("read");
+            assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        }
+        broker.stop();
+        server.join().expect("upstream thread");
+    }
+
+    #[test]
+    fn broker_handles_expect_continue_and_rejects_other_expectations() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+        let port = upstream.local_addr().expect("addr").port();
+        let server = std::thread::spawn(move || {
+            let (mut connection, _) = upstream.accept().expect("accept");
+            connection
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .expect("timeout");
+            let mut raw = Vec::new();
+            let mut buffer = [0_u8; 1024];
+            let split = loop {
+                let n = connection.read(&mut buffer).expect("read request");
+                assert!(n > 0);
+                raw.extend_from_slice(&buffer[..n]);
+                if let Some(position) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
+                    break position + 4;
+                }
+            };
+            let head = String::from_utf8_lossy(&raw[..split]).to_string();
+            assert!(head.starts_with("POST /expect HTTP/1.1\r\n"), "{head}");
+            assert!(
+                !head.to_ascii_lowercase().contains("expect:"),
+                "Expect should be stripped upstream: {head}"
+            );
+            while raw.len() < split + 4 {
+                let n = connection.read(&mut buffer).expect("read body");
+                assert!(n > 0);
+                raw.extend_from_slice(&buffer[..n]);
+            }
+            assert_eq!(&raw[split..split + 4], b"BODY");
+            connection
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .expect("write response");
+        });
+        let rule = format!("localhost:{port}");
+        let broker = start(policy(NetworkMode::Allowlist, &[&rule], &[]), None);
+        let header = auth(&broker);
+        let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .expect("timeout");
+        client
+            .write_all(
+                format!(
+                    "POST http://localhost:{port}/expect HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\nExpect: 100-continue\r\nContent-Length: 4\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .expect("write headers");
+        let mut interim = Vec::new();
+        let mut buffer = [0_u8; 256];
+        loop {
+            let n = client.read(&mut buffer).expect("read interim");
+            assert!(n > 0, "broker closed before 100 Continue");
+            interim.extend_from_slice(&buffer[..n]);
+            if let Some(position) = interim.windows(4).position(|window| window == b"\r\n\r\n") {
+                assert_eq!(&interim[..position + 4], b"HTTP/1.1 100 Continue\r\n\r\n");
+                break;
+            }
+        }
+        client.write_all(b"BODY").expect("write body");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("read response");
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(response.ends_with("ok"), "{response}");
+        server.join().expect("upstream thread");
+
+        let mut rejected = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        rejected
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("timeout");
+        rejected
+            .write_all(
+                format!(
+                    "POST http://localhost:{port}/expect HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\nExpect: 123-continue\r\nContent-Length: 4\r\n\r\nBODY"
+                )
+                .as_bytes(),
+            )
+            .expect("write unexpected expectation");
+        let mut id = String::new();
+        rejected.read_to_string(&mut id).expect("read 417");
+        assert!(id.starts_with("HTTP/1.1 417 Expectation Failed"), "{id}");
+        broker.stop();
+    }
+
+    #[test]
+    fn dial_candidates_respects_deadline_slices_candidates_and_shutdown() {
+        let stopping = Arc::new(AtomicBool::new(false));
+        let connections = Connections::new(stopping.clone());
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("listener");
+        let reachable = listener.local_addr().expect("addr");
+        let unreachable = SocketAddr::from(([127, 0, 0, 1], 1));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let slice = Duration::from_millis(25);
+        let mut seen = Vec::new();
+        let stream = dial_candidates(
+            &[unreachable, reachable],
+            &connections,
+            deadline,
+            slice,
+            |address, timeout| {
+                seen.push((*address, timeout));
+                if *address == unreachable {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::ConnectionRefused,
+                        "refused",
+                    ))
+                } else if seen.len() == 2 {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::WouldBlock,
+                        "try again",
+                    ))
+                } else {
+                    TcpStream::connect_timeout(address, timeout)
+                }
+            },
+        )
+        .expect("second candidate connects after a retry");
+        assert_eq!(
+            seen.iter().map(|(address, _)| *address).collect::<Vec<_>>(),
+            vec![unreachable, reachable, reachable]
+        );
+        assert!(seen.iter().all(|(_, timeout)| *timeout <= slice));
+        drop(stream);
+        drop(listener);
+
+        let mut dialed = false;
+        let expired = dial_candidates(&[reachable], &connections, Instant::now(), slice, |_, _| {
+            dialed = true;
+            Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout"))
+        });
+        assert!(expired.is_none());
+        assert!(!dialed, "expired deadline should not start a dial");
+
+        stopping.store(true, Ordering::SeqCst);
+        let mut dialed = false;
+        let stopped = dial_candidates(
+            &[reachable],
+            &connections,
+            Instant::now() + Duration::from_secs(1),
+            slice,
+            |_, _| {
+                dialed = true;
+                Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout"))
+            },
+        );
+        assert!(stopped.is_none());
+        assert!(!dialed, "stopping broker should not start a dial");
+
+        stopping.store(false, Ordering::SeqCst);
+        let mut attempts = 0;
+        let start = Instant::now();
+        let timed_out = dial_candidates(
+            &[reachable],
+            &connections,
+            start + Duration::from_millis(15),
+            Duration::from_millis(2),
+            |_, timeout| {
+                attempts += 1;
+                assert!(timeout <= Duration::from_millis(2));
+                Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout"))
+            },
+        );
+        assert!(timed_out.is_none());
+        assert!(attempts > 1, "timed-out slices should be retried");
+        assert!(start.elapsed() >= Duration::from_millis(15));
+
+        let mut calls = 0;
+        let cancelled = dial_candidates(
+            &[reachable],
+            &connections,
+            Instant::now() + Duration::from_secs(1),
+            slice,
+            |_, _| {
+                calls += 1;
+                stopping.store(true, Ordering::SeqCst);
+                Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout"))
+            },
+        );
+        assert!(cancelled.is_none());
+        assert_eq!(calls, 1, "shutdown should interrupt retrying a slice");
+    }
+
+    #[test]
+    fn accept_loop_retries_transient_errors_until_shutdown() {
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let state = AcceptState {
+            policy: Arc::new(policy(NetworkMode::Allowlist, &["example.com"], &[])),
+            audit: Audit {
+                path: None,
+                sink: None,
+                session_id: None,
+                redactor: None,
+            },
+            credentials: Arc::new(Mutex::new(HashMap::new())),
+            connections: Connections::new(shutdown.clone()),
+            handlers: Handlers::new(),
+        };
+        let mut calls = 0;
+        let start = Instant::now();
+        accept_loop_with(
+            || -> std::io::Result<(TcpStream, SocketAddr)> {
+                calls += 1;
+                let kind = match calls {
+                    1 => std::io::ErrorKind::Interrupted,
+                    2 => std::io::ErrorKind::WouldBlock,
+                    _ => std::io::ErrorKind::Other,
+                };
+                if calls == 4 {
+                    shutdown.store(true, Ordering::SeqCst);
+                }
+                Err(std::io::Error::new(kind, "transient accept failure"))
+            },
+            shutdown.clone(),
+            state,
+        );
+        assert_eq!(calls, 4);
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "accept loop should stop once shutdown is observed"
+        );
     }
 
     #[test]

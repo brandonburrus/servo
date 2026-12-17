@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 use servo_agent_core::{SandboxSetup, Sources, load_sandbox_config};
-use servo_agent_sdk::{NetworkMode, SandboxPosture};
+use servo_agent_sdk::SandboxPosture;
 
 use crate::args::Fail;
 use crate::plugins;
@@ -123,11 +123,7 @@ fn describe(
     }
     let context = status_context(setup, paths);
     let (posture, reason) = match registered.executor.posture(&context) {
-        Ok(mut posture) => {
-            posture.egress_broker = (posture.network.mode == NetworkMode::Allowlist)
-                .then(|| "per-session loopback".to_owned());
-            (Some(posture), None)
-        }
+        Ok(posture) => (Some(posture), None),
         Err(error) => (
             None,
             Some(format!("the executor could not be created: {error}")),
