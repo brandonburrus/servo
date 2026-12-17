@@ -20,7 +20,8 @@ Later layers override earlier ones, key by key:
 | 4 (highest) | `-m` / `--model` and `--bash-verbosity LEVEL` on `servo run` | The default model role, or the command block verbosity (`description`, `command`, `output`). |
 
 `SERVO_CONFIG` replaces the user file path. `SERVO_HOME` replaces `~/.servo`
-for config, sessions, history, logs, keybinds, and themes.
+for config, sessions, history, and logs; the planned keybind and theme files
+use it too when loading ships.
 
 A resumed session resolves project layers from the session's stored working
 directory, not from where the resume command was typed. The surface it opens
@@ -270,7 +271,8 @@ plugin is installed in the build.
 
 ## Dedicated user files (planned)
 
-These files are not loaded in 0.1.0, so creating them currently has no effect.
+These files are not loaded in this version, so creating them currently has no
+effect.
 Their planned locations do not live in `config.json`:
 
 - **Keybinds (planned):** `~/.servo/keybinds.json`, or `$SERVO_HOME/keybinds.json`.
