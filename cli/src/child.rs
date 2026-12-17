@@ -233,7 +233,13 @@ impl ChildSessions {
         let extra_env = dispatcher
             .as_ref()
             .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
-        let shell = prepared.shell(&dir, Some(open.as_ref()), &extra_env, Some(&emitter))?;
+        let shell = prepared.shell_with_redaction(
+            &dir,
+            Some(open.as_ref()),
+            &extra_env,
+            Some(&emitter),
+            &redaction,
+        )?;
         let settings = SessionSettings {
             session_id: id,
             parent_id: Some(request.parent.clone()),

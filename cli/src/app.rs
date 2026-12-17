@@ -444,6 +444,7 @@ impl Prepared {
     /// when there is one, which on a resume is not this process's: its `outputs/`
     /// takes the full text of a truncated result and its `run/` takes what a
     /// command that outlives this process has to be found by.
+    #[cfg(test)]
     pub(crate) fn shell(
         &self,
         workspace: &Path,
@@ -451,7 +452,21 @@ impl Prepared {
         extra_env: &[(String, String)],
         emitter: Option<&Emitter>,
     ) -> Result<Shell, Fail> {
-        let executor = self.create_executor(workspace, session, emitter)?;
+        let boundary = self.redaction();
+        self.shell_with_redaction(workspace, session, extra_env, emitter, &boundary)
+    }
+
+    /// A shell whose executor redacts through the session's active boundary.
+    pub(crate) fn shell_with_redaction(
+        &self,
+        workspace: &Path,
+        session: Option<&servo_agent_core::OpenSession>,
+        extra_env: &[(String, String)],
+        emitter: Option<&Emitter>,
+        boundary: &servo_agent_core::RedactionBoundary,
+    ) -> Result<Shell, Fail> {
+        let executor =
+            self.create_executor_with_redaction(workspace, session, emitter, boundary)?;
         let mut settings = ShellSettings::from_config(&self.config, workspace);
         settings.outputs_dir = session.map(servo_agent_core::OpenSession::outputs_dir);
         settings.guard_dir = session.map(servo_agent_core::OpenSession::run_dir);
@@ -465,11 +480,13 @@ impl Prepared {
     }
 
     /// The executor registered for `sandbox.mode`, checked for availability.
-    pub(crate) fn create_executor(
+    /// The executor for `sandbox.mode`, sharing the session's redaction boundary.
+    pub(crate) fn create_executor_with_redaction(
         &self,
         workspace: &Path,
         session: Option<&servo_agent_core::OpenSession>,
         emitter: Option<&Emitter>,
+        boundary: &servo_agent_core::RedactionBoundary,
     ) -> Result<std::sync::Arc<dyn servo_agent_sdk::Executor>, Fail> {
         let mode = self.config.sandbox.mode.as_str();
         let Some(registered) = self.plugins.executor(mode) else {
@@ -494,7 +511,7 @@ impl Prepared {
                 ),
             ));
         }
-        let context = self.executor_context(workspace, session, emitter);
+        let context = self.executor_context_with_redaction(workspace, session, emitter, boundary);
         registered.executor.create(&context).map_err(|error| {
             Fail::new(
                 format!("the `{mode}` sandbox executor could not start: {error}"),
@@ -504,11 +521,24 @@ impl Prepared {
     }
 
     /// The context an executor is created with for a workspace and session.
+    #[cfg(test)]
     pub(crate) fn executor_context(
         &self,
         workspace: &Path,
         session: Option<&servo_agent_core::OpenSession>,
         emitter: Option<&Emitter>,
+    ) -> servo_agent_sdk::ExecutorContext {
+        let boundary = self.redaction();
+        self.executor_context_with_redaction(workspace, session, emitter, &boundary)
+    }
+
+    /// The executor context sharing the session's active redaction boundary.
+    pub(crate) fn executor_context_with_redaction(
+        &self,
+        workspace: &Path,
+        session: Option<&servo_agent_core::OpenSession>,
+        emitter: Option<&Emitter>,
+        boundary: &servo_agent_core::RedactionBoundary,
     ) -> servo_agent_sdk::ExecutorContext {
         let session_dir = session.map(|open| open.dir().to_path_buf());
         let session_id: Option<SessionId> = session.map(|open| open.meta().id.clone());
@@ -519,7 +549,7 @@ impl Prepared {
             .as_ref()
             .map(|home| home.join("logs/network-denials.jsonl"));
         let redactor: std::sync::Arc<dyn TextRedactor> = std::sync::Arc::new(BoundaryRedactor {
-            boundary: self.redaction(),
+            boundary: boundary.clone(),
         });
         let audit: Option<std::sync::Arc<dyn AuditSink>> = emitter.map(|emitter| {
             std::sync::Arc::new(SessionAudit {
@@ -1455,6 +1485,48 @@ mod tests {
         let redacted = redactor.redact("host sk-prompt-secret.example.com");
         assert!(!redacted.contains("sk-prompt-secret"), "{redacted}");
         assert!(redacted.contains("[redacted]"), "{redacted}");
+    }
+
+    #[test]
+    fn executor_context_uses_the_active_redaction_boundary() {
+        let (dir, prepared, _user_home, _servo_home) = prepared_with_homes(&[]);
+        let events = Arc::new(CaptureEvents(std::sync::Mutex::new(Vec::new())));
+        let emitter = Emitter::new(events.clone());
+        let boundary = prepared.redaction();
+        boundary.add_seeds(["sk-active-late-secret"]);
+        let context = prepared.executor_context_with_redaction(
+            &dir.path().join("work"),
+            None,
+            Some(&emitter),
+            &boundary,
+        );
+        let redactor = context.redactor.as_ref().expect("a redactor");
+        let redacted = redactor.redact("value sk-active-late-secret");
+        assert!(!redacted.contains("sk-active-late-secret"), "{redacted}");
+
+        boundary.add_seeds(["sk-added-after-shell"]);
+        let redacted = redactor.redact("value sk-added-after-shell");
+        assert!(!redacted.contains("sk-added-after-shell"), "{redacted}");
+
+        let audit = context.audit.as_ref().expect("a session audit sink");
+        audit.record(&NetworkDenial {
+            session_id: None,
+            command_id: Some("sk-added-after-shell-command".to_owned()),
+            host: "example.com".to_owned(),
+            port: 443,
+            reason: "blocked sk-added-after-shell".to_owned(),
+            timestamp_ms: 42,
+        });
+        let captured = events.0.lock().expect("capture lock");
+        let event = captured.first().expect("a committed event");
+        let servo_agent_sdk::EventPayload::PluginEvent { data, .. } = &event.payload else {
+            panic!("expected a plugin event, got {:?}", event.payload);
+        };
+        for field in ["command_id", "reason"] {
+            let value = data[field].as_str().expect(field);
+            assert!(!value.contains("sk-added-after-shell"), "{field}: {value}");
+            assert!(value.contains("[redacted]"), "{field}: {value}");
+        }
     }
 
     #[cfg(target_os = "macos")]

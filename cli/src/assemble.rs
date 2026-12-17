@@ -431,11 +431,12 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // The shell a session runs in, which is the one the config shapes: a timeout,
     // an output limit, and the session's own `outputs/` directory. What a killed
     // servo left running was already settled by `opening`.
-    let shell = prepared.shell(
+    let shell = prepared.shell_with_redaction(
         Path::new(&workspace),
         Some(open.as_ref()),
         &extra_env,
         Some(&emitter),
+        &redaction,
     )?;
     let _ = posture.set(shell.posture());
 
