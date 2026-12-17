@@ -8,12 +8,12 @@ expression: "drawn(&view(&blocks, &Status::Idle), 20)"
 
  ● Running them now.
 
-     cargo test --quiet
+   ╭────────────────────────────────────────────────────── sh ─╮
+   │ cargo test --quiet                                        │
+   ╰───────────────────────────────────────────────────────────╯
 
  $ run the tests                                          ✓ 1.4s
  ↳ cargo test
-
-
 
 
 
@@ -21,4 +21,4 @@ expression: "drawn(&view(&blocks, &Status::Idle), 20)"
 │ run the tests                                              → │
 ╰──────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5               Shift+Enter newline  Ctrl+O output
+claude-sonnet-5               Shift+Enter newline  Ctrl+O expand

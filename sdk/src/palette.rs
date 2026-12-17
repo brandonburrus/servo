@@ -122,7 +122,7 @@ struct Tones {
 /// The neonchalk roles on the editor's own background.
 const DARK: Tones = Tones {
     prose: Tone::Rgb(0xe8, 0xe8, 0xe8),
-    dim: Tone::Rgb(0xba, 0xba, 0xba),
+    dim: Tone::Rgb(0x98, 0x98, 0x98),
     faint: Tone::Rgb(0x75, 0x75, 0x75),
     accent: Tone::Rgb(0x49, 0xc0, 0xb6),
     user: Tone::Rgb(0x82, 0xcb, 0x4d),

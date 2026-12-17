@@ -16,13 +16,13 @@ expression: "drawn_at(&view, 80, 24)"
 
 
 
- ◜ Executing
 Queued Messages
  ◆ first
  ◆ second
 + 2 more
+ ◜ Executing
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │ run the tests                                                        queue → │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5             Shift+Enter newline  Ctrl+O output  Ctrl+Enter queue
+claude-sonnet-5             Shift+Enter newline  Ctrl+O expand  Ctrl+Enter queue

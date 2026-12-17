@@ -67,7 +67,7 @@ pub struct Finished {
 fn spawn(action: &Action, cwd: &Path, mock: &Mock) -> Finished {
     write_files(action, cwd);
 
-    let mut command = command(cwd, &mock.base_url());
+    let mut command = command_for(&action.bin, cwd, &mock.base_url());
     for name in &action.unset_env {
         command.env_remove(name);
     }
@@ -178,12 +178,19 @@ fn status(status: &std::process::ExitStatus) -> i32 {
 /// Public so a test that drives two processes at once — one writing a session
 /// while another inspects it — starts both the way a scenario does.
 pub fn command(cwd: &Path, base_url: &str) -> Command {
-    let bin = binary();
-    let mut path = std::env::var_os("PATH").unwrap_or_default();
-    path.push(":");
+    command_for("servo", cwd, base_url)
+}
+
+/// A command for the named binary, for a test that needs the fixture build.
+pub fn command_for(name: &str, cwd: &Path, base_url: &str) -> Command {
+    let bin = binary(name);
+    let existing = std::env::var_os("PATH").unwrap_or_default();
+    let mut entries = Vec::new();
     if let Some(parent) = bin.parent() {
-        path.push(parent);
+        entries.push(parent.to_path_buf());
     }
+    entries.extend(std::env::split_paths(&existing));
+    let path = std::env::join_paths(entries).unwrap_or(existing);
     let mut command = Command::new(bin);
     command
         .current_dir(cwd)
@@ -201,19 +208,25 @@ pub fn command(cwd: &Path, base_url: &str) -> Command {
 ///
 /// Cargo points `CARGO_BIN_EXE_*` only at a crate's own binaries, so the shared
 /// `cargo nextest run` (which builds the workspace) is what puts this here.
-/// `SERVO_BIN` overrides it for a run that only built one package.
-fn binary() -> PathBuf {
-    if let Some(path) = std::env::var_os("SERVO_BIN") {
+/// `SERVO_BIN` overrides the plain binary and `SERVO_FIXTURE_BIN` the fixture
+/// build. Both are for a run that only built one package.
+pub fn binary(name: &str) -> PathBuf {
+    let override_var = if name == "servo" {
+        "SERVO_BIN"
+    } else {
+        "SERVO_FIXTURE_BIN"
+    };
+    if let Some(path) = std::env::var_os(override_var) {
         return PathBuf::from(path);
     }
     let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
         PathBuf::from,
     );
-    let binary = target.join("debug").join("servo");
+    let binary = target.join("debug").join(name);
     assert!(
         binary.exists(),
-        "{} does not exist; build it first (`cargo build -p servo-agent`, or run the suite with `task test:e2e`)",
+        "{} does not exist; build it first (`cargo build -p servo-agent -p servo-agent-e2e`, or run the suite with `task test:e2e`)",
         binary.display()
     );
     binary

@@ -26,6 +26,7 @@ use servo_agent_sdk::{Reaped, RegisteredCommand, SessionHandle};
 use crate::app;
 use crate::args::{Fail, Resume};
 use crate::child::{self, ChildSessions};
+use crate::logging::LoggingCell;
 use crate::manager::NO_SESSION;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
@@ -278,6 +279,8 @@ pub(crate) struct Request {
     pub(crate) forward: Arc<dyn EventSink>,
     /// The process's one OTLP handle, resolved lazily from the first config.
     pub(crate) telemetry: TelemetryCell,
+    /// The process's one local diagnostic log, resolved lazily from the first config.
+    pub(crate) logging: LoggingCell,
 }
 
 /// A session, built and ready to be driven by whichever frontend asked for it.
@@ -313,12 +316,19 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
         params,
         forward,
         telemetry: telemetry_cell,
+        logging: logging_cell,
     } = request;
     let mut warnings = Vec::new();
     let sensitive = prepared.sensitive_values();
     let (telemetry, telemetry_warning) =
         telemetry_cell.resolve(&prepared.config.telemetry, &sensitive);
     warnings.extend(telemetry_warning);
+    let (local_log, logging_warning) = logging_cell.resolve(
+        prepared.home.as_deref(),
+        &prepared.config.logging,
+        &sensitive,
+    );
+    warnings.extend(logging_warning);
 
     // What this session hosts, and the prompt that says so. A resumed child keeps
     // the filter it was spawned under: the session that started it recorded the
@@ -356,6 +366,9 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
     if let Some(telemetry) = &telemetry {
         emitter.attach_telemetry(telemetry, &open.meta().id);
     }
+    if let Some(local_log) = &local_log {
+        emitter.attach_logging(local_log, &open.meta().id);
+    }
 
     // The session's command socket, before the shell: what a shell needs to find
     // a plugin command by name is the `PATH` entry the dispatcher installs, and
@@ -372,6 +385,7 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
         children.clone(),
         params.clone(),
         telemetry_cell,
+        logging_cell.clone(),
     );
     // Shared with the session below, so a `/model` switch reaches the children
     // started after it rather than being inherited from startup's answer.
@@ -438,7 +452,7 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
         blobs: Some(blobs),
         dispatcher,
         hooks: prepared.plugins.hooks().to_vec(),
-        hook_timeouts: hook_timeouts(&prepared.config.plugin),
+        hook_timeouts: hook_timeouts(&prepared.config.plugins),
     };
     let mut session = if resuming {
         Session::resume(
@@ -465,6 +479,7 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
         open.forget_reaped();
     }
 
+    logging_cell.acknowledge_warning();
     Ok(Built {
         session,
         fanout,
@@ -494,7 +509,7 @@ pub(crate) fn store_prompt(open: &OpenSession, prompt: &str) -> Result<(), Fail>
         })
 }
 
-/// The per-plugin hook timeouts, from `plugin.<id>.hook_timeout_s`.
+/// The per-plugin hook timeouts, from `<id>.hook_timeout_s`.
 ///
 /// Seconds, and at least one: a zero would turn every hook into an instant
 /// timeout, which is a plugin quietly switched off. A plugin that should not run
@@ -568,7 +583,7 @@ pub(crate) mod tests {
     /// gives the `Sources` a value of its own. The test is that the endpoint is
     /// set up at all, not what the key holds.
     const CONFIG: &str = r#"{
-        "model": "openai/gpt-5",
+        "model": {"default": "openai/gpt-5"},
         "providers": {
             "openai": {
                 "base_url": "https://api.example.test/v1",
@@ -587,8 +602,13 @@ pub(crate) mod tests {
             .with_user_config(config_path)
             .with_env("PATH", "sk-test");
         let config = load(&sources, None).expect("a usable config");
-        let plugins = PluginSet::load(&plugins::builtins(), &config.plugin, plugins::REQUIRED)
-            .expect("the required plugins");
+        let plugins = PluginSet::load(
+            &plugins::builtins(),
+            &config.plugins,
+            plugins::REQUIRED,
+            "servo",
+        )
+        .expect("the required plugins");
         let store = plugins.secret_store();
         let key = resolve_key(&config.endpoint, &sources.env, store.as_deref())
             .expect("the test key resolves");
@@ -596,6 +616,7 @@ pub(crate) mod tests {
             config,
             cwd: dir.to_path_buf(),
             plugins,
+            home: Some(dir.join("home")),
             env: sources.env,
             store,
             key,
@@ -607,7 +628,7 @@ pub(crate) mod tests {
             cwd: cwd.to_owned(),
             model: "gpt-5".to_owned(),
             provider: "openai".to_owned(),
-            api: "chat-completions".to_owned(),
+            api: "chat_completions".to_owned(),
             servo_version: "0.1.0".to_owned(),
         }
     }
@@ -625,6 +646,7 @@ pub(crate) mod tests {
             params: serde_json::Map::new(),
             forward: Arc::new(DiscardEvents),
             telemetry: crate::telemetry::TelemetryCell::new(),
+            logging: crate::logging::LoggingCell::new(),
         }
     }
 
@@ -639,7 +661,7 @@ pub(crate) mod tests {
             cwd: "/work".to_owned(),
             model: "gpt-5".to_owned(),
             provider: "openai".to_owned(),
-            api: "chat-completions".to_owned(),
+            api: "chat_completions".to_owned(),
             executor: "local".to_owned(),
             servo_version: "0.1.0".to_owned(),
             plugins: Vec::new(),
@@ -699,6 +721,58 @@ pub(crate) mod tests {
             .expect("the blob directory")
             .collect();
         assert_eq!(blobs.len(), 1, "the system prompt is stored with the log");
+    }
+
+    /// The warning from a failed log initialization survives a build that fails
+    /// after resolving it, so shutdown can still print it.
+    #[test]
+    fn a_failed_build_keeps_the_logging_warning_for_shutdown() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+        let mut prepared = prepared(dir.path());
+        let home = dir.path().join("home");
+        fs::write(&home, "blocker").expect("blocker");
+        prepared.home = Some(home);
+        prepared.config.sandbox.mode = "seatbelt".to_owned();
+        let logging = crate::logging::LoggingCell::new();
+        let failed = build(Request {
+            workspace: dir.path().to_string_lossy().into_owned(),
+            logging: logging.clone(),
+            ..request(&store, prepared, open)
+        })
+        .err()
+        .expect("this build has no next sandbox");
+        assert!(failed.message().contains("no executor"), "{failed}");
+        assert_eq!(
+            logging.take_pending_warning(),
+            Some(servo_agent_core::LOGGING_WARNING_MESSAGE),
+            "the dropped build must not consume the warning"
+        );
+        assert_eq!(logging.take_pending_warning(), None);
+    }
+
+    /// A successful build hands the missing-home warning to its frontend and
+    /// stops later resolves or shutdown from repeating it.
+    #[test]
+    fn a_successful_build_acknowledges_the_missing_home_warning() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+        let mut prepared = prepared(dir.path());
+        prepared.home = None;
+        let logging = crate::logging::LoggingCell::new();
+        let built = build(Request {
+            workspace: dir.path().to_string_lossy().into_owned(),
+            logging: logging.clone(),
+            ..request(&store, prepared, open)
+        })
+        .expect("a session");
+        assert_eq!(
+            built.warnings,
+            vec![servo_agent_core::LOGGING_WARNING_MESSAGE.to_owned()]
+        );
+        assert_eq!(logging.take_pending_warning(), None);
     }
 
     /// A resume reads the log it locked through `scan`, and the events it commits

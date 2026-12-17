@@ -1,0 +1,70 @@
+---
+import { getCollection } from 'astro:content';
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import Icon from '../../../components/Icon.astro';
+import ArchiveBanner from '../../../components/ArchiveBanner.astro';
+import { manifest } from '../../../lib/site';
+import {
+  archivedReleases,
+  assertKnownVersion,
+  formatDate,
+  SECTION_DESCRIPTIONS,
+  SECTION_ICONS,
+  SECTION_LABELS,
+  SECTION_ORDER,
+  toneForArea,
+} from '../../../lib/versioning';
+import { sectionNavGroups, slugsByVersion, validateVersionedContent, versionEntries, versionOptions } from '../../../lib/nav';
+
+export async function getStaticPaths() {
+  const archived = archivedReleases(manifest);
+  if (archived.length === 0) return [];
+  validateVersionedContent(await getCollection('versioned'));
+  return archived.map((release) => ({ params: { version: release.version }, props: { version: release.version } }));
+}
+
+interface Props {
+  version: string;
+}
+
+const { version } = Astro.props;
+const release = assertKnownVersion(manifest, version);
+const entries = await versionEntries(version);
+const slugs = await slugsByVersion();
+const options = versionOptions(manifest, version, 'home', slugs);
+const sections = SECTION_ORDER.map((section) => ({
+  section,
+  label: SECTION_LABELS[section],
+  icon: SECTION_ICONS[section],
+  description: SECTION_DESCRIPTIONS[section],
+  href: `/v/${version}/${section}/`,
+  tone: toneForArea(section),
+  count: entries.filter((entry) => sectionNavGroups([entry], version, section).length > 0).length,
+})).filter((item) => item.count > 0);
+---
+
+<BaseLayout
+  title={`Servo ${version} docs`}
+  description={`Archived documentation for Servo ${version}, released ${formatDate(release.released)}.`}
+  version={version}
+  options={options}
+>
+  <div class="standalone glass-reading">
+    <ArchiveBanner release={release} latestHref="/docs/" />
+    <h1>Servo {version} docs</h1>
+    <p class="page-description">This release is archived. Pick a section to read the docs exactly as they shipped with {version}.</p>
+    <div class="index-grid section-overview">
+      {sections.map((item) => (
+        <a class="index-card" href={item.href}>
+          <span class:list={['index-card-icon', 'icon-tile', `tone-${item.tone}`]}>
+            <Icon name={item.icon} size={18} />
+          </span>
+          <span class="index-card-copy">
+            <strong>{item.label}</strong>
+            <span>{item.description}</span>
+          </span>
+        </a>
+      ))}
+    </div>
+  </div>
+</BaseLayout>

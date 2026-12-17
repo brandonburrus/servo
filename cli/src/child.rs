@@ -27,6 +27,7 @@ use servo_agent_sdk::{Event, EventPayload, SessionId, SessionMeta};
 use crate::app;
 use crate::args::Fail;
 use crate::assemble::{hook_timeouts, store_prompt};
+use crate::logging::LoggingCell;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
 
@@ -51,6 +52,8 @@ pub(crate) struct ChildSessions {
     params: Map<String, Value>,
     /// The process's one OTLP handle, shared by every descendant.
     telemetry: TelemetryCell,
+    /// The process's one local diagnostic log, shared by every descendant.
+    logging: LoggingCell,
 }
 
 impl ChildSessions {
@@ -60,12 +63,14 @@ impl ChildSessions {
         children: Children,
         params: Map<String, Value>,
         telemetry: TelemetryCell,
+        logging: LoggingCell,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
             children,
             params,
             telemetry,
+            logging,
         })
     }
 }
@@ -147,6 +152,15 @@ impl ChildSessions {
         if let Some(warning) = telemetry_warning {
             eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
         }
+        let (local_log, logging_warning) = self.logging.resolve(
+            prepared.home.as_deref(),
+            &prepared.config.logging,
+            &sensitive,
+        );
+        if let Some(warning) = logging_warning {
+            eprintln!("warning: {warning}");
+            self.logging.acknowledge_warning();
+        }
         // What the child is given comes before what it is told it has: its index is
         // rendered from the commands its socket will actually host.
         let commands = allowed_commands(&prepared.plugins, spec, request.parent_commands);
@@ -160,6 +174,9 @@ impl ChildSessions {
         let emitter = Emitter::new(open.sink(Arc::new(DiscardEvents)));
         if let Some(telemetry) = &telemetry {
             emitter.attach_telemetry_with_warning(telemetry, &id, false);
+        }
+        if let Some(local_log) = &local_log {
+            emitter.attach_logging_with_warning(local_log, &id, false);
         }
 
         // Everything that can fail without a socket is done before one exists.
@@ -224,7 +241,7 @@ impl ChildSessions {
             blobs: Some(blobs),
             dispatcher,
             hooks: prepared.plugins.hooks().to_vec(),
-            hook_timeouts: hook_timeouts(&prepared.config.plugin),
+            hook_timeouts: hook_timeouts(&prepared.config.plugins),
         };
         let mut session = Session::start(settings, prompt, Arc::new(provider), shell, emitter);
         session.share_model(&selector);
@@ -485,7 +502,8 @@ mod tests {
     }
 
     fn hosting() -> PluginSet {
-        PluginSet::load(&[Arc::new(Hosts)], &PluginSettings::default(), &[]).expect("registers")
+        PluginSet::load(&[Arc::new(Hosts)], &PluginSettings::default(), &[], "servo")
+            .expect("registers")
     }
 
     fn names(commands: &[RegisteredCommand]) -> Vec<&str> {

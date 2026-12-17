@@ -26,7 +26,8 @@ sequenceDiagram
   loop each enabled plugin (static list order)
     CLI->>P: manifest()
     CLI->>P: register(&mut Registry, &PluginConfig)
-    P->>R: add commands / hooks / providers / ...
+    P->>R: add commands / hooks / prompt blocks / frontends / ...
+    Note over P,R: providers, executors, and context policies are planned
   end
   CLI->>R: validate (names, required capabilities)
   R-->>CLI: frozen Registry (Arc)
@@ -44,8 +45,8 @@ sequenceDiagram
 `servo-agent-core` loads the composition root's static list (`PluginSet::load`); it does not know which plugins a surface links. In order, and stopping at the first failure with an `error:` plus `hint:` pair:
 
 1. **Manifests, before anything registers.** The id matches the rule above, no two plugins share an id, and `api_version` equals `servo_plugin_api::API_VERSION`. This is checked for the whole list first so a broken build reports the problem rather than a registration side effect.
-2. **`plugin.<id>` names an installed plugin.** A block for an id this build does not have is an error, not a no-op: silently ignoring it would make `plugin.jobs.disabled` look applied in a build without `jobs`, and the setting would seem to take effect the moment the plugin was linked in.
-3. **The enabled set.** `plugin.<id>.disabled: true` (user config only) drops the plugin before it is asked to register. Every build marks a required set, and disabling one of those is an error rather than a silent no-op: `servo-agent-core` cannot start a session, and the headless surface is what `servo run` is.
+2. **Top-level `<id>` names an installed plugin.** A top-level config entry for an id this build does not have is an error, not a no-op: silently ignoring it would make `jobs.disabled` look applied in a build without `jobs`, and the setting would seem to take effect the moment the plugin was linked in. Core roots are not plugin ids and collide rather than shadowing core settings.
+3. **The enabled set.** `<id>.disabled: true` drops the plugin before it is asked to register. Plugin entries are user config only until project trust is granted; TUI presentation keys are the exception and extract to the core TUI config rather than the plugin. Every build marks a required set, and disabling one of those is an error rather than a silent no-op: `servo-agent-core` cannot start a session, and the headless surface is what `servo run` is.
 4. **Registration, in static list order.** An `Err` from `register` names the plugin and its settings key, and startup stops: a plugin that cannot configure itself is a plugin that would misbehave quietly.
 
 The enabled ids and versions, in load order, are recorded in `session.created` so a stored session names the build it ran on. `Manifest::priority` orders contributions against each other — prompt blocks at equal `order()`, the command index, hook chains — and never reorders the list.
@@ -66,7 +67,7 @@ pub trait Plugin: Send + Sync + 'static {
     fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>;
 }
 
-/// `plugin.<id>` object, deserializable into the plugin's own config type.
+/// Top-level `<id>` object, deserializable into the plugin's own config type.
 pub struct PluginConfig { /* serde_json::Map */ }
 impl PluginConfig { pub fn parse<T: DeserializeOwned + Default>(&self) -> Result<T>; }
 
@@ -122,7 +123,7 @@ pub struct CommandIo { /* stdout(), stderr(): AsyncWrite streaming back over the
 - `name` is checked at startup against `^[a-z][a-z0-9-]{1,31}$`. It is a program name the model types and an index line, so a plugin that installs anything else fails the load rather than putting an unusable shim on `PATH`.
 - The host collapses runs of whitespace in a summary before it renders the index, so a summary may be wrapped in the source and still be one line. The word count is taken after collapsing.
 - Two plugins may not install one name. Registration order would settle it silently, which reads as "the wrong command ran", so it is a startup error naming both plugins.
-- `servo` and `bash` cannot be installed as names. The shim directory is the first `PATH` entry the session's shell sees, so a `servo` shim would replace the harness binary the model is told to call, and a `bash` shim would replace the shell every tool call runs through. Both are startup errors.
+- `servo`, `bash`, and the binary's own program name cannot be installed as names. The shim directory is the first `PATH` entry the session's shell sees, so a `servo` shim would replace the harness binary the model is told to call, a shim named after a downstream binary (such as `servo-fixture`) would be read as starting the CLI rather than running the command, and a `bash` shim would replace the shell every tool call runs through. All are startup errors.
 - A name `bash` answers itself — `echo`, `printf`, `test`, and the rest of its builtins, or a word it parses as syntax such as `if`, `for`, or `time` — is a startup warning, not an error. The shim is installed and unreachable: the shell answers the name itself, so the command looks hosted and never runs. A command that shadows an ordinary binary (`cat`, `git`) is allowed and does shadow it, which is the point of being able to install one.
 - A summary over 60 words is a warning, not a failure: the session starts and says so on stderr. The command still works; only the index line is over its budget. A summary with no words at all also warns, since the index then lists the name with nothing about when to reach for it.
 - Hosted invocations run on a separate runtime. A command can use `session.spawn(...)` but cannot drive its **own** session while its turn is waiting for that command. A reentrant `ask` returns `Error::Reentrant`.
@@ -181,9 +182,11 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 - **The host mints the context.** `SessionState` is the host's handle on a session's map, and `SessionState::ctx(session, cwd, plugin)` is the only way to build one. A plugin cannot ask for a context tagged as another plugin, so isolation is a property of the type rather than of a convention a plugin follows.
 - **One plugin's bad value is not the session's.** A default value is built outside the lock and then inserted, and every lock read recovers a poisoned guard, so a `Default` that panics costs that one `with_state` call and leaves the rest of the map usable.
 
+**Config shape:** a plugin is configured under a top-level entry keyed by its id, with no `plugin` or `plugins` wrapper. The host reserves `disabled` and `hook_timeout_s` in every entry; an external plugin will use host-owned `command` and `args` in the same top-level shape (no TOML `[[external]]` table), but until the subprocess host ships (`F53`/`S142`) entries setting either field are rejected with a hint naming that ownership. Project registration waits for the project trust contract and remains user-only until then.
+
 **Ordering:** ascending `priority`, then plugin id. The first `Stop` or `Deny` short-circuits the remaining hooks at that point. Mutations are visible to later hooks.
 
-**Fault isolation:** a hook gets 5s by default, overridable as `plugin.<id>.hook_timeout_s`. If it returns `Err`, panics (caught with `AssertUnwindSafe(..).catch_unwind()` inside `tokio::time::timeout`), times out, or answers something the point does not allow, that plugin's hooks are off for the rest of the session and one `plugin.error { plugin, point, message }` is emitted. The loop continues as if the hook had returned `Continue`. One fault names one plugin once, not once per call: a hook that is off is not asked again.
+**Fault isolation:** a hook gets 5s by default, overridable as `<id>.hook_timeout_s`. If it returns `Err`, panics (caught with `AssertUnwindSafe(..).catch_unwind()` inside `tokio::time::timeout`), times out, or answers something the point does not allow, that plugin's hooks are off for the rest of the session and one `plugin.error { plugin, point, message }` is emitted. The loop continues as if the hook had returned `Continue`. One fault names one plugin once, not once per call: a hook that is off is not asked again.
 
 ## Other contribution traits
 
@@ -250,7 +253,7 @@ pub struct FrontendStart {
 }
 ```
 
-- **Secret store and redactor:** at most one enabled plugin may contribute each; a second is a startup error naming both plugins. The host treats values as opaque through `SecretValue` (redacted `Debug`, explicit `expose_secret`, no `Display`/`Serialize`). With `plugin.secrets.disabled: true` or the plugin absent, its contributions are skipped: no keychain storage or retrieval, no `api_key_secret`/default keychain provider resolution (startup fails with an error naming the plugin when a provider needs it), no `servo secret` operations, and no redaction hooks. Telemetry's credential sanitizer remains independent and still applies to traces; `SERVO_BASH` remains an implicit guardrail, not containment, and the real boundary is the executor/sandbox (`F35`, keychain access controls). Redaction hooks use existing points (`UserMessage`, `ModelRequest`, `ToolAfter`) and never include a value, prefix, or surrounding line in diagnostics; only the `[redacted]` marker and count appear.
+- **Secret store and redactor:** at most one enabled plugin may contribute each; a second is a startup error naming both plugins. The host treats values as opaque through `SecretValue` (redacted `Debug`, explicit `expose_secret`, no `Display`/`Serialize`). With `secrets.disabled: true` or the plugin absent, its contributions are skipped: no keychain storage or retrieval, no `api_key_secret`/default keychain provider resolution (startup fails with an error naming the plugin when a provider needs it), no `servo secret` operations, and no redaction hooks. Telemetry's credential sanitizer remains independent and still applies to traces; `SERVO_BASH` remains an implicit guardrail, not containment, and the real boundary is the executor/sandbox (`F35`, keychain access controls). Redaction hooks use existing points (`UserMessage`, `ModelRequest`, `ToolAfter`) and never include a value, prefix, or surrounding line in diagnostics; only the `[redacted]` marker and count appear.
 - **Prompt contributions** are rendered once per session (tech spec A5). A block is tagged `<plugin>.<id>`, and that tag is how the budget breakdown names it. The base prompt and the command index are core contributions, so they appear as `core.base` and `core.index`.
 - **Order is `order()`, then `Manifest::priority`, then plugin list order.** The index is a core contribution at order 100, so a plugin block below it renders between the base prompt and the index, and one above it renders before the closing line. Within order 100 the index sorts at `i32::MAX` priority, so a plugin that also asks for 100 renders above it rather than between the heading and its own lines. Ties keep static list order, which is the order the plugins were registered in. The closing line always renders last: it is attributed to `core.base` and no order can get a block under it.
 - **The index is built from the registered commands**, one line per command `- <name>: <summary>`, ordered by `Manifest::priority` ascending and then by name. The host collapses whitespace in a summary, so a summary may be wrapped in the source and still be one index line. A block that renders nothing leaves no separator behind.
@@ -379,13 +382,13 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 
 | Plugin id | Crate | Contributes |
 |---|---|---|
-| `core` (not disableable) | servo-agent-core | `chat-completions` provider, `none` executor, `core.base` + `core.index` prompt, identity context view |
+| `core` (not disableable) | servo-agent-core | `chat_completions` provider, `none` executor, `core.base` + `core.index` prompt, identity context view |
 | `headless` (not disableable) | servo-agent | `headless` frontend |
 | `tui` | servo-agent-tui | `tui` frontend, TUI slash commands |
 | `jobs` | servo-agent-plugin-jobs | `job` command, `SessionEnd` hook (kills jobs) |
 | `secrets` | servo-agent-plugin-secrets | OS keychain `SecretStore`, `Redactor`, `SessionStart`/`UserMessage`/`ModelRequest`/`ToolAfter` redaction hooks |
 | `seatbelt` | servo-plugin-seatbelt | `seatbelt` executor, escalation `ToolAfter` hook |
-| `agents-md` | servo-plugin-agents-md | Prompt contribution |
+| `agent-files` | servo-plugin-agent-files | Prompt contribution |
 | `skills` | servo-plugin-skills | `skill` command, per-skill index lines via a prompt contribution |
 | `mcp` | servo-plugin-mcp | `mcp-<server>` commands |
 | `context` | servo-plugin-context | `context` command, `core.edits` context policy, meter `ToolAfter` hook |
@@ -413,7 +416,7 @@ job kill <id>                         SIGTERM group, 2s, SIGKILL
 
 ### `hello` command (fixture)
 
-Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-plugin`, which `servo-agent` depends on only under its `fixtures` feature, so the hello test cannot pass by accident in a build that would ship without it. Its summary is `Greet someone; use to verify plugin commands work.` and `hello <name>` prints `hello, <name>`. Its stdin, if present, is echoed after the greeting so tests can cover piped input. It also contributes one prompt block at order 50, which is what proves the index lands after a plugin's own block and not before it.
+Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-plugin`, which only the unpublished `servo-agent-e2e` fixture binary `servo-fixture` links; the published `servo-agent` crate has no dependency on it, so the hello test cannot pass by accident in a build that would ship without it. Its summary is `Greet someone; use to verify plugin commands work.` and `hello <name>` prints `hello, <name>`. Its stdin, if present, is echoed after the greeting so tests can cover piped input. It also contributes one prompt block at order 50, which is what proves the index lands after a plugin's own block and not before it.
 
 ## Adapters
 
@@ -423,7 +426,7 @@ Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-p
   - Invocation is `--json '<object>'`, `--json -` (stdin), or `--<prop> value` flags for top-level scalar properties.
   - Results print text content as-is and non-text content as JSON. MCP errors exit 1.
 - **External (subprocess) plugins:**
-  - Declared in config as `[[external]] id, command, args`.
+  - Declared in config as a top-level entry keyed by plugin id with host-reserved `command` and `args` fields (rejected with a `F53`/`S142` hint until the subprocess host exists), matching the JSONC config shape rather than a TOML `[[external]]` table.
   - Spawned once per Servo process. After `initialize`, the plugin's manifest is mapped onto the same registry calls, so external plugins can contribute commands, hooks, prompt contributions, and slash commands. Providers, executors, and frontends stay in-process only.
   - Protocol: [protocols.md](protocols.md#external-plugin-protocol).
 - **`@tool` functions:** the Python SDK's decorator turns a typed function into a `CommandSpec`. The docstring's first line becomes the summary and the full docstring plus the signature become the help. Arguments are parsed from flags. Served through the external protocol.

@@ -1,0 +1,40 @@
+---
+import Icon from './Icon.astro';
+import VersionSwitcher from './VersionSwitcher.astro';
+import { manifest } from '../lib/site';
+import { versionOptions, type VersionOption } from '../lib/nav';
+
+interface Props {
+  version?: string;
+  options?: VersionOption[];
+}
+
+const { version = manifest.current, options } = Astro.props;
+const switcherOptions = options ?? versionOptions(manifest, version, 'home', new Map());
+---
+
+<footer class="site-footer" data-pagefind-ignore="all">
+  <div class="footer-inner">
+    <p class="footer-brand">
+      <span class="footer-brand-mark" aria-hidden="true"><Icon name="cog" size={20} /></span>
+      <span>Servo</span>
+    </p>
+    <div class="footer-controls">
+      <div class="footer-version">
+        <VersionSwitcher options={switcherOptions} activeVersion={version} />
+      </div>
+      <button
+        type="button"
+        class="icon-button footer-theme-toggle theme-toggle"
+        id="theme-toggle"
+        aria-label="Switch to dark theme"
+      >
+        <span class="theme-glyph" aria-hidden="true">
+          <Icon name="sun" size={17} class="theme-icon theme-icon--sun" />
+          <Icon name="moon" size={17} class="theme-icon theme-icon--moon" />
+        </span>
+        <span class="theme-label">Dark</span>
+      </button>
+    </div>
+  </div>
+</footer>

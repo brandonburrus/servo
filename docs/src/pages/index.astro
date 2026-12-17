@@ -1,0 +1,78 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Icon from '../components/Icon.astro';
+import { docsAreaLinks } from '../lib/nav';
+import { manifest } from '../lib/site';
+
+const areas = await docsAreaLinks();
+const installCommand = 'cargo install servo-agent';
+---
+
+<BaseLayout
+  title="Servo"
+  description="Servo is a personal AI coding agent harness: one bash tool, durable sessions, and a fixed loop you can read."
+  pagefind={true}
+  hideHeader={true}
+>
+  <div class="landing-page landing-page--solo">
+    <section class="landing-hero" aria-labelledby="landing-title">
+      <div class="landing-front">
+        <h1
+          id="landing-title"
+          class="landing-title enter reveal"
+          style="--reveal-delay: 0ms; --reveal-duration: 1100ms"
+        >
+          Servo
+        </h1>
+        <p
+          class="landing-tagline enter reveal"
+          style="--reveal-delay: 140ms; --reveal-duration: 1100ms"
+        >
+          Agentic AI harness designed for simplicity, transparency, and extensibility.
+        </p>
+      </div>
+
+      <div
+        class="landing-actions enter reveal reveal--fade"
+        style="--reveal-delay: 700ms; --reveal-duration: 1200ms"
+      >
+        <div class="install-bar">
+          <code><span class="install-prompt" aria-hidden="true">$</span> {installCommand}</code>
+          <button
+            type="button"
+            class="copy-button copy-button--inline copy-button--icon"
+            data-copy-text={installCommand}
+            aria-label="Copy install command"
+          >
+            <Icon name="copy" size={15} class="copy-icon" />
+            <Icon name="check" size={15} class="check-icon" />
+          </button>
+        </div>
+        <a class="button button--primary" href="/docs/">
+          <Icon name="cog" size={20} class="button-cog" />
+          Get Started
+        </a>
+      </div>
+    </section>
+
+    <section class="landing-areas" aria-label="Documentation">
+      {areas.map((area, index) => (
+        <a
+          class:list={['area-card', `tone-${area.tone}`, 'enter', 'reveal']}
+          href={area.href}
+          style={`--reveal-delay: ${1500 + index * 320}ms; --reveal-duration: 2200ms`}
+        >
+          <span class="area-card-icon icon-tile">
+            <Icon name={area.icon} size={20} />
+          </span>
+          <span class="area-card-copy">
+            <strong>{area.label}</strong>
+            <span>{area.description}</span>
+          </span>
+        </a>
+      ))}
+    </section>
+
+    <p class="landing-version">v{manifest.current}</p>
+  </div>
+</BaseLayout>

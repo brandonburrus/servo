@@ -18,9 +18,12 @@ edition = "2024"
 rust-version = "1.94"
 authors = ["Brandon Burrus"]
 repository = "https://github.com/brandonburrus/servo"
+homepage = "https://getservo.dev/"
+readme = "README.md"
 publish = false
 
 [workspace.dependencies]
+servo-agent = { path = "cli", version = "0.1.0" }
 servo-agent-core = { path = "core", version = "0.1.0" }
 servo-agent-sdk = { path = "sdk", version = "0.1.0" }
 servo-agent-testkit = { path = "testing/testkit", version = "0.1.0" }
@@ -64,6 +67,9 @@ insta = "1"
 # kind of code that is right until it is not; `jiff` is the maintained clock and
 # has no dependencies of its own beyond its core crate.
 jiff = "1"
+# JSON with comments. Config layers, keybind files, and theme files allow comments
+# and trailing commas; every wire payload stays strict JSON.
+jsonc-parser = { version = "0.34.2", default-features = false }
 # Argument parsing. The spec fixes the `error:`/`hint:` shape and the help text,
 # and a framework's own layout fights that; `lexopt` is a tokenizer that leaves
 # both to us. Measured: one dependency, against clap's six at its trimmest.
@@ -126,6 +132,10 @@ syntect = { version = "5", default-features = false, features = [
   "default-themes",
   "regex-fancy",
 ] }
+# `bat`'s extra grammars on top of syntect's defaults, for the languages a reply
+# actually uses that the default bundle lacks — TypeScript, TSX, and TOML. The
+# `fancy` feature keeps the same pure-Rust regex engine as syntect.
+two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 # Wrapping a line needs display width, not char count: a CJK glyph takes two
 # cells, and a table drawn with `chars().count()` is a table drawn crooked.
 unicode-width = "0.2"

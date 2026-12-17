@@ -7,7 +7,7 @@
 //!
 //! The design lives in `spec/ARCHITECTURE.md`; this crate holds the module layout,
 //! the configuration loader, the plugin loader, the system prompt builder, the
-//! local executor and shell manager, the `chat-completions` encoder, and the retry
+//! local executor and shell manager, the `chat_completions` encoder, and the retry
 //! wrapper so far.
 
 mod actor;
@@ -22,10 +22,12 @@ mod fold;
 mod hash;
 mod hooks;
 mod id;
+mod logging;
 mod plugins;
 mod prompt;
 mod provider;
 mod recover;
+mod redact;
 mod replay;
 mod response;
 mod retry;
@@ -41,10 +43,11 @@ pub use child::{
 };
 pub use clock::{rfc3339_millis, today};
 pub use config::{
-    AVAILABLE_APIS, AVAILABLE_SANDBOX_MODES, BashConfig, Config, ConfigError, DEFAULT_API,
-    DEFAULT_SANDBOX_MODE, Endpoint, KeySource, OtlpConfig, OtlpProtocol, PromptConfig, PromptSetup,
-    ProviderConfig, ResolvedModel, SandboxConfig, Sources, TelemetryConfig, TuiConfig, load,
-    load_prompt_config, load_tui_config, load_with,
+    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, AVAILABLE_SANDBOX_MODES, BashConfig, BudgetsConfig,
+    Config, ConfigError, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel,
+    LoggingConfig, ModelRoles, OtlpConfig, OtlpProtocol, PromptSetup, ProviderConfig,
+    ResolvedModel, SandboxConfig, Sources, TelemetryConfig, TuiConfig, load, load_prompt_config,
+    load_tui_config, load_with,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
@@ -53,12 +56,15 @@ pub use fold::{fold, tool_result_text};
 pub use hash::sha256_hex;
 pub use hooks::{DEFAULT_HOOK_TIMEOUT, HookChain, Verdict};
 pub use id::new_session_id;
+pub use logging::{
+    LOGGING_WARNING_CODE, LOGGING_WARNING_MESSAGE, LocalLog, LocalLogHandle, LogStatus,
+};
 pub use plugins::{
     CorePlugin, Installed, PluginError, PluginSet, PluginSettings, SUMMARY_MAX_WORDS,
 };
 pub use prompt::{
     BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, INDEX_ORDER, IndexEntry, Prompt,
-    SOFT_BUDGET_TOKENS, Size, estimate_tokens, render, render_with,
+    SYSTEM_PROMPT_WARN_LIMIT, Size, estimate_tokens, render, render_with,
 };
 pub use provider::{ChatCompletions, ConfiguredProviders, resolve_key};
 pub use recover::{Leftover, Recovery, StoredLog, recovery, recovery_with};

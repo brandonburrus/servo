@@ -19,4 +19,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0007 | [Sandboxing is a pluggable executor; OS-native by default, Docker optional](0007-sandbox-as-pluggable-executor.md) | Proposed | 2026-12-08 |
 | 0008 | [Reconcile a command that outlives a killed Servo](0008-reconcile-an-orphaned-command.md) | Proposed | 2026-12-09 |
 | 0009 | [Record a reaped command in the log, and say so in the interrupted result](0009-record-a-reaped-command-in-the-log.md) | Proposed | 2026-12-09 |
-| 0010 | [Publish under the servo-agent prefix, with the SDK as one MIT crate](0010-publishable-crates.md) | Proposed | 2026-12-13 |
+| 0010 | [Publish under the servo-agent prefix, with the SDK as one MIT crate](0010-publishable-crates.md) | Proposed, amended by 0013 | 2026-12-13 |
+| 0011 | [JSONC config with model roles, top-level plugin entries, and project trust boundaries](0011-config-shape-and-trust.md) | Proposed | 2026-12-13 |
+| 0012 | [Publish crates from a GitHub Release with crates.io Trusted Publishing](0012-publish-releases-with-oidc.md) | Proposed, amended by 0013 | 2026-12-14 |
+| 0013 | [Publish the secrets plugin as the fifth crate](0013-publish-the-secrets-plugin.md) | Proposed | 2026-12-16 |

@@ -60,8 +60,9 @@ The four test-only and unshipped crates are named with the same prefix —
 `servo-agent-plugin-jobs` — so the workspace has one naming rule rather than a
 published set and an unrelated one behind it. They stay `publish = false`.
 
-Nothing is published by this decision. Every crate is still `publish = false`,
-and flipping four of them is the release's business, not the rename's.
+Nothing is published by this decision and no publish flags are set here. The
+four crates above now carry `publish = true`; the release mechanism is
+[ADR-0012](0012-publish-releases-with-oidc.md).
 
 ## Alternatives Considered
 
@@ -95,8 +96,8 @@ and flipping four of them is the release's business, not the rename's.
 
 - An external plugin needs a type that lives in the core, which is the signal the SDK boundary is drawn in the wrong place.
 - A second frontend appears, which tests whether the palette and the surface traits really are frontend-neutral.
-- Publishing is actually attempted: the names, the versions, and the `publish` flags are checked against the registry then, not now.
+- A published name or version is rejected by the registry for a reason not anticipated here.
 
 ## Related
 
-[ADR-0006](0006-licensing.md) · [Tech spec: Workspace and crates](../ARCHITECTURE.md#workspace-and-crates) · [Roadmap: S408](../ROADMAP.md)
+[ADR-0006](0006-licensing.md) · [ADR-0012](0012-publish-releases-with-oidc.md) · [Tech spec: Workspace and crates](../ARCHITECTURE.md#workspace-and-crates) · [Roadmap: S452](../ROADMAP.md)

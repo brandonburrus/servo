@@ -21,6 +21,7 @@ use servo_agent_sdk::{
 use crate::app;
 use crate::args::{Fail, Resume};
 use crate::assemble::{self, Built, Opening, Request};
+use crate::logging::LoggingCell;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
 
@@ -51,6 +52,8 @@ pub(crate) struct Sessions {
     catalogue: Vec<String>,
     /// The process's one OTLP handle, shared by every session and child.
     telemetry: TelemetryCell,
+    /// The process's one local diagnostic log, shared by every session and child.
+    logging: LoggingCell,
 }
 
 /// One session this manager opened, and the handle it was opened for.
@@ -120,6 +123,7 @@ impl Sessions {
             open: Mutex::new(BTreeMap::new()),
             catalogue,
             telemetry: TelemetryCell::new(),
+            logging: LoggingCell::new(),
         }
     }
 
@@ -154,6 +158,7 @@ impl Sessions {
             params: serde_json::Map::new(),
             forward: Arc::new(DiscardEvents),
             telemetry: self.telemetry.clone(),
+            logging: self.logging.clone(),
         })
         .map_err(failed)?;
         self.drive(built, warnings)
@@ -525,7 +530,7 @@ mod tests {
             updated_at: updated_at.to_owned(),
             model: "gpt-5".to_owned(),
             provider: "openai".to_owned(),
-            api: "chat-completions".to_owned(),
+            api: "chat_completions".to_owned(),
             parent_id: None,
             depth: 0,
             status: servo_agent_sdk::SessionStatus::Idle,
@@ -608,6 +613,7 @@ mod tests {
             open: Mutex::new(BTreeMap::new()),
             catalogue: Vec::new(),
             telemetry: crate::telemetry::TelemetryCell::new(),
+            logging: crate::logging::LoggingCell::new(),
         };
         let panicked = std::thread::scope(|scope| {
             scope
@@ -640,6 +646,7 @@ mod tests {
             open: Mutex::new(BTreeMap::new()),
             catalogue: Vec::new(),
             telemetry: crate::telemetry::TelemetryCell::new(),
+            logging: crate::logging::LoggingCell::new(),
         };
         let settled = Settled {
             store,

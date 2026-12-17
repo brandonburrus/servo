@@ -98,12 +98,7 @@ impl Shared {
         if screen.reclaim() {
             terminal.clear().map_err(terminal_error)?;
         }
-        let mut settled = view::Settled {
-            top: app.scroll,
-            follow: app.follow,
-            height: app.viewport,
-            command: app.command,
-        };
+        let mut settled = view::Settled::default();
         // A frame in an untraced run is not timed at all: two clock reads and a
         // lock per frame to measure something nobody subscribed to is a cost the
         // sixty-first of the second pays for the first.
@@ -682,7 +677,7 @@ mod tests {
 
     /// The level is the surface's too. An app the surface adopts shows what the
     /// surface was started with rather than the default a fresh `App` carries,
-    /// which is what a `/new` used to reset a configured `tui.commands` to.
+    /// which is what a `/new` used to reset a configured `tui.bash_verbosity` to.
     #[test]
     fn a_replaced_app_is_given_the_command_level() {
         let commands = crate::commands::builtins();

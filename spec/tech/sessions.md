@@ -61,7 +61,8 @@ How later features map onto the API (validation of "zero loop changes"):
 ~/.servo/                         # SERVO_HOME overrides
   config.json
   history                         # TUI input history
-  logs/servo.log                  # planned (F104): tracing log, daily rotation, 7 kept
+  logs/servo.log                  # local diagnostic log (F104): daily rotation,
+  logs/servo.log.YYYY-MM-DD       # active file plus up to six dated archives kept
   sessions/<ulid>/
     meta.json                     # id, cwd, title, created_at, updated_at, model, provider, api,
                                   # parent_id, depth, status, servo_version

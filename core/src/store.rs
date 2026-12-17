@@ -1747,7 +1747,7 @@ mod tests {
             cwd: cwd.to_owned(),
             model: "m".to_owned(),
             provider: "p".to_owned(),
-            api: "chat-completions".to_owned(),
+            api: "chat_completions".to_owned(),
             servo_version: "0.0.0".to_owned(),
         }
     }
@@ -1768,7 +1768,7 @@ mod tests {
                 cwd: cwd.to_owned(),
                 model: "m".to_owned(),
                 provider: "p".to_owned(),
-                api: "chat-completions".to_owned(),
+                api: "chat_completions".to_owned(),
                 executor: "none".to_owned(),
                 servo_version: "0.0.0".to_owned(),
                 plugins: Vec::new(),
@@ -3414,7 +3414,7 @@ mod tests {
                 10,
                 "2026-12-09T10:00:03.000Z",
                 EventPayload::ModelChanged {
-                    api: "chat-completions".to_owned(),
+                    api: "chat_completions".to_owned(),
                     provider: "other".to_owned(),
                     model: "other/model".to_owned(),
                 },

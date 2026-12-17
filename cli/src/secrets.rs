@@ -46,7 +46,7 @@ fn store_of(set: &PluginSet) -> Result<Arc<dyn SecretStore>, Fail> {
     if disabled {
         Err(Fail::new(
             "the `secrets` plugin is disabled, so no secret store is available",
-            "remove `plugin.secrets.disabled` from your config to enable it",
+            "remove `secrets.disabled` from your config to enable it",
         ))
     } else {
         Err(Fail::new(
@@ -571,6 +571,7 @@ mod tests {
             &plugins::builtins(),
             &settings(serde_json::json!({})),
             plugins::REQUIRED,
+            "servo",
         )
         .expect("loads");
         let store = store_of(&set).expect("the default build has the secrets plugin");
@@ -583,6 +584,7 @@ mod tests {
             &plugins::builtins(),
             &settings(serde_json::json!({ "secrets": { "disabled": true } })),
             plugins::REQUIRED,
+            "servo",
         )
         .expect("loads with secrets disabled");
         let fail = store_of(&set).err().expect("no store");
@@ -590,7 +592,7 @@ mod tests {
             fail.message().contains("`secrets` plugin is disabled"),
             "{fail}"
         );
-        assert!(fail.message().contains("plugin.secrets.disabled"), "{fail}");
+        assert!(fail.message().contains("secrets.disabled"), "{fail}");
     }
 
     #[test]
@@ -599,6 +601,7 @@ mod tests {
             &[Arc::new(servo_agent_core::CorePlugin) as Arc<dyn servo_agent_sdk::Plugin>],
             &settings(serde_json::json!({})),
             &[],
+            "servo",
         )
         .expect("loads without secrets");
         let fail = store_of(&set).err().expect("no store");

@@ -90,7 +90,7 @@ mod tests {
     fn context() -> Context {
         Context {
             provider: "gw".to_owned(),
-            api: "chat-completions".to_owned(),
+            api: "chat_completions".to_owned(),
             base_url: "https://gw.example/openai/v1".to_owned(),
             key: KeyHint::Env("GW_API_KEY".to_owned()),
         }
@@ -166,7 +166,7 @@ mod tests {
     fn an_answer_outside_the_dialect_names_the_api_and_the_base_url() {
         for kind in ["decode", "stream"] {
             let hint = hint(kind, None);
-            assert!(hint.contains("chat-completions"), "{hint}");
+            assert!(hint.contains("chat_completions"), "{hint}");
             assert!(hint.contains("providers.gw.base_url"), "{hint}");
         }
     }

@@ -161,8 +161,8 @@ pub(crate) struct RunArgs {
     /// What a command block says: `description`, `command`, or `output`.
     ///
     /// `None` is a flag that was not given, which is not the same as a flag that
-    /// asked for the default: `tui.commands` is the setting between the two, and
-    /// `--commands` is what overrides it.
+    /// asked for the default: `tui.bash_verbosity` is the setting between the two, and
+    /// `--bash-verbosity` is what overrides it.
     pub commands: Option<CommandLevel>,
     /// `-m/--model`, which outranks the config layers.
     pub model: Option<String>,
@@ -301,10 +301,10 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     while let Some(arg) = parser.next()? {
         match arg {
             Short('q') | Long("quiet") => args.quiet = true,
-            Long("commands") => {
+            Long("bash-verbosity") => {
                 let value = parser.value()?.into_string().map_err(|_| {
                     Fail::new(
-                        "`--commands` takes a level",
+                        "`--bash-verbosity` takes a level",
                         "the levels are `description`, `command`, and `output`",
                     )
                 })?;
@@ -312,7 +312,7 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                     Some(level) => args.commands = Some(level),
                     None => {
                         return Err(Fail::new(
-                            format!("`--commands {value}` is not a level"),
+                            format!("`--bash-verbosity {value}` is not a level"),
                             "the levels are `description`, `command`, and `output`",
                         ));
                     }
@@ -432,7 +432,7 @@ fn resume_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     Ok(Command::Session(SessionArgs::Resume { id }))
 }
 
-/// `servo secret [sub-command]`: listing is the default.
+/// `servo secret <cmd>`: listing is the default.
 fn secret_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
         return Ok(Command::Secret(SecretArgs::Ls { json: false }));
@@ -534,7 +534,7 @@ fn secret_name_args(
     }))
 }
 
-/// `servo plugin [sub-command]`: listing is the only one, and the default.
+/// `servo plugin <cmd>`: listing is the only one, and the default.
 fn plugin_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
         return Ok(Command::Plugin(PluginArgs::Ls { json: false }));
@@ -741,7 +741,8 @@ Options:
   --no-stream           Ask for the whole reply at once instead of the deltas as
                         they arrive, so the answer prints when the turn ends
                         rather than as it comes
-      --commands LEVEL  What a command block shows: description, command, or
+      --bash-verbosity LEVEL
+                        What a command block shows: description, command, or
                         output (default: command)
   -q, --quiet           Keep the command block, drop its output and progress
   -m, --model <spec>    Use `provider/model`, or `model` on the default provider
@@ -754,9 +755,9 @@ when interrupted.
 ";
 
 const SESSION_HELP: &str = "\
-Usage: servo session [sub-command]
+Usage: servo session <cmd>
 
-Work with stored sessions. Without a sub-command, list them.
+Work with stored sessions. Without a command, list them.
 
 Sub-commands:
   ls [options]       List sessions, newest first
@@ -820,9 +821,9 @@ Options:
 ";
 
 const SECRET_HELP: &str = "\
-Usage: servo secret [sub-command]
+Usage: servo secret <cmd>
 
-Manage secrets in the system keychain. Without a sub-command, list them.
+Manage secrets in the system keychain. Without a command, list them.
 
 Sub-commands:
   ls [options]       List stored secrets and when each was last updated (alias: list)
@@ -874,9 +875,9 @@ Arguments:
 ";
 
 const PLUGIN_HELP: &str = "\
-Usage: servo plugin [sub-command]
+Usage: servo plugin <cmd>
 
-What this build installs. Without a sub-command, list the plugins.
+What this build installs. Without a command, list the plugins.
 
 Sub-commands:
   ls [options]       List every plugin, whether it is on, and what it adds
@@ -1211,13 +1212,13 @@ mod tests {
 
     #[test]
     fn the_command_level_is_named_or_refused() {
-        let command = parse_args(&["run", "--commands", "output", "x"]).unwrap();
+        let command = parse_args(&["run", "--bash-verbosity", "output", "x"]).unwrap();
         let Command::Run(args) = command else {
             panic!("expected run")
         };
         assert_eq!(args.commands, Some(CommandLevel::Output));
 
-        // A flag that was not given leaves the level unset, so `tui.commands` is
+        // A flag that was not given leaves the level unset, so `tui.bash_verbosity` is
         // what decides it rather than the flag's own default winning silently.
         let command = parse_args(&["run", "x"]).unwrap();
         let Command::Run(args) = command else {
@@ -1225,7 +1226,7 @@ mod tests {
         };
         assert_eq!(args.commands, None);
 
-        let error = parse_args(&["run", "--commands", "verbose", "x"]).unwrap_err();
+        let error = parse_args(&["run", "--bash-verbosity", "verbose", "x"]).unwrap_err();
         assert!(error.to_string().contains("not a level"), "{error}");
     }
 
@@ -1558,7 +1559,7 @@ mod tests {
     fn a_flag_that_wants_a_value_says_so() {
         for argv in [
             &["run", "--model"][..],
-            &["run", "--commands"][..],
+            &["run", "--bash-verbosity"][..],
             &["run", "-m"][..],
         ] {
             let error = parse_args(argv).unwrap_err();
@@ -1582,8 +1583,8 @@ mod tests {
         let error = parse_os(vec!["run".into(), "-m".into(), bad()]).unwrap_err();
         assert_eq!(error.problem, "`--model` takes text");
 
-        let error = parse_os(vec!["run".into(), "--commands".into(), bad()]).unwrap_err();
-        assert_eq!(error.problem, "`--commands` takes a level");
+        let error = parse_os(vec!["run".into(), "--bash-verbosity".into(), bad()]).unwrap_err();
+        assert_eq!(error.problem, "`--bash-verbosity` takes a level");
 
         let mut resume = std::ffi::OsString::from("--resume=");
         resume.push(bad());

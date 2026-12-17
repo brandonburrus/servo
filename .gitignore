@@ -12,9 +12,17 @@ evals/benchmark/results/*
 testing/e2e/target/
 testing/e2e/scenarios/.tmp/
 
+# docs site build output
+docs/node_modules/
+docs/dist/
+docs/.astro/
+
 # editor / os
 .DS_Store
 .idea/
 *.snap.new
 
 __pycache__/
+
+# impeccable local cache
+.impeccable/hook.cache.json

@@ -10,7 +10,7 @@ actions:
   - run: ["run", "say hello"]
     write:
       .servo/config.json: |
-        { "plugin": { "tui": { "disabled": true } } }
+        { "tui": { "disabled": true } }
   - run: []
 expect:
   requests: 1
@@ -21,4 +21,4 @@ expect:
     - exit: 2
       stderr_contains:
         - "the tui frontend is off"
-        - "remove plugin.tui.disabled"
+        - "remove tui.disabled"

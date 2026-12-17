@@ -1,0 +1,7 @@
+---
+interface Props {
+  class?: string;
+}
+---
+
+<dl class:list={['kv', Astro.props.class]}><slot /></dl>

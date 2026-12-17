@@ -18,6 +18,7 @@ use servo_agent_sdk::{EventStream, StreamItem};
 use tokio::sync::{broadcast, watch};
 
 use crate::clock::utc_now;
+use crate::logging::{LOGGING_WARNING_CODE, LocalLogHandle};
 use crate::telemetry::{SessionTrace, TELEMETRY_WARNING_CODE, Telemetry};
 
 /// The one exit for every event a session emits.
@@ -116,6 +117,7 @@ struct EmitterInner {
     commit_gate: Mutex<()>,
     failed: Mutex<Option<SinkError>>,
     trace: Mutex<Option<TraceAttachment>>,
+    logging: Mutex<Option<LogAttachment>>,
 }
 
 #[derive(Clone)]
@@ -126,6 +128,13 @@ struct TraceAttachment {
     /// Only a session whose events reach a person may claim the process's one
     /// export warning. A child's emitter writes to `DiscardEvents`, so a warning
     /// committed there would be consumed and never seen.
+    deliver_warning: bool,
+}
+
+#[derive(Clone)]
+struct LogAttachment {
+    session: SessionId,
+    log: LocalLogHandle,
     deliver_warning: bool,
 }
 
@@ -157,6 +166,7 @@ impl Emitter {
                 commit_gate: Mutex::new(()),
                 failed: Mutex::new(None),
                 trace: Mutex::new(None),
+                logging: Mutex::new(None),
             }),
         }
     }
@@ -187,6 +197,7 @@ impl Emitter {
     pub fn commit(&self, payload: EventPayload) {
         if self.commit_durable(payload) {
             self.deliver_telemetry_warning();
+            self.deliver_logging_warning();
         }
     }
 
@@ -223,7 +234,8 @@ impl Emitter {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         let attachment = self.trace_attachment();
-        let observed = attachment.as_ref().map(|_| payload.clone());
+        let logging = self.log_attachment();
+        let observed = (attachment.is_some() || logging.is_some()).then(|| payload.clone());
         let written = sink.map_or_else(
             || Err(io::Error::other("the session has ended")),
             |sink| sink.write(Event::committed(seq, (self.inner.clock)(), payload)),
@@ -232,12 +244,19 @@ impl Emitter {
             self.latch(SinkError::from(error));
             return false;
         }
-        if let (Some(attachment), Some(payload)) = (attachment, observed) {
-            attachment
-                .trace
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .observe(&payload);
+        if let Some(payload) = observed {
+            if let Some(attachment) = attachment {
+                attachment
+                    .trace
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .observe(&payload);
+            }
+            if let Some(logging) = logging
+                && !is_logging_warning(&payload)
+            {
+                logging.log.observe(&logging.session, &payload);
+            }
         }
         true
     }
@@ -273,6 +292,61 @@ impl Emitter {
         });
     }
 
+    /// Attach local file logging to this emitter. Only committed events whose
+    /// durable write succeeded are written to the file.
+    pub fn attach_logging(&self, log: &LocalLogHandle, session_id: &SessionId) {
+        self.attach_logging_with_warning(log, session_id, true);
+    }
+
+    /// Attach local file logging, choosing whether this session may report the
+    /// process's one file warning. A child's warning would land in
+    /// `DiscardEvents`, so it stays pending for a visible session or shutdown.
+    pub fn attach_logging_with_warning(
+        &self,
+        log: &LocalLogHandle,
+        session_id: &SessionId,
+        deliver_warning: bool,
+    ) {
+        *self
+            .inner
+            .logging
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(LogAttachment {
+            session: session_id.clone(),
+            log: log.clone(),
+            deliver_warning,
+        });
+    }
+
+    fn log_attachment(&self) -> Option<LogAttachment> {
+        self.inner
+            .logging
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn deliver_logging_warning(&self) {
+        let Some(attachment) = self.log_attachment() else {
+            return;
+        };
+        if !attachment.deliver_warning {
+            return;
+        }
+        if !attachment.log.claim_warning(&attachment.session) {
+            return;
+        }
+        let payload = EventPayload::Warning {
+            code: LOGGING_WARNING_CODE.to_owned(),
+            message: crate::logging::LOGGING_WARNING_MESSAGE.to_owned(),
+        };
+        if self.commit_durable(payload) {
+            attachment.log.consume_warning(&attachment.session);
+        } else {
+            attachment.log.release_warning(&attachment.session);
+        }
+    }
+
     fn trace_attachment(&self) -> Option<TraceAttachment> {
         self.inner
             .trace
@@ -306,19 +380,19 @@ impl Emitter {
     /// the runtime, so a stalled collector cannot freeze other sessions,
     /// frontend work, or cancellation while this one closes.
     pub(crate) async fn end_telemetry(&self, outcome: &str, failed: bool) {
-        let Some(attachment) = self.trace_attachment() else {
-            return;
-        };
-        attachment
-            .trace
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .finish(outcome, failed);
-        // Waiting for the acknowledgement rather than checking immediately is
-        // what lets an export already inside its 2 s timeout latch a failure
-        // while this session's sink is still here to record it.
-        attachment.telemetry.flush().await;
-        self.deliver_telemetry_warning();
+        if let Some(attachment) = self.trace_attachment() {
+            attachment
+                .trace
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .finish(outcome, failed);
+            // Waiting for the acknowledgement rather than checking immediately is
+            // what lets an export already inside its 2 s timeout latch a failure
+            // while this session's sink is still here to record it.
+            attachment.telemetry.flush().await;
+            self.deliver_telemetry_warning();
+        }
+        self.deliver_logging_warning();
     }
 
     /// Start a hook span and return a handle that ends it on finish or drop.
@@ -327,17 +401,32 @@ impl Emitter {
         point: servo_agent_sdk::HookPoint,
         plugin: &str,
     ) -> HookSpan {
-        let Some(attachment) = self.trace_attachment() else {
+        let attachment = self.trace_attachment();
+        let logging = self.log_attachment();
+        if attachment.is_none() && logging.is_none() {
             return HookSpan::disabled();
+        }
+        let (span, content) = match attachment {
+            Some(attachment) => {
+                let span = attachment
+                    .trace
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .start_hook(point, plugin);
+                (Some(span), attachment.telemetry.includes_content())
+            }
+            None => (None, false),
         };
-        let span = attachment
-            .trace
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .start_hook(point, plugin);
+        let hook_log = logging.map(|attachment| {
+            attachment
+                .log
+                .hook_started(&attachment.session, point, plugin);
+            (attachment.log, attachment.session, point, plugin.to_owned())
+        });
         HookSpan {
-            span: Some(span),
-            content: attachment.telemetry.includes_content(),
+            span,
+            content,
+            logging: hook_log,
         }
     }
 
@@ -406,6 +495,12 @@ impl Emitter {
 pub(crate) struct HookSpan {
     span: Option<crate::telemetry::SpanNode>,
     content: bool,
+    logging: Option<(
+        LocalLogHandle,
+        servo_agent_sdk::SessionId,
+        servo_agent_sdk::HookPoint,
+        String,
+    )>,
 }
 
 impl HookSpan {
@@ -413,11 +508,15 @@ impl HookSpan {
         Self {
             span: None,
             content: false,
+            logging: None,
         }
     }
 
     /// Finish the hook span with its outcome. `failed` marks the span error.
     pub(crate) fn finish(mut self, outcome: &'static str, failed: bool, reason: Option<&str>) {
+        if let Some((log, session, point, plugin)) = self.logging.take() {
+            log.hook_finished(&session, point, &plugin, outcome, failed, reason);
+        }
         let Some(mut span) = self.span.take() else {
             return;
         };
@@ -440,6 +539,13 @@ impl HookSpan {
         };
         span.finish(status, attrs);
     }
+}
+
+fn is_logging_warning(payload: &EventPayload) -> bool {
+    matches!(
+        payload,
+        EventPayload::Warning { code, .. } if code == LOGGING_WARNING_CODE
+    )
 }
 
 /// How many events a subscriber may fall behind before it is told it lagged.
@@ -1717,6 +1823,154 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    fn temp_log(
+        level: crate::config::LogLevel,
+    ) -> (
+        tempfile::TempDir,
+        crate::logging::LocalLog,
+        crate::logging::LocalLogHandle,
+    ) {
+        let dir = tempfile::tempdir().expect("temp");
+        let log = crate::logging::LocalLog::at(dir.path());
+        let handle = log.session(level, false, Vec::new());
+        (dir, log, handle)
+    }
+
+    #[test]
+    fn logging_observes_only_events_whose_durable_write_succeeded() {
+        let (dir, _log, handle) = temp_log(crate::config::LogLevel::Info);
+        let failed = Arc::new(Full(Mutex::new(0)));
+        let emitter = Emitter::new(failed);
+        emitter.attach_logging(&handle, &servo_agent_sdk::SessionId::from("ses_1"));
+        emitter.commit(payload());
+        assert!(!dir.path().join("logs").join("servo.log").exists());
+
+        let recorder = recorder();
+        let emitter = Emitter::with_clock(recorder.clone(), || "1970-01-01T00:00:00.000Z".into());
+        emitter.attach_logging(&handle, &servo_agent_sdk::SessionId::from("ses_1"));
+        emitter.commit(payload());
+        let text = std::fs::read_to_string(dir.path().join("logs").join("servo.log")).expect("log");
+        assert!(text.contains("warning code=\"test\""), "{text}");
+        assert!(text.contains("session_id=\"ses_1\""), "{text}");
+        assert_eq!(text.matches("session_id=").count(), 1, "{text}");
+        assert_eq!(recorder.events().len(), 1);
+    }
+
+    #[test]
+    fn a_logging_failure_reports_one_warning_without_failing_the_emitter() {
+        let dir = tempfile::tempdir().expect("temp");
+        let home = dir.path().join("home-is-a-file");
+        std::fs::write(&home, "blocker").expect("blocker");
+        let log = crate::logging::LocalLog::at(&home);
+        assert!(!log.initialize());
+        let handle = log.session(crate::config::LogLevel::Info, true, Vec::new());
+        let recorder = recorder();
+        let emitter = Emitter::new(recorder.clone());
+        let session = servo_agent_sdk::SessionId::from("ses_visible");
+        emitter.attach_logging(&handle, &session);
+        emitter.commit(payload());
+        assert!(
+            emitter.failure().is_none(),
+            "file failure must not fail the session"
+        );
+        let events = recorder.events();
+        assert_eq!(events.len(), 2, "the event and its one logging warning");
+        assert!(matches!(
+            &events[1].payload,
+            EventPayload::Warning { code, .. } if code == LOGGING_WARNING_CODE
+        ));
+        emitter.commit(payload());
+        assert_eq!(recorder.events().len(), 3, "the warning is never repeated");
+        assert_eq!(
+            log.take_shutdown_warning(),
+            None,
+            "the visible session consumed it"
+        );
+    }
+
+    #[test]
+    fn a_child_emitter_logs_but_does_not_consume_the_process_warning() {
+        let dir = tempfile::tempdir().expect("temp");
+        let home = dir.path().join("home-is-a-file");
+        std::fs::write(&home, "blocker").expect("blocker");
+        let log = crate::logging::LocalLog::at(&home);
+        assert!(!log.initialize());
+        let handle = log.session(crate::config::LogLevel::Info, false, Vec::new());
+        let child_recorder = recorder();
+        let child = Emitter::new(child_recorder.clone());
+        child.attach_logging_with_warning(
+            &handle,
+            &servo_agent_sdk::SessionId::from("ses_child"),
+            false,
+        );
+        child.commit(payload());
+        assert_eq!(
+            child_recorder.events().len(),
+            1,
+            "the child records no warning"
+        );
+
+        let visible_recorder = recorder();
+        let visible = Emitter::new(visible_recorder.clone());
+        visible.attach_logging(&handle, &servo_agent_sdk::SessionId::from("ses_visible"));
+        visible.commit(payload());
+        let events = visible_recorder.events();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            &events[1].payload,
+            EventPayload::Warning { code, .. } if code == LOGGING_WARNING_CODE
+        ));
+        assert_eq!(log.take_shutdown_warning(), None);
+    }
+
+    #[test]
+    fn an_unclaimed_logging_failure_prints_once_at_shutdown() {
+        let dir = tempfile::tempdir().expect("temp");
+        let home = dir.path().join("home-is-a-file");
+        std::fs::write(&home, "blocker").expect("blocker");
+        let log = crate::logging::LocalLog::at(&home);
+        assert!(!log.initialize());
+        let handle = log.session(crate::config::LogLevel::Info, false, Vec::new());
+        let recorder = recorder();
+        let child = Emitter::new(recorder.clone());
+        child.attach_logging_with_warning(
+            &handle,
+            &servo_agent_sdk::SessionId::from("ses_child"),
+            false,
+        );
+        child.commit(payload());
+        assert_eq!(
+            log.take_shutdown_warning(),
+            Some(crate::logging::LOGGING_WARNING_MESSAGE)
+        );
+        assert_eq!(log.take_shutdown_warning(), None);
+    }
+
+    #[test]
+    fn hook_spans_write_their_boundaries_to_the_local_log() {
+        let (dir, _log, handle) = temp_log(crate::config::LogLevel::Debug);
+        let recorder = recorder();
+        let emitter = Emitter::new(recorder);
+        emitter.attach_logging(&handle, &servo_agent_sdk::SessionId::from("ses_1"));
+        let span = emitter.start_hook_span(servo_agent_sdk::HookPoint::ToolBefore, "guard");
+        span.finish("continue", false, Some("hidden"));
+        let text = std::fs::read_to_string(dir.path().join("logs").join("servo.log")).expect("log");
+        assert_eq!(text.lines().count(), 2, "{text}");
+        assert!(
+            text.contains(
+                "DEBUG hook.started hook.point=\"tool_before\" plugin=\"guard\" session_id=\"ses_1\""
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "DEBUG hook.finished hook.point=\"tool_before\" plugin=\"guard\" outcome=\"continue\" session_id=\"ses_1\""
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("hidden"), "{text}");
     }
 
     /// Both the emitter and the fanout describe themselves without exposing what

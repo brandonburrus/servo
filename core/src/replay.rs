@@ -1469,7 +1469,7 @@ mod tests {
             },
             ReplayError::EncoderVersion {
                 seq: 5,
-                api: "chat-completions".to_owned(),
+                api: "chat_completions".to_owned(),
                 recorded: 1,
                 current: 3,
             },
@@ -1651,7 +1651,7 @@ mod tests {
             ),
             &servo_agent_sdk::Contributions::default(),
             &[],
-            crate::SOFT_BUDGET_TOKENS,
+            crate::SYSTEM_PROMPT_WARN_LIMIT,
         );
         // The frontend stores the prompt the session will send before its first
         // event, so the hash the log records always resolves.

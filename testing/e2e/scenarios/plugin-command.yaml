@@ -15,7 +15,8 @@ reply:
       last_tool_result: "(?s)hello, world\\nhello, pipe\\npiped\\nusage: hello <name>"
     text: "the plugin command answered"
 actions:
-  - run: ["run", "--json", "run the hello command"]
+  - bin: servo-fixture
+    run: ["run", "--json", "run the hello command"]
 expect:
   requests: 2
   processes:

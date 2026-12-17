@@ -18,11 +18,11 @@ expression: drawn
 
 
 
-
 Queued Messages
  ◆ fix both, then run them again
+
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │ run the tests                                                              → │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5                               Shift+Enter newline  Ctrl+O output
+claude-sonnet-5                               Shift+Enter newline  Ctrl+O expand

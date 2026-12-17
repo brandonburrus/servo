@@ -93,17 +93,20 @@ tasks:
     desc: Run all tests
     cmds:
       - task: test:unit
-      - cargo build -p servo-agent --features fixtures
+      # Build the production and fixture binaries separately so the E2E
+      # package's `fixtures` feature does not unify into the production binary.
+      - cargo build -p servo-agent --bin servo
+      - cargo build -p servo-agent-e2e --bin servo-fixture
       - cargo nextest run -p servo-agent-e2e --no-fail-fast --no-tests=pass
       - task: test:doctests
 
   test:unit:
     desc: Run the workspace tests, excluding the end-to-end suite
     cmds:
-      # `servo-agent-e2e` reads a binary that `cargo nextest` does not build for it, and
-      # the suite needs the `fixtures` plugin. Running it in the same invocation
-      # would rebuild `servo-agent` without the feature and take the binary the
-      # scenarios drive away underneath them, so it runs on its own.
+      # `servo-agent-e2e` reads binaries that `cargo nextest` does not build for
+      # it: the published `servo` and the fixture-enabled `servo-fixture` the
+      # hosted-command scenarios drive. Running it in the same invocation would
+      # rebuild one without the other, so it runs on its own.
       - cargo nextest run --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-agent-e2e)'
 
   test:doctests:
@@ -122,10 +125,12 @@ tasks:
   test:e2e:
     desc: Run only the end-to-end suite
     cmds:
-      # The suite drives the real binary, and selecting one package does not
-      # build another package's binary. `fixtures` installs the test-only plugin
-      # the hosted-command scenarios invoke; no other target turns it on.
-      - cargo build -p servo-agent --features fixtures
+      # The suite drives real binaries, and selecting one package does not build
+      # another package's binary. `servo-fixture` is the test-only binary the
+      # hosted-command scenarios and TUI fixture tests invoke; no published
+      # crate links the fixture plugin.
+      - cargo build -p servo-agent --bin servo
+      - cargo build -p servo-agent-e2e --bin servo-fixture
       - cargo nextest run -p servo-agent-e2e --no-tests=pass
 
   coverage:run:
@@ -144,14 +149,17 @@ tasks:
           `rustup component add llvm-tools-preview`; if Homebrew rust shadows
           rustup on PATH, put ~/.cargo/bin first and retry.
     cmds:
-      # The same selector as `test:unit`: the end-to-end suite drives a separate
-      # binary and reads a feature set the unit run does not build, so it is not
-      # part of the measurement.
+      # The end-to-end suite drives separate binaries and reads a feature set the
+      # unit run does not build, so it is not part of the measurement.
+      # `--exclude` rather than nextest's `-E` selector: `-E` filters tests only,
+      # so `--workspace` still builds the e2e crate's `servo-fixture` binary
+      # under instrumentation and reports its uncovered lines. Excluding the
+      # package keeps it out of both the build and the report.
       #
       # `--no-report` leaves the profile data in the target directory instead of
       # writing a report, so the report can be produced even when a test fails.
       # That matters in CI: a red suite is exactly when the numbers are wanted.
-      - cargo llvm-cov nextest --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-agent-e2e)' --no-report
+      - cargo llvm-cov nextest --workspace --exclude servo-agent-e2e --no-fail-fast --no-tests=pass --no-report
 
   coverage:report:
     desc: Write the lcov and HTML reports from the profile data of a run
@@ -198,6 +206,36 @@ tasks:
     desc: Check the spec bundle conforms to OKF v0.3 (needs PyYAML; task spec:validate -- --strict)
     cmds:
       - python3 scripts/okf/validate.py spec {{.CLI_ARGS}}
+
+  docs:dev:
+    desc: Run the documentation site dev server
+    dir: docs
+    cmds:
+      - npm run dev
+
+  docs:build:
+    desc: Build the documentation site and search index
+    dir: docs
+    cmds:
+      - npm run build
+
+  docs:check:
+    desc: Check docs types, tests, build, and local links
+    dir: docs
+    cmds:
+      - npm run check
+
+  docs:archive:
+    desc: 'Freeze current docs as an archive (task docs:archive -- <version>)'
+    dir: docs
+    cmds:
+      - npm run archive -- {{.CLI_ARGS}}
+
+  docs:release:
+    desc: 'Advance the docs manifest (task docs:release -- <version> [--date YYYY-MM-DD] [--crates-published])'
+    dir: docs
+    cmds:
+      - npm run release -- {{.CLI_ARGS}}
 
   verify:
     desc: Everything CI runs (task verify:changed for the local subset)

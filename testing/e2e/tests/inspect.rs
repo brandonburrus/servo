@@ -239,6 +239,36 @@ fn first_response(path: &Path) -> RecordedResponse {
     }
 }
 
+/// The fixture plugin reaches the prompt the model reads and the command index,
+/// with its own block before the index line.
+#[test]
+fn the_fixture_plugin_reaches_the_prompt_and_the_index() {
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let output = harness::command_for("servo-fixture", scratch.path(), &mock.base_url())
+        .args(["session", "inspect", "--system-prompt"])
+        .output()
+        .expect("the inspection runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "stderr was {stderr:?}");
+    assert!(stderr.is_empty(), "{stderr:?}");
+    let rules = stdout
+        .find(servo_agent_fixture_plugin::RULES)
+        .unwrap_or_else(|| panic!("the plugin's prompt block is missing: {stdout}"));
+    let hello = stdout
+        .find(servo_agent_fixture_plugin::HELLO_SUMMARY)
+        .unwrap_or_else(|| panic!("the hello index line is missing: {stdout}"));
+    let delegate = stdout
+        .find(servo_agent_fixture_plugin::DELEGATE_SUMMARY)
+        .unwrap_or_else(|| panic!("the delegate index line is missing: {stdout}"));
+    assert!(
+        rules < hello && rules < delegate,
+        "the plugin's prompt block must come before the command index: {stdout}"
+    );
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
 #[test]
 fn a_stored_response_is_inspected_and_its_parsed_reply_verified() {
     let scratch = tempfile::tempdir().expect("a scratch directory");

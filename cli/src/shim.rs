@@ -29,15 +29,15 @@ use servo_agent_sdk::{
 /// `EX_UNAVAILABLE`: the command exists, but what would run it is not here.
 pub(crate) const UNREACHABLE: u8 = 69;
 
-/// The name this binary was started under, or `None` when that name is `servo`'s
-/// own.
+/// The name this binary was started under, or `None` when that name is the
+/// program's own.
 ///
 /// The session's shims are symlinks to this executable, so `argv[0]` is the only
 /// thing that says which command was asked for.
 #[must_use]
-pub(crate) fn invoked_as(argv0: &OsStr) -> Option<String> {
+pub(crate) fn invoked_as(argv0: &OsStr, program: &str) -> Option<String> {
     let name = Path::new(argv0).file_name()?.to_str()?;
-    if name == "servo" {
+    if name == program {
         None
     } else {
         Some(name.to_owned())
@@ -361,12 +361,28 @@ mod tests {
 
     #[test]
     fn the_binary_knows_its_own_name() {
-        assert_eq!(invoked_as(OsStr::new("/usr/local/bin/servo")), None);
         assert_eq!(
-            invoked_as(OsStr::new("/home/me/.servo/sessions/01/bin/hello")).as_deref(),
+            invoked_as(OsStr::new("/usr/local/bin/servo"), "servo"),
+            None
+        );
+        assert_eq!(
+            invoked_as(OsStr::new("/home/me/.servo/sessions/01/bin/hello"), "servo").as_deref(),
             Some("hello")
         );
-        assert_eq!(invoked_as(OsStr::new("servo")), None);
+        assert_eq!(invoked_as(OsStr::new("servo"), "servo"), None);
+    }
+
+    /// A test build named something else is still the harness under its own name.
+    #[test]
+    fn the_expected_program_name_is_not_read_as_a_command() {
+        assert_eq!(
+            invoked_as(OsStr::new("/target/debug/servo-fixture"), "servo-fixture"),
+            None
+        );
+        assert_eq!(
+            invoked_as(OsStr::new("/tmp/hello"), "servo-fixture").as_deref(),
+            Some("hello")
+        );
     }
 
     /// A writer that fails every write with `kind`, so the two ways a write can
@@ -732,9 +748,13 @@ mod tests {
     fn a_name_that_cannot_be_read_is_not_a_shim_name() {
         use std::os::unix::ffi::OsStringExt as _;
 
-        assert_eq!(invoked_as(OsStr::new("/")), None, "no file name to read");
         assert_eq!(
-            invoked_as(&OsString::from_vec(b"/bin/h\xffello".to_vec())),
+            invoked_as(OsStr::new("/"), "servo"),
+            None,
+            "no file name to read"
+        );
+        assert_eq!(
+            invoked_as(&OsString::from_vec(b"/bin/h\xffello".to_vec()), "servo"),
             None,
             "a name that is not text names no command"
         );

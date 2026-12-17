@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_core::{
-    BlobStore, LocalExecutor, NewSession, Prompt, RetryPolicy, SOFT_BUDGET_TOKENS, Session,
+    BlobStore, LocalExecutor, NewSession, Prompt, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session,
     SessionSettings, SessionStore, Shell, ShellSettings, render, sha256_hex,
 };
 use servo_agent_sdk::{
@@ -165,7 +165,7 @@ fn settings(cwd: &Path, hooks: Vec<RegisteredHook>) -> SessionSettings {
         cwd: cwd.display().to_string(),
         model: "test-model".to_owned(),
         provider: "test".to_owned(),
-        api: "chat-completions".to_owned(),
+        api: "chat_completions".to_owned(),
         executor: "none".to_owned(),
         servo_version: "0.0.0".to_owned(),
         plugins: Vec::new(),
@@ -189,7 +189,7 @@ fn prompt(cwd: &Path) -> Prompt {
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
         &servo_agent_sdk::Contributions::default(),
         &[],
-        SOFT_BUDGET_TOKENS,
+        SYSTEM_PROMPT_WARN_LIMIT,
     )
 }
 
@@ -901,7 +901,7 @@ async fn a_prompt_a_hook_rewrote_is_stored_before_the_record_names_it() {
                 cwd: dir.display().to_string(),
                 model: "test-model".to_owned(),
                 provider: "test".to_owned(),
-                api: "chat-completions".to_owned(),
+                api: "chat_completions".to_owned(),
                 servo_version: "0.0.0".to_owned(),
             })
             .expect("a new session"),

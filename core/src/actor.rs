@@ -1283,7 +1283,7 @@ mod tests {
         use super::super::{Children, Closer, EndReason, Fanout, start};
         use crate::session::{Session, SessionSettings};
         use crate::{
-            Emitter, EventSink, LocalExecutor, RetryPolicy, SOFT_BUDGET_TOKENS, Shell,
+            Emitter, EventSink, LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Shell,
             ShellSettings,
         };
 
@@ -1503,7 +1503,7 @@ mod tests {
                 cwd: cwd.display().to_string(),
                 model: "test".to_owned(),
                 provider: "test".to_owned(),
-                api: "chat-completions".to_owned(),
+                api: "chat_completions".to_owned(),
                 executor: "none".to_owned(),
                 servo_version: "0.0.0".to_owned(),
                 plugins: Vec::new(),
@@ -1559,7 +1559,7 @@ mod tests {
                     &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                     &servo_agent_sdk::Contributions::default(),
                     &[],
-                    SOFT_BUDGET_TOKENS,
+                    SYSTEM_PROMPT_WARN_LIMIT,
                 ),
                 as_provider,
                 Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),

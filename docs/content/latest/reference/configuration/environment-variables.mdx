@@ -1,0 +1,51 @@
+---
+title: Environment Variables
+description: "Variables Servo reads, terminal conventions it observes, and variables it sets in every session command."
+order: 20
+---
+
+Complete inventory of variables Servo reads or sets:
+
+| Variable | Read by Servo | Meaning |
+|---|---|---|
+| `SERVO_CONFIG` | Yes | Replaces the user config file path (`~/.servo/config.json`). |
+| `SERVO_HOME` | Yes | Replaces `~/.servo` for config, sessions, history, logs, keybinds, and themes. Empty counts as unset. |
+| `SERVO_MODEL` | Yes | Overrides the default model role. |
+| `SERVO_BASE_URL` | Yes | Overrides the resolved provider's `base_url`. |
+| `SERVO_API_KEY_ENV` | Yes | Overrides the resolved provider's key source (`api_key_env` or `api_key_secret`). Its value names an environment variable, not the key. |
+| `SERVO_LOG_LEVEL` | Yes | Overrides `logging.level` for the local log only. Empty counts as unset; invalid values error. Never affects OTLP or `include_content`. |
+| `SERVO_THEME` | Yes | `light` selects the light palette. |
+| `SERVO_TUI_TRACE` | Yes | File receiving TUI frame timings; unset writes nothing. |
+| `SERVO_BASH` | Presence | Set to `1` by the bash tool on every command it spawns; its presence hides and refuses person-only interfaces such as `servo secret get`. An implicit guardrail, not a security boundary. |
+
+Terminal conventions Servo observes: `NO_COLOR` (non-empty disables colour),
+`COLORTERM` (`truecolor` or `24bit` selects 24-bit colour), `TERM=dumb` (plain
+output), and `HOME` (fallback for the home directory). Credentials use arbitrary
+variable names named by `api_key_env`.
+
+Variables Servo sets in every session command and command shim, overriding
+inherited values:
+
+| Variable | Value |
+|---|---|
+| `SESSION` | The session directory. |
+| `SERVO_SESSION_ID` | The session id. |
+| `SERVO_SOCKET` | The dispatcher's Unix socket. |
+| `SERVO_TOKEN` | The dispatcher's per-session token. |
+| `PAGER`, `GIT_PAGER` | `cat` |
+| `TERM` | `dumb` |
+| `PATH` | Session `bin/` prepended. |
+| `SERVO_BASH` | `1`; injected after the strip list, so configuration cannot remove it. |
+
+The `servo-agent-plugin-secrets` `fixtures` feature (test builds only, not
+release binaries) also reads `SERVO_SECRETS_TEST_BACKEND`, a file path selecting
+its file-backed test store instead of the OS keychain.
+
+SERVO_TARGET is a build-time Cargo variable, not runtime config; `SERVO_BIN`
+selects the binary in the benchmark harness.
+
+## Related
+
+- [config.json](/reference/configuration/config-json/)
+- [Configuration](/reference/configuration/)
+- [Keybinds](/reference/keybinds/)

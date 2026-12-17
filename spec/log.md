@@ -1,7 +1,69 @@
 # Log
 
+## 2026-12-16
+
+- Implemented secrets (`F13`): the removable `servo-agent-plugin-secrets` plugin
+  contributes an OS keychain store and redaction hooks, `servo secret [ls|set|get|rm]`
+  manages stored names, `api_key_secret` and the default `provider/<name>` name
+  resolve provider keys, and `secrets.disabled` turns the plugin off. Provider
+  references and commands spawned by the bash tool are guarded by `SERVO_BASH`
+  (`S454`). The [config](tech/config.md), [surfaces](tech/surfaces.md),
+  [quality](tech/quality.md), and [plugin](tech/plugin-system.md) specs record
+  the contract.
+- Merged `origin/main` (`3d6c1a7`) into the secrets branch. Adopted top-level
+  plugin config entries (`tui.disabled`, `secrets.disabled`), the fixture
+  binary in `servo-agent-e2e`, the versioned documentation site, and the
+  OIDC crates.io release workflow. Added
+  [ADR-0013](adr/0013-publish-the-secrets-plugin.md) to publish
+  `servo-agent-plugin-secrets` as the fifth crate.
 ## 2026-12-14
 
+- Reconciled the milestone gates with feature commitment status: kept the
+  uncommitted session RPC (`F65`) and editing ergonomics (`F28`) assigned to
+  `M10` without gating it, dropped the stale `proposed` marker from gate feature
+  `F71`, and marked the deferred Harbor benchmark and FreeHand parity features
+  (`F62`, `F63`) as deferred.
+- Merged `main` into the roadmap rework. Kept the delivered `F114` (transcript
+  holding still) and `S433` (fast-streaming transcript readability) from main,
+  renumbered the proposed plan-mode feature to `F116`, and assigned the coverage
+  slice the next free ID, `S445`.
+- Split every milestone exit gate into nested checklist items under its
+  milestone bullet. The delivered `M1` and `M2` gates are checked; proposed
+  milestones are unchecked, and the milestone intro now reads the exit gate as
+  a checklist.
+- Moved the CLI-versus-slash command structure rules out of the roadmap and into
+  [`tech/surfaces.md`](tech/surfaces.md#command-structure): the pairing policy,
+  the ship-once exceptions, `/theme` as a convenience over
+  `/config set theme`, and the alias convention. The roadmap now points at that
+  contract, and `S269`, `S353`, and `S377` keep only their delivery outcomes.
+- Applied owner priorities `(P1)`–`(P5)` to every open feature and split the proposed milestones into 13 smaller outcome groups: `M3`–`M10` and `M13`–`M17` (`M11` and `M12` remain retired and unused). Ordered by priority: `M3` trusted core including `F81`; `M4` context and instructions; `M5` configuration, distribution, and performance; `M6` turn control and recovery; `M7` delegation and fork isolation with `F7`/`F8` pulled forward for `F101` and `F54` after `F6`; `M8` providers and inputs; `M9` extensions and policy with `F53` after `F81`; `M10` session operations and controls; `M13` automation and review; `M14` desktop surface and review; `M15` quality, diagnostics, and coverage; `M16` portability and language SDKs with `F80` pulled forward for `F82`/`F83`; and `M17` optional clients and surfaces. Milestone **Requires** gate only core outcomes; proposed, conditional, or ADR-first features keep a primary home without gating. Features under epics are sorted by milestone. Moved `S214` to `F53`, made `F65` precede `F61`/`S168`, and moved the persistent-shell latency metric to `F34` as `S444`.
+- Reorganized the roadmap (`spec/ROADMAP.md`) and closed `M2`: deferred the first live Harbor baseline (`S173`) and FreeHand parity (`F63`), made `M2` require only `F15` and `F22`, and recorded the deferral. Committed the remaining gate features by dropping the `proposed` marker from `F7`, `F11`, `F12`, and `F71`; `F112` remains a separate proposal. Briefly split overloaded `M4` into `M11` (providers and context) and `M12` (SDK distribution), an interim split later retired when the priority pass regrouped the milestones as `M3`–`M10` and `M13`–`M17`; moved `F9`, `F10`, `F102`, `F103`, `F94`, and `F81`–`F83` with their dependencies, and moved `F47`, `F87`, and `F104` earlier into `M3`. Resolved duplicate slice IDs by assigning `S433`–`S440` to the later copies, updated stale references, and ordered features under each epic by milestone.
+- Implemented local diagnostic log (`F104`, `S374`–`S375`): `logging.level`
+  (default `info`) and `logging.include_content` (default `false`) form a
+  user-only config block, with `SERVO_LOG_LEVEL` overriding only the local level.
+  `<servo_home>/logs/servo.log` records one line per committed event and hook
+  boundary after the durable write succeeds, using the shared F16 redaction
+  policy and content allowlist. Files rotate by local date under an advisory
+  lock into `servo.log.YYYY-MM-DD` and retain the active file plus six newest
+  archives. A logging failure latches the file sink and reports the fixed
+  `logging.file` warning once without failing a turn; `S376` remains deferred to
+  `F90`. The [config](tech/config.md), [sessions](tech/sessions.md), and
+  [quality](tech/quality.md) specs record the contract.
+- Automated crates.io publishing for GitHub Releases (`F81`, `S452`, `S453`): only the
+  four crates named in [ADR-0010](adr/0010-publishable-crates.md) set
+  `publish = true`; `servo-agent` is now a library plus thin `servo` binary with
+  no test-only dependencies, and the fixture-enabled `servo-fixture` binary
+  moved to the unpublished `servo-agent-e2e` crate. The new release workflow uses
+  a protected `release` environment and GitHub OIDC exchanged for a short-lived
+  crates.io token instead of a stored secret, and `scripts/publish-crates.sh`
+  publishes the four crates in dependency order, skipping versions already in
+  the sparse index and waiting for each to appear. The crate version comes from
+  the release tag (`vX.Y.Z`, or `vX.Y.Z-rc.N` for a GitHub prerelease) through
+  `scripts/set-release-version.py`, which rewrites the workspace version,
+  internal dependency constraints, and lockfile before publishing. The `0.1.0`
+  bootstrap remains a manual owner step because Trusted Publishing requires each
+  crate to exist; [ADR-0012](adr/0012-publish-releases-with-oidc.md) records the
+  decision and the release specs record the setup steps.
 - Resolved the review on stored-request replay. `model.request` now carries
   `messages_blob` and `tools_blob` when a `ModelRequest` hook rewrote the message
   list or the tool list, and replay sends those instead of the transcript and the

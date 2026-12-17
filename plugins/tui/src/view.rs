@@ -5,8 +5,8 @@
 //! into with a blank row on either side of it, and a status row carrying the model
 //! and the keys. The transcript takes what is left, and is read from its newest
 //! line upwards so a reply that outgrows the screen shows its end rather than its
-//! start. What the session is doing is the transcript's own last row, under the
-//! block it is doing it to.
+//! start. What the session is doing sits in a sticky row directly above the field,
+//! so it stays in view while the transcript is scrolled or frozen.
 //!
 //! Between the transcript and the gestures on it there is one rule worth naming
 //! once: every block gets a blank row above and below it, and a turn gets two. A
@@ -46,12 +46,12 @@ const TRANSCRIPT_FLOOR: usize = 5;
 /// field's own growth is measured against.
 ///
 /// The title row, the rows the transcript keeps whatever else is going on, the
-/// dock, the completion list, the two rows of the field's frame, the blank row
-/// under it, and the status row. There is no blank row between the transcript and
-/// the field: the readout under the transcript is already a row of air, and a
-/// second one only pushed the surface's own answer away from where it is typed.
+/// dock, the completion list, the sticky activity row directly above the field,
+/// the two rows of the field's frame, the blank row under it, and the status row.
+/// The activity row is reserved even when idle, so a turn starting or ending never
+/// changes how many rows the transcript has.
 fn chrome(menu: usize, dock: usize) -> usize {
-    1 + TRANSCRIPT_FLOOR + dock + menu + 2 + 1 + 1
+    1 + TRANSCRIPT_FLOOR + dock + menu + 1 + 2 + 1 + 1
 }
 
 /// What the view draws, borrowed so a test can build one without a session.
@@ -98,6 +98,14 @@ pub(crate) struct View<'a> {
     pub(crate) cache: Option<&'a RefCell<Rendered>>,
     /// The first block whose lines are no longer the ones the cache holds.
     pub(crate) dirty: usize,
+    /// The transcript as it was when the reader scrolled away from the newest row.
+    pub(crate) frozen: Option<&'a Snapshot>,
+    /// Rows that have arrived below the frozen view since it froze.
+    pub(crate) unseen: usize,
+    /// Highest live row count already counted in `unseen`.
+    pub(crate) frozen_high: usize,
+    /// The reply whose reasoning is expanded, when one is.
+    pub(crate) expanded_reply: Option<usize>,
 }
 
 impl<'a> From<&'a App> for View<'a> {
@@ -123,6 +131,10 @@ impl<'a> From<&'a App> for View<'a> {
             palette: &app.palette,
             cache: Some(&app.rendered),
             dirty: app.dirty,
+            frozen: app.frozen.as_ref(),
+            unseen: app.unseen,
+            frozen_high: app.frozen_high,
+            expanded_reply: app.expanded_reply,
         }
     }
 }
@@ -133,7 +145,7 @@ impl<'a> From<&'a App> for View<'a> {
 /// it settled on is handed back: without it a page key would count from a row
 /// that is not on the screen, and a reader at the bottom would never start
 /// following again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Settled {
     /// The first row the view showed.
     pub(crate) top: usize,
@@ -142,10 +154,71 @@ pub(crate) struct Settled {
     /// How many rows of transcript the view showed, which is a page to the keys
     /// that move by one.
     pub(crate) height: usize,
-    /// The newest command block the view showed, which is the one `Ctrl+O` opens:
-    /// a reader who scrolled back to an earlier command is looking at that one,
-    /// and the block below it may be off the screen.
+    /// The newest expandable block the view showed, which is the one `Ctrl+O`
+    /// toggles: a reader who scrolled back to an earlier block is looking at that
+    /// one, and the block below it may be off the screen.
     pub(crate) command: Option<usize>,
+    /// The transcript to keep frozen while the reader is scrolled away.
+    pub(crate) frozen: Option<Snapshot>,
+    /// Rows that have arrived below the frozen view since it froze.
+    pub(crate) unseen: usize,
+    /// Highest live row count already counted in `unseen`.
+    pub(crate) high: usize,
+}
+
+impl Default for Settled {
+    fn default() -> Self {
+        Self {
+            top: 0,
+            follow: true,
+            height: 0,
+            command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
+        }
+    }
+}
+
+/// The transcript's rendered rows, kept while the reader scrolls away from them.
+///
+/// Rebuilding from the live blocks would let a streaming turn reflow what the
+/// reader is looking at, which is the one thing freezing the viewport is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Snapshot {
+    width: usize,
+    blocks: Vec<Vec<Line<'static>>>,
+    expandable: Vec<bool>,
+    /// The rows the transcript had arrived in when it was frozen.
+    arrived: usize,
+}
+
+impl Snapshot {
+    fn new(blocks: &[Vec<Line<'static>>], live: &[Block], width: usize, arrived: usize) -> Self {
+        Self {
+            width,
+            blocks: blocks.to_vec(),
+            expandable: live.iter().map(expandable).collect(),
+            arrived,
+        }
+    }
+
+    fn total(&self) -> usize {
+        self.blocks.iter().map(Vec::len).sum::<usize>() + 1
+    }
+
+    fn opens(&self, at: usize) -> bool {
+        self.expandable.get(at).copied().unwrap_or(false)
+    }
+}
+
+/// Whether a block is one `Ctrl+O` can open.
+fn expandable(block: &Block) -> bool {
+    matches!(block, Block::Tool(_))
+        || matches!(
+            block,
+            Block::Reply { reasoning, .. } if !reasoning.trim().is_empty()
+        )
 }
 
 pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
@@ -170,6 +243,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         Constraint::Length(1),
         Constraint::Min(TRANSCRIPT_FLOOR as u16),
         Constraint::Length(dock_rows(view.queued)),
+        Constraint::Length(1),
         Constraint::Length(menu as u16),
         Constraint::Length((rows + 2) as u16),
         Constraint::Length(1),
@@ -180,11 +254,12 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     draw_title(frame, layout[0], view);
     let settled = draw_transcript(frame, layout[1], view);
     draw_dock(frame, layout[2], view);
+    draw_activity(frame, layout[3], view);
     if let Some(open) = &view.menu {
-        crate::menu::draw(frame, layout[3], open, view.palette);
+        crate::menu::draw(frame, layout[4], open, view.palette);
     }
-    draw_prompt(frame, layout[4], view, rows, view.picker.is_none());
-    draw_status(frame, layout[6], view);
+    draw_prompt(frame, layout[5], view, rows, view.picker.is_none());
+    draw_status(frame, layout[7], view);
     // Last, so a box can never be painted over: a command's box is over the
     // transcript's own band, and the rows below it belong to the field and the
     // status line whether or not a command is asking something.
@@ -499,7 +574,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         },
         Hint {
             keys: &["Ctrl", "O"],
-            verb: "output",
+            verb: "expand",
         },
     ];
     if view.status.busy() {
@@ -515,17 +590,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     // The full row, because a turn's band has to reach both edges to read as a
     // block; the two-cell hang a prompt is drawn under lives inside its own rows.
     let width = area.width.max(1) as usize;
-    // What the surface is doing keeps the last row of this area, and keeps it
-    // whichever end of the transcript the reader is at: a line that scrolled away
-    // with the blocks would say nothing at the moment it is wanted. It is the
-    // transcript giving up a row, not the field, so the field's growth is
-    // unchanged and a one-row transcript is the one case there is no room for it.
-    let busy = view.status.busy() && area.height > 1;
-    let height = if busy {
-        area.height as usize - 1
-    } else {
-        area.height as usize
-    };
+    let height = area.height as usize;
     // Built again from the first block that changed: an idle screen redraws on
     // every tick, and parsing and highlighting every reply in the log to show
     // rows that are already known is what a long session cannot afford.
@@ -539,24 +604,63 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     };
     let mut rendered = cache.borrow_mut();
     let ink = Ink::new(view.palette);
-    let blocks = rendered.lines(view.blocks, width, view.dirty, ink, view.commands);
-    // The row after the last block: a block ends with room after it, the same as
-    // it has room before it.
-    let total: usize = blocks.iter().map(Vec::len).sum::<usize>() + 1;
-    // The marker that says the view is scrolled takes a row of its own, so the
-    // last row is reached from one row further up than a transcript that fits
-    // does — and a window too short for both shows the row without the marker.
-    let bottom = match (total > height, height > 1) {
+    let live_limit = (frame.area().height as usize / 2).max(THOUGHT_ROWS);
+    let (live_blocks, live_arrived) = rendered.frame(
+        view.blocks,
+        width,
+        view.dirty,
+        ink,
+        view.commands,
+        live_limit,
+        view.expanded_reply,
+    );
+    let live_total: usize = live_blocks.iter().map(Vec::len).sum::<usize>() + 1;
+    let bottom_of = |total: usize| match (total > height, height > 1) {
         (true, true) => total - height + 1,
         (true, false) => total - height,
         (false, _) => 0,
     };
-    let (top, follow) = if view.follow {
-        (bottom, true)
-    } else {
-        let top = view.scroll.min(bottom);
-        // Paging down to the end is how the view starts following again.
-        (top, top >= bottom)
+    let live_bottom = bottom_of(live_total);
+
+    let mut freeze = None;
+    let mut unseen = 0usize;
+    let mut high = 0usize;
+    let (blocks, total, top, follow, kept) = match view.frozen {
+        Some(snapshot) if !view.follow && snapshot.width == width => {
+            let total = snapshot.total();
+            let bottom = bottom_of(total);
+            let top = view.scroll.min(bottom);
+            if top < bottom {
+                let seen = view.frozen_high.max(snapshot.arrived);
+                high = seen.max(live_arrived);
+                unseen = view
+                    .unseen
+                    .saturating_add(live_arrived.saturating_sub(seen));
+                (
+                    snapshot.blocks.as_slice(),
+                    total,
+                    top,
+                    false,
+                    Some(snapshot),
+                )
+            } else {
+                // Reaching the end of the frozen transcript resumes following the
+                // live one in the same frame rather than a frame later.
+                (live_blocks, live_total, live_bottom, true, None)
+            }
+        }
+        _ if view.follow => (live_blocks, live_total, live_bottom, true, None),
+        _ => {
+            let top = view.scroll.min(live_bottom);
+            if top >= live_bottom {
+                (live_blocks, live_total, live_bottom, true, None)
+            } else {
+                freeze = Some(Snapshot::new(live_blocks, view.blocks, width, live_arrived));
+                high = live_arrived;
+                unseen = view.unseen;
+                (live_blocks, live_total, top, false, None)
+            }
+        }
     };
     // Rows above the one the view starts at are still there, and a transcript
     // that began mid-sentence would read as one that lost its beginning rather
@@ -568,7 +672,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         height
     };
     let end = (top + content).min(total);
-    let mut visible: Vec<Line<'static>> = Vec::with_capacity(end - top + 1);
+    let mut visible: Vec<Line<'static>> = Vec::with_capacity(end.saturating_sub(top) + 1);
     if marker {
         visible.push(Line::from(Span::styled(
             format!("  ⋯ {top} earlier row{}", if top == 1 { "" } else { "s" }),
@@ -578,20 +682,30 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     let mut at = 0;
     let mut running = None;
     let mut command = None;
+    // A frozen snapshot is the transcript as the reader left it: the live turn's
+    // mark turning inside those old rows would be the one thing moving while the
+    // rest of the view holds still.
+    let animates = kept.is_none();
     for (index, block) in blocks.iter().enumerate() {
-        if matches!(
-            view.blocks.get(index),
-            Some(Block::Reply { running: true, .. })
-        ) {
+        if animates
+            && matches!(
+                view.blocks.get(index),
+                Some(Block::Reply { running: true, .. })
+            )
+        {
             running = Some((at, block.len()));
         }
         let block_end = at + block.len();
-        // The last command the window holds, found while the rows are counted:
-        // nothing else knows where a block sits on the screen. A window that ends
-        // inside the gap above a command holds none of it, and the command it would
-        // open is off screen while an older one is not.
+        // The newest expandable block the window holds, found while the rows are
+        // counted: nothing else knows where a block sits on the screen. A window
+        // that ends inside the gap above a block holds none of it, and the block it
+        // would toggle is off screen while an older one is not.
         let opens = at + gap(block) < end;
-        if matches!(view.blocks.get(index), Some(Block::Tool(_))) && block_end > top && opens {
+        let can_open = match kept {
+            Some(snapshot) => snapshot.opens(index),
+            None => view.blocks.get(index).is_some_and(expandable),
+        };
+        if can_open && block_end > top && opens {
             command = Some(index);
         }
         if block_end <= top {
@@ -636,23 +750,9 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         }
     }
     drop(rendered);
-    let (body, activity) = match busy {
-        true => (
-            Rect {
-                height: area.height - 1,
-                ..area
-            },
-            Some(Rect {
-                y: area.y + area.height - 1,
-                height: 1,
-                ..area
-            }),
-        ),
-        false => (area, None),
-    };
-    frame.render_widget(Paragraph::new(visible), body);
-    if let Some(area) = activity {
-        draw_activity(frame, area, view);
+    frame.render_widget(Paragraph::new(visible), area);
+    if unseen > 0 && height > 0 {
+        draw_unseen(frame, area, unseen, view.palette);
     }
     Settled {
         top,
@@ -661,10 +761,45 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         // them would step past a row the reader never saw.
         height: content,
         command,
+        frozen: freeze,
+        unseen,
+        high,
     }
 }
 
-/// What the surface is doing, in a row of its own under the transcript.
+/// A row that says how much has arrived below a frozen view, over the last row of
+/// the transcript without moving any of its rows.
+fn draw_unseen(frame: &mut Frame<'_>, area: Rect, unseen: usize, palette: &Palette) {
+    let width = area.width as usize;
+    if width == 0 || area.height == 0 {
+        return;
+    }
+    let rows = format!("{unseen} new row{}", if unseen == 1 { "" } else { "s" });
+    let full = format!("{rows} · Ctrl+End to follow");
+    let body = if 2 + cells(&full) <= width {
+        full
+    } else {
+        rows
+    };
+    let room = width.saturating_sub(2);
+    let line = Line::from(vec![
+        Span::raw(" "),
+        Span::styled("↓", palette.style(Role::Accent)),
+        Span::raw(" "),
+        Span::styled(clip(&body, room).to_owned(), palette.style(Role::Dim)),
+    ]);
+    let row = Rect {
+        x: area.x,
+        y: area.y + area.height - 1,
+        width: area.width,
+        height: 1,
+    };
+    frame.render_widget(Paragraph::new(line), row);
+}
+
+/// A frozen view's unseen-row overlay is drawn over the transcript, not in a row of
+/// its own: shifting the rows a reader is looking at is what freezing prevents.
+/// What the surface is doing, in the sticky row directly above the prompt.
 ///
 /// A mark that only turned on a running command left a model that was thinking, or
 /// streaming an answer the reader had scrolled away from, doing it invisibly. This
@@ -716,7 +851,22 @@ pub(crate) struct Rendered {
     width: usize,
     ink: Option<Ink>,
     commands: CommandLevel,
+    live: usize,
+    expanded: Option<usize>,
     blocks: Vec<Vec<Line<'static>>>,
+    /// The rows each block has arrived in, parallel to `blocks`.
+    ///
+    /// A block can keep arriving after its drawn rows stop growing: a thought
+    /// folds when the answer starts, and a capped command or output replaces its
+    /// oldest row with the newest one. Counting these rather than the rows on
+    /// screen is what keeps the unseen count moving in both cases.
+    arrived: Vec<usize>,
+    /// The bounded tail of each streaming thought, parallel to `blocks`.
+    ///
+    /// A live thought grows append-only until it stops, so its body layout can
+    /// keep the source window it last laid out instead of re-reading and
+    /// re-parsing everything the model has thought since the turn began.
+    streams: Vec<ThoughtStream>,
 }
 
 /// The tones a transcript block is drawn in.
@@ -758,6 +908,8 @@ impl Ink {
 
 impl Rendered {
     /// The lines for `blocks` at `width`, with everything from `dirty` on built.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
     fn lines(
         &mut self,
         blocks: &[Block],
@@ -765,12 +917,39 @@ impl Rendered {
         dirty: usize,
         ink: Ink,
         commands: CommandLevel,
+        live: usize,
+        expanded: Option<usize>,
     ) -> &[Vec<Line<'static>>] {
-        if self.width != width || self.ink != Some(ink) || self.commands != commands {
+        self.frame(blocks, width, dirty, ink, commands, live, expanded)
+            .0
+    }
+
+    /// The lines for `blocks` and the rows they have arrived in.
+    #[allow(clippy::too_many_arguments)]
+    fn frame(
+        &mut self,
+        blocks: &[Block],
+        width: usize,
+        dirty: usize,
+        ink: Ink,
+        commands: CommandLevel,
+        live: usize,
+        expanded: Option<usize>,
+    ) -> (&[Vec<Line<'static>>], usize) {
+        if self.width != width
+            || self.ink != Some(ink)
+            || self.commands != commands
+            || self.live != live
+            || self.expanded != expanded
+        {
             self.blocks.clear();
+            self.arrived.clear();
+            self.streams.clear();
             self.width = width;
             self.ink = Some(ink);
             self.commands = commands;
+            self.live = live;
+            self.expanded = expanded;
         }
         // A transcript that lost a block cannot be kept: every row after the one
         // that went moved.
@@ -780,12 +959,58 @@ impl Rendered {
             dirty.min(self.blocks.len()).min(blocks.len())
         };
         self.blocks.truncate(from);
-        for block in blocks.iter().skip(from) {
-            let mut lines = Vec::new();
-            spaced(&mut lines, block, width, ink, commands);
-            self.blocks.push(lines);
+        self.arrived.truncate(from);
+        self.streams.truncate(from);
+        if self.streams.len() < blocks.len() {
+            self.streams
+                .resize_with(blocks.len(), ThoughtStream::default);
         }
-        &self.blocks
+        let mut previous = (0..from)
+            .rev()
+            .find(|&index| !self.blocks[index].is_empty())
+            .map(|index| &blocks[index]);
+        for (index, block) in blocks.iter().enumerate().skip(from) {
+            let mut lines = Vec::new();
+            let arrived = spaced(
+                &mut lines,
+                block,
+                previous,
+                width,
+                ink,
+                commands,
+                live,
+                expanded == Some(index),
+                &mut self.streams[index],
+            );
+            if arrived > 0 {
+                previous = Some(block);
+            }
+            self.blocks.push(lines);
+            self.arrived.push(arrived);
+        }
+        // A clock moving is not a reason to rebuild its block. The heading is one
+        // row the view already has, so the number on it is patched in place.
+        for (index, block) in blocks.iter().enumerate().take(self.blocks.len()) {
+            let Block::Reply {
+                running: true,
+                thinking: true,
+                thought,
+                ..
+            } = block
+            else {
+                continue;
+            };
+            if let Some(row) = self.blocks[index].first_mut() {
+                *row = heading(
+                    "Thinking…",
+                    Some(elapsed(thought.unwrap_or_default().as_millis() as u64)),
+                    width,
+                    ink,
+                );
+            }
+        }
+        let total = self.arrived.iter().sum::<usize>() + 1;
+        (&self.blocks, total)
     }
 }
 
@@ -794,7 +1019,8 @@ const DOCK_SHOWN: usize = 2;
 
 /// The rows between a block and its neighbours.
 ///
-/// One, everywhere, and it is the whole of the separation. A block's own air lives
+/// One, everywhere except between successive command blocks at the `description`
+/// level, and it is the whole of the separation. A block's own air lives
 /// inside the block — a turn's band is its words and nothing else — so no two
 /// neighbours can both add a row and leave two, and a turn is no looser a unit
 /// than a reply or a command.
@@ -1124,59 +1350,253 @@ fn heading(head: &str, clock: Option<String>, width: usize, ink: Ink) -> Line<'s
     Line::from(spans)
 }
 
+/// The source a live thought lays out, kept small enough that a long thought
+/// costs the same on every frame as a short one.
+const THOUGHT_SOURCE: usize = 4 * 1024;
+
+/// The tail of a streaming thought, and the markdown context it begins in.
+///
+/// A live thought only ever grows, so the stream remembers how much of the
+/// reasoning it has already taken and appends just the new bytes. Once the source
+/// window passes twice [`THOUGHT_SOURCE`] it drops a prefix back to the budget,
+/// cutting at a line or block boundary where it can. Dropping a prefix can land
+/// inside a fenced block, so the stream remembers the fence that was open and
+/// puts its opener back in front of the window it lays out.
+#[derive(Default)]
+struct ThoughtStream {
+    seen: usize,
+    window: String,
+    hidden: bool,
+    /// Rendered rows dropped from the window, which the unseen count includes.
+    dropped_rows: usize,
+    /// The rows the bounded window last accounted for, reused while it is still.
+    arrived: usize,
+    /// The fence open where the window begins, when the cut landed inside one.
+    opening: Option<Fence>,
+}
+
+#[derive(Clone)]
+struct Fence {
+    marker: char,
+    len: usize,
+    info: String,
+}
+
+impl ThoughtStream {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Follow `reasoning` into the window, reporting whether anything moved.
+    fn update(&mut self, reasoning: &str, room: usize, ink: Ink) -> bool {
+        let start = self.seen.saturating_sub(self.window.len());
+        let aligned = reasoning.len() >= self.seen
+            && reasoning.get(start..self.seen) == Some(self.window.as_str());
+        let mut moved = !aligned;
+        if !aligned {
+            self.reset();
+        }
+        if reasoning.len() > self.seen {
+            self.window.push_str(&reasoning[self.seen..]);
+            self.seen = reasoning.len();
+            moved = true;
+        }
+        if self.window.len() > THOUGHT_SOURCE * 2 && self.trim(room, ink) {
+            moved = true;
+        }
+        moved
+    }
+
+    /// Drop a prefix back to the budget, keeping the context the tail needs.
+    ///
+    /// Returns whether the window was cut. Rows lost are measured, not counted
+    /// as source lines, so a wrapped or partially folded tail still accounts
+    /// for every row that arrived.
+    fn trim(&mut self, room: usize, ink: Ink) -> bool {
+        let cut = self.cut_at(self.window.len().saturating_sub(THOUGHT_SOURCE));
+        if cut == 0 || cut >= self.window.len() {
+            return false;
+        }
+        let style = ink.dim.add_modifier(Modifier::ITALIC);
+        let before = {
+            let source = self.source();
+            thought_layout(&source, room, ink, style).len()
+        };
+        let mut opening = self.opening.clone();
+        for line in self.window[..cut].split_inclusive('\n') {
+            advance_fence(&mut opening, line);
+        }
+        self.opening = opening;
+        self.window.drain(..cut);
+        self.hidden = true;
+        let after = {
+            let source = self.source();
+            thought_layout(&source, room, ink, style).len()
+        };
+        self.dropped_rows += before.saturating_sub(after);
+        true
+    }
+
+    /// Where a cut near `target` can start, preferring a block a reader can read
+    /// the tail as a continuation of.
+    fn cut_at(&self, target: usize) -> usize {
+        let len = self.window.len();
+        let mut at = target.min(len);
+        while at < len && !self.window.is_char_boundary(at) {
+            at += 1;
+        }
+        let horizon = at.saturating_add(THOUGHT_SOURCE).min(len);
+        let mut start = 0;
+        let mut line = None;
+        let mut context = None;
+        for text in self.window.split_inclusive('\n') {
+            if start >= at {
+                if line.is_none() && text.ends_with('\n') {
+                    line = Some(start);
+                }
+                if context.is_none() && start <= horizon && starts_a_block(text) {
+                    context = Some(start);
+                }
+            }
+            start += text.len();
+            if start > horizon {
+                break;
+            }
+        }
+        context
+            .or(line)
+            .filter(|cut| *cut > 0 && *cut < len)
+            .unwrap_or(at)
+    }
+
+    /// The window to lay out, with the opener of a fence it begins inside.
+    fn source(&self) -> std::borrow::Cow<'_, str> {
+        let Some(fence) = &self.opening else {
+            return std::borrow::Cow::Borrowed(&self.window);
+        };
+        let mut out = String::new();
+        for _ in 0..fence.len {
+            out.push(fence.marker);
+        }
+        out.push_str(&fence.info);
+        out.push('\n');
+        out.push_str(&self.window);
+        std::borrow::Cow::Owned(out)
+    }
+}
+
+/// Whether a line begins a markdown block the tail can safely begin at.
+fn starts_a_block(line: &str) -> bool {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return false;
+    }
+    let text = trimmed
+        .trim_end_matches('\n')
+        .trim_end_matches('\r')
+        .trim_end();
+    if text.is_empty()
+        || text.starts_with("# ")
+        || text.starts_with('>')
+        || text.starts_with("- ")
+        || text.starts_with("* ")
+        || text.starts_with("+ ")
+        || text.starts_with("```")
+        || text.starts_with("~~~")
+    {
+        return true;
+    }
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    digits > 0 && text[digits..].starts_with(". ")
+}
+
+/// Follow a fenced code block's state across one source line.
+fn advance_fence(state: &mut Option<Fence>, line: &str) {
+    let line = line.trim_end_matches('\n').trim_end_matches('\r');
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return;
+    }
+    let Some(marker @ ('`' | '~')) = trimmed.chars().next() else {
+        return;
+    };
+    let run = trimmed.chars().take_while(|ch| *ch == marker).count();
+    if let Some(fence) = state.as_ref() {
+        if fence.marker == marker && run >= fence.len && trimmed[run..].trim().is_empty() {
+            *state = None;
+        }
+        return;
+    }
+    if run < 3 {
+        return;
+    }
+    let info = trimmed[run..].trim();
+    if marker == '`' && info.contains('`') {
+        return;
+    }
+    *state = Some(Fence {
+        marker,
+        len: run,
+        info: info.to_owned(),
+    });
+}
+
 /// The reasoning a running turn has streamed, as the rows it takes.
 ///
 /// Dim and italic, in the column every block's words start in: a thought is the
 /// model's own aside, and it is drawn as one rather than as the reply it is the
-/// preamble to. The newest rows are kept, because that is the end that is moving.
-fn thought_rows(reasoning: &str, width: usize, ink: Ink) -> Vec<Line<'static>> {
-    let room = width.saturating_sub(MARK).max(1);
-    let style = ink.dim.add_modifier(Modifier::ITALIC);
-    // Only the tail is read: this runs on every frame of a running turn, and a
-    // thought that runs to a thousand lines would be wrapped a thousand times a
-    // second to draw the last eight rows of it. A row holds at most `room` cells,
-    // so this many characters cannot fill fewer rows than the surface shows, and
-    // wrapping is per line, so what the kept rows say is unaffected.
-    let need = (THOUGHT_ROWS + 1).saturating_mul(room);
-    let mut tail: Vec<&str> = Vec::new();
-    let mut taken = 0usize;
-    let mut hidden = false;
-    for line in reasoning.lines().rev() {
-        if taken >= need {
-            hidden = true;
-            break;
-        }
-        // One line of a thought can be longer than the whole window needs, and the
-        // end of it is the end a reader is watching.
-        let width = cells(line);
-        if width > need {
-            let keep = line
-                .char_indices()
-                .rev()
-                .nth(need.min(width) - 1)
-                .map_or(line, |(at, _)| &line[at..]);
-            tail.push(keep);
-            hidden = true;
-            break;
-        }
-        taken = taken.saturating_add(width).saturating_add(1);
-        tail.push(line);
-    }
-    tail.reverse();
-    let mut rows: Vec<String> = tail.into_iter().flat_map(|line| wrap(line, room)).collect();
-    // A fragment that ended on a line break, or a thought that just opened, leaves
-    // rows with nothing on them; the blank ones between paragraphs stay, because
-    // they are what keeps a long thought readable.
-    while rows.last().is_some_and(|row| row.trim().is_empty()) {
+/// preamble to. The markdown is laid out with the same structure as a reply but
+/// in the thought's own tone, without the reply's role colours or syntax
+/// highlighting. The newest rows are kept, because that is the end that is moving.
+fn thought_rows(
+    reasoning: &str,
+    width: usize,
+    ink: Ink,
+    limit: Option<usize>,
+) -> (Vec<Line<'static>>, usize) {
+    thought_rows_stream(reasoning, width, ink, limit, &mut ThoughtStream::default())
+}
+
+/// Lay out a thought source in its column, without trailing blank rows.
+fn thought_layout(source: &str, room: usize, ink: Ink, style: Style) -> Vec<Line<'static>> {
+    let mut rows = crate::markdown::render_styled(source, room, ink.chrome.monochrome(), style);
+    while rows
+        .last()
+        .is_some_and(|row| row.spans.iter().all(|span| span.content.trim().is_empty()))
+    {
         rows.pop();
     }
-    let mut cut = rows.len().saturating_sub(THOUGHT_ROWS);
-    if cut == 0 && hidden {
-        // What is above was not read, so it is above the surface either way.
-        cut = rows.len().saturating_sub(THOUGHT_ROWS).max(1);
+    rows
+}
+
+/// The same rows, keeping a live thought's bounded source in `stream`.
+fn thought_rows_stream(
+    reasoning: &str,
+    width: usize,
+    ink: Ink,
+    limit: Option<usize>,
+    stream: &mut ThoughtStream,
+) -> (Vec<Line<'static>>, usize) {
+    let room = width.saturating_sub(MARK).max(1);
+    let style = ink.dim.add_modifier(Modifier::ITALIC);
+    let bounded = limit.is_some();
+    if bounded {
+        stream.update(reasoning, room, ink);
     }
-    let mut out = Vec::with_capacity(rows.len() - cut + 1);
-    if cut > 0 {
+    let source = if bounded {
+        stream.source()
+    } else {
+        std::borrow::Cow::Borrowed(reasoning)
+    };
+    let mut rows = thought_layout(&source, room, ink, style);
+    let cap = limit.unwrap_or(rows.len());
+    let hidden = rows.len() > cap || (bounded && stream.hidden);
+    // The omission row is part of the live cap, so the block never takes more
+    // than the cap's rows from the transcript.
+    let keep = if hidden { cap.saturating_sub(1) } else { cap };
+    let cut = rows.len().saturating_sub(keep);
+    let mut out = Vec::with_capacity(rows.len() - cut + usize::from(hidden));
+    if hidden {
         // The rows above are not on the screen, and a thought that starts mid
         // sentence without saying so reads as the model losing its place.
         out.push(Line::from(vec![
@@ -1184,13 +1604,40 @@ fn thought_rows(reasoning: &str, width: usize, ink: Ink) -> Vec<Line<'static>> {
             Span::styled("…", style),
         ]));
     }
-    for row in rows.drain(cut..) {
-        out.push(Line::from(vec![
-            Span::raw(" ".repeat(MARK)),
-            Span::styled(row, style),
-        ]));
+    let arrived = if bounded {
+        stream.dropped_rows.saturating_add(rows.len())
+    } else {
+        rows.len()
+    };
+    if bounded {
+        stream.arrived = arrived;
     }
-    out
+    for row in rows.drain(cut..) {
+        let mut spans = Vec::with_capacity(row.spans.len() + 1);
+        spans.push(Span::raw(" ".repeat(MARK)));
+        spans.extend(row.spans);
+        out.push(Line::from(spans));
+    }
+    (out, arrived)
+}
+
+/// How many rows a folded thought accounts for, kept proportional to its
+/// bounded window rather than its whole source.
+fn thought_arrival_stream(
+    reasoning: &str,
+    width: usize,
+    ink: Ink,
+    stream: &mut ThoughtStream,
+) -> usize {
+    let room = width.saturating_sub(MARK).max(1);
+    if !stream.update(reasoning, room, ink) {
+        return stream.arrived;
+    }
+    let style = ink.dim.add_modifier(Modifier::ITALIC);
+    let source = stream.source();
+    let rows = thought_layout(&source, room, ink, style).len();
+    stream.arrived = stream.dropped_rows.saturating_add(rows);
+    stream.arrived
 }
 
 /// A reply's row with the turn's mark in front of it.
@@ -1227,30 +1674,48 @@ fn lead(mark: char, style: Style) -> Vec<Span<'static>> {
 /// block owns the rows above itself, so two neighbours cannot both add a gap and
 /// leave two; and no block draws a gap of its own, so the rhythm cannot drift
 /// block by block. A turn's band is its words, which is why a band is followed by
-/// the same single row as anything else.
+/// the same single row as anything else. Successive command blocks at the
+/// `description` level are the one exception: with the command hidden, they are
+/// a list of labels and sit against one another with no blank row between them.
+///
+/// Returns the block's arrival count — its own rows before any gap — or zero if
+/// it drew nothing, so the caller can find the block before the next one
+/// without an empty reply resetting the rhythm.
+#[allow(clippy::too_many_arguments)]
 fn spaced(
     out: &mut Vec<Line<'static>>,
     block: &Block,
+    previous: Option<&Block>,
     width: usize,
     ink: Ink,
     commands: CommandLevel,
-) {
+    live: usize,
+    expanded: bool,
+    stream: &mut ThoughtStream,
+) -> usize {
     // The block is drawn where it is going to be kept, so the gap can be decided
     // from what it actually drew. A block with no rows of its own is not a block:
     // a gap above nothing would be a second blank row where its neighbours only
     // asked for one.
     let mut lines = Vec::new();
-    block_lines(&mut lines, block, width, ink, commands);
+    let content = block_lines_stream(
+        &mut lines, block, width, ink, commands, live, expanded, stream,
+    );
     if lines.is_empty() {
-        return;
+        return 0;
     }
+    let adjacent = commands == CommandLevel::Description
+        && matches!(block, Block::Tool(_))
+        && matches!(previous, Some(Block::Tool(_)));
+    let gap = if adjacent { 0 } else { BLOCK_GAP };
     // The first block of a transcript draws its row too: the transcript is
     // bottom-anchored, so that row scrolls away rather than leaving the opening
     // block against the title row.
-    for _ in 0..BLOCK_GAP {
+    for _ in 0..gap {
         out.push(Line::default());
     }
     out.extend(lines);
+    content
 }
 
 /// The rows a block starts with that say nothing: the gap `spaced` puts above it.
@@ -1265,14 +1730,50 @@ fn gap(block: &[Line<'static>]) -> usize {
         .count()
 }
 
-/// One block's lines, appended to `out`.
+/// One block's lines, appended to `out`, and how many rows have arrived in it.
+///
+/// The count is not always the rows `out` gained: a folded thought, a clipped
+/// command, and a capped output all stop growing on screen before they stop
+/// arriving. It is the same measure for a given block and width, so a later
+/// frame can tell that something arrived below a frozen view.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 fn block_lines(
     out: &mut Vec<Line<'static>>,
     block: &Block,
     width: usize,
     ink: Ink,
     commands: CommandLevel,
-) {
+    live: usize,
+    expanded: bool,
+) -> usize {
+    block_lines_stream(
+        out,
+        block,
+        width,
+        ink,
+        commands,
+        live,
+        expanded,
+        &mut ThoughtStream::default(),
+    )
+}
+
+/// One block's lines, keeping the streaming thought's bounded tail in `stream`.
+#[allow(clippy::too_many_arguments)]
+fn block_lines_stream(
+    out: &mut Vec<Line<'static>>,
+    block: &Block,
+    width: usize,
+    ink: Ink,
+    commands: CommandLevel,
+    live: usize,
+    expanded: bool,
+    stream: &mut ThoughtStream,
+) -> usize {
+    let before = out.len();
+    let mut thought_height = 0;
+    let mut drawn_thought_height = 0;
     match block {
         Block::User { text, ran } => {
             // The band is the line's own base style, so every span that does not
@@ -1301,7 +1802,7 @@ fn block_lines(
             reasoning,
             running,
             thought,
-            thinking: live,
+            thinking: active,
         } => {
             // The turn is one object down one column: the mark sits in the cell the
             // user's `◆` sits in, on the turn's first row, and the reply's body
@@ -1331,7 +1832,7 @@ fn block_lines(
             // and was thinking again — so the block carries the flag rather than the
             // draw reading it out of how much reasoning there is: the two states are
             // exclusive, live while the window is open, the measurement once closed.
-            let thinking = *running && *live;
+            let thinking = *running && *active;
             // One aside for the turn's thinking, never two. While a thought streams
             // the row says what is happening and how long it has been happening
             // for; once it stops, the row reports how long it took.
@@ -1354,14 +1855,38 @@ fn block_lines(
             if let Some(row) = &aside {
                 out.push(row.clone());
             }
-            // The rows stay while the turn does, including under a reply that has
-            // begun: the thought is above the answer it led to, and rows that vanish
-            // the moment the model starts talking are the surface taking back what
-            // it just showed.
-            if *running && !reasoning.trim().is_empty() {
-                out.extend(thought_rows(reasoning, width, ink));
+            // The reasoning body is live only while the model is still thinking:
+            // the moment the window closes it folds to the row above, so a finished
+            // turn does not leave the working behind its answer on screen. An
+            // expanded reply is the reader asking for it back, in full.
+            let shows_thought = !reasoning.trim().is_empty() && (expanded || (*running && *active));
+            if reasoning.trim().is_empty() {
+                // A reply can keep its block and lose its reasoning on a retry.
+                // The next thought starts over rather than appending to the window
+                // the attempt before it left.
+                stream.reset();
+            } else {
+                // The thought's full height is counted even when it is folded:
+                // the rows were seen, and the answer that folded them is what
+                // arrives next. Folding must not make the transcript look shorter
+                // than what the reader has already seen.
+                if shows_thought && expanded {
+                    stream.reset();
+                    let (rows, full) = thought_rows(reasoning, width, ink, None);
+                    thought_height += full;
+                    drawn_thought_height = rows.len();
+                    out.extend(rows);
+                } else if shows_thought {
+                    let (rows, full) =
+                        thought_rows_stream(reasoning, width, ink, Some(live), stream);
+                    thought_height += full;
+                    drawn_thought_height = rows.len();
+                    out.extend(rows);
+                } else {
+                    thought_height += thought_arrival_stream(reasoning, width, ink, stream);
+                }
             }
-            if aside.is_some() && speaks {
+            if (aside.is_some() || shows_thought) && speaks {
                 // One blank row, so the aside about the turn does not run into the
                 // first thing the turn said. The aside and the reply under it are
                 // one block, so there is nothing to separate it from when the reply
@@ -1369,7 +1894,8 @@ fn block_lines(
                 out.push(Line::default());
             }
             if !speaks {
-                return;
+                let drawn = out.len() - before;
+                return drawn + thought_height.saturating_sub(drawn_thought_height);
             }
             let mark = match running {
                 // The placeholder the transcript patches as the turn turns.
@@ -1394,6 +1920,8 @@ fn block_lines(
                 spans.extend(line.spans);
                 out.push(Line::from(spans).style(line.style));
             }
+            let drawn = out.len() - before;
+            return drawn + thought_height.saturating_sub(drawn_thought_height);
         }
         Block::Output(text) => {
             // What a command said hangs off the same column every marked block's
@@ -1446,7 +1974,7 @@ fn block_lines(
                 ]));
             }
             let Some(hint) = hint else {
-                return;
+                return out.len() - before;
             };
             for row in prompt_lines(&format!("Hint: {hint}"), body) {
                 out.push(Line::from(vec![
@@ -1455,8 +1983,13 @@ fn block_lines(
                 ]));
             }
         }
-        Block::Tool(tool) => tool_lines(out, tool, width, ink, commands),
+        Block::Tool(tool) => {
+            tool_lines(out, tool, width, ink, commands, live);
+            let drawn = out.len() - before;
+            return drawn.max(tool_arrived(tool, width, commands));
+        }
     }
+    out.len() - before
 }
 
 /// The frames the running mark steps through: a wedge turning a quarter at a
@@ -1508,9 +2041,15 @@ fn tool_lines(
     width: usize,
     ink: Ink,
     commands: CommandLevel,
+    live: usize,
 ) {
     let (mark, word) = outcome(tool, ink);
     let status_width = mark.width() + cells(&word);
+    let description_style = if tool.description_placeholder {
+        ink.dim.add_modifier(Modifier::ITALIC)
+    } else {
+        ink.prose
+    };
     // The description wraps with the `$` on its first row only: the mark names
     // the block, and every row after it is the same sentence continuing.
     let mut rows = wrap(&tool.description, width.saturating_sub(MARK).max(1)).into_iter();
@@ -1521,7 +2060,7 @@ fn tool_lines(
     // one, so it moves to a row of its own rather than losing its last digit.
     let beside = rest.is_empty() && MARK + cells(&first) + 2 + status_width <= width;
     let mut line = lead(CALL, ink.accent);
-    line.push(Span::styled(first.clone(), ink.prose));
+    line.push(Span::styled(first.clone(), description_style));
     if beside {
         line.push(Span::raw(
             " ".repeat(
@@ -1539,7 +2078,7 @@ fn tool_lines(
     for row in rest {
         out.push(Line::from(vec![
             Span::raw(" ".repeat(MARK)),
-            Span::styled(row, ink.prose),
+            Span::styled(row, description_style),
         ]));
     }
     if !beside {
@@ -1572,15 +2111,58 @@ fn tool_lines(
     // its own and read as a different command, so it takes one row and the
     // terminal cuts the end off.
     let shows_command = tool.expanded || commands != CommandLevel::Description;
+    let finished = matches!(
+        tool.state,
+        ToolState::Ok | ToolState::Failed | ToolState::Stopped
+    );
     if shows_command {
-        for (at, line) in tool.command.lines().enumerate() {
-            let mut spans = if at == 0 {
-                lead(COMMAND, ink.dim)
+        let lines: Vec<&str> = tool.command.lines().collect();
+        let room = width.saturating_sub(MARK);
+        if tool.expanded {
+            for (at, line) in lines.iter().enumerate() {
+                let mut spans = if at == 0 {
+                    lead(COMMAND, ink.dim)
+                } else {
+                    vec![Span::raw(" ".repeat(MARK))]
+                };
+                spans.push(Span::styled((*line).to_owned(), ink.dim));
+                out.push(Line::from(spans));
+            }
+        } else if finished {
+            // A finished command is one clipped row. The rest is one key away,
+            // and a transcript made of every argument the model ever typed stops
+            // being a transcript a person can read.
+            if let Some(line) = lines.first() {
+                let body: Vec<(char, Style)> = line.chars().map(|ch| (ch, ink.dim)).collect();
+                let mut spans = lead(COMMAND, ink.dim);
+                spans.extend(with_more(&body, room, lines.len().saturating_sub(1), ink));
+                out.push(Line::from(spans));
+            }
+        } else {
+            // A command still being written or run keeps its newest rows, with
+            // the oldest ones folded into one omission row inside the live cap.
+            let hidden = lines.len() > live;
+            let keep = if hidden {
+                live.saturating_sub(1)
             } else {
-                vec![Span::raw(" ".repeat(MARK))]
+                lines.len()
             };
-            spans.push(Span::styled(line.to_owned(), ink.dim));
-            out.push(Line::from(spans));
+            let skip = lines.len().saturating_sub(keep);
+            if hidden {
+                out.push(Line::from(vec![
+                    Span::raw(" ".repeat(MARK)),
+                    Span::styled("…", ink.dim),
+                ]));
+            }
+            for (at, line) in lines.iter().enumerate().skip(skip) {
+                let mut spans = if skip == 0 && at == 0 {
+                    lead(COMMAND, ink.dim)
+                } else {
+                    vec![Span::raw(" ".repeat(MARK))]
+                };
+                spans.push(Span::styled(clip(line, room).to_owned(), ink.dim));
+                out.push(Line::from(spans));
+            }
         }
     }
     // Output is what a reader opts into, except when there is something to
@@ -1595,41 +2177,141 @@ fn tool_lines(
     // is the command's output rather than the command.
     let indent = if shows_command { MARK + 2 } else { MARK };
     let room = width.saturating_sub(indent);
-    let lines: Vec<&str> = tool.output.lines().collect();
+    // A failed command's output takes the alert tone at dim weight, so the row
+    // that says something went wrong is red even when the command said nothing.
+    let output_ink = if tool.state == ToolState::Failed && !ink.plain {
+        ink.alert.add_modifier(Modifier::DIM)
+    } else {
+        ink.dim
+    };
     // An expanded command is meant to be read in full: the transcript's own
     // viewport is what keeps it on screen, so nothing is dropped here.
-    let skipped = if tool.expanded {
-        0
-    } else {
-        lines.len().saturating_sub(4)
-    };
-    // A command colours its output for a terminal, and this is one: what it set is
-    // drawn in the colour it asked for, and the text it left uncoloured stays the
-    // surface's own quiet `DIM`. The painter runs over every line rather than the
-    // rows on screen, because a colour outlives the line that set it.
-    let mut painter = ansi::Painter::new(ink.dim, ink.plain);
-    for (at, line) in lines.iter().enumerate() {
-        let cells = painter.paint(line);
-        if at < skipped {
-            continue;
+    let mut painter = ansi::Painter::new(output_ink, ink.plain);
+    if tool.expanded {
+        let lines: Vec<&str> = tool.output.lines().collect();
+        for line in lines {
+            let cells = painter.paint(line);
+            for row in wrap_styled(&cells, room) {
+                let mut spans = vec![Span::raw(" ".repeat(indent))];
+                spans.extend(runs(&row));
+                out.push(Line::from(spans));
+            }
         }
-        let rows = if tool.expanded {
-            wrap_styled(&cells, room)
-        } else {
-            vec![clamp_styled(&cells, room)]
-        };
-        for row in rows {
-            let mut spans = vec![Span::raw(" ".repeat(indent))];
-            spans.extend(runs(&row));
-            out.push(Line::from(spans));
-        }
+        return;
     }
-    if skipped > 0 {
-        let rest = format!("… {skipped} more lines");
+    if finished {
+        let lines: Vec<&str> = tool.output.lines().collect();
+        let total = tool
+            .output_lines
+            .map(|n| n as usize)
+            .unwrap_or_else(|| lines.len());
+        if total == 0 && tool.output_head.is_empty() {
+            return;
+        }
+        let head = if tool.output_lines.is_some() {
+            tool.output_head.as_str()
+        } else {
+            lines.first().copied().unwrap_or("")
+        };
+        let painted = painter.paint(head);
+        let mut spans = vec![Span::raw(" ".repeat(indent))];
+        spans.extend(with_more(&painted, room, total.saturating_sub(1), ink));
+        out.push(Line::from(spans));
+        return;
+    }
+    // While output streams, only its newest rows are shown; the rest is still in
+    // the capture and comes back on `Ctrl+O`.
+    let lines: Vec<&str> = tool.output.lines().collect();
+    if lines.is_empty() {
+        return;
+    }
+    let hidden = lines.len() > live || (!tool.output_whole && tool.output_bytes.is_some());
+    let keep = if hidden {
+        live.saturating_sub(1)
+    } else {
+        lines.len()
+    };
+    let skip = lines.len().saturating_sub(keep);
+    if hidden {
         out.push(Line::from(Span::styled(
-            format!("{}{rest}", " ".repeat(indent)),
+            format!("{}…", " ".repeat(indent)),
             ink.dim,
         )));
+    }
+    for (at, line) in lines.iter().enumerate() {
+        let cells = painter.paint(line);
+        if at < skip {
+            continue;
+        }
+        let mut spans = vec![Span::raw(" ".repeat(indent))];
+        spans.extend(runs(&clamp_styled(&cells, room)));
+        out.push(Line::from(spans));
+    }
+}
+
+/// How many rows a command block has arrived in, including the ones a clipped
+/// row or capped output is not showing.
+///
+/// The description is always drawn. The command and output are counted at their
+/// full logical height when they are shown at all: a finished command's tail, a
+/// run still writing its command, and output that replaced its oldest row with a
+/// new one all arrive without making the block taller on screen.
+fn tool_arrived(tool: &Tool, width: usize, commands: CommandLevel) -> usize {
+    let room = width.saturating_sub(MARK).max(1);
+    let mut rows = wrap(&tool.description, room).len();
+    // The outcome is beside the description when it fits and on a row of its own
+    // when it does not; one row either way is enough to keep the count moving.
+    rows += 1;
+    let shows_command = tool.expanded || commands != CommandLevel::Description;
+    if shows_command && !tool.command.is_empty() {
+        rows += tool.command.lines().count().max(1);
+    }
+    let shows_output = tool.expanded
+        || matches!(tool.state, ToolState::Failed)
+        || commands == CommandLevel::Output;
+    if shows_output {
+        let lines = tool.output.lines().count();
+        let logical = tool
+            .output_lines
+            .map(|lines| lines as usize)
+            .unwrap_or_else(|| (tool.output_newlines as usize).max(lines));
+        rows += logical;
+    }
+    rows
+}
+
+/// A clipped first row with a dim trailing count of the logical lines below it,
+/// against the row's right edge.
+///
+/// The count is reserved before clipping the text, so the one thing the row has
+/// to say about output it does not show is never the thing the terminal cuts off.
+fn with_more(input: &[(char, Style)], room: usize, more: usize, ink: Ink) -> Vec<Span<'static>> {
+    if more == 0 {
+        return runs(&clamp_styled(input, room));
+    }
+    let suffix = format!("(+ {more} lines)");
+    let width = cells(&suffix);
+    if room >= width {
+        let content = room.saturating_sub(width + 1);
+        let mut spans = Vec::new();
+        let mut used = 0;
+        if content > 0 && !input.is_empty() {
+            let clipped = runs(&clamp_styled(input, content));
+            used = clipped.iter().map(|span| cells(&span.content)).sum();
+            spans.extend(clipped);
+        }
+        let padding = if used > 0 {
+            room.saturating_sub(used + width)
+        } else {
+            room.saturating_sub(width)
+        };
+        if padding > 0 {
+            spans.push(Span::raw(" ".repeat(padding)));
+        }
+        spans.push(Span::styled(suffix, ink.dim));
+        spans
+    } else {
+        vec![Span::styled(clip(&suffix, room).to_owned(), ink.dim)]
     }
 }
 
@@ -1979,10 +2661,15 @@ mod tests {
     }
 
     fn drawn_at(view: &View<'_>, width: u16, height: u16) -> String {
+        drawn_settled(view, width, height).0
+    }
+
+    fn drawn_settled(view: &View<'_>, width: u16, height: u16) -> (String, Settled) {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("a buffer");
+        let mut settled = Settled::default();
         terminal
             .draw(|frame| {
-                draw(frame, view);
+                settled = draw(frame, view);
             })
             .expect("the frame renders");
         let buffer = terminal.backend().buffer();
@@ -1997,7 +2684,7 @@ mod tests {
         while lines.last().is_some_and(String::is_empty) {
             lines.pop();
         }
-        lines.join("\n")
+        (lines.join("\n"), settled)
     }
 
     fn view<'a>(blocks: &'a [Block], status: &'a Status) -> View<'a> {
@@ -2020,6 +2707,10 @@ mod tests {
             status,
             scroll: 0,
             follow: true,
+            frozen: None,
+            frozen_high: 0,
+            unseen: 0,
+            expanded_reply: None,
             preview: None,
             queued,
             turn_ms: None,
@@ -2042,12 +2733,16 @@ mod tests {
         Tool {
             call_id: CallId::new("call_1"),
             description: "run the tests".to_owned(),
+            description_placeholder: false,
             command: "cargo test".to_owned(),
             output: output.to_owned(),
             state: ToolState::Ok,
             exit: Some(0),
             duration_ms: Some(1_400),
             output_bytes: Some(output.len() as u64),
+            output_newlines: 0,
+            output_lines: Some(output.lines().count() as u64),
+            output_head: output.lines().next().unwrap_or("").to_owned(),
             output_path: Some("/tmp/servo/call_1.log".to_owned()),
             output_whole: true,
             binary: false,
@@ -2070,6 +2765,230 @@ mod tests {
             drawn.matches('z').count(),
             60,
             "every character of the line is on the screen"
+        );
+    }
+
+    /// A finished command takes one row and its output one row in the levels
+    /// that show them: the rest is counted rather than listed, and `Ctrl+O`
+    /// still opens every line.
+    #[test]
+    fn a_finished_command_and_output_are_compact_until_expanded() {
+        let make = || {
+            let mut tool = finished("first line\nsecond\nthird\n");
+            tool.command = "cargo test\n  --workspace\n  --all-features".to_owned();
+            tool
+        };
+        let compact = rendered_tool(make(), 60, CommandLevel::Output);
+        let joined = compact.join("\n");
+        assert!(
+            compact.iter().any(|row| row.contains("(+ 2 lines)")),
+            "the command counts what it does not show: {compact:?}"
+        );
+        assert!(
+            !joined.contains("--workspace") && !joined.contains("--all-features"),
+            "the remaining command lines are folded away: {joined}"
+        );
+        assert_eq!(
+            compact
+                .iter()
+                .filter(|row| row.contains("first line"))
+                .count(),
+            1,
+            "the output preview is one row: {compact:?}"
+        );
+        assert!(
+            !joined.contains("second") && !joined.contains("third"),
+            "the remaining output lines are counted: {joined}"
+        );
+        let at_command = rendered_tool(make(), 60, CommandLevel::Command);
+        assert!(
+            !at_command.join("\n").contains("first line"),
+            "a command level without output does not show a successful command's preview"
+        );
+
+        let mut tool = make();
+        tool.expanded = true;
+        let open = rendered_tool(tool, 60, CommandLevel::Output);
+        let open_joined = open.join("\n");
+        for expected in ["--workspace", "--all-features", "second", "third"] {
+            assert!(open_joined.contains(expected), "{expected:?} is back");
+        }
+        assert!(
+            !open_joined.contains("(+ 2 lines)"),
+            "nothing is omitted once expanded"
+        );
+    }
+
+    /// The compact preview paints its first line through the ANSI painter, so a
+    /// command that coloured its result keeps that colour after it finishes.
+    #[test]
+    fn a_compact_output_preview_keeps_its_ansi_colours() {
+        let output = "\x1b[31mred line\x1b[0m\nsecond\nthird\n";
+        let mut tool = finished(output);
+        tool.output_lines = Some(3);
+        tool.output_head = "\x1b[31mred line\x1b[0m".to_owned();
+        let mut lines = Vec::new();
+        block_lines(
+            &mut lines,
+            &Block::Tool(tool),
+            60,
+            ink(),
+            CommandLevel::Output,
+            THOUGHT_ROWS,
+            false,
+        );
+        let preview = lines
+            .iter()
+            .find(|line| line.to_string().contains("red line"))
+            .expect("the first output line is the preview");
+        assert!(
+            preview
+                .spans
+                .iter()
+                .any(|span| span.content.contains("red line")
+                    && span.style.fg == Some(Color::Indexed(1))),
+            "the painted colour survives: {preview:?}"
+        );
+        let suffix = lines
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .find(|span| span.content.contains("(+ 2 lines)"))
+            .expect("the rest is counted");
+        assert_eq!(suffix.style, ink().dim, "the count is dim metadata");
+    }
+
+    /// A failed command's output is dim red, and its more-note ends at the row's
+    /// right edge rather than trailing the preview.
+    #[test]
+    fn a_failures_output_is_dim_red_and_its_more_note_is_right_aligned() {
+        let make = || {
+            let mut tool = finished("first failure line\nsecond\nthird\n");
+            tool.state = ToolState::Failed;
+            tool.exit = Some(101);
+            tool
+        };
+        let mut lines = Vec::new();
+        block_lines(
+            &mut lines,
+            &Block::Tool(make()),
+            50,
+            ink(),
+            CommandLevel::Output,
+            THOUGHT_ROWS,
+            false,
+        );
+        let preview = lines
+            .iter()
+            .find(|line| line.to_string().contains("first failure line"))
+            .expect("the first output line is the preview");
+        let text = preview
+            .spans
+            .iter()
+            .find(|span| span.content.contains("first failure line"))
+            .expect("the preview text has its own span");
+        assert_eq!(
+            text.style,
+            ink().alert.add_modifier(Modifier::DIM),
+            "a failure's output is dim red"
+        );
+        let suffix = preview
+            .spans
+            .iter()
+            .find(|span| span.content.contains("(+ 2 lines)"))
+            .expect("the rest is counted");
+        assert_eq!(suffix.style, ink().dim, "the count stays dim metadata");
+        let row: String = preview
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(cells(&row), 50, "the row reaches the right edge: {row:?}");
+        assert!(
+            row.ends_with("(+ 2 lines)"),
+            "the count is right-aligned: {row:?}"
+        );
+
+        let mut expanded = make();
+        expanded.expanded = true;
+        let mut lines = Vec::new();
+        block_lines(
+            &mut lines,
+            &Block::Tool(expanded),
+            50,
+            ink(),
+            CommandLevel::Output,
+            THOUGHT_ROWS,
+            false,
+        );
+        let second = lines
+            .iter()
+            .find(|line| line.to_string().contains("second"))
+            .expect("the second line is expanded");
+        assert!(
+            second
+                .spans
+                .iter()
+                .any(|span| span.content.contains("second")
+                    && span.style == ink().alert.add_modifier(Modifier::DIM)),
+            "expanded failure output is dim red too: {second:?}"
+        );
+    }
+
+    /// The count is reserved before the text is clipped, and it sits flush with
+    /// the row's right edge whether or not there is text before it.
+    #[test]
+    fn a_compact_rows_more_note_survives_a_narrow_row() {
+        let suffix = with_more(&[], 40, 2, ink())
+            .into_iter()
+            .map(|span| span.content.into_owned())
+            .collect::<String>();
+        assert_eq!(cells(&suffix), 40, "an empty row still aligns the note");
+        assert!(suffix.ends_with("(+ 2 lines)"), "{suffix:?}");
+
+        let narrow = with_more(&[('a', Style::default())], 10, 2, ink())
+            .into_iter()
+            .map(|span| span.content.into_owned())
+            .collect::<String>();
+        assert_eq!(cells(&narrow), 10, "the note is clipped to the row");
+        assert!(narrow.ends_with('…'), "the cut says so: {narrow:?}");
+        assert!(
+            !narrow.contains('a'),
+            "the note wins over the text: {narrow:?}"
+        );
+    }
+
+    /// Running output is bounded while it streams: the newest rows are kept and
+    /// the omission row counts toward the live cap.
+    #[test]
+    fn a_live_tools_output_never_draws_past_the_live_cap() {
+        let output: String = (1..=30).map(|line| format!("line {line:02}\n")).collect();
+        let mut tool = finished(&output);
+        tool.state = ToolState::Running;
+        tool.exit = None;
+        tool.duration_ms = None;
+        tool.output_lines = Some(30);
+        let mut lines = Vec::new();
+        block_lines(
+            &mut lines,
+            &Block::Tool(tool),
+            60,
+            ink(),
+            CommandLevel::Output,
+            THOUGHT_ROWS,
+            false,
+        );
+        let shown: Vec<String> = lines.iter().map(ToString::to_string).collect();
+        let preamble = 2;
+        assert_eq!(
+            shown.len() - preamble,
+            THOUGHT_ROWS,
+            "the omission row is inside the cap: {shown:?}"
+        );
+        assert!(shown[preamble].contains('…'), "{shown:?}");
+        assert!(shown.last().is_some_and(|row| row.contains("line 30")));
+        assert!(
+            !shown.iter().any(|row| row.contains("line 01")),
+            "{shown:?}"
         );
     }
 
@@ -2128,16 +3047,56 @@ mod tests {
         );
     }
 
+    /// The thought's clock moves every tick while its body does not. A frame that
+    /// only brings a later number patches the heading row and keeps the rows under
+    /// it, rather than laying out the whole thought again to change the clock.
+    #[test]
+    fn a_thoughts_clock_moves_without_rebuilding_its_rows() {
+        let thinking = |ms| Block::Reply {
+            reasoning: "- the suite is slow\n- run it quiet\n".to_owned(),
+            text: String::new(),
+            running: true,
+            thought: Some(Duration::from_millis(ms)),
+            thinking: true,
+        };
+        let mut rendered = Rendered::default();
+        let first: Vec<String> = rendered
+            .lines(&[thinking(1_000)], 60, 0, ink(), level(), 20, None)
+            .iter()
+            .flatten()
+            .map(ToString::to_string)
+            .collect();
+        assert!(first.iter().any(|row| row.contains("1.0s")), "{first:?}");
+        let body = first[1..].to_vec();
+        // Dirty past the only block means it is reused, as a clock-only frame is.
+        let second: Vec<String> = rendered
+            .lines(&[thinking(2_000)], 60, 1, ink(), level(), 20, None)
+            .iter()
+            .flatten()
+            .map(ToString::to_string)
+            .collect();
+        assert!(second.iter().any(|row| row.contains("2.0s")), "{second:?}");
+        assert_eq!(second[1..], body[..], "the body was not built again");
+    }
+
     /// A frame that changes nothing reuses the lines the one before it built,
     /// and a frame with a new block builds that block rather than every block.
     #[test]
     fn the_transcript_is_built_again_from_the_block_that_changed() {
         let mut rendered = Rendered::default();
         let two = vec![turn("first"), turn("second")];
-        assert_eq!(rendered.lines(&two, 40, 0, ink(), level()).len(), 2);
+        assert_eq!(
+            rendered.lines(&two, 40, 0, ink(), level(), 8, None).len(),
+            2
+        );
         let kept = rendered.blocks[0].clone();
         let longer = vec![turn("first"), turn("second"), turn("third")];
-        assert_eq!(rendered.lines(&longer, 40, 2, ink(), level()).len(), 3);
+        assert_eq!(
+            rendered
+                .lines(&longer, 40, 2, ink(), level(), 8, None)
+                .len(),
+            3
+        );
         assert_eq!(
             rendered.blocks[0], kept,
             "the blocks before the one that changed are kept rather than built again"
@@ -2145,9 +3104,17 @@ mod tests {
         // A transcript that lost a block cannot be kept: every row after the one
         // that went moved.
         let shorter = vec![turn("first")];
-        assert_eq!(rendered.lines(&shorter, 40, 0, ink(), level()).len(), 1);
+        assert_eq!(
+            rendered
+                .lines(&shorter, 40, 0, ink(), level(), 8, None)
+                .len(),
+            1
+        );
         // A new width is every row over again.
-        assert_eq!(rendered.lines(&two, 30, 0, ink(), level()).len(), 2);
+        assert_eq!(
+            rendered.lines(&two, 30, 0, ink(), level(), 8, None).len(),
+            2
+        );
     }
 
     /// The draw is the only thing that knows how tall the transcript is, so it
@@ -2168,6 +3135,9 @@ mod tests {
             follow: false,
             height: 0,
             command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
         };
         terminal
             .draw(|frame| settled = draw(frame, &view))
@@ -2182,11 +3152,105 @@ mod tests {
         );
         view.scroll = settled.top;
         view.follow = settled.follow;
-        let mut again = settled;
+        let mut again = settled.clone();
         terminal
             .draw(|frame| again = draw(frame, &view))
             .expect("the frame renders");
         assert_eq!(again, settled, "a settled row is already where it belongs");
+    }
+
+    /// A thought that folds when the answer starts must not make the frozen
+    /// transcript look shorter than what the reader already saw: the shorter
+    /// answer that replaced it is still new and must be counted.
+    #[test]
+    fn a_folded_thought_does_not_hide_the_answer_that_arrived_below() {
+        let mut blocks: Vec<Block> = (1..=24).map(|n| turn(&format!("question {n}"))).collect();
+        let reasoning = (1..=10)
+            .map(|n| format!("thought row {n}\n\n"))
+            .collect::<String>();
+        blocks.push(Block::Reply {
+            reasoning,
+            text: String::new(),
+            running: true,
+            thought: Some(Duration::from_millis(900)),
+            thinking: true,
+        });
+        let mut live = view(&blocks, &Status::Thinking);
+        let (_, at_bottom) = drawn_settled(&live, 40, 12);
+        live.scroll = at_bottom.top.saturating_sub(2);
+        live.follow = false;
+        let (_, scrolled) = drawn_settled(&live, 40, 12);
+        let snapshot = scrolled.frozen.clone().expect("scrolling away freezes");
+
+        let last = blocks.len() - 1;
+        let Block::Reply {
+            text,
+            running,
+            thinking,
+            ..
+        } = &mut blocks[last]
+        else {
+            panic!("the reply is the last block");
+        };
+        *text = "short answer".to_owned();
+        *running = false;
+        *thinking = false;
+
+        let mut frozen = view(&blocks, &Status::Idle);
+        frozen.scroll = scrolled.top;
+        frozen.follow = false;
+        frozen.frozen = Some(&snapshot);
+        frozen.frozen_high = scrolled.high;
+        frozen.unseen = scrolled.unseen;
+        let (held, settled) = drawn_settled(&frozen, 40, 12);
+        assert!(
+            settled.unseen > 0,
+            "the answer that folded the thought is counted: {settled:?}"
+        );
+        assert!(held.contains("new row"), "the counter is drawn: {held}");
+    }
+
+    /// A capped tool block keeps its displayed height while its tail replaces
+    /// old rows with new ones; the rows arriving must still be counted.
+    #[test]
+    fn a_capped_tool_tail_counts_rows_that_replace_the_tail() {
+        let mut blocks: Vec<Block> = (1..=24).map(|n| turn(&format!("question {n}"))).collect();
+        let output: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+        let mut tool = finished(&output);
+        tool.state = ToolState::Running;
+        tool.output_lines = None;
+        tool.output_bytes = Some(output.len() as u64);
+        tool.output_newlines = 20;
+        blocks.push(Block::Tool(tool));
+        let mut live = view(&blocks, &Status::Executing);
+        live.commands = CommandLevel::Output;
+        let (_, at_bottom) = drawn_settled(&live, 40, 12);
+        live.scroll = at_bottom.top.saturating_sub(2);
+        live.follow = false;
+        let (_, scrolled) = drawn_settled(&live, 40, 12);
+        let snapshot = scrolled.frozen.clone().expect("scrolling away freezes");
+
+        let last = blocks.len() - 1;
+        let Block::Tool(tool) = &mut blocks[last] else {
+            panic!("the tool is the last block");
+        };
+        tool.output.push_str("line 21\n");
+        tool.output_newlines = 21;
+        tool.output_bytes = Some(tool.output.len() as u64);
+
+        let mut frozen = view(&blocks, &Status::Executing);
+        frozen.commands = CommandLevel::Output;
+        frozen.scroll = scrolled.top;
+        frozen.follow = false;
+        frozen.frozen = Some(&snapshot);
+        frozen.frozen_high = scrolled.high;
+        frozen.unseen = scrolled.unseen;
+        let (held, settled) = drawn_settled(&frozen, 40, 12);
+        assert!(
+            settled.unseen > 0,
+            "the replacing tail row is counted: {settled:?}"
+        );
+        assert!(held.contains("new row"), "the counter is drawn: {held}");
     }
 
     /// Appending rows below a reader who paged up does not move what they read:
@@ -2203,6 +3267,9 @@ mod tests {
             follow: true,
             height: 0,
             command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
         };
         terminal
             .draw(|frame| settled = draw(frame, &view(&blocks, &Status::Idle)))
@@ -2230,6 +3297,94 @@ mod tests {
         );
     }
 
+    /// Scrolling away freezes the rows on screen: a streaming reply that rewrites
+    /// one of them, and a turn that appends below it, leave the frozen frame alone
+    /// while the counter says how much arrived. Following again shows the new rows.
+    #[test]
+    fn a_frozen_reader_keeps_their_rows_and_sees_what_arrived_below() {
+        let mut blocks: Vec<Block> = (1..=24).map(|n| turn(&format!("question {n}"))).collect();
+        blocks.push(Block::Reply {
+            reasoning: String::new(),
+            text: "old answer".to_owned(),
+            running: true,
+            thought: None,
+            thinking: false,
+        });
+        let mut live = view(&blocks, &Status::Thinking);
+        let (_, at_bottom) = drawn_settled(&live, 40, 12);
+        assert!(
+            at_bottom.follow && at_bottom.top > 0,
+            "the view is at the end"
+        );
+        live.scroll = at_bottom.top.saturating_sub(2);
+        live.follow = false;
+        let (anchor, scrolled) = drawn_settled(&live, 40, 12);
+        let snapshot = scrolled.frozen.clone().expect("scrolling away freezes");
+        assert!(!scrolled.follow);
+        assert_eq!(scrolled.unseen, 0, "nothing has arrived yet");
+
+        let last = blocks.len() - 1;
+        let Block::Reply { text, thinking, .. } = &mut blocks[last] else {
+            panic!("the reply is the last block");
+        };
+        *text = "new answer that streamed in".to_owned();
+        *thinking = true;
+        blocks.push(turn("a question after the freeze"));
+        blocks.push(Block::Note {
+            kind: NoteKind::Remark,
+            text: "a late remark".to_owned(),
+        });
+
+        let mut frozen = view(&blocks, &Status::Thinking);
+        frozen.scroll = scrolled.top;
+        frozen.follow = false;
+        frozen.frozen = Some(&snapshot);
+        frozen.frozen_high = scrolled.high;
+        frozen.unseen = scrolled.unseen;
+        let (held, settled) = drawn_settled(&frozen, 40, 12);
+        assert!(!settled.follow, "the reader is still away from the end");
+        assert!(settled.unseen > 0, "the counter counts what arrived");
+        assert!(held.contains("new row"), "the counter is drawn: {held}");
+        let before: Vec<&str> = anchor.lines().collect();
+        let after: Vec<&str> = held.lines().collect();
+        assert_eq!(before.len(), after.len());
+        for (old, new) in before.iter().zip(&after) {
+            if new.contains("new row") {
+                continue;
+            }
+            assert_eq!(old, new, "a row the reader was on moved");
+        }
+
+        let mut resized = view(&blocks, &Status::Thinking);
+        resized.scroll = scrolled.top;
+        resized.follow = false;
+        resized.frozen = Some(&snapshot);
+        resized.frozen_high = scrolled.high;
+        resized.unseen = settled.unseen;
+        let (_, rebuilt) = drawn_settled(&resized, 30, 12);
+        assert!(
+            rebuilt.frozen.is_some(),
+            "the new width gets its own snapshot"
+        );
+        assert_eq!(
+            rebuilt.unseen, settled.unseen,
+            "the count the reader was already shown survives the resize"
+        );
+
+        let mut following = view(&blocks, &Status::Thinking);
+        following.scroll = settled.top;
+        following.follow = true;
+        following.frozen = Some(&snapshot);
+        following.frozen_high = settled.high;
+        following.unseen = settled.unseen;
+        let (resumed, done) = drawn_settled(&following, 40, 12);
+        assert!(done.follow, "following again is at the live end");
+        assert_eq!(done.unseen, 0, "the count clears");
+        assert!(done.frozen.is_none(), "the snapshot is dropped");
+        assert!(resumed.contains("a question after the freeze"), "{resumed}");
+        assert!(resumed.contains("a late remark"), "{resumed}");
+    }
+
     /// The command a page key opens is one the reader can see. Every block is
     /// drawn under a blank gap, so a window that stops inside the gap of a later
     /// command holds none of it: choosing that one would open a command off the
@@ -2252,6 +3407,9 @@ mod tests {
             follow: true,
             height: 0,
             command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
         };
         let mut chosen = 0;
         for scroll in 0..40 {
@@ -2402,7 +3560,10 @@ mod tests {
             row.contains("claude-sonnet-5"),
             "the model survives: {row:?}"
         );
-        assert!(row.contains("output"), "the last hint survives: {row:?}");
+        assert!(
+            row.contains("Ctrl+O expand"),
+            "the last hint survives: {row:?}"
+        );
         assert!(!row.contains("newline"), "the first hint goes: {row:?}");
     }
 
@@ -2457,7 +3618,15 @@ mod tests {
             let mut tool = finished("17b\n");
             tool.description = "cargo test --workspace --all-features -- --nocapture".to_owned();
             let mut lines = Vec::new();
-            block_lines(&mut lines, &Block::Tool(tool), width, ink(), level());
+            block_lines(
+                &mut lines,
+                &Block::Tool(tool),
+                width,
+                ink(),
+                level(),
+                8,
+                false,
+            );
             let drawn: Vec<String> = lines.iter().map(ToString::to_string).collect();
             assert!(
                 drawn.iter().all(|line| line.chars().count() <= width),
@@ -2484,7 +3653,7 @@ mod tests {
         let mut tool = finished("");
         tool.output_path = None;
         let mut lines = Vec::new();
-        block_lines(&mut lines, &Block::Tool(tool), 36, ink(), level());
+        block_lines(&mut lines, &Block::Tool(tool), 36, ink(), level(), 8, false);
         let drawn: Vec<String> = lines.iter().map(ToString::to_string).collect();
         assert!(
             drawn.iter().all(|line| line.chars().count() <= 36),
@@ -2531,6 +3700,7 @@ mod tests {
             exit: None,
             duration_ms: Some(1_400),
             output_bytes: None,
+            output_newlines: 0,
             output_path: None,
             phase,
             ..finished("")
@@ -2539,7 +3709,15 @@ mod tests {
 
     fn rendered_tool(tool: Tool, width: usize, commands: CommandLevel) -> Vec<String> {
         let mut lines = Vec::new();
-        block_lines(&mut lines, &Block::Tool(tool), width, ink(), commands);
+        block_lines(
+            &mut lines,
+            &Block::Tool(tool),
+            width,
+            ink(),
+            commands,
+            8,
+            false,
+        );
         lines.iter().map(ToString::to_string).collect()
     }
 
@@ -2754,7 +3932,7 @@ mod tests {
         ];
         let band = palette().style(Role::Band);
         let mut rendered = Rendered::default();
-        let rows = rendered.lines(&blocks, 40, 0, ink(), level());
+        let rows = rendered.lines(&blocks, 40, 0, ink(), level(), 8, None);
         let all: Vec<&Line<'_>> = rows.iter().flatten().collect();
         let mark = all
             .iter()
@@ -2827,7 +4005,7 @@ mod tests {
         ];
         for (what, blocks, band_rows) in cases {
             let mut rendered = Rendered::default();
-            let rows = rendered.lines(&blocks, 60, 0, ink(), level());
+            let rows = rendered.lines(&blocks, 60, 0, ink(), level(), 8, None);
             let drawn: Vec<&Line<'_>> = rows.iter().flatten().collect();
             let text: Vec<String> = drawn.iter().map(|row| row.to_string()).collect();
             let banded: Vec<usize> = drawn
@@ -2859,12 +4037,77 @@ mod tests {
         }
     }
 
+    /// At `description`, successive calls are a list of labels rather than
+    /// separate evidence blocks: no blank row sits between them, while an empty
+    /// reply between two calls does not reset the rhythm and a reply keeps its
+    /// own row on either side.
+    #[test]
+    fn description_level_joins_successive_tool_calls_without_a_blank_row() {
+        let reply = |text: &str| Block::Reply {
+            reasoning: String::new(),
+            text: text.to_owned(),
+            running: false,
+            thought: None,
+            thinking: false,
+        };
+        let call = |name: &str| {
+            let mut tool = finished("");
+            tool.description = name.to_owned();
+            Block::Tool(tool)
+        };
+        let blocks = vec![
+            call("first"),
+            reply(""),
+            call("second"),
+            reply("done"),
+            call("third"),
+        ];
+        for (level, joined) in [
+            (CommandLevel::Description, true),
+            (CommandLevel::Command, false),
+            (CommandLevel::Output, false),
+        ] {
+            let mut rendered = Rendered::default();
+            let rows = rendered
+                .lines(&blocks, 60, 0, ink(), level, 8, None)
+                .iter()
+                .flatten()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>();
+            let at = |needle: &str| {
+                rows.iter()
+                    .position(|row| row.contains(needle))
+                    .unwrap_or_else(|| panic!("{needle} is drawn: {rows:?}"))
+            };
+            let first = at("first");
+            let second = at("second");
+            let done = at("done");
+            let third = at("third");
+            assert_eq!(
+                rows[second - 1].trim().is_empty(),
+                !joined,
+                "{level:?}: successive command rows: {rows:?}"
+            );
+            if joined {
+                assert_eq!(second, first + 1, "{level:?}: calls touch: {rows:?}");
+            }
+            assert!(
+                rows[done - 1].trim().is_empty(),
+                "{level:?}: a reply keeps its gap: {rows:?}"
+            );
+            assert!(
+                rows[third - 1].trim().is_empty(),
+                "{level:?}: a call after a reply keeps its gap: {rows:?}"
+            );
+        }
+    }
+
     /// The transcript does not wrap, so the prompt has to be wrapped for it.
     #[test]
     fn a_prompt_longer_than_the_width_is_wrapped_rather_than_clipped() {
         let prompt = "word ".repeat(40);
         let mut lines = Vec::new();
-        block_lines(&mut lines, &turn(&prompt), 20, ink(), level());
+        block_lines(&mut lines, &turn(&prompt), 20, ink(), level(), 8, false);
         let drawn: Vec<String> = lines.iter().map(ToString::to_string).collect();
         // The mark shares the first row with the text, and every row of the turn is
         // banded, so a wrapped turn is a wrapped band.
@@ -3441,7 +4684,7 @@ mod tests {
         }];
         let blocks = [blocks];
         let mut rendered = Rendered::default();
-        let rows = rendered.lines(&blocks[0], 40, 0, ink(), level());
+        let rows = rendered.lines(&blocks[0], 40, 0, ink(), level(), 8, None);
         let all: Vec<&Line<'_>> = rows.iter().flatten().collect();
         let head = all
             .iter()
@@ -3487,10 +4730,82 @@ mod tests {
             "one clock, on the row that measured the thought: {drawn}"
         );
         assert!(
-            drawn.contains("The suite is slow, so run it quiet."),
-            "the thought stays under the row that measured it: {drawn}"
+            !drawn.contains("The suite is slow, so run it quiet."),
+            "a finished thought folds away at once: {drawn}"
         );
         assert!(drawn.contains("Running it quiet now."), "{drawn}");
+    }
+
+    /// A finished thought is one heading until the reader asks for it; opening
+    /// the reply brings the whole reasoning back, not a live-clamped tail.
+    #[test]
+    fn an_expanded_reply_brings_back_the_whole_finished_thought() {
+        let reasoning: String = (1..=20).map(|line| format!("step {line:02}\n")).collect();
+        let block = Block::Reply {
+            reasoning,
+            text: String::new(),
+            running: false,
+            thought: Some(Duration::from_millis(1_200)),
+            thinking: false,
+        };
+        let folded = |expanded| {
+            let mut lines = Vec::new();
+            block_lines(
+                &mut lines,
+                &block,
+                60,
+                ink(),
+                level(),
+                THOUGHT_ROWS,
+                expanded,
+            );
+            lines.iter().map(ToString::to_string).collect::<Vec<_>>()
+        };
+        let shut = folded(false);
+        assert_eq!(shut.len(), 1, "only the heading is left: {shut:?}");
+        assert!(shut[0].contains("Thought for 1.2s"), "{shut:?}");
+        let open = folded(true);
+        assert!(open.iter().any(|row| row.contains("step 01")), "{open:?}");
+        assert!(open.iter().any(|row| row.contains("step 20")), "{open:?}");
+        assert!(
+            open.iter().all(|row| !row.contains('…')),
+            "the full thought has nothing omitted: {open:?}"
+        );
+    }
+
+    /// A thought streaming into a running reply is drawn no taller than the live
+    /// cap, and the omission row is inside that count, so a fast model cannot
+    /// push the reply it is working on off the transcript.
+    #[test]
+    fn a_live_thought_never_draws_past_the_live_cap() {
+        let reasoning: String = (1..=100).map(|line| format!("step {line:03}\n")).collect();
+        let block = Block::Reply {
+            reasoning,
+            text: String::new(),
+            running: true,
+            thought: Some(Duration::from_millis(1_200)),
+            thinking: true,
+        };
+        let mut lines = Vec::new();
+        block_lines(&mut lines, &block, 60, ink(), level(), THOUGHT_ROWS, false);
+        assert_eq!(
+            lines.len(),
+            THOUGHT_ROWS + 1,
+            "the heading plus a body the live cap bounds: {lines:?}"
+        );
+        assert_eq!(lines[1].to_string().trim(), "…", "the cut says so");
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.to_string().contains("step 100")),
+            "the newest row is kept"
+        );
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.to_string().contains("step 001")),
+            "the oldest rows are dropped: {lines:?}"
+        );
     }
 
     /// A turn thinks again after it has answered, and the second thought is made of
@@ -3517,12 +4832,60 @@ mod tests {
         assert!(drawn.contains("Running it quiet now."), "{drawn}");
     }
 
+    /// A thought is markdown, laid out with the reply's structure, but it keeps
+    /// the thought's `DIM` italic instead of taking the reply's role colours or
+    /// its syntax highlighting.
+    #[test]
+    fn a_thought_is_markdown_without_the_reply_palette() {
+        let reasoning = "# Plan\n\n- **run** `cargo test`\n\n```rust\nlet x = 1;\n```\n";
+        let (lines, _) = thought_rows(reasoning, 60, ink(), None);
+        let drawn = lines
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            drawn.contains("Plan") && !drawn.contains("# Plan"),
+            "{drawn}"
+        );
+        assert!(drawn.contains("• run cargo test"), "{drawn}");
+        assert!(!drawn.contains("**run**"), "{drawn}");
+        assert!(!drawn.contains("`cargo test`"), "{drawn}");
+        assert!(
+            drawn.contains('╭') && drawn.contains("let x = 1;"),
+            "a fenced block keeps its outline: {drawn}"
+        );
+        let dim = ink().dim.fg.expect("the thought's tone is a colour");
+        for span in lines.iter().flat_map(|line| &line.spans) {
+            if span.content.trim().is_empty() {
+                continue;
+            }
+            assert_eq!(
+                span.style.fg,
+                Some(dim),
+                "markdown keeps its shapes but not a reply hue: {span:?}"
+            );
+            assert!(span.style.bg.is_none(), "{span:?}");
+        }
+        let style_of = |needle: &str| {
+            lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .find(|span| span.content.contains(needle))
+                .unwrap_or_else(|| panic!("no span containing {needle:?}"))
+                .style
+        };
+        assert!(style_of("Plan").add_modifier.contains(Modifier::BOLD));
+        assert!(style_of("run").add_modifier.contains(Modifier::BOLD));
+        assert!(style_of("Plan").add_modifier.contains(Modifier::ITALIC));
+    }
+
     /// A thought runs long, and this block is built again on every frame of it: the
     /// newest rows are the ones that are moving, and a thought that starts mid
     /// sentence without saying so reads as the model losing its place.
     #[test]
     fn a_thought_too_long_for_the_transcript_keeps_its_newest_rows() {
-        let reasoning: String = (1..=20).map(|line| format!("step {line:02}\n")).collect();
+        let reasoning: String = (1..=20).map(|line| format!("- step {line:02}\n")).collect();
         let blocks = vec![Block::Reply {
             reasoning,
             text: String::new(),
@@ -3537,44 +4900,189 @@ mod tests {
         assert!(!drawn.contains("step 01"), "{drawn}");
     }
 
-    /// A thought is re-wrapped on every frame of a running turn, so a long one is
-    /// read from its end: the rows the surface keeps are the rows the whole text
-    /// would have kept, and the wait for the next frame is the same size whether
-    /// the model has thought for nine rows or nine thousand.
+    /// A thought that runs to thousands of rows stays clamped to the live cap,
+    /// keeping the newest markdown rows and marking the cut rather than parsing
+    /// its way past what the transcript can show.
     #[test]
-    fn a_thought_that_runs_to_thousands_of_rows_draws_the_same_newest_ones() {
-        let long: String = (1..=5_000)
-            .map(|line| format!("step {line:04}\n"))
+    fn a_thought_that_runs_to_thousands_of_rows_keeps_its_newest_rows() {
+        let reasoning: String = (1..=5_000)
+            .map(|line| format!("- step {line:04}\n"))
             .collect();
-        let short: String = (4_993..=5_000)
-            .map(|line| format!("step {line:04}\n"))
+        let blocks = vec![Block::Reply {
+            reasoning,
+            text: String::new(),
+            running: true,
+            thought: Some(Duration::from_millis(4_000)),
+            thinking: true,
+        }];
+        let thinking = Status::Thinking;
+        let drawn = drawn_at(&view(&blocks, &thinking), 60, 40);
+        let rows: Vec<&str> = drawn
+            .lines()
+            .filter_map(|row| {
+                let row = row.trim_start();
+                (row.starts_with("• step") || row.starts_with('…')).then_some(row)
+            })
             .collect();
-        let drawn = |reasoning: &str| {
-            let blocks = vec![Block::Reply {
-                reasoning: reasoning.to_owned(),
-                text: String::new(),
-                running: true,
-                thought: Some(Duration::from_millis(4_000)),
-                thinking: true,
-            }];
-            let thinking = Status::Thinking;
-            drawn_at(&view(&blocks, &thinking), 60, 40)
-                .lines()
-                .filter(|row| {
-                    let row = row.trim_start();
-                    row.starts_with("step") || row.starts_with('…')
-                })
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        };
-        let rows = drawn(&long);
+        assert_eq!(rows.len(), 20, "the live cap bounds the block: {rows:?}");
+        assert!(rows[0].contains('…'), "the cut says so: {rows:?}");
         assert!(
             rows[1..].iter().any(|row| row.contains("step 5000")),
             "{rows:?}"
         );
-        assert!(rows[0].contains('…'), "the cut says so: {rows:?}");
-        // The rows the bound kept are the rows the whole text would have kept.
-        assert_eq!(rows[1..], drawn(&short), "{rows:?}");
+        assert!(
+            !rows.iter().any(|row| row.contains("step 0001")),
+            "the oldest rows are dropped: {rows:?}"
+        );
+    }
+
+    /// A long thought is laid out from a bounded tail, and that tail can begin
+    /// inside a fenced block. The fence it was cut inside is put back in front of
+    /// the window, so the rows that are still arriving stay code instead of
+    /// turning into prose because their opener is above the cut.
+    #[test]
+    fn a_long_fenced_thought_keeps_the_fence_it_was_cut_inside() {
+        let mut reasoning = String::from("```rust\n");
+        for line in 0..1_000 {
+            reasoning.push_str(&format!("let value_{line} = {line};\n"));
+        }
+        let blocks = vec![Block::Reply {
+            reasoning,
+            text: String::new(),
+            running: true,
+            thought: Some(Duration::from_millis(4_000)),
+            thinking: true,
+        }];
+        let drawn = drawn_at(&view(&blocks, &Status::Thinking), 80, 30);
+        let rows: Vec<&str> = drawn.lines().filter(|row| row.contains("value_")).collect();
+        assert!(!rows.is_empty(), "the newest code is drawn: {drawn}");
+        assert!(
+            rows.iter().all(|row| row.contains('│')),
+            "the tail is still a code block: {rows:?}"
+        );
+    }
+
+    /// The live thought's source is a window, not the whole thought: appending
+    /// thousands of rows leaves a bounded tail that still ends where the thought
+    /// does, and a thought that is replaced rather than extended starts over.
+    #[test]
+    fn a_thought_stream_keeps_a_bounded_window_of_the_newest_reasoning() {
+        let mut stream = ThoughtStream::default();
+        let mut reasoning = String::new();
+        for line in 0..2_000 {
+            reasoning.push_str(&format!("- step {line:04}\n"));
+            stream.update(&reasoning, 80, ink());
+        }
+        assert!(
+            stream.window.len() <= THOUGHT_SOURCE * 2,
+            "the window is bounded: {}",
+            stream.window.len()
+        );
+        assert!(stream.window.contains("step 1999"), "{}", stream.window);
+        assert!(stream.hidden);
+        assert_eq!(stream.seen, reasoning.len());
+        stream.update("a shorter thought", 80, ink());
+        assert_eq!(stream.window, "a shorter thought");
+        assert!(!stream.hidden, "a replaced thought starts its window over");
+    }
+
+    /// A wrapped thought has many more rows than source lines, so dropping a
+    /// prefix must account for rendered rows, not newlines. The rows that leave
+    /// the window stay counted while the tail keeps growing.
+    #[test]
+    fn a_wrapped_thought_tail_keeps_every_dropped_row_counted() {
+        let mut stream = ThoughtStream::default();
+        let mut reasoning = "x".repeat(THOUGHT_SOURCE * 6);
+        let (_, first) = thought_rows_stream(&reasoning, 20, ink(), Some(20), &mut stream);
+        reasoning.push_str(&"y".repeat(THOUGHT_SOURCE + 512));
+        let (_, second) = thought_rows_stream(&reasoning, 20, ink(), Some(20), &mut stream);
+        assert!(stream.dropped_rows > 0, "rows left the bounded window");
+        assert!(
+            second > first,
+            "the new wrapped rows are counted beyond the old tail: {first} -> {second}"
+        );
+    }
+
+    /// A reply keeps its block through a retry but loses its reasoning. The next
+    /// thought must start a new window rather than append to the one the failed
+    /// attempt left, even when it grows past the old thought's length.
+    #[test]
+    fn a_reused_reply_starts_its_thought_window_over() {
+        let old: String = (0..1_000)
+            .map(|line| format!("- old sentinel {line:04}\n"))
+            .collect();
+        let new: String = (0..1_000)
+            .map(|line| format!("- new step {line:04}\n"))
+            .collect();
+        let reply = |reasoning: &str| Block::Reply {
+            reasoning: reasoning.to_owned(),
+            text: String::new(),
+            running: true,
+            thought: Some(Duration::from_millis(1_000)),
+            thinking: true,
+        };
+        let mut stream = ThoughtStream::default();
+        let mut rows = Vec::new();
+        block_lines_stream(
+            &mut rows,
+            &reply(&old),
+            80,
+            ink(),
+            level(),
+            20,
+            false,
+            &mut stream,
+        );
+        rows.clear();
+        block_lines_stream(
+            &mut rows,
+            &reply(""),
+            80,
+            ink(),
+            level(),
+            20,
+            false,
+            &mut stream,
+        );
+        rows.clear();
+        block_lines_stream(
+            &mut rows,
+            &reply(&new),
+            80,
+            ink(),
+            level(),
+            20,
+            false,
+            &mut stream,
+        );
+        assert!(
+            stream.window.contains("new step"),
+            "the new thought is drawn"
+        );
+        assert!(
+            !stream.window.contains("old sentinel"),
+            "the retry did not inherit the old window: {}",
+            stream.window.len()
+        );
+    }
+
+    /// A cut can land after the fence that held the old code has closed. The
+    /// stream follows that closing marker, so it does not put a fence back in
+    /// front of prose that was never inside one.
+    #[test]
+    fn a_fence_closed_above_the_window_is_not_put_back() {
+        let mut reasoning = String::from("```rust\n");
+        for line in 0..300 {
+            reasoning.push_str(&format!("let value_{line} = {line};\n"));
+        }
+        reasoning.push_str("```\n");
+        for line in 0..1_000 {
+            reasoning.push_str(&format!("plain line {line}\n"));
+        }
+        let mut stream = ThoughtStream::default();
+        stream.update(&reasoning, 80, ink());
+        assert!(stream.opening.is_none());
+        assert!(!stream.source().starts_with("```"));
     }
 
     /// The call the model is writing is on the transcript before the executor has
@@ -3585,10 +5093,14 @@ mod tests {
             state: ToolState::Composing,
             command: "cargo test --quiet".to_owned(),
             description: "run the tests".to_owned(),
+            description_placeholder: false,
             exit: None,
             duration_ms: None,
             output: String::new(),
             output_bytes: None,
+            output_newlines: 0,
+            output_lines: None,
+            output_head: String::new(),
             output_path: None,
             output_whole: true,
             binary: false,
@@ -3613,6 +5125,61 @@ mod tests {
             .expect("the call is on the transcript");
         assert!(row.contains('◜'), "{row}");
         assert!(!row.contains('·'), "no dot on a row that is moving: {row}");
+    }
+
+    /// While the model is still writing a bash call its head is a placeholder,
+    /// dim and italic, and the model's own sentence replaces it in prose.
+    #[test]
+    fn a_streaming_bash_placeholder_is_dim_italic_until_the_description_arrives() {
+        let mut tool = finished("");
+        tool.state = ToolState::Composing;
+        tool.command.clear();
+        tool.description = "Writing bash command...".to_owned();
+        tool.description_placeholder = true;
+        let mut lines = Vec::new();
+        block_lines(
+            &mut lines,
+            &Block::Tool(tool),
+            60,
+            ink(),
+            CommandLevel::Description,
+            THOUGHT_ROWS,
+            false,
+        );
+        let placeholder = lines[0]
+            .spans
+            .iter()
+            .find(|span| span.content.contains("Writing bash command..."))
+            .expect("the placeholder is on the row");
+        assert_eq!(
+            placeholder.style,
+            ink().dim.add_modifier(Modifier::ITALIC),
+            "a placeholder reads as dim italic"
+        );
+
+        let mut tool = finished("");
+        tool.state = ToolState::Composing;
+        tool.description = "Run the tests".to_owned();
+        let mut lines = Vec::new();
+        block_lines(
+            &mut lines,
+            &Block::Tool(tool),
+            60,
+            ink(),
+            CommandLevel::Description,
+            THOUGHT_ROWS,
+            false,
+        );
+        let said = lines[0]
+            .spans
+            .iter()
+            .find(|span| span.content.contains("Run the tests"))
+            .expect("the model's description is on the row");
+        assert_eq!(
+            said.style,
+            ink().prose,
+            "the real description is prose, not a placeholder"
+        );
     }
 
     /// The clock over the transcript is the turn's, at the right end of the row
@@ -3833,16 +5400,17 @@ mod tests {
         assert!(frame.row(11).contains("Ctrl+Enter queue"));
     }
 
-    /// A surface at work says so under the transcript, beside the mark, and the
-    /// status row at 60 columns is free to spend itself on the model and the keys.
+    /// A surface at work says so on its own reserved row directly above the
+    /// field, beside the mark, and the status row at 60 columns is free to spend
+    /// itself on the model and the keys.
     #[test]
-    fn a_running_surface_says_so_below_the_transcript() {
+    fn a_running_surface_says_so_above_the_field() {
         let blocks = vec![turn("run the tests")];
         let status = Status::Executing;
         let frame = probe_at(&view(&blocks, &status), 60, 12);
         let row = frame.row(11);
         assert!(row.contains("claude-sonnet-5"), "the model leads: {row}");
-        for key in ["Ctrl+O output", "Ctrl+Enter queue"] {
+        for key in ["Ctrl+O expand", "Ctrl+Enter queue"] {
             assert!(row.contains(key), "{key:?} is off the row: {row}");
         }
         // What a row that names the model cannot pay for is a key, not the name.
@@ -3851,12 +5419,55 @@ mod tests {
             "the first hint to go stays on the row: {row}"
         );
         assert!(!row.contains("ready"), "no word for idle: {row}");
-        // The mark and its word belong over the transcript, under the turn.
-        let readout = (1..11)
-            .map(|y| frame.row(y))
-            .find(|line| line.contains("Executing"))
-            .unwrap_or_default();
-        assert!(readout.contains('◜'), "the word is the mark's: {readout:?}");
+        let prompt = (0..12)
+            .find(|&y| frame.row(y).contains('╭'))
+            .expect("the field has a top border");
+        let readout = frame.row(prompt - 1);
+        assert!(
+            readout.contains("Executing") && readout.contains('◜'),
+            "the word is the mark's and sits directly above the field: {readout:?}"
+        );
+        for y in 1..prompt - 1 {
+            assert!(
+                !frame.row(y).contains("Executing"),
+                "the transcript does not carry the activity row: {:?}",
+                frame.row(y)
+            );
+        }
+    }
+
+    /// The activity row is chrome, not a transcript block: scrolling away freezes
+    /// the transcript above it while the turn's word stays directly over the field.
+    #[test]
+    fn the_activity_row_stays_above_the_field_while_the_transcript_scrolls() {
+        let blocks: Vec<Block> = (1..=30).map(|n| turn(&format!("question {n}"))).collect();
+        let mut view = view(&blocks, &Status::Executing);
+        view.scroll = 6;
+        view.follow = false;
+        let (drawn, settled) = drawn_settled(&view, 60, 14);
+        let rows: Vec<&str> = drawn.lines().collect();
+        let prompt = rows
+            .iter()
+            .position(|row| row.contains('╭'))
+            .expect("the field has a top border");
+        let readout = rows[prompt - 1];
+        assert!(
+            readout.contains("Executing") && readout.contains('◜'),
+            "the activity row stays directly above the field: {readout:?}"
+        );
+        assert!(settled.frozen.is_some(), "the reader was scrolled away");
+        let following = self::view(&blocks, &Status::Executing);
+        let following_frame = drawn_at(&following, 60, 14);
+        let following_rows: Vec<&str> = following_frame.lines().collect();
+        let following_prompt = following_rows
+            .iter()
+            .position(|row| row.contains('╭'))
+            .expect("the field has a top border");
+        assert_eq!(
+            prompt, following_prompt,
+            "following does not move the field or its activity row"
+        );
+        assert!(following_rows[following_prompt - 1].contains("Executing"));
     }
 
     /// The row teaches the keys of whatever has the keyboard, so a picker holding
@@ -3887,7 +5498,7 @@ mod tests {
         let row = frame.row(11);
         assert!(!row.contains("Ctrl+Enter"), "{row}");
         assert!(row.contains("Shift+Enter newline"), "{row}");
-        assert!(row.contains("Ctrl+O output"), "{row}");
+        assert!(row.contains("Ctrl+O expand"), "{row}");
     }
 
     #[test]
@@ -3951,7 +5562,7 @@ mod tests {
     /// column the marks hang in, and the status row goes on naming the model and
     /// the keys that act on the turn.
     #[test]
-    fn a_retry_and_a_stop_say_themselves_in_the_transcript() {
+    fn a_retry_and_a_stop_say_themselves_above_the_field() {
         for (status, said) in [
             (Status::Retrying(2), "Retrying, attempt 2"),
             (Status::Stopping, "Stopping"),
@@ -3959,12 +5570,21 @@ mod tests {
             let view = view(&[], &status);
             let drawn = drawn_at(&view, 80, 14);
             let rows: Vec<&str> = drawn.lines().collect();
+            let prompt = rows
+                .iter()
+                .position(|row| row.contains('╭'))
+                .expect("the field has a top border");
             let at = rows
                 .iter()
                 .position(|row| row.contains(said))
                 .unwrap_or_else(|| panic!("{said:?} is drawn: {drawn:?}"));
+            assert_eq!(
+                at,
+                prompt - 1,
+                "{said:?} is the activity row directly above the field: {drawn:?}"
+            );
             assert!(
-                at + 1 < rows.len(),
+                !rows.last().is_some_and(|row| row.contains(said)),
                 "{said:?} is the turn's word rather than the status row's: {drawn:?}"
             );
         }

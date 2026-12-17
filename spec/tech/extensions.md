@@ -28,8 +28,8 @@ The test of the seams is that a planned capability lands as a contribution rathe
 | Undo/checkpoints | `checkpoint` plugin: a shadow git repo under the session directory, snapshotted on `tool_after` when the workspace changed. `/undo` restores. |
 | Providers | `anthropic` (Messages API) and `openai-responses` plugins |
 | Subagents, `/btw`, spend limits, cost, keychain | As in the Session API table. Spend limits are the `budgeting` plugin (`F12`); cost uses its provider `pricing`. Keychain through the `keyring` crate. |
-| Desktop | Tauri app. Per session it spawns `servo serve --stdio`. Sessions are shared with the CLI through the same store and locks. |
-| Canvases/extensions | Proposed `CanvasSpec` registry contribution (id, title, web entry) and `canvas.*` serve methods. Interface details are open. |
-| Inspector | Desktop view over events and request recipes, using `inspect` methods in the serve protocol |
+| Desktop | Tauri app. Per session it drives a `servo` process through the planned session RPC, whose transport is decided later. Sessions are shared with the CLI through the same store and locks. |
+| Canvases/extensions | Proposed `CanvasSpec` registry contribution (id, title, web entry) and `canvas.*` session RPC operations. Interface details are open. |
+| Inspector | Desktop view over events and request recipes, using planned session RPC inspection operations |
 | Linux sandbox, Docker | Executor plugins. Docker keeps the loop on the host and runs `docker exec` with the socket bind-mounted. |
 | ACP, web UI | Frontend plugins over `SessionManager` |

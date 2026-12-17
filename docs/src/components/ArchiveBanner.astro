@@ -1,0 +1,26 @@
+---
+import Icon from './Icon.astro';
+import type { Release } from '../lib/versioning';
+import { changelogHref, formatDate } from '../lib/versioning';
+
+interface Props {
+  release: Release;
+  latestHref: string;
+}
+
+const { release, latestHref } = Astro.props;
+---
+
+<aside class="archive-banner" aria-label="Archived version notice">
+  <span class="archive-icon"><Icon name="archive" size={18} /></span>
+  <div class="archive-body">
+    <p>
+      You're reading the docs for <strong>Servo {release.version}</strong>, released on {formatDate(release.released)}.
+      Current behavior may differ.
+    </p>
+    <div class="archive-links">
+      <a href={latestHref}>Read the latest docs</a>
+      <a href={changelogHref(release.version)}>{release.version} release notes</a>
+    </div>
+  </div>
+</aside>

@@ -42,7 +42,7 @@ Other people using Servo is possible later (source-available license), but no v1
 |---|---|---|
 | Terminal dogfood | The owner completes at least one real multi-file change to the Servo repository entirely inside Servo's terminal UI | Session log for that change exists; the change is merged |
 | Core stability under extension | After Terminal MVP, no feature requires changes to the agent loop itself (additions to the plugin interface are allowed) | Review of each feature's change set |
-| Model-facing surface | The base prompt the model sees, excluding the command index, stays at or under 400 tokens | `servo session inspect --system-prompt` output, measured per release |
+| Model-facing surface | The base prompt the model sees, excluding the command index, stays at or under 100 tokens | `servo session inspect --system-prompt` output, measured per release |
 | Crash safety | 100% of sessions killed mid-turn resume with full conversation history | Automated kill-and-resume test in the suite |
 | Eval baseline | Score, total tokens, cost, and wall time are recorded for a fixed 10-task benchmark subset with one frontier model | Eval run output stored per run |
 | Eval parity | On the same 10-task subset and model, Servo's pass rate is at or above FreeHand's, at no more than 10% higher cost per task | Side-by-side eval runs |
@@ -63,8 +63,8 @@ Planned safeguards include macOS workspace containment with network off by
 default, and explicit escalation. Spend and length limits and automatic
 compaction stay out of core: each is a plugin (`F12`, `F11`) that does nothing
 unless it is installed and configured, so an unconfigured install has no cap and
-never compacts on its own. Product telemetry is opt-in. None of it is required
-for local operation.
+never compacts on its own. OTLP tracing is opt-in and only for user-configured
+or automated-testing tracing, never for product analytics.
 
 ### Out of scope
 

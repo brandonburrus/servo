@@ -56,11 +56,11 @@ pub(crate) fn report(
         .collect();
     serde_json::json!({
         "schema_version": 1,
-        "soft_budget_tokens": prompt.soft_budget_tokens(),
+        "system_prompt_warn_limit": prompt.system_prompt_warn_limit(),
         "base_budget_tokens": BASE_PROMPT_MAX_TOKENS,
         "base_tokens": prompt.base_tokens(),
         "total_tokens": prompt.total_tokens(),
-        "over_soft_budget": prompt.over_soft_budget(),
+        "over_system_prompt_warn_limit": prompt.over_system_prompt_warn_limit(),
         "contributions": contributions,
         "commands": commands_json,
         "tools": tools_json,
@@ -99,10 +99,10 @@ pub(crate) fn human(prompt: &Prompt, tools: &[ToolDefinition]) -> String {
     }
     let _ = writeln!(
         out,
-        "\nprompt total: {} tok (base budget {}, soft budget {})",
+        "\nprompt total: {} tok (base budget {}, system_prompt_warn_limit {})",
         prompt.total_tokens(),
         BASE_PROMPT_MAX_TOKENS,
-        prompt.soft_budget_tokens()
+        prompt.system_prompt_warn_limit()
     );
     if let Some(warning) = prompt.budget_warning() {
         let _ = writeln!(out, "warning: {warning}");
@@ -375,6 +375,7 @@ mod tests {
             &plugins::builtins(),
             &PluginSettings::default(),
             plugins::REQUIRED,
+            "servo",
         )
         .expect("the built-in plugins load with no settings")
     }
@@ -392,10 +393,14 @@ mod tests {
         let (prompt, tools, commands) = sample();
         let report = report(&prompt, &tools, &commands);
         assert_eq!(report["schema_version"], 1);
+        assert_eq!(
+            report["system_prompt_warn_limit"],
+            prompt.system_prompt_warn_limit()
+        );
         assert_eq!(report["base_budget_tokens"], BASE_PROMPT_MAX_TOKENS);
         assert_eq!(report["base_tokens"], prompt.base_tokens());
         assert_eq!(report["total_tokens"], prompt.total_tokens());
-        assert_eq!(report["over_soft_budget"], false);
+        assert_eq!(report["over_system_prompt_warn_limit"], false);
         assert_eq!(report["contributions"][0]["id"], "core.base");
         assert_eq!(report["tools"][0]["name"], "bash");
         assert_eq!(report["prompt"], prompt.text());
@@ -413,18 +418,6 @@ mod tests {
         assert!(text.contains("prompt total:"));
     }
 
-    /// What the model reads in a build with the fixture installed: the base
-    /// prompt, the plugin's block between it and the index, and the index line.
-    #[cfg(feature = "fixtures")]
-    #[test]
-    fn the_fixture_plugin_reaches_the_prompt_and_the_index() {
-        let plugins = plugins();
-        let env = PromptEnv::new("macos", "aarch64", "/repo", "2026-12-09");
-        let commands = plugins.index();
-        let prompt = render(&env, plugins.contributions(), &commands, 2000);
-        insta::assert_snapshot!(prompt.text());
-    }
-
     /// A replay the way the core hands one back: the recorded fingerprint and the
     /// recomputed one agree, which is the only shape a body reaches stdout in.
     fn replayed(body: &str, recorded: &str) -> Replay {
@@ -435,7 +428,7 @@ mod tests {
             req_id: ReqId::from("req_3"),
             attempt: 1,
             provider: "mock".to_owned(),
-            api: "chat-completions".to_owned(),
+            api: "chat_completions".to_owned(),
             encoder_version: 3,
             model: "scenario".to_owned(),
             messages: 2,
@@ -463,7 +456,7 @@ mod tests {
         assert!(accounting.contains("req_3"), "{accounting}");
         assert!(accounting.contains("provider mock"), "{accounting}");
         assert!(
-            accounting.contains("api chat-completions v3"),
+            accounting.contains("api chat_completions v3"),
             "{accounting}"
         );
         assert!(accounting.contains("messages:  2"), "{accounting}");
@@ -520,7 +513,7 @@ mod tests {
         let mut replay = replayed(body, &hash);
         replay.provider = "mock\nverified:  forged".to_owned();
         replay.model = "scenario\u{1b}[2J".to_owned();
-        replay.api = "chat-completions\u{7f}".to_owned();
+        replay.api = "chat_completions\u{7f}".to_owned();
         replay.turn_id = TurnId::from("turn_1\r");
         replay.req_id = ReqId::from("req_3\u{9b}");
 
@@ -546,7 +539,7 @@ mod tests {
             "an escape in a model id is spelled: {accounting}"
         );
         assert!(
-            accounting.contains(r"chat-completions\u{7f}"),
+            accounting.contains(r"chat_completions\u{7f}"),
             "{accounting}"
         );
         assert!(accounting.contains(r"turn_1\u{d}"), "{accounting}");

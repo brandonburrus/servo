@@ -1,0 +1,27 @@
+---
+interface Heading {
+  depth: number;
+  slug: string;
+  text: string;
+}
+
+interface Props {
+  headings: Heading[];
+}
+
+const { headings } = Astro.props;
+const items = headings.filter((heading) => heading.depth === 2 || heading.depth === 3);
+---
+
+{items.length > 0 && (
+  <nav class="docs-toc" id="docs-toc" aria-label="On this page" data-pagefind-ignore="all">
+    <p>On this page</p>
+    <ul>
+      {items.map((heading) => (
+        <li class:list={[heading.depth === 3 && 'toc-h3']}>
+          <a href={`#${heading.slug}`}>{heading.text}</a>
+        </li>
+      ))}
+    </ul>
+  </nav>
+)}

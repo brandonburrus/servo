@@ -3,12 +3,13 @@
 //! This list is the composition root: `servo-agent-core` knows how to load plugins
 //! but not which ones a surface links, and the desktop surface will never link
 //! `servo-agent-tui`. Adding a plugin is a line here, gated by a feature if it is
-//! not part of the default build.
+//! not part of the default build. A downstream build links additional plugins
+//! through the library entry point.
 //!
 //! The order is the load order, so contributions that do not care about
 //! `Manifest::priority` still arrive in one predictable order.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde_json::Map;
 use servo_agent_core::{CorePlugin, PluginSet};
@@ -23,10 +24,30 @@ use servo_agent_core::PluginSettings;
 
 /// The ids this build cannot start a session without.
 ///
-/// Configuring `plugin.<id>.disabled` for one of these is an error rather than a
+/// Configuring `<id>.disabled` for one of these is an error rather than a
 /// silent no-op: a person who set it meant to turn something off, and the build
 /// cannot do that.
 pub(crate) const REQUIRED: &[&str] = &["core", "headless"];
+
+/// The name the binary was started under, for reserving a command name it answers to.
+static PROGRAM: OnceLock<String> = OnceLock::new();
+
+/// Plugins supplied by a library caller, appended after the shipped plugins.
+static EXTRA: OnceLock<Vec<Arc<dyn Plugin>>> = OnceLock::new();
+
+/// Record the library caller's program name and add its plugins to the built-in set.
+///
+/// The library entry point runs once per process, so the first list wins and a
+/// later call in the same process is ignored.
+pub(crate) fn install(program: &str, plugins: Vec<Arc<dyn Plugin>>) {
+    let _ = PROGRAM.set(program.to_owned());
+    let _ = EXTRA.set(plugins);
+}
+
+/// The binary's own name, which a plugin command cannot take.
+pub(crate) fn program() -> &'static str {
+    PROGRAM.get().map_or("servo", String::as_str)
+}
 
 /// The plugins this build installs, in load order.
 pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
@@ -36,7 +57,9 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
         servo_agent_plugin_secrets::plugin(),
     ];
     plugins.extend(tui());
-    plugins.extend(fixtures());
+    if let Some(extra) = EXTRA.get() {
+        plugins.extend(extra.iter().cloned());
+    }
     plugins
 }
 
@@ -52,20 +75,6 @@ fn tui() -> Vec<Arc<dyn Plugin>> {
 
 #[cfg(not(feature = "tui"))]
 fn tui() -> Vec<Arc<dyn Plugin>> {
-    Vec::new()
-}
-
-/// The test-only plugin, when this build has the `fixtures` feature.
-///
-/// A function per feature rather than an attribute on a statement, so the list
-/// above reads the same way whichever way the build was configured.
-#[cfg(feature = "fixtures")]
-fn fixtures() -> Vec<Arc<dyn Plugin>> {
-    vec![servo_agent_fixture_plugin::fixture_plugin()]
-}
-
-#[cfg(not(feature = "fixtures"))]
-fn fixtures() -> Vec<Arc<dyn Plugin>> {
     Vec::new()
 }
 
@@ -370,7 +379,8 @@ mod tests {
             "tui".to_owned(),
             serde_json::from_str(r#"{"disabled": true}"#).expect("a settings object"),
         )]);
-        let set = PluginSet::load(&builtins(), &settings, REQUIRED).expect("the build loads");
+        let set =
+            PluginSet::load(&builtins(), &settings, REQUIRED, "servo").expect("the build loads");
         assert!(
             surface("tui", &set).is_none(),
             "a turned-off plugin registers no surface to start"
@@ -410,7 +420,7 @@ mod tests {
     }
 
     fn loaded(settings: &PluginSettings) -> PluginSet {
-        PluginSet::load(&builtins(), settings, REQUIRED).expect("the build loads")
+        PluginSet::load(&builtins(), settings, REQUIRED, "servo").expect("the build loads")
     }
 
     fn rows_of(settings: &PluginSettings) -> Vec<Row> {
@@ -493,19 +503,19 @@ mod tests {
     /// A plugin the settings turned off contributes nothing, so the only place it
     /// can still be named is the installed list. Naming it is the difference
     /// between "turn jobs back on" and "this build has no jobs".
-    #[cfg(feature = "fixtures")]
     #[test]
     fn a_disabled_plugin_is_listed_with_nothing_under_it() {
+        let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(Hooked)];
         let settings = PluginSettings::from([(
-            "hello".to_owned(),
+            "hooked".to_owned(),
             serde_json::from_str(r#"{"disabled": true}"#).expect("a settings object"),
         )]);
-        let rows = rows_of(&settings);
-        let hello = row(&rows, "hello");
-        assert!(!hello.enabled);
-        assert_eq!(hello.state(), "off");
-        assert!(hello.commands.is_empty(), "{hello:?}");
-        assert!(hello.prompts.is_empty(), "{hello:?}");
+        let set = PluginSet::load(&plugins, &settings, &["core"], "servo").expect("the list loads");
+        let rows = rows(&set);
+        let hooked = row(&rows, "hooked");
+        assert!(!hooked.enabled);
+        assert_eq!(hooked.state(), "off");
+        assert!(hooked.hooks.is_empty(), "{hooked:?}");
     }
 
     /// A plugin that registers a hook and nothing else, so the hook column has
@@ -550,7 +560,7 @@ mod tests {
     #[test]
     fn a_plugin_is_listed_with_the_hooks_it_registered() {
         let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(Hooked)];
-        let set = PluginSet::load(&plugins, &PluginSettings::default(), &["core"])
+        let set = PluginSet::load(&plugins, &PluginSettings::default(), &["core"], "servo")
             .expect("the list loads");
         let rows = rows(&set);
         let hooked = row(&rows, "hooked");
@@ -578,13 +588,58 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "fixtures")]
+    /// A plugin's commands are attributed to it, in registration order.
     #[test]
     fn a_plugin_is_listed_with_the_commands_it_registered() {
-        let rows = rows_of(&PluginSettings::default());
-        let hello = row(&rows, "hello");
-        assert!(!hello.required, "the fixture plugin is optional");
-        assert_eq!(hello.commands, ["hello", "delegate"]);
-        assert_eq!(hello.prompts, [("rules".to_owned(), 50)]);
+        use async_trait::async_trait;
+        use servo_agent_sdk::{Command, CommandIo, CommandSpec, Invocation};
+
+        struct First;
+
+        #[async_trait]
+        impl Command for First {
+            fn spec(&self) -> CommandSpec {
+                CommandSpec::new("first", "First", "first")
+            }
+
+            async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> Result<i32> {
+                Ok(0)
+            }
+        }
+
+        struct Second;
+
+        #[async_trait]
+        impl Command for Second {
+            fn spec(&self) -> CommandSpec {
+                CommandSpec::new("second", "Second", "second")
+            }
+
+            async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> Result<i32> {
+                Ok(0)
+            }
+        }
+
+        struct Commands;
+
+        impl Plugin for Commands {
+            fn manifest(&self) -> Manifest {
+                Manifest::new("commands", "1.2.3", "Registers two commands")
+            }
+
+            fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
+                registry.command(Arc::new(First));
+                registry.command(Arc::new(Second));
+                Ok(())
+            }
+        }
+
+        let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(Commands)];
+        let set = PluginSet::load(&plugins, &PluginSettings::default(), &["core"], "servo")
+            .expect("the list loads");
+        let rows = rows(&set);
+        let commands = row(&rows, "commands");
+        assert!(!commands.required, "the plugin is optional");
+        assert_eq!(commands.commands, ["first", "second"]);
     }
 }

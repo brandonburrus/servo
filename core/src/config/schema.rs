@@ -11,6 +11,43 @@ use serde_json::Value;
 
 use super::error::ConfigError;
 
+/// The top-level core domains. Anything else at the root is a plugin/built-in
+/// entry keyed by plugin id, except the documented legacy/planned roots, which
+/// get their own hints before plugin lookup.
+pub(crate) const CORE_ROOTS: &[&str] = &[
+    "model",
+    "providers",
+    "budgets",
+    "bash",
+    "sandbox",
+    "tui",
+    "experimental",
+    "telemetry",
+    "logging",
+];
+
+/// Roots reserved for planned core slices so a plugin cannot claim them later.
+/// They are rejected today with hints instead of being mistaken for plugin ids.
+pub(crate) const PLANNED_CORE_ROOTS: &[&str] = &["permissions", "session", "theme"];
+
+/// Removed or renamed roots that get their relocation hint instead of a plugin
+/// lookup.
+const LEGACY_ROOTS: &[&str] = &["prompt", "log", "reasoning", "keybinds", "executor"];
+
+/// Replaced wrapper forms that get a relocation hint in every config layer.
+const WRAPPER_ROOTS: &[&str] = &["plugin", "plugins"];
+
+/// Whether a top-level key belongs to core config (current, planned, or legacy)
+/// rather than a plugin id.
+///
+/// The one documented shared root is `tui`, which a plugin may still claim.
+pub(crate) fn is_reserved_root(key: &str) -> bool {
+    CORE_ROOTS.contains(&key)
+        || PLANNED_CORE_ROOTS.contains(&key)
+        || LEGACY_ROOTS.contains(&key)
+        || WRAPPER_ROOTS.contains(&key)
+}
+
 /// The allowed shape of one key's value.
 ///
 /// Static and recursive so the whole tree is one `const`, and the error message
@@ -41,45 +78,45 @@ static PROVIDER: Node = Node::Object(&[
     ("headers", Node::Map(&Node::String)),
 ]);
 
+/// Top-level plugin/built-in entry: host-reserved keys are typed here, the rest
+/// of the block belongs to the plugin.
 static PLUGIN: Node =
     Node::OpenObject(&[("disabled", Node::Bool), ("hook_timeout_s", Node::Integer)]);
 
-static ROOT: Node = Node::Object(&[
-    ("model", Node::String),
-    ("providers", Node::Map(&PROVIDER)),
-    (
-        "prompt",
-        Node::Object(&[("soft_budget_tokens", Node::Integer)]),
-    ),
-    ("sandbox", Node::Object(&[("mode", Node::String)])),
-    // The one surface key core owns: it has to reach both terminal surfaces from
-    // one place. `tui.components.*` extends this table once the title and status
-    // rows are configurable.
-    ("tui", Node::Object(&[("commands", Node::String)])),
-    (
-        "bash",
-        Node::Object(&[
-            ("default_timeout_s", Node::Integer),
-            ("max_timeout_s", Node::Integer),
-            ("inline_output_bytes", Node::Integer),
-            ("inline_output_lines", Node::Integer),
-            ("env_strip", Node::Strings),
-        ]),
-    ),
-    // A plugin validates its own keys; core only reserves the two it owns.
-    ("plugin", Node::Map(&PLUGIN)),
-    (
-        "telemetry",
-        Node::Object(&[(
-            "otlp",
-            Node::Object(&[
-                ("endpoint", Node::String),
-                ("protocol", Node::String),
-                ("include_content", Node::Bool),
-            ]),
-        )]),
-    ),
+static TUI: Node = Node::Object(&[
+    ("bash_verbosity", Node::String),
+    ("disabled", Node::Bool),
+    ("hook_timeout_s", Node::Integer),
 ]);
+
+static MODEL: Node = Node::Object(&[
+    ("default", Node::String),
+    ("summarizer", Node::String),
+    ("decision", Node::String),
+]);
+
+static BUDGETS: Node = Node::Object(&[("system_prompt_warn_limit", Node::Integer)]);
+
+static SANDBOX: Node = Node::Object(&[("mode", Node::String)]);
+
+static BASH: Node = Node::Object(&[
+    ("default_timeout_s", Node::Integer),
+    ("max_timeout_s", Node::Integer),
+    ("inline_output_bytes", Node::Integer),
+    ("inline_output_lines", Node::Integer),
+    ("env_strip", Node::Strings),
+]);
+
+static TELEMETRY: Node = Node::Object(&[(
+    "otlp",
+    Node::Object(&[
+        ("endpoint", Node::String),
+        ("protocol", Node::String),
+        ("include_content", Node::Bool),
+    ]),
+)]);
+
+static LOGGING: Node = Node::Object(&[("level", Node::String), ("include_content", Node::Bool)]);
 
 /// Check one file's tree against the shape this build reads, then against the
 /// keys a project file may not set.
@@ -88,87 +125,238 @@ pub(super) fn check_layer(
     source: &std::path::Path,
     is_project: bool,
 ) -> Result<(), ConfigError> {
-    // Checked before the shape walk so a project file naming a user-only key gets
-    // the security message even when the value is also the wrong type.
-    if is_project && let Some(key) = user_only_key(value) {
+    let root = value
+        .as_object()
+        .expect("files check the root object first");
+
+    // Legacy wrapper forms get a relocation hint in every layer, project
+    // included; they are not a user-only security question.
+    for &legacy in WRAPPER_ROOTS {
+        if root.contains_key(legacy) {
+            return Err(unknown_key("", legacy, &[], source));
+        }
+    }
+    if let Some(model) = root.get("model")
+        && !model.is_object()
+    {
         return Err(ConfigError::file(
             source,
-            format!("sets {key}, which only user config may set"),
+            "sets model to a value that is not an object",
+            "write model as an object with a required model.default, for example \
+             { \"default\": \"<provider>/<model-id>\" }",
+        ));
+    }
+
+    // Checked before the shape walk so a project file naming a user-only key gets
+    // the security message even when the value is also the wrong type.
+    if is_project && let Some((key, user_only)) = project_forbidden(root) {
+        let hint = if user_only {
+            format!(
+                "move {key} to ~/.servo/config.json; plugin, built-in, and session \
+                 behavior settings are user-only until a trusted-project contract exists"
+            )
+        } else {
             format!(
                 "move {key} to ~/.servo/config.json, or set it through the \
                  environment; a cloned repository must not be able to redirect \
-                 your key or weaken the sandbox",
-            ),
+                 your key or weaken the sandbox"
+            )
+        };
+        return Err(ConfigError::file(
+            source,
+            format!("sets {key}, which only user config may set"),
+            hint,
         ));
     }
-    walk(value, &ROOT, "", source)
+
+    walk_root(root, source)
 }
 
-/// The first dotted path a project file may not set, in document order.
-///
-/// These are the keys that decide where transcripts go, which key is used, and how
-/// confined a command is, so a cloned repository setting one is an attempt to
-/// exfiltrate. A project file may still set `model`, because it can only choose
-/// among endpoints the user already defined. `headers` is on the list because a
-/// header value can be the credential itself.
-fn user_only_key(value: &Value) -> Option<String> {
-    let root = value.as_object()?;
-
-    if let Some(providers) = root.get("providers").and_then(Value::as_object) {
-        for (name, provider) in providers {
-            let Some(provider) = provider.as_object() else {
+fn walk_root(
+    root: &serde_json::Map<String, Value>,
+    source: &std::path::Path,
+) -> Result<(), ConfigError> {
+    for (key, value) in root {
+        let node = match key.as_str() {
+            "model" => &MODEL,
+            "providers" => {
+                walk_map(value, &PROVIDER, "providers", source)?;
                 continue;
-            };
-            for key in [
-                "base_url",
-                "api_key_env",
-                "api_key_secret",
-                "api",
-                "headers",
-            ] {
-                if provider.contains_key(key) {
-                    return Some(format!("providers.{name}.{key}"));
+            }
+            "budgets" => &BUDGETS,
+            "bash" => &BASH,
+            "sandbox" => &SANDBOX,
+            "tui" => &TUI,
+            "telemetry" => &TELEMETRY,
+            "logging" => &LOGGING,
+            "experimental" => {
+                object(value, "experimental", source)?;
+                continue;
+            }
+            // Planned core roots, keybinds, and a relocated reasoning root are
+            // rejected with hints, never treated as plugin ids.
+            key if PLANNED_CORE_ROOTS.contains(&key) || LEGACY_ROOTS.contains(&key) => {
+                return Err(unknown_key("", key, &[], source));
+            }
+            // Every other root is a plugin/built-in entry keyed by id.
+            _ => {
+                reject_subprocess_fields(key, value, source)?;
+                &PLUGIN
+            }
+        };
+        walk(value, node, key, source)?;
+    }
+    Ok(())
+}
+
+/// Refuse host-owned external plugin fields until the subprocess host exists.
+///
+/// The plugin host never reads `command` or `args` today, so accepting them
+/// would silently run the in-process plugin with that id instead of the program
+/// the config names.
+fn reject_subprocess_fields(
+    plugin: &str,
+    value: &Value,
+    source: &std::path::Path,
+) -> Result<(), ConfigError> {
+    let Some(block) = value.as_object() else {
+        return Ok(());
+    };
+    for field in ["command", "args"] {
+        if block.contains_key(field) {
+            return Err(ConfigError::file(
+                source,
+                format!("sets {plugin}.{field}, which this build does not read"),
+                "`command` and `args` are host-owned external plugin fields planned for \
+                 F53 / S142; remove the field until the subprocess host exists",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn walk_map(
+    value: &Value,
+    inner: &Node,
+    path: &str,
+    source: &std::path::Path,
+) -> Result<(), ConfigError> {
+    let Some(map) = object(value, path, source)? else {
+        return Ok(());
+    };
+    for (key, child) in map {
+        walk(child, inner, &join(path, key), source)?;
+    }
+    Ok(())
+}
+
+/// The first dotted path a project file may not set, in document order, and
+/// whether the message should use the plugin/built-in wording.
+///
+/// These are the keys that decide where transcripts go, which key is used, how
+/// confined a command is, and which plugin or built-in behavior runs, so a cloned
+/// repository setting one is an attempt to exfiltrate or change behavior before a
+/// trust contract exists. A project file may still set `model` (including all
+/// roles), `budgets`, `bash` limits, and TUI rendering keys.
+fn project_forbidden(root: &serde_json::Map<String, Value>) -> Option<(String, bool)> {
+    for (root_key, value) in root {
+        match root_key.as_str() {
+            "model" | "budgets" | "bash" | "sandbox" | "providers" | "tui" | "telemetry"
+            | "logging" => {}
+            // Removed or renamed roots reach the shape walk so their relocation
+            // hint wins over a misleading user-only message.
+            key if LEGACY_ROOTS.contains(&key) => continue,
+            // experimental, planned user-only roots, and all plugin/built-in
+            // blocks are user-only before shape validation.
+            _ => return Some((root_key.clone(), true)),
+        }
+        match root_key.as_str() {
+            "providers" => {
+                if let Some(providers) = value.as_object() {
+                    for (name, provider) in providers {
+                        let Some(provider) = provider.as_object() else {
+                            continue;
+                        };
+                        for key in [
+                            "base_url",
+                            "api_key_env",
+                            "api_key_secret",
+                            "api",
+                            "headers",
+                            "capabilities",
+                        ] {
+                            if provider.contains_key(key) {
+                                return Some((format!("providers.{name}.{key}"), false));
+                            }
+                        }
+                        if let Some(models) = provider.get("models").and_then(Value::as_object) {
+                            for (id, profile) in models {
+                                if let Some(profile) = profile.as_object() {
+                                    for key in ["capabilities", "default_reasoning_effort"] {
+                                        if profile.contains_key(key) {
+                                            return Some((
+                                                format!("providers.{name}.models.{id}.{key}"),
+                                                false,
+                                            ));
+                                        }
+                                    }
+                                }
+                                let _ = id;
+                            }
+                        }
+                    }
                 }
             }
-        }
-    }
-
-    if let Some(key) = root
-        .get("sandbox")
-        .and_then(Value::as_object)
-        .and_then(|sandbox| sandbox.keys().next())
-    {
-        return Some(format!("sandbox.{key}"));
-    }
-
-    if let Some(plugins) = root.get("plugin").and_then(Value::as_object) {
-        for (name, plugin) in plugins {
-            if plugin
-                .as_object()
-                .is_some_and(|plugin| plugin.contains_key("disabled"))
-            {
-                return Some(format!("plugin.{name}.disabled"));
+            "sandbox" => {
+                if let Some(map) = value.as_object()
+                    && let Some(key) = map.keys().next()
+                {
+                    return Some((format!("sandbox.{key}"), false));
+                }
+                return Some(("sandbox".to_owned(), false));
             }
+            "bash" => {
+                if value
+                    .as_object()
+                    .is_some_and(|bash| bash.contains_key("env_strip"))
+                {
+                    return Some(("bash.env_strip".to_owned(), false));
+                }
+            }
+            "tui" => {
+                if let Some(tui) = value.as_object() {
+                    // Only host-owned controls are user-only here; rendering keys
+                    // and renamed or misspelled keys go to the shape walk for their
+                    // real hint.
+                    for key in tui.keys() {
+                        if matches!(
+                            key.as_str(),
+                            "disabled" | "hook_timeout_s" | "submit_while_running"
+                        ) {
+                            return Some((format!("tui.{key}"), true));
+                        }
+                    }
+                }
+            }
+            "logging" => {
+                if let Some(map) = value.as_object()
+                    && let Some(key) = map.keys().next()
+                {
+                    return Some((format!("logging.{key}"), false));
+                }
+                return Some(("logging".to_owned(), false));
+            }
+            "telemetry" => {
+                if let Some(map) = value.as_object()
+                    && let Some(key) = map.keys().next()
+                {
+                    return Some((format!("telemetry.{key}"), false));
+                }
+                return Some(("telemetry".to_owned(), false));
+            }
+            _ => {}
         }
     }
-
-    if root
-        .get("bash")
-        .and_then(Value::as_object)
-        .is_some_and(|bash| bash.contains_key("env_strip"))
-    {
-        return Some("bash.env_strip".to_owned());
-    }
-
-    if let Some(telemetry) = root.get("telemetry") {
-        let key = telemetry
-            .as_object()
-            .and_then(|object| object.keys().next())
-            .map(|key| format!("telemetry.{key}"))
-            .unwrap_or_else(|| "telemetry".to_owned());
-        return Some(key);
-    }
-
     None
 }
 
@@ -311,18 +499,120 @@ fn unknown_key(parent: &str, key: &str, allowed: &[&str], source: &std::path::Pa
     )
 }
 
-/// A hint for a key that exists in the spec but not in this build, so the message
-/// can say what to do instead of only that it is unknown.
+/// A hint for a key that exists in the spec or a planned slice but not in this
+/// build, so the message says what to do instead of only that it is unknown.
 fn removed_hint(path: &str) -> Option<&'static str> {
-    let first = path.split('.').next().unwrap_or(path);
-    let last = path.rsplit('.').next().unwrap_or(path);
+    let segments: Vec<&str> = path.split('.').collect();
+    let first = *segments.first().unwrap_or(&path);
+    let last = *segments.last().unwrap_or(&path);
+    if first == "tui" && segments.len() == 2 {
+        return match last {
+            "keybinds" => Some(
+                "keybinds live in their own file at ~/.servo/keybinds.json \
+                 ($SERVO_HOME/keybinds.json when set), not in config.json (F93 / S299 / S412)",
+            ),
+            "commands" => {
+                Some("renamed to `tui.bash_verbosity`; remove the old `tui.commands` key")
+            }
+            "components" => Some(
+                "configurable components are planned: use `tui.components.titleline` and \
+                 `tui.components.statusline`, each with `left`, `center`, and `right` segment \
+                 arrays; the old title_left/status_left keys are gone",
+            ),
+            "submit_while_running" => Some("submit-while-running is planned for F92 / S297"),
+            "transcript_verbosity" => Some(
+                "transcript verbosity is planned for F117 / S446: \"full\" (default) keeps \
+                 per-block rendering, \"collapsed\" coalesces consecutive thinking and bash calls \
+                 into one summary row such as `Thought for 1.5s and executed 3 commands`",
+            ),
+            "title_left" | "status_left" => Some(
+                "this key was replaced by `tui.components.titleline` / \
+                 `tui.components.statusline`, each with `left`, `center`, and `right` arrays",
+            ),
+            _ => None,
+        };
+    }
+    if first == "sandbox" && last == "network" {
+        return Some(
+            "sandbox network policy is planned for F35 / S303: \
+             `sandbox.network = { mode, allow, deny }` with `deny` taking precedence over \
+             `allow`",
+        );
+    }
     match first {
-        "executor" => Some("use `sandbox.mode` instead; `none` is the only mode so far"),
-        "plugins" => Some("use `plugin.<name>.disabled` instead"),
-        "context_policy" | "log" | "ui" => Some("this key was removed from the spec; delete it"),
-        _ if last == "pricing" => Some("cost display arrives later; delete it for now"),
+        "plugin" | "plugins" => Some(
+            "move each entry to a top-level plugin key (`jobs`, `mcp`, `hello`, ...); there is \
+             no `plugin` or `plugins` wrapper and no `external` marker — external entries use \
+             `command` and `args` directly (F53 / S142)",
+        ),
+        "prompt" => Some(
+            "renamed to `budgets.system_prompt_warn_limit` (default 4000); remove the old \
+             `prompt` block",
+        ),
+        "log" => Some("`logging` replaced `log`; the old `log` root was removed from the spec"),
+        "context_policy" | "ui" => Some("this key was removed from the spec; delete it"),
+        "executor" => Some(
+            "the executor is selected through `sandbox.mode` (for example \"none\"); \
+             there is no separate `executor` root",
+        ),
+        "keybinds" => Some(
+            "keybinds live in their own file at ~/.servo/keybinds.json ($SERVO_HOME/keybinds.json \
+             when set), not in config.json (F93 / S299 / S412)",
+        ),
+        "reasoning" => Some(
+            "default reasoning effort is per model at \
+             providers.<name>.models.<id>.default_reasoning_effort (F87 / S277 / S278 / S301); \
+             remove the top-level `reasoning` root",
+        ),
+        "theme" => Some(
+            "set theme to the theme file name (stem, no .json) in ~/.servo/themes/<theme_name>.json \
+             ($SERVO_HOME/themes/ when set); theme selection is planned for S75 / S353",
+        ),
+        "permissions" => Some(
+            "command-centric permissions are planned for F36 / S103 / S107 / S370: \
+             `permissions = { approval: { headless }, rules: [{ command, decision }] }`; \
+             there is no tool field and no per-tool matrix",
+        ),
+        "session" => Some(
+            "session settings are planned for F101 / S342; `session.storage_limit` is a size \
+             string with SI/IEC units such as \"32GiB\", \"10MB\", or \"100KiB\" (S443), and \
+             bare byte numbers are rejected",
+        ),
+        "providers" if segments.contains(&"default_reasoning_effort") => Some(
+            "per-model default reasoning effort is planned for F87 / S277 / S278 / S301 \
+             (and proposed user-only pending F94): it sets the model's default for new \
+             sessions and is overridden by --effort/--thinking and /effort",
+        ),
+        "providers" if segments.contains(&"capabilities") => Some(
+            "provider/model capabilities are planned for F112 / S421 / S424 / S425: roles, \
+             parts, request params, and reasoning echo/efforts; explicit declarations win and \
+             omitted endpoint capabilities are sniffed and cached per endpoint",
+        ),
+        "providers" if last == "credential" => Some(
+            "credential references are planned for F13 / S362; use api_key_env or \
+             api_key_secret for now",
+        ),
+        "providers" if last == "pricing" => Some(
+            "explicit pricing and model profiles are planned for F12 / S31; models.dev price \
+             inference and caching is planned for F118 / S447",
+        ),
+        "providers" if last == "caching" => Some(
+            "caching configuration is planned for F102 / S348; model profiles are planned for \
+             F12 / F102",
+        ),
+        "providers" if segments.contains(&"models") => Some(
+            "per-model profiles are planned for F12 / F102, with \
+             default_reasoning_effort owned by F87 / S277 / S278 / S301; explicit pricing for \
+             F12 / S31 and cache pricing for F102 / S349 override models.dev inference \
+             (F118 / S447)",
+        ),
+        _ if last == "pricing" => Some(
+            "explicit pricing is planned for F12 / S31; cache pricing for F102 / S349; \
+             models.dev inference and caching for F118 / S447",
+        ),
         _ if last == "api_key" => Some(
-            "the key is read from a variable or the keychain; use `api_key_env` or `api_key_secret` instead",
+            "the key is read from a variable or the keychain; use `api_key_env` or \
+             `api_key_secret` instead",
         ),
         _ => None,
     }
@@ -345,17 +635,17 @@ mod tests {
     #[test]
     fn the_spec_shapes_this_build_reads_pass() {
         user(json!({
-            "model": "openai/gpt-5",
+            "model": {"default": "openai/gpt-5"},
             "providers": {
                 "openai": {
-                    "api": "chat-completions",
+                    "api": "chat_completions",
                     "base_url": "https://api.openai.com/v1",
                     "api_key_env": "OPENAI_API_KEY",
                     "extra_body": { "reasoning": { "effort": "low" } }
                 }
             },
             "sandbox": { "mode": "none" },
-            "prompt": { "soft_budget_tokens": 2000 },
+            "budgets": { "system_prompt_warn_limit": 4000 },
             "bash": {
                 "default_timeout_s": 120,
                 "max_timeout_s": 3600,
@@ -363,7 +653,7 @@ mod tests {
                 "inline_output_lines": 400,
                 "env_strip": ["GITHUB_TOKEN"]
             },
-            "plugin": { "hello": { "disabled": true, "hook_timeout_s": 5, "mine": 1 } },
+            "hello": { "disabled": true, "hook_timeout_s": 5, "mine": 1 },
             "telemetry": { "otlp": { "endpoint": "http://localhost:4317", "protocol": "grpc", "include_content": false } }
         }))
         .expect("a complete config");
@@ -376,7 +666,8 @@ mod tests {
 
     #[test]
     fn a_project_file_may_set_the_model() {
-        check(json!({ "model": "mine/gpt-5" })).expect("model is allowed in a project file");
+        check(json!({ "model": {"default": "mine/gpt-5"} }))
+            .expect("model is allowed in a project file");
     }
 
     #[test]
@@ -406,15 +697,16 @@ mod tests {
 
     #[test]
     fn the_prompt_budget_is_read_and_its_subkeys_are_checked() {
-        user(json!({ "prompt": { "soft_budget_tokens": 2000 } })).expect("the one prompt key");
+        user(json!({ "budgets": { "system_prompt_warn_limit": 4000 } }))
+            .expect("the one prompt key");
 
         let error =
             user(json!({ "prompt": { "min_turns": 4 } })).expect_err("context management later");
         assert_eq!(
             error.problem(),
-            "sets prompt.min_turns, which this build does not read"
+            "sets prompt, which this build does not read"
         );
-        assert!(error.hint().contains("prompt.soft_budget_tokens"));
+        assert!(error.hint().contains("budgets.system_prompt_warn_limit"));
     }
 
     #[test]
@@ -423,19 +715,152 @@ mod tests {
             "providers": { "openai": { "pricing": { "input_per_mtok": 1.0 } } }
         }))
         .expect_err("pricing is not read yet");
-        assert!(pricing.hint().contains("cost display arrives later"));
+        assert!(pricing.hint().contains("F118") || pricing.hint().contains("models.dev"));
 
         let executor = user(json!({ "executor": "local" })).expect_err("renamed");
         assert!(executor.hint().contains("sandbox.mode"));
 
         let plugins = user(json!({ "plugins": {} })).expect_err("replaced");
-        assert!(plugins.hint().contains("plugin.<name>.disabled"));
+        assert!(plugins.hint().contains("top-level plugin key"));
 
         let literal = user(json!({
             "providers": { "openai": { "api_key": "sk-live" } }
         }))
         .expect_err("a literal key is never allowed");
         assert!(literal.hint().contains("api_key_env"));
+    }
+
+    #[test]
+    fn planned_tui_keys_are_rejected_with_their_owner_hint() {
+        user(json!({ "tui": { "bash_verbosity": "command", "disabled": false, "hook_timeout_s": 5 } }))
+            .expect("current TUI keys are accepted");
+
+        for (key, owner) in [
+            ("components", "titleline"),
+            ("transcript_verbosity", "F117"),
+            ("submit_while_running", "F92"),
+        ] {
+            let error = user(json!({ "tui": { key: {} } })).expect_err("planned TUI key");
+            assert_eq!(
+                error.problem(),
+                format!("sets tui.{key}, which this build does not read")
+            );
+            assert!(error.hint().contains(owner), "{}", error.hint());
+        }
+        let unknown = user(json!({ "tui": { "layout": "compact" } })).expect_err("unknown TUI key");
+        assert!(
+            unknown.hint().contains("tui.bash_verbosity"),
+            "{}",
+            unknown.hint()
+        );
+    }
+
+    #[test]
+    fn roots_after_providers_are_still_validated() {
+        let planned = user(json!({ "providers": {}, "session": {} }))
+            .expect_err("a planned root after providers is still rejected");
+        assert_eq!(
+            planned.problem(),
+            "sets session, which this build does not read"
+        );
+        assert!(planned.hint().contains("F101"), "{}", planned.hint());
+
+        let unknown = user(json!({ "providers": {}, "tui": { "layout": "compact" } }))
+            .expect_err("an unknown TUI key after providers is still rejected");
+        assert_eq!(
+            unknown.problem(),
+            "sets tui.layout, which this build does not read"
+        );
+
+        let project = check(json!({ "providers": {}, "tui": null }))
+            .expect_err("a project file cannot erase the user TUI block with null");
+        assert_eq!(
+            project.problem(),
+            "sets tui to null, where an object is expected"
+        );
+    }
+
+    #[test]
+    fn external_plugin_fields_are_rejected_until_the_subprocess_host_exists() {
+        for (field, value) in [
+            ("command", json!("servo-plugin-hello")),
+            ("args", json!([])),
+        ] {
+            let mut entry = serde_json::Map::new();
+            entry.insert(field.to_owned(), value);
+            let error = user(json!({ "headless": Value::Object(entry) }))
+                .expect_err("external host fields are not read yet");
+            assert_eq!(
+                error.problem(),
+                format!("sets headless.{field}, which this build does not read")
+            );
+            assert!(error.hint().contains("F53"), "{}", error.hint());
+            assert!(error.hint().contains("S142"), "{}", error.hint());
+        }
+
+        user(json!({ "headless": { "disabled": true, "hook_timeout_s": 5 } }))
+            .expect("host controls are still accepted");
+    }
+
+    #[test]
+    fn a_project_removed_root_gets_its_relocation_hint() {
+        for root in ["prompt", "log", "reasoning", "keybinds", "executor"] {
+            let error = check(json!({ root: "x" })).expect_err("removed root in a project file");
+            assert_eq!(
+                error.problem(),
+                format!("sets {root}, which this build does not read")
+            );
+        }
+
+        let error = check(json!({ "prompt": { "min_turns": 4 } }))
+            .expect_err("prompt is removed in every layer");
+        assert!(
+            error.hint().contains("budgets.system_prompt_warn_limit"),
+            "{}",
+            error.hint()
+        );
+
+        check(json!({ "budgets": { "system_prompt_warn_limit": 4000 } }))
+            .expect("the replacement key is project-settable");
+    }
+
+    #[test]
+    fn a_project_tui_rename_or_typo_gets_the_shape_hint_not_user_only() {
+        let rename = check(json!({ "tui": { "commands": "command" } }))
+            .expect_err("tui.commands was renamed");
+        assert_eq!(
+            rename.problem(),
+            "sets tui.commands, which this build does not read"
+        );
+        assert!(
+            rename.hint().contains("bash_verbosity"),
+            "{}",
+            rename.hint()
+        );
+
+        let typo =
+            check(json!({ "tui": { "layout": "compact" } })).expect_err("tui.layout is unknown");
+        assert_eq!(
+            typo.problem(),
+            "sets tui.layout, which this build does not read"
+        );
+        assert!(
+            typo.hint().contains("tui.bash_verbosity"),
+            "{}",
+            typo.hint()
+        );
+
+        check(json!({ "tui": { "bash_verbosity": "command" } }))
+            .expect("rendering keys stay project-settable");
+
+        for key in ["disabled", "hook_timeout_s", "submit_while_running"] {
+            let error = check(json!({ "tui": { key: true } }))
+                .expect_err("host-owned TUI controls are user-only");
+            assert_eq!(
+                error.problem(),
+                format!("sets tui.{key}, which only user config may set")
+            );
+        }
     }
 
     #[test]
@@ -458,10 +883,7 @@ mod tests {
                 "providers.openai.api",
             ),
             (json!({ "sandbox": { "mode": "none" } }), "sandbox.mode"),
-            (
-                json!({ "plugin": { "hello": { "disabled": true } } }),
-                "plugin.hello.disabled",
-            ),
+            (json!({ "hello": { "disabled": true } }), "hello"),
             (json!({ "bash": { "env_strip": [] } }), "bash.env_strip"),
             (
                 json!({ "telemetry": { "otlp": { "endpoint": "http://localhost:4317" } } }),
@@ -482,7 +904,7 @@ mod tests {
         user(json!({
             "providers": { "openai": { "base_url": "https://x.test", "api_key_env": "K" } },
             "sandbox": { "mode": "none" },
-            "plugin": { "hello": { "disabled": true } },
+            "hello": { "disabled": true },
             "bash": { "env_strip": ["TOKEN"] },
             "telemetry": { "otlp": { "endpoint": "http://localhost:4317" } }
         }))
@@ -491,12 +913,18 @@ mod tests {
 
     #[test]
     fn a_wrong_json_type_names_the_value_it_found() {
-        let error = user(json!({ "model": 5 })).expect_err("a number is not a model");
+        let error = user(json!({ "model": 5 })).expect_err("model must be an object");
         assert_eq!(
             error.problem(),
-            "sets model to a number, where a string is expected"
+            "sets model to a value that is not an object"
         );
-        assert_eq!(error.hint(), "write model as a string");
+        assert!(error.hint().contains("model.default"));
+
+        let missing = user(json!({ "model": { "default": 5 } })).expect_err("not a model id");
+        assert_eq!(
+            missing.problem(),
+            "sets model.default to a number, where a string is expected"
+        );
 
         let negative = user(json!({ "bash": { "max_timeout_s": -1 } })).expect_err("negative");
         assert_eq!(
@@ -526,13 +954,12 @@ mod tests {
 
     #[test]
     fn unknown_plugin_keys_belong_to_the_plugin() {
-        user(json!({ "plugin": { "jobs": { "whatever": ["a"] } } }))
-            .expect("a plugin validates the rest");
-        let reserved = user(json!({ "plugin": { "jobs": { "disabled": "yes" } } }))
-            .expect_err("core reserves disabled");
+        user(json!({ "jobs": { "whatever": ["a"] } })).expect("a plugin validates the rest");
+        let reserved =
+            user(json!({ "jobs": { "disabled": "yes" } })).expect_err("core reserves disabled");
         assert_eq!(
             reserved.problem(),
-            "sets plugin.jobs.disabled to a string, where true or false is expected"
+            "sets jobs.disabled to a string, where true or false is expected"
         );
     }
 
@@ -556,7 +983,8 @@ mod tests {
             (json!(true), "a boolean"),
             (json!({}), "an object"),
         ] {
-            let error = check(json!({ "model": written })).expect_err("not a model id");
+            let error =
+                user(json!({ "model": { "default": written } })).expect_err("not a model id");
             assert!(
                 error.problem().contains(named),
                 "{} is called {named} in {}",

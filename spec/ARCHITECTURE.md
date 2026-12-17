@@ -31,7 +31,7 @@ The contracts themselves live in the deep dives: [agent loop](tech/agent-loop.md
 The design-relevant requirements are:
 
 - **The core stays small and fixed.** After Terminal MVP, extensions do not change the loop. Optional plugins, including the TUI, can be disabled.
-- **The model-facing surface stays tiny.** The base prompt is ≤400 tokens and there is exactly one tool.
+- **The model-facing surface stays tiny.** The base prompt is ≤100 tokens and there is exactly one tool.
 - **Crash safety.** 100% of sessions killed mid-turn resume with full history.
 - **Byte-exact request reproduction.** Full response inspection without logging credentials; see the [open format question](product/open-questions.md).
 - **Headless operation.** `servo run` is independent of the TUI and is the entry point for evals inside Linux containers.
@@ -59,7 +59,7 @@ revisit conditions distinguish settled contracts from assumptions to test.
 | A4 | Requests are logged as **hash + recipe** (message ids, params, encoder version, body sha256). Full bodies are not stored. Making that configurable waits for a concrete use case. | Full bodies grow O(n²) with conversation length. The hash still proves byte-exactness. | Re-encoding verification ever fails in practice, or debugging needs raw bodies |
 | A5 | The system prompt is built once per session: at start, at resume, and on `/reload`. It is never rebuilt per turn. | Provider prompt caching ([Providers](tech/providers.md#providers)). Behavior stays stable. | A plugin needs per-turn dynamic prompt content. That must go into tool results or user messages instead. |
 | A6 | Runtime stack: tokio, reqwest (rustls), serde/serde_json, lexopt, ratatui + crossterm, OpenTelemetry SDK with OTLP export (gRPC via tonic, HTTP via reqwest), sha2, nix (signals, process groups, `flock`), axum (test mock server only). Session ids are ULIDs encoded in-tree rather than through a crate. | Mainstream and maintained. Fits a static musl build. | |
-| A7 | Decided 2026-12-09: config is layered JSON, `~/.servo/config.json` plus `.servo.json` files up to the git root. Security-sensitive keys are user-only (see [configuration](tech/config.md)). | Project config is useful without a trust prompt as long as it cannot redirect secrets, telemetry, or sandboxing | Letting project config register external code needs the project trust contract |
+| A7 | Decided 2026-12-09: config is layered JSONC, `~/.servo/config.json` plus `.servo.json` files up to the git root. Plugins and built-ins are top-level entries; all plugin/built-in settings and `experimental` are user-only until project trust, apart from TUI presentation keys, and project config cannot redirect secrets, telemetry, or weaken sandboxing. Keybinds and themes live in dedicated user files (`~/.servo/keybinds.json`, `~/.servo/themes/<theme_name>.json`), not config. See [configuration](tech/config.md) and [ADR-0011](adr/0011-config-shape-and-trust.md). | Project config is useful without a trust prompt as long as it cannot register code, redirect secrets or telemetry, or weaken sandboxing | Letting project config register external code needs the project trust contract |
 | A8 | Session storage is plain files: no SQLite, no index file | Listing ≤1k sessions by reading `meta.json` files is fast enough. Recovery stays trivial. | `servo session ls` p95 exceeds 200ms |
 | A9 | The token count for the prompt budget is estimated as `bytes / 4`. It is recalibrated per provider from the `usage.prompt_tokens` of the first request. | Avoids bundling tokenizers. The budget is soft anyway. | Estimates are off by more than 20% after calibration |
 
@@ -70,7 +70,7 @@ flowchart LR
   U[Owner] -->|keys| TUI[servo TUI<br/>plugin]
   U -->|servo run| RUN[headless runner]
   H[Harbor / scripts] -->|servo run --json| RUN
-  DESK[Desktop app, planned] -->|servo serve --stdio<br/>JSON-RPC| SERVE[serve frontend, planned]
+  DESK[Desktop app, planned] -->|wire-protocol RPC<br/>transport TBD| SERVE[serve frontend, planned]
   TUI --> CORE
   RUN --> CORE
   SERVE --> CORE
@@ -95,17 +95,18 @@ flowchart LR
 
 | Path | Crate | License | Ships | Role | Depends on |
 |---|---|---|---|---|---|
-| `sdk` | `servo-agent-sdk` | MIT | yes | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher and `serve` methods, no I/O. The `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, the `SessionHandle` and `SessionManager` traits, and the ratatui-free palette. | serde |
-| `core` | `servo-agent-core` | FSL | yes | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `chat-completions` provider, built-in `none` executor, retry, tracing | sdk |
+| `sdk` | `servo-agent-sdk` | MIT | yes | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher methods and the planned session RPC operation types, no I/O. The `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, the `SessionHandle` and `SessionManager` traits, and the ratatui-free palette. | serde |
+| `core` | `servo-agent-core` | FSL | yes | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `chat_completions` provider, built-in `none` executor, retry, tracing | sdk |
 | `plugins/tui` | `servo-agent-tui` | FSL | yes | `tui` frontend plugin (ratatui) | sdk |
+| `plugins/secrets` | `servo-agent-plugin-secrets` | FSL | yes | Keychain-backed secret store and model-boundary redaction hooks; the `fixtures` feature adds a test-only file backend | sdk |
 | `plugins/jobs` | `servo-agent-plugin-jobs` | FSL | no | `job` command | sdk |
-| `testing/fixture-plugin` | `servo-agent-fixture-plugin` | FSL | no | Test-only plugin that installs a hosted command. Behind the `servo-agent` `fixtures` feature, so no released binary carries it | sdk |
-| `cli` | `servo-agent` | FSL | yes | `servo` binary: composition root, arg parsing, headless runner, shim-client mode. The terminal frontend is a default-on `tui` feature | core, sdk, plugins |
+| `testing/fixture-plugin` | `servo-agent-fixture-plugin` | FSL | no | Test-only plugin that installs a hosted command and slash command. Linked only by the unpublished E2E `servo-fixture` binary, so no published crate depends on it | sdk |
+| `cli` | `servo-agent` | FSL | yes | Library entry point (`servo_agent::run`) and thin `servo` binary: composition root, arg parsing, headless runner, shim-client mode. The terminal frontend is a default-on `tui` feature | core, sdk, plugin-secrets, tui (optional) |
 | `testing/testkit` | `servo-agent-testkit` | FSL | no | In-process fakes: scripted provider, fake executor, event-log builders and fold helpers | core, sdk |
-| `testing/e2e` | `servo-agent-e2e` | FSL | no | Scenario-driven mock Chat Completions server (axum, SSE), real-binary end-to-end tests, and scenario files | testkit |
+| `testing/e2e` | `servo-agent-e2e` | FSL | no | Scenario-driven mock Chat Completions server (axum, SSE), real-binary end-to-end tests, scenario files, and the `servo-fixture` test binary | servo-agent, testkit, fixture-plugin, plugin-secrets (`fixtures`) |
 | `evals/benchmark` | `servo-bench` | FSL | no | Python Harbor agent adapter and the task subset list | — |
 
-The `servo-agent` prefix is decided, not provisional: `servo` belongs to Mozilla on crates.io, and `cargo install servo-agent` has to install a binary called `servo`, so the CLI crate carries the prefix while its `[[bin]]` keeps the short name ([ADR-0010](adr/0010-publishable-crates.md)). Every crate is still `publish = false`; the four marked `Ships` are the ones that will be published, bottom-up in the same order as this table.
+The `servo-agent` prefix is decided, not provisional: `servo` belongs to Mozilla on crates.io, and `cargo install servo-agent` has to install a binary called `servo`, so the CLI crate carries the prefix while its `[[bin]]` keeps the short name ([ADR-0010](adr/0010-publishable-crates.md)). The five marked `Ships` set `publish = true`; every other crate stays `publish = false`. Publishing runs bottom-up in the same order as this table from the GitHub Release workflow described in [ADR-0012](adr/0012-publish-releases-with-oidc.md), as amended by [ADR-0013](adr/0013-publish-the-secrets-plugin.md).
 
 Dependency rule: plugins depend only on `servo-agent-sdk`, never on `servo-agent-core`. `task deps:rule` enforces this by parsing each plugin manifest. It keeps the plugin boundary honest and the MIT crate self-contained.
 
@@ -114,12 +115,12 @@ Dependency rule: plugins depend only on `servo-agent-sdk`, never on `servo-agent
 Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
 
 - `trait Plugin { fn manifest(&self) -> Manifest; fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>; }`
-- Plugins are compiled in and listed in `servo-agent`'s composition root ([ADR-0002](adr/0002-compile-time-plugins-then-jsonrpc.md)). Each gets a `plugin.<id>` config object. A plugin is enabled unless `plugin.<id>.disabled` is `true`; a build marks the plugins it cannot start without (`core`, and the surface it runs) and setting `disabled` for one of those is an error.
+- Plugins are compiled in and listed in `servo-agent`'s composition root ([ADR-0002](adr/0002-compile-time-plugins-then-jsonrpc.md)). Each gets a top-level `<id>` config object. A plugin is enabled unless `<id>.disabled` is `true`; a project layer cannot set plugin/built-in entries until trust, while TUI presentation keys remain project-settable. A build marks the plugins it cannot start without (`core`, and the surface it runs) and setting `disabled` for one of those is an error.
 - Registry contributions: commands, hooks, slash commands, prompt contributions, providers, executors, context policies, frontends.
 - Hook points are `session_start`, `session_end`, `turn_start`, `user_message`, `model_request`, `model_response`, `tool_before`, and `tool_after`.
   - Hooks run in ascending priority, then plugin id.
   - Hooks return `Continue`, `Stop` (turn-level points), or `Deny` (`tool_before`). The first `Stop`/`Deny` wins.
-  - A hook that errors, panics, times out, or answers something its point does not allow disables that plugin's hooks **for the session** and emits one `plugin.error{plugin, point, message}`. A hook timeout defaults to 5s (`plugin.<id>.hook_timeout_s`).
+  - A hook that errors, panics, times out, or answers something its point does not allow disables that plugin's hooks **for the session** and emits one `plugin.error{plugin, point, message}`. A hook timeout defaults to 5s (`<id>.hook_timeout_s`).
 - **Required capabilities** are checked at startup, with errors that name the candidate plugins:
   - a `Provider` implementation matching the resolved provider's `api`
   - exactly one executor matching `sandbox.mode`
@@ -130,11 +131,11 @@ Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
 The specs live in [tech/protocols.md](tech/protocols.md):
 - **Dispatcher protocol:** JSON-RPC 2.0 over NDJSON on the Unix socket. Methods are `command.invoke` with streamed `command.output` notifications.
 - **Event schema** in the log and on the broadcast channel.
-- **Serve protocol** (planned): `servo serve --stdio`.
+- **Session RPC protocol** (planned): exposes session operations over a wire-protocol RPC whose transport, framing, and wire format are chosen later; clients do not depend on stdio.
 - **External plugin protocol** (planned): JSON-RPC over the plugin subprocess's stdio.
 
 The SDK and log have serializable types with individual round-trip tests.
-The complete `serve` method types and end-to-end JSON-RPC loopback are
+The complete session RPC operation types and in-process transport loopback are
 planned, not an existing out-of-process session transport.
 
 ## Decisions

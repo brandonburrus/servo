@@ -40,7 +40,7 @@ These criteria describe intended behavior, not implementation status. Use the
 
 ## Plugin system and command index
 - Serves: add a command with a plugin, strip a built-in.
-- Independent test: build Servo with `--features fixtures`, which installs the test-only `servo-agent-fixture-plugin` and its `hello` and `delegate` commands; `servo session inspect --system-prompt` lists them; in a scripted session the model runs `hello --help` and then `hello world` and receives the plugin's output; and `delegate read the tests` starts a child session, whose turn the scripted endpoint answers, and the parent's command prints the child's answer and logs the child it spawned. No core changes are needed to add any of it.
+- Independent test: build the unpublished `servo-agent-e2e` fixture binary `servo-fixture`, which composes `servo_agent::run` with the test-only `servo-agent-fixture-plugin` and its `hello` and `delegate` commands; `servo-fixture session inspect --system-prompt` lists them; in a scripted session the model runs `hello --help` and then `hello world` and receives the plugin's output; and `delegate read the tests` starts a child session, whose turn the scripted endpoint answers, and the parent's command prints the child's answer and logs the child it spawned. No core changes are needed to add any of it.
 - Description: plugins contribute commands the model can run from bash, reactions to session events (before and after model calls and commands, with the power to modify or block), user slash commands, model providers, command executors, and user interfaces. Plugins can also start and drive sessions of their own. Each command appears in the prompt as one index line (name and when to use it); details load only when the model runs its help.
 - Acceptance criteria:
   - A plugin adds a command without any change to the core.
@@ -64,10 +64,10 @@ These criteria describe intended behavior, not implementation status. Use the
 - Acceptance criteria:
   - Multi-line input with history recall.
   - Model replies stream as rendered Markdown, including code blocks.
-  - Each command shows as a block of description, command, and (at the `output` level) the output under it, closed by a mark and a summary carrying the duration, a nonzero exit code, and the path when the block holds only a preview. `tui.commands` decides how much is drawn and `command` is the default; a failure shows its output whatever the level. Blocks expand to show the full captured output.
+  - Each command shows as a block of description, command, and (at the `output` level) the output under it, closed by a mark and a summary carrying the duration, a nonzero exit code, and the path when the block holds only a preview. `tui.bash_verbosity` decides how much is drawn and `command` is the default; a failure shows its output whatever the level. Blocks expand to show the full captured output.
   - The title row shows the working directory and the branch; the status row shows the model on the left and the keys on the right. The session id is printed on exit rather than on a row, and token usage has no home on either row until the protocol carries a context window and the config prices tokens.
   - `/model` switches the model for the next turn: the status row and every later reply name the new one, the session records the change, and a resume starts on the model the session ended on. A name that does not resolve leaves the session where it was. Asked mid-turn, it says the model changes between turns instead of holding the screen, because interrupt keys stay live.
-  - Enter sends a turn, Ctrl-J starts a new line (Shift-Enter and Alt-Enter where the terminal reports them), and Ctrl-Enter is the alternate submit announced as the queue key while a turn runs; Up and Down walk the input history at its first and last line.
+  - Enter sends a turn, Shift-Enter starts a new line, and Ctrl-Enter is the alternate submit announced as the queue key while a turn runs; Up and Down walk the input history at its first and last line.
   - Ctrl-C or Esc during a turn stops the foreground turn's model reply and any command it is running within 2 seconds; Ctrl-C at an empty idle prompt exits.
   - Slash commands: `/help`, `/new`, `/resume`, `/model`, `/quit` (with `/exit` as an alias); plugins can add more.
   - Disabling the UI plugin leaves `servo run` fully working.
@@ -75,7 +75,7 @@ These criteria describe intended behavior, not implementation status. Use the
 - Business rules: the UI shows only what the session reports; it holds no conversation state of its own.
 - Edge cases: terminal resized mid-stream → layout reflows without losing content; very long output → preview stays bounded and scrolling stays responsive.
 - Deferred from the interactive baseline: the prompt and job views depend on inspectability and background jobs. The interrupt guarantee covers only the foreground turn; a child started by `delegate` can outlive its parent's cancel. The roadmap tracks nested cancellation, forks, and `serve` separately.
-- Not in this feature: mouse capture, tabs, `@`-mentions, and file completion (a line naming a command lists command names; nothing else completes), and paste markers (pasted text is inserted as it arrives); `/clear` and `/copy`; a read-only view of a locked session; the inline viewport; `plugin.tui.*` settings; and a one-time notice that there is no sandbox.
+- Not in this feature: mouse capture, tabs, `@`-mentions, and file completion (a line naming a command lists command names; nothing else completes), and paste markers (pasted text is inserted as it arrives); `/clear` and `/copy`; a read-only view of a locked session; the inline viewport; other `tui.*` settings; and a one-time notice that there is no sandbox.
 - Dependencies: the agent loop, plugin registry, frontend and slash-command contributions, and session store.
 
 ## Session persistence and resume
