@@ -45,7 +45,7 @@ The current content has two content sections plus the changelog area:
 
 Every entry carries `title` and `description` frontmatter and may set `order`
 (default `100`) and `updated` (ISO date). Changelog entries carry the release
-version and date. The current inventory is 12 documentation pages, 28 reference
+version and date. The current inventory is 13 documentation pages, 28 reference
 pages, and the 0.1.0 changelog entry.
 
 The reference pages (`commands`, `configuration`, `help`, `keybinds`,
@@ -139,7 +139,8 @@ The Lucide `cog` mark is the site icon and favicon. The dark accent is `#31b6a7`
 so it reads deeper on dark glass. The header nav is flat across Documentation,
 Reference, and Changelog, each with its icon. Compact viewports hide the
 sidebar and the header row, leaving one hamburger menu in the navbar that
-contains the area links and the current section's page index. The landing page is a clean
+contains the area links and the current section's page index. Secrets pages use
+the Lucide `key-round` icon. The landing page is a clean
 full-height cover without a header or footer, with a quiet flat `--dim`
 topographic contour backdrop drawn from a fresh random height map on each page
 load, three area cards with cyan accent icon tiles, and a quiet `v<version>`
