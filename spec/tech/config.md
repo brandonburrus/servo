@@ -64,12 +64,13 @@ The following minimal file loads as written against the current build:
     "env_strip": []
   },
   // Built-ins and plugins are top-level entries keyed by id; there is no wrapper.
-  "tui": { "disabled": false, "bash_verbosity": "command" }
+  "tui": { "disabled": false, "bash_verbosity": "command", "transcript_verbosity": "condensed" }
 }
 ```
 
-The accepted `tui` shape is `{ "bash_verbosity": "command", "disabled": false, "hook_timeout_s": 5 }`;
-all three are optional, `bash_verbosity` defaults to `"command"`, and an omitted
+The accepted `tui` shape is `{ "bash_verbosity": "command", "transcript_verbosity": "condensed", "disabled": false, "hook_timeout_s": 5 }`;
+all four are optional, `bash_verbosity` defaults to `"command"`,
+`transcript_verbosity` defaults to `"condensed"`, and an omitted
 `hook_timeout_s` uses the five-second hook default.
 Keys reserved for later slices fail loudly with a hint naming the owning roadmap
 item rather than being ignored or mistaken for plugin ids. For example:
@@ -176,7 +177,7 @@ The setting arrives with background jobs (`F33`).
   - any plugin/built-in top-level block, including `tui.disabled`, `tui.hook_timeout_s`, and planned `permissions` and `session`; plugin registration waits for the trust contract (`F37`)
   - `tui.submit_while_running` (a session-behavior setting, not rendering)
 
-  A cloned repository could otherwise send the API key or transcripts elsewhere, register code, or weaken sandboxing. Setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. A project may set `model` (all roles), `budgets`, `bash` limits, and TUI rendering keys (`tui.bash_verbosity`, and future `tui.transcript_verbosity` / `tui.components`), because those only choose among user-defined endpoints, size warnings, or how much is drawn.
+  A cloned repository could otherwise send the API key or transcripts elsewhere, register code, or weaken sandboxing. Setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. A project may set `model` (all roles), `budgets`, `bash` limits, and TUI rendering keys (`tui.bash_verbosity`, `tui.transcript_verbosity`, and future `tui.components`), because those only choose among user-defined endpoints, size warnings, or how much is drawn.
 - **`tui` is the terminal surface's shared block.** `tui.bash_verbosity` is
   `description`, `command` (the default) or `output`, and says how much of a tool
   block the surface draws: what the agent said it was doing, the command it ran, or
@@ -184,14 +185,17 @@ The setting arrives with background jobs (`F33`).
   the `servo run` stream and the `tui` plugin alike, so one setting keeps the two
   surfaces in agreement, and `servo run --bash-verbosity LEVEL` overrides it for one
   run without touching the setting; an unreadable value is an error naming the
-  three levels rather than quietly falling back. Planned rendering keys are
-  `tui.transcript_verbosity` (`full`/`collapsed`) and
+  three levels rather than quietly falling back. `tui.transcript_verbosity` is
+  `full` or `condensed` (the default), read from the workspace config by the TUI;
+  an unreadable value is an error naming the two modes rather than quietly
+  falling back. The remaining planned rendering key is
   `tui.components.titleline` / `tui.components.statusline` (each with `left`,
-  `center`, and `right` segment arrays); they are rejected with hints until their
-  slices ship. Host-owned keys in the same block (`disabled`, `hook_timeout_s`) are
+  `center`, and `right` segment arrays); it is rejected with a hint until its
+  slice ships. Host-owned keys in the same block (`disabled`, `hook_timeout_s`) are
   stripped before the TUI plugin reads its settings; presentation-only `tui` config
   is not passed to plugin settings, so a build without the TUI plugin linked still
-  accepts `tui.bash_verbosity`, while those host-owned keys require the TUI plugin.
+  accepts `tui.bash_verbosity` and `tui.transcript_verbosity`, while those
+  host-owned keys require the TUI plugin.
 - **Dedicated user files.** Two surfaces do not live in `config.json`:
   - Keybinds live in `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json` when
     `SERVO_HOME` is set). There is no `keybinds` config key and no project-level
@@ -331,9 +335,10 @@ owning roadmap item; they are not accepted early.
   "tui": {
     "bash_verbosity": "command",
 
-    // PLANNED F117/S446 — collapsed coalesces consecutive thinking and bash calls
-    // into one line.
-    "transcript_verbosity": "full",
+    // condensed coalesces consecutive pure thinking and working or succeeded
+    // commands into one summary line, keeping the current action visible and
+    // folding settled trailing thoughts and a following reply's closed thought.
+    "transcript_verbosity": "condensed",
 
     // PLANNED F114/S393/S430/S433 — each segment is an array.
     "components": {

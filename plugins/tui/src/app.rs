@@ -9,7 +9,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent
 use servo_agent_sdk::{
     CallId, ContentPart, Event, EventPayload, ReapOutcome, ToolCallDelta, TurnId, TurnReason, Usage,
 };
-use servo_agent_sdk::{CommandLevel, StreamItem, TurnOutcome};
+use servo_agent_sdk::{CommandLevel, StreamItem, TranscriptVerbosity, TurnOutcome};
 use std::borrow::Cow;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -174,6 +174,224 @@ pub(crate) enum ToolState {
     Stopped,
 }
 
+/// A run of transcript blocks the condensed view treats as one thing.
+///
+/// In full verbosity every block stands alone. In condensed verbosity, adjacent
+/// pure thoughts and commands that did not fail are grouped so a long working
+/// stretch can fold into one summary row.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Unit {
+    Block(usize),
+    Group { start: usize, end: usize },
+}
+
+impl Unit {
+    pub(crate) fn start(self) -> usize {
+        match self {
+            Self::Block(at) => at,
+            Self::Group { start, .. } => start,
+        }
+    }
+
+    pub(crate) fn end(self) -> usize {
+        match self {
+            Self::Block(at) => at + 1,
+            Self::Group { end, .. } => end,
+        }
+    }
+}
+
+/// The units the transcript draws at the chosen verbosity.
+pub(crate) fn units(blocks: &[Block], transcript: TranscriptVerbosity) -> Vec<Unit> {
+    if transcript == TranscriptVerbosity::Full {
+        return (0..blocks.len()).map(Unit::Block).collect();
+    }
+    let mut units = Vec::new();
+    let mut at = 0;
+    while at < blocks.len() {
+        if groupable(&blocks[at]) {
+            let start = at;
+            at += 1;
+            while at < blocks.len() && groupable(&blocks[at]) {
+                at += 1;
+            }
+            units.push(Unit::Group { start, end: at });
+        } else {
+            units.push(Unit::Block(at));
+            at += 1;
+        }
+    }
+    units
+}
+
+/// The first block of the group `at` belongs to, or `at` when it is alone.
+pub(crate) fn group_start_at(
+    blocks: &[Block],
+    transcript: TranscriptVerbosity,
+    at: usize,
+) -> usize {
+    if transcript == TranscriptVerbosity::Full || !blocks.get(at).is_some_and(groupable) {
+        return at;
+    }
+    let mut start = at;
+    while start > 0 && blocks.get(start - 1).is_some_and(groupable) {
+        start -= 1;
+    }
+    start
+}
+
+/// Whether a block belongs in a condensed working group.
+///
+/// Only pure thinking and commands that are working or succeeded may be hidden:
+/// prose is the answer the reader came for, a note or failure is news, and a
+/// stopped or failed command is what went wrong.
+pub(crate) fn groupable(block: &Block) -> bool {
+    match block {
+        Block::Reply {
+            text, reasoning, ..
+        } => text.trim().is_empty() && !reasoning.trim().is_empty(),
+        Block::Tool(tool) => matches!(
+            tool.state,
+            ToolState::Composing | ToolState::Running | ToolState::Ok
+        ),
+        _ => false,
+    }
+}
+
+fn active_member(block: &Block) -> bool {
+    match block {
+        Block::Reply {
+            running: true,
+            thinking: true,
+            ..
+        } => true,
+        Block::Tool(tool) => matches!(tool.state, ToolState::Composing | ToolState::Running),
+        _ => false,
+    }
+}
+
+/// Where the normal, unrolled rendering of `unit` begins.
+///
+/// A closed group, or one in an idle transcript, folds entirely. A group at the
+/// tail of the turn in flight keeps its newest active member rendered normally:
+/// streaming thought and running commands stay visible until the next action
+/// arrives. A settled command stays as the current result until something takes
+/// its place; a settled thought has no result of its own and folds into the
+/// summary as soon as its clock closes.
+pub(crate) fn group_normal_start(
+    blocks: &[Block],
+    busy: bool,
+    turn_start: usize,
+    unit: Unit,
+) -> usize {
+    match unit {
+        Unit::Block(at) => at,
+        Unit::Group { start, end } => {
+            let current = start.max(turn_start);
+            if busy && end == blocks.len() && current < end {
+                (current..end)
+                    .find(|&at| active_member(&blocks[at]))
+                    .or_else(|| {
+                        matches!(blocks.get(end - 1), Some(Block::Tool(_))).then_some(end - 1)
+                    })
+                    .unwrap_or(end)
+            } else {
+                end
+            }
+        }
+    }
+}
+
+/// Thinking time carried by a prose reply into the work group before it.
+///
+/// The answer stays visible in condensed mode, but its closed thought belongs to
+/// the work that produced it. When the reply is collapsed, its own `Thought for`
+/// row is folded into the preceding group summary rather than repeating it.
+pub(crate) fn carried_thought(block: &Block) -> Option<Duration> {
+    match block {
+        Block::Reply {
+            text,
+            thought: Some(wait),
+            thinking: false,
+            ..
+        } if !text.trim().is_empty() && *wait >= crate::view::THOUGHT_FLOOR => Some(*wait),
+        _ => None,
+    }
+}
+
+/// What a folded work group adds up to, including a trailing prose reply's
+/// closed thought when the answer follows the group.
+pub(crate) fn group_summary_stats(
+    blocks: &[Block],
+    busy: bool,
+    turn_start: usize,
+    unit: Unit,
+) -> Option<(Option<Duration>, usize)> {
+    let Unit::Group { start, end } = unit else {
+        return None;
+    };
+    let normal = group_normal_start(blocks, busy, turn_start, unit);
+    let (mut thought, commands) = summary_stats(blocks.get(start..normal)?).unwrap_or((None, 0));
+    if normal == end
+        && let Some(extra) = blocks.get(end).and_then(carried_thought)
+    {
+        thought = Some(thought.unwrap_or_default() + extra);
+    }
+    (thought.is_some() || commands > 0).then_some((thought, commands))
+}
+
+/// What a folded stretch of blocks adds up to: how long was thought, and how
+/// many commands finished cleanly.
+pub(crate) fn summary_stats(blocks: &[Block]) -> Option<(Option<Duration>, usize)> {
+    let mut thought = Duration::ZERO;
+    let mut commands = 0usize;
+    for block in blocks {
+        match block {
+            Block::Reply {
+                thought: Some(wait),
+                ..
+            } if *wait >= crate::view::THOUGHT_FLOOR => thought += *wait,
+            Block::Tool(tool) if tool.state == ToolState::Ok => commands += 1,
+            _ => {}
+        }
+    }
+    let thought = (!thought.is_zero()).then_some(thought);
+    (thought.is_some() || commands > 0).then_some((thought, commands))
+}
+
+/// Whether a block is one `Ctrl+O` can open.
+pub(crate) fn expandable(block: &Block) -> bool {
+    matches!(block, Block::Tool(_))
+        || matches!(
+            block,
+            Block::Reply { reasoning, .. } if !reasoning.trim().is_empty()
+        )
+}
+
+/// Whether a unit offers anything for `Ctrl+O` to open or close.
+pub(crate) fn unit_expandable(
+    blocks: &[Block],
+    busy: bool,
+    turn_start: usize,
+    transcript: TranscriptVerbosity,
+    expanded_group: Option<usize>,
+    unit: Unit,
+) -> bool {
+    match unit {
+        Unit::Block(at) => blocks.get(at).is_some_and(expandable),
+        Unit::Group { start, .. } => {
+            if transcript == TranscriptVerbosity::Full {
+                return false;
+            }
+            if expanded_group == Some(start) {
+                return true;
+            }
+            let normal = group_normal_start(blocks, busy, turn_start, unit);
+            normal > start && group_summary_stats(blocks, busy, turn_start, unit).is_some()
+        }
+    }
+}
+
 /// What the session is doing, in one phrase.
 ///
 /// The words are the three things that actually take time, and each is said only
@@ -296,6 +514,10 @@ pub(crate) struct App {
     pub(crate) queued: Vec<String>,
     /// How much of each command the transcript shows before it is expanded.
     pub(crate) commands: CommandLevel,
+    /// How much of the session's working the transcript folds into a summary.
+    pub(crate) transcript: TranscriptVerbosity,
+    /// The folded group `Ctrl+O` opened, when one is.
+    pub(crate) expanded_group: Option<usize>,
     /// The commands a line can name, as the completion list offers them.
     pub(crate) candidates: Vec<Candidate>,
     /// The row the completion list is on, the first row it shows, and the edit of
@@ -319,6 +541,12 @@ pub(crate) struct App {
     pub(crate) picker: Option<crate::picker::Picker>,
     /// The turn whose events are the ones arriving.
     turn: Option<TurnId>,
+    /// The first block that belongs to the turn in flight.
+    ///
+    /// A finished turn's last command or thought is history; only a group that
+    /// has a member at or after this index is the action the surface is showing
+    /// now, and so keeps its newest member unrolled until another action arrives.
+    pub(crate) turn_start: usize,
     pub(crate) quit: bool,
     /// How the last turn ended, which is what the process exits with.
     pub(crate) last: Option<TurnReason>,
@@ -381,11 +609,14 @@ impl App {
             committed: false,
             queued: Vec::new(),
             commands: CommandLevel::default(),
+            transcript: TranscriptVerbosity::default(),
+            expanded_group: None,
             candidates: Vec::new(),
             walk: None,
             closed: None,
             picker: None,
             turn: None,
+            turn_start: 0,
             quit: false,
             last: None,
             dirty: 0,
@@ -539,7 +770,16 @@ impl App {
 
     /// Keep `block` at the end of the transcript.
     fn push_block(&mut self, block: Block) {
-        self.mark(self.blocks.len());
+        let at = self.blocks.len();
+        let from = if self.transcript == TranscriptVerbosity::Condensed {
+            units(&self.blocks, self.transcript)
+                .last()
+                .filter(|unit| matches!(unit, Unit::Group { .. }))
+                .map_or(at, |unit| unit.start())
+        } else {
+            at
+        };
+        self.mark(from.min(at));
         self.blocks.push(block);
     }
 
@@ -736,6 +976,7 @@ impl App {
                 // person is sitting through.
                 self.set_status(Status::Working);
                 self.turn = Some(turn_id);
+                self.turn_start = self.blocks.len();
                 self.turn_since = Some(Instant::now());
                 self.turn_ms = Some(0);
                 self.thinking = None;
@@ -794,28 +1035,53 @@ impl App {
                 // The reply is authoritative: a delta lost to a lag is made good by
                 // what the response says the message was, and a retry that ends
                 // with no text at all replaces what the attempt before it streamed.
-                let at = self.reply_slot();
-                self.mark(at);
-                if let Some(Block::Reply {
-                    text: said,
-                    reasoning: thought,
-                    thought: clock,
-                    ..
-                }) = self.blocks.get_mut(at)
-                {
-                    *said = text;
-                    *thought = reasoning.unwrap_or_default();
-                    // The measured wait travels with the response, because it is the
-                    // only copy a resumed session ever sees: the deltas that measured
-                    // it live are not in the log.
-                    if let Some(thought_ms) = thought_ms {
-                        *clock = Some(Duration::from_millis(thought_ms));
+                // A tool-call-only response has no reply at all: opening an empty
+                // one would split the working group around a row nothing draws.
+                let has_reply = !text.trim().is_empty()
+                    || reasoning
+                        .as_deref()
+                        .is_some_and(|reasoning| !reasoning.trim().is_empty());
+                let existing = self
+                    .reply
+                    .filter(|&at| matches!(self.blocks.get(at), Some(Block::Reply { .. })));
+                let at = existing.or_else(|| has_reply.then(|| self.reply_slot()));
+                if let Some(at) = at {
+                    self.mark(at);
+                    if let Some(Block::Reply {
+                        text: said,
+                        reasoning: thought,
+                        thought: clock,
+                        ..
+                    }) = self.blocks.get_mut(at)
+                    {
+                        *said = text;
+                        *thought = reasoning.unwrap_or_default();
+                        // The measured wait travels with the response, because it is
+                        // the only copy a resumed session ever sees: the deltas that
+                        // measured it live are not in the log.
+                        if let Some(thought_ms) = thought_ms {
+                            *clock = Some(Duration::from_millis(thought_ms));
+                        }
                     }
+                }
+                // The response's measurement is the exact window; settling the
+                // local clock after it would replace that number with arrival
+                // time. Close the window without overwriting what the response
+                // just supplied.
+                if thought_ms.is_some() {
+                    self.thinking = None;
                 }
                 self.finish_reply();
                 true
             }
             EventPayload::ModelError { message, .. } => {
+                // The attempt stopped streaming without a response. Close the
+                // open reply and its clock before recording the failure, and
+                // withdraw calls that never started: no later event finishes them.
+                // The slot stays open because a partial reply can follow the
+                // error, and it belongs above the failure it came from.
+                self.drop_composing();
+                self.close_reply();
                 self.push_block(Block::Failure {
                     problem: format!("the model failed: {message}"),
                     hint: None,
@@ -885,6 +1151,8 @@ impl App {
                     tool.output = tail(&tool.output);
                 }
                 tool.output_whole = tool.output.len() as u64 == seen;
+                let from = group_start_at(&self.blocks, self.transcript, at);
+                self.mark(from);
                 true
             }
             EventPayload::ToolFinished {
@@ -981,6 +1249,8 @@ impl App {
                 // the one that counts that wait; a reply's is the thought it spent,
                 // and is opened by the thought itself.
                 self.set_status(Status::Working);
+                let from = group_start_at(&self.blocks, self.transcript, at);
+                self.mark(from);
                 true
             }
             // A session that was closed mid-turn leaves a process group behind,
@@ -1051,6 +1321,7 @@ impl App {
                 self.last = Some(reason);
                 if self.turn.as_ref().is_none_or(|current| current == &turn_id) {
                     self.turn = None;
+                    self.turn_start = self.blocks.len();
                     self.drop_composing();
                     self.finish_reply();
                     self.turn_since = None;
@@ -1090,7 +1361,7 @@ impl App {
     /// the words rather than in a block of its own that the words then follow.
     fn thought_text(&mut self) -> &mut String {
         let at = self.reply_slot();
-        self.mark(at);
+        self.mark(group_start_at(&self.blocks, self.transcript, at));
         // Each stretch of reasoning is its own window. A turn thinks, acts, and
         // thinks again, and a thought that opens while the last one is still open
         // is the same thought still being written; one that opens after the model
@@ -1271,12 +1542,36 @@ impl App {
 
     /// Take one block out, keeping every saved block index naming its own block.
     fn remove_block(&mut self, at: usize) {
+        let group = group_start_at(&self.blocks, self.transcript, at);
         self.blocks.remove(at);
         self.reply = shifted(self.reply, at);
         self.expanded_reply = shifted(self.expanded_reply, at);
+        if self.expanded_group == Some(at) {
+            self.expanded_group = None;
+        } else {
+            self.expanded_group = shifted(self.expanded_group, at);
+        }
         self.command = shifted(self.command, at);
-        self.mark(at);
+        if self.turn_start > at {
+            self.turn_start -= 1;
+        }
+        self.mark(group.min(at));
         self.refresh_frozen();
+    }
+
+    /// Stop the reply that is streaming without closing its slot.
+    fn close_reply(&mut self) {
+        self.settle_thought();
+        if let Some(at) = self.reply {
+            self.mark(group_start_at(&self.blocks, self.transcript, at));
+            if let Some(Block::Reply {
+                running, thinking, ..
+            }) = self.blocks.get_mut(at)
+            {
+                *running = false;
+                *thinking = false;
+            }
+        }
     }
 
     /// The reply is over: it keeps its text, and the next one gets its own block.
@@ -1285,13 +1580,7 @@ impl App {
     /// makes the call runnable, and the pre-tool hooks between the two can take a
     /// moment. Only what the turn leaves behind is taken back.
     fn finish_reply(&mut self) {
-        self.settle_thought();
-        if let Some(at) = self.reply {
-            self.mark(at);
-            if let Some(Block::Reply { running, .. }) = self.blocks.get_mut(at) {
-                *running = false;
-            }
-        }
+        self.close_reply();
         self.reply = None;
     }
 
@@ -1306,6 +1595,11 @@ impl App {
             return;
         }
         self.mark(at);
+        let in_group = self.expanded_group.is_some_and(|start| {
+            units(&self.blocks, self.transcript).iter().any(|unit| {
+                matches!(unit, Unit::Group { start: group, end } if *group == start && *group <= at && at < *end)
+            })
+        });
         if at + 1 == self.blocks.len() {
             self.remove_block(at);
         } else if let Some(Block::Reply {
@@ -1334,6 +1628,9 @@ impl App {
                 self.command = None;
             }
         }
+        if in_group {
+            self.expanded_group = None;
+        }
     }
 
     /// Where the reply being written goes, appending one when it is not open.
@@ -1343,16 +1640,16 @@ impl App {
         {
             return at;
         }
-        self.mark(self.blocks.len());
-        self.blocks.push(Block::Reply {
+        let at = self.blocks.len();
+        self.push_block(Block::Reply {
             text: String::new(),
             reasoning: String::new(),
             running: true,
             thought: None,
             thinking: false,
         });
-        self.reply = Some(self.blocks.len() - 1);
-        self.blocks.len() - 1
+        self.reply = Some(at);
+        at
     }
 
     /// The block `call_id` names, if the call it names is still running.
@@ -1500,6 +1797,7 @@ impl App {
     pub(crate) fn finished(&mut self, outcome: &TurnOutcome) {
         self.last = Some(outcome.reason);
         self.turn = None;
+        self.turn_start = self.blocks.len();
         self.status = Status::Idle;
         self.abandoned();
     }
@@ -1512,6 +1810,7 @@ impl App {
     pub(crate) fn unreported(&mut self) {
         self.last = Some(TurnReason::Error);
         self.turn = None;
+        self.turn_start = self.blocks.len();
         self.status = Status::Idle;
         self.abandoned();
     }
@@ -1816,11 +2115,42 @@ impl App {
     /// was open before. The block that opens reads the end of its capture, which
     /// is the part a failure is in.
     fn toggle_output(&mut self) {
-        let Some(at) = self.command.filter(|&at| match self.blocks.get(at) {
-            Some(Block::Tool(_)) => true,
-            Some(Block::Reply { reasoning, .. }) => !reasoning.trim().is_empty(),
-            _ => false,
-        }) else {
+        let Some(at) = self.command else {
+            return;
+        };
+        let Some(unit) = units(&self.blocks, self.transcript)
+            .into_iter()
+            .find(|unit| unit.start() == at)
+        else {
+            return;
+        };
+        if let Unit::Group { start, .. } = unit {
+            if self.expanded_group == Some(start) {
+                self.expanded_group = None;
+                self.mark(start);
+                self.refresh_frozen();
+                return;
+            }
+            if !unit_expandable(
+                &self.blocks,
+                self.status.busy(),
+                self.turn_start,
+                self.transcript,
+                self.expanded_group,
+                unit,
+            ) {
+                return;
+            }
+            self.collapse_expanded();
+            self.mark(start);
+            self.expanded_group = Some(start);
+            self.refresh_frozen();
+            return;
+        }
+        let Some(at) = self
+            .command
+            .filter(|&at| self.blocks.get(at).is_some_and(expandable))
+        else {
             return;
         };
         let open = match self.blocks.get(at) {
@@ -1870,6 +2200,9 @@ impl App {
             }
         }
         if let Some(at) = self.expanded_reply.take() {
+            from.get_or_insert(at);
+        }
+        if let Some(at) = self.expanded_group.take() {
             from.get_or_insert(at);
         }
         if let Some(at) = from {
@@ -2109,7 +2442,9 @@ mod tests {
         TurnId,
     };
     fn app() -> App {
-        App::new("a/model".to_owned(), History::at(None))
+        let mut app = App::new("a/model".to_owned(), History::at(None));
+        app.transcript = TranscriptVerbosity::Full;
+        app
     }
 
     /// The title row names the workspace the session runs in, not the directory
@@ -4422,5 +4757,270 @@ last line\n",
         assert!(long.starts_with(&bounded));
         assert_eq!(bounded.lines().count(), 1);
         assert_eq!(head("first\nsecond"), "first");
+    }
+
+    fn condensed() -> App {
+        let mut app = app();
+        app.transcript = TranscriptVerbosity::Condensed;
+        app
+    }
+
+    fn reply_event(reasoning: Option<&str>, text: &str, thought_ms: Option<u64>) -> StreamItem {
+        event(EventPayload::ModelResponse {
+            req_id: ReqId::from("r1".to_owned()),
+            msg_id: MsgId::from("m1".to_owned()),
+            reasoning: reasoning.map(ToOwned::to_owned),
+            text: text.to_owned(),
+            tool_calls: Vec::new(),
+            finish_reason: FinishReason::new(FinishReason::STOP),
+            usage: Usage::default(),
+            latency_ms: 1,
+            thought_ms,
+            raw_blob: BlobRef::new(""),
+            interrupted: false,
+        })
+    }
+
+    fn turn_started(id: &str) -> StreamItem {
+        event(EventPayload::TurnStarted {
+            turn_id: TurnId::from(id.to_owned()),
+        })
+    }
+
+    fn turn_finished(id: &str) -> StreamItem {
+        event(EventPayload::TurnFinished {
+            turn_id: TurnId::from(id.to_owned()),
+            reason: TurnReason::Completed,
+            stopped_by: None,
+        })
+    }
+
+    /// Condensed groups are contiguous pure thoughts and clean commands only:
+    /// prose, a failure, and anything else the reader asked to see split them.
+    #[test]
+    fn condensed_units_group_only_working_blocks() {
+        let mut app = condensed();
+        app.apply(reply_event(Some("think"), "", Some(1_200)));
+        app.apply(started("c1"));
+        app.apply(finished("c1", Some(0), "ok\n"));
+        app.apply(reply_event(None, "the answer", None));
+        app.apply(started("c2"));
+        app.apply(finished("c2", Some(1), "bad\n"));
+        assert_eq!(
+            units(&app.blocks, app.transcript),
+            vec![
+                Unit::Group { start: 0, end: 2 },
+                Unit::Block(2),
+                Unit::Block(3),
+            ]
+        );
+    }
+
+    /// The newest live action of the turn in flight stays normal; settled
+    /// thoughts and its predecessors fold into the summary. Once the turn ends
+    /// the group folds whole, and a turn started after it does not steal the old
+    /// action back as current.
+    #[test]
+    fn only_the_turn_in_flight_has_a_current_action() {
+        let mut app = condensed();
+        app.apply(turn_started("t1"));
+        app.apply(reply_event(Some("think"), "", Some(1_200)));
+        let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+        assert_eq!(
+            group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+            1,
+            "a settled thought folds at once rather than staying current"
+        );
+        app.apply(started("c1"));
+        let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+        assert_eq!(
+            group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+            1,
+            "the thought folded when the command arrived"
+        );
+        app.apply(finished("c1", Some(0), "ok\n"));
+        let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+        assert_eq!(
+            group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+            1,
+            "the settled command is still the current action of the turn"
+        );
+        app.apply(turn_finished("t1"));
+        let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+        assert_eq!(
+            group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+            2,
+            "a closed turn folds its whole group"
+        );
+
+        app.apply(turn_started("t2"));
+        let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+        assert_eq!(
+            group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+            2,
+            "the prior turn is history before the next action arrives"
+        );
+        app.apply(started("c2"));
+        let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+        assert_eq!(
+            group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+            2,
+            "the new action is current; the prior group is its summary"
+        );
+    }
+
+    /// `Ctrl+O` opens one group and closes it on the same key; a running lone
+    /// command is not something to open.
+    #[test]
+    fn ctrl_o_toggles_an_expandable_group_but_not_a_running_command() {
+        let mut app = condensed();
+        app.apply(reply_event(Some("think"), "", Some(1_200)));
+        app.apply(started("c1"));
+        app.apply(finished("c1", Some(0), "ok\n"));
+        app.apply(turn_finished("t1"));
+        app.command = Some(0);
+        app.toggle_output();
+        assert_eq!(app.expanded_group, Some(0));
+        app.toggle_output();
+        assert_eq!(app.expanded_group, None);
+
+        let mut running = condensed();
+        running.apply(started("c1"));
+        running.command = Some(0);
+        running.toggle_output();
+        assert_eq!(running.expanded_group, None);
+        assert!(!tools(&running)[0].expanded);
+    }
+
+    /// Removing any block of a group dirties the group from its head, and
+    /// removing the opened head drops the expansion with it.
+    #[test]
+    fn removing_a_group_member_invalidates_the_whole_group() {
+        let mut app = condensed();
+        app.apply(reply_event(Some("think"), "", Some(1_200)));
+        app.apply(started("c1"));
+        app.apply(finished("c1", Some(0), "ok\n"));
+        app.expanded_group = Some(0);
+        app.dirty = app.blocks.len();
+        app.remove_block(1);
+        assert_eq!(app.dirty, 0, "the group head is rebuilt");
+        assert_eq!(app.expanded_group, Some(0));
+
+        app.dirty = app.blocks.len();
+        app.remove_block(0);
+        assert_eq!(app.dirty, 0);
+        assert_eq!(app.expanded_group, None);
+    }
+
+    #[test]
+    fn a_settled_tail_thought_folds_into_the_work_summary() {
+        let mut app = condensed();
+        app.apply(turn_started("t1"));
+        app.apply(thought("weigh the change"));
+        app.apply(reply_event(Some("weigh the change"), "", Some(6_000)));
+        assert!(
+            matches!(
+                app.blocks[0],
+                Block::Reply {
+                    thought: Some(thought),
+                    ..
+                } if thought == Duration::from_secs(6)
+            ),
+            "the response's clock survives settling the live thought"
+        );
+        for index in 0..5 {
+            let id = format!("c{index}");
+            app.apply(started(&id));
+            app.apply(finished(&id, Some(0), "ok\n"));
+        }
+        app.apply(thought("check the result"));
+        let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+        assert_eq!(
+            group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+            app.blocks.len() - 1,
+            "a streaming thought is the current action"
+        );
+
+        app.apply(reply_event(Some("check the result"), "", Some(576)));
+        let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+        assert_eq!(
+            group_normal_start(&app.blocks, app.status.busy(), app.turn_start, unit),
+            app.blocks.len(),
+            "a settled tail thought folds into the summary"
+        );
+        assert_eq!(
+            group_summary_stats(&app.blocks, app.status.busy(), app.turn_start, unit),
+            Some((Some(Duration::from_millis(6_576)), 5))
+        );
+        assert!(matches!(
+            app.blocks.last(),
+            Some(Block::Reply {
+                thought: Some(thought),
+                thinking: false,
+                ..
+            }) if *thought == Duration::from_millis(576)
+        ));
+    }
+
+    #[test]
+    fn a_tool_call_only_response_without_a_thought_opens_no_reply_block() {
+        let mut app = condensed();
+        app.apply(turn_started("t1"));
+        app.apply(reply_event(None, "", None));
+        assert!(app.blocks.is_empty());
+        assert_eq!(app.reply, None);
+
+        app.apply(started("c1"));
+        assert!(matches!(app.blocks.as_slice(), [Block::Tool(_)]));
+    }
+
+    #[test]
+    fn a_model_error_closes_the_stream_and_keeps_a_partial_reply_above_the_failure() {
+        let mut app = condensed();
+        app.apply(turn_started("t1"));
+        app.apply(thought("working it out"));
+        assert!(thinking_of(&app));
+        app.apply(delta("partial answer"));
+        app.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
+        assert!(matches!(
+            app.blocks.last(),
+            Some(Block::Tool(tool)) if tool.state == ToolState::Composing
+        ));
+
+        app.apply(event(EventPayload::ModelError {
+            req_id: ReqId::from("r1".to_owned()),
+            error_kind: ErrorKind::new(ErrorKind::STREAM),
+            status: None,
+            message: "connection lost".to_owned(),
+        }));
+        assert_eq!(app.blocks.len(), 2, "the unstarted call was withdrawn");
+        assert!(matches!(
+            app.blocks[0],
+            Block::Reply {
+                running: false,
+                thinking: false,
+                ..
+            }
+        ));
+        assert!(matches!(app.blocks[1], Block::Failure { .. }));
+
+        app.apply(reply_event(
+            Some("working it out"),
+            "partial answer",
+            Some(1_200),
+        ));
+        assert_eq!(app.blocks.len(), 2);
+        assert!(matches!(
+            &app.blocks[0],
+            Block::Reply {
+                text,
+                thought: Some(thought),
+                running: false,
+                thinking: false,
+                ..
+            } if text == "partial answer" && *thought == Duration::from_millis(1_200)
+        ));
+        assert!(matches!(app.blocks[1], Block::Failure { .. }));
+        assert_eq!(app.reply, None);
     }
 }

@@ -247,6 +247,7 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     // only here: `started` read it from the directory the command was typed in,
     // and that is the wrong project whenever one is resumed from another.
     start.commands = app::commands_at(at.as_deref().map(Path::new));
+    start.transcript = app::transcript_at(at.as_deref().map(Path::new));
     let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),

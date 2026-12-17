@@ -29,7 +29,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::CommandLevel;
+use servo_agent_sdk::{CommandLevel, TranscriptVerbosity};
 
 use files::Origins;
 
@@ -206,6 +206,8 @@ impl Default for SandboxConfig {
 pub struct TuiConfig {
     /// `description`, `command`, or `output`.
     pub bash_verbosity: CommandLevel,
+    /// `full` or `condensed`.
+    pub transcript_verbosity: TranscriptVerbosity,
 }
 
 /// Timeouts and truncation for the `bash` tool.
@@ -2103,6 +2105,48 @@ mod tests {
                 .expect("no tui table is the default")
                 .bash_verbosity,
             CommandLevel::default()
+        );
+    }
+
+    #[test]
+    fn a_transcript_verbosity_is_read_and_a_wrong_one_names_both_values() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"tui": {"transcript_verbosity": "full"}}"#,
+        )]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let tui = load_tui_config(&sources).expect("a surface needs no model");
+        assert_eq!(tui.transcript_verbosity, TranscriptVerbosity::Full);
+
+        let dir = tree(&[]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        assert_eq!(
+            load_tui_config(&sources)
+                .expect("no tui table is the default")
+                .transcript_verbosity,
+            TranscriptVerbosity::Condensed
+        );
+
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"tui": {"transcript_verbosity": "summary"}}"#,
+        )]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let error = load_tui_config(&sources).expect_err("no such verbosity");
+        assert!(
+            error.problem().contains(
+                "tui.transcript_verbosity is `summary`, which is not a transcript verbosity"
+            ),
+            "{}",
+            error.problem()
+        );
+        assert!(
+            error.hint().contains("full, condensed"),
+            "the hint lists the levels there are: {}",
+            error.hint()
         );
     }
 

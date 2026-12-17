@@ -16,7 +16,7 @@ servo
 
 Type a task and press `Enter`. A good first prompt asks for a read-only overview of the project folder, such as where the tests live.
 
-As Servo works, completed commands and their output appear in the transcript according to your `tui.bash_verbosity` setting. The model's reply streams in until the turn finishes.
+As Servo works, completed commands and their output appear in the transcript according to your `tui.bash_verbosity` setting, and `tui.transcript_verbosity` controls whether consecutive thoughts and working commands fold into one summary row (the default `condensed`) or each draw as a block (`full`). The current action stays visible, and the model's reply streams in until the turn finishes.
 
 <TuiMock
   cwd="~/projects/todo-api"

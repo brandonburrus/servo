@@ -202,6 +202,7 @@ impl Interactive {
             app.opened(&info.cwd);
         }
         app.commands = start.commands;
+        app.transcript = start.transcript;
         let folded = Instant::now();
         app.replay(drain(&mut stream), &warnings);
         // A task the command line named is the session's first turn, sent the way a
@@ -608,6 +609,7 @@ async fn switch(
     // and a fresh `History::load()` would drop it.
     let history = std::mem::replace(&mut shared.app().history, History::at(None)).carried();
     let mut app = App::new(model, history);
+    app.transcript = shared.app().transcript;
     if let Some(info) = &info {
         app.opened(&info.cwd);
     }

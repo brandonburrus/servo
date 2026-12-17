@@ -31,10 +31,13 @@ because Servo does not issue a full filesystem barrier on every append.
 
 Transient events are broadcast to live subscribers and never written to disk.
 `model.delta` streams model tokens as they arrive, and `tool.output` streams
-command output while it runs. While redaction is active, `model.delta` events are
-buffered until the attempt ends, then emitted as redacted whole-field deltas so
-a secret split across chunks cannot be shown; the committed `model.response` is
-also redacted. A later committed event captures
+command output while it runs. While redaction is active, reply text and reasoning
+`model.delta` events still stream incrementally: each chunk is emitted with the
+longest safe prefix the redactor can release, holding back only a tail that may
+still complete a secret, so a secret split across chunks cannot be shown.
+Tool-call id and name metadata is streamed as it arrives so the live row opens,
+while argument fragments are buffered until the attempt ends and then emitted
+redacted; the committed `model.response` is also redacted. A later committed event captures
 the result: the parsed reply in `model.response` and the bounded output in
 `tool.finished`. Reconnecting to `events.jsonl` never replays token deltas or
 partial command output.
@@ -85,8 +88,10 @@ A normal turn follows a fixed event sequence:
    and API names, encoder version, wire model ID, `message_ids` the transcript
    held, tool list reference, params, prompt hash, and the encoded body's
    SHA-256 and length.
-3. The model streams `model.delta` events (buffered and emitted redacted after
-   the attempt while redaction is active).
+3. The model streams `model.delta` events (while redaction is active, text and
+   reasoning stream as safe redacted prefixes; tool-call id and name metadata
+   is streamed as it arrives while argument fragments are buffered and emitted
+   redacted after the attempt).
    Retries append `model.retry` between attempts. A final failure appends
    `model.error`.
 4. `model.response` records the parsed reply, its tool calls, finish reason,

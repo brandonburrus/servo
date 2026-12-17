@@ -85,6 +85,7 @@ static PLUGIN: Node =
 
 static TUI: Node = Node::Object(&[
     ("bash_verbosity", Node::String),
+    ("transcript_verbosity", Node::String),
     ("disabled", Node::Bool),
     ("hook_timeout_s", Node::Integer),
 ]);
@@ -520,11 +521,6 @@ fn removed_hint(path: &str) -> Option<&'static str> {
                  arrays; the old title_left/status_left keys are gone",
             ),
             "submit_while_running" => Some("submit-while-running is planned for F92 / S297"),
-            "transcript_verbosity" => Some(
-                "transcript verbosity is planned for F117 / S446: \"full\" (default) keeps \
-                 per-block rendering, \"collapsed\" coalesces consecutive thinking and bash calls \
-                 into one summary row such as `Thought for 1.5s and executed 3 commands`",
-            ),
             "title_left" | "status_left" => Some(
                 "this key was replaced by `tui.components.titleline` / \
                  `tui.components.statusline`, each with `left`, `center`, and `right` arrays",
@@ -735,11 +731,7 @@ mod tests {
         user(json!({ "tui": { "bash_verbosity": "command", "disabled": false, "hook_timeout_s": 5 } }))
             .expect("current TUI keys are accepted");
 
-        for (key, owner) in [
-            ("components", "titleline"),
-            ("transcript_verbosity", "F117"),
-            ("submit_while_running", "F92"),
-        ] {
+        for (key, owner) in [("components", "titleline"), ("submit_while_running", "F92")] {
             let error = user(json!({ "tui": { key: {} } })).expect_err("planned TUI key");
             assert_eq!(
                 error.problem(),

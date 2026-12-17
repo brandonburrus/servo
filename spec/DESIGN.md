@@ -349,12 +349,14 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   not make every tick cost its whole history. Once a block settles it folds to
   its compact finished form; `Ctrl+O` shows one expanded block in full, with no
   clamp, and the viewport is what keeps it on screen.
-- **One expanded block at a time.** `Ctrl+O` targets the newest expandable block
-  the visible window holds — a command block or a reply's finished thought —
-  opening it and closing whatever was open, because a reader asking for detail is
-  not asking to turn the transcript into a log. `Esc` closes it. While the view
-  is frozen, expanding or collapsing refreshes the snapshot so the change is
-  visible without losing the scroll position or the unseen count.
+- **One expanded block at a time.** `Ctrl+O` targets the newest expandable unit
+  the visible window holds — a command block, a reply's finished thought, or a
+  folded condensed group — opening it and closing whatever was open, because a
+  reader asking for detail is not asking to turn the transcript into a log. `Esc`
+  closes it. While the view is frozen, expanding or collapsing refreshes the
+  snapshot so the change is visible without losing the scroll position or the
+  unseen count. A condensed group opens to its summary and its members; its
+  members are not separately expandable while the group is open.
 
 ### Your turn
 
@@ -690,18 +692,58 @@ inferred from the words, and the two never trade places.
   the output rather than a row saying where it went: a path in the middle of a
   row is chrome that spends the summary's cells, and it names the file rather
   than being it. `Ctrl+O` is the shorter way to the same output. **`Ctrl+O`
-  toggles the newest expandable block the transcript is showing** — a command
-  block or a reply's finished thought, the newest one while the latest rows are
-  on screen and the older one it has been scrolled back to, because the block the
-  eye is on is the block the reader means — and `Esc` closes the expanded block.
-  One block at a time, because a reader who wants one command's output or one
-  thought is not asking to turn the transcript into a log.
+  toggles the newest expandable unit the transcript is showing** — a command
+  block, a reply's finished thought, or a folded condensed group, the newest one
+  while the latest rows are on screen and the older one it has been scrolled back
+  to, because the unit the eye is on is the unit the reader means — and `Esc`
+  closes it. One unit at a time, because a reader who wants one command's output,
+  one thought, or one group's detail is not asking to turn the transcript into a
+  log.
 - **Level:** `tui.bash_verbosity` = `description`, `command` (default) or `output`;
   `--bash-verbosity LEVEL` overrides it. A failure always shows its output, because the
   output is the failure. At `description`, successive command blocks sit directly
   against one another with no blank row between them: with the command hidden
   they are a list of the model's labels, and the page keeps its blank rows around
   turns, replies, notes, and the calls' neighbours at other levels.
+
+### Transcript verbosity
+
+- **Level:** `tui.transcript_verbosity` = `full` or `condensed` (default). The
+  TUI reads it from the workspace config; `servo run` is unchanged, and an
+  unreadable value is an error naming both modes. `full` draws every block as
+  described above. Condensed keeps the reader on the work rather than every step:
+  a long turn of thinking and successful commands should read as a short account
+  of what was done, while the answer and anything that went wrong stay in full.
+- **What groups:** contiguous pure-thinking replies (reasoning with no prose) and
+  commands that are composing, running, or finished successfully fold into one
+  unit. Model prose, notes, slash output, user turns, and failed or stopped
+  commands stay visible and split groups; a failure is never hidden behind a
+  summary, because the failure is the news.
+- **The current action stays normal.** While a turn is in flight, a group at the
+  tail of the turn keeps its newest active member rendered as it always is; when
+  the next action arrives, the previous one rolls into the summary row. A closed
+  or idle turn, and every group from a prior turn, folds whole. A settled
+  trailing pure-thinking member also folds into the summary immediately rather
+  than waiting for the next action. When prose answers a group after a closed
+  thought, that thought folds into the preceding group's summary and the prose
+  does not repeat its `Thought for` row unless the group is expanded. The summary row
+  sits at the group's head in the thought heading's `DIM` italic style behind
+  `◌`, with no clock: `Thought for <total> and ran <N> commands` when both halves
+  are present, `Thought for <total>` for thinking alone, and `Ran <N> commands`
+  for commands alone, with `1 command` singular. Total is the sum of recorded
+  thought windows at or above the thought floor, and commands counts settled
+  successes; when neither half is drawable no row is drawn. Grouping never crosses
+  a visible block, so the transcript keeps its ordering.
+- **Expanding a group:** `Ctrl+O` opens one group at a time to its summary row
+  followed by every member in normal layout; the members are not individually
+  expandable while open, and `Esc` closes the group. A lone running command is
+  not a folded group and does not open. Expanding a group restores its member
+  commands at `tui.bash_verbosity`, not their full output; full mode keeps
+  per-command `Ctrl+O` output expansion.
+- **Frozen views:** expanding or collapsing a group refreshes a frozen snapshot
+  while preserving the reader's scroll position and unseen count; the unseen
+  count is the sum of the members' arrival rows, so folding does not lose rows
+  the reader has not seen.
 
 ### The readout, the title row and the status row
 

@@ -596,6 +596,7 @@ mod tests {
     fn the_command_level_is_the_flag_or_the_setting_and_never_the_flag_default() {
         let configured = TuiConfig {
             bash_verbosity: CommandLevel::Output,
+            ..TuiConfig::default()
         };
         assert_eq!(
             command_level(None, &configured),

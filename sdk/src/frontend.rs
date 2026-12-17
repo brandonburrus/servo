@@ -25,6 +25,48 @@ pub struct FrontendStart {
     pub task: Option<String>,
     /// How much of a command a surface shows without being asked.
     pub commands: CommandLevel,
+    /// How much of a session's working a surface folds into a summary.
+    pub transcript: TranscriptVerbosity,
+}
+
+/// How much of a session's working the terminal surface shows.
+///
+/// `Full` draws every block on its own. `Condensed` folds contiguous pure
+/// thinking and running commands into one summary row, leaving the newest
+/// action on screen until the next one arrives.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TranscriptVerbosity {
+    /// Every block is drawn on its own, as it always has been.
+    Full,
+    /// Contiguous thinking and command work folds into a summary row.
+    #[default]
+    Condensed,
+}
+
+impl TranscriptVerbosity {
+    /// Every level, from the most complete to the most compact.
+    pub const ALL: [Self; 2] = [Self::Full, Self::Condensed];
+
+    /// The level a config value names, or `None` when it names no level.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|level| level.as_str() == name)
+    }
+
+    /// The name config and an error message spell this level with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Condensed => "condensed",
+        }
+    }
+}
+
+impl fmt::Display for TranscriptVerbosity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// How much of a command a surface shows by default.

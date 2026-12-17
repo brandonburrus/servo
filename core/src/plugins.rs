@@ -19,7 +19,7 @@ use servo_agent_sdk::PluginRef;
 use servo_agent_sdk::{
     API_VERSION, CommandSpec, ContentPart, Contributions, Error, Manifest, Message, ModelRequest,
     Plugin, PluginConfig, Redactor, RegisteredCommand, RegisteredHook, Registry, Result,
-    SecretStore, ToolCall,
+    SecretStore, StreamRedaction, ToolCall,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -623,6 +623,14 @@ impl RedactionPass {
         }
         *text = redaction.text;
         true
+    }
+
+    /// Redact a prefix that is safe to stream before the field is complete.
+    pub(crate) fn stream(&self, text: &str) -> StreamRedaction {
+        if text.is_empty() {
+            return StreamRedaction::default();
+        }
+        self.redactor.redact_stream(text, &self.known)
     }
 
     /// Redact an optional string in place.

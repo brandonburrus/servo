@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::CommandLevel;
+use servo_agent_sdk::{CommandLevel, TranscriptVerbosity};
 
 use super::error::ConfigError;
 use super::files::{KeyPath, Origins};
@@ -184,6 +184,32 @@ fn extract_tui(merged: &Value, origins: &Origins) -> Result<TuiConfig, ConfigErr
                 format!(
                     "use one of: {}",
                     CommandLevel::ALL
+                        .iter()
+                        .map(|level| level.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            )
+        })?;
+    }
+    if let Some(block) = merged.get("tui")
+        && let Some(level) = string_field(
+            block,
+            "transcript_verbosity",
+            origins,
+            &key("tui.transcript_verbosity"),
+        )?
+    {
+        tui.transcript_verbosity = TranscriptVerbosity::parse(&level).ok_or_else(|| {
+            located(
+                origins,
+                &key("tui.transcript_verbosity"),
+                format!(
+                    "tui.transcript_verbosity is `{level}`, which is not a transcript verbosity"
+                ),
+                format!(
+                    "use one of: {}",
+                    TranscriptVerbosity::ALL
                         .iter()
                         .map(|level| level.as_str())
                         .collect::<Vec<_>>()

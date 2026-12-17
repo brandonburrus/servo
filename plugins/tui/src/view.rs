@@ -25,11 +25,15 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::ansi;
-use crate::app::{App, Block, NoteKind, Status, Tool, ToolState};
+use crate::app::{
+    App, Block, NoteKind, Status, Tool, ToolState, Unit, carried_thought, group_normal_start,
+    group_summary_stats, unit_expandable, units,
+};
 use crate::menu::Menu;
 use crate::palette_style::PaletteStyle;
 use crate::picker::Picker;
 use servo_agent_sdk::CommandLevel;
+use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::Usage;
 use servo_agent_sdk::palette::{Palette, Role};
 
@@ -106,6 +110,12 @@ pub(crate) struct View<'a> {
     pub(crate) frozen_high: usize,
     /// The reply whose reasoning is expanded, when one is.
     pub(crate) expanded_reply: Option<usize>,
+    /// How much of the transcript is folded into working groups.
+    pub(crate) transcript: TranscriptVerbosity,
+    /// The folded group `Ctrl+O` opened, when one is.
+    pub(crate) expanded_group: Option<usize>,
+    /// The first block belonging to the turn in flight.
+    pub(crate) turn_start: usize,
 }
 
 impl<'a> From<&'a App> for View<'a> {
@@ -135,6 +145,9 @@ impl<'a> From<&'a App> for View<'a> {
             unseen: app.unseen,
             frozen_high: app.frozen_high,
             expanded_reply: app.expanded_reply,
+            transcript: app.transcript,
+            expanded_group: app.expanded_group,
+            turn_start: app.turn_start,
         }
     }
 }
@@ -189,16 +202,26 @@ pub(crate) struct Snapshot {
     width: usize,
     blocks: Vec<Vec<Line<'static>>>,
     expandable: Vec<bool>,
+    /// The block index each drawn unit starts at, so `Ctrl+O` opens the unit the
+    /// reader is looking at even after the live transcript has moved on.
+    starts: Vec<usize>,
     /// The rows the transcript had arrived in when it was frozen.
     arrived: usize,
 }
 
 impl Snapshot {
-    fn new(blocks: &[Vec<Line<'static>>], live: &[Block], width: usize, arrived: usize) -> Self {
+    fn new(
+        blocks: &[Vec<Line<'static>>],
+        layout: &[Unit],
+        opens: &[bool],
+        width: usize,
+        arrived: usize,
+    ) -> Self {
         Self {
             width,
             blocks: blocks.to_vec(),
-            expandable: live.iter().map(expandable).collect(),
+            expandable: opens.to_vec(),
+            starts: layout.iter().map(|unit| unit.start()).collect(),
             arrived,
         }
     }
@@ -210,15 +233,6 @@ impl Snapshot {
     fn opens(&self, at: usize) -> bool {
         self.expandable.get(at).copied().unwrap_or(false)
     }
-}
-
-/// Whether a block is one `Ctrl+O` can open.
-fn expandable(block: &Block) -> bool {
-    matches!(block, Block::Tool(_))
-        || matches!(
-            block,
-            Block::Reply { reasoning, .. } if !reasoning.trim().is_empty()
-        )
 }
 
 pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
@@ -591,7 +605,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     // block; the two-cell hang a prompt is drawn under lives inside its own rows.
     let width = area.width.max(1) as usize;
     let height = area.height as usize;
-    // Built again from the first block that changed: an idle screen redraws on
+    // Built again from the first unit that changed: an idle screen redraws on
     // every tick, and parsing and highlighting every reply in the log to show
     // rows that are already known is what a long session cannot afford.
     let scratch;
@@ -605,14 +619,34 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     let mut rendered = cache.borrow_mut();
     let ink = Ink::new(view.palette);
     let live_limit = (frame.area().height as usize / 2).max(THOUGHT_ROWS);
+    let layout = units(view.blocks, view.transcript);
+    let busy = view.status.busy();
+    let expandable: Vec<bool> = layout
+        .iter()
+        .map(|&unit| {
+            unit_expandable(
+                view.blocks,
+                busy,
+                view.turn_start,
+                view.transcript,
+                view.expanded_group,
+                unit,
+            )
+        })
+        .collect();
     let (live_blocks, live_arrived) = rendered.frame(
         view.blocks,
+        &layout,
         width,
         view.dirty,
         ink,
         view.commands,
         live_limit,
         view.expanded_reply,
+        view.transcript,
+        view.expanded_group,
+        busy,
+        view.turn_start,
     );
     let live_total: usize = live_blocks.iter().map(Vec::len).sum::<usize>() + 1;
     let bottom_of = |total: usize| match (total > height, height > 1) {
@@ -655,7 +689,13 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
             if top >= live_bottom {
                 (live_blocks, live_total, live_bottom, true, None)
             } else {
-                freeze = Some(Snapshot::new(live_blocks, view.blocks, width, live_arrived));
+                freeze = Some(Snapshot::new(
+                    live_blocks,
+                    &layout,
+                    &expandable,
+                    width,
+                    live_arrived,
+                ));
                 high = live_arrived;
                 unseen = view.unseen;
                 (live_blocks, live_total, top, false, None)
@@ -688,25 +728,34 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     let animates = kept.is_none();
     for (index, block) in blocks.iter().enumerate() {
         if animates
-            && matches!(
-                view.blocks.get(index),
-                Some(Block::Reply { running: true, .. })
-            )
+            && layout.get(index).is_some_and(|unit| {
+                view.blocks[unit.start()..unit.end()]
+                    .iter()
+                    .any(|block| matches!(block, Block::Reply { running: true, .. }))
+            })
         {
             running = Some((at, block.len()));
         }
         let block_end = at + block.len();
-        // The newest expandable block the window holds, found while the rows are
-        // counted: nothing else knows where a block sits on the screen. A window
-        // that ends inside the gap above a block holds none of it, and the block it
+        // The newest expandable unit the window holds, found while the rows are
+        // counted: nothing else knows where a unit sits on the screen. A window
+        // that ends inside the gap above a unit holds none of it, and the unit it
         // would toggle is off screen while an older one is not.
         let opens = at + gap(block) < end;
         let can_open = match kept {
             Some(snapshot) => snapshot.opens(index),
-            None => view.blocks.get(index).is_some_and(expandable),
+            None => expandable.get(index).copied().unwrap_or(false),
         };
-        if can_open && block_end > top && opens {
-            command = Some(index);
+        let target = match kept {
+            Some(snapshot) => snapshot.starts.get(index).copied(),
+            None => layout.get(index).map(|unit| unit.start()),
+        };
+        if can_open
+            && block_end > top
+            && opens
+            && let Some(target) = target
+        {
+            command = Some(target);
         }
         if block_end <= top {
             at = block_end;
@@ -729,11 +778,6 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     if let Some((start, len)) = running
         && start >= top
     {
-        // Rows are counted from `top`, and `visible` may start with the marker that
-        // says the view is scrolled: without its row added to both ends of the slice
-        // the mark a one-row reply carries at the very bottom of the window falls
-        // just past where the slice stops, and the wedge sits at its first frame for
-        // as long as the transcript fills the viewport.
         let lead = visible.len() - (end - top);
         let from = start - top + lead;
         let end = (start + len - top + lead).min(visible.len());
@@ -853,15 +897,28 @@ pub(crate) struct Rendered {
     commands: CommandLevel,
     live: usize,
     expanded: Option<usize>,
+    transcript: TranscriptVerbosity,
+    expanded_group: Option<usize>,
+    busy: bool,
+    turn_start: usize,
+    /// The units the cached rows were built for, in order.
+    layout: Vec<Unit>,
     blocks: Vec<Vec<Line<'static>>>,
-    /// The rows each block has arrived in, parallel to `blocks`.
+    /// The summary row each unit draws, parallel to `blocks`.
+    ///
+    /// A trailing prose reply's closed thought folds into the group before it
+    /// without changing the layout, so the cached summary is compared when that
+    /// reply is marked dirty.
+    summaries: Vec<Option<String>>,
+    /// The rows each unit has arrived in, parallel to `blocks`.
     ///
     /// A block can keep arriving after its drawn rows stop growing: a thought
     /// folds when the answer starts, and a capped command or output replaces its
     /// oldest row with the newest one. Counting these rather than the rows on
     /// screen is what keeps the unseen count moving in both cases.
     arrived: Vec<usize>,
-    /// The bounded tail of each streaming thought, parallel to `blocks`.
+    /// The bounded tail of each streaming thought, parallel to the transcript's
+    /// blocks rather than to the units that draw them.
     ///
     /// A live thought grows append-only until it stops, so its body layout can
     /// keep the source window it last laid out instead of re-reading and
@@ -920,8 +977,22 @@ impl Rendered {
         live: usize,
         expanded: Option<usize>,
     ) -> &[Vec<Line<'static>>] {
-        self.frame(blocks, width, dirty, ink, commands, live, expanded)
-            .0
+        let layout = units(blocks, TranscriptVerbosity::Full);
+        self.frame(
+            blocks,
+            &layout,
+            width,
+            dirty,
+            ink,
+            commands,
+            live,
+            expanded,
+            TranscriptVerbosity::Full,
+            None,
+            false,
+            0,
+        )
+        .0
     }
 
     /// The lines for `blocks` and the rows they have arrived in.
@@ -929,88 +1000,281 @@ impl Rendered {
     fn frame(
         &mut self,
         blocks: &[Block],
+        layout: &[Unit],
         width: usize,
         dirty: usize,
         ink: Ink,
         commands: CommandLevel,
         live: usize,
         expanded: Option<usize>,
+        transcript: TranscriptVerbosity,
+        expanded_group: Option<usize>,
+        busy: bool,
+        turn_start: usize,
     ) -> (&[Vec<Line<'static>>], usize) {
-        if self.width != width
+        let reset = self.width != width
             || self.ink != Some(ink)
             || self.commands != commands
             || self.live != live
             || self.expanded != expanded
-        {
+            || self.transcript != transcript;
+        let mut from = 0;
+        if reset {
             self.blocks.clear();
             self.arrived.clear();
+            self.summaries.clear();
             self.streams.clear();
+            self.layout.clear();
             self.width = width;
             self.ink = Some(ink);
             self.commands = commands;
             self.live = live;
             self.expanded = expanded;
-        }
-        // A transcript that lost a block cannot be kept: every row after the one
-        // that went moved.
-        let from = if self.blocks.len() > blocks.len() {
-            0
+            self.transcript = transcript;
         } else {
-            dirty.min(self.blocks.len()).min(blocks.len())
-        };
+            // A grouped layout that gained, lost, or moved a member invalidates
+            // from the first unit that differs. A layout whose units are all in
+            // place still changes the tail when the turn starts or stops, and the
+            // opened group when `Ctrl+O` opens or closes it.
+            from = first_layout_diff(&self.layout, layout);
+            if self.expanded_group != expanded_group {
+                from = from.min(
+                    [self.expanded_group, expanded_group]
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|start| {
+                            self.layout.iter().position(|unit| unit.start() == start)
+                        })
+                        .min()
+                        .unwrap_or(from),
+                );
+            } else if (self.busy != busy || self.turn_start != turn_start)
+                && matches!(self.layout.last(), Some(Unit::Group { .. }))
+            {
+                from = from.min(self.layout.len().saturating_sub(1));
+            }
+            if dirty <= blocks.len() {
+                let dirty_unit = layout
+                    .iter()
+                    .position(|unit| unit.end() > dirty)
+                    .unwrap_or(layout.len());
+                from = from.min(dirty_unit);
+                if let Some(previous) = dirty_unit.checked_sub(1)
+                    && let Some(&unit @ Unit::Group { .. }) = layout.get(previous)
+                {
+                    let next = group_summary_text(blocks, busy, turn_start, unit);
+                    if self.summaries.get(previous) != Some(&next) {
+                        from = from.min(previous);
+                    }
+                }
+            }
+        }
+        self.expanded_group = expanded_group;
+        self.busy = busy;
+        self.turn_start = turn_start;
+        from = from.min(self.blocks.len()).min(layout.len());
+        // A transcript that lost a unit cannot be kept: every row after the one
+        // that went moved.
         self.blocks.truncate(from);
         self.arrived.truncate(from);
-        self.streams.truncate(from);
+        self.summaries.truncate(from);
         if self.streams.len() < blocks.len() {
             self.streams
                 .resize_with(blocks.len(), ThoughtStream::default);
+        } else {
+            self.streams.truncate(blocks.len());
         }
+        self.layout = layout.to_vec();
+        let last_shown =
+            |unit: Unit, cache: &[Vec<Line<'static>>], index: usize| -> Option<&Block> {
+                match unit {
+                    Unit::Block(at) => {
+                        (!cache.get(index).is_some_and(Vec::is_empty)).then(|| &blocks[at])
+                    }
+                    Unit::Group { start, end } => {
+                        let normal = group_normal_start(blocks, busy, turn_start, unit);
+                        let expanded = expanded_group == Some(start);
+                        let shows_member = expanded || normal < end;
+                        (shows_member && !cache.get(index).is_some_and(Vec::is_empty))
+                            .then(|| &blocks[end - 1])
+                    }
+                }
+            };
         let mut previous = (0..from)
             .rev()
             .find(|&index| !self.blocks[index].is_empty())
-            .map(|index| &blocks[index]);
-        for (index, block) in blocks.iter().enumerate().skip(from) {
+            .and_then(|index| last_shown(layout[index], &self.blocks, index));
+        for (unit_index, &unit) in layout.iter().enumerate().skip(from) {
             let mut lines = Vec::new();
-            let arrived = spaced(
-                &mut lines,
-                block,
-                previous,
-                width,
-                ink,
-                commands,
-                live,
-                expanded == Some(index),
-                &mut self.streams[index],
-            );
+            let summary = match unit {
+                Unit::Group { start, .. } => {
+                    let normal = group_normal_start(blocks, busy, turn_start, unit);
+                    (normal > start)
+                        .then(|| group_summary_text(blocks, busy, turn_start, unit))
+                        .flatten()
+                }
+                Unit::Block(_) => None,
+            };
+            let arrived = match unit {
+                Unit::Block(at) => {
+                    // A closed thought on the prose that answers a work group
+                    // folds into that group's summary, so the reply does not
+                    // repeat the same `Thought for` line beneath it.
+                    let suppress_thought = transcript == TranscriptVerbosity::Condensed
+                        && matches!(
+                            unit_index
+                                .checked_sub(1)
+                                .and_then(|previous| layout.get(previous)),
+                            Some(Unit::Group { end, .. }) if *end == at
+                        )
+                        && carried_thought(&blocks[at]).is_some();
+                    spaced(
+                        &mut lines,
+                        &blocks[at],
+                        previous,
+                        width,
+                        ink,
+                        commands,
+                        live,
+                        expanded == Some(at),
+                        suppress_thought,
+                        &mut self.streams[at],
+                    )
+                    .0
+                }
+                Unit::Group { start, end } => {
+                    let normal = group_normal_start(blocks, busy, turn_start, unit);
+                    let expanded = expanded_group == Some(start);
+                    let has_summary = summary.is_some();
+                    if let Some(text) = &summary {
+                        lines.push(Line::default());
+                        lines.push(heading(text, None, width, ink));
+                    }
+                    let render_start = if expanded { start } else { normal };
+                    let mut arrived = 0;
+                    for at in start..end {
+                        if at < render_start {
+                            let mut hidden = Vec::new();
+                            arrived += block_lines_stream(
+                                &mut hidden,
+                                &blocks[at],
+                                width,
+                                ink,
+                                commands,
+                                live,
+                                false,
+                                false,
+                                &mut self.streams[at],
+                            );
+                        } else {
+                            let after_summary = has_summary && at == render_start;
+                            let prev = if after_summary {
+                                None
+                            } else if at == start {
+                                previous
+                            } else {
+                                Some(&blocks[at - 1])
+                            };
+                            arrived += spaced(
+                                &mut lines,
+                                &blocks[at],
+                                prev,
+                                width,
+                                ink,
+                                commands,
+                                live,
+                                false,
+                                false,
+                                &mut self.streams[at],
+                            )
+                            .0;
+                        }
+                    }
+                    arrived
+                }
+            };
             if arrived > 0 {
-                previous = Some(block);
+                previous = last_shown(unit, std::slice::from_ref(&lines), 0);
             }
             self.blocks.push(lines);
             self.arrived.push(arrived);
+            self.summaries.push(summary);
         }
-        // A clock moving is not a reason to rebuild its block. The heading is one
+        // A clock moving is not a reason to rebuild its unit. The heading is one
         // row the view already has, so the number on it is patched in place.
-        for (index, block) in blocks.iter().enumerate().take(self.blocks.len()) {
-            let Block::Reply {
-                running: true,
-                thinking: true,
-                thought,
-                ..
-            } = block
-            else {
+        for (unit_index, &unit) in layout.iter().enumerate() {
+            let running: Vec<(usize, Duration)> = (unit.start()..unit.end())
+                .filter_map(|at| match blocks.get(at) {
+                    Some(Block::Reply {
+                        running: true,
+                        thinking: true,
+                        thought,
+                        ..
+                    }) => Some((at, thought.unwrap_or_default())),
+                    _ => None,
+                })
+                .collect();
+            if running.is_empty() {
+                continue;
+            }
+            let Some(rows) = self.blocks.get_mut(unit_index) else {
                 continue;
             };
-            if let Some(row) = self.blocks[index].first_mut() {
-                *row = heading(
-                    "Thinking…",
-                    Some(elapsed(thought.unwrap_or_default().as_millis() as u64)),
-                    width,
-                    ink,
-                );
+            let mut headings = rows.iter_mut().filter(|row| {
+                row.spans
+                    .iter()
+                    .any(|span| span.content.contains("Thinking…"))
+            });
+            for (_, thought) in running {
+                if let Some(row) = headings.next() {
+                    *row = heading(
+                        "Thinking…",
+                        Some(elapsed(thought.as_millis() as u64)),
+                        width,
+                        ink,
+                    );
+                }
             }
         }
         let total = self.arrived.iter().sum::<usize>() + 1;
         (&self.blocks, total)
+    }
+}
+
+/// The first unit index where two layouts disagree.
+fn first_layout_diff(old: &[Unit], new: &[Unit]) -> usize {
+    let common = old.len().min(new.len());
+    old[..common]
+        .iter()
+        .zip(new)
+        .position(|(left, right)| left != right)
+        .unwrap_or(common)
+}
+
+/// The summary row a group draws, if it draws one.
+fn group_summary_text(
+    blocks: &[Block],
+    busy: bool,
+    turn_start: usize,
+    unit: Unit,
+) -> Option<String> {
+    group_summary_stats(blocks, busy, turn_start, unit)
+        .map(|(thought, commands)| summary_text(thought, commands))
+}
+
+/// The one line a folded work group leaves behind.
+fn summary_text(thought: Option<Duration>, commands: usize) -> String {
+    let commands = match commands {
+        0 => None,
+        1 => Some("1 command".to_owned()),
+        count => Some(format!("{count} commands")),
+    };
+    let thought = thought.map(|wait| format!("Thought for {}", elapsed(wait.as_millis() as u64)));
+    match (thought, commands) {
+        (Some(thought), Some(commands)) => format!("{thought} and ran {commands}"),
+        (Some(thought), None) => thought,
+        (None, Some(commands)) => format!("Ran {commands}"),
+        (None, None) => String::new(),
     }
 }
 
@@ -1056,7 +1320,7 @@ const FINISHED: char = '●';
 
 /// The shortest thought worth a sentence. Below this the row is just the mark: a
 /// `Thought for 0.0s` would take a line to say nothing happened.
-const THOUGHT_FLOOR: Duration = Duration::from_millis(100);
+pub(crate) const THOUGHT_FLOOR: Duration = Duration::from_millis(100);
 
 /// How many rows of a thought the transcript shows while it arrives.
 ///
@@ -1691,18 +1955,27 @@ fn spaced(
     commands: CommandLevel,
     live: usize,
     expanded: bool,
+    suppress_thought: bool,
     stream: &mut ThoughtStream,
-) -> usize {
+) -> (usize, usize) {
     // The block is drawn where it is going to be kept, so the gap can be decided
     // from what it actually drew. A block with no rows of its own is not a block:
     // a gap above nothing would be a second blank row where its neighbours only
     // asked for one.
     let mut lines = Vec::new();
     let content = block_lines_stream(
-        &mut lines, block, width, ink, commands, live, expanded, stream,
+        &mut lines,
+        block,
+        width,
+        ink,
+        commands,
+        live,
+        expanded,
+        suppress_thought,
+        stream,
     );
     if lines.is_empty() {
-        return 0;
+        return (0, 0);
     }
     let adjacent = commands == CommandLevel::Description
         && matches!(block, Block::Tool(_))
@@ -1711,11 +1984,12 @@ fn spaced(
     // The first block of a transcript draws its row too: the transcript is
     // bottom-anchored, so that row scrolls away rather than leaving the opening
     // block against the title row.
+    let start = out.len();
     for _ in 0..gap {
         out.push(Line::default());
     }
     out.extend(lines);
-    content
+    (content, start)
 }
 
 /// The rows a block starts with that say nothing: the gap `spaced` puts above it.
@@ -1755,6 +2029,7 @@ fn block_lines(
         commands,
         live,
         expanded,
+        false,
         &mut ThoughtStream::default(),
     )
 }
@@ -1769,6 +2044,7 @@ fn block_lines_stream(
     commands: CommandLevel,
     live: usize,
     expanded: bool,
+    suppress_thought: bool,
     stream: &mut ThoughtStream,
 ) -> usize {
     let before = out.len();
@@ -1843,6 +2119,7 @@ fn block_lines_stream(
                     width,
                     ink,
                 )),
+                false if suppress_thought && !expanded => None,
                 false => thought.filter(|wait| *wait >= THOUGHT_FLOOR).map(|wait| {
                     heading(
                         &format!("Thought for {}", elapsed(wait.as_millis() as u64)),
@@ -2711,6 +2988,9 @@ mod tests {
             frozen_high: 0,
             unseen: 0,
             expanded_reply: None,
+            expanded_group: None,
+            transcript: TranscriptVerbosity::Full,
+            turn_start: 0,
             preview: None,
             queued,
             turn_ms: None,
@@ -3067,7 +3347,11 @@ mod tests {
             .map(ToString::to_string)
             .collect();
         assert!(first.iter().any(|row| row.contains("1.0s")), "{first:?}");
-        let body = first[1..].to_vec();
+        let heading = first
+            .iter()
+            .position(|row| row.contains("Thinking…"))
+            .expect("the thought has a heading");
+        let body = first[heading + 1..].to_vec();
         // Dirty past the only block means it is reused, as a clock-only frame is.
         let second: Vec<String> = rendered
             .lines(&[thinking(2_000)], 60, 1, ink(), level(), 20, None)
@@ -3076,7 +3360,11 @@ mod tests {
             .map(ToString::to_string)
             .collect();
         assert!(second.iter().any(|row| row.contains("2.0s")), "{second:?}");
-        assert_eq!(second[1..], body[..], "the body was not built again");
+        assert_eq!(
+            second[heading + 1..],
+            body[..],
+            "the body was not built again"
+        );
     }
 
     /// A frame that changes nothing reuses the lines the one before it built,
@@ -5031,6 +5319,7 @@ mod tests {
             level(),
             20,
             false,
+            false,
             &mut stream,
         );
         rows.clear();
@@ -5042,6 +5331,7 @@ mod tests {
             level(),
             20,
             false,
+            false,
             &mut stream,
         );
         rows.clear();
@@ -5052,6 +5342,7 @@ mod tests {
             ink(),
             level(),
             20,
+            false,
             false,
             &mut stream,
         );
@@ -5701,5 +5992,372 @@ mod tests {
             " ".repeat(MARK),
             "the continuation is indented to the body's column: {continued:?}"
         );
+    }
+
+    fn pure_thought(ms: u64, reasoning: &str) -> Block {
+        Block::Reply {
+            reasoning: reasoning.to_owned(),
+            text: String::new(),
+            running: false,
+            thought: Some(Duration::from_millis(ms)),
+            thinking: false,
+        }
+    }
+
+    fn running_tool() -> Tool {
+        let mut tool = finished("");
+        tool.state = ToolState::Running;
+        tool.exit = None;
+        tool.output.clear();
+        tool.output_head.clear();
+        tool.output_path = None;
+        tool.expanded = false;
+        tool.started = None;
+        tool
+    }
+
+    /// A closed group of pure thinking and clean commands is one line in the
+    /// condensed transcript: the detail is folded, and the sentence says what it
+    /// added up to.
+    #[test]
+    fn a_closed_group_folds_into_one_summary_row() {
+        let blocks = vec![
+            pure_thought(1_200, "The suite is slow, so run it quiet."),
+            Block::Tool(finished("ok\n")),
+        ];
+        let status = Status::Idle;
+        let mut screen = view(&blocks, &status);
+        screen.transcript = TranscriptVerbosity::Condensed;
+        let drawn = drawn_at(&screen, 80, 16);
+        assert!(
+            drawn.contains("Thought for 1.2s and ran 1 command"),
+            "one row reports both halves: {drawn}"
+        );
+        assert!(!drawn.contains("cargo test"), "{drawn}");
+        assert!(!drawn.contains("The suite is slow"), "{drawn}");
+        assert_eq!(
+            drawn.matches("Thought for").count(),
+            1,
+            "the summary is the only row: {drawn}"
+        );
+    }
+
+    /// A group in the turn still in flight keeps its newest action drawn
+    /// normally, and folds only the action before it; when the turn ends the
+    /// whole group settles into the one line.
+    #[test]
+    fn a_group_keeps_the_current_action_visible_until_the_turn_ends() {
+        let blocks = vec![
+            pure_thought(1_200, "The suite is slow, so run it quiet."),
+            Block::Tool(running_tool()),
+        ];
+        let executing = Status::Executing;
+        let mut screen = view(&blocks, &executing);
+        screen.transcript = TranscriptVerbosity::Condensed;
+        let active = drawn_at(&screen, 80, 16);
+        assert!(active.contains("Thought for 1.2s"), "{active}");
+        assert!(
+            !active.contains("and ran"),
+            "the running call is not settled: {active}"
+        );
+        assert!(
+            active.contains("cargo test"),
+            "the current action is normal: {active}"
+        );
+        assert!(!active.contains("The suite is slow"), "{active}");
+
+        let settled = vec![
+            pure_thought(1_200, "The suite is slow, so run it quiet."),
+            Block::Tool(finished("ok\n")),
+        ];
+        let idle = Status::Idle;
+        let mut screen = view(&settled, &idle);
+        screen.transcript = TranscriptVerbosity::Condensed;
+        let closed = drawn_at(&screen, 80, 16);
+        assert!(
+            closed.contains("Thought for 1.2s and ran 1 command"),
+            "{closed}"
+        );
+        assert!(!closed.contains("cargo test"), "{closed}");
+    }
+
+    /// A finished turn's tail group is history as soon as the next turn starts,
+    /// even before that turn has streamed its first action. Only the turn in
+    /// flight has a current action to show.
+    #[test]
+    fn a_prior_turns_group_folds_when_the_next_turn_starts() {
+        let blocks = vec![
+            pure_thought(1_200, "The suite is slow, so run it quiet."),
+            Block::Tool(finished("ok\n")),
+        ];
+        let working = Status::Working;
+        let mut screen = view(&blocks, &working);
+        screen.transcript = TranscriptVerbosity::Condensed;
+        screen.turn_start = blocks.len();
+        let drawn = drawn_at(&screen, 80, 16);
+        assert!(
+            drawn.contains("Thought for 1.2s and ran 1 command"),
+            "the prior turn is folded before the next action: {drawn}"
+        );
+        assert!(!drawn.contains("cargo test"), "{drawn}");
+
+        let next = vec![
+            pure_thought(1_200, "The suite is slow, so run it quiet."),
+            Block::Tool(finished("ok\n")),
+            Block::Tool(running_tool()),
+        ];
+        let mut screen = view(&next, &working);
+        screen.transcript = TranscriptVerbosity::Condensed;
+        screen.turn_start = blocks.len();
+        let drawn = drawn_at(&screen, 80, 16);
+        assert!(
+            drawn.contains("Thought for 1.2s and ran 1 command"),
+            "the prior turn folds into the new group's summary: {drawn}"
+        );
+        assert!(
+            drawn.contains("cargo test"),
+            "the new action is normal: {drawn}"
+        );
+    }
+
+    /// Opening a folded group replaces nothing: the summary stays and every
+    /// member comes back in the normal full layout.
+    #[test]
+    fn an_expanded_group_shows_the_summary_and_its_members() {
+        let blocks = vec![
+            pure_thought(1_200, "The suite is slow, so run it quiet."),
+            Block::Tool(finished("ok\n")),
+        ];
+        let status = Status::Idle;
+        let mut screen = view(&blocks, &status);
+        screen.transcript = TranscriptVerbosity::Condensed;
+        screen.expanded_group = Some(0);
+        let drawn = drawn_at(&screen, 80, 16);
+        assert!(
+            drawn.contains("Thought for 1.2s and ran 1 command"),
+            "the summary heads the group: {drawn}"
+        );
+        assert!(
+            drawn.contains("Thought for 1.2s") && drawn.contains("cargo test"),
+            "the members are drawn normally: {drawn}"
+        );
+    }
+
+    /// The summary's wording is one sentence per half, with the count agreeing
+    /// with the number of commands.
+    #[test]
+    fn a_summary_names_only_the_halves_it_has() {
+        assert_eq!(
+            summary_text(Some(Duration::from_millis(1_200)), 0),
+            "Thought for 1.2s"
+        );
+        assert_eq!(summary_text(None, 1), "Ran 1 command");
+        assert_eq!(summary_text(None, 3), "Ran 3 commands");
+        assert_eq!(
+            summary_text(Some(Duration::from_millis(1_200)), 2),
+            "Thought for 1.2s and ran 2 commands"
+        );
+    }
+
+    /// A streaming thought stays on screen while it is the current action, and
+    /// keeps growing across cached draws until a newer action folds it.
+    #[test]
+    fn a_streaming_action_stays_visible_across_cached_draws() {
+        let cache = std::cell::RefCell::new(Rendered::default());
+        let status = Status::Thinking;
+        let mut blocks = vec![Block::Reply {
+            reasoning: "first thought".to_owned(),
+            text: String::new(),
+            running: true,
+            thought: Some(Duration::ZERO),
+            thinking: true,
+        }];
+        let draw = |blocks: &[Block], status: &Status, cache| {
+            let mut screen = view(blocks, status);
+            screen.transcript = TranscriptVerbosity::Condensed;
+            screen.cache = Some(cache);
+            screen.turn_start = 0;
+            drawn_at(&screen, 80, 16)
+        };
+        let first = draw(&blocks, &status, &cache);
+        assert!(first.contains("first thought"), "{first}");
+
+        if let Block::Reply { reasoning, .. } = &mut blocks[0] {
+            reasoning.push_str(" and more");
+        }
+        let second = draw(&blocks, &status, &cache);
+        assert!(second.contains("first thought and more"), "{second}");
+
+        blocks[0] = Block::Reply {
+            reasoning: "first thought and more".to_owned(),
+            text: String::new(),
+            running: false,
+            thought: Some(Duration::from_millis(1_200)),
+            thinking: false,
+        };
+        blocks.push(Block::Tool(running_tool()));
+        let executing = Status::Executing;
+        let third = draw(&blocks, &executing, &cache);
+        assert!(third.contains("Thought for 1.2s"), "{third}");
+        assert!(third.contains("cargo test"), "{third}");
+        assert!(!third.contains("first thought and more"), "{third}");
+    }
+
+    /// A settled thought at the tail of a working group folds into the group's
+    /// one line instead of leaving a second thought row beneath the summary.
+    #[test]
+    fn a_settled_tail_thought_folds_into_the_group_summary() {
+        let mut blocks = vec![pure_thought(6_000, "weigh the change")];
+        for _ in 0..5 {
+            blocks.push(Block::Tool(finished("ok\n")));
+        }
+        blocks.push(pure_thought(576, "check the result"));
+        let working = Status::Working;
+        let mut screen = view(&blocks, &working);
+        screen.transcript = TranscriptVerbosity::Condensed;
+        let drawn = drawn_at(&screen, 80, 16);
+        assert!(
+            drawn.contains("Thought for 6.6s and ran 5 commands"),
+            "{drawn}"
+        );
+        assert_eq!(drawn.matches("Thought for").count(), 1, "{drawn}");
+        assert!(!drawn.contains("576ms"), "{drawn}");
+        assert!(!drawn.contains("weigh the change"), "{drawn}");
+        assert!(!drawn.contains("check the result"), "{drawn}");
+    }
+
+    /// A prose reply's own closed thought folds into the work group above it, so
+    /// the answer is not preceded by a duplicate `Thought for` row.
+    #[test]
+    fn a_prose_replys_thought_folds_into_the_preceding_group() {
+        let blocks = vec![
+            pure_thought(1_200, "The suite is slow, so run it quiet."),
+            Block::Tool(finished("ok\n")),
+            Block::Reply {
+                reasoning: "The result is clear.".to_owned(),
+                text: "the answer".to_owned(),
+                running: false,
+                thought: Some(Duration::from_millis(576)),
+                thinking: false,
+            },
+        ];
+        let working = Status::Working;
+        let mut screen = view(&blocks, &working);
+        screen.transcript = TranscriptVerbosity::Condensed;
+        let drawn = drawn_at(&screen, 80, 16);
+        assert!(
+            drawn.contains("Thought for 1.8s and ran 1 command"),
+            "{drawn}"
+        );
+        assert_eq!(drawn.matches("Thought for").count(), 1, "{drawn}");
+        assert!(!drawn.contains("576ms"), "{drawn}");
+        assert!(drawn.contains("the answer"), "{drawn}");
+    }
+
+    /// A prose reply gaining a thought changes the summary above it even though
+    /// the layout did not move, so the cached summary is rebuilt.
+    #[test]
+    fn a_carried_thought_invalidates_the_cached_group_summary() {
+        let cache = std::cell::RefCell::new(Rendered::default());
+        let working = Status::Working;
+        let mut blocks = vec![
+            pure_thought(1_200, "The suite is slow, so run it quiet."),
+            Block::Tool(finished("ok\n")),
+            Block::Reply {
+                reasoning: String::new(),
+                text: "the answer".to_owned(),
+                running: false,
+                thought: None,
+                thinking: false,
+            },
+        ];
+        let draw = |blocks: &[Block], dirty: usize, cache| {
+            let mut screen = view(blocks, &working);
+            screen.transcript = TranscriptVerbosity::Condensed;
+            screen.cache = Some(cache);
+            screen.turn_start = 0;
+            screen.dirty = dirty;
+            drawn_at(&screen, 80, 16)
+        };
+        let first = draw(&blocks, 0, &cache);
+        assert!(
+            first.contains("Thought for 1.2s and ran 1 command"),
+            "{first}"
+        );
+
+        if let Block::Reply { thought, .. } = &mut blocks[2] {
+            *thought = Some(Duration::from_millis(576));
+        }
+        let second = draw(&blocks, 2, &cache);
+        assert!(
+            second.contains("Thought for 1.8s and ran 1 command"),
+            "{second}"
+        );
+    }
+
+    /// A streaming thought after a command stays open and visible; once it
+    /// settles, the cached group refreshes into its summary without the thought
+    /// body lingering underneath.
+    #[test]
+    fn a_streaming_thought_settles_from_live_to_the_group_summary() {
+        let cache = std::cell::RefCell::new(Rendered::default());
+        let blocks = vec![
+            Block::Tool(finished("ok\n")),
+            Block::Reply {
+                reasoning: "checking the output".to_owned(),
+                text: String::new(),
+                running: true,
+                thought: Some(Duration::ZERO),
+                thinking: true,
+            },
+        ];
+        let draw = |blocks: &[Block], status: &Status, dirty: usize, cache| {
+            let mut screen = view(blocks, status);
+            screen.transcript = TranscriptVerbosity::Condensed;
+            screen.cache = Some(cache);
+            screen.turn_start = 0;
+            screen.dirty = dirty;
+            drawn_at(&screen, 80, 16)
+        };
+        let thinking = Status::Thinking;
+        let live = draw(&blocks, &thinking, 0, &cache);
+        assert!(live.contains("Ran 1 command"), "{live}");
+        assert!(live.contains("Thinking…"), "{live}");
+        assert!(live.contains("checking the output"), "{live}");
+
+        let settled = vec![
+            Block::Tool(finished("ok\n")),
+            Block::Reply {
+                reasoning: "checking the output".to_owned(),
+                text: String::new(),
+                running: false,
+                thought: Some(Duration::from_millis(576)),
+                thinking: false,
+            },
+        ];
+        let working = Status::Working;
+        let folded = draw(&settled, &working, settled.len(), &cache);
+        assert!(
+            folded.contains("Thought for 576ms and ran 1 command"),
+            "{folded}"
+        );
+        assert_eq!(folded.matches("Thought for").count(), 1, "{folded}");
+        assert!(!folded.contains("Thinking"), "{folded}");
+        assert!(!folded.contains("checking the output"), "{folded}");
+    }
+
+    /// Full verbosity draws the same transcript as before: no summary row and
+    /// every thought and command in its own place.
+    #[test]
+    fn full_verbosity_keeps_a_group_unfolded() {
+        let blocks = vec![
+            pure_thought(1_200, "The suite is slow, so run it quiet."),
+            Block::Tool(finished("ok\n")),
+        ];
+        let status = Status::Idle;
+        let drawn = drawn_at(&view(&blocks, &status), 80, 16);
+        assert!(drawn.contains("Thought for 1.2s"), "{drawn}");
+        assert!(drawn.contains("cargo test"), "{drawn}");
+        assert!(!drawn.contains("and ran"), "{drawn}");
     }
 }

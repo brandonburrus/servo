@@ -44,6 +44,7 @@ pub use executor::{
 };
 pub use frontend::{
     CommandDoc, CommandLevel, Frontend, FrontendServices, FrontendStart, PickItem, SlashCommand,
+    TranscriptVerbosity,
 };
 pub use hooks::{
     BashCall, BashOutput, EndReason, Hook, HookEvent, HookOutcome, RegisteredHook, SessionCtx,
@@ -61,7 +62,7 @@ pub use plugin::{
 pub use prompt::PromptContribution;
 pub use protocol::*;
 pub use provider::Provider;
-pub use secrets::{Redaction, Redactor, SecretEntry, SecretStore, SecretValue};
+pub use secrets::{Redaction, Redactor, SecretEntry, SecretStore, SecretValue, StreamRedaction};
 pub use session::{
     ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, EventStream, ModelInfo, SessionHandle, Spawned,
     StreamItem, TurnOutcome,

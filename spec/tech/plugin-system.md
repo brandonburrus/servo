@@ -248,6 +248,9 @@ pub trait Redactor: Send + Sync + 'static {
     fn id(&self) -> &str;
     /// Replace secret occurrences; `known` is the values the store has already resolved.
     fn redact(&self, text: &str, known: &[String]) -> Redaction;  // text + count only
+    /// Redact the longest prefix safe to stream now, holding back a tail that
+    /// may still complete a secret. The default holds everything.
+    fn redact_stream(&self, text: &str, known: &[String]) -> StreamRedaction;
 }
 
 pub struct FrontendStart {

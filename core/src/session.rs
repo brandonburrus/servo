@@ -1301,6 +1301,9 @@ impl Session {
                 let mut thought_ms = None;
                 let mut stream = provider.send(wire, cancel).await?;
                 let mut stream_error = None;
+                let mut reasoning_stream = StreamedField::default();
+                let mut text_stream = StreamedField::default();
+                let mut tool_meta = StreamedToolMeta::default();
                 while let Some(delta) = futures::StreamExt::next(&mut stream).await {
                     let delta = match delta {
                         Ok(delta) => delta,
@@ -1309,13 +1312,36 @@ impl Session {
                             break;
                         }
                     };
-                    // With redaction active, fragments are buffered across delta
-                    // boundaries and published once the attempt ends: redacting
-                    // each fragment alone misses a secret split across two.
-                    if stream_redaction.is_none()
-                        && let Some(event) = delta_event(&req_id, &delta)
-                    {
-                        emitter.transient(event);
+                    // With a redactor active, each field streams through its own
+                    // holdback buffer: safe prefixes go out as they arrive, while a
+                    // tail that may still complete a secret stays buffered.
+                    match (&stream_redaction, &delta) {
+                        (Some(pass), ModelDelta::Reasoning { text }) => {
+                            if let Some(text) = reasoning_stream.push(text, pass)
+                                && let Some(event) =
+                                    delta_event(&req_id, &ModelDelta::Reasoning { text })
+                            {
+                                emitter.transient(event);
+                            }
+                        }
+                        (Some(pass), ModelDelta::Text { text }) => {
+                            if let Some(text) = text_stream.push(text, pass)
+                                && let Some(event) =
+                                    delta_event(&req_id, &ModelDelta::Text { text })
+                            {
+                                emitter.transient(event);
+                            }
+                        }
+                        (Some(pass), _) => {
+                            if let Some(event) = tool_meta.push(&req_id, &delta, pass) {
+                                emitter.transient(event);
+                            }
+                        }
+                        (None, _) => {
+                            if let Some(event) = delta_event(&req_id, &delta) {
+                                emitter.transient(event);
+                            }
+                        }
                     }
                     // Measured as the window the model spent reasoning, not as the
                     // wait before it started: a surface counting a thought it is
@@ -1337,11 +1363,21 @@ impl Session {
                     shared.thought_ms = thought_ms;
                 }
                 if let Some(pass) = &stream_redaction {
+                    if let Some(text) = reasoning_stream.finish(pass)
+                        && let Some(event) = delta_event(&req_id, &ModelDelta::Reasoning { text })
+                    {
+                        emitter.transient(event);
+                    }
+                    if let Some(text) = text_stream.finish(pass)
+                        && let Some(event) = delta_event(&req_id, &ModelDelta::Text { text })
+                    {
+                        emitter.transient(event);
+                    }
                     let snapshot = partial
                         .lock()
                         .expect("the reply slot is only locked here")
                         .clone();
-                    for event in redacted_delta_events(&req_id, &snapshot, pass) {
+                    for event in redacted_tool_call_events(&req_id, &snapshot, pass) {
                         emitter.transient(event);
                     }
                 }
@@ -2097,24 +2133,106 @@ impl OutputTap for LiveTap<'_> {
     }
 }
 
-/// The transient deltas for a buffered reply, redacted as whole fields so a
+/// A streamed field with a redactor active: safe prefixes leave as they arrive
+/// and the held-back tail is flushed when the stream ends.
+#[derive(Default)]
+struct StreamedField {
+    pending: String,
+}
+
+impl StreamedField {
+    fn push(&mut self, fragment: &str, pass: &RedactionPass) -> Option<String> {
+        self.pending.push_str(fragment);
+        let mut emitted = String::new();
+        loop {
+            let redaction = pass.stream(&self.pending);
+            if redaction.consumed == 0 {
+                break;
+            }
+            emitted.push_str(&redaction.text);
+            let consumed = redaction.consumed.min(self.pending.len());
+            self.pending.drain(..consumed);
+            if self.pending.is_empty() {
+                break;
+            }
+        }
+        (!emitted.is_empty()).then_some(emitted)
+    }
+
+    fn finish(&mut self, pass: &RedactionPass) -> Option<String> {
+        if self.pending.is_empty() {
+            return None;
+        }
+        let mut text = std::mem::take(&mut self.pending);
+        pass.text(&mut text);
+        (!text.is_empty()).then_some(text)
+    }
+}
+
+/// Tool-call metadata that can stream while the redactor holds the arguments.
+///
+/// Arguments must be redacted as a whole document, so they stay buffered until
+/// the attempt ends. The call's id and name carry no command content and can
+/// still open the composing row at once, so the surface shows the action while
+/// its arguments arrive.
+#[derive(Default)]
+struct StreamedToolMeta {
+    seen: BTreeMap<u32, (Option<CallId>, Option<String>)>,
+}
+
+impl StreamedToolMeta {
+    fn push(
+        &mut self,
+        req_id: &ReqId,
+        delta: &ModelDelta,
+        pass: &RedactionPass,
+    ) -> Option<EventPayload> {
+        let ModelDelta::ToolCall {
+            index, id, name, ..
+        } = delta
+        else {
+            return None;
+        };
+        let (prior_id, prior_name) = self.seen.get(index).cloned().unwrap_or((None, None));
+        let id = id.clone();
+        let id_changed = id.is_some() && id != prior_id;
+        let name = name.clone().map(|mut name| {
+            pass.text(&mut name);
+            name
+        });
+        let name_changed = name.is_some() && name != prior_name;
+        if !id_changed && !name_changed {
+            return None;
+        }
+        self.seen.insert(
+            *index,
+            (
+                if id_changed { id.clone() } else { prior_id },
+                if name_changed {
+                    name.clone()
+                } else {
+                    prior_name
+                },
+            ),
+        );
+        let metadata = ModelDelta::ToolCall {
+            index: *index,
+            id: if id_changed { id } else { None },
+            name: if name_changed { name } else { None },
+            arguments: None,
+        };
+        delta_event(req_id, &metadata)
+    }
+}
+
+/// The transient deltas for buffered tool calls, redacted as whole fields so a
 /// secret split across provider chunks is matched before the frontend sees it.
-fn redacted_delta_events(req_id: &ReqId, reply: &Reply, pass: &RedactionPass) -> Vec<EventPayload> {
+fn redacted_tool_call_events(
+    req_id: &ReqId,
+    reply: &Reply,
+    pass: &RedactionPass,
+) -> Vec<EventPayload> {
     let mut events = Vec::new();
-    if !reply.reasoning.is_empty() {
-        let mut text = reply.reasoning.clone();
-        pass.text(&mut text);
-        if let Some(event) = delta_event(req_id, &ModelDelta::Reasoning { text }) {
-            events.push(event);
-        }
-    }
-    if !reply.text.is_empty() {
-        let mut text = reply.text.clone();
-        pass.text(&mut text);
-        if let Some(event) = delta_event(req_id, &ModelDelta::Text { text }) {
-            events.push(event);
-        }
-    }
     for (index, call) in &reply.calls {
         let mut name = call.name.clone();
         pass.optional(&mut name);
@@ -4396,6 +4514,72 @@ mod tests {
         })
     }
 
+    /// A provider that holds its second delta until the test has seen the first
+    /// one reach the frontend, so a test can tell a live stream from a burst.
+    struct Gated {
+        release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+        scripts: Mutex<Vec<Vec<super::Result<ModelDelta>>>>,
+    }
+
+    impl Gated {
+        fn new(
+            release: tokio::sync::oneshot::Receiver<()>,
+            scripts: Vec<Vec<super::Result<ModelDelta>>>,
+        ) -> Arc<Self> {
+            Arc::new(Self {
+                release: Mutex::new(Some(release)),
+                scripts: Mutex::new(scripts),
+            })
+        }
+    }
+
+    #[async_trait]
+    impl Provider for Gated {
+        fn id(&self) -> &str {
+            "gated"
+        }
+
+        fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {
+            Ok(WireRequest {
+                body: b"{}".to_vec(),
+            })
+        }
+
+        fn encoder_version(&self) -> u32 {
+            0
+        }
+
+        async fn send(
+            &self,
+            _wire: WireRequest,
+            _cancel: CancellationToken,
+        ) -> super::Result<BoxStream<'static, super::Result<ModelDelta>>> {
+            let release = self
+                .release
+                .lock()
+                .expect("no test poisons the lock")
+                .take();
+            let script = {
+                let mut scripts = self.scripts.lock().expect("no test poisons the lock");
+                if scripts.is_empty() {
+                    saying("done", FinishReason::STOP)
+                } else {
+                    scripts.remove(0)
+                }
+            };
+            Ok(Box::pin(futures::stream::unfold(
+                (script.into_iter(), release, false),
+                |(mut rest, mut release, yielded_first)| async move {
+                    if yielded_first && let Some(wait) = release.take() {
+                        let _ = wait.await;
+                    }
+                    let delta = rest.next()?;
+                    Some((delta, (rest, release, true)))
+                },
+            )))
+        }
+    }
+
     fn saying(text: &str, reason: &str) -> Vec<super::Result<ModelDelta>> {
         vec![
             Ok(ModelDelta::Text {
@@ -5535,6 +5719,44 @@ mod tests {
         }
     }
 
+    struct StreamingTestRedactor;
+
+    impl servo_agent_sdk::Redactor for StreamingTestRedactor {
+        fn id(&self) -> &str {
+            "session-streaming-test-redactor"
+        }
+
+        fn redact(&self, text: &str, _known: &[String]) -> servo_agent_sdk::Redaction {
+            let hits = text.matches("session-secret").count();
+            servo_agent_sdk::Redaction {
+                text: text.replace("session-secret", "[redacted]"),
+                count: hits,
+            }
+        }
+
+        fn redact_stream(&self, text: &str, _known: &[String]) -> servo_agent_sdk::StreamRedaction {
+            let marker = "session-secret";
+            let mut cut = text.len();
+            for k in (1..marker.len()).rev() {
+                if text.ends_with(&marker[..k]) {
+                    cut = text.len() - k;
+                    break;
+                }
+            }
+            while cut > 0 && !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            servo_agent_sdk::StreamRedaction {
+                text: text[..cut].replace(marker, "[redacted]"),
+                consumed: cut,
+            }
+        }
+    }
+
+    fn streaming_test_redaction() -> crate::plugins::RedactionBoundary {
+        crate::plugins::RedactionBoundary::new(Some(Arc::new(StreamingTestRedactor)), None)
+    }
+
     fn test_redaction() -> crate::plugins::RedactionBoundary {
         crate::plugins::RedactionBoundary::new(Some(Arc::new(TestRedactor)), None)
     }
@@ -5810,6 +6032,158 @@ mod tests {
             panic!("one reply: {replies:?}");
         };
         assert_eq!(text, "[redacted] answer");
+        let all_events = serde_json::to_string(&keeps.events()).expect("events serialize");
+        assert!(!all_events.contains("session-secret"), "{all_events}");
+    }
+
+    #[tokio::test]
+    async fn a_redactor_that_streams_emits_safe_deltas_before_the_reply_ends() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let (release, released) = tokio::sync::oneshot::channel();
+        let provider = Gated::new(
+            released,
+            vec![vec![
+                Ok(ModelDelta::Text {
+                    text: "Hello there ".to_owned(),
+                }),
+                Ok(ModelDelta::Text {
+                    text: "session-secret answer".to_owned(),
+                }),
+                finishing(FinishReason::STOP),
+            ]],
+        );
+        let mut session = session_with(&cwd, &keeps, provider);
+        session.set_redaction(streaming_test_redaction());
+        let cancel = CancellationToken::new();
+        let send = session.send("answer", &cancel);
+        let unblock = async {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let live = keeps.events().iter().any(|event| {
+                    matches!(
+                        &event.payload,
+                        servo_agent_sdk::EventPayload::ModelDelta {
+                            text: Some(text),
+                            ..
+                        } if text == "Hello there "
+                    )
+                });
+                if live {
+                    release.send(()).expect("the provider is still listening");
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "the redacted first delta did not stream before the reply was allowed to end"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+        let (turn, ()) = tokio::join!(send, unblock);
+        turn.expect("the turn runs");
+
+        let streamed: Vec<String> = keeps
+            .events()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_agent_sdk::EventPayload::ModelDelta {
+                    text: Some(text), ..
+                } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            streamed,
+            vec!["Hello there ".to_owned(), "[redacted] answer".to_owned()]
+        );
+        let replies = committed_of(&keeps, on_reply);
+        let servo_agent_sdk::EventPayload::ModelResponse { text, .. } = &replies[0] else {
+            panic!("one reply: {replies:?}");
+        };
+        assert_eq!(text, "Hello there [redacted] answer");
+        let all_events = serde_json::to_string(&keeps.events()).expect("events serialize");
+        assert!(!all_events.contains("session-secret"), "{all_events}");
+    }
+
+    #[tokio::test]
+    async fn a_redacted_tool_call_name_streams_before_its_arguments_and_stream_ends() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let (release, released) = tokio::sync::oneshot::channel();
+        let provider = Gated::new(
+            released,
+            vec![
+                vec![
+                    Ok(ModelDelta::ToolCall {
+                        index: 0,
+                        id: Some(CallId::from("call_1")),
+                        name: Some("bash".to_owned()),
+                        arguments: Some("{\"description\":\"session-".to_owned()),
+                    }),
+                    Ok(ModelDelta::ToolCall {
+                        index: 0,
+                        id: None,
+                        name: None,
+                        arguments: Some("secret\",\"command\":\"true\"}".to_owned()),
+                    }),
+                    finishing(FinishReason::TOOL_CALLS),
+                ],
+                saying("done", FinishReason::STOP),
+            ],
+        );
+        let mut session = session_with(&cwd, &keeps, provider);
+        session.set_redaction(test_redaction());
+        let cancel = CancellationToken::new();
+        let send = session.send("answer", &cancel);
+        let unblock = async {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let live = keeps.events().iter().any(|event| {
+                    matches!(
+                        &event.payload,
+                        servo_agent_sdk::EventPayload::ModelDelta {
+                            tool_call_delta: Some(delta),
+                            ..
+                        } if delta.name.as_deref() == Some("bash") && delta.arguments.is_none()
+                    )
+                });
+                if live {
+                    release.send(()).expect("the provider is still listening");
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "the redacted tool-call name did not stream before the stream was allowed to end"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+        let (turn, ()) = tokio::join!(send, unblock);
+        turn.expect("the turn runs");
+
+        let deltas: Vec<servo_agent_sdk::ToolCallDelta> = keeps
+            .events()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_agent_sdk::EventPayload::ModelDelta {
+                    tool_call_delta: Some(delta),
+                    ..
+                } => Some(delta),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            deltas.len(),
+            2,
+            "metadata once, then the full call: {deltas:?}"
+        );
+        assert_eq!(deltas[0].name.as_deref(), Some("bash"));
+        assert!(deltas[0].arguments.is_none());
+        assert_eq!(deltas[1].name.as_deref(), Some("bash"));
+        let arguments = deltas[1].arguments.as_deref().expect("full arguments");
+        assert!(arguments.contains("[redacted]"), "{arguments}");
+        assert!(!arguments.contains("session-secret"), "{arguments}");
         let all_events = serde_json::to_string(&keeps.events()).expect("events serialize");
         assert!(!all_events.contains("session-secret"), "{all_events}");
     }
