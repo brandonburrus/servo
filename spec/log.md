@@ -9,6 +9,19 @@
 
 ## 2026-12-17
 
+- Renamed `F48` to "Context files" and specified the `context_files` plugin: the
+  top-level config entry replaces `agent-files`, the default root files gain
+  `CONTEXT.md`, `nested` becomes `read_nested`, `S442` moves under
+  `context_files.instruction_files`, and new `S456` adds Cursor-style `*.mdc`
+  rule files under `context_files.rule_files` in four modes (always, glob,
+  described, manual). Context files load even when project trust is declined.
+- Made config keys and plugin ids underscore-joined
+  ([ADR-0021](adr/0021-underscore-config-keys-and-plugin-ids.md)): the id shape
+  in `Manifest::is_valid_id` is a breaking SDK contract change that affected no
+  shipped id; command, slash, and frontend names stay hyphenated.
+- Made `servo-agent-plugin-context-files` the ninth published crate
+  ([ADR-0022](adr/0022-publish-the-context-files-plugin.md)), between
+  `servo-agent-plugin-compaction` and `servo-agent` in the publish order.
 - Fixed review findings on model-managed context and compaction: a summary is redacted
   before it is committed; a child role on another provider keeps that provider's own
   endpoint and key; `ChildSpec::without_tools` offers the summarizer no tool and

@@ -235,6 +235,21 @@ fn a_model_with_no_reasoning_levels_is_sent_none_and_refuses_one() {
     common::run("reasoning-unsupported");
 }
 
+#[test]
+fn context_files_reach_the_prompt_and_nested_ones_attach_once() {
+    common::run("context-files");
+}
+
+#[test]
+fn disabling_the_context_files_plugin_keeps_the_repository_out_of_the_prompt() {
+    common::run("context-files-disabled");
+}
+
+#[test]
+fn a_resumed_session_does_not_attach_a_context_file_its_transcript_already_shows() {
+    common::run("context-files-resume");
+}
+
 // Sandbox refusals are read from the macOS log, so these need the real thing.
 #[cfg(target_os = "macos")]
 #[test]

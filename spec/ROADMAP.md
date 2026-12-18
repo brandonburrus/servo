@@ -65,11 +65,11 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [x] Demonstrate secret redaction. ([E2E](../testing/e2e/scenarios/secrets-redaction.yaml))
   - [x] Demonstrate plugin enable/disable and prompt reload. ([E2E](../testing/e2e/tests/tui.rs), `reload_and_plugin_work_from_the_surface`; [CLI](../testing/e2e/scenarios/plugin-admin.yaml))
   - [x] Demonstrate reasoning-effort switching.
-  - [x] Publish `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent`, in that order. All six are on crates.io as of `0.3.0`; `servo-agent-plugin-sandbox` joined the published set at that version ([ADR-0016](adr/0016-publish-the-sandbox-plugin.md)), and `servo-agent-plugin-context` and `servo-agent-plugin-compaction` join it before `servo-agent` ([ADR-0020](adr/0020-publish-the-context-and-compaction-plugins.md)).
+  - [x] Publish `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent`, in that order. All six are on crates.io as of `0.3.0`; `servo-agent-plugin-sandbox` joined the published set at that version ([ADR-0016](adr/0016-publish-the-sandbox-plugin.md)), and `servo-agent-plugin-context` and `servo-agent-plugin-compaction` join it before `servo-agent` ([ADR-0020](adr/0020-publish-the-context-and-compaction-plugins.md)), followed by `servo-agent-plugin-context-files` ([ADR-0022](adr/0022-publish-the-context-files-plugin.md)).
 - [ ] **M4 — Context and instructions (proposed).** Bring repository instructions, skills, MCP, managed context, compaction, and caching. **Requires:** `F10`, `F11`, `F48`, `F49`, `F50`, `F99`, `F102`.
   `F99` is pulled forward because project bootstrap depends on repo instructions.
   **Exit gate:**
-  - [ ] Use repository instructions, skills, and MCP in a session without changing the loop.
+  - [ ] Use repository context files, skills, and MCP in a session without changing the loop.
   - [ ] Bootstrap project instructions.
   - [ ] Inspect and edit context across resume.
   - [ ] Keep the cached prefix stable.
@@ -527,10 +527,11 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [x] **S131** — Provide the explicit prompt refresh used by `/reload`, rebuilding contributions for the session without rebuilding on every turn.
     - [x] **S355** — `servo plugin enable <name>` and `servo plugin disable <name>` write `<id>.disabled` in user config, change enablement, and report the resulting contributions, refusing a name this build does not have. Without them `servo plugin ls` can report a state nothing can change.
     - [x] **S356** — `/plugin [ls|enable|disable]` performs the same operations in the surface, names whether the change applies now, after `/reload`, or to the next session, and refuses to disable a plugin the running session depends on without saying what that costs.
-  - [ ] **F48 — Repository instructions** (M4) (P2)
-    - [ ] **S132** — Provide a removable `agent-files` plugin (top-level `agent-files` config entry) that loads root instruction files — `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, and `GEMINI.md` by default, configured by `agent-files.files` — and indicates that nested instruction files exist without preloading them.
-    - [ ] **S441** — When `agent-files.nested` is enabled, load matching instruction files from subdirectories only as the bash tool reads or accesses those directories, never at startup.
-    - [ ] **S442** — Support Copilot-style instruction rule files with `applyTo:` patterns under `agent-files`, applying matching rules only in their applicable scope.
+  - [ ] **F48 — Context files** (M4) (P2)
+    - [ ] **S132** — Provide a removable `context_files` plugin (top-level `context_files` config entry) that loads root context files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `CONTEXT.md`, and `.github/copilot-instructions.md` by default, configured by `context_files.files`) and indicates that nested context files exist without preloading them. Each file is shown up to `context_files.max_context_read_tokens` (default 1500, estimated as bytes divided by 4) and `context_files.max_context_read_lines` (default 300), whichever is reached first, with a footer naming the file when it is cut. Context files load even when project trust is declined with `no_config`, because trust gates config, not repository content the model can already read.
+    - [ ] **S441** — When `context_files.read_nested` is enabled, load matching context files from subdirectories only as the bash tool touches those directories, never at startup. Which bash paths a command touches is read from the command text as a shell would read it (quoting, `cd` and subshells, `-C dir` flags, redirections, heredocs, globs, `$PWD`), and which files were already shown is rebuilt from the session transcript each turn, so a resumed session does not attach a file twice and an output dropped from context lets its file attach again.
+    - [ ] **S442** — Support Copilot-style `*.instructions.md` files with `applyTo:` frontmatter under `context_files.instruction_files` (`enabled`, `directories`), applying matching instructions only in their applicable scope.
+    - [ ] **S456** — Support Cursor-style `*.mdc` rule files under `context_files.rule_files` (`enabled`, `directories`) in the four modes of the [Grok rules format](https://docs.grok.com/build/agents-window/rules): always (`alwaysApply: true`), glob (`globs`), described (`description`, listed in the prompt index for the model to read on demand), and manual (no applicable frontmatter, listed by path only).
   - [ ] **F49 — Skills** (M4) (P2)
     - [ ] **S133** — `skill show <name>` prints the requested skill body and lists bundled files.
     - [ ] **S240** — Discover skills from their frontmatter name and description without embedding the full bodies in the prompt.

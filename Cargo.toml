@@ -5,6 +5,7 @@ members = [
   "core",
   "plugins/compaction",
   "plugins/context",
+  "plugins/context-files",
   "plugins/jobs",
   "plugins/sandbox",
   "plugins/secrets",
@@ -34,6 +35,7 @@ servo-agent-tui = { path = "plugins/tui", version = "0.4.1" }
 servo-agent-fixture-plugin = { path = "testing/fixture-plugin", version = "0.4.1" }
 servo-agent-plugin-compaction = { path = "plugins/compaction", version = "0.4.1" }
 servo-agent-plugin-context = { path = "plugins/context", version = "0.4.1" }
+servo-agent-plugin-context-files = { path = "plugins/context-files", version = "0.4.1" }
 servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.4.1" }
 servo-agent-plugin-sandbox = { path = "plugins/sandbox", version = "0.4.1" }
 
@@ -70,6 +72,10 @@ futures = { version = "0.3", default-features = false, features = ["std"] }
 # guessed from a counter or from the clock is the same as no token: anything in
 # the workspace can connect to the socket.
 getrandom = { version = "0.3", default-features = false }
+# Rule files attach by path pattern (`globs:`, `applyTo:`), the same patterns the
+# editors they come from use. `ignore`'s matcher, so `{a,b}` and `**` behave as
+# users of those tools expect; the `log` feature is dropped, nothing reads it.
+globset = { version = "0.4", default-features = false }
 insta = "1"
 # RFC 3339 timestamps and the prompt's date. Hand-rolling the calendar is the
 # kind of code that is right until it is not; `jiff` is the maintained clock and
