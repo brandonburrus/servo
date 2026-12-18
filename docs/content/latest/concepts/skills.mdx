@@ -134,14 +134,15 @@ Anything else in the directory travels with the skill. Put long reference
 material in `references/` and helper programs in `scripts/`, and say in
 `SKILL.md` when to use each:
 
-```text
-release-notes/
-├── SKILL.md
-├── references/
-│   └── style.md
-└── scripts/
-    └── tags.sh
-```
+<FileTree title="release-notes">
+  <File name="SKILL.md" note="required" highlight />
+  <Folder name="references">
+    <File name="style.md" />
+  </Folder>
+  <Folder name="scripts">
+    <File name="tags.sh" />
+  </Folder>
+</FileTree>
 
 When the model loads the skill it is told the skill's full path and shown the
 list of these files, so a line like "follow `references/style.md`" is enough
