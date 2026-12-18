@@ -114,6 +114,9 @@ tasks:
     cmds:
       - cargo nextest run -p servo-agent-plugin-sandbox --no-fail-fast --no-tests=pass
       - cargo nextest run -p servo-agent --no-fail-fast --no-tests=pass -E 'test(/macos/)'
+      # The end-to-end escalation tests need the real kernel and binary too.
+      - cargo build -p servo-agent --bin servo
+      - cargo nextest run -p servo-agent-e2e --no-fail-fast -E 'test(/a_refused_command|an_approved_rerun/)'
 
   test:doctests:
     desc: Run doctests, when the workspace has any
