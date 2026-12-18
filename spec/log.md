@@ -33,6 +33,14 @@
   `Config::resolve_role` give a summarizer on another provider its own endpoint and
   key instead of the default role's overrides.
 
+- Corrected the roadmap IDs in the unsupported `messages` api hint: it named `F13`/`S361`
+  (secrets and the planned `/provider` command) where the Anthropic Messages provider is
+  `F9`/`S23`, in the error text, `providers.md`, and `config.md`.
+
+- Aligned `S362` (provider management) with the key sources config has today: a stored key
+  lives under `provider/<name>` and config holds `api_key_env` or `api_key_secret`; the
+  reported key source is keychain or environment, since no file source is defined.
+
 - Drew loaded skills as one row in the terminal (`F49`, `S462`): the turn a skill's
   slash command sends now opens with a `<skill name="...">` tag and shows as
   `Loaded 1 skill: <name>`, as does a successful `skill load <name>` the model
