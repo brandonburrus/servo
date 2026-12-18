@@ -40,28 +40,11 @@ context pin <id>...                     # protect messages from a later drop or 
 context unpin <id>...                   # withdraw a pin
 ```
 
-`context usage` (and a bare `context`) prints how many input tokens the last
-request used against the model's window, then one row per message: its id, its
-role, its size in bytes, and `pinned` or `out of view` when an edit applies. A
-tool result has no id of its own. It is dropped or summarized with the assistant
-message that made the call, and that message's size includes its results.
-
-```text
-context: 900 of 8000 tokens (11%)
-messages:
-  msg_2  user       12 bytes  pinned
-  msg_4  assistant  40 bytes  out of view
-```
-
-- `drop` leaves the messages out of the model's view.
-- `summarize` leaves the messages out and shows the model one message with your
-  summary where the first of them stood. `--text` is required.
-- `pin` protects messages from a later `drop` or `summarize`. A pin does not bring
-  back a message an earlier edit already removed. `unpin` withdraws it.
-- Naming a pinned message in `drop` or `summarize` is refused until it is unpinned.
-  Naming an id the session does not hold, or giving a summary no text, is refused
-  too, and nothing is changed.
-- A malformed call exits 2 and prints the usage line. A refusal exits 1.
+The [`context` command page](/reference/commands/context/) has the full
+reference: the usage report, each edit, the refusals, and the exit codes. In
+short, `usage` prints the tokens used and one row per message, `drop`,
+`summarize` and `pin` change what the model is sent, and a pinned message is
+refused by `drop` and `summarize` until it is unpinned.
 
 Each accepted edit is a `context.edit` event in the session log. See
 [Events](/reference/servo-events/).

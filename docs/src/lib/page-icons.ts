@@ -21,6 +21,7 @@ export const pageIcons: Record<string, IconName> = {
   'reference/commands/plugin': 'plug',
   'reference/commands/sandbox': 'scan-box',
   'reference/commands/secret': 'key-round',
+  'reference/commands/context': 'gallery-vertical-end',
   'reference/commands/trust': 'message-circle-dashed-check',
   'reference/help': 'info',
   'reference/help/commands': 'info',
