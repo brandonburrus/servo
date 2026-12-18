@@ -222,3 +222,28 @@ fn an_approved_rerun_gets_past_the_sandbox() {
 fn neither_an_agent_nor_a_project_can_widen_approval() {
     common::run("escalation-guards");
 }
+
+#[test]
+fn the_model_lists_an_mcp_servers_tools_calls_them_and_sees_failures() {
+    common::run("mcp-tools");
+}
+
+#[test]
+fn an_mcp_servers_help_lists_its_live_tools_and_a_tools_schema() {
+    common::run("mcp-help");
+}
+
+#[test]
+fn an_agent_can_list_mcp_servers_from_bash_and_cannot_add_remove_or_log_in() {
+    common::run("mcp-agent-access");
+}
+
+#[test]
+fn an_mcp_servers_secret_reaches_the_server_and_never_the_model_or_the_log() {
+    common::run("mcp-secrets");
+}
+
+#[test]
+fn an_mcp_server_that_cannot_start_fails_its_own_command_and_nothing_else() {
+    common::run("mcp-failed-start");
+}

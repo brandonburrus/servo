@@ -61,6 +61,13 @@ expect:
 
 Every key inside a block is optional: use only the ones the scenario needs.
 
+Two placeholders are replaced in the whole file before it is parsed: `{version}`
+is this build's version, and `{mcp_fixture}` is the absolute path of the MCP
+plugin's stdio test server (`mcp_fixture`, an example of `servo-agent-plugin-mcp`,
+or whatever `SERVO_MCP_FIXTURE_BIN` names), for a config that defines it as a
+server. `task test:e2e` builds it beside the two binaries; a scenario that never
+names it never needs it built.
+
 Only write a scenario when the thing under test is process behavior: signals,
 kill and resume, sandboxing, the dispatcher socket, HTTP retry on the wire, or a
 surface's rendering. Anything expressible against an in-process fake belongs in a

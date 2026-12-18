@@ -36,6 +36,13 @@ impl Scenario {
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("reading {}: {error}", path.display()));
         let text = text.replace("{version}", env!("CARGO_PKG_VERSION"));
+        // Only a scenario that names the MCP fixture server needs it built.
+        let text = if text.contains("{mcp_fixture}") {
+            let server = super::harness::binary(super::harness::MCP_FIXTURE);
+            text.replace("{mcp_fixture}", &server.display().to_string())
+        } else {
+            text
+        };
         serde_saphyr::from_str(&text)
             .unwrap_or_else(|error| panic!("parsing {}: {error}", path.display()))
     }

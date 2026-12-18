@@ -1450,3 +1450,92 @@ fn a_refused_command_is_answered_at_the_surface() {
     resumed.type_at("\u{3}");
     assert_eq!(resumed.wait_for_exit(), 0);
 }
+
+/// `/mcp` is a slash command the plugin brings: it lists the servers the session
+/// registered with their live status, and lists a server's tools, without the
+/// model hearing about either.
+#[test]
+fn mcp_ls_and_tools_in_the_surface_report_the_configured_server() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let config = scratch.path().join(".servo/config.json");
+    std::fs::create_dir_all(config.parent().expect("a config directory")).expect("a directory");
+    std::fs::write(
+        &config,
+        serde_json::json!({
+            "mcp": { "servers": { "fixture": { "command": harness::binary(harness::MCP_FIXTURE) } } }
+        })
+        .to_string(),
+    )
+    .expect("a config that names the fixture server");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/mcp ls\r");
+    surface.wait_for("│ fixture │ stdio │ user  │ ready  │ 12");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/mcp tools fixture\r");
+    surface.wait_for("Return the text it is given.");
+    surface.wait_for("Add two integers.");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/mcp tools nope\r");
+    surface.wait_for("there is no mcp server called `nope`");
+    surface.wait_for(SETTLED);
+
+    assert_eq!(
+        mock.received(),
+        0,
+        "a slash command is not sent to the model"
+    );
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A server added at the surface is written to the config at once, starts when the
+/// session reloads, and is gone after the next reload once it is removed.
+#[test]
+fn a_server_added_in_the_surface_starts_after_a_reload_and_is_gone_after_its_removal() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let server = harness::binary(harness::MCP_FIXTURE);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at(&format!("/mcp add added -- {}\r", server.display()));
+    surface.wait_for("Added MCP server");
+    surface.wait_for(SETTLED);
+    let config = std::fs::read_to_string(scratch.path().join(".servo/config.json"))
+        .expect("the add wrote the user config");
+    assert!(config.contains("\"added\""), "{config}");
+
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for(SETTLED);
+    surface.type_at("/mcp ls\r");
+    surface.wait_for("│ added │ stdio │ user  │ ready  │ 12");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/mcp rm added\r");
+    surface.wait_for("Removed MCP server");
+    surface.wait_for(SETTLED);
+    let config = std::fs::read_to_string(scratch.path().join(".servo/config.json"))
+        .expect("the user config");
+    assert!(!config.contains("\"added\""), "{config}");
+
+    // Slash commands run one at a time, so the one typed after `/reload` sees the
+    // reloaded session: its server table no longer has the removed server.
+    surface.type_at("/reload\r");
+    surface.type_at("/mcp tools added\r");
+    surface.wait_for("there is no mcp server called `added`");
+    surface.wait_for(SETTLED);
+
+    assert_eq!(
+        mock.received(),
+        0,
+        "slash commands are not sent to the model"
+    );
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}

@@ -204,17 +204,34 @@ pub fn command_for(name: &str, cwd: &Path, base_url: &str) -> Command {
     command
 }
 
+/// The MCP stdio fixture server, an example of the plugin crate rather than a
+/// binary of this one, so it lives under `target/<profile>/examples`.
+pub const MCP_FIXTURE: &str = "mcp_fixture";
+
 /// The binary under test.
 ///
 /// Cargo points `CARGO_BIN_EXE_*` only at a crate's own binaries, so the shared
 /// `cargo nextest run` (which builds the workspace) is what puts this here.
-/// `SERVO_BIN` overrides the plain binary and `SERVO_FIXTURE_BIN` the fixture
-/// build. Both are for a run that only built one package.
+/// `SERVO_BIN` overrides the plain binary, `SERVO_FIXTURE_BIN` the fixture
+/// build, and `SERVO_MCP_FIXTURE_BIN` the MCP fixture server. All three are for
+/// a run that only built one package.
 pub fn binary(name: &str) -> PathBuf {
-    let override_var = if name == "servo" {
-        "SERVO_BIN"
-    } else {
-        "SERVO_FIXTURE_BIN"
+    let (override_var, directory, build) = match name {
+        "servo" => (
+            "SERVO_BIN",
+            "debug",
+            "cargo build -p servo-agent --bin servo",
+        ),
+        MCP_FIXTURE => (
+            "SERVO_MCP_FIXTURE_BIN",
+            "debug/examples",
+            "cargo build -p servo-agent-plugin-mcp --example mcp_fixture",
+        ),
+        _ => (
+            "SERVO_FIXTURE_BIN",
+            "debug",
+            "cargo build -p servo-agent-e2e --bin servo-fixture",
+        ),
     };
     if let Some(path) = std::env::var_os(override_var) {
         return PathBuf::from(path);
@@ -223,10 +240,10 @@ pub fn binary(name: &str) -> PathBuf {
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
         PathBuf::from,
     );
-    let binary = target.join("debug").join(name);
+    let binary = target.join(directory).join(name);
     assert!(
         binary.exists(),
-        "{} does not exist; build it first (`cargo build -p servo-agent -p servo-agent-e2e`, or run the suite with `task test:e2e`)",
+        "{} does not exist; build it first (`{build}`, or run the suite with `task test:e2e`)",
         binary.display()
     );
     binary
