@@ -10,10 +10,9 @@ use servo_agent_sdk::{
 };
 use tokio::io::AsyncWriteExt;
 
-const SUMMARY: &str = "The context window is the conversation history sent to you with every \
-     request. A tool result ending in a meter like `[context 60%]` means it is that full; the \
-     meter appears at 50% and at each 10% after. Then run `context usage` to list messages by \
-     id, and drop, summarize, or pin them. Nothing is deleted.";
+const SUMMARY: &str = "Use when the context window approaches its limit, which is reported as a \
+     percentage `[context %]` periodically. Run `context usage` to list messages by ID, then \
+     drop, summarize, or pin them.";
 
 const HELP: &str = "usage: context [usage]
        context drop <id>...
@@ -420,10 +419,9 @@ mod tests {
         let spec = ContextCommand.spec();
         for needed in [
             "context window",
-            "meter",
-            "[context 60%]",
-            "Nothing is deleted",
-            "50%",
+            "[context %]",
+            "context usage",
+            "drop, summarize, or pin",
         ] {
             assert!(spec.summary.contains(needed), "summary lacks {needed:?}");
         }

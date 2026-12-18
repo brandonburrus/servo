@@ -3,7 +3,7 @@
 # command, no index line for it, and no meter on tool results.
 reply:
   - assert:
-      body_not: "Manage your context window"
+      body_not: "Use when the context window approaches"
     tool_calls:
       - name: bash
         arguments:
