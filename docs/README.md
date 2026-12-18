@@ -66,7 +66,7 @@ Every entry needs `title` and `description` frontmatter and may set `order`
 served at `/v/<version>/`. Archived directories are immutable.
 
 Releases run through the repository `release` skill at
-`.agents/skills/release/SKILL.md`: its release PR performs the archive,
+`.claude/skills/release/SKILL.md`: its release PR performs the archive,
 changelog, metadata, and manifest steps below; after that PR merges, it publishes
 the crates locally, tags the release commit, and creates the GitHub Release that
 deploys the docs. The manual commands below remain valid for recovery.

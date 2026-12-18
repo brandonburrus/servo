@@ -43,7 +43,7 @@ refactor, and needs an ADR in `spec/adr/`.
   `spec/adr/0016-publish-the-sandbox-plugin.md` set `publish = true`;
   everything else, including the test-only crates, stays `publish = false`.
 - **Releases use the `release` skill.** Cut every release with `/release`
-  (`.agents/skills/release/SKILL.md`); never publish crates, push a release tag,
+  (`.claude/skills/release/SKILL.md`); never publish crates, push a release tag,
   or create a release GitHub Release by hand. The skill requires a clean
   checkout synced from `main`, writes the changelog and docs archive, runs
   `scripts/set-release-version.py`, and opens one `chore: release v<version>`
