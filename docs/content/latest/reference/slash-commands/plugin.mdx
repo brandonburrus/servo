@@ -18,7 +18,7 @@ With no argument or `ls`, it prints a table of installed plugins with their stat
 every contribution kind, and when a change would apply. `enable` and `disable`
 update `<name>.disabled` in user config with the same surgical JSONC writer,
 candidate validation, and refusals as the CLI. The running session supplies the
-active frontend, selected provider `api`, executor id, context policy, and any
+active frontend, selected provider `api`, executor id, and any
 provider key read from the secret store, so the refusal names what the session
 depends on. These are what the session started with or last reloaded: editing the
 config releases none of them until `/reload`. The candidate is checked against the project config of the directory

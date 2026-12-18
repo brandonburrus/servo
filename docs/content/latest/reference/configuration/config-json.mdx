@@ -124,7 +124,7 @@ and `decision` roles stay where they are.
 | `extra_body` | No | object | Merged into every request body for the endpoint. A canonical `reasoning_effort` the session asks for overrides this object and request `params` for that key; when no effort is in force, any configured `reasoning_effort` is removed from the body. A `reasoning_effort` set here is therefore never sent, and Servo warns about it at startup. Other keys pass through untouched. |
 | `headers` | Yes | object | Extra request headers sent on every request. Names are case-insensitive and stored lowercased. Setting an encoder-owned header is an error. |
 | `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`: the reasoning levels this provider's models accept (see below). |
-| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort` and `capabilities.reasoning.efforts` (see below). |
+| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, and `capabilities.reasoning.efforts` (see below). |
 
 Encoder-owned headers that config may not replace: `authorization`,
 `content-type`, `accept`, `host`, `content-length`, `connection`, and
@@ -141,7 +141,11 @@ plugins can register more `api` factories.
 - A model's `capabilities.reasoning.efforts` overrides the provider's even when the list is empty, so an empty model list disables reasoning for that model. A model `reasoning` object without `efforts` inherits the provider's levels. With neither declared, the model supports no levels and every effort is refused.
 - `models.<id>.default_reasoning_effort` is the default for new sessions using that model. It must be one of the model's effective declared levels or config load fails with a message naming the provider, model, and supported levels. It applies only when the session has no override; `--effort`/`--thinking`, `/effort`, and a resumed session's stored override take precedence.
 - Levels are authoritative and never sniffed. There is no top-level `reasoning` root.
-- Provider `capabilities`, provider `models`, and model `capabilities`/`default_reasoning_effort` are user-only and rejected in project files.
+- Provider `capabilities`, provider `models`, and model `capabilities`/`default_reasoning_effort`/`context_window` are user-only and rejected in project files.
+
+### Context window
+
+`models.<id>.context_window` is the model's context window as a positive whole number of tokens, for example `200000`. The `context` plugin's `context usage` and the meter on tool results measure the session against it. When it is unset the window is unknown and Servo says so rather than guessing; zero, a negative or fractional number, and a non-number are refused at load. It follows the model: a `/model` switch or a `/reload` measures against the new model's value.
 
 Unknown keys on a provider or model entry are errors naming the key.
 

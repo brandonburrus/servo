@@ -35,6 +35,7 @@ folded into a later committed event. Schema version for this build is `1`.
 | `command.finished` | Yes | `invocation_id`, `exit_code`, `duration_ms` |
 | `command.reaped` | Yes | `pid`, `outcome` (`stopped` \| `unverified`), `reason?` |
 | `child.spawned` | Yes | `child_id`, `kind` (`child` \| `fork`), `spec` |
+| `context.edit` | Yes | `op` (`drop` \| `summarize` \| `pin` \| `unpin`), `msg_ids`, `text?` (the summary, for `summarize` only) |
 | `plugin.error` | Yes | `plugin`, `point`, `message` |
 | `plugin.event` | Yes | `plugin`, `kind`, `data` (plugin-defined object; the `sandbox` plugin's `macos` executor emits `kind: "network.denied"` with a redacted destination `host`, `reason`, `command_id`, `port`, `ts_ms`, and optional `session_id`) |
 | `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`} |
@@ -90,6 +91,7 @@ The default `core.identity` view builds the next request in log order:
 | `model.response` | `{role:"assistant", content: text, reasoning?, tool_calls}` |
 | `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`; a vetoed call reads `denied by <plugin>: <reason>` |
 | `command.invoked`, `command.finished` | Nothing; an invocation is a record, not a message |
+| `context.edit` | Nothing; the messages stay whole and the edit is applied to the view, in log order, by the `core.edits` policy of the `context` plugin. A pinned message ignores a later `drop` or `summarize`, and a tool result follows the message that made its call. |
 
 The system message is the session's current system prompt: from the latest
 `session.reloaded` when present, otherwise `session.resumed` when present,

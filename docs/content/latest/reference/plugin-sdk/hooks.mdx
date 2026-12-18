@@ -35,7 +35,9 @@ plugin id.
 `stopped`), or `Deny { reason }` (refuses the tool call; the `tool.vetoed`
 event carries the plugin and reason).
 
-`SessionCtx` gives `session_id()`, `cwd()`, `plugin()`, and
+`SessionCtx` gives `session_id()`, `cwd()`, `context_window()` (the context
+window of the model the session asks now, absent when
+`providers.<name>.models.<id>.context_window` is not set), `plugin()`, and
 `with_state::<T, R>(|state| …)` for per-session plugin state keyed by plugin id
 and type. The closure is synchronous; do not await inside it.
 

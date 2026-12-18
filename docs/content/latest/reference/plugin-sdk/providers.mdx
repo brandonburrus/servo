@@ -83,9 +83,9 @@ setup. An error `create` returns is shown to the person with the key, header and
 `[redacted]`; very short values are left as written.
 
 Context policies are plugin contributions too: `core` registers
-`IdentityContextPolicy` under `identity`. The host prefers `identity`, otherwise
-the first enabled registration, and falls back to built-in identity; there is no
-config key for choosing one and the agent loop stays fixed.
+`IdentityContextPolicy` under `identity`. The host selects the highest-priority
+registered policy and uses `identity` only when no other is registered; there is
+no config key for choosing one and the agent loop stays fixed.
 
 Executors are plugin contributions: a plugin registers an `ExecutorFactory` under
 an id, and the core refuses duplicate ids. `core` registers `LocalExecutorFactory`

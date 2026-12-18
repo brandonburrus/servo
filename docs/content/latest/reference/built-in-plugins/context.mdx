@@ -1,0 +1,88 @@
+---
+title: Context
+description: "The context built-in plugin: the context command, the edit-applying context policy, and the tool-result meter."
+order: 25
+---
+
+`context` lets the model manage its own context window. It reports how full the
+window is, and it can drop, summarize, or pin messages so that what the model is
+sent stays useful. Nothing is deleted: the session log keeps every message, and
+an edit changes only what the model is sent from the next request on. The default
+build links it; setting `context.disabled: true` in user config removes the
+command, the meter, and the edit-applying policy, and the model is sent the whole
+transcript.
+
+## Contributions
+
+- The `context` command (below).
+- The `core.edits` context policy. It applies each `context.edit` event in log
+  order to the messages the model is sent, both live and after a session is
+  resumed, so the same log shows the model the same view.
+- A hook at `model_response` that remembers the input tokens each reply
+  reported, and a hook at `tool_after` that appends a one-line meter to tool
+  results.
+
+The host selects the registered context policy with the highest plugin priority,
+and falls back to the `identity` view of `core` when there is none. Because of
+that, turning the plugin off with `servo plugin disable context` is allowed even
+while a session is using its policy; the next `/reload` or session start uses the
+`identity` view.
+
+## The `context` command
+
+The model runs it through `bash`, like any command a plugin installs.
+
+```sh
+context [usage]                         # tokens used, the window, and every message by id
+context drop <id>...                    # leave messages out of what the model is sent
+context summarize <id>... --text <t>    # replace messages with one summary
+context pin <id>...                     # protect messages from a later drop or summarize
+context unpin <id>...                   # withdraw a pin
+```
+
+`context usage` (and a bare `context`) prints how many input tokens the last
+request used against the model's window, then one row per message: its id, its
+role, its size in bytes, and `pinned` or `out of view` when an edit applies. A
+tool result has no id of its own. It is dropped or summarized with the assistant
+message that made the call, and that message's size includes its results.
+
+```text
+context: 900 of 8000 tokens (11%)
+messages:
+  msg_2  user       12 bytes  pinned
+  msg_4  assistant  40 bytes  out of view
+```
+
+- `drop` leaves the messages out of the model's view.
+- `summarize` leaves the messages out and shows the model one message with your
+  summary where the first of them stood. `--text` is required.
+- `pin` protects messages from a later `drop` or `summarize`. A pin does not bring
+  back a message an earlier edit already removed. `unpin` withdraws it.
+- Naming a pinned message in `drop` or `summarize` is refused until it is unpinned.
+  Naming an id the session does not hold, or giving a summary no text, is refused
+  too, and nothing is changed.
+- A malformed call exits 2 and prints the usage line. A refusal exits 1.
+
+Each accepted edit is a `context.edit` event in the session log. See
+[Events](/reference/servo-events/).
+
+## The meter
+
+Once a reply has reported its token usage, each text tool result ends with a line
+such as `[context: 900/8000]`: the input tokens the last request used, over the
+model's window. When the window is not configured the limit is `?`. A resumed
+session shows no meter until its first reply. The line is part of the result the
+model reads and the log records.
+
+The window is `providers.<name>.models.<id>.context_window`. See
+[Configuration](/reference/configuration/config-json/). Servo does not guess it.
+
+## Settings
+
+`context` accepts no plugin-owned settings. The host-owned `context.disabled` and
+`context.hook_timeout_s` keys apply.
+
+## Related
+
+- [Built-in plugins](/reference/built-in-plugins/)
+- [Events](/reference/servo-events/)
