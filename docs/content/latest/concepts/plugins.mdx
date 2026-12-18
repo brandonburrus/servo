@@ -55,7 +55,7 @@ load, and refuses duplicate ids. A different sandbox is still a different
 
 ## Built-in plugins
 
-The default build links five plugins:
+The default build links six plugins:
 
 | Plugin | Required | Contributes |
 |---|---|---|
@@ -64,10 +64,11 @@ The default build links five plugins:
 | [`secrets`](/reference/built-in-plugins/secrets/) | No, enabled by default | Keychain-backed secret storage, provider key resolution, and redaction |
 | [`tui`](/reference/built-in-plugins/tui/) | No, enabled by default | The terminal interface and its slash commands |
 | [`sandbox`](/reference/built-in-plugins/sandbox/) | No, enabled by default | The `macos` executor factory (`sandbox-exec`), loopback egress broker, and denial audit |
+| [`context_files`](/reference/built-in-plugins/context-files/) | No, enabled by default | Repository context files and Cursor and Copilot rule files in the system prompt, with nested files attached to command output |
 
 ## Loading and startup checks
 
-Plugins register in a fixed order: `core`, `headless`, `secrets`, `tui` when its feature is compiled in, then `sandbox`. The composition root lists the plugins for the build.
+Plugins register in a fixed order: `core`, `headless`, `secrets`, `tui` when its feature is compiled in, `sandbox`, then `context_files`. The composition root lists the plugins for the build.
 A plugin's manifest priority orders its own contributions within a kind, such as
 prompt blocks or hooks at the same point. It does not reorder the plugin list.
 
@@ -86,7 +87,7 @@ Before a session starts, Servo checks the installed set:
 `tui` is optional. Setting `tui.disabled` turns off the terminal interface and
 its slash commands while `servo run` continues to work. `sandbox` is optional,
 but on macOS the default `sandbox.mode` is `macos`; disabling the plugin while
-keeping that mode makes startup fail with no executor for `macos`.
+keeping that mode makes startup fail with no executor for `macos`. `context_files` is optional, and disabling it only removes the repository context from the prompt.
 
 ## Inspecting and configuring plugins
 

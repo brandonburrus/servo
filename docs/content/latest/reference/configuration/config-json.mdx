@@ -49,6 +49,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 | `sandbox` | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
 | `bash` | `env_strip` is user-only | object | see below |
 | `tui` | `disabled` and `hook_timeout_s` are user-only | object | see below |
+| `context_files` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | see below |
 | `telemetry` | Yes | object | disabled |
 | `logging` | Yes | object | `level: "info"`, `include_content: false` |
 | `experimental` | Yes | object | reserved |
@@ -57,7 +58,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
-`headless`, `secrets`, `tui`, and `sandbox`.
+`headless`, `secrets`, `tui`, `sandbox`, and `context_files`.
 
 ## `model`
 
@@ -308,6 +309,7 @@ parses its own settings.
 {
   "tui": { "disabled": true },
   "secrets": { "disabled": true },
+  "context_files": { "disabled": true },
   "example_plugin": { "disabled": false }
 }
 ```
@@ -325,10 +327,42 @@ or in use by the running session, and validate the resulting plugin set before
 writing. Plugin registration, reload, enable/disable, and context-policy
 selection add no new config keys; there is no `context.policy` key. A plugin with no settings rejects keys it does
 not declare (`config.expect_no_settings()`); `core`, `headless`, and `secrets`
-accept no plugin-owned settings. `sandbox` is a shared block: the host owns
+accept no plugin-owned settings. `context_files` declares its own settings
+(below) and rejects any other key. `sandbox` is a shared block: the host owns
 `mode` and `network`, the plugin reads `disabled` and `hook_timeout_s`, and the
 plugin declares no settings of its own. The same split applies to `tui`, where
 the host owns rendering keys.
+
+## `context_files`
+
+Settings of the [`context_files`](/reference/built-in-plugins/context-files/)
+plugin. Every key is optional, unknown keys are refused at every level, and a
+project `.servo.json` may set the block only after the project root is trusted.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `files` | array of strings | `["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"]` | Root context files shown in the system prompt. Replaces the default list. |
+| `read_nested` | boolean | `true` | Attach context files from subdirectories to the output of the first command that touches them. |
+| `rule_files.enabled` | boolean | `true` | Read Cursor `*.mdc` rule files. |
+| `rule_files.directories` | array of strings | `[".cursor/rules"]` | Directories scanned recursively for `*.mdc`. Replaces the default list. |
+| `instruction_files.enabled` | boolean | `true` | Read Copilot `*.instructions.md` files. |
+| `instruction_files.directories` | array of strings | `[".github/instructions"]` | Directories scanned recursively for `*.instructions.md`. Replaces the default list. |
+
+Every entry in `files` and `directories` must be a relative path inside the
+workspace; an empty string, an absolute path, or a `..` segment is refused at
+startup. Files over 6000 bytes are truncated with a footer naming the file.
+Context files load regardless of project trust.
+
+```jsonc
+{
+  "context_files": {
+    "files": ["AGENTS.md", "docs/RULES.md"],
+    "read_nested": false,
+    "rule_files": { "directories": [".cursor/rules", "rules"] },
+    "instruction_files": { "enabled": false }
+  }
+}
+```
 
 ## Refused keys and errors
 

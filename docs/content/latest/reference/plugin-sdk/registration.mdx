@@ -20,14 +20,15 @@ impl Manifest {
 
 | Field | Rule |
 |---|---|
-| `id` | `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, 2 to 32 characters. |
+| `id` | `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`, 2 to 32 characters: lower-case words joined by underscores, because the id is also the plugin's top-level config key. |
 | `version` | The plugin's own version string; use `env!("CARGO_PKG_VERSION")`. |
 | `description` | One sentence naming what the plugin adds. |
 | `api_version` | `API_VERSION` (`1`). |
 
 A plugin id that collides with an installed plugin or a built-in fails at
 startup rather than replacing it. Plugin manifest ids are also config block
-names.
+names. Command names, slash command names, and frontend ids are a separate shape
+and stay hyphenated.
 
 ## Plugin contract
 

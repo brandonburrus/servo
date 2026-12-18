@@ -29,6 +29,9 @@ a plugin can depend on the contract without pulling in the host.
   <Block title="servo-agent-plugin-sandbox" mono>
     Base sandbox plugin: the `macos` executor, Seatbelt profile generation, loopback egress broker, and denial audit.
   </Block>
+  <Block title="servo-agent-plugin-context-files" mono>
+    Repository context files: `AGENTS.md` and relatives in the prompt, Cursor and Copilot rule files, and nested files attached to command output.
+  </Block>
   <Block title="servo-agent-fixture-plugin" mono>
     Test-only plugin installed by the E2E `servo-fixture` binary.
   </Block>
@@ -40,9 +43,9 @@ a plugin can depend on the contract without pulling in the host.
   </Block>
 </Blocks>
 
-Only six crates set `publish = true`: `servo-agent-sdk` (MIT), `servo-agent-core`,
+Only seven crates set `publish = true`: `servo-agent-sdk` (MIT), `servo-agent-core`,
 `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`,
-and `servo-agent` (FSL-1.1-MIT).
+`servo-agent-plugin-context-files`, and `servo-agent` (FSL-1.1-MIT).
 The fixture plugin, testkit, and E2E crates stay `publish = false`.
 
 ## Directions of dependency
@@ -50,7 +53,7 @@ The fixture plugin, testkit, and E2E crates stay `publish = false`.
 `servo-agent-core` depends on `servo-agent-sdk` for the shared types and plugin
 contract. A plugin depends only on `servo-agent-sdk`; the workspace rule check
 fails a plugin that reaches into core or another crate. The CLI links core,
-the secrets and sandbox plugins, and the TUI frontend, plus any plugin its caller adds, which
+the secrets, sandbox, and context-files plugins, and the TUI frontend, plus any plugin its caller adds, which
 is why it is the composition root.
 
 Two compile checks hold the separation:
@@ -70,7 +73,7 @@ Two compile checks hold the separation:
 ## How plugins load
 
 Plugins are compiled into the binary, and the composition root lists them in
-load order: `core`, `headless`, `secrets`, `tui` when its feature is on, then `sandbox`. Registration
+load order: `core`, `headless`, `secrets`, `tui` when its feature is on, `sandbox`, then `context_files`. Registration
 happens in that order. An error registering one plugin stops startup naming that
 plugin and its settings key. `Manifest::priority` orders contributions among
 themselves within their kind, for example prompt blocks with equal `order()` or
