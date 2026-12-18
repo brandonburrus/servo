@@ -2811,7 +2811,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2833,7 +2833,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2862,7 +2862,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-e2e"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "axum",
  "insta",
@@ -2884,7 +2884,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-fixture-plugin"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "servo-agent-sdk",
@@ -2893,7 +2893,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-context-files"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "globset",
@@ -2906,14 +2906,14 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-jobs"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "servo-agent-sdk",
 ]
 
 [[package]]
 name = "servo-agent-plugin-sandbox"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2926,7 +2926,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-secrets"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "apple-native-keyring-store",
  "async-trait",
@@ -2943,7 +2943,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-sdk"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "futures",
@@ -2957,7 +2957,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-testkit"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "futures",
@@ -2970,7 +2970,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-tui"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "crossterm",

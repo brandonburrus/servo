@@ -1,0 +1,207 @@
+---
+title: Front-ends
+description: "The Frontend and SlashCommand traits, FrontendServices, SessionManager, and SessionHandle."
+order: 50
+---
+
+A frontend owns the interactive loop for a session. It receives the slash commands contributed by enabled plugins, drives the session manager, and returns an exit code.
+
+## Frontends and slash commands
+
+```rust
+#[async_trait]
+pub trait Frontend: Send + Sync + 'static {
+    fn id(&self) -> &str;
+    fn install(&self, commands: Vec<Arc<dyn SlashCommand>>) {}
+    async fn run(&self, manager: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8>;
+}
+
+#[async_trait]
+pub trait SlashCommand: Send + Sync + 'static {
+    fn name(&self) -> &str;
+    fn aliases(&self) -> &[&str] { &[] }
+    fn summary(&self) -> &str;
+    fn usage(&self) -> &str { "" }
+    fn details(&self) -> &str { "" }
+    async fn run(&self, args: &str, services: &dyn FrontendServices,
+                 session: Arc<dyn SessionHandle>) -> Result<()>;
+}
+```
+
+`Frontend::install` is called once before `run` with every slash command the
+enabled plugins contributed, aliases included; a surface that never routes
+`/name` lines can ignore it. `run` owns the process for the length of the call
+and returns the exit code written to the shell.
+
+`FrontendStart` carries `resume`, `model`, `task`, and the resolved `commands`
+verbosity (`CommandLevel::Command` by default).
+
+| `FrontendServices` method | Purpose |
+|---|---|
+| `print` | Write a line to the frontend's output. |
+| `ask` | Prompt for one line of input. |
+| `pick` | Choose one `PickItem` (with optional detail and trailing text). |
+| `manager` | The `SessionManager` to create, resume, list, or close sessions. |
+| `switch_to` | Move the frontend to another session. |
+| `slash_docs` | Build `CommandDoc` entries for the `/help` surface. |
+| `replace_slash_commands` | Replace the surface's routable slash commands after a session reload. The default is a no-op. |
+| `quit` | Ask the frontend to exit. |
+
+`CommandLevel` is `Description`, `Command`, or `Output`; it parses
+case-insensitively and has `as_str()` and `ALL`. The `--bash-verbosity` values are
+lowercase names.
+
+## Session manager and handles
+
+```rust
+#[async_trait]
+pub trait SessionManager: Send + Sync + 'static {
+    async fn create(&self, opts: CreateOpts) -> Result<Opened>;
+    async fn resume(&self, opts: ResumeOpts) -> Result<Opened>;
+    async fn list(&self, filter: ListFilter) -> Result<Listing>;
+    fn models(&self) -> Vec<String>;
+    async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+    fn plugins(&self) -> Result<Vec<PluginListing>>;
+    fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<PluginToggle>;
+    fn set_plugin_enabled_for_session(
+        &self, session: &Arc<dyn SessionHandle>, name: &str, enabled: bool,
+    ) -> Result<PluginToggle>;
+    fn slash_commands(
+        &self, session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn SlashCommand>>>;
+}
+```
+
+`plugins`, `set_plugin_enabled`, and `set_plugin_enabled_for_session` default to
+unsupported errors so non-host managers still compile; the CLI manager implements
+them with the shared admin logic. The `_for_session` form uses the running
+session's active frontend, provider `api`, executor id, and context policy for
+refusal and applicability.
+
+`slash_commands` returns the commands of the plugins an open session loaded, which
+the terminal installs when it switches sessions. It defaults to `None`, which
+leaves the frontend's commands as they are.
+
+| Type | Surface |
+|---|---|
+| `CreateOpts` | `none()`, `with_cwd(PathBuf)`, `with_model(&str)` |
+| `ResumeOpts` | `new(ResumeTarget, PathBuf)`, `with_model(&str)` |
+| `ResumeTarget` | `Latest`, `Id(String)`, `from_arg(Option<&str>)` |
+| `ListFilter` | `all()`, `in_dir(path)`, `with_limit(n)`; directory and limit filtering |
+| `Listing` | The session metadata rows |
+| `Opened` | `session: Arc<dyn SessionHandle>` and `warnings` to surface |
+
+The CLI's concrete manager lives in `cli/src/manager.rs`; it is not part of the
+SDK. A frontend plugin receives it as `Frontend::run`'s first argument, and slash
+commands reach it through `FrontendServices::manager`.
+
+```rust
+#[async_trait]
+pub trait SessionHandle: Send + Sync {
+    fn id(&self) -> SessionId;
+    fn depth(&self) -> u8;
+    fn model(&self) -> String;
+    async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
+    async fn ask(&self, task: &str) -> Result<String>;
+    async fn send(&self, input: &str) -> Result<TurnId>;
+    async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
+    async fn snapshot(&self) -> Result<SessionSnapshot>;
+    async fn interrupt(&self) -> Result<()>;
+    async fn wait_idle(&self) -> Result<TurnOutcome>;
+    fn reasoning(&self) -> ReasoningInfo {
+        ReasoningInfo::default()
+    }
+    async fn set_reasoning(&self, effort: Option<&str>) -> Result<ReasoningInfo> {
+        Err(Error::Invalid(
+            "this session handle cannot change reasoning effort".to_owned(),
+        ))
+    }
+    async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
+    async fn reload(&self) -> Result<ReloadReport>;
+}
+```
+
+`ask` sends one turn and returns the reply text; `send` starts a turn and
+returns its `TurnId`. `subscribe(None)` is the live stream; `subscribe(Some(seq))`
+replays committed events after that sequence number first. `EventStream` yields
+`StreamItem::Event { event, queued_at }` or `StreamItem::Lagged { dropped }`.
+`ask` on a session's own turn returns `Error::Reentrant`. `reload` is the
+explicit refresh behind `/reload`: it is refused while a turn is running, rebuilds
+config, plugins, prompt, dispatcher, provider, executor, hooks, commands, and
+context policy as one transaction, commits `session.reloaded` on success, and
+returns `ReloadReport` with the new prompt hash/blob, enabled plugins, rebuilt
+slash commands, and `warnings` for the person at the surface. Its default implementation returns an unsupported error so test
+and custom handles need not implement it. A failed reload leaves previous state
+untouched.
+
+`SessionSnapshot` carries `session`, `messages`, `ids`, `turns`,
+`last_message_id`, `warnings`, `model_errors`, `retries`, and `reaped`, plus
+`last_assistant_text()`.
+
+`ReasoningInfo` carries `effort: Option<String>` (the effective effort the next
+request will carry, from the stored override or the model's configured default)
+and `supported: Vec<String>` (the levels the model declares). The default
+`SessionHandle::reasoning` reports no effort and no supported levels for a stub or
+log-only handle. `set_reasoning(Some(level))` validates the level against the
+model and encoder before committing `reasoning.changed`; a refusal leaves the
+session unchanged. `set_model` refuses a switch whose resulting effort the
+target provider cannot carry. `set_reasoning(None)` clears the stored override. The handle
+for the session a command runs inside refuses changes with `Error::Reentrant`,
+and a child handle refuses because a plugin-driven child is driven by the `ask`
+that started it.
+
+A child session uses its own model profile and configured default reasoning
+effort; it never inherits the parent's explicit override. Switching models with
+`set_model` clears a stored override the new model does not declare, and the new
+model's configured default applies.
+
+`ChildSpec::new(task)` carries optional `system_prompt`, `model`, `commands`
+(`CommandFilter::Only` or `All`), `cwd`, and `max_depth`. `DEFAULT_MAX_DEPTH` is
+`2`. `Spawned` returns the child id and handle.
+
+`TurnOutcome` returns `turn_id`, `reason` (`TurnReason`), and final `text`.
+`EndReason` is `Completed`, `Interrupted`, or `Error`.
+
+## Related
+
+- [Plugin SDK](/reference/plugin-sdk/)
+- [Slash commands](/reference/slash-commands/)
+- [Built-in Plugins](/reference/built-in-plugins/)
+
+## Example
+
+A slash command that prints the current session ID:
+
+```rust
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use servo_agent_sdk::{
+    FrontendServices, Result, SessionHandle, SlashCommand,
+};
+
+struct SessionIdCommand;
+
+#[async_trait]
+impl SlashCommand for SessionIdCommand {
+    fn name(&self) -> &str {
+        "session-id"
+    }
+
+    fn summary(&self) -> &str {
+        "Show the current session ID"
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        services.print(&format!("`{}`", session.id()));
+        Ok(())
+    }
+}
+```
+
+Register it with `registry.slash_command(Arc::new(SessionIdCommand));`.
