@@ -186,6 +186,21 @@ pub(crate) fn fork(id: &str, at: Option<u32>) -> Result<u8, Fail> {
     Ok(0)
 }
 
+/// `servo session rename <id> <name>`: put a name on a stored session.
+///
+/// The session is opened under its lock, so one another process is running is
+/// refused with the usual in-use error; `/rename` is how a running one is named.
+pub(crate) fn rename(id: &str, name: &str) -> Result<u8, Fail> {
+    let (store, _) = store()?;
+    let session = store.resolve(id).map_err(fail)?;
+    let title = store.rename(&session, name).map_err(fail)?;
+    println!(
+        "{}",
+        crate::style::stdout(format_args!("Renamed `{session}` to `{title}`."))
+    );
+    Ok(0)
+}
+
 /// How a turn that did not simply complete ended, for the line that names it.
 fn ended(reason: TurnReason) -> &'static str {
     match reason {
@@ -380,6 +395,22 @@ mod tests {
             assert!(problem.starts_with("cannot fork 01S: "), "{problem}");
             assert!(
                 fail.message().len() > problem.len() + 3,
+                "{}",
+                fail.message()
+            );
+        }
+    }
+
+    #[test]
+    fn every_name_refusal_has_a_hint() {
+        for refusal in [
+            servo_agent_core::NameRefusal::Empty,
+            servo_agent_core::NameRefusal::Control,
+        ] {
+            let fail = fail(StoreError::Name(refusal));
+            assert_eq!(fail.to_string(), refusal.to_string());
+            assert!(
+                fail.message().len() > fail.to_string().len() + 3,
                 "{}",
                 fail.message()
             );
