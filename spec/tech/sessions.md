@@ -172,7 +172,9 @@ a resume resolves one.
   included, so the log stays gap-free and in time order, and `created_at` is when
   the conversation began. The one rewrite is `tool.finished.output_path`: a path
   into the source's `outputs/` names the fork's copy instead. Every blob a kept
-  record cites and every saved output a kept record names is copied into the fork,
+  record cites, the blob each kept `model.request` names by `system_prompt_sha256`
+  (a hook can have replaced the prompt the session opened with), and every saved
+  output a kept record names is copied into the fork,
   owner-only and never over an existing file, so `$SESSION/outputs/bash-<n>.txt` in a
   copied result reads the fork's own file and a replay of a copied request verifies.
   `run/`, `dropped`, `reaped`, `jobs/`, and `bin/` are not copied: the fork has run
@@ -183,10 +185,15 @@ a resume resolves one.
 - **The source is never written.** It is read the way the inspector reads it,
   without its lock, so a session another process is running can be forked and a
   torn tail is left where it is. The fork takes its own lock while it is written,
-  and its log is written to a file beside `events.jsonl`, synced, and renamed into
-  place, so a crash leaves either no log (a directory no listing shows) or the whole
-  one: a log cut short would be read as a torn tail and repaired into a shorter fork
-  without anyone being told. `meta.json` is rebuilt from that log.
+  and the order is what makes it safe: each copy is synced and so are the `blobs/` and
+  `outputs/` entries, then `meta.json` is written, then the log is written to a file
+  beside `events.jsonl`, synced, and renamed into place, then the directory and the
+  store are synced. A crash, or a failure at any step before the rename, leaves no log
+  (a directory no listing shows and a discard takes back) and never a log that cites
+  a file that is not on disk; a failed index write cannot leave a stored fork that was
+  never reported. A log cut short would be read as a torn tail and repaired into a
+  shorter fork without anyone being told, which is why it is renamed whole.
+  `meta.json` is rebuilt from that log.
 - **Refusals** are decided before the fork's directory is made, and each names the
   source: a session with no finished turn; a turn the log does not have (naming how
   many it holds); a turn that has not finished, which is the one running or the one

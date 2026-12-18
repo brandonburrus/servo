@@ -8,7 +8,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use servo_agent_sdk::{BlobRef, Event, EventPayload, TurnReason};
+use servo_agent_sdk::{BlobRef, Event, EventPayload, Sha256Hex, TurnReason};
 
 /// Why a session cannot be forked where it was asked to be.
 #[derive(Debug)]
@@ -142,6 +142,21 @@ pub(crate) fn cut(events: &[Event], asked: Option<u32>) -> Result<Cut, ForkRefus
     })
 }
 
+/// The system prompt a request was sent with, by the hash that names its blob.
+///
+/// A request does not cite it by [`BlobRef`], so [`cited_blobs`] does not find it;
+/// a hook that replaces the prompt makes it a blob the session record does not
+/// name.
+pub(crate) fn cited_prompt(payload: &EventPayload) -> Option<&Sha256Hex> {
+    match payload {
+        EventPayload::ModelRequest {
+            system_prompt_sha256,
+            ..
+        } => Some(system_prompt_sha256),
+        _ => None,
+    }
+}
+
 /// Every blob a record cites, so a fork can hold each one it keeps.
 ///
 /// The match is exhaustive on purpose: a new event that cites a blob has to be
@@ -273,6 +288,15 @@ mod tests {
         let events = log("usfrusf");
         let cut = cut(&events, Some(1)).expect("a cut");
         assert_eq!(cut.end, 4, "the rename is kept and the next message is not");
+    }
+
+    #[test]
+    fn only_a_request_names_a_prompt_by_its_hash() {
+        let events = log("r");
+        assert!(
+            cited_prompt(&events[0].payload).is_none(),
+            "a rename names none"
+        );
     }
 
     #[test]

@@ -36,7 +36,7 @@ use servo_agent_sdk::{
 use crate::clock::utc_now;
 use crate::events::EventSink;
 use crate::fold::fold;
-use crate::fork::{ForkRefusal, cited_blobs, cut};
+use crate::fork::{ForkRefusal, cited_blobs, cited_prompt, cut};
 use crate::hash::sha256_hex;
 use crate::recover::StoredLog;
 use crate::title::{NameRefusal, chosen_title, shorten};
@@ -489,6 +489,13 @@ impl SessionStore {
             for blob in cited_blobs(&event.payload) {
                 files.insert(PathBuf::from(BLOBS_DIR).join(blob_name(blob)?));
             }
+            // A request names the prompt it was sent with by hash alone, and a hook
+            // can have replaced the one the session opened with, so a replay of a
+            // copied request needs that blob in the fork as well.
+            if let Some(hash) = cited_prompt(&event.payload) {
+                let blob = BlobRef::new(format!("sha256:{hash}"));
+                files.insert(PathBuf::from(BLOBS_DIR).join(blob_name(&blob)?));
+            }
             if let Some(name) = spill_name(&event.payload, source) {
                 files.insert(PathBuf::from(OUTPUTS_DIR).join(name));
             }
@@ -507,6 +514,15 @@ impl SessionStore {
         let discard = Discard::made(dir.clone());
         for file in &files {
             copy_private(&from_dir.join(file), &dir.join(file))?;
+        }
+        // The copies are on disk, and so are the names they are under, before the
+        // log that cites them is: a crash after the log is published must not
+        // leave a fork whose records name files that are gone or half written.
+        for folder in [BLOBS_DIR, OUTPUTS_DIR] {
+            let folder = dir.join(folder);
+            if folder.is_dir() {
+                sync_dir(&folder)?;
+            }
         }
 
         let from = ForkedFrom {
@@ -543,8 +559,9 @@ impl SessionStore {
             }
             copied.push(event);
         }
-        write_log(&dir, &copied)?;
-        write_meta(&dir, &rebuild_meta(&id, &copied))?;
+        publish_fork(&dir, &rebuild_meta(&id, &copied), &copied)?;
+        // The session is only listed once its directory entry is durable too.
+        sync_dir(&self.root)?;
 
         // The log is there, so the discard keeps the directory; the lock goes
         // after it, as it does for every handle.
@@ -1957,7 +1974,27 @@ fn copy_private(from: &Path, to: &Path) -> Result<(), StoreError> {
     write.write(true).create_new(true);
     let mut target = open_private(to, &mut write).map_err(|error| StoreError::io(to, error))?;
     io::copy(&mut source, &mut target).map_err(|error| StoreError::io(to, error))?;
-    Ok(())
+    target.sync_all().map_err(|error| StoreError::io(to, error))
+}
+
+/// Make a directory's entries durable: a file that was synced is only reachable
+/// after a crash once the name it is under is on disk as well.
+fn sync_dir(path: &Path) -> Result<(), StoreError> {
+    File::open(path)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|error| StoreError::io(path, error))
+}
+
+/// Put a fork's index and log in its directory, the log last.
+///
+/// The log is what makes the directory a session, and [`Discard`] takes back a
+/// directory with none, so every step that can fail comes before it: a failed
+/// index write leaves nothing a listing shows and nothing a retry would make a
+/// second fork of. The directory is synced after the log is renamed into place.
+fn publish_fork(dir: &Path, meta: &SessionMeta, events: &[Event]) -> Result<(), StoreError> {
+    write_meta(dir, meta)?;
+    write_log(dir, events)?;
+    sync_dir(dir)
 }
 
 /// Write a whole log at once: synced to a file beside it, then renamed into
@@ -4043,6 +4080,117 @@ mod tests {
         let meta = store.open(&forked.id).expect("open the fork").meta();
         assert_eq!(meta.title.as_deref(), Some("the name"));
         assert!(meta.forked_from.is_some());
+    }
+
+    /// A session that opened with one prompt and then sent a request with another,
+    /// the way a hook that replaces the prompt leaves it: the second is named only
+    /// by the hash on the request.
+    fn hooked(store: &SessionStore, store_the_prompt: bool) -> SessionId {
+        let (id, dir) = leftover(store);
+        let opening = blob(&dir, "the opening prompt");
+        let sent = if store_the_prompt {
+            blob(&dir, "the prompt a hook put there")
+        } else {
+            format!("sha256:{}", sha256_hex(b"the prompt a hook put there"))
+        };
+        let records = [
+            serde_json::json!({"type": "session.created", "schema_version": 1,
+                "session_id": id, "depth": 0, "cwd": "/work", "model": "m", "provider": "p",
+                "api": "chat_completions", "executor": "none", "servo_version": "0.0.0",
+                "plugins": [], "system_prompt_sha256": "abc", "system_prompt_blob": opening}),
+            serde_json::json!({"type": "user.message", "msg_id": "msg_1",
+                "content": [{"type": "text", "text": "ask"}]}),
+            serde_json::json!({"type": "turn.started", "turn_id": "turn_2"}),
+            serde_json::json!({"type": "model.request", "turn_id": "turn_2", "req_id": "req_3",
+                "attempt": 1, "provider": "p", "api": "chat_completions",
+                "encoder_version": 1, "model": "m", "message_ids": ["msg_1"], "params": {},
+                "system_prompt_sha256": sent.trim_start_matches("sha256:"),
+                "body_sha256": "def", "body_len": 1}),
+            serde_json::json!({"type": "turn.finished", "turn_id": "turn_2", "reason": "completed"}),
+        ];
+        let events: Vec<Event> = records
+            .into_iter()
+            .enumerate()
+            .map(|(index, mut record)| {
+                record["seq"] = serde_json::json!(index + 1);
+                record["ts"] = serde_json::json!("2026-12-18T10:00:00.000Z");
+                serde_json::from_value(record).expect("a record")
+            })
+            .collect();
+        append(&dir, &jsonl(&events));
+        id
+    }
+
+    #[test]
+    fn a_fork_holds_the_prompt_a_request_names_by_its_hash() {
+        let (_home, store) = store();
+        let source = hooked(&store, true);
+
+        let forked = store.fork(&source, None).expect("a fork");
+
+        let hash = sha256_hex(b"the prompt a hook put there");
+        let copied = store
+            .dir(&forked.id)
+            .expect("the fork's directory")
+            .join(BLOBS_DIR)
+            .join(hash.as_str());
+        assert_eq!(
+            fs::read(copied).expect("the prompt is in the fork"),
+            b"the prompt a hook put there"
+        );
+    }
+
+    #[test]
+    fn a_request_whose_prompt_is_gone_makes_no_fork() {
+        let (_home, store) = store();
+        let source = hooked(&store, false);
+        let before = fs::read_dir(store.root()).expect("the store").count();
+
+        match store.fork(&source, None) {
+            Err(StoreError::Fork {
+                refusal: ForkRefusal::Missing { path },
+                ..
+            }) => assert!(path.ends_with(sha256_hex(b"the prompt a hook put there").as_str())),
+            other => panic!("expected a missing prompt, got {other:?}"),
+        }
+        assert_eq!(
+            fs::read_dir(store.root()).expect("the store").count(),
+            before,
+            "no directory was made"
+        );
+    }
+
+    /// The index goes first: whatever can fail there leaves a directory with no log,
+    /// which is what a discard takes back, and not a session nobody was told of.
+    #[test]
+    fn a_fork_whose_index_cannot_be_written_has_no_log() {
+        let dir = tempfile::tempdir().expect("a directory");
+        fs::create_dir(dir.path().join(format!("{META_FILE}.tmp"))).expect("a blocker");
+        let id = SessionId::from("fork");
+        let events = vec![created(&id, "/work")];
+
+        let failed = publish_fork(dir.path(), &rebuild_meta(&id, &events), &events);
+
+        assert!(failed.is_err());
+        assert!(
+            !dir.path().join(EVENTS_FILE).exists(),
+            "the log was not published"
+        );
+    }
+
+    #[test]
+    fn a_published_fork_has_its_index_and_its_log() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let id = SessionId::from("fork");
+        let events = vec![created(&id, "/work"), user(2, "hello")];
+
+        publish_fork(dir.path(), &rebuild_meta(&id, &events), &events).expect("published");
+
+        assert!(dir.path().join(META_FILE).is_file());
+        assert_eq!(
+            fs::read(dir.path().join(EVENTS_FILE)).expect("the log"),
+            jsonl(&events)
+        );
     }
 
     #[test]
