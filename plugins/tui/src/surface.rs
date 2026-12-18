@@ -379,6 +379,11 @@ impl FrontendServices for Shared {
         let _ = self.draw();
     }
 
+    fn warn(&self, message: &str) {
+        self.app().warning(message);
+        let _ = self.draw();
+    }
+
     /// Ask, and give back what was typed up to Enter.
     ///
     /// An empty line, Escape, or ctrl-c is no answer at all: the command that

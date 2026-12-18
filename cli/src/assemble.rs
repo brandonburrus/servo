@@ -179,7 +179,7 @@ fn lock(
         Resume::Id(id) => store.resolve(id).map_err(missing)?,
         Resume::Latest => {
             let (id, bypassed) = store.latest_in(here).map_err(missing)?;
-            skipped.extend(bypassed.iter().map(sessions::skipped_line));
+            skipped.extend(bypassed.iter().map(sessions::skipped_message));
             id
         }
     };
@@ -1062,7 +1062,7 @@ pub(crate) mod tests {
         prepared_with(dir, CONFIG)
     }
 
-    fn prepared_with(dir: &std::path::Path, config: &str) -> Prepared {
+    pub(crate) fn prepared_with(dir: &std::path::Path, config: &str) -> Prepared {
         let config_path = dir.join("config.json");
         fs::write(&config_path, config).expect("write the config");
         let user_config = config_path.clone();
@@ -1148,7 +1148,7 @@ pub(crate) mod tests {
 
     /// A model whose provider declares the levels `low`, `medium`, and `high`,
     /// and whose default is `medium`.
-    const LEVELS: &str = r#"{
+    pub(crate) const LEVELS: &str = r#"{
         "model": {"default": "openai/gpt-5"},
         "providers": {
             "openai": {

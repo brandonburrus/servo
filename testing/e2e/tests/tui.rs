@@ -621,6 +621,73 @@ fn a_startup_warning_clears_when_the_first_line_is_sent() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// What the surface said as it opened is about the process, so a session started
+/// from inside it does not say it again.
+#[test]
+fn a_new_session_does_not_repeat_the_warnings_the_surface_opened_with() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    for dir in [".servo/skills/twin", ".agents/skills/twin"] {
+        let dir = scratch.path().join(dir);
+        std::fs::create_dir_all(&dir).expect("a skill directory");
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: twin\ndescription: Two homes, one name.\n---\n\nBody.\n",
+        )
+        .expect("a skill file");
+    }
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for("share a name");
+    surface.wait_for(SETTLED);
+
+    // Keys are handled in order, so once the second command has answered the
+    // first has finished replacing the session.
+    surface.type_at("/new\r");
+    surface.type_at("/permissions\r");
+    surface.wait_for("A refused command asks");
+    assert!(
+        !surface.screen.text().contains("share a name"),
+        "the new session said it again:\n{}",
+        surface.screen.text()
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A command that has a warning to give shows it as the surface shows every
+/// other warning, with the `!` mark and no label of its own, and not as the plain
+/// Markdown of a command's output.
+#[test]
+fn a_warning_from_a_command_is_drawn_as_a_warning() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let dead = scratch.path().join(".servo/sessions/20260101-120000-dead");
+    std::fs::create_dir_all(&dead).expect("a session directory");
+    std::fs::write(dead.join("events.jsonl"), "this is not an event\n").expect("a broken log");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/resume\r");
+    surface.wait_for("skipped 20260101-120000-dead");
+    let screen = surface.screen.text();
+    let row = screen
+        .lines()
+        .find(|row| row.contains("skipped 20260101-120000-dead"))
+        .expect("a row for the warning");
+    assert!(
+        row.trim_start().starts_with('!'),
+        "the warning has the warning's mark: {row:?}\n{screen}"
+    );
+    assert!(
+        !row.contains("warning:"),
+        "and does not label itself a second time: {row:?}"
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// A skill whose name is a command the build already has gives way to it: the
 /// command still runs, and no turn is sent.
 #[test]

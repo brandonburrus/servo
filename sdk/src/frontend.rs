@@ -276,6 +276,16 @@ pub trait FrontendServices: Send + Sync {
     /// talks to the person, not to the model.
     fn print(&self, markdown: &str);
 
+    /// Tell the person something to look twice at, where the command carried on.
+    ///
+    /// Plain text, bare of any `warning:` label: the surface draws it the way it
+    /// draws every other warning, so what a command says reads the same as what
+    /// the surface said when it opened. The default prints it with a label, for a
+    /// surface that has no style of its own for one.
+    fn warn(&self, message: &str) {
+        self.print(&format!("Warning: {message}"));
+    }
+
     /// Send `text` to the model as the next turn, once the command has returned.
     ///
     /// This is how a command hands the model something a person asked for, such as
@@ -400,12 +410,18 @@ mod tests {
         assert!(!Plain.cancellable());
     }
 
-    /// A surface that implements only what the trait requires.
-    struct Bare;
+    /// A surface that implements only what the trait requires, and remembers what
+    /// it was asked to print.
+    #[derive(Default)]
+    struct Bare {
+        printed: std::sync::Mutex<Vec<String>>,
+    }
 
     #[async_trait]
     impl FrontendServices for Bare {
-        fn print(&self, _: &str) {}
+        fn print(&self, markdown: &str) {
+            self.printed.lock().unwrap().push(markdown.to_owned());
+        }
 
         async fn ask(&self, _: &str) -> Result<String> {
             Ok(String::new())
@@ -430,9 +446,20 @@ mod tests {
         fn quit(&self) {}
     }
 
+    /// A surface with no style for a warning still says it is one.
+    #[test]
+    fn a_surface_with_no_warning_style_prints_it_with_a_label() {
+        let surface = Bare::default();
+        surface.warn("the config is odd");
+        assert_eq!(
+            *surface.printed.lock().unwrap(),
+            ["Warning: the config is odd"]
+        );
+    }
+
     #[test]
     fn a_surface_that_cannot_start_a_turn_refuses_to_submit() {
-        let error = Bare.submit("hello".to_owned()).unwrap_err();
+        let error = Bare::default().submit("hello".to_owned()).unwrap_err();
         assert!(
             matches!(&error, crate::Error::Invalid(message) if message.contains("cannot send a turn")),
             "{error}"

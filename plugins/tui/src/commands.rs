@@ -1166,10 +1166,12 @@ impl SlashCommand for Quit {
     }
 }
 
-/// What a resumed session wanted said before it is shown.
+/// What a session or a listing wanted said before it is shown, as the warnings
+/// they are. They are bare text, so printing them as Markdown would show them in
+/// the plain voice of a command's output instead of the surface's own.
 fn say_warnings(services: &dyn FrontendServices, warnings: &[String]) {
     for warning in warnings {
-        services.print(warning);
+        services.warn(warning);
     }
 }
 
@@ -1623,6 +1625,7 @@ mod tests {
         manager: Arc<dyn SessionManager>,
         pick: Option<usize>,
         said: Mutex<Vec<String>>,
+        warned: Mutex<Vec<String>>,
         asked: Mutex<Vec<Vec<PickItem>>>,
         switched: Mutex<Vec<String>>,
         quit: Mutex<bool>,
@@ -1639,6 +1642,7 @@ mod tests {
                 manager,
                 pick: None,
                 said: Mutex::new(Vec::new()),
+                warned: Mutex::new(Vec::new()),
                 asked: Mutex::new(Vec::new()),
                 switched: Mutex::new(Vec::new()),
                 quit: Mutex::new(false),
@@ -1655,6 +1659,13 @@ mod tests {
 
         fn said(&self) -> Vec<String> {
             self.said
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn warned(&self) -> Vec<String> {
+            self.warned
                 .lock()
                 .expect("the record is not poisoned")
                 .clone()
@@ -1693,6 +1704,13 @@ mod tests {
                 .lock()
                 .expect("the record is not poisoned")
                 .push(markdown.to_owned());
+        }
+
+        fn warn(&self, message: &str) {
+            self.warned
+                .lock()
+                .expect("the record is not poisoned")
+                .push(message.to_owned());
         }
 
         async fn ask(&self, _question: &str) -> Result<String> {
@@ -2513,9 +2531,14 @@ mod tests {
             "the surface shows the session it started"
         );
         assert_eq!(
-            surface.said(),
+            surface.warned(),
             vec!["no startup hook was run".to_owned()],
-            "what went wrong starting it is said before it is shown"
+            "what went wrong starting it is warned of before it is shown"
+        );
+        assert!(
+            surface.said().is_empty(),
+            "a warning is not printed as the Markdown of a command's output: {:?}",
+            surface.said()
         );
     }
 
@@ -2586,7 +2609,7 @@ mod tests {
             .expect("a session this directory ran");
 
         assert_eq!(
-            surface.said(),
+            surface.warned(),
             vec!["one session could not be read".to_owned()],
             "a session the walk had to leave out is named before the list"
         );

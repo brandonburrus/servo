@@ -2,6 +2,12 @@
 
 ## 2026-12-18
 
+- Fixed warnings from `/new` and `/resume` showing as plain output (`F49`, `S461`):
+  a command gives warnings through the new `FrontendServices::warn`, which the TUI
+  draws as a warning note, and the skipped-session text is bare so the surface adds
+  the one label. The manager now says the process-wide warnings (plugins, config,
+  prompt budget, shadowed commands) with the first session it opens only, so a new
+  session does not repeat what the interface said when it opened.
 - Tidied how skills and `/help` read in the terminal (`F49`, `S460`, `S439`, `S461`): a skill's slash command shows only its `argument-hint` (cut to 30
   characters) and no `[args]`, its description is cut at a word, it is a command of kind `Skill`
   (`SlashCommand::kind`, `CommandDoc::kind`) that the command list marks `[Skill]` and

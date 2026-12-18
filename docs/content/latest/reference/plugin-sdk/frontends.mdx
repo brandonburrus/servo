@@ -51,6 +51,7 @@ verbosity (`CommandLevel::Command` by default).
 | `FrontendServices` method | Purpose |
 |---|---|
 | `print` | Write a line to the frontend's output. |
+| `warn` | Show bare text as a warning, drawn the way the frontend draws its own. The default prints it with a `Warning:` label. |
 | `submit` | Send text to the model as the next turn once the command returns. The default refuses. |
 | `ask` | Prompt for one line of input. |
 | `pick` | Choose one `PickItem` (with optional detail and trailing text). |

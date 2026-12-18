@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use async_trait::async_trait;
@@ -68,6 +69,11 @@ pub(crate) struct Sessions {
     cwd: Option<PathBuf>,
     /// The frontend id this surface started, for plugin runtime refusals.
     frontend: Option<String>,
+    /// Whether a session has been opened yet, and with it the warnings that are
+    /// about the process rather than about any one session: what the plugins, the
+    /// config, and the prompt budget have to say is the same for the next session
+    /// and is said once, by the first.
+    announced: AtomicBool,
 }
 
 /// One session this manager opened, and the handle it was opened for.
@@ -114,7 +120,11 @@ fn holds(opened: &Weak<dyn SessionHandle>, session: &Arc<dyn SessionHandle>) -> 
 fn listing(store: &SessionStore, listed: servo_agent_core::Listed, limit: usize) -> Listing {
     let mut entries = store.ordered_by_activity(listed.entries);
     entries.truncate(limit);
-    let warnings = listed.skipped.iter().map(sessions::skipped_line).collect();
+    let warnings = listed
+        .skipped
+        .iter()
+        .map(sessions::skipped_message)
+        .collect();
     Listing { entries, warnings }
 }
 
@@ -159,6 +169,7 @@ impl Sessions {
             startup: Mutex::new(question),
             cwd,
             frontend,
+            announced: AtomicBool::new(false),
         }
     }
 
@@ -185,7 +196,10 @@ impl Sessions {
             unsettled,
             mut warnings,
         } = settled;
-        warnings.extend(prepared.plugins.warnings().iter().cloned());
+        let announce = !self.announced.load(Ordering::Acquire);
+        if announce {
+            warnings.extend(prepared.plugins.warnings().iter().cloned());
+        }
         let built = assemble::build(Request {
             store,
             open,
@@ -210,11 +224,17 @@ impl Sessions {
         })
         .await
         .map_err(failed)?;
-        self.drive(built, warnings, workspace)
+        self.drive(built, warnings, workspace, announce)
     }
 
     /// Drive a built session, and record the way to end it.
-    fn drive(&self, built: Built, mut warnings: Vec<String>, workspace: String) -> Result<Opened> {
+    fn drive(
+        &self,
+        built: Built,
+        mut warnings: Vec<String>,
+        workspace: String,
+        announce: bool,
+    ) -> Result<Opened> {
         let Built {
             session,
             fanout,
@@ -224,8 +244,10 @@ impl Sessions {
             warnings: reported,
             shadowed,
         } = built;
-        warnings.extend(reported);
-        warnings.extend(shadowed);
+        if announce {
+            warnings.extend(reported);
+            warnings.extend(shadowed);
+        }
         let Started { session, closer } =
             servo_agent_core::start(session, hosted, children, fanout);
         self.registry()?.insert(
@@ -237,6 +259,9 @@ impl Sessions {
                 installed,
             },
         );
+        // Only a session that opened has said them: a first open that failed leaves
+        // them for the next.
+        self.announced.store(true, Ordering::Release);
         Ok(Opened { session, warnings })
     }
 
@@ -858,6 +883,7 @@ mod tests {
             startup: Mutex::new(None),
             cwd: None,
             frontend: None,
+            announced: AtomicBool::new(false),
         };
         let panicked = std::thread::scope(|scope| {
             scope
@@ -895,6 +921,7 @@ mod tests {
             startup: Mutex::new(None),
             cwd: None,
             frontend: None,
+            announced: AtomicBool::new(false),
         };
         let settled = Settled {
             store,
@@ -939,6 +966,67 @@ mod tests {
             matches!(&error, Error::Invalid(message) if message.contains("is not one this manager opened")),
             "{error:?}"
         );
+    }
+
+    /// What the config and the plugins have to say is about the process, and the
+    /// next session this manager opens would only say it again, so the first says
+    /// it. What a session settled is about that session, and is said by each.
+    #[tokio::test]
+    async fn process_wide_warnings_are_reported_by_the_first_session_only() {
+        use crate::assemble::tests::{LEVELS, new_session, prepared_with};
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        let config = LEVELS.replace(
+            r#""api_key_env": "PATH","#,
+            r#""api_key_env": "PATH", "extra_body": {"reasoning_effort": "high"},"#,
+        );
+        let sessions = Sessions::with_policy(ProjectConfigPolicy::RequireTrust);
+        let mut opened = Vec::new();
+        for owed in ["left one behind", "left another behind"] {
+            let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+            let settled = Settled {
+                store: store.clone(),
+                left_behind: Vec::new(),
+                rewrite: true,
+                unsettled: false,
+                warnings: vec![owed.to_owned()],
+            };
+            opened.push(
+                sessions
+                    .build(
+                        settled,
+                        prepared_with(dir.path(), &config),
+                        open,
+                        dir.path().to_string_lossy().into_owned(),
+                        false,
+                    )
+                    .await
+                    .expect("a session"),
+            );
+        }
+
+        let ignored = |warning: &String| warning.contains("reasoning_effort is ignored");
+        assert!(
+            opened[0].warnings.iter().any(ignored),
+            "the first session says what the config says: {:?}",
+            opened[0].warnings
+        );
+        assert!(
+            !opened[1].warnings.iter().any(ignored),
+            "the second does not say it again: {:?}",
+            opened[1].warnings
+        );
+        for (session, owed) in opened
+            .iter()
+            .zip(["left one behind", "left another behind"])
+        {
+            assert!(
+                session.warnings.iter().any(|warning| warning == owed),
+                "what a session settled is its own to say: {:?}",
+                session.warnings
+            );
+        }
     }
 
     /// A listing is the store's answer for one directory, not a manager inventing
