@@ -37,6 +37,10 @@
   (secrets and the planned `/provider` command) where the Anthropic Messages provider is
   `F9`/`S23`, in the error text, `providers.md`, and `config.md`.
 
+- Aligned `S362` (provider management) with the key sources config has today: a stored key
+  lives under `provider/<name>` and config holds `api_key_env` or `api_key_secret`; the
+  reported key source is keychain or environment, since no file source is defined.
+
 - `/compact` can be cancelled: `SlashCommand::cancellable` (default `false`) lets a person
   cancel a slow command with Esc or Ctrl-C, the terminal surface races such a command
   against a wait that keeps drawing and drops it on a cancel (which stops the summarizer
