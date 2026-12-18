@@ -541,6 +541,15 @@ impl SessionManager for Sessions {
         self.toggle_plugin(Some(session), name, enabled)
     }
 
+    fn edit_plugin_setting(
+        &self,
+        edit: &servo_agent_sdk::SettingEdit,
+    ) -> Result<servo_agent_sdk::SettingEditReport> {
+        let sources = app::sources_at(self.cwd.as_deref(), self.policy()).map_err(failed)?;
+        servo_agent_core::edit_plugin_setting(&sources, edit)
+            .map_err(|error| failed(app::fail_from(error)))
+    }
+
     fn slash_commands(
         &self,
         session: &Arc<dyn SessionHandle>,

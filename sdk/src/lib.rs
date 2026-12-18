@@ -47,7 +47,7 @@ pub use tokio_util::sync::CancellationToken;
 
 pub use admin::{
     HookListing, PluginApply, PluginContributionsListing, PluginListing, PluginPromptListing,
-    PluginRuntimeView, PluginToggle,
+    PluginRuntimeView, PluginToggle, SettingChange, SettingEdit, SettingEditReport,
 };
 pub use command::{Command, CommandIo, CommandSpec, Invocation};
 pub use context::{ContextPolicy, IDENTITY_CONTEXT_POLICY_ID, IdentityContextPolicy};
@@ -70,10 +70,10 @@ pub use manager::{
 pub use manifest::{API_VERSION, Manifest};
 pub use palette::{Paint, Palette, Role, Tone};
 pub use plugin::{
-    Contributions, ExternalCommand, Plugin, PluginConfig, RegisteredCommand,
+    ConfigScope, Contributions, ExternalCommand, Plugin, PluginConfig, RegisteredCommand,
     RegisteredContextPolicy, RegisteredExecutor, RegisteredExternalCommand, RegisteredFrontend,
     RegisteredPrompt, RegisteredProvider, RegisteredRedactor, RegisteredSecretStore,
-    RegisteredSlashCommand, Registry,
+    RegisteredSlashCommand, Registry, SettingsLayer,
 };
 #[cfg(unix)]
 pub use process::ProcessExecutor;
@@ -84,7 +84,9 @@ pub use sandbox::{
     AuditSink, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial, NetworkMode,
     NetworkPolicy, SandboxPosture, TextRedactor,
 };
-pub use secrets::{Redaction, Redactor, SecretEntry, SecretStore, SecretValue, StreamRedaction};
+pub use secrets::{
+    Redaction, Redactor, SecretEntry, SecretStore, SecretValue, SecretsHandle, StreamRedaction,
+};
 pub use session::{
     ApprovalReport, ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, EventStream, ModelInfo,
     ReasoningInfo, ReloadReport, SessionHandle, Spawned, StreamItem, TurnOutcome,

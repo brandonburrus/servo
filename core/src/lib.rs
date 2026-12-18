@@ -52,9 +52,9 @@ pub use config::{
     ProjectConfigPolicy, ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig,
     REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, ResolvedModel,
     RuntimeSelection, SandboxConfig, SandboxSetup, Sources, StoredKey, TelemetryConfig,
-    TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode, in_repository, load,
-    load_prompt_config, load_prompt_config_report, load_sandbox_config, load_tui_config, load_with,
-    load_with_report, project_config_files, set_plugin_disabled,
+    TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode, edit_plugin_setting,
+    in_repository, load, load_prompt_config, load_prompt_config_report, load_sandbox_config,
+    load_tui_config, load_with, load_with_report, project_config_files, set_plugin_disabled,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
@@ -69,7 +69,7 @@ pub use logging::{
 };
 pub use plugins::{
     CorePlugin, Installed, PluginError, PluginSet, PluginSettings, RedactionBoundary,
-    SUMMARY_MAX_WORDS,
+    SUMMARY_MAX_WORDS, plugin_config,
 };
 pub use prompt::{
     BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, INDEX_ORDER, IndexEntry, Prompt,

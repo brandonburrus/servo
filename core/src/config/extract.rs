@@ -12,7 +12,7 @@ use servo_agent_sdk::{
 };
 
 use super::error::ConfigError;
-use super::files::{KeyPath, Origins};
+use super::files::{KeyPath, LayerSource, Origins};
 use super::schema::CORE_ROOTS;
 use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, DEFAULT_API, Endpoint, KeySource, LogLevel,
@@ -40,6 +40,7 @@ pub(super) fn extract(
     merged: &Value,
     origins: &Origins,
     env: &BTreeMap<String, String>,
+    layers: &[LayerSource],
 ) -> Result<Settings, ConfigError> {
     Ok(Settings {
         providers: extract_providers(merged, origins)?,
@@ -47,7 +48,7 @@ pub(super) fn extract(
         bash: extract_bash(merged, origins)?,
         budgets: extract_budgets(merged, origins)?,
         tui: extract_tui(merged, origins)?,
-        plugins: extract_plugins(merged),
+        plugins: extract_plugins(merged, layers),
         telemetry: extract_telemetry(merged, origins)?,
         logging: extract_logging(merged, origins, env)?,
         trust: extract_trust(merged, origins)?,
@@ -729,9 +730,30 @@ fn extract_telemetry(merged: &Value, origins: &Origins) -> Result<TelemetryConfi
     })
 }
 
+/// The key under which each plugin entry carries what every config file said on its
+/// own, for [`PluginConfig::layers`](servo_agent_sdk::PluginConfig::layers).
+///
+/// Like `disabled` and `hook_timeout_s` it is the host's, and the plugin set removes
+/// it before a plugin reads its settings. It starts with `$`, which no config key
+/// can, and the value here replaces anything a file wrote under that name.
+pub(crate) const PLUGIN_LAYERS_KEY: &str = "$layers";
+
+/// Each file's own block for plugin `id`, user file first and nearest last.
+fn plugin_layers(id: &str, layers: &[LayerSource]) -> Value {
+    let found = layers.iter().filter_map(|layer| {
+        let block = layer.value.get(id)?.as_object()?;
+        Some(serde_json::json!({
+            "scope": layer.scope.as_str(),
+            "file": layer.path.display().to_string(),
+            "settings": block,
+        }))
+    });
+    Value::Array(found.collect())
+}
+
 /// All top-level plugin/built-in entries. For the shared `tui` and `sandbox`
 /// blocks only the host-owned keys enter the plugin table; core keeps the rest.
-fn extract_plugins(merged: &Value) -> BTreeMap<String, Map<String, Value>> {
+fn extract_plugins(merged: &Value, layers: &[LayerSource]) -> BTreeMap<String, Map<String, Value>> {
     let Some(root) = merged.as_object() else {
         return BTreeMap::new();
     };
@@ -757,7 +779,9 @@ fn extract_plugins(merged: &Value) -> BTreeMap<String, Map<String, Value>> {
         // The schema has already rejected legacy and planned roots; whatever
         // remains is an opaque plugin entry, including external `command`/`args`.
         if let Some(settings) = value.as_object() {
-            plugins.insert(id.clone(), settings.clone());
+            let mut settings = settings.clone();
+            settings.insert(PLUGIN_LAYERS_KEY.to_owned(), plugin_layers(id, layers));
+            plugins.insert(id.clone(), settings);
         }
     }
     plugins
@@ -992,5 +1016,126 @@ fn require_env(
                  providers.{name}.api_key_env at a variable that is set"
             ),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use serde_json::json;
+    use servo_agent_sdk::ConfigScope;
+
+    use super::*;
+
+    fn source(scope: ConfigScope, path: &str, value: Value) -> LayerSource {
+        LayerSource {
+            scope,
+            path: PathBuf::from(path),
+            value,
+        }
+    }
+
+    #[test]
+    fn a_plugin_has_one_layer_per_file_that_holds_an_object_for_it_in_merge_order() {
+        let layers = [
+            source(
+                ConfigScope::User,
+                "/u/config.json",
+                json!({"hello": {"a": 1}}),
+            ),
+            source(ConfigScope::Project, "/r/.servo.json", json!({"other": {}})),
+            source(
+                ConfigScope::Project,
+                "/r/app/.servo.json",
+                json!({"hello": {"b": 2}}),
+            ),
+        ];
+
+        assert_eq!(
+            plugin_layers("hello", &layers),
+            json!([
+                {"scope": "user", "file": "/u/config.json", "settings": {"a": 1}},
+                {"scope": "project", "file": "/r/app/.servo.json", "settings": {"b": 2}},
+            ])
+        );
+    }
+
+    /// The schema refuses a plugin entry that is not an object before this runs, so
+    /// a file holding one cannot reach here through a load; the layer is still
+    /// skipped rather than reported with settings that are not a block.
+    #[test]
+    fn a_file_whose_entry_is_not_an_object_is_skipped() {
+        let layers = [
+            source(ConfigScope::User, "/u/config.json", json!({"hello": 5})),
+            source(
+                ConfigScope::Project,
+                "/r/.servo.json",
+                json!({"hello": "text"}),
+            ),
+            source(
+                ConfigScope::Project,
+                "/r/app/.servo.json",
+                json!({"hello": {"b": 2}}),
+            ),
+        ];
+
+        assert_eq!(
+            plugin_layers("hello", &layers),
+            json!([{"scope": "project", "file": "/r/app/.servo.json", "settings": {"b": 2}}])
+        );
+    }
+
+    #[test]
+    fn a_plugin_no_file_mentions_has_an_empty_array_of_layers() {
+        assert_eq!(plugin_layers("hello", &[]), json!([]));
+        let layers = [source(
+            ConfigScope::User,
+            "/u/config.json",
+            json!({"other": {}}),
+        )];
+        assert_eq!(plugin_layers("hello", &layers), json!([]));
+    }
+
+    /// A file that is not an object at all has no plugin to look up.
+    #[test]
+    fn a_file_that_is_not_an_object_contributes_nothing() {
+        let layers = [source(ConfigScope::User, "/u/config.json", json!([1, 2]))];
+        assert_eq!(plugin_layers("hello", &layers), json!([]));
+    }
+
+    #[test]
+    fn the_hosts_layers_replace_a_key_of_the_same_name_in_the_merged_block() {
+        let merged = json!({"hello": {"$layers": "forged", "mine": 1}});
+        let layers = [source(
+            ConfigScope::User,
+            "/u/config.json",
+            json!({"hello": {"$layers": "forged", "mine": 1}}),
+        )];
+
+        let plugins = extract_plugins(&merged, &layers);
+
+        let carried = &plugins["hello"][PLUGIN_LAYERS_KEY];
+        assert_eq!(carried[0]["scope"], "user");
+        assert_eq!(plugins["hello"]["mine"], 1);
+    }
+
+    #[test]
+    fn the_shared_blocks_keep_only_the_hosts_keys_and_no_layers() {
+        let merged = json!({
+            "tui": {"disabled": true, "theme": "dark"},
+            "sandbox": {"mode": "off"},
+            "hello": {"mine": 1}
+        });
+        let layers = [source(ConfigScope::User, "/u/config.json", merged.clone())];
+
+        let plugins = extract_plugins(&merged, &layers);
+
+        assert_eq!(
+            plugins["tui"],
+            json!({"disabled": true}).as_object().cloned().unwrap()
+        );
+        assert!(!plugins.contains_key("sandbox"), "no host key, no entry");
+        assert!(plugins["hello"].contains_key(PLUGIN_LAYERS_KEY));
     }
 }
