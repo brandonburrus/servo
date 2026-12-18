@@ -1514,7 +1514,7 @@ fn collect(plugins: &[Arc<dyn Plugin>]) -> std::result::Result<Vec<Manifest>, Pl
         if !Manifest::is_valid_id(manifest.id) {
             return Err(PluginError::new(
                 format!("`{}` is not a usable plugin id", manifest.id),
-                "a plugin id is lower case words joined by hyphens, 2 to 32 \
+                "a plugin id is lower case words joined by underscores, 2 to 32 \
                  characters, starting with a letter",
             ));
         }

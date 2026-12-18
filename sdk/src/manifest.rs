@@ -46,13 +46,16 @@ impl Manifest {
         }
     }
 
-    /// Whether `id` is a shape a manifest may use: `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`,
+    /// Whether `id` is a shape a manifest may use: `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`,
     /// 2 to 32 characters.
     ///
-    /// Lower-case words joined by single hyphens, the whole thing starting with a
-    /// letter. The id is a top-level config key (`<id>`) and a directory name, so it
-    /// stays something a person can type on a command line without quoting it, and
-    /// hyphen-separated words keep it readable rather than a run of letters.
+    /// Lower-case words joined by single underscores, the whole thing starting with
+    /// a letter. The id is a top-level config key (`<id>`), and config keys are
+    /// underscore-separated everywhere else (`api_key_env`, `deny_behavior`), so a
+    /// plugin's own block reads like the rest of the file. Underscores also keep it
+    /// something a person can type on a command line without quoting it. Command
+    /// names, slash names, and frontend ids stay hyphenated: they are typed, not
+    /// configured.
     #[must_use]
     pub fn is_valid_id(id: &str) -> bool {
         if !(2..=32).contains(&id.len()) {
@@ -61,7 +64,7 @@ impl Manifest {
         if !id.starts_with(|c: char| c.is_ascii_lowercase()) {
             return false;
         }
-        id.split('-').all(|word| {
+        id.split('_').all(|word| {
             !word.is_empty()
                 && word
                     .bytes()
@@ -92,9 +95,9 @@ mod tests {
         for good in [
             "core",
             "jobs",
-            "agents-md",
+            "context_files",
             "a1",
-            "abcdefghijklmnopqrstuvwxyz-12345",
+            "abcdefghijklmnopqrstuvwxyz_12345",
         ] {
             assert!(Manifest::is_valid_id(good), "{good} should be usable");
         }
@@ -102,13 +105,13 @@ mod tests {
             "",
             "a",
             "Core",
-            "agents_md",
-            "-jobs",
+            "agents-md",
+            "_jobs",
             "1jobs",
-            "jobs-",
-            "jobs--md",
+            "jobs_",
+            "jobs__md",
             "jobs md",
-            "abcdefghijklmnopqrstuvwxyz-123456",
+            "abcdefghijklmnopqrstuvwxyz_123456",
         ] {
             assert!(!Manifest::is_valid_id(bad), "{bad} should be refused");
         }
