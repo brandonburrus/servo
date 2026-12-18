@@ -20,6 +20,7 @@ mod secrets;
 mod sessions;
 mod shim;
 mod sink;
+mod skills;
 mod style;
 mod table;
 mod telemetry;
@@ -146,6 +147,10 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Skill(skill_args) => match skills::run(skill_args, access) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Plugin(PluginArgs::Ls { json }) => match plugins::ls(json) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
@@ -218,9 +223,8 @@ fn inspect_prompt(json: bool) -> ExitCode {
     let app::Rendered { prompt, plugins } = rendered;
     let commands = plugins.index();
     let tools = vec![servo_agent_sdk::bash_tool_schema()];
-    for warning in plugins.warnings() {
-        eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
-    }
+    // Plugin load warnings are for the surfaces that start sessions; this only
+    // reports the prompt, which none of them are part of.
     if json {
         match serde_json::to_string_pretty(&inspect::report(&prompt, &tools, &commands)) {
             Ok(text) => {
@@ -233,10 +237,9 @@ fn inspect_prompt(json: bool) -> ExitCode {
             ),
         }
     } else {
+        // The report already ends with the budget warning, so saying it here too
+        // would print it twice on a terminal.
         print!("{}", inspect::human(&prompt, &tools));
-        if let Some(warning) = app::budget_warning(&prompt) {
-            eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
-        }
         ExitCode::SUCCESS
     }
 }

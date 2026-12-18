@@ -66,7 +66,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
-`headless`, `secrets`, `tui`, `sandbox`, and `context_files`.
+`headless`, `secrets`, `tui`, `sandbox`, `context_files`, and `skills`.
 
 ## `model`
 
@@ -282,7 +282,7 @@ The `tui` block is shared by the terminal surface and the `servo run` stream.
 | Key | User-only | Type | Default | Meaning |
 |---|---|---|---|---|
 | `bash_verbosity` | No | `description` \| `command` \| `output` | `"command"` | How much of a command block is shown by default. A failed command shows its output at every level. `servo run --bash-verbosity LEVEL` overrides it for one run. |
-| `transcript_verbosity` | No | `full` \| `condensed` | `"condensed"` | How the interactive transcript groups work. In `condensed`, contiguous pure thoughts and working or succeeded commands fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible. |
+| `transcript_verbosity` | No | `full` \| `condensed` | `"condensed"` | How the interactive transcript groups work. In `condensed`, contiguous pure thoughts, working or succeeded commands, and loaded skills fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible. |
 | `submit_while_running` | Yes | `steer` \| `queue` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, which reads it at its next step; `queue` holds it for the next turn. `Ctrl+Enter` (or `Alt+Enter`) does the other one. Read when a session opens. |
 | `disabled` | Yes (requires TUI plugin linked) | boolean | `false` | Turns off the `tui` plugin. Host-owned key stripped before the plugin reads its settings. |
 | `hook_timeout_s` | Yes (requires TUI plugin linked) | integer | `5` | Seconds a hook may run before it is disabled for the session. |
@@ -374,7 +374,9 @@ change through the same path. Plugin registration, reload, enable/disable, and c
 selection add no new config keys; there is no `context.policy` key. A plugin with no settings rejects keys it does
 not declare (`config.expect_no_settings()`); `core`, `headless`, and `secrets`
 accept no plugin-owned settings. `context_files` declares its own settings
-(below) and rejects any other key. `sandbox` is a shared block: the host owns
+(below) and rejects any other key. `skills` takes two lists, `global_dirs` and
+`project_dirs`, described under [Skills](/reference/built-in-plugins/skills/#configuration).
+`sandbox` is a shared block: the host owns
 `mode` and `network`, the plugin reads `disabled` and `hook_timeout_s`, and the
 plugin declares no settings of its own. The same split applies to `tui`, where
 the host owns rendering keys.

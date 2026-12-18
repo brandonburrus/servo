@@ -619,6 +619,16 @@ inferred from the words, and the two never trade places.
   and its summary need no captions, and a header would be a row of chrome above a
   list that explains itself — and an all-empty row is not drawn at all, so the
   table starts at its first command.
+- **A kind of command is a table of its own.** Commands that name a kind, such
+  as skills, follow the ones a build ships in their own table under the kind's
+  name in the plural, and the rows do not repeat the kind. The list that opens
+  as a command is typed marks them `[Skill]` instead, since its rows are not
+  grouped.
+- **One row is one line.** A description that does not fit the terminal gives up
+  its end, ending in `…`, before the row wraps; an alias note is kept until it
+  would leave the description less than a dozen cells, and dropped then (`/help
+  <name>` still names it). A terminal with nothing to cut to leaves the table to
+  wrap, as it does for any table.
 - **`/help` takes a name.** `/help resume` answers for that command alone: the
   spelling it is typed by as a heading, its summary, then the sentences a row has
   no room for — what the arguments do, what it refuses — and the other spellings
@@ -750,11 +760,15 @@ inferred from the words, and the two never trade places.
   thought, that thought folds into the preceding group's summary and the prose
   does not repeat its `Thought for` row unless the group is expanded. The summary row
   sits at the group's head in the thought heading's `DIM` italic style behind
-  `◌`, with no clock: `Thought for <total> and ran <N> commands` when both halves
-  are present, `Thought for <total>` for thinking alone, and `Ran <N> commands`
-  for commands alone, with `1 command` singular. Total is the sum of recorded
-  thought windows at or above the thought floor, and commands counts settled
-  successes; when neither half is drawable no row is drawn. Grouping never crosses
+  `◌`, with no clock, naming only the parts there are: `Thought for <total>`, `ran
+  <N> commands`, and `loaded <N> skills`, each singular at one. Two parts join with
+  `and` (`Thought for 1.5s and ran 2 commands`) and three run on as a list
+  (`Thought for 10.0s, ran 4 commands, loaded 2 skills`); the first word is a
+  capital when thinking is not the first part. Total is the sum of recorded
+  thought windows at or above the thought floor, commands counts settled
+  successes that did not load a skill, and skills counts the ones loaded, by
+  slash command or by the model's `skill load`; when no part is drawable no row is
+  drawn. Grouping never crosses
   a visible block, so the transcript keeps its ordering.
 - **Expanding a group:** `Ctrl+O` opens one group at a time to its summary row
   followed by every member in normal layout; the members are not individually

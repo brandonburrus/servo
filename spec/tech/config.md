@@ -260,6 +260,10 @@ The setting arrives with background jobs (`F33`).
   shared roots are the exceptions). An id that is not compiled into the build is an error listing the
   installed plugins and the core keys, so a typo cannot silently leave a plugin
   enabled.
+- **Skills** (`F49`, [ADR-0024](../adr/0024-publish-the-skills-plugin.md)): the `skills` entry takes two optional lists, and an unknown key or a bad entry is a startup error naming it. A list that is present replaces its default, and `[]` turns that scope off.
+  - `global_dirs`: absolute paths or `~/`-prefixed ones, searched in order. The default is `skills/` under Servo's home (`SERVO_HOME`, else `~/.servo`), then under `~/.agents`, `~/.claude`, `~/.pi`, `~/.codex`, `~/.gemini`, `~/.github`, `~/.copilot`, and `~/.cursor`. A `~/` entry on a session with no `HOME` is skipped with a warning.
+  - `project_dirs`: paths relative to the project root (the trust identity: the nearest ancestor holding `.git`, else the working directory), which may not be absolute or use `..`. The default is `skills/` under `.servo`, `.agents`, `.claude`, `.pi`, `.codex`, `.gemini`, `.github`, `.copilot`, and `.cursor`.
+  - A skill's name belongs to the first directory that has it: project directories before global ones, then list order. Project directories are read only when the project is trusted, and the `skills` block is a plugin entry, so a project layer may set it only for a trusted project like any other.
 - **Disabled secrets plugin:** with `secrets.disabled: true`, or a build without the `secrets` plugin, there is no keychain storage or retrieval, no default or `api_key_secret` provider key resolution (startup fails with an error naming the plugin when a provider needs it), no `servo secret` operations (the command reports the disabled plugin), no redaction hooks, and no redactor contribution for the host boundary to apply. Telemetry's credential sanitizer remains independent and still applies to traces.
 - **Experimental and planned keys.** `experimental` is an opaque object accepted
   only in user config and ignored by validation; no known key names inside it

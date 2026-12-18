@@ -55,6 +55,33 @@
   lists, reads, sets, and unsets the user config through the session manager
   with the same validation and timing report as `servo config`, and never
   applies a change to the running session.
+
+- Drew loaded skills as one row in the terminal (`F49`, `S462`): the turn a skill's
+  slash command sends now opens with a `<skill name="...">` tag and shows as
+  `Loaded 1 skill: <name>`, as does a successful `skill load <name>` the model
+  runs, and a condensed group says `Thought for 10.0s, ran 4 commands, loaded 2
+  skills`. The model still receives the whole skill.
+- Fixed warnings from `/new` and `/resume` showing as plain output (`F49`, `S461`):
+  a command gives warnings through the new `FrontendServices::warn`, which the TUI
+  draws as a warning note, and the skipped-session text is bare so the surface adds
+  the one label. The manager now says the process-wide warnings (plugins, config,
+  prompt budget, shadowed commands) with the first session it opens only, so a new
+  session does not repeat what the interface said when it opened.
+- Tidied how skills and `/help` read in the terminal (`F49`, `S460`, `S439`, `S461`): a skill's slash command shows only its `argument-hint` (cut to 30
+  characters) and no `[args]`, its description is cut at a word, it is a command of kind `Skill`
+  (`SlashCommand::kind`, `CommandDoc::kind`) that the command list marks `[Skill]` and
+  `/help` lists in a table of its own, `/help` keeps every row on one line (cutting the description to the terminal's
+  width), `/plugin` is spelled `/plugin [command]`, and the warnings a session
+  opened with clear when the first line is sent to the model. `session inspect
+  --system-prompt` says the budget warning once and no longer repeats plugin load
+  warnings.
+- Added the `argument-hint`, `disable-model-invocation`, and `user-invocable`
+  skill frontmatter fields (`F49`, `S459`): the hint is what `/help` shows after
+  `/<name>`, a skill held back from the model is left out of the prompt block, the
+  model's `skill ls`, and its `skill load` (refused with a pointer to the slash
+  command), and a skill only the model may load gets no slash command. A value
+  that is not true or false skips the skill and names the field. Updated the
+  roadmap, ADR-0024, the extensions and surfaces specs, and the docs.
 - `/compact` can be cancelled: `SlashCommand::cancellable` (default `false`) lets a person
   cancel a slow command with Esc or Ctrl-C, the terminal surface races such a command
   against a wait that keeps drawing and drops it on a cancel (which stops the summarizer
@@ -62,6 +89,19 @@
 
 ## 2026-12-17
 
+- Implemented skills (`F49`, `S133`, `S240`, `S305`, `S463`, `S460`,
+  [ADR-0024](adr/0024-publish-the-skills-plugin.md)): the `skills` plugin finds
+  `SKILL.md` directories per the Agent Skills specification in configurable
+  global and project directories (project ones only for a trusted project), lists
+  them in the prompt, and adds the `skill` command (`skill load <name>` prints the
+  first 200 lines, the path, and the other files; `skill ls` reports what was
+  found, shadowed, and skipped), a yielding `/<name> [args]` slash command per
+  skill, and `servo skill [ls|load]`. Plugins now register with a `HostContext`,
+  can report warnings, and slash commands can yield and submit a turn. Agent
+  definitions moved from `S305` to new `S464` under `F54`, and
+  `servo-agent-plugin-skills` is the tenth published crate. Updated the
+  roadmap, architecture, plugin system, configuration, surfaces, extensions, and
+  quality specs, and the docs.
 - Renamed `F48` to "Context files" and specified the `context_files` plugin: the
   top-level config entry replaces `agent-files`, the default root files gain
   `CONTEXT.md`, `nested` becomes `read_nested`, `S442` moves under

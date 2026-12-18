@@ -1,0 +1,23 @@
+---
+import Icon from './Icon.astro';
+
+interface Props {
+  /** The directory the tree is rooted in, shown in the title bar. */
+  title?: string;
+  class?: string;
+}
+
+const { title, class: className } = Astro.props;
+---
+
+<figure class:list={['filetree', className]}>
+  {
+    title && (
+      <figcaption class="filetree-title">
+        <Icon name="folder-open" size={15} />
+        <span>{title}</span>
+      </figcaption>
+    )
+  }
+  <ul class="filetree-list"><slot /></ul>
+</figure>

@@ -20,6 +20,8 @@ pub trait Frontend: Send + Sync + 'static {
 pub trait SlashCommand: Send + Sync + 'static {
     fn name(&self) -> &str;
     fn aliases(&self) -> &[&str] { &[] }
+    fn yields(&self) -> bool { false }
+    fn kind(&self) -> Option<&str> { None }
     fn summary(&self) -> &str;
     fn usage(&self) -> &str { "" }
     fn details(&self) -> &str { "" }
@@ -49,13 +51,26 @@ verbosity (`CommandLevel::Command` by default).
 | `FrontendServices` method | Purpose |
 |---|---|
 | `print` | Write a line to the frontend's output. |
+| `warn` | Show bare text as a warning, drawn the way the frontend draws its own. The default prints it with a `Warning:` label. |
+| `submit` | Send text to the model as the next turn once the command returns. The default refuses. |
 | `ask` | Prompt for one line of input. |
 | `pick` | Choose one `PickItem` (with optional detail and trailing text). |
 | `manager` | The `SessionManager` to create, resume, list, or close sessions. |
 | `switch_to` | Move the frontend to another session. |
-| `slash_docs` | Build `CommandDoc` entries for the `/help` surface. |
+| `slash_docs` | Build `CommandDoc` entries for the `/help` surface, with `CommandDoc::new` and its `with_*` methods: the struct is `#[non_exhaustive]`, so a field added later does not break a frontend. |
 | `replace_slash_commands` | Replace the surface's routable slash commands after a session reload. The default is a no-op. |
 | `quit` | Ask the frontend to exit. |
+
+A command that returns a word from `kind`, such as `Skill`, is one of a kind: a
+frontend may mark it with the word where commands are completed, and list that
+kind's commands in a table of their own. Return a singular, capitalised noun. The
+default is `None`, an ordinary command.
+
+A command that returns `true` from `yields` gives way when another plugin's
+command holds one of its names: it is dropped with a startup warning instead of
+stopping the build. Use it for names that come from files rather than from your
+code. `submit` queues the turn the way a typed line is queued, and a command that
+returns an error sends nothing.
 
 `CommandLevel` is `Description`, `Command`, or `Output`; it parses
 case-insensitively and has `as_str()` and `ALL`. The `--bash-verbosity` values are

@@ -269,6 +269,36 @@ fn the_fixture_plugin_reaches_the_prompt_and_the_index() {
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 
+/// A prompt over `budgets.system_prompt_warn_limit` says so once: the report
+/// carries the line, and a second copy on stderr shows up twice in a terminal.
+#[test]
+fn an_over_budget_prompt_warns_once_in_the_human_report() {
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let config = scratch.path().join(".servo");
+    std::fs::create_dir_all(&config).expect("a servo home");
+    std::fs::write(
+        config.join("config.json"),
+        r#"{"budgets": {"system_prompt_warn_limit": 1}}"#,
+    )
+    .expect("a config");
+    let mock = Mock::start(Vec::new());
+    let output = harness::command_for("servo-fixture", scratch.path(), &mock.base_url())
+        .args(["session", "inspect", "--system-prompt"])
+        .output()
+        .expect("the inspection runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "stderr was {stderr:?}");
+    let said = format!("{stdout}{stderr}");
+    assert_eq!(
+        said.matches("over budgets.system_prompt_warn_limit of 1")
+            .count(),
+        1,
+        "stdout was {stdout:?}, stderr was {stderr:?}"
+    );
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
 #[test]
 fn a_stored_response_is_inspected_and_its_parsed_reply_verified() {
     let scratch = tempfile::tempdir().expect("a scratch directory");

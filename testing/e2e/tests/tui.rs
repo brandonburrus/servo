@@ -720,6 +720,367 @@ fn a_slash_command_runs_in_the_surface_and_is_not_a_turn() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// A skill is a slash command: it is listed by `/help`, and typing its name sends
+/// the skill, then the arguments, to the model as the next turn.
+#[test]
+fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let dir = scratch.path().join(".servo/skills/demo");
+    std::fs::create_dir_all(&dir).expect("a skill directory");
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: demo\ndescription: Demonstrates a skill.\n---\n\nDo the demo steps.\n",
+    )
+    .expect("a skill file");
+    let mock = Mock::start(vec![Reply {
+        assert: Assert::default(),
+        text: Some("The demo ran.".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    }]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    // The command list the field opens says which of its rows is a skill.
+    surface.type_at("/de");
+    surface.wait_for("[Skill] Demonstrates a skill.");
+    surface.type_at("\u{7f}\u{7f}\u{7f}");
+    surface.wait_until_gone("[Skill] Demonstrates a skill.");
+
+    // `/help` lists skills in a table of their own, where the heading says what
+    // they are and the rows need not.
+    surface.type_at("/help\r");
+    surface.wait_for("Skills");
+    surface.wait_for("Demonstrates a skill.");
+    surface.wait_for(SETTLED);
+    assert_eq!(mock.received(), 0, "listing skills is not a turn");
+    let help = surface.screen.text();
+    assert!(
+        !help.contains("[args]"),
+        "no placeholder for a skill with no hint:\n{help}"
+    );
+    assert!(
+        !help.contains("[Skill]"),
+        "the table does not repeat the kind:\n{help}"
+    );
+
+    surface.type_at("/demo fix the bug\r");
+    surface.wait_for("The demo ran.");
+    surface.wait_for(SETTLED);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    // The model was given the whole skill; the person is shown one line saying
+    // a skill was loaded, and what they typed.
+    let shown = surface.screen.text();
+    assert!(shown.contains("/demo fix the bug"), "{shown}");
+    assert!(shown.contains("Loaded 1 skill"), "{shown}");
+    assert!(
+        !shown.contains("Do the demo steps.") && !shown.contains("Full skill path"),
+        "the skill's text is not dumped into the transcript:\n{shown}"
+    );
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1, "one command, one turn");
+    let user = requests[0]["messages"]
+        .as_array()
+        .and_then(|messages| messages.iter().rfind(|message| message["role"] == "user"))
+        .expect("a user message")
+        .to_string();
+    assert!(user.contains("Do the demo steps."), "{user}");
+    assert!(user.contains("Full skill path: "), "{user}");
+    assert!(user.contains("ARGUMENTS: fix the bug"), "{user}");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A skill the model loads with `skill load` is one line saying so, in place of the
+/// command and the skill's text, and a group that loaded one says how many.
+#[test]
+fn a_skill_the_model_loads_is_one_line_and_not_its_text() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let dir = scratch.path().join(".servo/skills/demo");
+    std::fs::create_dir_all(&dir).expect("a skill directory");
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: demo\ndescription: Demonstrates a skill.\n---\n\nDo the demo steps.\n",
+    )
+    .expect("a skill file");
+    let mock = Mock::start(vec![
+        Reply {
+            assert: Assert::default(),
+            text: None,
+            tool_calls: vec![common::scenario::ToolCall {
+                name: "bash".to_owned(),
+                arguments: serde_json::json!({
+                    "command": "skill load demo",
+                    "description": "Load the demo skill",
+                }),
+            }],
+            status: None,
+            retry_after_s: None,
+            delay_ms: 0,
+        },
+        Reply {
+            assert: Assert::default(),
+            text: Some("Loaded and done.".to_owned()),
+            tool_calls: Vec::new(),
+            status: None,
+            retry_after_s: None,
+            delay_ms: 0,
+        },
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("use the demo skill\r");
+    surface.wait_for("Loaded and done.");
+    surface.wait_for(SETTLED);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let shown = surface.screen.text();
+    assert!(shown.contains("Loaded 1 skill"), "{shown}");
+    assert!(
+        !shown.contains("Do the demo steps.") && !shown.contains("skill load demo"),
+        "neither the skill's text nor the command that printed it:\n{shown}"
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// The frontmatter that says who may invoke a skill shapes the slash commands: a
+/// hint is what `/help` shows after the name, a skill only the model may load is not
+/// typed, and a skill held back from the model is still sent when its name is.
+#[test]
+fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let skills = scratch.path().join(".servo/skills");
+    for (name, extra) in [
+        ("fix", "argument-hint: [issue-number]"),
+        ("quiet", "user-invocable: false"),
+        ("deploy", "disable-model-invocation: true"),
+    ] {
+        let dir = skills.join(name);
+        std::fs::create_dir_all(&dir).expect("a skill directory");
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!(
+                "---\nname: {name}\ndescription: The {name} skill. It does a great many things \
+                 that no single row of a list could say in full.\n{extra}\n---\n\nBody of {name}.\n"
+            ),
+        )
+        .expect("a skill file");
+    }
+    let mock = Mock::start(vec![Reply {
+        assert: Assert::default(),
+        text: Some("Deployed.".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    }]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/help\r");
+    surface.wait_for("/fix [issue-number]");
+    surface.wait_for("/deploy");
+    surface.wait_for(SETTLED);
+    // Each skill is one row of the list, its description cut where the row ends.
+    let help = surface.screen.text();
+    assert!(
+        !help.contains("[args]"),
+        "no placeholder is made up:\n{help}"
+    );
+    let rows: Vec<&str> = help.lines().collect();
+    for command in ["/deploy", "/fix [issue-number]"] {
+        let at = rows
+            .iter()
+            .position(|row| row.contains(&format!("│ {command} ")))
+            .unwrap_or_else(|| panic!("`{command}` has a row:\n{help}"));
+        assert!(
+            rows[at].contains("│ The ") && rows[at].contains('…') && !rows[at].contains("[Skill]"),
+            "{command} is cut and not tagged: {}",
+            rows[at]
+        );
+        let next = rows[at + 1].trim_start();
+        assert!(
+            next.starts_with("│ /") || next.starts_with('╰'),
+            "{command} stays on one line, but the next row is {next:?}:\n{help}"
+        );
+    }
+    surface.type_at("/quiet\r");
+    surface.wait_for("there is no `/quiet`");
+    surface.wait_for(SETTLED);
+    assert_eq!(mock.received(), 0);
+
+    surface.type_at("/deploy now\r");
+    surface.wait_for("Deployed.");
+    surface.wait_for(SETTLED);
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1);
+    let sent = requests[0].to_string();
+    assert!(
+        sent.contains("Body of deploy."),
+        "a person may run it: {sent}"
+    );
+    assert!(sent.contains("ARGUMENTS: now"), "{sent}");
+    assert!(
+        sent.contains("- quiet: The quiet skill.") && sent.contains("- fix: The fix skill."),
+        "the prompt names the skills the model may load: {sent}"
+    );
+    assert!(
+        !sent.contains("The deploy skill."),
+        "and not the one held back from it: {sent}"
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// What the session says as it opens is news until the person starts working:
+/// the first line they send takes it off the screen.
+#[test]
+fn a_startup_warning_clears_when_the_first_line_is_sent() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    for dir in [".servo/skills/twin", ".agents/skills/twin"] {
+        let dir = scratch.path().join(dir);
+        std::fs::create_dir_all(&dir).expect("a skill directory");
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: twin\ndescription: Two homes, one name.\n---\n\nBody.\n",
+        )
+        .expect("a skill file");
+    }
+    let mock = Mock::start(vec![Reply {
+        assert: Assert::default(),
+        text: Some("Hello back.".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    }]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for("share a name");
+    surface.wait_for(SETTLED);
+
+    // A command is not the first line: the warning is still there to be read
+    // after one, which is what a person looking into it would type. The command
+    // is a short one so the warning stays on a 24-row screen until it is cleared.
+    surface.type_at("/permissions\r");
+    surface.wait_for("A refused command asks");
+    assert!(
+        surface.screen.text().contains("share a name"),
+        "a command does not clear it:\n{}",
+        surface.screen.text()
+    );
+
+    surface.type_at("hello\r");
+    surface.wait_for("Hello back.");
+    assert!(
+        !surface.screen.text().contains("share a name"),
+        "the first line sent took it away:\n{}",
+        surface.screen.text()
+    );
+    surface.wait_for(SETTLED);
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// What the surface said as it opened is about the process, so a session started
+/// from inside it does not say it again.
+#[test]
+fn a_new_session_does_not_repeat_the_warnings_the_surface_opened_with() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    for dir in [".servo/skills/twin", ".agents/skills/twin"] {
+        let dir = scratch.path().join(dir);
+        std::fs::create_dir_all(&dir).expect("a skill directory");
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: twin\ndescription: Two homes, one name.\n---\n\nBody.\n",
+        )
+        .expect("a skill file");
+    }
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for("share a name");
+    surface.wait_for(SETTLED);
+
+    // Keys are handled in order, so once the second command has answered the
+    // first has finished replacing the session.
+    surface.type_at("/new\r");
+    surface.type_at("/permissions\r");
+    surface.wait_for("A refused command asks");
+    assert!(
+        !surface.screen.text().contains("share a name"),
+        "the new session said it again:\n{}",
+        surface.screen.text()
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A command that has a warning to give shows it as the surface shows every
+/// other warning, with the `!` mark and no label of its own, and not as the plain
+/// Markdown of a command's output.
+#[test]
+fn a_warning_from_a_command_is_drawn_as_a_warning() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let dead = scratch.path().join(".servo/sessions/20260101-120000-dead");
+    std::fs::create_dir_all(&dead).expect("a session directory");
+    std::fs::write(dead.join("events.jsonl"), "this is not an event\n").expect("a broken log");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/resume\r");
+    surface.wait_for("skipped 20260101-120000-dead");
+    let screen = surface.screen.text();
+    let row = screen
+        .lines()
+        .find(|row| row.contains("skipped 20260101-120000-dead"))
+        .expect("a row for the warning");
+    assert!(
+        row.trim_start().starts_with('!'),
+        "the warning has the warning's mark: {row:?}\n{screen}"
+    );
+    assert!(
+        !row.contains("warning:"),
+        "and does not label itself a second time: {row:?}"
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A skill whose name is a command the build already has gives way to it: the
+/// command still runs, and no turn is sent.
+#[test]
+fn a_skill_named_like_a_command_does_not_take_its_name() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let dir = scratch.path().join(".servo/skills/help");
+    std::fs::create_dir_all(&dir).expect("a skill directory");
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: help\ndescription: Not the help command.\n---\n\nSKILL BODY\n",
+    )
+    .expect("a skill file");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/help\r");
+    surface.wait_for("Show this help message");
+    surface.wait_for(SETTLED);
+    assert_eq!(mock.received(), 0, "/help is still the help command");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// `/reload` rebuilds the session's prompt and slash commands, and `/plugin`
 /// lists contributions, writes the user config, and points at `/reload`.
 #[test]

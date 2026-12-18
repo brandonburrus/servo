@@ -1,0 +1,50 @@
+---
+import Icon from './Icon.astro';
+
+interface Props {
+  name: string;
+  /** A short dim remark after the name, such as `optional`. */
+  note?: string;
+  /** Whether it starts expanded. Reading the tree should not take a click. */
+  open?: boolean;
+  /** Draw attention to the folder the surrounding prose is about. */
+  highlight?: boolean;
+}
+
+const { name, note, open = true, highlight = false } = Astro.props;
+const hasChildren = Astro.slots.has('default');
+---
+
+<li class:list={['ft-item', 'ft-folder', { 'ft-highlight': highlight }]}>
+  {
+    hasChildren ? (
+      <details open={open}>
+        <summary class="ft-row">
+          <span class="ft-chevron">
+            <Icon name="chevron-right" size={13} />
+          </span>
+          <span class="ft-icon ft-icon--closed">
+            <Icon name="folder" size={15} />
+          </span>
+          <span class="ft-icon ft-icon--open">
+            <Icon name="folder-open" size={15} />
+          </span>
+          <span class="ft-name">{name}</span>
+          {note && <span class="ft-note">{note}</span>}
+        </summary>
+        <ul>
+          <slot />
+        </ul>
+      </details>
+    ) : (
+      <span class="ft-row">
+        <span class="ft-chevron" />
+        <span class="ft-icon">
+          <Icon name="folder" size={15} />
+        </span>
+        <span class="ft-name">{name}</span>
+        {note && <span class="ft-note">{note}</span>}
+      </span>
+    )
+  }
+</li>

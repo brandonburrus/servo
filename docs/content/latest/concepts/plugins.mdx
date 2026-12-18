@@ -67,10 +67,11 @@ The default build links eight plugins:
 | [`tui`](/reference/built-in-plugins/tui/) | No, enabled by default | The terminal interface and its slash commands |
 | [`sandbox`](/reference/built-in-plugins/sandbox/) | No, enabled by default | The `macos` executor factory (`sandbox-exec`), loopback egress broker, and denial audit |
 | [`context_files`](/reference/built-in-plugins/context-files/) | No, enabled by default | Repository context files and Cursor and Copilot rule files in the system prompt, with nested files attached to command output |
+| [`skills`](/reference/built-in-plugins/skills/) | No, enabled by default | Agent skills: the `skill` command, a slash command per skill, and the prompt index |
 
 ## Loading and startup checks
 
-Plugins register in a fixed order: `core`, `headless`, `secrets`, `context`, `compaction`, `tui` when its feature is compiled in, `sandbox`, then `context_files`. The composition root lists the plugins for the build.
+Plugins register in a fixed order: `core`, `headless`, `secrets`, `context`, `compaction`, `tui` when its feature is compiled in, `sandbox`, `context_files`, then `skills`. The composition root lists the plugins for the build.
 A plugin's manifest priority orders its own contributions within a kind, such as
 prompt blocks or hooks at the same point. It does not reorder the plugin list.
 

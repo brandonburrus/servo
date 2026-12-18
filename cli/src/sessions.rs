@@ -121,13 +121,15 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
     }
 }
 
-/// The one line a session that had to be passed over costs.
+/// What a session that had to be passed over costs, without the `warning:` label.
 ///
-/// Both places that can pass one over print the same line: a listing showing what
+/// Bare, like every other warning the manager hands a frontend, because each
+/// frontend draws its own label: one that added it here would show it twice. Both
+/// places that can pass a session over say the same thing: a listing showing what
 /// it left out, and `--resume` continuing an older conversation because the newest
 /// one could not be read.
-pub(crate) fn skipped_line(skipped: &Skipped) -> String {
-    format!("warning: skipped {skipped}")
+pub(crate) fn skipped_message(skipped: &Skipped) -> String {
+    format!("skipped {skipped}")
 }
 
 /// Print the stored sessions, newest first.
@@ -139,7 +141,10 @@ pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
     let filter = (!all).then_some(cwd.as_str());
     let listed = store.list(filter).map_err(fail)?;
     for skipped in &listed.skipped {
-        eprintln!("{}", skipped_line(skipped));
+        eprintln!(
+            "{}",
+            crate::style::stderr(format_args!("warning: {}", skipped_message(skipped)))
+        );
     }
     let metas = listed.entries;
     if json {
@@ -310,8 +315,12 @@ mod tests {
             },
         };
 
-        let line = skipped_line(&skipped);
-        assert!(line.starts_with("warning: skipped "), "{line}");
+        let line = skipped_message(&skipped);
+        assert!(line.starts_with("skipped "), "{line}");
+        assert!(
+            !line.contains("warning:"),
+            "the frontend adds the label: {line}"
+        );
         assert!(line.contains(skipped.id.as_str()), "{line}");
         assert!(line.contains("expected value at line 1"), "{line}");
     }

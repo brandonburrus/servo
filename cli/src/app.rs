@@ -13,13 +13,13 @@ use crate::hint;
 use crate::plugins;
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfiguredProviders, DEFAULT_SANDBOX_MODE, Emitter, IndexEntry,
-    KeySource, LocalExecutor, PluginError, PluginSet, ProjectConfigPolicy, Prompt, Shell,
-    ShellSettings, Sources, load_prompt_config, load_tui_config, load_with, render, render_with,
-    resolve_key, today,
+    KeySource, LocalExecutor, PluginError, PluginSet, ProjectConfigPolicy, ProjectRoot, Prompt,
+    Shell, ShellSettings, Sources, TrustStore, load_prompt_config, load_tui_config, load_with,
+    render, render_with, resolve_key, today,
 };
 use servo_agent_sdk::{
-    AuditSink, Error as SdkError, EventPayload, NetworkDenial, PromptEnv, SecretStore, SecretValue,
-    SessionId, TextRedactor,
+    AuditSink, Error as SdkError, EventPayload, HostContext, NetworkDenial, PromptEnv, SecretStore,
+    SecretValue, SessionId, TextRedactor,
 };
 use servo_agent_sdk::{CommandLevel, SubmitWhileRunning, TranscriptVerbosity};
 
@@ -161,6 +161,35 @@ fn account_home() -> Option<PathBuf> {
     None
 }
 
+/// Where the plugin set built from `sources` is being built: the session's
+/// workspace and the homes and trust that decide what a plugin may read there.
+///
+/// The user's home is the `HOME` the session was started with and nothing else. The
+/// sandbox falls back to the account's home so `~/.ssh` stays protected in a cleared
+/// environment, but a plugin that loads files from a home it was never told about
+/// would read the wrong user's, so here an unset `HOME` is no home. Trust is read
+/// from the store, and anything that stops it being read is not trust.
+pub(crate) fn host_context(sources: &Sources) -> HostContext {
+    let mut host = HostContext::new().with_cwd(&sources.cwd);
+    if let Some(home) = sources.env.get("HOME").filter(|home| !home.is_empty()) {
+        let home = PathBuf::from(home);
+        host = host.with_home(crate::sessions::absolute_home(&home).unwrap_or(home));
+    }
+    if let Some(servo_home) = sources
+        .servo_home()
+        .and_then(|home| crate::sessions::absolute_home(&home).ok())
+    {
+        host = host.with_servo_home(servo_home);
+    }
+    if let Ok(root) = ProjectRoot::resolve(&sources.cwd) {
+        let trusted = TrustStore::for_env(&sources.env)
+            .and_then(|store| store.status(&root))
+            .unwrap_or(false);
+        host = host.with_project(root.as_path(), trusted);
+    }
+    host
+}
+
 fn prepare_from(
     sources: Sources,
     model: Option<&str>,
@@ -172,11 +201,12 @@ fn prepare_from(
         .map(|model| (model, "--model"))
         .or(inherited.map(|inherited| (inherited, "the parent session's model")));
     let config = load_with(&sources, selected).map_err(fail_from)?;
-    let plugins = PluginSet::load(
+    let plugins = PluginSet::load_in(
         &plugins::builtins(),
         &config.plugins,
         plugins::REQUIRED,
         plugins::program(),
+        &host_context(&sources),
     )
     .map_err(fail_plugin)?;
     plugins.validate_config(&config).map_err(fail_plugin)?;
@@ -254,11 +284,12 @@ async fn render_prompt_from(
     builtins: Vec<Arc<dyn servo_agent_sdk::Plugin>>,
 ) -> Result<Rendered, Fail> {
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
-    let plugins = PluginSet::load(
+    let plugins = PluginSet::load_in(
         &builtins,
         &setup.plugins,
         plugins::REQUIRED,
         plugins::program(),
+        &host_context(&sources),
     )
     .map_err(fail_plugin)?;
     plugins
@@ -305,11 +336,12 @@ pub(crate) fn load_plugins_at_policy(
 ) -> Result<PluginSet, Fail> {
     let sources = sources_at(cwd, policy)?;
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
-    PluginSet::load(
+    PluginSet::load_in(
         &plugins::builtins(),
         &setup.plugins,
         plugins::REQUIRED,
         plugins::program(),
+        &host_context(&sources),
     )
     .map_err(fail_plugin)
 }
@@ -320,8 +352,9 @@ pub(crate) fn load_plugins_to_list(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
 ) -> Result<PluginSet, Fail> {
-    let setup = load_prompt_config(&sources_at(cwd, policy)?).map_err(fail_from)?;
-    plugins::load_unvalidated(&setup).map_err(fail_plugin)
+    let sources = sources_at(cwd, policy)?;
+    let setup = load_prompt_config(&sources).map_err(fail_from)?;
+    plugins::load_unvalidated(&setup, &sources).map_err(fail_plugin)
 }
 
 /// The command level a surface starts on, read from a session's own workspace.
@@ -966,6 +999,98 @@ mod tests {
         Sources::new(dir.join(name))
             .with_user_config(dir.join("home/config.json"))
             .with_env("K", "sk-test")
+    }
+
+    #[test]
+    fn the_host_context_places_a_plugin_set_in_the_sessions_workspace() {
+        let dir = tree(&[
+            ("home/.keep", ""),
+            ("repo/.git/HEAD", ""),
+            ("repo/sub/.keep", ""),
+        ]);
+        let sources = Sources::new(dir.path().join("repo/sub"))
+            .with_env("HOME", dir.path().join("home").to_str().expect("utf-8"))
+            .with_env(
+                "SERVO_HOME",
+                dir.path().join("servo").to_str().expect("utf-8"),
+            );
+
+        let host = host_context(&sources);
+
+        assert_eq!(host.cwd(), Some(sources.cwd.as_path()));
+        assert_eq!(host.home(), Some(dir.path().join("home").as_path()));
+        assert_eq!(host.servo_home(), Some(dir.path().join("servo").as_path()));
+        assert_eq!(
+            host.project_root(),
+            Some(
+                dir.path()
+                    .join("repo")
+                    .canonicalize()
+                    .expect("a root")
+                    .as_path()
+            ),
+            "the project is the repository the working directory is in"
+        );
+        assert!(
+            !host.project_trusted(),
+            "nothing is trusted until it is granted"
+        );
+    }
+
+    #[test]
+    fn a_granted_project_is_trusted_in_the_host_context() {
+        let dir = tree(&[("repo/.git/HEAD", "")]);
+        let servo_home = dir.path().join("servo");
+        let sources = Sources::new(dir.path().join("repo"))
+            .with_env("SERVO_HOME", servo_home.to_str().expect("utf-8"));
+        let root = ProjectRoot::resolve(&sources.cwd).expect("a root");
+        TrustStore::for_env(&sources.env)
+            .expect("a store")
+            .grant(&root)
+            .expect("a grant");
+
+        assert!(host_context(&sources).project_trusted());
+        let elsewhere =
+            Sources::new(dir.path()).with_env("SERVO_HOME", servo_home.to_str().unwrap());
+        assert!(
+            !host_context(&elsewhere).project_trusted(),
+            "trust is for the root it was given, not its parent"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_trust_store_is_no_trust() {
+        let dir = tree(&[("repo/.git/HEAD", ""), ("servo/trust.json", "{ not json")]);
+        let sources = Sources::new(dir.path().join("repo")).with_env(
+            "SERVO_HOME",
+            dir.path().join("servo").to_str().expect("utf-8"),
+        );
+        assert!(!host_context(&sources).project_trusted());
+    }
+
+    #[test]
+    fn an_unset_home_is_no_home_rather_than_the_accounts() {
+        let dir = tree(&[("repo/.keep", "")]);
+        let host = host_context(&Sources::new(dir.path().join("repo")));
+        assert_eq!(
+            host.home(),
+            None,
+            "a plugin must not read a home it was never told about"
+        );
+        assert_eq!(host.servo_home(), None);
+        assert_eq!(
+            host.project_root(),
+            Some(
+                dir.path()
+                    .join("repo")
+                    .canonicalize()
+                    .expect("a root")
+                    .as_path()
+            ),
+            "outside a repository the directory itself is the project"
+        );
+        let empty = Sources::new(dir.path().join("repo")).with_env("HOME", "");
+        assert_eq!(host_context(&empty).home(), None, "an empty HOME is unset");
     }
 
     #[test]

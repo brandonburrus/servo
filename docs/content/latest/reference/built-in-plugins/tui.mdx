@@ -11,6 +11,7 @@ order: 21
 - The interactive terminal frontend with a transcript, streaming replies, tool output, and a prompt.
 - The built-in slash commands: `/help`, `/new`, `/resume`, `/model`, `/sandbox`, `/effort`, `/reload`, `/plugin`, and `/quit`.
 - The approval question for rerunning a command the sandbox refused.
+- Warnings from plugins, config, and the prompt budget, shown when the interface opens and until you send your first line to the model. A slash command does not clear them, and `/new` and `/resume` do not repeat them; they say only what is about that session.
 - Plugin-contributed slash commands, collected from every enabled plugin.
 
 ## Settings
@@ -20,7 +21,7 @@ The `tui` config block is shared with the `servo run` stream. See [config.json](
 | Key | Default | Behavior |
 |---|---|---|
 | `bash_verbosity` | `"command"` | How much of a command block appears by default: `description`, `command`, or `output`. Failed commands always show output. `servo run --bash-verbosity LEVEL` overrides this for one run. |
-| `transcript_verbosity` | `"condensed"` | How interactive turns group work: `full` or `condensed`. Condensed folds contiguous pure thoughts and working or succeeded commands into one summary row, keeping the current action visible until the next arrives; prose, notes, failures, and user turns stay visible. `Ctrl+O` expands one group and `Esc` closes it. |
+| `transcript_verbosity` | `"condensed"` | How interactive turns group work: `full` or `condensed`. Condensed folds contiguous pure thoughts, working or succeeded commands, and loaded skills into one summary row (`Thought for 10.0s, ran 4 commands, loaded 2 skills`), keeping the current action visible until the next arrives; prose, notes, failures, and user turns stay visible. `Ctrl+O` expands one group and `Esc` closes it. |
 | `submit_while_running` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, `queue` holds it for the next one. `Ctrl+Enter` (or `Alt+Enter`) does the other. User-only. |
 | `hook_timeout_s` | `5` | Seconds a hook may run before it is disabled for the session. User-only and requires the `tui` plugin. |
 | `disabled` | `false` | Turns off the `tui` plugin. User-only. |

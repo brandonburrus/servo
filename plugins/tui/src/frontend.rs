@@ -391,6 +391,7 @@ impl Interactive {
                         Some(Input::Key(key)) => match pressed(&shared, key) {
                             Action::None => dirty = true,
                             Action::Send(line) => {
+                                shared.app().clear_startup_warnings();
                                 shared.app().sent(line.clone());
                                 session.send(&line).await?;
                                 monitor.watch(Arc::clone(session));
@@ -419,6 +420,14 @@ impl Interactive {
                                     // The turn being watched belonged to the session
                                     // that was just put away.
                                     monitor = Monitor::default();
+                                }
+                                // What the command asked to send goes to the session
+                                // now on screen, the way a typed line would.
+                                for turn in shared.take_submitted() {
+                                    shared.app().clear_startup_warnings();
+                                    shared.app().sent_by_command(line.clone());
+                                    session.send(&turn).await?;
+                                    monitor.watch(Arc::clone(session));
                                 }
                                 dirty = true;
                             }
@@ -660,6 +669,8 @@ async fn slash(
     let before = shared.app().blocks.len();
     if let Some(said) = caught(&name, command.run(args, shared, Arc::clone(session))).await {
         shared.app().failed(said, None);
+        // A command that failed has sent nothing, whatever it asked for first.
+        shared.take_submitted();
     }
     // A command can be the thing that changed the model, and the session is asked
     // rather than the log: a switch made before the first turn commits no
