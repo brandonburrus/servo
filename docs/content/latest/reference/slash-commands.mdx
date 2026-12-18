@@ -19,6 +19,8 @@ Lines that start with `/` are handled by the terminal interface and are not sent
 | `/effort [level]` | Show the current reasoning effort and supported levels, or set it between turns (`/thinking` is an alias) |
 | `/reload` | Re-read config and plugin registrations, re-render the prompt, and rebuild session wiring for later turns |
 | `/compact` | Summarize the older conversation to free the context window (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
+| `/worktree [new [name]\|ls\|rm [name]]` | Show the session's checkout, create a git worktree and switch to it, list the repository's worktrees, or remove one Servo created (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
+| `/branch [name]` | Show the session's branch, or switch its checkout to another branch in place (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
 | `/plugin [ls\|enable <name>\|disable <name>]` | List installed plugins, or enable or disable one in user config |
 | `/quit` | Exit the terminal interface (`/exit` and `/q` also work) |
 
@@ -48,6 +50,8 @@ is off or on there.
 - [`/effort`](/reference/slash-commands/effort/)
 - [`/reload`](/reference/slash-commands/reload/)
 - [`/compact`](/reference/slash-commands/compact/)
+- [`/worktree`](/reference/slash-commands/worktree/)
+- [`/branch`](/reference/slash-commands/branch/)
 - [`/plugin`](/reference/slash-commands/plugin/)
 
 ## Plugin commands

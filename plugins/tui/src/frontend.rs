@@ -12,7 +12,6 @@
 
 use std::fmt;
 use std::future::Future;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -22,12 +21,10 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use futures::{FutureExt, StreamExt};
-use ratatui::Terminal;
-use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendServices, FrontendStart, Opened,
-    Result, ResumeOpts, SessionHandle, SessionManager, SlashCommand, StartupQuestion, StreamItem,
-    TurnOutcome,
+    Placed, Result, ResumeOpts, SessionHandle, SessionManager, SlashCommand, StartupQuestion,
+    StreamItem, TurnOutcome,
 };
 use servo_agent_sdk::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
 
@@ -35,7 +32,7 @@ use crate::app::{Action, App, Block};
 use crate::commands;
 use crate::history::History;
 use crate::notice;
-use crate::surface::{Shared, terminal_error};
+use crate::surface::{Shared, Tty, terminal_error, tty};
 use crate::terminal::Screen;
 use crate::trace;
 
@@ -211,7 +208,7 @@ impl Stops {
 /// A screen and terminal already taken by the startup question.
 struct KeptTerminal {
     screen: Screen,
-    terminal: Terminal<CrosstermBackend<io::Stdout>>,
+    terminal: Tty,
 }
 
 /// What the startup question leaves for the session surface.
@@ -231,8 +228,7 @@ impl Interactive {
     ) -> Result<(bool, KeptTerminal)> {
         trace::install();
         let screen = Screen::enter().map_err(terminal_error)?;
-        let terminal =
-            Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
+        let terminal = tty().map_err(terminal_error)?;
         let mut app = App::new(start.model.clone().unwrap_or_default(), History::load());
         app.asking(question);
         let shared = Shared::new(app, screen, terminal, Vec::new(), manager);
@@ -276,6 +272,9 @@ impl Interactive {
         // on an empty transcript nobody asked it to wait for. It is sent before the
         // terminal is taken so the model starts working while it is being set up.
         if let Some(task) = start.task.as_deref() {
+            // Sent without asking where the session belongs, so it is placed: a
+            // session that has run a turn must not be moved to a worktree after it.
+            app.placed = true;
             app.sent(task.to_owned());
             session.send(task).await?;
         }
@@ -285,8 +284,7 @@ impl Interactive {
             Some(kept) => (kept.screen, kept.terminal),
             None => {
                 let screen = Screen::enter().map_err(terminal_error)?;
-                let terminal =
-                    Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
+                let terminal = tty().map_err(terminal_error)?;
                 (screen, terminal)
             }
         };
@@ -343,6 +341,7 @@ impl Interactive {
                                 absorb(&mut stream, &shared, Some(&outcome.turn_id)).await;
                             }
                             refresh_reasoning(&shared, &**session);
+                            refresh_branch(&shared, &**session);
                             shared.app().finished(&outcome);
                             dirty = true;
                         }
@@ -351,6 +350,7 @@ impl Interactive {
                             // turn to stop at, so only what has already arrived is read.
                             absorb(&mut stream, &shared, None).await;
                             refresh_reasoning(&shared, &**session);
+                            refresh_branch(&shared, &**session);
                             shared.app().unreported();
                             dirty = true;
                         }
@@ -387,9 +387,19 @@ impl Interactive {
                         Some(Input::Key(key)) => match pressed(&shared, key) {
                             Action::None => dirty = true,
                             Action::Send(line) => {
-                                shared.app().sent(line.clone());
-                                session.send(&line).await?;
-                                monitor.watch(Arc::clone(session));
+                                match deliver(&shared, &mut *session, &*manager, line).await? {
+                                    Delivered::Sent => monitor.watch(Arc::clone(session)),
+                                    Delivered::Moved(next) => {
+                                        stream = next;
+                                        // The turn being watched belonged to the
+                                        // session that was just put away; the one
+                                        // watched now is the replacement's.
+                                        monitor = Monitor::default();
+                                        monitor.watch(Arc::clone(session));
+                                    }
+                                    // No turn was started, so there is none to watch.
+                                    Delivered::Held => {}
+                                }
                                 dirty = true;
                             }
                             Action::Slash(line) => {
@@ -627,6 +637,57 @@ fn pressed(shared: &Shared, key: KeyEvent) -> Action {
     shared.app().key(key)
 }
 
+/// Where a typed prompt went.
+enum Delivered {
+    /// To the session being shown.
+    Sent,
+    /// To the replacement the manager moved the session to, which is shown now
+    /// and whose stream the loop reads from here on.
+    Moved(EventStream),
+    /// Nowhere: where the session belongs could not be settled.
+    Held,
+}
+
+/// Send a typed prompt to the session being shown, asking the manager first
+/// where the session belongs when it is the first prompt that session is sent.
+async fn deliver(
+    shared: &Shared,
+    session: &mut Arc<dyn SessionHandle>,
+    manager: &dyn SessionManager,
+    line: String,
+) -> Result<Delivered> {
+    let mut moved = None;
+    let placed = shared.app().placed;
+    if !placed {
+        match manager.before_first_send(session).await {
+            // The manager keeps the session deferred, so the next send asks again.
+            Err(error) => {
+                shared.app().unsent(line, error.to_string());
+                return Ok(Delivered::Held);
+            }
+            Ok(Placed::Kept { note }) => {
+                if let Some(note) = note {
+                    shared.app().said(&note);
+                }
+            }
+            Ok(Placed::Moved { opened, note }) => {
+                // Printed, as `/new` prints what the manager said about opening a
+                // session.
+                let said = std::iter::once(note)
+                    .chain(opened.warnings)
+                    .map(Block::Output)
+                    .collect();
+                moved = Some(switch(shared, session, opened.session, said, manager).await?);
+            }
+        }
+        shared.app().placed = true;
+    }
+    // Recorded on the app the prompt is shown in, which a move has just replaced.
+    shared.app().sent(line.clone());
+    session.send(&line).await?;
+    Ok(moved.map_or(Delivered::Sent, Delivered::Moved))
+}
+
 /// Run the command a `/name` line names, and give back the session it asked to be
 /// shown instead, with what it said on the way.
 async fn slash(
@@ -656,6 +717,7 @@ async fn slash(
         shared.app().model = model;
     }
     refresh_reasoning(shared, &**session);
+    refresh_branch(shared, &**session);
     let switched = shared.take_switch();
     // The app is about to be replaced, so what the command said in it goes with
     // it unless it is taken off here and put up again in the new one.
@@ -802,10 +864,16 @@ async fn switch(
     // and a fresh `History::load()` would drop it.
     let history = std::mem::replace(&mut shared.app().history, History::at(None)).carried();
     let mut app = App::new(model, history);
-    if let Some(info) = &info {
-        app.opened(&info.cwd);
+    // A session that has run no turn has no log to say where it works, and one
+    // made in a new worktree does not work where the surface was started.
+    let cwd = info
+        .as_ref()
+        .map(|info| info.cwd.clone())
+        .or_else(|| next.cwd().map(|dir| dir.display().to_string()));
+    if let Some(cwd) = &cwd {
+        app.opened(cwd);
     }
-    apply_presentation(&mut app, manager, info.as_ref());
+    apply_presentation(&mut app, manager, cwd.as_deref());
     app.replay(drain(&mut stream), &[]);
     app.effort = next.reasoning().effort;
     app.blocks.extend(said);
@@ -838,10 +906,9 @@ async fn switch(
 }
 
 /// Apply the destination workspace's presentation settings to a switched session.
-fn apply_presentation(app: &mut App, manager: &dyn SessionManager, info: Option<&SessionInfo>) {
-    let presentation = info.map_or_else(Default::default, |info| {
-        manager.presentation(Path::new(&info.cwd))
-    });
+fn apply_presentation(app: &mut App, manager: &dyn SessionManager, cwd: Option<&str>) {
+    let presentation =
+        cwd.map_or_else(Default::default, |cwd| manager.presentation(Path::new(cwd)));
     app.commands = presentation.commands;
     app.transcript = presentation.transcript;
 }
@@ -944,6 +1011,15 @@ fn asked(session: &dyn SessionHandle, named: Option<&str>) -> String {
 /// session is asked what the next turn will actually ask for.
 fn refresh_reasoning(shared: &Shared, session: &dyn SessionHandle) {
     shared.app().effort = session.reasoning().effort;
+}
+
+/// Keep the title row's branch in step with the checkout the session works in.
+///
+/// The session names its directory rather than the title: a session moved into a
+/// worktree before its first turn has no log to say so, and the branch the main
+/// checkout is on is not the one it works on.
+fn refresh_branch(shared: &Shared, session: &dyn SessionHandle) {
+    shared.app().read_branch(session.cwd().as_deref());
 }
 
 /// Whether folding `item` can change the effective reasoning effort, even when
@@ -1157,7 +1233,7 @@ mod tests {
         assert_eq!(stops.asked(), Ask::Interrupt);
     }
     use servo_agent_sdk::{
-        ChildSpec, FrontendServices, ListFilter, Listing, ModelInfo, ResumeTarget, Spawned,
+        ChildSpec, FrontendServices, ListFilter, Listing, ModelInfo, Placed, ResumeTarget, Spawned,
     };
     use servo_agent_sdk::{
         SessionId, SessionInfo, SessionSnapshot, Sha256Hex, TurnId, TurnReason, TurnRecord,
@@ -1663,7 +1739,7 @@ mod tests {
         let mut app = App::new(String::new(), History::at(None));
         app.commands = servo_agent_sdk::CommandLevel::Description;
         app.transcript = servo_agent_sdk::TranscriptVerbosity::Condensed;
-        apply_presentation(&mut app, &manager, Some(&info));
+        apply_presentation(&mut app, &manager, Some(&info.cwd));
         assert_eq!(app.commands, servo_agent_sdk::CommandLevel::Output);
         assert_eq!(app.transcript, servo_agent_sdk::TranscriptVerbosity::Full);
     }
@@ -1675,9 +1751,36 @@ mod tests {
         created: std::sync::Mutex<Vec<CreateOpts>>,
         resumed: std::sync::Mutex<Vec<ResumeOpts>>,
         presentation: std::sync::Mutex<Option<servo_agent_sdk::Presentation>>,
+        /// What being asked where a session belongs answers, oldest first. Asked
+        /// past the end, it keeps the session where it is.
+        placements: std::sync::Mutex<std::collections::VecDeque<Result<Placed>>>,
+        /// How many times it was asked where a session belongs.
+        asked: std::sync::Mutex<usize>,
+        closed: std::sync::Mutex<Vec<SessionId>>,
     }
 
     impl Where {
+        /// A manager whose answers to where a session belongs are `answers`.
+        fn placing(answers: Vec<Result<Placed>>) -> Arc<Self> {
+            let manager = Self::default();
+            *manager
+                .placements
+                .lock()
+                .expect("the record is not poisoned") = answers.into();
+            Arc::new(manager)
+        }
+
+        fn asked(&self) -> usize {
+            *self.asked.lock().expect("the record is not poisoned")
+        }
+
+        fn closed(&self) -> Vec<SessionId> {
+            self.closed
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
         fn created(&self) -> Vec<CreateOpts> {
             self.created
                 .lock()
@@ -1735,9 +1838,320 @@ mod tests {
             Vec::new()
         }
 
-        async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
+        async fn close(&self, session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
+            self.closed
+                .lock()
+                .expect("the record is not poisoned")
+                .push(session.id());
             Ok(())
         }
+
+        async fn before_first_send(&self, _session: &Arc<dyn SessionHandle>) -> Result<Placed> {
+            *self.asked.lock().expect("the record is not poisoned") += 1;
+            self.placements
+                .lock()
+                .expect("the record is not poisoned")
+                .pop_front()
+                .unwrap_or(Ok(Placed::Kept { note: None }))
+        }
+    }
+
+    /// The manager's answer that the session was rebuilt as `session`, in a new
+    /// worktree, with `note` to show and `warnings` to say.
+    fn moved(session: Arc<Taking>, note: &str, warnings: &[&str]) -> Result<Placed> {
+        Ok(Placed::Moved {
+            opened: Opened {
+                session,
+                warnings: warnings.iter().map(|said| (*said).to_owned()).collect(),
+            },
+            note: note.to_owned(),
+        })
+    }
+
+    /// The first prompt of a session the manager moved goes to the replacement,
+    /// and the session it was typed into is never sent it.
+    #[tokio::test]
+    async fn a_first_prompt_goes_to_the_session_the_manager_moved_it_to() {
+        let replacement = Taking::named("replacement");
+        let manager = Where::placing(vec![moved(
+            Arc::clone(&replacement),
+            "working in a new worktree",
+            &[],
+        )]);
+        let shared = surface(&manager, None);
+        let original = Taking::named("original");
+        let mut session: Arc<dyn SessionHandle> = original.clone();
+
+        deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+            .await
+            .expect("the prompt is delivered");
+
+        assert_eq!(replacement.sent(), ["fix it"]);
+        assert!(original.sent().is_empty(), "the original was sent nothing");
+        assert_eq!(session.id(), replacement.id(), "the replacement is shown");
+    }
+
+    /// The session a first prompt was moved away from committed nothing and is
+    /// closed, so nothing it opened outlives the move.
+    #[tokio::test]
+    async fn the_session_a_first_prompt_moved_away_from_is_closed() {
+        let replacement = Taking::named("replacement");
+        let manager = Where::placing(vec![moved(replacement, "working in a new worktree", &[])]);
+        let shared = surface(&manager, None);
+        let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+
+        deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+            .await
+            .expect("the prompt is delivered");
+
+        assert_eq!(manager.closed(), [SessionId::new("original")]);
+    }
+
+    /// The manager's word on where the replacement works is in the transcript
+    /// the replacement is shown with, not the one the move put away.
+    #[tokio::test]
+    async fn the_note_of_a_move_is_in_the_replacements_transcript() {
+        let replacement = Taking::named("replacement");
+        let manager = Where::placing(vec![moved(
+            replacement,
+            "working in worktree `fix` on branch `servo/fix`",
+            &[],
+        )]);
+        let shared = surface(&manager, None);
+        let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+
+        deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+            .await
+            .expect("the prompt is delivered");
+
+        assert!(
+            shared.app().blocks.iter().any(|block| matches!(
+                block,
+                Block::Output(said) if said == "working in worktree `fix` on branch `servo/fix`"
+            )),
+            "the note is shown"
+        );
+    }
+
+    /// A session the manager keeps in place, for a reason worth saying, says it
+    /// where a command's printing goes, and the prompt goes to that same session.
+    #[tokio::test]
+    async fn a_kept_session_shows_why_and_takes_the_prompt_itself() {
+        let manager = Where::placing(vec![Ok(Placed::Kept {
+            note: Some("not a git checkout; working in place".to_owned()),
+        })]);
+        let shared = surface(&manager, None);
+        let original = Taking::named("original");
+        let mut session: Arc<dyn SessionHandle> = original.clone();
+
+        deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+            .await
+            .expect("the prompt is delivered");
+
+        assert!(
+            shared.app().blocks.iter().any(|block| matches!(
+                block,
+                Block::Output(said) if said == "not a git checkout; working in place"
+            )),
+            "the note is shown"
+        );
+        assert_eq!(original.sent(), ["fix it"]);
+        assert!(manager.closed().is_empty(), "nothing was closed");
+    }
+
+    /// A placement that failed, as `git worktree add` can, is the prompt's
+    /// failure and not the surface's: nothing is sent, and the reason is shown.
+    #[tokio::test]
+    async fn a_prompt_whose_placement_failed_is_not_sent() {
+        let manager = Where::placing(vec![Err(Error::Other(
+            "git worktree add failed: disk full".to_owned(),
+        ))]);
+        let shared = surface(&manager, None);
+        let original = Taking::named("original");
+        let mut session: Arc<dyn SessionHandle> = original.clone();
+
+        deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+            .await
+            .expect("the surface carries on");
+
+        assert!(original.sent().is_empty(), "nothing was sent");
+        assert!(
+            shared.app().blocks.iter().any(|block| matches!(
+                block,
+                Block::Failure { problem, .. } if problem == "git worktree add failed: disk full"
+            )),
+            "the reason is shown"
+        );
+    }
+
+    /// The prompt that was held never became a turn, so the failure belongs to
+    /// no line on screen: the command typed before it still reads as one that ran.
+    #[tokio::test]
+    async fn a_held_prompt_leaves_the_line_before_it_marked_as_run() {
+        let manager = Where::placing(vec![Err(Error::Other("git failed".to_owned()))]);
+        let shared = surface(&manager, None);
+        shared.app().slashed("/model a/b");
+        let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+
+        deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+            .await
+            .expect("the surface carries on");
+
+        assert!(
+            matches!(
+                shared.app().blocks.first(),
+                Some(Block::User { text, ran: true }) if text == "/model a/b"
+            ),
+            "the command before it keeps its mark"
+        );
+    }
+
+    /// The held prompt goes back in the field, so Enter tries it again rather
+    /// than the person typing it out a second time.
+    #[tokio::test]
+    async fn a_held_prompt_is_put_back_in_the_field() {
+        let manager = Where::placing(vec![Err(Error::Other("git failed".to_owned()))]);
+        let shared = surface(&manager, None);
+        let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+
+        deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+            .await
+            .expect("the surface carries on");
+
+        assert_eq!(shared.app().input.text(), "fix it");
+        assert!(shared.app().queued.is_empty(), "nothing waits to be sent");
+    }
+
+    /// Only the first prompt a session is sent is a question of where it belongs:
+    /// the ones after it go straight to it.
+    #[tokio::test]
+    async fn a_second_prompt_is_sent_without_asking_again() {
+        let manager = Arc::new(Where::default());
+        let shared = surface(&manager, None);
+        let original = Taking::named("original");
+        let mut session: Arc<dyn SessionHandle> = original.clone();
+
+        for line in ["one", "two"] {
+            deliver(&shared, &mut session, &*manager, line.to_owned())
+                .await
+                .expect("the prompt is delivered");
+        }
+
+        assert_eq!(manager.asked(), 1);
+        assert_eq!(original.sent(), ["one", "two"]);
+    }
+
+    /// A placement that failed settled nothing, so the next prompt asks again:
+    /// the manager keeps the session waiting for a worktree it could not make.
+    #[tokio::test]
+    async fn a_prompt_after_a_failed_placement_asks_again() {
+        let replacement = Taking::named("replacement");
+        let manager = Where::placing(vec![
+            Err(Error::Other("git failed".to_owned())),
+            moved(Arc::clone(&replacement), "working in a new worktree", &[]),
+        ]);
+        let shared = surface(&manager, None);
+        let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+
+        for _ in 0..2 {
+            deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+                .await
+                .expect("the surface carries on");
+        }
+
+        assert_eq!(manager.asked(), 2);
+        assert_eq!(replacement.sent(), ["fix it"]);
+    }
+
+    /// A switch shows another session, whose first prompt is its own question of
+    /// where it belongs, however many the session before it was sent.
+    #[tokio::test]
+    async fn a_switched_to_sessions_first_prompt_asks_again() {
+        let manager = Arc::new(Where::default());
+        let shared = surface(&manager, None);
+        let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+        deliver(&shared, &mut session, &*manager, "one".to_owned())
+            .await
+            .expect("the prompt is delivered");
+        let next = Taking::named("next");
+        let _stream = switch(&shared, &mut session, next.clone(), Vec::new(), &*manager)
+            .await
+            .expect("the switch is made");
+
+        deliver(&shared, &mut session, &*manager, "two".to_owned())
+            .await
+            .expect("the prompt is delivered");
+
+        assert_eq!(manager.asked(), 2);
+        assert_eq!(next.sent(), ["two"]);
+    }
+
+    /// A session kept in place with nothing to say adds nothing to the transcript.
+    #[tokio::test]
+    async fn a_quietly_kept_session_says_nothing_and_takes_the_prompt() {
+        let manager = Where::placing(vec![Ok(Placed::Kept { note: None })]);
+        let shared = surface(&manager, None);
+        let original = Taking::named("original");
+        let mut session: Arc<dyn SessionHandle> = original.clone();
+
+        deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+            .await
+            .expect("the prompt is delivered");
+
+        assert!(shared.app().blocks.is_empty(), "nothing was said");
+        assert_eq!(original.sent(), ["fix it"]);
+    }
+
+    /// The prompt is the replacement's turn on screen: it waits in the
+    /// replacement's queue and status, not in the app the move put away.
+    #[tokio::test]
+    async fn a_moved_first_prompt_is_the_replacements_turn_on_screen() {
+        let replacement = Taking::named("replacement");
+        let manager = Where::placing(vec![moved(replacement, "working in a new worktree", &[])]);
+        let shared = surface(&manager, None);
+        let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+
+        deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+            .await
+            .expect("the prompt is delivered");
+
+        assert_eq!(shared.app().queued, ["fix it"]);
+        assert!(shared.app().status.busy(), "the replacement owes a turn");
+    }
+
+    /// What the manager said about opening the replacement is shown the way
+    /// `/new` shows it, after the note on where the replacement works.
+    #[tokio::test]
+    async fn the_warnings_of_a_moved_session_follow_its_note() {
+        let replacement = Taking::named("replacement");
+        let manager = Where::placing(vec![moved(
+            replacement,
+            "working in a new worktree",
+            &["the sandbox executor changed from `macos` to `none`"],
+        )]);
+        let shared = surface(&manager, None);
+        let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+
+        deliver(&shared, &mut session, &*manager, "fix it".to_owned())
+            .await
+            .expect("the prompt is delivered");
+
+        let said: Vec<String> = shared
+            .app()
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Output(said) => Some(said.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "working in a new worktree",
+                "the sandbox executor changed from `macos` to `none`"
+            ]
+        );
     }
 
     /// A start with nothing asked of it opens a new session in the directory the
@@ -1797,6 +2211,214 @@ mod tests {
             None,
             "a resume that named no model keeps the one it was stored with"
         );
+    }
+
+    /// A session that keeps the prompts it is sent and has no log behind it, as a
+    /// session that has not run a turn has none: its snapshot says nothing about
+    /// it, and only the handle can name the directory it works in.
+    struct Taking {
+        id: &'static str,
+        dir: Option<PathBuf>,
+        sent: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl Taking {
+        fn named(id: &'static str) -> Arc<Self> {
+            Self::working_in(id, None)
+        }
+
+        fn working_in(id: &'static str, dir: Option<PathBuf>) -> Arc<Self> {
+            Arc::new(Self {
+                id,
+                dir,
+                sent: std::sync::Mutex::new(Vec::new()),
+            })
+        }
+
+        fn sent(&self) -> Vec<String> {
+            self.sent
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+    }
+
+    #[async_trait]
+    impl SessionHandle for Taking {
+        fn id(&self) -> SessionId {
+            SessionId::new(self.id)
+        }
+
+        fn depth(&self) -> u8 {
+            0
+        }
+
+        fn cwd(&self) -> Option<PathBuf> {
+            self.dir.clone()
+        }
+
+        async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
+            Err(Error::Other("this session starts no children".into()))
+        }
+
+        async fn ask(&self, _task: &str) -> Result<String> {
+            Err(Error::Other("this session takes no tasks".into()))
+        }
+
+        async fn send(&self, input: &str) -> Result<TurnId> {
+            self.sent
+                .lock()
+                .expect("the record is not poisoned")
+                .push(input.to_owned());
+            Ok(TurnId::new("turn"))
+        }
+
+        async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+            Ok(Box::pin(futures::stream::pending()))
+        }
+
+        async fn snapshot(&self) -> Result<SessionSnapshot> {
+            Ok(SessionSnapshot::default())
+        }
+
+        async fn interrupt(&self) -> Result<()> {
+            Ok(())
+        }
+
+        async fn wait_idle(&self) -> Result<TurnOutcome> {
+            Err(Error::Invalid("no turn has ended here".into()))
+        }
+
+        async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
+            Err(Error::Other("this session stays on its model".into()))
+        }
+    }
+
+    /// A checkout in a scratch directory whose `HEAD` is on `branch`.
+    fn checkout(name: &str, branch: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "servo-agent-tui-frontend-{name}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(dir.join(".git")).expect("mkdir");
+        std::fs::write(dir.join(".git/HEAD"), format!("ref: refs/heads/{branch}\n"))
+            .expect("write");
+        dir
+    }
+
+    /// A surface on `manager` with nothing drawn yet, titled on `dir` when given.
+    fn surface(manager: &Arc<Where>, dir: Option<&Path>) -> Shared {
+        let mut app = App::new("a/model".to_owned(), History::at(None));
+        if let Some(dir) = dir {
+            app.opened(&dir.display().to_string());
+        }
+        Shared::detached(app, Arc::clone(manager) as Arc<dyn SessionManager>)
+    }
+
+    /// The branch is read from where the session says it works, which is the
+    /// only place a worktree session's own branch is recorded.
+    #[test]
+    fn a_refresh_reads_the_branch_where_the_session_works() {
+        let main = checkout("refresh-main", "main");
+        let worktree = checkout("refresh-worktree", "servo/fix");
+        let shared = surface(&Arc::new(Where::default()), Some(&main));
+        let session = Taking::working_in("s", Some(worktree.clone()));
+
+        refresh_branch(&shared, &*session);
+
+        assert_eq!(shared.app().branch.as_deref(), Some("servo/fix"));
+        let _ = std::fs::remove_dir_all(&main);
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// A handle that cannot name its directory leaves the title's own to read,
+    /// so a `git switch` there still shows.
+    #[test]
+    fn a_refresh_falls_back_to_the_directory_the_title_was_opened_on() {
+        let dir = checkout("refresh-fallback", "main");
+        let shared = surface(&Arc::new(Where::default()), Some(&dir));
+        std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/feature\n").expect("write");
+
+        refresh_branch(&shared, &*Taking::named("s"));
+
+        assert_eq!(shared.app().branch.as_deref(), Some("feature"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A session that has run no turn has no log to say where it works, so the
+    /// title is opened on what the handle says: a session just made in a worktree
+    /// is titled with the worktree and its branch, not the checkout it left.
+    #[tokio::test]
+    async fn a_switch_to_a_fresh_session_titles_the_directory_it_works_in() {
+        let main = checkout("switch-main", "main");
+        let worktree = checkout("switch-worktree", "servo/fix");
+        let manager = Arc::new(Where::default());
+        *manager
+            .presentation
+            .lock()
+            .expect("the record is not poisoned") = Some(servo_agent_sdk::Presentation {
+            commands: servo_agent_sdk::CommandLevel::Output,
+            transcript: servo_agent_sdk::TranscriptVerbosity::Full,
+        });
+        let shared = surface(&manager, Some(&main));
+        let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+        let fresh = Taking::working_in("fresh", Some(worktree.clone()));
+
+        let _stream = switch(&shared, &mut session, fresh, Vec::new(), &*manager)
+            .await
+            .expect("the switch is made");
+
+        assert_eq!(shared.app().cwd, worktree.display().to_string());
+        assert_eq!(shared.app().branch.as_deref(), Some("servo/fix"));
+        // The workspace's presentation applies too, read from where it works.
+        assert_eq!(
+            shared.app().transcript,
+            servo_agent_sdk::TranscriptVerbosity::Full
+        );
+        let _ = std::fs::remove_dir_all(&main);
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// A command that moves the checkout at `dir` to `feature`, as `/branch` does.
+    struct Switches {
+        dir: PathBuf,
+    }
+
+    #[async_trait]
+    impl SlashCommand for Switches {
+        fn name(&self) -> &str {
+            "switch"
+        }
+
+        fn summary(&self) -> &str {
+            "moves the branch"
+        }
+
+        async fn run(
+            &self,
+            _args: &str,
+            _services: &dyn FrontendServices,
+            _session: Arc<dyn SessionHandle>,
+        ) -> Result<()> {
+            std::fs::write(self.dir.join(".git/HEAD"), "ref: refs/heads/feature\n")
+                .map_err(|error| Error::Other(error.to_string()))
+        }
+    }
+
+    /// A command that switched the branch is on the title as soon as it finishes,
+    /// not after the next turn.
+    #[tokio::test]
+    async fn a_command_that_moved_the_branch_shows_the_new_one() {
+        let dir = checkout("slash", "main");
+        let shared = surface(&Arc::new(Where::default()), Some(&dir));
+        shared.replace_slash_commands(vec![Arc::new(Switches { dir: dir.clone() })]);
+        let session: Arc<dyn SessionHandle> = Taking::working_in("s", Some(dir.clone()));
+
+        let switched = slash(&shared, &session, "/switch").await;
+
+        assert!(switched.is_none(), "the command opened no other session");
+        assert_eq!(shared.app().branch.as_deref(), Some("feature"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A command that does nothing, named for what it is: the surface only has to

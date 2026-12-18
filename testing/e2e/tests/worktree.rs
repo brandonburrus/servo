@@ -1,0 +1,348 @@
+//! Automatic worktrees across real processes: `servo run --worktree`, the
+//! `worktree.auto` setting, resuming into a worktree, the refusals, the branch in
+//! `servo session ls`, and the trust decision a worktree inherits.
+
+#![cfg(unix)]
+
+#[allow(unused_imports)]
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use common::harness;
+use common::mock::Mock;
+use common::scenario::{Assert, Reply};
+
+/// A scratch home and a repository `proj` with one commit in it.
+struct Tree {
+    _scratch: tempfile::TempDir,
+    home: PathBuf,
+    repo: PathBuf,
+}
+
+impl Tree {
+    fn new() -> Self {
+        let scratch = tempfile::TempDir::new().expect("a scratch directory");
+        let base = scratch.path().canonicalize().expect("a canonical scratch");
+        let home = base.join("home");
+        let repo = base.join("proj");
+        for directory in [&home, &repo] {
+            std::fs::create_dir_all(directory).expect("a directory");
+        }
+        git(&repo, &["init", "--quiet", "--initial-branch=main"]);
+        std::fs::write(repo.join("README"), "hello\n").expect("a file");
+        git(&repo, &["add", "README"]);
+        git(&repo, &["commit", "--quiet", "-m", "first"]);
+        Self {
+            _scratch: scratch,
+            home,
+            repo,
+        }
+    }
+
+    /// Where `--worktree=<name>` puts a worktree of `proj` under the default root.
+    fn worktree(&self, name: &str) -> PathBuf {
+        self.home.join("worktrees/proj").join(name)
+    }
+
+    /// Every worktree directory Servo made for `proj`.
+    fn made(&self) -> Vec<PathBuf> {
+        match std::fs::read_dir(self.home.join("worktrees/proj")) {
+            Ok(entries) => entries
+                .map(|entry| entry.expect("an entry").path())
+                .collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// `servo <args>` in `cwd`, with `home` as both the home and the Servo home.
+    fn servo(&self, cwd: &Path, mock: &Mock, args: &[&str]) -> Output {
+        harness::command(cwd, &mock.base_url())
+            .env("HOME", &self.home)
+            .env("SERVO_HOME", &self.home)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .expect("servo runs")
+    }
+}
+
+/// Run git with a configuration of its own, so the test reads the same anywhere.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Servo Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Servo Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .output()
+        .expect("git runs");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn answer(text: &str) -> Reply {
+    Reply {
+        assert: Assert::default(),
+        text: Some(text.to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    }
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// Every `servo session ls --all --json` line, parsed.
+fn sessions(tree: &Tree, mock: &Mock) -> Vec<serde_json::Value> {
+    let listed = tree.servo(&tree.repo, mock, &["session", "ls", "--all", "--json"]);
+    assert_eq!(listed.status.code(), Some(0), "{listed:?}");
+    String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a JSON line"))
+        .collect()
+}
+
+/// A named worktree is created on its own branch, the session runs there and
+/// lists with that branch, and a resume reopens it there without a second one.
+#[test]
+fn a_named_worktree_holds_the_session_and_a_resume_reattaches() {
+    let tree = Tree::new();
+    let mock = Mock::start(vec![answer("first"), answer("second")]);
+
+    let run = tree.servo(&tree.repo, &mock, &["run", "--worktree=fix", "hi"]);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    let path = tree.worktree("fix");
+    assert!(path.join("README").is_file(), "{}", stderr(&run));
+    assert!(stderr(&run).contains("servo/fix"), "{}", stderr(&run));
+    assert!(git(&tree.repo, &["branch", "--list", "servo/fix"]).contains("servo/fix"));
+
+    let listed = sessions(&tree, &mock);
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["cwd"], path.to_string_lossy().as_ref());
+    assert_eq!(listed[0]["branch"], "servo/fix");
+    let id = listed[0]["id"].as_str().expect("an id").to_owned();
+
+    let resumed = tree.servo(
+        &tree.repo,
+        &mock,
+        &["run", &format!("--resume={id}"), "again"],
+    );
+    assert_eq!(resumed.status.code(), Some(0), "{}", stderr(&resumed));
+    assert_eq!(
+        tree.made(),
+        vec![path.clone()],
+        "a resume made no second worktree"
+    );
+    let worktrees = git(&tree.repo, &["worktree", "list", "--porcelain"]);
+    assert_eq!(worktrees.matches("worktree ").count(), 2, "{worktrees}");
+    assert_eq!(mock.requests().len(), 2, "{:?}", mock.failures());
+}
+
+/// `-q` keeps the creation line off stderr, and an unnamed worktree gets a name.
+#[test]
+fn a_quiet_run_says_nothing_about_the_worktree_it_drew_a_name_for() {
+    let tree = Tree::new();
+    let mock = Mock::start(vec![answer("done")]);
+    let run = tree.servo(&tree.repo, &mock, &["run", "-q", "--worktree", "hi"]);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    assert!(!stderr(&run).contains("servo/"), "{}", stderr(&run));
+    let made = tree.made();
+    assert_eq!(made.len(), 1, "{made:?}");
+    let name = made[0]
+        .file_name()
+        .expect("a name")
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(name.len(), 8, "{name}");
+    assert!(git(&tree.repo, &["branch", "--list"]).contains(&format!("servo/{name}")));
+}
+
+/// Every refusal exits 2 with the `error:`/`hint:` pair and leaves no checkout.
+#[test]
+fn what_cannot_get_a_worktree_is_refused_and_leaves_nothing() {
+    let tree = Tree::new();
+    let mock = Mock::start(Vec::new());
+    let elsewhere = tree.home.join("plain");
+    let empty = tree.home.join("empty");
+    std::fs::create_dir_all(&elsewhere).expect("a plain directory");
+    std::fs::create_dir_all(&empty).expect("an empty repository");
+    git(&empty, &["init", "--quiet"]);
+    git(&tree.repo, &["branch", "servo/taken"]);
+
+    let cases: [(&Path, &[&str]); 7] = [
+        (&tree.repo, &["run", "--worktree", "--resume", "hi"]),
+        (&tree.repo, &["run", "--worktree", "--no-worktree", "hi"]),
+        (&tree.repo, &["run", "--worktree=Bad/Name", "hi"]),
+        (&tree.repo, &["run", "--worktree=taken", "hi"]),
+        (&tree.repo, &["run", "--worktree=fix", "-"]),
+        (&elsewhere, &["run", "--worktree", "hi"]),
+        (&empty, &["run", "--worktree", "hi"]),
+    ];
+    for (cwd, args) in cases {
+        let out = tree.servo(cwd, &mock, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", stderr(&out));
+        // The CLI's own two-line shape is `Error: `/`Hint: ` (capitalized);
+        // the lowercase spelling in spec/tech/surfaces.md is a pre-existing
+        // mismatch this change did not introduce.
+        assert!(
+            stderr(&out).contains("Error:"),
+            "{args:?}: {}",
+            stderr(&out)
+        );
+        assert!(stderr(&out).contains("Hint:"), "{args:?}: {}", stderr(&out));
+    }
+    assert!(tree.made().is_empty(), "{:?}", tree.made());
+    assert!(mock.requests().is_empty());
+
+    let agent = harness::command(&tree.repo, &mock.base_url())
+        .env("HOME", &tree.home)
+        .env("SERVO_HOME", &tree.home)
+        .env("SERVO_BASH", "1")
+        .args(["run", "--worktree", "hi"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("servo runs");
+    assert_eq!(agent.status.code(), Some(2), "{}", stderr(&agent));
+    let help = harness::command(&tree.repo, &mock.base_url())
+        .env("SERVO_BASH", "1")
+        .args(["run", "--help"])
+        .output()
+        .expect("servo runs");
+    assert!(
+        !String::from_utf8_lossy(&help.stdout).contains("--worktree"),
+        "the agent's help leaves the flag out"
+    );
+}
+
+/// With `worktree.auto`, a run in a main checkout gets a worktree of its own;
+/// `--no-worktree`, a directory outside git, and a linked worktree run in place.
+#[test]
+fn automatic_worktrees_follow_the_setting_and_run_in_place_where_they_cannot() {
+    let tree = Tree::new();
+    std::fs::write(
+        tree.home.join("config.json"),
+        r#"{ "worktree": { "auto": true } }"#,
+    )
+    .expect("a user config");
+    let mock = Mock::start(vec![
+        answer("one"),
+        answer("two"),
+        answer("three"),
+        answer("four"),
+    ]);
+
+    let run = tree.servo(&tree.repo, &mock, &["run", "hi"]);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    let made = tree.made();
+    assert_eq!(made.len(), 1, "{made:?}");
+
+    let run = tree.servo(&tree.repo, &mock, &["run", "--no-worktree", "hi"]);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    assert_eq!(tree.made().len(), 1);
+
+    let plain = tree.home.join("plain");
+    std::fs::create_dir_all(&plain).expect("a plain directory");
+    let run = tree.servo(&plain, &mock, &["run", "hi"]);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    assert!(
+        stderr(&run).contains("is not in a git checkout"),
+        "{}",
+        stderr(&run)
+    );
+
+    let run = tree.servo(&made[0], &mock, &["run", "hi"]);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    assert_eq!(tree.made().len(), 1, "no worktree nests in a worktree");
+    assert!(stderr(&run).contains("worktree"), "{}", stderr(&run));
+
+    let cwds: Vec<String> = sessions(&tree, &mock)
+        .iter()
+        .map(|session| session["cwd"].as_str().expect("a cwd").to_owned())
+        .collect();
+    let in_worktree = made[0].to_string_lossy().into_owned();
+    assert_eq!(
+        cwds.iter().filter(|cwd| **cwd == in_worktree).count(),
+        2,
+        "{cwds:?}"
+    );
+}
+
+/// A worktree of a trusted project is trusted, so its project config applies to
+/// a headless run; an untrusted project with gated settings is refused before a
+/// worktree is made.
+#[test]
+fn a_worktree_takes_the_trust_decision_of_its_source() {
+    let tree = Tree::new();
+    std::fs::write(tree.repo.join(".servo.json"), r#"{"secrets": {}}"#).expect("a config");
+    git(&tree.repo, &["add", ".servo.json"]);
+    git(&tree.repo, &["commit", "--quiet", "-m", "config"]);
+    let mock = Mock::start(vec![answer("trusted")]);
+
+    let refused = tree.servo(&tree.repo, &mock, &["run", "--worktree=early", "hi"]);
+    assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
+    assert!(
+        stderr(&refused).contains("not trusted"),
+        "{}",
+        stderr(&refused)
+    );
+    assert!(tree.made().is_empty(), "{:?}", tree.made());
+
+    let grant = tree.servo(&tree.repo, &mock, &["trust", "grant"]);
+    assert_eq!(grant.status.code(), Some(0), "{grant:?}");
+    let run = tree.servo(&tree.repo, &mock, &["run", "--worktree=late", "hi"]);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+
+    let status = tree.servo(
+        &tree.worktree("late"),
+        &mock,
+        &["trust", "status", "--json"],
+    );
+    let value: serde_json::Value = serde_json::from_slice(&status.stdout).expect("status json");
+    assert_eq!(value["trusted"], true, "{value}");
+    assert_eq!(
+        value["root"],
+        tree.worktree("late").to_string_lossy().as_ref()
+    );
+}
+
+/// A worktree is discarded, branch included, when the step after it is made
+/// fails: here the source's own config passes because the gated file was never
+/// committed to its working directory, but `git worktree add` still checks it
+/// out from history, and the fresh worktree is untrusted for it.
+#[test]
+fn a_worktree_whose_checked_out_config_is_refused_is_discarded() {
+    let tree = Tree::new();
+    std::fs::write(tree.repo.join(".servo.json"), r#"{"secrets": {}}"#).expect("a config");
+    git(&tree.repo, &["add", ".servo.json"]);
+    git(&tree.repo, &["commit", "--quiet", "-m", "config"]);
+    std::fs::remove_file(tree.repo.join(".servo.json")).expect("an uncommitted removal");
+    let mock = Mock::start(Vec::new());
+
+    let run = tree.servo(&tree.repo, &mock, &["run", "--worktree=fix", "hi"]);
+    assert_eq!(run.status.code(), Some(2), "{}", stderr(&run));
+    assert!(stderr(&run).contains("not trusted"), "{}", stderr(&run));
+    assert!(
+        tree.made().is_empty(),
+        "the discarded worktree left nothing behind: {:?}",
+        tree.made()
+    );
+    assert!(
+        git(&tree.repo, &["branch", "--list", "servo/fix"])
+            .trim()
+            .is_empty(),
+        "its branch went with it"
+    );
+}

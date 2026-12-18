@@ -88,7 +88,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [ ] Demonstrate an ask-user round trip.
   - [ ] Demonstrate clean nested cancellation.
 - [ ] **M7 — Delegation and fork isolation (proposed).** Delegate to cancelable subagents, ask tool-free side questions, and fork durable isolated workspaces. **Requires:** `F7`, `F8`, `F54`, `F55`, `F101`.
-  `F7` and `F8` are pulled forward because `F101` depends on them.
+  `F7` is pulled forward because `F8` depends on it, and `F8` gives a fork the worktree `F101` creates.
   **Exit gate:**
   - [ ] Demonstrate a cancelable subagent.
   - [ ] Demonstrate a tool-free side question.
@@ -217,16 +217,17 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [ ] **S19** — Show lineage and use the fork's own lock; verify resumed forks do not acquire broader grants.
     - [ ] **S20** — Define refusals for unsupported branch points and missing source records.
     - [ ] **S365** — `servo session fork <id> [--at <turn>]` starts the fork from a completed turn, defaulting to the latest, and ships with `/fork [turn]`; both name the source session and turn, refuse a turn the log does not have, and print the new session ID and how to reach it.
-  - [ ] **F8 — Forked workspace isolation (proposed)** (M7) (P3) (after `F7`)
+  - [ ] **F8 — Forked workspace isolation (proposed)** (M7) (P3) (after `F7`, `F101`)
     - [ ] **S21** — Keep documentable boundaries between transcript forks and optional Git worktrees.
     - [ ] **S22** — Demonstrate isolated file changes without modifying or automatically deleting the source workspace.
-  - [ ] **F101 — Automatic worktrees** (M7) (P2) (after `F8`)
-    - [ ] **S341** — Detect a Git workspace or an existing worktree, and report the main checkout, the current branch, and whether another session already holds that branch, without writing outside the worktree.
-    - [ ] **S342** — `servo run --worktree` creates a per-session worktree on its own branch under `session.worktree_root`, opens the session there, and records the path so resume reattaches instead of creating a second one.
-    - [ ] **S368** — `/worktree [new|list|remove]` covers the same three operations from the TUI, showing the current worktree, its branch, and any unmerged commits or dirty files before a removal is offered.
-    - [ ] **S369** — `/branch [name]` reports, creates, or switches the session's Git branch in place, refusing a switch that would strand uncommitted work and naming the worktree and upstream it settled on. Switching a branch never changes the transcript, and a session started with `--worktree` gets its own branch rather than the main checkout's.
-    - [ ] **S343** — Remove a session worktree only on explicit request: report unmerged commits and dirty files first, and never force-remove.
-    - [ ] **S344** — Show the worktree and branch in the session view and `servo session ls`, so it is always clear which checkout a session edits.
+  - [x] **F101 — Automatic worktrees** (M7) ([ADR-0021](adr/0021-worktree-plugin.md), [plugin](../plugins/worktree/src/lib.rs), [E2E](../testing/e2e/tests/worktree.rs), [TUI E2E](../testing/e2e/tests/tui.rs), `worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface`)
+    - [x] **S341** — Detect a Git workspace or an existing worktree, and report the main checkout, the current branch, and whether another session already holds that branch, without writing outside the worktree. Detection (`git::Checkout::detect`, [git.rs](../plugins/worktree/src/git.rs)) reads files only; `/worktree` with no argument reports it ([commands.rs](../plugins/worktree/src/commands.rs)).
+    - [x] **S342** — `servo run --worktree[=NAME]` creates a per-session worktree at `<worktree.root>/<repo>/<name>` on its own `servo/<name>` branch from HEAD, copies the source checkout's trust decision to it ([ADR-0021](adr/0021-worktree-plugin.md)), and opens the session there. The session's recorded `cwd` is the worktree, so a resume reattaches instead of creating a second one. `--no-worktree` runs in place. `--worktree` is refused with `--resume`, outside a git checkout, on an unborn HEAD, for a name or branch already taken, with the `worktree` plugin disabled, and under `SERVO_BASH`. ([run.rs](../cli/src/run.rs), [worktree.rs](../cli/src/worktree.rs), [E2E](../testing/e2e/tests/worktree.rs))
+    - [x] **S368** — `/worktree [new|ls|rm]` covers the same three operations from the TUI, showing the current worktree, its branch, and any unmerged commits or dirty files before a removal is offered. ([commands.rs](../plugins/worktree/src/commands.rs))
+    - [x] **S369** — `/branch [name]` reports, creates, or switches the session's Git branch in place, refusing a switch that would strand uncommitted work and naming the worktree and upstream it settled on. Switching a branch never changes the transcript, and a session started with `--worktree` gets its own branch rather than the main checkout's. ([commands.rs](../plugins/worktree/src/commands.rs))
+    - [x] **S343** — Remove a session worktree only on explicit request: report unmerged commits and dirty files first, and never force-remove. Removal deletes its `servo/*` branch only when `git branch -d` accepts it, keeps and names it otherwise, and revokes the trust creation copied. A failure after the worktree exists (the trust write, or the session built in it) discards it rather than leaving it for a retry to multiply. ([worktree.rs](../cli/src/worktree.rs))
+    - [x] **S344** — Show the worktree and branch in the session view and `servo session ls`, so it is always clear which checkout a session edits. ([sessions.rs](../cli/src/sessions.rs) BRANCH column, [frontend.rs](../plugins/tui/src/frontend.rs) title row)
+    - [x] **S457** — With `worktree.auto`, every new top-level session (TUI startup, `/new`, `servo run`) gets its own worktree, created lazily on the first prompt through `SessionManager::before_first_send`, so a session opened and closed unused leaves no checkout. A directory that is not a git checkout, is already a linked worktree, or has no commit runs in place with one note. Resumes and child sessions are never moved. ([manager.rs](../cli/src/manager.rs))
   - [ ] **F14 — Image and document inputs** (M8) (P3)
     - [ ] **S35** — Accept `ContentPart::Image`, store its media type and blob reference with the session, and restore it on resume.
     - [ ] **S36** — Deliver images through an encoder that supports them; report unsupported inputs explicitly.

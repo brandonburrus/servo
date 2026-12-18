@@ -79,6 +79,9 @@ pub trait SessionManager: Send + Sync + 'static {
     fn slash_commands(
         &self, session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<dyn SlashCommand>>>;
+    async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed>;
+    async fn holder(&self, id: &SessionId) -> Result<Option<u32>>;
+    async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved>;
 }
 ```
 
@@ -92,9 +95,36 @@ refusal and applicability.
 the terminal installs when it switches sessions. It defaults to `None`, which
 leaves the frontend's commands as they are.
 
+The three worktree methods have defaults, so a manager that knows nothing of
+worktrees still compiles:
+
+- `before_first_send` says where a session belongs. A frontend calls it once,
+  just before it sends a new session's first prompt. A session created with
+  `WorktreeChoice::Auto` while `worktree.auto` is on may come back as
+  `Placed::Moved`: a replacement session in a new worktree. The frontend switches
+  to `opened.session`, closes the session it asked about (which recorded nothing),
+  sends the prompt to the replacement, and shows `note`. `Placed::Kept` leaves
+  the session where it is, and its `note`, when there is one, says why no
+  worktree was made, for the frontend to show. Only the first call for a session
+  can move it. The default answers `Kept` with no note.
+- `holder` names the process holding a stored session open, by a check of the
+  session's lock that never waits, so the answer is true only of the moment it
+  was asked. A holder that has not yet written its process id is reported as `0`.
+  The default answers `None`.
+- `remove_worktree` removes a worktree the manager created, never forced. A
+  worktree a live session holds, one with uncommitted changes, and one another
+  tool created are refused. The branch it had checked out is deleted only when
+  git agrees it is merged. The default returns an unsupported error.
+
+`CreateOpts` has a `worktree` field, so a struct literal of `CreateOpts` must name
+it; building one with `CreateOpts::none()` and the `with_*` methods avoids that.
+
 | Type | Surface |
 |---|---|
-| `CreateOpts` | `none()`, `with_cwd(PathBuf)`, `with_model(&str)` |
+| `CreateOpts` | `none()`, `with_cwd(PathBuf)`, `with_model(&str)`, `with_worktree(Option<String>)`, `without_worktree()`; `worktree` is `WorktreeChoice::Auto` unless set |
+| `WorktreeChoice` | `Auto` follows `worktree.auto` on the first prompt; `Off` works in `cwd` whatever the setting; `New(Option<String>)` creates a worktree branched from `cwd`'s HEAD now, named or random |
+| `Placed` | `Kept { note: Option<String> }` or `Moved { opened: Opened, note: String }`, from `before_first_send` |
+| `WorktreeRemoved` | `path`, `branch` (the branch it had checked out, if any), `branch_deleted`, and `kept_because` (why the branch stayed, when it did) |
 | `ResumeOpts` | `new(ResumeTarget, PathBuf)`, `with_model(&str)` |
 | `ResumeTarget` | `Latest`, `Id(String)`, `from_arg(Option<&str>)` |
 | `ListFilter` | `all()`, `in_dir(path)`, `with_limit(n)`; directory and limit filtering |

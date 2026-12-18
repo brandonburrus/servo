@@ -218,6 +218,16 @@ pub trait SessionHandle: Send + Sync {
         String::new()
     }
 
+    /// The directory the session works in, when the handle can say.
+    ///
+    /// Like [`model`](Self::model) it is the session's own answer: a session that
+    /// has not sent a turn has committed no `session.created` to read it from,
+    /// and a surface that just opened one in a new worktree has to show that
+    /// worktree. A handle that cannot say answers `None`.
+    fn cwd(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
     /// What confines this session's commands, when the handle can say.
     ///
     /// A handle that only reproduces a stored log, or a test stub, answers with

@@ -1,0 +1,25 @@
+[package]
+name = "servo-agent-plugin-worktree"
+description = "Servo agent harness git worktree built-in plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = true
+license = "FSL-1.1-MIT"
+
+[dependencies]
+async-trait.workspace = true
+getrandom.workspace = true
+serde.workspace = true
+servo-agent-sdk.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true

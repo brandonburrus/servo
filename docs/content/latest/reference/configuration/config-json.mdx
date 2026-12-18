@@ -20,8 +20,8 @@ Later layers override earlier ones, key by key:
 | 4 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, and `--approve never\|always` on `servo run` | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), or the headless approval policy. |
 
 `SERVO_CONFIG` replaces the user file path. `SERVO_HOME` replaces `~/.servo`
-for config, sessions, history, logs, and the project trust store
-(`trust.json`).
+for config, sessions, history, logs, the project trust store (`trust.json`),
+and the default [`worktree.root`](#worktree), `~/.servo/worktrees`.
 
 A resumed session resolves project layers from the session's stored working
 directory, not from where the resume command was typed. The surface it opens
@@ -58,7 +58,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
-`headless`, `secrets`, `tui`, and `sandbox`.
+`headless`, `secrets`, `context`, `compaction`, `worktree`, `tui`, and `sandbox`.
 
 ## `model`
 
@@ -353,6 +353,26 @@ accept no plugin-owned settings. `sandbox` is a shared block: the host owns
 `mode` and `network`, the plugin reads `disabled` and `hook_timeout_s`, and the
 plugin declares no settings of its own. The same split applies to `tui`, where
 the host owns rendering keys.
+
+### `worktree`
+
+The [worktree plugin](/reference/built-in-plugins/worktree/)'s entry: where Servo
+creates git worktrees, and whether new sessions get one automatically.
+
+```jsonc
+{
+  "worktree": { "root": "~/worktrees", "auto": true }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `root` | string | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<name>`. An absolute path or one starting with `~/`; a relative path is an error naming `worktree.root`. |
+| `auto` | boolean | `false` | Give every new top-level session (bare `servo`, `/new`, and `servo run` without `--resume`) its own worktree on its first prompt. Resumed and child sessions are never moved. |
+
+Any other key is an error. With `worktree.disabled: true`, `servo run --worktree`
+is refused naming the plugin and `worktree.auto` has no effect. A project
+`.servo.json` may set the entry only when the project root is trusted.
 
 ## Refused keys and errors
 

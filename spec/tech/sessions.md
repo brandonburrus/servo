@@ -25,7 +25,8 @@ The signatures and the rules behind them are in
 [tech/plugin-system.md](plugin-system.md#session-api). Fork, and a method that
 requests an approval (`S248`), are planned, not methods on today's handle.
 
-`SessionManager` (`create`, `resume`, `list`, `models`, `close`) is handed to frontends and to
+`SessionManager` (`create`, `resume`, `list`, `models`, `close`, and the worktree methods
+`before_first_send`, `holder`, and `remove_worktree`) is handed to frontends and to
 plugins that need top-level sessions. `servo-agent` implements it once, over the same assembly
 `servo run` goes through, so a surface and a script cannot open a session differently. `list`
 returns the sessions it read together with the diagnostics for the ones it could not, so a
@@ -55,6 +56,7 @@ How later features map onto the API (validation of "zero loop changes"):
 | Compaction (`F11`) | `compaction` plugin: `/compact` and an optional `TurnStart` hook start a summarizer child through the session's handle and commit one `context.edit`; its `compaction` policy wraps `core.edits` |
 | Dynamic workflows | Plugin that orchestrates multiple child sessions |
 | Desktop | `serve` frontend: JSON-RPC over stdio mapped to `SessionManager` and `SessionHandle` |
+| Worktrees (`F101`) | `CreateOpts::worktree` and `SessionManager::before_first_send` build a session in a new worktree before its first prompt; the old handle committed nothing and is discarded. The session's `cwd` is the worktree, so nothing else is recorded ([ADR-0021](../adr/0021-worktree-plugin.md)) |
 
 ## Filesystem layout
 

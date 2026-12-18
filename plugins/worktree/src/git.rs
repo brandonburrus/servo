@@ -1,0 +1,1000 @@
+//! What a directory's git checkout is, and the git operations worktrees need.
+//!
+//! Detection reads files only and starts no process, so a listing can ask it of
+//! every session it prints. Everything that changes a repository runs the `git`
+//! binary, because git owns the rules for its own data and a second
+//! implementation of them would drift.
+
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The prefix of every branch Servo creates for a worktree.
+pub const BRANCH_PREFIX: &str = "servo/";
+
+/// The longest worktree name accepted, so a path stays short enough to read.
+const MAX_NAME: usize = 48;
+
+/// The characters a random name is drawn from: lowercase, and without the
+/// letters that read as digits.
+const NAME_ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
+
+/// How long a random name is.
+const RANDOM_NAME_LEN: usize = 8;
+
+/// How many random names are tried before giving up on finding a free one.
+const RANDOM_NAME_TRIES: usize = 8;
+
+/// Why a git operation was refused or failed, said the way a surface says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    /// What went wrong.
+    pub problem: String,
+    /// What to do about it, when there is something.
+    pub hint: Option<String>,
+}
+
+impl Refusal {
+    fn new(problem: impl Into<String>) -> Self {
+        Self {
+            problem: problem.into(),
+            hint: None,
+        }
+    }
+
+    fn hinted(problem: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self {
+            problem: problem.into(),
+            hint: Some(hint.into()),
+        }
+    }
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.hint {
+            Some(hint) => write!(f, "{} ({hint})", self.problem),
+            None => f.write_str(&self.problem),
+        }
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// What a checkout's HEAD points at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Head {
+    /// A branch, by its short name.
+    Branch(String),
+    /// A commit, by its full id.
+    Detached(String),
+}
+
+/// A git working tree, as its files describe it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checkout {
+    /// The top of the working tree: the directory holding `.git`.
+    pub root: PathBuf,
+    /// This working tree's own git directory.
+    pub git_dir: PathBuf,
+    /// The git directory every worktree of the repository shares.
+    pub common_dir: PathBuf,
+    /// What HEAD points at, when the file says.
+    pub head: Option<Head>,
+}
+
+impl Checkout {
+    /// The checkout `dir` is in, found by walking up to the nearest `.git`.
+    ///
+    /// Reads files only. `None` means no `.git` was found, or the one found does
+    /// not point at a git directory that exists.
+    #[must_use]
+    pub fn detect(dir: &Path) -> Option<Self> {
+        let dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        dir.ancestors().find_map(Self::at)
+    }
+
+    /// The checkout whose top is exactly `root`, if `root/.git` makes it one.
+    fn at(root: &Path) -> Option<Self> {
+        let dot_git = root.join(".git");
+        let meta = fs::symlink_metadata(&dot_git).ok()?;
+        let git_dir = if meta.is_dir() {
+            dot_git
+        } else if meta.is_file() {
+            let pointer = fs::read_to_string(&dot_git).ok()?;
+            let target = pointer.trim().strip_prefix("gitdir:")?.trim();
+            absolute(root, Path::new(target))
+        } else {
+            return None;
+        };
+        if !git_dir.is_dir() {
+            return None;
+        }
+        let common_dir = fs::read_to_string(git_dir.join("commondir"))
+            .ok()
+            .map_or_else(
+                || git_dir.clone(),
+                |common| absolute(&git_dir, Path::new(common.trim())),
+            );
+        let common_dir = fs::canonicalize(&common_dir).unwrap_or(common_dir);
+        let head = fs::read_to_string(git_dir.join("HEAD"))
+            .ok()
+            .and_then(|head| parse_head(&head));
+        Some(Self {
+            root: root.to_path_buf(),
+            git_dir: fs::canonicalize(&git_dir).unwrap_or(git_dir),
+            common_dir,
+            head,
+        })
+    }
+
+    /// Whether this is a linked worktree rather than a repository's main checkout.
+    #[must_use]
+    pub fn is_linked(&self) -> bool {
+        self.git_dir != self.common_dir
+    }
+
+    /// The repository's main checkout, or `None` for a bare repository.
+    #[must_use]
+    pub fn main(&self) -> Option<PathBuf> {
+        if !self.is_linked() {
+            return Some(self.root.clone());
+        }
+        (self.common_dir.file_name()? == ".git")
+            .then(|| self.common_dir.parent().map(Path::to_path_buf))
+            .flatten()
+    }
+
+    /// The branch HEAD is on, when it is on one.
+    #[must_use]
+    pub fn branch(&self) -> Option<&str> {
+        match &self.head {
+            Some(Head::Branch(branch)) => Some(branch),
+            _ => None,
+        }
+    }
+
+    /// The name worktrees of this repository are grouped under: the main
+    /// checkout's directory name, or the bare repository's without `.git`.
+    #[must_use]
+    pub fn repo_name(&self) -> String {
+        let base = self.main().unwrap_or_else(|| self.common_dir.clone());
+        let name = base.file_name().map_or_else(
+            || "repo".to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        name.strip_suffix(".git").unwrap_or(&name).to_owned()
+    }
+}
+
+/// The branch `dir`'s checkout is on, for a listing.
+#[must_use]
+pub fn branch_at(dir: &Path) -> Option<String> {
+    Checkout::detect(dir)?.branch().map(str::to_owned)
+}
+
+fn absolute(base: &Path, path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base.join(path)
+    }
+}
+
+fn parse_head(head: &str) -> Option<Head> {
+    let head = head.trim();
+    if let Some(reference) = head.strip_prefix("ref:") {
+        return reference
+            .trim()
+            .strip_prefix("refs/heads/")
+            .map(|branch| Head::Branch(branch.to_owned()));
+    }
+    (!head.is_empty() && head.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| Head::Detached(head.to_owned()))
+}
+
+/// Check a worktree name: lowercase letters, digits, `.`, `_`, and `-`, starting
+/// with a letter or digit, at most 48 characters, and a valid branch name once
+/// `servo/` is put in front of it.
+///
+/// # Errors
+///
+/// The name breaks one of those rules.
+pub fn validate_name(name: &str) -> Result<(), Refusal> {
+    let refuse = |why: &str| {
+        Err(Refusal::hinted(
+            format!("`{name}` is not a worktree name: {why}"),
+            "use lowercase letters, digits, `.`, `_`, and `-`, starting with a letter or digit",
+        ))
+    };
+    let Some(first) = name.bytes().next() else {
+        return refuse("it is empty");
+    };
+    if name.len() > MAX_NAME {
+        return refuse("it is longer than 48 characters");
+    }
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return refuse("it must start with a lowercase letter or a digit");
+    }
+    let allowed = |byte: u8| {
+        byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
+    };
+    if !name.bytes().all(allowed) {
+        return refuse("it has a character outside the allowed set");
+    }
+    // The rules of `git check-ref-format` the allowed set does not already rule out.
+    if name.contains("..") || name.ends_with('.') || name.ends_with(".lock") {
+        return refuse("git does not accept it as a branch name");
+    }
+    Ok(())
+}
+
+/// A fresh random name: eight characters of a lowercase base-32 alphabet.
+///
+/// # Errors
+///
+/// The system's random source failed.
+pub fn random_name() -> Result<String, Refusal> {
+    let mut bytes = [0_u8; RANDOM_NAME_LEN];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| Refusal::new(format!("could not draw a random name: {error}")))?;
+    Ok(bytes
+        .iter()
+        .map(|byte| char::from(NAME_ALPHABET[usize::from(byte % 32)]))
+        .collect())
+}
+
+/// Run `git -C <dir> <args>`: the outer error is git not running at all, the
+/// inner one is git's own refusal, by the first line it wrote.
+///
+/// The environment variables that would point git at some other repository are
+/// removed, so the directory alone decides which repository is meant, and the
+/// locale is fixed so the messages read back are the ones these parsers expect.
+fn run_git(dir: &Path, args: &[&str]) -> Result<Result<String, String>, Refusal> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_NAMESPACE")
+        .env("LC_ALL", "C")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                Refusal::hinted("git is not installed", "install git and put it on `PATH`")
+            } else {
+                Refusal::new(format!("could not run git: {error}"))
+            }
+        })?;
+    if output.status.success() {
+        return Ok(Ok(String::from_utf8_lossy(&output.stdout).into_owned()));
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let said = stderr
+        .lines()
+        .map(|line| {
+            line.trim_start_matches("fatal: ")
+                .trim_start_matches("error: ")
+        })
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("it gave no reason")
+        .trim()
+        .to_owned();
+    Ok(Err(format!(
+        "git {} failed: {said}",
+        args.first().unwrap_or(&"")
+    )))
+}
+
+/// Run `git -C <dir> <args>` and return its standard output, or a refusal
+/// carrying what git said.
+fn git(dir: &Path, args: &[&str]) -> Result<String, Refusal> {
+    run_git(dir, args)?.map_err(Refusal::new)
+}
+
+/// Whether `git -C <dir> <args>` succeeds, for questions whose answer is the
+/// exit status.
+fn git_ok(dir: &Path, args: &[&str]) -> Result<bool, Refusal> {
+    Ok(run_git(dir, args)?.is_ok())
+}
+
+/// A worktree [`add`] created.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Created {
+    /// Where it is.
+    pub path: PathBuf,
+    /// The branch it is on: `servo/<name>`.
+    pub branch: String,
+    /// The commit it branched from, abbreviated.
+    pub base: String,
+    /// What the source checkout was on: its branch, or `detached`.
+    pub from: String,
+    /// Whether the source checkout had uncommitted changes to tracked files,
+    /// which stay there and are not in the new worktree.
+    pub left_changes: bool,
+}
+
+/// Create a worktree of `source`'s repository at `<root>/<repo>/<name>` on a
+/// new `servo/<name>` branch, from `source`'s HEAD.
+///
+/// With no `name` one is drawn at random, trying again while the drawn one is
+/// taken.
+///
+/// # Errors
+///
+/// `source` is not in a git checkout or has no commit yet, the name is invalid or
+/// its path or branch is taken, or git refused.
+pub fn add(source: &Path, root: &Path, name: Option<&str>) -> Result<Created, Refusal> {
+    let checkout = Checkout::detect(source).ok_or_else(|| {
+        Refusal::hinted(
+            format!("{} is not in a git checkout", source.display()),
+            "run it in a git repository, or without a worktree",
+        )
+    })?;
+    let base = git(
+        source,
+        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+    )
+    .map(|sha| sha.trim().to_owned())
+    .map_err(|_| {
+        Refusal::hinted(
+            format!("{} has no commit to branch from", checkout.root.display()),
+            "commit something first",
+        )
+    })?;
+    let group = root.join(checkout.repo_name());
+    let (path, branch) = match name {
+        Some(name) => {
+            validate_name(name)?;
+            let (path, branch) = (group.join(name), format!("{BRANCH_PREFIX}{name}"));
+            if path.exists() {
+                return Err(Refusal::hinted(
+                    format!("{} already exists", path.display()),
+                    "choose another name",
+                ));
+            }
+            if branch_exists(source, &branch)? {
+                return Err(Refusal::hinted(
+                    format!("branch `{branch}` already exists"),
+                    "choose another name",
+                ));
+            }
+            (path, branch)
+        }
+        None => free_name(source, &group)?,
+    };
+    fs::create_dir_all(&group)
+        .map_err(|error| Refusal::new(format!("could not create {}: {error}", group.display())))?;
+    let target = path.to_string_lossy().into_owned();
+    git(
+        source,
+        &["worktree", "add", "--quiet", "-b", &branch, &target, &base],
+    )?;
+    let short = git(source, &["rev-parse", "--short", &base])?
+        .trim()
+        .to_owned();
+    let left_changes = !dirty_files(source, false)?.is_empty();
+    Ok(Created {
+        path: fs::canonicalize(&path).unwrap_or(path),
+        branch,
+        base: short,
+        from: checkout
+            .branch()
+            .map_or_else(|| "detached".to_owned(), str::to_owned),
+        left_changes,
+    })
+}
+
+fn free_name(source: &Path, group: &Path) -> Result<(PathBuf, String), Refusal> {
+    for _ in 0..RANDOM_NAME_TRIES {
+        let name = random_name()?;
+        let (path, branch) = (group.join(&name), format!("{BRANCH_PREFIX}{name}"));
+        if !path.exists() && !branch_exists(source, &branch)? {
+            return Ok((path, branch));
+        }
+    }
+    Err(Refusal::hinted(
+        format!("no free worktree name under {}", group.display()),
+        "name the worktree yourself",
+    ))
+}
+
+fn branch_exists(dir: &Path, branch: &str) -> Result<bool, Refusal> {
+    git_ok(
+        dir,
+        &[
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+    )
+}
+
+/// One worktree of a repository, as `git worktree list` reports it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// Where it is.
+    pub path: PathBuf,
+    /// The branch it has checked out, when it is on one.
+    pub branch: Option<String>,
+    /// The commit it is at, when it has one.
+    pub head: Option<String>,
+    /// Whether it is the repository's main checkout (git lists that one first).
+    pub main: bool,
+    /// Whether it is a bare repository rather than a working tree.
+    pub bare: bool,
+}
+
+/// Every worktree of the repository `dir` is in, the main checkout first.
+///
+/// # Errors
+///
+/// `dir` is not in a repository, or git refused.
+pub fn list(dir: &Path) -> Result<Vec<Entry>, Refusal> {
+    let out = git(dir, &["worktree", "list", "--porcelain"])?;
+    let mut entries = Vec::new();
+    for block in out.split("\n\n").filter(|block| !block.trim().is_empty()) {
+        let mut entry = Entry {
+            path: PathBuf::new(),
+            branch: None,
+            head: None,
+            main: entries.is_empty(),
+            bare: false,
+        };
+        for line in block.lines() {
+            if let Some(path) = line.strip_prefix("worktree ") {
+                let path = PathBuf::from(path);
+                entry.path = fs::canonicalize(&path).unwrap_or(path);
+            } else if let Some(head) = line.strip_prefix("HEAD ") {
+                entry.head = Some(head.to_owned());
+            } else if let Some(branch) = line.strip_prefix("branch ") {
+                entry.branch = Some(
+                    branch
+                        .strip_prefix("refs/heads/")
+                        .unwrap_or(branch)
+                        .to_owned(),
+                );
+            } else if line == "bare" {
+                entry.bare = true;
+            }
+        }
+        entries.push(entry);
+    }
+    Ok(entries)
+}
+
+/// The changed files in `dir`'s working tree, as `git status --porcelain` lines.
+///
+/// With `untracked`, files git does not track yet count too (git refuses to
+/// remove a worktree that has any); without it, only changes to tracked files
+/// count (the ones a branch switch would carry or refuse).
+///
+/// # Errors
+///
+/// `dir` is not in a working tree, or git refused.
+pub fn dirty_files(dir: &Path, untracked: bool) -> Result<Vec<String>, Refusal> {
+    let untracked = if untracked {
+        "--untracked-files=all"
+    } else {
+        "--untracked-files=no"
+    };
+    Ok(git(dir, &["status", "--porcelain=v1", untracked])?
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// The upstream `dir`'s current branch tracks, such as `origin/main`.
+///
+/// # Errors
+///
+/// git could not be run at all.
+pub fn upstream(dir: &Path) -> Result<Option<String>, Refusal> {
+    upstream_of(dir, "")
+}
+
+fn upstream_of(dir: &Path, branch: &str) -> Result<Option<String>, Refusal> {
+    Ok(run_git(
+        dir,
+        &[
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            &format!("{branch}@{{u}}"),
+        ],
+    )?
+    .ok()
+    .map(|upstream| upstream.trim().to_owned())
+    .filter(|upstream| !upstream.is_empty()))
+}
+
+/// The commits on `branch` that `git branch -d` would refuse to drop, one
+/// `<sha> <subject>` line each: those its upstream does not reach, or, with no
+/// upstream, those the main checkout's HEAD does not reach.
+///
+/// # Errors
+///
+/// The branch does not exist, or git refused.
+pub fn unmerged(main: &Path, branch: &str) -> Result<Vec<String>, Refusal> {
+    let base = upstream_of(main, branch)?.unwrap_or_else(|| "HEAD".to_owned());
+    Ok(git(
+        main,
+        &[
+            "log",
+            "--oneline",
+            "--no-decorate",
+            branch,
+            &format!("^{base}"),
+            "--",
+        ],
+    )?
+    .lines()
+    .map(str::to_owned)
+    .collect())
+}
+
+/// Remove the worktree at `path`, never with `--force`: git refuses one with
+/// uncommitted changes or untracked files.
+///
+/// # Errors
+///
+/// git refused.
+pub fn remove(main: &Path, path: &Path) -> Result<(), Refusal> {
+    git(main, &["worktree", "remove", &path.to_string_lossy()]).map(|_| ())
+}
+
+/// Delete `branch` with `git branch -d`, which refuses a branch with commits
+/// nothing else reaches. `Ok(Some(why))` is git's refusal, so the branch was kept.
+///
+/// # Errors
+///
+/// git could not be run at all.
+pub fn delete_branch(main: &Path, branch: &str) -> Result<Option<String>, Refusal> {
+    Ok(run_git(main, &["branch", "-d", branch])?.err())
+}
+
+/// What [`switch`] settled on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Switched {
+    /// The branch now checked out.
+    pub branch: String,
+    /// Whether the branch was created by the switch.
+    pub created: bool,
+    /// Whether the checkout was already on it, so nothing changed.
+    pub unchanged: bool,
+    /// The upstream it tracks, if any.
+    pub upstream: Option<String>,
+}
+
+/// Switch `dir`'s checkout to `name` in place: the local branch, else
+/// `origin/<name>` with tracking, else a new branch from HEAD.
+///
+/// # Errors
+///
+/// `name` is not a valid branch name, tracked files have uncommitted changes
+/// (named in the refusal), another worktree has the branch checked out, or git
+/// refused.
+pub fn switch(dir: &Path, name: &str) -> Result<Switched, Refusal> {
+    if !git_ok(dir, &["check-ref-format", "--branch", name])? {
+        return Err(Refusal::new(format!("`{name}` is not a valid branch name")));
+    }
+    let checkout = Checkout::detect(dir)
+        .ok_or_else(|| Refusal::new(format!("{} is not in a git checkout", dir.display())))?;
+    if checkout.branch() == Some(name) {
+        return Ok(Switched {
+            branch: name.to_owned(),
+            created: false,
+            unchanged: true,
+            upstream: upstream(dir)?,
+        });
+    }
+    let dirty = dirty_files(dir, false)?;
+    if !dirty.is_empty() {
+        return Err(Refusal::hinted(
+            format!(
+                "uncommitted changes would be stranded: {}",
+                dirty
+                    .iter()
+                    .map(|line| line.get(3..).unwrap_or(line))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            "commit or stash them first",
+        ));
+    }
+    if let Some(other) = list(dir)?
+        .into_iter()
+        .find(|entry| entry.branch.as_deref() == Some(name) && entry.path != checkout.root)
+    {
+        return Err(Refusal::hinted(
+            format!("`{name}` is checked out in {}", other.path.display()),
+            "a branch can be checked out in one worktree at a time",
+        ));
+    }
+    let created = if branch_exists(dir, name)? {
+        git(dir, &["switch", "--quiet", name])?;
+        false
+    } else if git_ok(
+        dir,
+        &[
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/remotes/origin/{name}"),
+        ],
+    )? {
+        git(
+            dir,
+            &["switch", "--quiet", "--track", &format!("origin/{name}")],
+        )?;
+        true
+    } else {
+        git(dir, &["switch", "--quiet", "-c", name])?;
+        true
+    };
+    Ok(Switched {
+        branch: name.to_owned(),
+        created,
+        unchanged: false,
+        upstream: upstream(dir)?,
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    //! Real repositories in temporary directories, with git told to ignore the
+    //! machine's own configuration so a test reads the same everywhere.
+
+    use std::path::Path;
+    use std::process::Command;
+
+    /// Run git in `dir` with a configuration of its own, panicking on failure.
+    pub(crate) fn run(dir: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "Servo Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Servo Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .output()
+            .expect("git runs");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    /// A repository at `dir` on `main`, with one commit unless `empty`.
+    pub(crate) fn repository(dir: &Path, empty: bool) {
+        std::fs::create_dir_all(dir).expect("dir");
+        run(dir, &["init", "--quiet", "--initial-branch=main"]);
+        if !empty {
+            commit(dir, "README", "hello\n", "first");
+        }
+    }
+
+    /// Write `file` and commit it with `message`.
+    pub(crate) fn commit(dir: &Path, file: &str, contents: &str, message: &str) {
+        std::fs::write(dir.join(file), contents).expect("write");
+        run(dir, &["add", file]);
+        run(dir, &["commit", "--quiet", "-m", message]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::{commit, repository, run};
+    use super::*;
+
+    fn tree() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let temp = tempfile::tempdir().expect("temp");
+        let base = fs::canonicalize(temp.path()).expect("canonical");
+        let repo = base.join("proj");
+        repository(&repo, false);
+        let root = base.join("trees");
+        (temp, repo, root)
+    }
+
+    #[test]
+    fn a_main_checkout_is_found_from_a_subdirectory() {
+        let (_temp, repo, _) = tree();
+        fs::create_dir_all(repo.join("src/deep")).unwrap();
+        let checkout = Checkout::detect(&repo.join("src/deep")).expect("checkout");
+        assert_eq!(checkout.root, repo);
+        assert!(!checkout.is_linked());
+        assert_eq!(checkout.main(), Some(repo.clone()));
+        assert_eq!(checkout.branch(), Some("main"));
+        assert_eq!(checkout.repo_name(), "proj");
+        assert_eq!(branch_at(&repo), Some("main".to_owned()));
+    }
+
+    #[test]
+    fn a_directory_outside_any_repository_is_no_checkout() {
+        let temp = tempfile::tempdir().unwrap();
+        assert_eq!(Checkout::detect(temp.path()), None);
+        assert_eq!(branch_at(temp.path()), None);
+    }
+
+    #[test]
+    fn a_git_file_pointing_nowhere_is_no_checkout() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join(".git"), "gitdir: /nowhere/at/all\n").unwrap();
+        assert_eq!(Checkout::detect(temp.path()), None);
+        fs::write(temp.path().join(".git"), "not a pointer\n").unwrap();
+        assert_eq!(Checkout::detect(temp.path()), None);
+    }
+
+    #[test]
+    fn a_linked_worktree_names_its_main_checkout_and_a_detached_head_has_no_branch() {
+        let (_temp, repo, root) = tree();
+        let created = add(&repo, &root, Some("fix")).expect("add");
+        let checkout = Checkout::detect(&created.path).expect("checkout");
+        assert!(checkout.is_linked());
+        assert_eq!(checkout.main(), Some(repo.clone()));
+        assert_eq!(checkout.branch(), Some("servo/fix"));
+        assert_eq!(checkout.repo_name(), "proj");
+
+        run(&created.path, &["switch", "--quiet", "--detach"]);
+        let detached = Checkout::detect(&created.path).expect("checkout");
+        assert_eq!(detached.branch(), None);
+        assert!(matches!(detached.head, Some(Head::Detached(_))));
+    }
+
+    #[test]
+    fn heads_parse_as_branches_commits_or_nothing() {
+        assert_eq!(
+            parse_head("ref: refs/heads/a/b\n"),
+            Some(Head::Branch("a/b".to_owned()))
+        );
+        assert_eq!(parse_head("ref: refs/tags/v1"), None);
+        assert_eq!(
+            parse_head("0123abcd\n"),
+            Some(Head::Detached("0123abcd".to_owned()))
+        );
+        assert_eq!(parse_head(""), None);
+        assert_eq!(parse_head("garbage!"), None);
+    }
+
+    #[test]
+    fn names_follow_the_rules() {
+        for good in ["fix", "a", "fix-login.2", "0_x", &"a".repeat(48)] {
+            assert_eq!(validate_name(good), Ok(()), "{good}");
+        }
+        for bad in [
+            "",
+            "-x",
+            ".x",
+            "Fix",
+            "a/b",
+            "a b",
+            "a..b",
+            "a.",
+            "a.lock",
+            &"a".repeat(49),
+        ] {
+            assert!(validate_name(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_random_name_is_valid_and_eight_characters() {
+        let name = random_name().unwrap();
+        assert_eq!(name.len(), 8);
+        assert_eq!(validate_name(&name), Ok(()));
+        assert_ne!(random_name().unwrap(), random_name().unwrap());
+    }
+
+    #[test]
+    fn add_creates_a_named_worktree_on_its_own_branch_from_head() {
+        let (_temp, repo, root) = tree();
+        let head = run(&repo, &["rev-parse", "--short", "HEAD"]);
+        let created = add(&repo, &root, Some("fix")).expect("add");
+        assert_eq!(created.path, root.join("proj/fix"));
+        assert_eq!(created.branch, "servo/fix");
+        assert_eq!(created.base, head.trim());
+        assert_eq!(created.from, "main");
+        assert!(!created.left_changes);
+        assert!(created.path.join("README").is_file());
+    }
+
+    #[test]
+    fn add_without_a_name_draws_one_and_says_changes_stayed_behind() {
+        let (_temp, repo, root) = tree();
+        fs::write(repo.join("README"), "changed\n").unwrap();
+        let created = add(&repo, &root, None).expect("add");
+        let name = created
+            .path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(validate_name(&name), Ok(()));
+        assert_eq!(created.branch, format!("servo/{name}"));
+        assert!(created.left_changes);
+        // The change stayed in the source; the worktree has the commit.
+        assert_eq!(
+            fs::read_to_string(created.path.join("README")).unwrap(),
+            "hello\n"
+        );
+    }
+
+    #[test]
+    fn add_refuses_what_it_cannot_branch() {
+        let (_temp, repo, root) = tree();
+        let outside = tempfile::tempdir().unwrap();
+        let refused = add(outside.path(), &root, None).unwrap_err();
+        assert!(
+            refused.problem.contains("not in a git checkout"),
+            "{refused}"
+        );
+
+        let empty = repo.parent().unwrap().join("empty");
+        repository(&empty, true);
+        let refused = add(&empty, &root, None).unwrap_err();
+        assert!(refused.problem.contains("no commit"), "{refused}");
+
+        let refused = add(&repo, &root, Some("Bad")).unwrap_err();
+        assert!(refused.problem.contains("not a worktree name"), "{refused}");
+    }
+
+    #[test]
+    fn add_refuses_a_taken_path_or_branch() {
+        let (_temp, repo, root) = tree();
+        add(&repo, &root, Some("fix")).expect("add");
+        let refused = add(&repo, &root, Some("fix")).unwrap_err();
+        assert!(refused.problem.contains("already exists"), "{refused}");
+
+        run(&repo, &["branch", "servo/taken"]);
+        let refused = add(&repo, &root, Some("taken")).unwrap_err();
+        assert!(
+            refused.problem.contains("branch `servo/taken`"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn list_names_the_main_checkout_first_with_each_branch() {
+        let (_temp, repo, root) = tree();
+        let created = add(&repo, &root, Some("fix")).expect("add");
+        let entries = list(&created.path).expect("list");
+        assert_eq!(entries.len(), 2);
+        assert!(entries[0].main);
+        assert_eq!(entries[0].path, repo);
+        assert_eq!(entries[0].branch.as_deref(), Some("main"));
+        assert!(!entries[1].main);
+        assert_eq!(entries[1].path, created.path);
+        assert_eq!(entries[1].branch.as_deref(), Some("servo/fix"));
+        assert!(entries[1].head.is_some());
+    }
+
+    #[test]
+    fn dirty_files_count_untracked_files_only_when_asked() {
+        let (_temp, repo, _) = tree();
+        assert!(dirty_files(&repo, true).unwrap().is_empty());
+        fs::write(repo.join("new"), "x").unwrap();
+        assert!(dirty_files(&repo, false).unwrap().is_empty());
+        assert_eq!(dirty_files(&repo, true).unwrap(), vec!["?? new".to_owned()]);
+        fs::write(repo.join("README"), "edited\n").unwrap();
+        assert_eq!(
+            dirty_files(&repo, false).unwrap(),
+            vec![" M README".to_owned()]
+        );
+    }
+
+    #[test]
+    fn unmerged_names_commits_the_main_checkout_does_not_reach() {
+        let (_temp, repo, root) = tree();
+        let created = add(&repo, &root, Some("fix")).expect("add");
+        assert!(unmerged(&repo, "servo/fix").unwrap().is_empty());
+        commit(&created.path, "fix.txt", "fix\n", "fix the thing");
+        let commits = unmerged(&repo, "servo/fix").unwrap();
+        assert_eq!(commits.len(), 1);
+        assert!(commits[0].ends_with("fix the thing"), "{commits:?}");
+        assert!(unmerged(&repo, "no/such").is_err());
+    }
+
+    #[test]
+    fn remove_refuses_a_dirty_worktree_and_removes_a_clean_one() {
+        let (_temp, repo, root) = tree();
+        let created = add(&repo, &root, Some("fix")).expect("add");
+        fs::write(created.path.join("scratch"), "x").unwrap();
+        let refused = remove(&repo, &created.path).unwrap_err();
+        assert!(refused.problem.contains("git worktree failed"), "{refused}");
+        assert!(created.path.exists());
+        fs::remove_file(created.path.join("scratch")).unwrap();
+        remove(&repo, &created.path).expect("remove");
+        assert!(!created.path.exists());
+    }
+
+    #[test]
+    fn a_merged_branch_is_deleted_and_an_unmerged_one_kept() {
+        let (_temp, repo, root) = tree();
+        let merged = add(&repo, &root, Some("merged")).expect("add");
+        remove(&repo, &merged.path).unwrap();
+        assert_eq!(delete_branch(&repo, "servo/merged").unwrap(), None);
+
+        let ahead = add(&repo, &root, Some("ahead")).expect("add");
+        commit(&ahead.path, "a.txt", "a\n", "ahead");
+        remove(&repo, &ahead.path).unwrap();
+        let kept = delete_branch(&repo, "servo/ahead").unwrap();
+        assert!(kept.is_some_and(|why| why.contains("not fully merged")));
+    }
+
+    #[test]
+    fn switch_moves_to_an_existing_branch_or_creates_one() {
+        let (_temp, repo, _) = tree();
+        run(&repo, &["branch", "feature"]);
+        let switched = switch(&repo, "feature").expect("switch");
+        assert_eq!(
+            switched,
+            Switched {
+                branch: "feature".to_owned(),
+                created: false,
+                unchanged: false,
+                upstream: None
+            }
+        );
+        assert_eq!(branch_at(&repo).as_deref(), Some("feature"));
+
+        let created = switch(&repo, "brand-new").expect("switch");
+        assert!(created.created);
+        assert_eq!(branch_at(&repo).as_deref(), Some("brand-new"));
+
+        let same = switch(&repo, "brand-new").expect("switch");
+        assert!(same.unchanged);
+    }
+
+    #[test]
+    fn switch_tracks_a_remote_branch_of_that_name() {
+        let (_temp, repo, _) = tree();
+        let clone = repo.parent().unwrap().join("clone");
+        run(
+            repo.parent().unwrap(),
+            &[
+                "clone",
+                "--quiet",
+                &repo.to_string_lossy(),
+                &clone.to_string_lossy(),
+            ],
+        );
+        run(&repo, &["branch", "remote-only"]);
+        run(&clone, &["fetch", "--quiet", "origin"]);
+        let switched = switch(&clone, "remote-only").expect("switch");
+        assert!(switched.created);
+        assert_eq!(switched.upstream.as_deref(), Some("origin/remote-only"));
+    }
+
+    #[test]
+    fn switch_refuses_stranded_changes_a_branch_held_elsewhere_and_a_bad_name() {
+        let (_temp, repo, root) = tree();
+        let created = add(&repo, &root, Some("fix")).expect("add");
+
+        let refused = switch(&created.path, "main").unwrap_err();
+        assert!(refused.problem.contains("checked out in"), "{refused}");
+
+        fs::write(created.path.join("README"), "edited\n").unwrap();
+        let refused = switch(&created.path, "other").unwrap_err();
+        assert!(refused.problem.contains("README"), "{refused}");
+        assert_eq!(branch_at(&created.path).as_deref(), Some("servo/fix"));
+
+        let refused = switch(&repo, "bad..name").unwrap_err();
+        assert!(
+            refused.problem.contains("not a valid branch name"),
+            "{refused}"
+        );
+    }
+}

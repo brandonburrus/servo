@@ -2,6 +2,18 @@
 
 ## 2026-12-18
 
+- Implemented automatic worktrees (`F101`: `S341`, `S342`, `S343`, `S344`, `S368`,
+  `S369`, and the new `S457`, [ADR-0021](adr/0021-worktree-plugin.md)): the
+  `servo-agent-plugin-worktree` crate joins the published set and registers
+  `/worktree` and `/branch`; `servo run --worktree[=NAME]` and `--no-worktree`;
+  `worktree.root` and `worktree.auto` replace the reserved `session.worktree_root`;
+  `SessionManager` gains `CreateOpts::worktree`, `before_first_send`, `holder`, and
+  `remove_worktree`, and `SessionHandle` gains `cwd`; the store probes a session's
+  lock without waiting; a created worktree copies its source's trust decision;
+  `servo session ls` gains a `BRANCH` column. `F101` no longer waits on `F8`, which
+  now follows it. Updated the roadmap, architecture, config, surfaces, sessions,
+  plugin, and quality specs, and the ADR index.
+
 - `/compact` can be cancelled: `SlashCommand::cancellable` (default `false`) lets a person
   cancel a slow command with Esc or Ctrl-C, the terminal surface races such a command
   against a wait that keeps drawing and drops it on a cancel (which stops the summarizer

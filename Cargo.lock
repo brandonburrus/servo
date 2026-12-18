@@ -2797,12 +2797,14 @@ dependencies = [
  "jiff",
  "lexopt",
  "nix 0.31.4",
+ "serde",
  "serde_json",
  "servo-agent-core",
  "servo-agent-plugin-compaction",
  "servo-agent-plugin-context",
  "servo-agent-plugin-sandbox",
  "servo-agent-plugin-secrets",
+ "servo-agent-plugin-worktree",
  "servo-agent-sdk",
  "servo-agent-tui",
  "tempfile",
@@ -2926,6 +2928,19 @@ dependencies = [
  "tokio",
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
+]
+
+[[package]]
+name = "servo-agent-plugin-worktree"
+version = "0.4.1"
+dependencies = [
+ "async-trait",
+ "getrandom 0.3.4",
+ "serde",
+ "serde_json",
+ "servo-agent-sdk",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

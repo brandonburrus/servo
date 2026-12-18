@@ -1,0 +1,98 @@
+---
+title: /worktree
+description: "Report the session's checkout, create a git worktree and switch to it, list the repository's worktrees, or remove one Servo created."
+order: 47
+---
+
+`/worktree` works with the git worktrees of the repository the session runs in. It
+comes from the [worktree plugin](/reference/built-in-plugins/worktree/) and exists
+only while that plugin is enabled. With `worktree.disabled: true`, `/worktree` is
+an unknown command.
+
+```text
+/worktree
+/worktree new [name]
+/worktree ls
+/worktree rm [name]
+```
+
+`list` is an alias of `ls`, and `remove` and `delete` are aliases of `rm`.
+
+Everything `/worktree` prints goes to you and never to the model, so it does not
+change the transcript. It writes nothing outside the session's repository except
+where `new` creates a worktree.
+
+## `/worktree`
+
+With no argument, it reports the checkout the session works in:
+
+- its path;
+- whether it is the main checkout or a linked worktree, and for a linked worktree,
+  which main checkout it belongs to;
+- its branch, or the commit when HEAD is detached, and the branch's upstream;
+- every other live session working in the same checkout, which is on the same
+  branch.
+
+A directory that is not a git checkout is reported as one.
+
+## `/worktree new [name]`
+
+Creates a worktree at `<worktree.root>/<repo>/<name>` on a new branch
+`servo/<name>`, branched from the session's HEAD, then opens a fresh session in it
+and switches to it. The session you leave closes once the switch finishes. The new
+worktree takes the trust decision of the session's checkout.
+
+The name follows the [naming rules](/reference/built-in-plugins/worktree/#where-a-worktree-goes):
+a lowercase letter or digit, then up to 47 lowercase letters, digits, `.`, `_`, or
+`-`, making a valid git branch name after `servo/`. Without one, Servo picks eight
+random lowercase characters. It is refused, with nothing created, when:
+
+- the session's directory is not a git checkout;
+- the repository has no commit to branch from;
+- the name breaks the naming rules;
+- a worktree with that name, or a `servo/<name>` branch, already exists.
+
+## `/worktree ls`
+
+Lists every worktree of the repository, one row each, with:
+
+- its path and branch;
+- whether Servo created it, meaning it sits under `worktree.root`;
+- the live session holding it, with that session's process id;
+- how many files are dirty and how many commits are unmerged.
+
+## `/worktree rm [name]`
+
+Removes a worktree Servo created. Without a name, it offers a picker of the
+worktrees Servo created that no live session holds.
+
+It refuses, and removes nothing, when the worktree is:
+
+- the main checkout;
+- one Servo did not create, because it is not under `worktree.root`;
+- held by a live session, this session's own included (switch to another session
+  first to remove the one you are in);
+- dirty, naming up to twenty of the changed files.
+
+Otherwise it lists the commits that would stop `git branch -d` from deleting the
+branch: those its upstream does not reach, or, when it has no upstream, those the
+main checkout's HEAD does not reach. It then asks you to confirm. On a yes it:
+
+1. removes the worktree with `git worktree remove`, never with `--force`;
+2. deletes its branch with `git branch -d` when the branch is a `servo/` one. When
+   git refuses because the branch has unmerged commits, the branch is kept, and
+   the command names it. Any other branch is always kept.
+3. revokes the trust of the worktree's root.
+
+## Who holds a worktree
+
+A session holds a checkout while any Servo process has it open, and a closed
+session holds nothing. `/worktree` checks this without waiting on the other
+process, so the answer is true of the moment it was asked.
+
+## Related
+
+- [Worktree plugin](/reference/built-in-plugins/worktree/)
+- [`/branch`](/reference/slash-commands/branch/)
+- [servo run](/reference/commands/run/#worktrees)
+- [Slash commands](/reference/slash-commands/)

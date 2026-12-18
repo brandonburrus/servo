@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use crate::admin::{PluginListing, PluginToggle};
 use crate::frontend::{CommandLevel, SlashCommand, TranscriptVerbosity};
-use crate::protocol::SessionMeta;
+use crate::protocol::{SessionId, SessionMeta};
 use crate::session::SessionHandle;
 use crate::{EndReason, Error, Result};
 use async_trait::async_trait;
@@ -52,6 +52,21 @@ pub struct Listing {
     pub warnings: Vec<String>,
 }
 
+/// Whether a new session works in a git worktree of its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum WorktreeChoice {
+    /// Follow the `worktree.auto` setting: a session in a main checkout may be
+    /// moved into a new worktree before its first prompt, through
+    /// [`SessionManager::before_first_send`].
+    #[default]
+    Auto,
+    /// Work in the directory itself, whatever the setting says.
+    Off,
+    /// Create a worktree branched from the directory's HEAD now and work there,
+    /// under the given name or a random one.
+    New(Option<String>),
+}
+
 /// What a caller wants a new session to be.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CreateOpts {
@@ -60,6 +75,8 @@ pub struct CreateOpts {
     /// The model to start on, in the `provider/model` form config uses. `None`
     /// starts on the configured default.
     pub model: Option<String>,
+    /// Whether the session gets a worktree of its own.
+    pub worktree: WorktreeChoice,
 }
 
 impl CreateOpts {
@@ -82,6 +99,53 @@ impl CreateOpts {
         self.model = Some(model.into());
         self
     }
+
+    /// The same options, in a new worktree created now, named `name` or at random.
+    #[must_use]
+    pub fn with_worktree(mut self, name: Option<String>) -> Self {
+        self.worktree = WorktreeChoice::New(name);
+        self
+    }
+
+    /// The same options, working in the directory itself.
+    #[must_use]
+    pub fn without_worktree(mut self) -> Self {
+        self.worktree = WorktreeChoice::Off;
+        self
+    }
+}
+
+/// Where a session belongs before its first prompt is sent.
+#[derive(Debug)]
+pub enum Placed {
+    /// The session stays where it is. The note, when there is one, says why a
+    /// worktree was not made, for the frontend to show.
+    Kept {
+        /// Why the session runs in place, when that is worth saying.
+        note: Option<String>,
+    },
+    /// The session was rebuilt in a new worktree. The frontend switches to the
+    /// replacement and sends the prompt there; the session it asked about
+    /// committed nothing and is discarded when it is closed.
+    Moved {
+        /// The replacement session.
+        opened: Opened,
+        /// Where the replacement works, for the frontend to show.
+        note: String,
+    },
+}
+
+/// What removing a worktree did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorktreeRemoved {
+    /// The worktree that was removed.
+    pub path: PathBuf,
+    /// The branch it had checked out, when it was on one.
+    pub branch: Option<String>,
+    /// Whether that branch was deleted too.
+    pub branch_deleted: bool,
+    /// Why the branch was kept, when it was.
+    pub kept_because: Option<String>,
 }
 
 /// Which stored session to bring back.
@@ -382,6 +446,40 @@ pub trait SessionManager: Send + Sync + 'static {
     /// The handle stays valid for reading, but it sends nothing more. A frontend
     /// calls this for the session it is replacing, after the replacement is open.
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+
+    /// Where a session this manager created belongs, asked before its first
+    /// prompt is sent.
+    ///
+    /// A session created with [`WorktreeChoice::Auto`] may be rebuilt in a new
+    /// worktree here rather than when it was created, so a session opened and
+    /// closed without a prompt leaves no checkout behind. Only the first call for
+    /// a session can move it. The default keeps every session where it is.
+    async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed> {
+        let _ = session;
+        Ok(Placed::Kept { note: None })
+    }
+
+    /// The process that holds a stored session open, if any.
+    ///
+    /// The answer is a probe of the session's lock that never waits, so it is
+    /// true of the moment it was asked and no longer. A holder that has not yet
+    /// written its process id is reported as `0`. The default knows of no holder.
+    async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {
+        let _ = id;
+        Ok(None)
+    }
+
+    /// Remove a worktree this manager created, without forcing it.
+    ///
+    /// A worktree a live session holds, one with uncommitted changes, and one
+    /// another tool created are refused. The branch it had checked out is
+    /// deleted only when git agrees it is merged.
+    async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved> {
+        let _ = path;
+        Err(Error::Invalid(
+            "this manager cannot remove worktrees".to_owned(),
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -396,6 +494,61 @@ mod tests {
             ResumeTarget::from_arg(Some(" 5a1b")),
             ResumeTarget::Id("5a1b".to_owned())
         );
+    }
+
+    #[test]
+    fn create_options_start_on_the_automatic_worktree_choice() {
+        assert_eq!(CreateOpts::none().worktree, WorktreeChoice::Auto);
+        assert_eq!(
+            CreateOpts::none()
+                .with_worktree(Some("fix".to_owned()))
+                .worktree,
+            WorktreeChoice::New(Some("fix".to_owned()))
+        );
+        assert_eq!(
+            CreateOpts::none().with_worktree(None).worktree,
+            WorktreeChoice::New(None)
+        );
+        let options = CreateOpts::none()
+            .with_cwd("/repo")
+            .with_model("p/m")
+            .without_worktree();
+        assert_eq!(options.worktree, WorktreeChoice::Off);
+        assert_eq!(options.cwd, Some(PathBuf::from("/repo")));
+        assert_eq!(options.model.as_deref(), Some("p/m"));
+    }
+
+    struct Bare;
+
+    #[async_trait]
+    impl SessionManager for Bare {
+        async fn create(&self, _opts: CreateOpts) -> Result<Opened> {
+            Err(Error::Invalid("bare".to_owned()))
+        }
+        async fn resume(&self, _opts: ResumeOpts) -> Result<Opened> {
+            Err(Error::Invalid("bare".to_owned()))
+        }
+        async fn list(&self, _filter: ListFilter) -> Result<Listing> {
+            Ok(Listing::default())
+        }
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+        async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_manager_without_worktrees_knows_no_holder_and_removes_nothing() {
+        let manager = Bare;
+        let id = SessionId::new("01J00000000000000000000000");
+        assert_eq!(manager.holder(&id).await.expect("holder"), None);
+        let refused = manager
+            .remove_worktree(Path::new("/w"))
+            .await
+            .expect_err("unsupported");
+        assert!(refused.to_string().contains("cannot remove worktrees"));
     }
 
     #[test]

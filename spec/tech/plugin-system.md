@@ -301,6 +301,15 @@ pub trait SessionManager: Send + Sync + 'static {
     fn slash_commands(&self, session: &Arc<dyn SessionHandle>)
         -> Option<Vec<Arc<dyn SlashCommand>>>;
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+    /// Where a session created with `WorktreeChoice::Auto` belongs, asked once
+    /// before its first prompt is sent: `Moved` is a replacement in a new
+    /// worktree the frontend switches to and sends to. Defaults to `Kept`.
+    async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed>;
+    /// The process holding a session open, by a lock probe that never waits.
+    /// Defaults to `None`.
+    async fn holder(&self, id: &SessionId) -> Result<Option<u32>>;
+    /// Remove a worktree Servo created, never forced. Defaults to unsupported.
+    async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved>;
 }
 
 pub struct Presentation {
@@ -318,7 +327,24 @@ pub struct Listing {
     pub warnings: Vec<String>,              // stored sessions the walk had to leave out
 }
 
-pub struct CreateOpts { pub cwd: Option<PathBuf>, pub model: Option<String> }
+pub struct CreateOpts {
+    pub cwd: Option<PathBuf>,
+    pub model: Option<String>,
+    pub worktree: WorktreeChoice,          // Auto unless asked otherwise
+}
+/// `Auto` follows `worktree.auto` on the first prompt; `Off` stays in `cwd`;
+/// `New` creates a worktree branched from `cwd` now, named or random.
+pub enum WorktreeChoice { Auto, Off, New(Option<String>) }
+pub enum Placed {
+    Kept { note: Option<String> },        // why the session stays where it is
+    Moved { opened: Opened, note: String },
+}
+pub struct WorktreeRemoved {
+    pub path: PathBuf,
+    pub branch: Option<String>,           // the branch the worktree had checked out
+    pub branch_deleted: bool,
+    pub kept_because: Option<String>,     // why the branch stayed, when it did
+}
 pub enum ResumeTarget { Latest, Id(String) }   // Id accepts a unique prefix
 /// `cwd` is the directory the target is resolved in: `Latest` is the newest
 /// session started there. `model` is applied before the stored provider is set up,
@@ -337,6 +363,9 @@ pub trait SessionHandle: Send + Sync {
     fn depth(&self) -> u8;                 // 0 is the session a person started
     /// The model the next turn asks, as `provider/model`; empty when unsayable.
     fn model(&self) -> String;
+    /// The directory the session works in, even before its first turn commits
+    /// `session.created`; `None` when unsayable.
+    fn cwd(&self) -> Option<PathBuf>;
     /// The reasoning effort the next turn asks for and the levels the model supports.
     fn reasoning(&self) -> ReasoningInfo;
     /// Start a child, run `spec`'s task as its first turn, and report the answer.
@@ -457,6 +486,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `secrets` | servo-agent-plugin-secrets | OS keychain `SecretStore`, `Redactor`, `SessionStart`/`UserMessage`/`ModelRequest`/`ToolAfter` redaction hooks |
 | `sandbox` | servo-agent-plugin-sandbox | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection, and per-spawn grants (`F36`) |
 | `compaction` | servo-agent-plugin-compaction | `compaction` context policy, `/compact`, optional `ModelResponse` and `TurnStart` hooks |
+| `worktree` | servo-agent-plugin-worktree | `/worktree` and `/branch`; the CLI calls its library to create worktrees and read branches |
 | `agent-files` | servo-plugin-agent-files | Prompt contribution |
 | `skills` | servo-plugin-skills | `skill` command, per-skill index lines via a prompt contribution |
 | `mcp` | servo-plugin-mcp | `mcp-<server>` commands |

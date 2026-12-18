@@ -233,7 +233,7 @@ The setting arrives with background jobs (`F33`).
   Both files parse with the same strict JSONC parser as config. Config never points
   outside these fixed user locations.
 - **Plugins and built-ins are top-level entries.** Each entry is keyed by plugin id
-  directly at the root: `jobs`, `secrets`, `mcp`, `budgeting`, `context`, `compaction`, `hooks`,
+  directly at the root: `jobs`, `secrets`, `mcp`, `budgeting`, `context`, `compaction`, `worktree`, `hooks`,
   `agent-files`, or an external `<id>`. There is no `plugin`/`plugins` wrapper and
   no `external` marker; an external plugin entry uses host-owned `command` and
   `args` directly once the subprocess host exists (`F53`/`S142`), and until then an
@@ -244,6 +244,15 @@ The setting arrives with background jobs (`F33`).
   shared roots are the exceptions). An id that is not compiled into the build is an error listing the
   installed plugins and the core keys, so a typo cannot silently leave a plugin
   enabled.
+- **Worktree settings** (`F101`, [ADR-0021](../adr/0021-worktree-plugin.md)) are the
+  `worktree` plugin's entry. `worktree.root` is where Servo creates worktrees, as
+  `<root>/<repo>/<name>`: an absolute path or one starting with `~/`, defaulting to
+  `<SERVO_HOME>/worktrees`; a relative path is an error naming the key.
+  `worktree.auto` (default `false`) gives every new top-level session its own
+  worktree on its first prompt. Any other key is an error. With
+  `worktree.disabled: true`, `servo run --worktree` is refused naming the plugin and
+  `worktree.auto` has no effect. A project layer sets the entry only with a trust
+  grant, like any plugin entry.
 - **Disabled secrets plugin:** with `secrets.disabled: true`, or a build without the `secrets` plugin, there is no keychain storage or retrieval, no default or `api_key_secret` provider key resolution (startup fails with an error naming the plugin when a provider needs it), no `servo secret` operations (the command reports the disabled plugin), no redaction hooks, and no redactor contribution for the host boundary to apply. Telemetry's credential sanitizer remains independent and still applies to traces.
 - **Experimental and planned keys.** `experimental` is an opaque object accepted
   only in user config and ignored by validation; no known key names inside it
@@ -355,12 +364,11 @@ owning roadmap item; they are not accepted early.
     "network": { "mode": "off", "allow": [], "deny": [] }
   },
 
-  // PLANNED F101/S342/S443 — storage_limit accepts SI (KB/MB/GB/TB, powers of
+  // PLANNED S443 — storage_limit accepts SI (KB/MB/GB/TB, powers of
   // 1000) and IEC (KiB/MiB/GiB/TiB, powers of 1024) size strings, case-insensitive
   // for the prefix (`"10mb"` and `"100KiB"` are valid). Bare byte numbers are
   // rejected. Proposed default: "32GiB".
   "session": {
-    "worktree_root": "~/worktrees",
     "storage_limit": "32GiB"
   },
 
@@ -392,6 +400,7 @@ owning roadmap item; they are not accepted early.
   "budgeting": { "limits": {}, "reminder": {} },
   "context": {},        // shipped: takes no settings, only `disabled`/`hook_timeout_s`
   "compaction": { "auto": false, "auto_threshold_percent": 80 }, // shipped (F11): and `hook_timeout_s`, default 120
+  "worktree": { "root": "~/.servo/worktrees", "auto": false }, // shipped (F101): root defaults to <SERVO_HOME>/worktrees
   "hooks": { "handlers": [] },
   "agent-files": { "files": [], "nested": true },
   "mcp": { "servers": [] },
@@ -415,7 +424,7 @@ Future domains, owned by existing roadmap slices, are:
   never re-guessed per reply. `F118`/`S447` adds models.dev pricing as a fallback when
   no explicit pricing is configured, reusing the catalog fetch and cache that `S456` ships for context windows, with explicit values always winning, a local
   cache with refresh, and offline/failure behavior that never blocks a request.
-- **Session** (`F101`): `session.worktree_root` and `session.storage_limit`. The
+- **Session** (`F23`/`S443`): `session.storage_limit`. The
   storage limit grammar is a non-negative number followed by a case-insensitive
   unit: SI `KB`/`MB`/`GB`/`TB` (powers of 1000) or IEC `KiB`/`MiB`/`GiB`/`TiB`
   (powers of 1024), such as `"10mb"` or `"100KiB"`. Bare numbers are rejected; the

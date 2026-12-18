@@ -55,7 +55,7 @@ load, and refuses duplicate ids. A different sandbox is still a different
 
 ## Built-in plugins
 
-The default build links seven plugins:
+The default build links eight plugins:
 
 | Plugin | Required | Contributes |
 |---|---|---|
@@ -64,12 +64,13 @@ The default build links seven plugins:
 | [`secrets`](/reference/built-in-plugins/secrets/) | No, enabled by default | Keychain-backed secret storage, provider key resolution, and redaction |
 | [`context`](/reference/built-in-plugins/context/) | No, enabled by default | The `context` command, the `core.edits` context policy, and the tool-result meter |
 | [`compaction`](/reference/built-in-plugins/compaction/) | No, enabled by default | `/compact`, the `compaction` context policy, and optional automatic compaction |
+| [`worktree`](/reference/built-in-plugins/worktree/) | No, enabled by default | `/worktree`, `/branch`, and git worktrees for sessions, including automatic ones with `worktree.auto` |
 | [`tui`](/reference/built-in-plugins/tui/) | No, enabled by default | The terminal interface and its slash commands |
 | [`sandbox`](/reference/built-in-plugins/sandbox/) | No, enabled by default | The `macos` executor factory (`sandbox-exec`), loopback egress broker, and denial audit |
 
 ## Loading and startup checks
 
-Plugins register in a fixed order: `core`, `headless`, `secrets`, `context`, `compaction`, `tui` when its feature is compiled in, then `sandbox`. The composition root lists the plugins for the build.
+Plugins register in a fixed order: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `tui` when its feature is compiled in, then `sandbox`. The composition root lists the plugins for the build.
 A plugin's manifest priority orders its own contributions within a kind, such as
 prompt blocks or hooks at the same point. It does not reorder the plugin list.
 

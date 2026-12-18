@@ -678,9 +678,9 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              `rules: [{ command, decision }]`; only `permissions.approval.headless` is read",
         ),
         "session" => Some(
-            "session settings are planned for F101 / S342; `session.storage_limit` is a size \
-             string with SI/IEC units such as \"32GiB\", \"10MB\", or \"100KiB\" (S443), and \
-             bare byte numbers are rejected",
+            "`session.storage_limit` is planned for S443: a size string with SI/IEC units such \
+             as \"32GiB\", \"10MB\", or \"100KiB\", and bare byte numbers are rejected; worktree \
+             settings are `worktree.root` and `worktree.auto`",
         ),
         "providers" if segments.contains(&"capabilities") => Some(
             "provider/model capabilities beyond reasoning are planned for F112 / S421 / S424 / \
@@ -900,7 +900,16 @@ mod tests {
             planned.problem(),
             "sets session, which this build does not read"
         );
-        assert!(planned.hint().contains("F101"), "{}", planned.hint());
+        // `session` is reserved for the storage limit alone: worktree settings
+        // shipped as the `worktree` plugin's entry, so the hint points there.
+        assert!(planned.hint().contains("S443"), "{}", planned.hint());
+        assert!(!planned.hint().contains("F101"), "{}", planned.hint());
+        assert!(!planned.hint().contains("S342"), "{}", planned.hint());
+        assert!(
+            planned.hint().contains("worktree.root") && planned.hint().contains("worktree.auto"),
+            "{}",
+            planned.hint()
+        );
 
         let unknown = user(json!({ "providers": {}, "tui": { "layout": "compact" } }))
             .expect_err("an unknown TUI key after providers is still rejected");

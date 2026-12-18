@@ -85,6 +85,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
         secrets_plugin(),
         servo_agent_plugin_context::plugin(),
         servo_agent_plugin_compaction::plugin(),
+        servo_agent_plugin_worktree::plugin(),
     ];
     plugins.extend(tui());
     plugins.push(servo_agent_plugin_sandbox::sandbox_plugin());
@@ -591,6 +592,17 @@ mod tests {
         for id in REQUIRED {
             assert!(ids().contains(id), "`{id}` is required but not installed");
         }
+    }
+
+    /// The worktree plugin is linked like the other shipped plugins, so its
+    /// settings are validated and its slash commands registered in every build.
+    #[test]
+    fn the_build_links_the_worktree_plugin() {
+        assert!(
+            ids().contains(&servo_agent_plugin_worktree::ID),
+            "{:?}",
+            ids()
+        );
     }
 
     #[test]

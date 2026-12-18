@@ -742,6 +742,10 @@ impl SessionHandle for CurrentSession {
         self.lineage.hosting.model().get()
     }
 
+    fn cwd(&self) -> Option<PathBuf> {
+        Some(self.lineage.hosting.cwd.clone())
+    }
+
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.lineage.hosting.posture()
     }
@@ -872,6 +876,10 @@ impl SessionHandle for ChildSession {
 
     fn model(&self) -> String {
         self.lineage.hosting.model().get()
+    }
+
+    fn cwd(&self) -> Option<PathBuf> {
+        Some(self.lineage.hosting.cwd.clone())
     }
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
@@ -2724,6 +2732,9 @@ mod tests {
         };
         assert_eq!(current.id().as_str(), "sess_parent");
         assert_eq!(current.depth(), 1);
+        // The directory is the session's own answer, so a surface can show where a
+        // session runs before it has committed anything to read it from.
+        assert_eq!(current.cwd(), Some(current.lineage.hosting.cwd.clone()));
         assert_eq!(
             format!("{current:?}"),
             "CurrentSession { id: SessionId(\"sess_parent\"), depth: 1, .. }"

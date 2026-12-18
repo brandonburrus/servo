@@ -199,6 +199,10 @@ impl SessionHandle for Driven {
         self.hosted.model()
     }
 
+    fn cwd(&self) -> Option<std::path::PathBuf> {
+        self.hosted.cwd()
+    }
+
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.hosted.sandbox()
     }
