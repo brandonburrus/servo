@@ -2783,6 +2783,122 @@ pub(crate) mod tests {
         );
     }
 
+    /// A command left running past its call belongs to the turn it was invoked in:
+    /// a later call's interrupt is not its interrupt, even though that call is the
+    /// one in progress when it arrives.
+    #[tokio::test]
+    async fn a_command_that_outlives_its_call_survives_a_later_calls_interrupt() {
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let (fanout, dispatcher) = recorded(vec![Arc::new(Gated {
+            started: Arc::clone(&started),
+            release: Arc::clone(&release),
+        })]);
+        let first = CallScope::new(
+            Arc::clone(&dispatcher),
+            &CallId::from("call_1"),
+            &CancellationToken::new(),
+        );
+        let token = dispatcher.token().to_owned();
+        let calling = {
+            let dispatcher = Arc::clone(&dispatcher);
+            tokio::spawn(async move { call(&dispatcher, "gated", &[], &token).await })
+        };
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .expect("the command starts");
+        drop(first);
+        let later = CancellationToken::new();
+        let _second = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_2"), &later);
+
+        later.cancel();
+        // Room for a dispatcher that wrongly read the token of the call in progress
+        // to act on it before the command is let go.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        release.notify_one();
+
+        let frames = tokio::time::timeout(Duration::from_secs(5), calling)
+            .await
+            .expect("the command answers once released")
+            .expect("the shim task did not panic");
+        assert_eq!(exit_of(&frames), 0, "the command ran to its own end");
+        assert_eq!(finished_codes(&fanout), vec![0]);
+    }
+
+    /// The turn that invoked a command is still the one that stops it after the
+    /// call has ended, whichever call is in progress by then.
+    #[tokio::test]
+    async fn a_command_that_outlives_its_call_is_stopped_by_that_calls_interrupt() {
+        let started = Arc::new(Notify::new());
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (fanout, dispatcher) = recorded(vec![Arc::new(Hangs(
+            Arc::clone(&started),
+            Arc::clone(&stopped),
+        ))]);
+        let own = CancellationToken::new();
+        let first = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &own);
+        let token = dispatcher.token().to_owned();
+        let calling = {
+            let dispatcher = Arc::clone(&dispatcher);
+            tokio::spawn(async move { call(&dispatcher, "hangs", &[], &token).await })
+        };
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .expect("the command starts");
+        drop(first);
+        let _second = CallScope::new(
+            Arc::clone(&dispatcher),
+            &CallId::from("call_2"),
+            &CancellationToken::new(),
+        );
+
+        own.cancel();
+
+        let frames = tokio::time::timeout(Duration::from_secs(5), calling)
+            .await
+            .expect("the interrupt of the call that invoked it stops the command")
+            .expect("the shim task did not panic");
+        assert!(stopped.load(Ordering::SeqCst), "the command was dropped");
+        assert_eq!(
+            frames.len(),
+            1,
+            "the shim gets one answer and nothing after it: {frames:?}"
+        );
+        assert_eq!(frames[0]["error"]["message"], "the call was interrupted");
+        assert_eq!(finished_codes(&fanout), vec![1]);
+    }
+
+    /// A call interrupted before its command reached the dispatcher leaves the
+    /// command nothing to run for: it is stopped as it starts, not left until the
+    /// next interrupt that will never come.
+    #[tokio::test]
+    async fn a_command_invoked_by_an_already_interrupted_call_is_stopped_at_once() {
+        let started = Arc::new(Notify::new());
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (fanout, dispatcher) = recorded(vec![Arc::new(Hangs(
+            Arc::clone(&started),
+            Arc::clone(&stopped),
+        ))]);
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let _scope = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &cancel);
+
+        let frames = tokio::time::timeout(
+            Duration::from_secs(5),
+            call(&dispatcher, "hangs", &[], dispatcher.token()),
+        )
+        .await
+        .expect("a command whose call is already interrupted does not run on");
+
+        assert_eq!(
+            frames.len(),
+            1,
+            "the shim gets one answer and nothing after it: {frames:?}"
+        );
+        assert_eq!(frames[0]["error"]["message"], "the call was interrupted");
+        assert_eq!(finished_codes(&fanout), vec![1]);
+    }
+
     /// Anything the shim could get wrong comes back as one refusal naming its id,
     /// so the client reports a protocol problem instead of hanging on a read.
     #[tokio::test]
