@@ -67,6 +67,11 @@ fn the_meter_speaks_once_when_the_window_reaches_half_full() {
 }
 
 #[test]
+fn the_meter_becomes_a_warning_naming_the_command_when_the_window_is_nearly_full() {
+    common::run("context-warning");
+}
+
+#[test]
 fn a_build_without_the_context_plugin_has_no_context_command_or_meter() {
     common::run("context-disabled");
 }

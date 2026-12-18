@@ -23,7 +23,7 @@ The test of the seams is that a planned capability lands as a contribution rathe
 | Skills | `skill` command. Index lines are generated per skill (name + description from frontmatter). `skill show <name>` prints the body and lists bundled files. |
 | MCP | `mcp` plugin. Each configured server becomes the command `mcp-<server>`. `--help` lists tools. `mcp-<server> <tool> --json '<args>'`, or flags generated from simple JSON Schemas. |
 | External plugins | Subprocess speaking JSON-RPC over stdio ([protocols.md](protocols.md#external-plugin-protocol)). SDKs for Rust, then Python (`@tool` decorator), then TypeScript. |
-| Context management | `context` command: `usage`, `drop <ids>`, `summarize <ids> --text`, `pin <ids>`. Edits are `context.edit` events applied by the default `ContextPolicy`. A meter hook appends `[context <percent>%]` to a tool result when the window first reaches each 10% step from 50% up. |
+| Context management | `context` command: `usage`, `drop <ids>`, `summarize <ids> --text`, `pin <ids>`. Edits are `context.edit` events applied by the default `ContextPolicy`. A meter hook appends `[context <percent>%]` to a tool result when the window first reaches each 10% step from 50% up, as a warning from 90%. |
 | Hooks for users | `hooks` plugin: `[[hooks]]` config entries run scripts with event JSON on stdin. A non-zero exit on `tool_before` denies the call. |
 | Undo/checkpoints | `checkpoint` plugin: a shadow git repo under the session directory, snapshotted on `tool_after` when the workspace changed. `/undo` restores. |
 | Providers | `anthropic` (Messages API) and `openai-responses` plugins |

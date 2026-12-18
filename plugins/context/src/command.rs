@@ -26,7 +26,8 @@ the most the model can read at once, counted in tokens. When the window is half 
 tool result ends with a meter line such as `[context 60%]`: the percent of the window the
 last request used. The meter appears the first time the window reaches 50% and again at
 each 10% step above that, and stays quiet in between and while the window size is
-unknown. As the meter rises, trim what you no longer need.
+unknown. As the meter rises, trim what you no longer need. From 90% the meter becomes a
+warning that names this command.
 
 usage      show the tokens the last request used, the window, and every message
            by id with its size. Bare `context` does the same.
@@ -429,6 +430,7 @@ mod tests {
             "counted in tokens",
             "meter line",
             "each 10% step",
+            "From 90%",
             "pin",
             "drop",
             "summarize",

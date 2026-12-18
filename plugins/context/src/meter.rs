@@ -1,6 +1,7 @@
 //! The meter: a one-line reading of how full the context is, appended to a tool
 //! result when the context first reaches each 10% step from 50% up, so the model
-//! hears about a filling window without being told on every call.
+//! hears about a filling window without being told on every call. From 90% the
+//! reading is a warning that names the command to reach for.
 
 use async_trait::async_trait;
 use servo_agent_sdk::{Hook, HookEvent, HookOutcome, HookPoint, Result, SessionCtx};
@@ -8,6 +9,8 @@ use servo_agent_sdk::{Hook, HookEvent, HookOutcome, HookPoint, Result, SessionCt
 /// The first percentage the meter speaks at, and the width of each step after it.
 const FIRST_STEP: u64 = 50;
 const STEP: u64 = 10;
+/// From here the percentage becomes a warning that says what to do about it.
+const WARN_AT: u64 = 90;
 
 /// What the plugin keeps for a session.
 #[derive(Debug, Default)]
@@ -24,6 +27,18 @@ struct Reading {
 /// Below the first step there is none.
 fn step_of(percent: u64) -> Option<u64> {
     (percent >= FIRST_STEP).then(|| percent / STEP * STEP)
+}
+
+/// The line for a window `percent` full.
+fn line(percent: u64) -> String {
+    if percent >= WARN_AT {
+        format!(
+            "[context is at {percent}%, use the `context` command to drop or summarize old \
+             messages; try `context --help`]"
+        )
+    } else {
+        format!("[context {percent}%]")
+    }
 }
 
 /// Remembers how full each reply left the window.
@@ -62,7 +77,7 @@ impl Hook for RecordUsage {
 }
 
 /// Appends `[context N%]` to a tool result when the window first reaches a new
-/// step of 10% from 50% up.
+/// step of 10% from 50% up, and a warning in its place from 90%.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct MeterLine;
 
@@ -101,7 +116,7 @@ impl Hook for MeterLine {
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
-        text.push_str(&format!("[context {percent}%]"));
+        text.push_str(&line(percent));
         output.set_text(text);
         Ok(HookOutcome::Continue)
     }
@@ -270,13 +285,78 @@ mod tests {
         assert_eq!(metered(&ctx, output("d")).await.text, "d\n[context 71%]");
     }
 
+    fn warning(percent: u64) -> String {
+        format!(
+            "[context is at {percent}%, use the `context` command to drop or summarize old \
+             messages; try `context --help`]"
+        )
+    }
+
     #[tokio::test]
-    async fn a_context_past_the_window_reports_more_than_a_hundred_percent() {
+    async fn the_last_plain_percentage_is_eighty_nine() {
         let state = session();
         let ctx = ctx(&state);
+        reply(&ctx, 7199).await;
+
+        assert_eq!(metered(&ctx, output("hi")).await.text, "hi\n[context 89%]");
+    }
+
+    #[tokio::test]
+    async fn at_ninety_percent_the_percentage_becomes_a_warning_naming_the_command() {
+        let state = session();
+        let ctx = ctx(&state);
+        reply(&ctx, 7200).await;
+
+        assert_eq!(
+            metered(&ctx, output("hi")).await.text,
+            format!("hi\n{}", warning(90))
+        );
+    }
+
+    #[tokio::test]
+    async fn the_warning_reports_the_actual_percentage_and_speaks_once_per_step() {
+        let state = session();
+        let ctx = ctx(&state);
+        reply(&ctx, 7600).await;
+        assert_eq!(
+            metered(&ctx, output("a")).await.text,
+            format!("a\n{}", warning(95))
+        );
+        assert_eq!(metered(&ctx, output("b")).await.text, "b");
+        reply(&ctx, 7800).await;
+        assert_eq!(
+            metered(&ctx, output("c")).await.text,
+            "c",
+            "97% is the same step"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_context_at_or_past_the_window_warns_with_more_than_a_hundred_percent() {
+        let state = session();
+        let ctx = ctx(&state);
+        reply(&ctx, 7200).await;
+        metered(&ctx, output("a")).await;
         reply(&ctx, 8320).await;
 
-        assert_eq!(metered(&ctx, output("hi")).await.text, "hi\n[context 104%]");
+        assert_eq!(
+            metered(&ctx, output("hi")).await.text,
+            format!("hi\n{}", warning(104)),
+            "the 100% step is announced after the 90% one"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_warning_gives_way_to_plain_percentages_when_the_window_shrinks() {
+        let state = session();
+        let ctx = ctx(&state);
+        reply(&ctx, 7600).await;
+        metered(&ctx, output("a")).await;
+        reply(&ctx, 4400).await;
+        metered(&ctx, output("b")).await;
+        reply(&ctx, 5600).await;
+
+        assert_eq!(metered(&ctx, output("c")).await.text, "c\n[context 70%]");
     }
 
     #[tokio::test]
