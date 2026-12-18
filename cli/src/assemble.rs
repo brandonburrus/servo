@@ -208,16 +208,6 @@ fn walk(
     seen: &mut BTreeSet<SessionId>,
     recovery: &mut Vec<String>,
 ) -> Below {
-    if depth > DEEPEST {
-        recovery.push(said(format!(
-            "session {parent} names sessions more than {DEEPEST} levels down, which no session can \
-             start; what they left running was not looked for"
-        )));
-        return Below {
-            nodes: Vec::new(),
-            unlisted: true,
-        };
-    }
     let children = match store.children_of(parent) {
         Ok(children) => children,
         Err(error) => {
@@ -231,6 +221,18 @@ fn walk(
             };
         }
     };
+    // Past the bound only a log that names a session is refused: the session at
+    // the deepest level starts none, and is asked like any other.
+    if depth > DEEPEST && !children.is_empty() {
+        recovery.push(said(format!(
+            "session {parent} names sessions more than {DEEPEST} levels down, which no session can \
+             start; what they left running was not looked for"
+        )));
+        return Below {
+            nodes: Vec::new(),
+            unlisted: true,
+        };
+    }
     let mut nodes = Vec::new();
     for id in children {
         if !seen.insert(id.clone()) {
@@ -2055,6 +2057,36 @@ pub(crate) mod tests {
         assert!(below.unlisted, "not claimed settled");
         assert_eq!(recovery.len(), 1, "{recovery:?}");
         assert!(recovery[0].contains("255"), "{recovery:?}");
+    }
+
+    /// 255 is the deepest a session can be, and it starts no child: the session
+    /// there is settled like any other, and looking for what it started finds
+    /// nothing to refuse. Only a log that names a session below it is edited.
+    #[test]
+    fn a_session_at_the_deepest_level_that_started_nothing_is_settled_without_a_warning() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+        leave(&store, &child, vec![Reaped::Stopped { pid: 5 }]);
+
+        let mut recovery = Vec::new();
+        let below = super::walk(
+            &store,
+            &root,
+            super::DEEPEST,
+            &mut std::collections::BTreeSet::new(),
+            &mut recovery,
+        );
+
+        assert!(recovery.is_empty(), "{recovery:?}");
+        assert!(!below.unlisted);
+        let [node] = &below.nodes[..] else {
+            panic!("the child is reported: {}", below.nodes.len());
+        };
+        assert_eq!(node.reaped, [Reaped::Stopped { pid: 5 }]);
+        assert!(!node.unsettled, "nothing it could have started is unknown");
+        assert!(node.children.is_empty());
     }
 
     /// A session whose own commands were stopped and whose log was read is still
