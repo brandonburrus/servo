@@ -73,10 +73,10 @@ pub use manager::{
 pub use manifest::{API_VERSION, Manifest};
 pub use palette::{Paint, Palette, Role, Tone};
 pub use plugin::{
-    Contributions, ExternalCommand, Plugin, PluginConfig, RegisteredCommand,
-    RegisteredContextPolicy, RegisteredExecutor, RegisteredExternalCommand, RegisteredFrontend,
-    RegisteredPrompt, RegisteredProvider, RegisteredRedactor, RegisteredSecretStore,
-    RegisteredSlashCommand, Registry,
+    Contributions, ExternalCommand, HostContext, Plugin, PluginConfig, PluginWarning,
+    RegisteredCommand, RegisteredContextPolicy, RegisteredExecutor, RegisteredExternalCommand,
+    RegisteredFrontend, RegisteredPrompt, RegisteredProvider, RegisteredRedactor,
+    RegisteredSecretStore, RegisteredSlashCommand, Registry,
 };
 #[cfg(unix)]
 pub use process::ProcessExecutor;

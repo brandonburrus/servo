@@ -195,6 +195,20 @@ pub trait SlashCommand: Send + Sync + 'static {
         &[]
     }
 
+    /// Whether this command gives way when another plugin's command already
+    /// holds one of its spellings.
+    ///
+    /// A command is normally claimed by name, and two plugins claiming one name
+    /// stop the build from starting. A command whose names come from the
+    /// workspace rather than the build, such as one per skill file in a
+    /// repository, cannot be known to be free: a file called `help` must not be
+    /// able to stop every session. Such a command returns `true`, and the host
+    /// drops it with a warning instead of refusing. Two commands that both yield
+    /// to nothing but each other are still a conflict.
+    fn yields(&self) -> bool {
+        false
+    }
+
     /// One line for `/help`.
     fn summary(&self) -> &str;
 
@@ -250,6 +264,21 @@ pub trait FrontendServices: Send + Sync {
     /// It is rendered the way a reply is, and it is not logged: a slash command
     /// talks to the person, not to the model.
     fn print(&self, markdown: &str);
+
+    /// Send `text` to the model as the next turn, once the command has returned.
+    ///
+    /// This is how a command hands the model something a person asked for, such as
+    /// a skill they invoked by name: the turn is queued the way a typed line is,
+    /// so the surface shows it in order and keeps track of it. It is not sent
+    /// while the command is still running, and a command that returns an error
+    /// sends nothing. The default refuses, for a surface that has no turn to
+    /// start.
+    fn submit(&self, text: String) -> Result<()> {
+        let _ = text;
+        Err(crate::Error::Invalid(
+            "this surface cannot send a turn from a command".to_owned(),
+        ))
+    }
 
     /// Ask one question and return what was typed.
     async fn ask(&self, question: &str) -> Result<String>;
@@ -350,5 +379,44 @@ mod tests {
     #[test]
     fn a_slash_command_cannot_be_cancelled_unless_it_says_so() {
         assert!(!Plain.cancellable());
+    }
+
+    /// A surface that implements only what the trait requires.
+    struct Bare;
+
+    #[async_trait]
+    impl FrontendServices for Bare {
+        fn print(&self, _: &str) {}
+
+        async fn ask(&self, _: &str) -> Result<String> {
+            Ok(String::new())
+        }
+
+        async fn pick(&self, _: &str, _: Vec<PickItem>) -> Result<Option<usize>> {
+            Ok(None)
+        }
+
+        fn manager(&self) -> Arc<dyn SessionManager> {
+            unreachable!("the test never asks for the manager")
+        }
+
+        async fn switch_to(&self, _: Arc<dyn SessionHandle>) -> Result<()> {
+            Ok(())
+        }
+
+        fn slash_docs(&self) -> Vec<CommandDoc> {
+            Vec::new()
+        }
+
+        fn quit(&self) {}
+    }
+
+    #[test]
+    fn a_surface_that_cannot_start_a_turn_refuses_to_submit() {
+        let error = Bare.submit("hello".to_owned()).unwrap_err();
+        assert!(
+            matches!(&error, crate::Error::Invalid(message) if message.contains("cannot send a turn")),
+            "{error}"
+        );
     }
 }
