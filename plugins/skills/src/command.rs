@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use servo_agent_sdk::{Command, CommandIo, CommandSpec, Error, Invocation, Result};
 use tokio::io::AsyncWriteExt;
 
-use crate::catalog::{Catalog, Skill};
+use crate::catalog::{Catalog, Shadowed, Skill};
 use crate::load;
 use crate::skill::one_line;
 
@@ -63,6 +63,20 @@ impl SkillCommand {
             .filter(|skill| self.audience == Audience::Person || skill.model_invocable)
     }
 
+    /// The passed-over skills this audience is told about. The model is not told of
+    /// one it may not load, nor of one held back that took the name from it: either
+    /// would name, with its path, a skill it is meant not to know exists.
+    fn visible_shadowed(&self) -> impl Iterator<Item = &Shadowed> {
+        self.catalog.shadowed.iter().filter(|shadowed| {
+            self.audience == Audience::Person
+                || (shadowed.model_invocable
+                    && self
+                        .catalog
+                        .find(&shadowed.name)
+                        .is_some_and(|winner| winner.model_invocable))
+        })
+    }
+
     fn list(&self, json: bool) -> String {
         if json {
             let mut text = serde_json::to_string(&self.listing()).unwrap_or_default();
@@ -87,7 +101,7 @@ impl SkillCommand {
                 "model_invocable": skill.model_invocable,
                 "user_invocable": skill.user_invocable,
             })).collect::<Vec<_>>(),
-            "shadowed": catalog.shadowed.iter().map(|shadowed| json!({
+            "shadowed": self.visible_shadowed().map(|shadowed| json!({
                 "name": shadowed.name,
                 "scope": shadowed.scope.as_str(),
                 "path": shadowed.dir.to_string_lossy(),
@@ -128,9 +142,9 @@ impl SkillCommand {
                 ));
             }
         }
-        if !catalog.shadowed.is_empty() {
+        if self.visible_shadowed().next().is_some() {
             out.push_str("\nshadowed (an earlier skill has the name):\n");
-            for shadowed in &catalog.shadowed {
+            for shadowed in self.visible_shadowed() {
                 out.push_str(&format!(
                     "- {} ({}) {} is shadowed by {}\n",
                     shadowed.name,
@@ -359,6 +373,71 @@ mod tests {
         }
     }
 
+    /// The model is not told of a skill it may not load by way of the one that
+    /// took its name, nor of a held-back one that lost its name to another.
+    #[tokio::test]
+    async fn the_model_is_not_told_of_a_held_back_skill_through_the_shadowed_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let open = skill_on_disk(tmp.path(), "open", Scope::Project);
+        let mut held = skill_on_disk(tmp.path(), "held", Scope::Project);
+        held.model_invocable = false;
+        let shadowed = |name: &str, model_invocable| Shadowed {
+            name: name.to_owned(),
+            scope: Scope::Global,
+            dir: PathBuf::from(format!("/home/u/.claude/skills/{name}")),
+            by: tmp.path().join(name),
+            model_invocable,
+        };
+        let mut catalog = catalog_of(vec![open, held]);
+        catalog.shadowed = vec![
+            shadowed("open", true),
+            // The winner is held back from the model, and so is its path.
+            shadowed("held", true),
+            // The one passed over is the held-back skill.
+            shadowed("open", false),
+        ];
+        let (_, json, _) = run_as(Audience::Model, catalog.clone(), &["ls", "--json"]).await;
+        let listing: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let said: Vec<(&str, &str)> = listing["shadowed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| {
+                (
+                    entry["name"].as_str().unwrap(),
+                    entry["path"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(said, [("open", "/home/u/.claude/skills/open")], "{json}");
+        let (_, table, _) = run_as(Audience::Model, catalog.clone(), &["ls"]).await;
+        assert!(table.contains("/home/u/.claude/skills/open "), "{table}");
+        assert!(!table.contains("skills/held"), "{table}");
+
+        // A person is told everything, as every other part of the listing is.
+        let (_, json, _) = run_as(Audience::Person, catalog, &["ls", "--json"]).await;
+        let listing: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(listing["shadowed"].as_array().unwrap().len(), 3, "{json}");
+    }
+
+    /// A model whose every shadowed entry is held back gets no heading for them.
+    #[tokio::test]
+    async fn the_model_gets_no_shadowed_heading_when_every_entry_is_hidden() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut held = skill_on_disk(tmp.path(), "held", Scope::Project);
+        held.model_invocable = false;
+        let mut catalog = catalog_of(vec![held]);
+        catalog.shadowed = vec![Shadowed {
+            name: "held".to_owned(),
+            scope: Scope::Global,
+            dir: PathBuf::from("/home/u/.claude/skills/held"),
+            by: tmp.path().join("held"),
+            model_invocable: true,
+        }];
+        let (_, table, _) = run_as(Audience::Model, catalog, &["ls"]).await;
+        assert!(!table.contains("shadowed"), "{table}");
+    }
+
     #[test]
     fn the_summary_fits_the_index_and_names_the_load_command() {
         let spec = SkillCommand::new(Arc::default(), Audience::Model).spec();
@@ -461,6 +540,7 @@ mod tests {
             scope: Scope::Global,
             dir: PathBuf::from("/home/u/.claude/skills/demo"),
             by: tmp.path().join("demo"),
+            model_invocable: true,
         }];
         catalog.skipped = vec![Skipped {
             dir: PathBuf::from("/home/u/.agents/skills/bad"),

@@ -82,6 +82,9 @@ pub(crate) struct Shadowed {
     pub(crate) dir: PathBuf,
     /// The directory of the skill that has the name.
     pub(crate) by: PathBuf,
+    /// Whether the skill passed over may be loaded by the model, which decides
+    /// whether the model may be told it exists.
+    pub(crate) model_invocable: bool,
 }
 
 /// A directory that holds a `SKILL.md` that could not be used.
@@ -163,6 +166,7 @@ pub(crate) fn discover(dirs: &Dirs) -> Catalog {
                         scope,
                         dir: found,
                         by: winner.dir.clone(),
+                        model_invocable: parsed.model_invocable,
                     }),
                     None => {
                         by_name.insert(
@@ -184,12 +188,18 @@ pub(crate) fn discover(dirs: &Dirs) -> Catalog {
     if !dirs.project_trusted
         && let Some(root) = &dirs.project_root
     {
+        // Counted by the directory a skill really is, and not the ones the global
+        // search already loaded: with the project root at the user's home the two
+        // lists overlap, and skills that loaded are not withheld.
         let found = dirs
             .project
             .iter()
             .flat_map(|dir| children(dir, &mut Vec::new()))
-            .filter(|entry| candidate(entry).is_some())
-            .count();
+            .filter_map(|entry| candidate(&entry))
+            .filter_map(|found| fs::canonicalize(found).ok())
+            .filter(|canonical| !seen_dirs.contains(canonical))
+            .collect::<HashSet<_>>()
+            .len();
         if found > 0 {
             catalog.withheld = Some(Withheld {
                 root: root.clone(),
@@ -364,6 +374,7 @@ mod tests {
                 scope: Scope::Global,
                 dir: user.path().join("review"),
                 by: repo.path().join("review"),
+                model_invocable: true,
             }]
         );
     }
@@ -493,6 +504,43 @@ mod tests {
                 root: PathBuf::from("/project"),
                 found: 2
             })
+        );
+    }
+
+    /// With the project at the user's home the project and global lists name the same
+    /// directories: what the global search loaded is not withheld, and a project
+    /// directory listed twice is counted once.
+    #[test]
+    fn an_untrusted_project_does_not_withhold_what_the_global_search_loaded() {
+        let home = tempfile::tempdir().unwrap();
+        let extra = tempfile::tempdir().unwrap();
+        write(home.path(), "mine/SKILL.md", &valid("mine"));
+        write(extra.path(), "theirs/SKILL.md", &valid("theirs"));
+        let same = dirs(
+            &[home.path().to_path_buf()],
+            &[home.path().to_path_buf()],
+            false,
+        );
+        let catalog = discover(&same);
+        assert_eq!(names(&catalog), ["mine"]);
+        assert_eq!(catalog.withheld, None, "nothing here was left out");
+
+        let twice = dirs(
+            &[home.path().to_path_buf()],
+            &[
+                home.path().to_path_buf(),
+                extra.path().to_path_buf(),
+                extra.path().to_path_buf(),
+            ],
+            false,
+        );
+        assert_eq!(
+            discover(&twice).withheld,
+            Some(Withheld {
+                root: PathBuf::from("/project"),
+                found: 1
+            }),
+            "only the one skill that did not load, once"
         );
     }
 

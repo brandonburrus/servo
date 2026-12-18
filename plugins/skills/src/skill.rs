@@ -12,6 +12,9 @@ const NAME_MAX: usize = 64;
 /// The longest `description` the specification allows.
 const DESCRIPTION_MAX: usize = 1024;
 
+/// The longest `compatibility` the specification allows.
+const COMPATIBILITY_MAX: usize = 500;
+
 /// The longest `argument-hint` that is shown whole. It sits in `/help`'s usage
 /// column, which has room for a few words and not for a description.
 const HINT_MAX: usize = 80;
@@ -52,6 +55,20 @@ pub(crate) fn parse(text: &str, dir_name: &str) -> Result<Parsed, String> {
         ));
     }
 
+    // Fields Servo does not read are still checked against the specification: a
+    // skill that breaks a rule is skipped for it, not quietly loaded.
+    if let Some(compatibility) = text_field(&front, "compatibility")? {
+        if compatibility.is_empty() {
+            return Err("`compatibility` is empty".to_owned());
+        }
+        if compatibility.chars().count() > COMPATIBILITY_MAX {
+            return Err(format!(
+                "`compatibility` is longer than {COMPATIBILITY_MAX} characters"
+            ));
+        }
+    }
+    check_metadata(&front)?;
+
     let argument_hint = text_field(&front, "argument-hint")?
         .map(|hint| one_line(&hint))
         .filter(|hint| !hint.is_empty())
@@ -90,12 +107,31 @@ fn text_field(front: &Map<String, Value>, key: &str) -> Result<Option<String>, S
     }
 }
 
-/// A field that is true or false. A value that is neither is an error rather than
-/// the default: `disable-model-invocation: ture` that quietly let the model
-/// invoke a skill its author meant to hold back would be the worse mistake.
+/// `metadata` is a mapping from names to text that Servo never reads. A list, or a
+/// value that is itself a list or a mapping, breaks the rule; a number or a
+/// boolean is the text it was written as, the way `version: 1.0` is written.
+fn check_metadata(front: &Map<String, Value>) -> Result<(), String> {
+    match front.get("metadata") {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::Object(entries))
+            if entries.values().all(|value| {
+                matches!(value, Value::String(_) | Value::Number(_) | Value::Bool(_))
+            }) =>
+        {
+            Ok(())
+        }
+        Some(_) => Err("`metadata` must be a mapping of names to text".to_owned()),
+    }
+}
+
+/// A field that is true or false, and the default only when it is absent. A value
+/// that is anything else, an empty one included, is an error rather than the
+/// default: `disable-model-invocation: ture`, or the same with nothing after it,
+/// that quietly let the model invoke a skill its author meant to hold back would
+/// be the worse mistake.
 fn flag(front: &Map<String, Value>, key: &str, default: bool) -> Result<bool, String> {
     match front.get(key) {
-        None | Some(Value::Null) => Ok(default),
+        None => Ok(default),
         Some(Value::Bool(value)) => Ok(*value),
         Some(Value::String(text)) if text.trim().eq_ignore_ascii_case("true") => Ok(true),
         Some(Value::String(text)) if text.trim().eq_ignore_ascii_case("false") => Ok(false),
@@ -498,18 +534,79 @@ mod tests {
     }
 
     #[test]
-    fn a_quoted_boolean_is_the_boolean_and_an_empty_value_is_the_default() {
+    fn a_quoted_boolean_is_the_boolean_and_only_an_absent_field_is_the_default() {
         let got = parsed(&skill(
             "name: demo\ndescription: d\ndisable-model-invocation: \"True\"\nuser-invocable: 'false'",
             "b",
         ));
         assert!(!got.model_invocable);
         assert!(!got.user_invocable);
-        let got = parsed(&skill(
-            "name: demo\ndescription: d\ndisable-model-invocation:\nuser-invocable:",
-            "b",
-        ));
+        let got = parsed(&skill("name: demo\ndescription: d", "b"));
         assert!(got.model_invocable && got.user_invocable);
+    }
+
+    /// A field with nothing after it is not `false`: a skill whose author meant to
+    /// hold it back from the model would be offered to it.
+    #[test]
+    fn an_empty_or_null_invocation_field_refuses_the_skill() {
+        for (field, value) in [
+            ("disable-model-invocation", ""),
+            ("disable-model-invocation", "null"),
+            ("disable-model-invocation", "~"),
+            ("user-invocable", ""),
+            ("user-invocable", "null"),
+        ] {
+            let problem = refused(&skill(
+                &format!("name: demo\ndescription: d\n{field}: {value}"),
+                "b",
+            ));
+            assert_eq!(
+                problem,
+                format!("`{field}` must be true or false"),
+                "{field}: {value:?}"
+            );
+        }
+    }
+
+    /// The specification's two optional fields are checked though Servo reads
+    /// neither.
+    #[test]
+    fn compatibility_and_metadata_follow_the_specification() {
+        let ok = |extra: &str| parsed(&skill(&format!("name: demo\ndescription: d\n{extra}"), "b"));
+        ok("compatibility: Needs git and network access");
+        ok(&format!("compatibility: {}", "x".repeat(COMPATIBILITY_MAX)));
+        ok("metadata:\n  author: example-org\n  version: 1.0\n  stable: true");
+        ok("metadata:");
+
+        let refused_with =
+            |extra: &str| refused(&skill(&format!("name: demo\ndescription: d\n{extra}"), "b"));
+        assert_eq!(
+            refused_with(&format!(
+                "compatibility: {}",
+                "x".repeat(COMPATIBILITY_MAX + 1)
+            )),
+            "`compatibility` is longer than 500 characters"
+        );
+        assert_eq!(
+            refused_with("compatibility: ''"),
+            "`compatibility` is empty"
+        );
+        assert_eq!(
+            refused_with("compatibility: [git]"),
+            "`compatibility` must be text"
+        );
+        for metadata in [
+            "metadata: [x]",
+            "metadata: text",
+            "metadata:\n  nested:\n    a: b",
+            "metadata:\n  list: [a, b]",
+        ] {
+            assert_eq!(
+                refused_with(metadata),
+                "`metadata` must be a mapping of names to text",
+                "{metadata}"
+            );
+        }
     }
 
     #[test]

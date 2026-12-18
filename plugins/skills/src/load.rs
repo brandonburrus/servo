@@ -13,8 +13,11 @@ pub(crate) const BODY_LINES: usize = 200;
 /// How many other files a load lists.
 const FILES_MAX: usize = 100;
 
-/// How many files the walk looks at before it stops counting.
-const WALK_MAX: usize = 1000;
+/// How many directory entries the walk looks at before it stops, files and
+/// directories alike. A load reads the disk on the thread that is waiting for it,
+/// so what a skill directory holds cannot be allowed to decide how long that is: a
+/// tree of empty directories costs what a tree of files does.
+const VISIT_MAX: usize = 2000;
 
 /// The text a load prints for `skill`, read from disk now.
 ///
@@ -45,17 +48,31 @@ pub(crate) fn render(skill: &Skill) -> Result<String, String> {
     }
     out.push_str(&format!("Full skill path: {}\n", skill.dir.display()));
 
-    let (files, more) = other_files(&skill.dir);
-    if !files.is_empty() {
+    let listing = other_files(&skill.dir, VISIT_MAX);
+    if !listing.files.is_empty() || listing.stopped {
         out.push_str("\nOther skill files:\n");
-        for file in &files {
+        for file in &listing.files {
             out.push_str(&format!("- ./{file}\n"));
         }
-        if more > 0 {
-            out.push_str(&format!("- ... and {more} more\n"));
+        // A walk that stopped early has not counted everything, so what it says
+        // is a floor and not a total.
+        match (listing.more, listing.stopped) {
+            (0, false) => {}
+            (0, true) => out.push_str("- ... and more, not counted\n"),
+            (more, false) => out.push_str(&format!("- ... and {more} more\n")),
+            (more, true) => out.push_str(&format!("- ... and at least {more} more\n")),
         }
     }
     Ok(out)
+}
+
+/// The other files of a skill, as far as the walk went.
+struct Listing {
+    files: Vec<String>,
+    /// How many files there were past the ones listed, among those the walk saw.
+    more: usize,
+    /// Whether the walk ran out of its budget before it had seen everything.
+    stopped: bool,
 }
 
 /// The files a skill carries besides its `SKILL.md`, relative to its directory.
@@ -63,40 +80,65 @@ pub(crate) fn render(skill: &Skill) -> Result<String, String> {
 /// Depth first with each directory's entries sorted by name, so the listing is the
 /// same every time. Hidden entries and `node_modules` are not listed, and a linked
 /// directory is not entered: a link could lead anywhere, and the walk must end.
-/// The second value counts the files past the list, as far as the walk got.
-fn other_files(dir: &Path) -> (Vec<String>, usize) {
-    let mut found = Vec::new();
-    walk(dir, &PathBuf::new(), &mut found);
-    let more = found.len().saturating_sub(FILES_MAX);
-    found.truncate(FILES_MAX);
-    (found, more)
+/// The walk looks at no more than `budget` entries. It stops when they are used,
+/// and a tree it did not finish lists whichever files it reached first.
+fn other_files(dir: &Path, budget: usize) -> Listing {
+    let mut walk = Walk {
+        found: Vec::new(),
+        left: budget,
+        stopped: false,
+    };
+    walk.visit(dir, &PathBuf::new());
+    let more = walk.found.len().saturating_sub(FILES_MAX);
+    walk.found.truncate(FILES_MAX);
+    Listing {
+        files: walk.found,
+        more,
+        stopped: walk.stopped,
+    }
 }
 
-fn walk(root: &Path, relative: &Path, found: &mut Vec<String>) {
-    let Ok(entries) = fs::read_dir(root.join(relative)) else {
-        return;
-    };
-    let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
-    entries.sort_by_key(std::fs::DirEntry::file_name);
-    for entry in entries {
-        if found.len() >= WALK_MAX {
+struct Walk {
+    found: Vec<String>,
+    /// How many more entries the walk may look at.
+    left: usize,
+    stopped: bool,
+}
+
+impl Walk {
+    fn visit(&mut self, root: &Path, relative: &Path) {
+        let Ok(entries) = fs::read_dir(root.join(relative)) else {
             return;
+        };
+        // No more are read from a directory than there is budget left for, so a
+        // directory of a million entries costs what the budget does.
+        let mut entries: Vec<_> = entries.filter_map(Result::ok).take(self.left + 1).collect();
+        if entries.len() > self.left {
+            entries.truncate(self.left);
+            self.stopped = true;
         }
+        self.left -= entries.len();
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in entries {
+            self.entry(root, relative, &entry);
+        }
+    }
+
+    fn entry(&mut self, root: &Path, relative: &Path, entry: &fs::DirEntry) {
         let name = entry.file_name();
         let text = name.to_string_lossy();
         if text.starts_with('.') || text == "node_modules" {
-            continue;
+            return;
         }
         let path = relative.join(&name);
         let Ok(kind) = entry.file_type() else {
-            continue;
+            return;
         };
         if kind.is_dir() {
-            walk(root, &path, found);
+            self.visit(root, &path);
         } else if relative.as_os_str().is_empty() && text == SKILL_FILE {
-            continue;
         } else if kind.is_file() || (kind.is_symlink() && root.join(&path).is_file()) {
-            found.push(path.to_string_lossy().replace('\\', "/"));
+            self.found.push(path.to_string_lossy().replace('\\', "/"));
         }
     }
 }
@@ -250,6 +292,82 @@ mod tests {
         assert!(out.contains("- ./f/099.txt\n"));
         assert!(!out.contains("100.txt"));
         assert!(out.ends_with("- ... and 30 more\n"), "{out}");
+    }
+
+    /// The walk is bounded by what it looks at, so a tree of empty directories, or
+    /// one directory of a great many entries, ends it as a tree of files does, and
+    /// what it says then is a floor and not a total.
+    #[test]
+    fn a_walk_is_bounded_by_the_entries_it_visits_not_the_files_it_finds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("demo");
+        for n in 0..50 {
+            fs::create_dir_all(root.join(format!("empty-{n:02}/deeper"))).unwrap();
+        }
+        fs::write(root.join("zzz.txt"), "").unwrap();
+        let listing = other_files(&root, 10);
+        assert!(listing.stopped);
+        assert!(
+            listing.files.is_empty(),
+            "the budget went to directories with nothing in them: {:?}",
+            listing.files
+        );
+
+        let whole = other_files(&root, 1_000);
+        assert!(!whole.stopped);
+        assert_eq!(whole.files, ["zzz.txt"]);
+    }
+
+    #[test]
+    fn a_wide_directory_is_not_read_past_the_budget() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("demo");
+        fs::create_dir_all(&root).unwrap();
+        for n in 0..40 {
+            fs::write(root.join(format!("{n:02}.txt")), "").unwrap();
+        }
+        let listing = other_files(&root, 25);
+        assert!(listing.stopped);
+        assert_eq!(listing.files.len(), 25, "{:?}", listing.files);
+        let exact = other_files(&root, 40);
+        assert!(!exact.stopped, "a budget the tree fits in is not exhausted");
+        assert_eq!(exact.files.len(), 40);
+    }
+
+    /// A listing that stopped early says it did, whether or not it had files to
+    /// show, and a total it did not reach is a floor.
+    #[test]
+    fn a_listing_that_stopped_early_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut files = vec![("SKILL.md".to_owned(), skill_md("b"))];
+        files.extend((0..VISIT_MAX + 50).map(|n| (format!("f/{n:04}.txt"), String::new())));
+        let pairs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_str()))
+            .collect();
+        let skill = make(tmp.path(), &pairs);
+        let out = render(&skill).unwrap();
+        assert_eq!(out.matches("\n- ./f/").count(), 100);
+        assert!(out.contains("- ... and at least "), "{out}");
+        assert!(
+            !out.contains("and 100 more"),
+            "an exact total is not claimed: {out}"
+        );
+
+        let hollow_home = tempfile::tempdir().unwrap();
+        let empty = hollow_home.path().join("demo");
+        for n in 0..(VISIT_MAX + 5) {
+            fs::create_dir_all(empty.join(format!("d{n:04}"))).unwrap();
+        }
+        fs::create_dir_all(&empty).unwrap();
+        fs::write(empty.join("SKILL.md"), skill_md("b")).unwrap();
+        let hollow = Skill::new("demo", "d", Scope::Global, empty);
+        assert!(
+            render(&hollow)
+                .unwrap()
+                .ends_with("- ... and more, not counted\n"),
+            "no files found, and the walk says it did not finish"
+        );
     }
 
     #[test]
