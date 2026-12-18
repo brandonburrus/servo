@@ -1,0 +1,100 @@
+---
+title: Hooks
+description: "Hook points, priorities, outcomes, per-session state, and failure handling."
+order: 40
+---
+
+A plugin observes or changes a session by implementing the `Hook` trait and registering it with `Registry::hook`.
+
+## Hooks
+
+```rust
+pub trait Hook: Send + Sync + 'static {
+    fn point(&self) -> HookPoint;
+    fn priority(&self) -> i32 { 0 }
+    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx)
+        -> Result<HookOutcome>;
+}
+```
+
+A hook handles one `HookPoint` and is called in ascending priority, then by
+plugin id.
+
+| Point | Wire name | Fires |
+|---|---|---|
+| `SessionStart` | `session_start` | Before a session's first turn, or when `/reload` adds the plugin to a started session. |
+| `SessionEnd` | `session_end` | A started session ends, or `/reload` removes the plugin from it. |
+| `TurnStart` | `turn_start` | A user turn begins. |
+| `UserMessage` | `user_message` | The user's message is recorded. |
+| `ModelRequest` | `model_request` | Before a request is encoded; can edit messages, tools, prompt, params, or reasoning effort. |
+| `ModelResponse` | `model_response` | After a reply is parsed. |
+| `ToolBefore` | `tool_before` | Before a tool call runs; may deny it. |
+| `ToolAfter` | `tool_after` | After a tool finishes; can replace output text. |
+
+`HookOutcome` is `Continue`, `Stop { reason }` (ends the turn with reason
+`stopped`), or `Deny { reason }` (refuses the tool call; the `tool.vetoed`
+event carries the plugin and reason).
+
+`SessionCtx` gives `session_id()`, `cwd()`, `plugin()`, and
+`with_state::<T, R>(|state| …)` for per-session plugin state keyed by plugin id
+and type. The closure is synchronous; do not await inside it.
+
+An error, panic, or timeout in a hook disables all hooks owned by that plugin
+for the rest of the session, records `plugin.error`, and lets the turn continue
+as `Continue`. The timeout is `<plugin-id>.hook_timeout_s`, default 5 seconds.
+
+A `/reload` keeps both: plugin state and disabled hooks belong to the session,
+not to the reloaded plugin set, and a plugin removed and added back finds the
+state it left. In a session that has started, a plugin the reload adds gets
+`session_start`, and one it removes gets `session_end` with reason `completed`,
+so each plugin sees a matching pair.
+
+A `ModelRequest` hook receives the canonical request and may set or clear
+`reasoning_effort` alongside editing messages, tools, the prompt, and params.
+After all hooks run, the loop validates the post-hook effort against the model's
+declared levels and the encoder. A refused effort ends the turn with an error
+and no request is sent.
+
+`BashOutput::set_text` updates a command's returned text and recomputes its
+line and byte counts unless the output is truncated or binary.
+
+## Related
+
+- [Plugin SDK](/reference/plugin-sdk/)
+- [Servo Events](/reference/servo-events/)
+- [Errors](/reference/plugin-sdk/errors/)
+
+## Example
+
+A `ToolBefore` hook that refuses a command containing `sudo`:
+
+```rust
+use async_trait::async_trait;
+use servo_agent_sdk::{
+    Hook, HookEvent, HookOutcome, HookPoint, Result, SessionCtx,
+};
+
+struct NoSudo;
+
+#[async_trait]
+impl Hook for NoSudo {
+    fn point(&self) -> HookPoint {
+        HookPoint::ToolBefore
+    }
+
+    async fn call(
+        &self,
+        event: &mut HookEvent<'_>,
+        _ctx: &SessionCtx,
+    ) -> Result<HookOutcome> {
+        if let HookEvent::ToolBefore { call } = event
+            && call.args.command.split_whitespace().any(|word| word == "sudo")
+        {
+            return Ok(HookOutcome::Deny {
+                reason: "sudo is not allowed in this session".to_owned(),
+            });
+        }
+        Ok(HookOutcome::Continue)
+    }
+}
+```
