@@ -24,6 +24,7 @@ use servo_agent_sdk::{
 use crate::app;
 use crate::args::{Fail, Resume};
 use crate::assemble::{self, Built, Installed, Opening, Request};
+use crate::config;
 use crate::logging::LoggingCell;
 use crate::plugins;
 use crate::sessions;
@@ -322,11 +323,23 @@ impl Sessions {
         name: &str,
         enabled: bool,
     ) -> Result<servo_agent_sdk::PluginToggle> {
+        self.toggle(session, name, enabled).map_err(failed)
+    }
+
+    /// [`Sessions::toggle_plugin`], keeping the hint apart for a caller that
+    /// reports it on its own.
+    fn toggle(
+        &self,
+        session: Option<&Arc<dyn SessionHandle>>,
+        name: &str,
+        enabled: bool,
+    ) -> std::result::Result<servo_agent_sdk::PluginToggle, Fail> {
         // What this manager keeps about the session asking, when one is and this
         // manager opened it.
         let live = match session {
             Some(handle) => self
-                .registry()?
+                .registry()
+                .map_err(|error| Fail::new(error.to_string(), "this is a bug in servo"))?
                 .get(&handle.id())
                 .filter(|registered| registered.holds(handle))
                 .map(|registered| {
@@ -342,11 +355,9 @@ impl Sessions {
             .or_else(|| self.cwd.clone());
         let policy = self.policy();
         let frontend = self.frontend.clone();
-        let sources = app::sources_at(cwd.as_deref(), policy).map_err(failed)?;
-        let setup = servo_agent_core::load_prompt_config(&sources)
-            .map_err(|error| failed(app::fail_from(error)))?;
-        let set = plugins::load_unvalidated(&setup)
-            .map_err(|error| failed(Fail::new(error.problem(), error.hint())))?;
+        let sources = app::sources_at(cwd.as_deref(), policy)?;
+        let setup = servo_agent_core::load_prompt_config(&sources).map_err(app::fail_from)?;
+        let set = plugins::load_unvalidated(&setup).map_err(app::fail_plugin)?;
         let selected_model = session.map(|handle| handle.model());
         let selected_model = selected_model
             .as_deref()
@@ -403,7 +414,13 @@ impl Sessions {
                 Ok(set)
             },
         )
-        .map_err(|error| failed(Fail::new(error.problem(), error.hint())))
+        .map_err(app::fail_plugin)
+    }
+
+    /// The sources a config command reads and writes: the user file this process
+    /// resolved, whatever workspace the surface is in.
+    fn config_sources(&self) -> std::result::Result<servo_agent_core::Sources, Fail> {
+        Ok(servo_agent_core::Sources::from_process()?)
     }
 }
 
@@ -539,6 +556,29 @@ impl SessionManager for Sessions {
         enabled: bool,
     ) -> Result<servo_agent_sdk::PluginToggle> {
         self.toggle_plugin(Some(session), name, enabled)
+    }
+
+    fn config_list(&self) -> Result<Vec<servo_agent_sdk::ConfigEntry>> {
+        let sources = self.config_sources().map_err(failed)?;
+        config::entries(&sources).map_err(failed)
+    }
+
+    fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>> {
+        let sources = self.config_sources().map_err(failed)?;
+        config::get(&sources, key).map_err(failed)
+    }
+
+    fn config_set(&self, key: &str, value: &str) -> Result<servo_agent_sdk::ConfigChange> {
+        let sources = self.config_sources().map_err(failed)?;
+        config::set(&sources, key, value, |id, enabled| {
+            self.toggle(None, id, enabled)
+        })
+        .map_err(failed)
+    }
+
+    fn config_unset(&self, key: &str) -> Result<servo_agent_sdk::ConfigChange> {
+        let sources = self.config_sources().map_err(failed)?;
+        config::unset(&sources, key, |id, enabled| self.toggle(None, id, enabled)).map_err(failed)
     }
 
     fn slash_commands(

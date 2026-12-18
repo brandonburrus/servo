@@ -10,7 +10,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use jsonc_parser::cst::{CstContainerNode, CstInputValue, CstNode, CstRootNode};
+use jsonc_parser::cst::{CstContainerNode, CstInputValue, CstNode, CstObject, CstRootNode};
 use serde_json::{Map, Value};
 
 use super::error::ConfigError;
@@ -191,6 +191,20 @@ fn edit_text(
                     "wrap the settings in `{ }`".to_owned(),
                 )
             })?;
+            // An object a property is added to is laid out one property per
+            // line, and so is every object around it: a new block inside a
+            // one-line `{ "local": { ... } }` would otherwise open mid-line.
+            if !holds(&object, key) {
+                object.ensure_multiline();
+                let mut around = object.clone();
+                for segment in parents {
+                    let Some(child) = around.object_value(segment) else {
+                        break;
+                    };
+                    child.ensure_multiline();
+                    around = child;
+                }
+            }
             for (depth, segment) in parents.iter().enumerate() {
                 object = match object.get(segment) {
                     None => object
@@ -236,6 +250,21 @@ fn edit_text(
         out.push('\n');
     }
     Ok(if bom { format!("\u{feff}{out}") } else { out })
+}
+
+/// Whether every segment of `key` is already a property under `root`.
+fn holds(root: &CstObject, key: &[String]) -> bool {
+    let Some((last, parents)) = key.split_last() else {
+        return false;
+    };
+    let mut object = root.clone();
+    for segment in parents {
+        match object.object_value(segment) {
+            Some(child) => object = child,
+            None => return false,
+        }
+    }
+    object.get(last).is_some()
 }
 
 /// The CST's own value type for `value`.
@@ -339,6 +368,23 @@ mod tests {
             files::parse_jsonc(&replaced).unwrap().unwrap(),
             json!({"bash": {"env_strip": ["B", "C"]}})
         );
+    }
+
+    #[test]
+    fn a_property_added_inside_one_line_objects_opens_them_all() {
+        let text = "{\n  \"providers\": { \"local\": { \"base_url\": \"x\", }, }, // p\n}\n";
+        let updated = set(
+            text,
+            &["providers", "local", "models", "m", "context_window"],
+            json!(9),
+        );
+        assert_eq!(
+            updated,
+            "{\n  \"providers\": {\n    \"local\": {\n      \"base_url\": \"x\",\n      \"models\": {\n        \"m\": {\n          \"context_window\": 9\n        }\n      },\n    },\n  }, // p\n}\n"
+        );
+        // Replacing a value that is there keeps a one-line object on one line.
+        let replaced = set("{ \"a\": { \"b\": 1 } }", &["a", "b"], json!(2));
+        assert_eq!(replaced, "{ \"a\": { \"b\": 2 } }");
     }
 
     #[test]

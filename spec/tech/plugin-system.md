@@ -300,8 +300,24 @@ pub trait SessionManager: Send + Sync + 'static {
     /// installs them, and `None` keeps the frontend's own.
     fn slash_commands(&self, session: &Arc<dyn SessionHandle>)
         -> Option<Vec<Arc<dyn SlashCommand>>>;
+    /// The user config file only (`F89`): every leaf, one key, or a write that
+    /// validates the whole candidate file first and says when a running servo
+    /// applies it. Each defaults to a refusal for a manager without config access.
+    fn config_list(&self) -> Result<Vec<ConfigEntry>>;
+    fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>>;
+    fn config_set(&self, key: &str, value: &str) -> Result<ConfigChange>;  // value: JSON, else text
+    fn config_unset(&self, key: &str) -> Result<ConfigChange>;
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
 }
+
+pub struct ConfigEntry { pub key: String, pub value: serde_json::Value }  // key as typed
+pub struct ConfigChange {
+    pub key: String,
+    pub config_path: Option<String>,
+    pub changed: bool,                     // false: the file already held that state
+    pub apply: ConfigApply,
+}
+pub enum ConfigApply { Reload, NextSession, Restart }  // "after /reload", "next session", "restart"
 
 pub struct Presentation {
     pub commands: CommandLevel,            // how much of a command the surface shows

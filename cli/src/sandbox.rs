@@ -18,8 +18,9 @@ pub(crate) fn status(json_output: bool) -> Result<u8, Fail> {
             "check the user and project config files",
         )
     })?;
-    let setup: SandboxSetup = load_sandbox_config(&sources)
-        .map_err(|error| Fail::new(error.problem().to_owned(), error.hint().to_owned()))?;
+    // The source stays in the line: a problem in a file, `$SERVO_*`, or `-c`
+    // has to say which, or the reader cannot find what to fix.
+    let setup: SandboxSetup = load_sandbox_config(&sources).map_err(crate::app::fail_from)?;
     let set = servo_agent_core::PluginSet::load(
         &plugins::builtins(),
         &setup.plugins,

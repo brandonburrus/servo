@@ -7,6 +7,7 @@ mod app;
 mod args;
 mod assemble;
 mod child;
+mod config;
 mod headless;
 mod hint;
 mod inspect;
@@ -54,15 +55,26 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
         return as_command(&name, &argv);
     }
     let access = args::Access::from_env();
-    let command = match args::parse(std::env::args_os().skip(1)) {
-        Ok(command) => command,
-        Err(fail) => return usage(fail),
-    };
+    let args::Invocation { overrides, command } =
+        match args::parse_invocation(std::env::args_os().skip(1)) {
+            Ok(invocation) => invocation,
+            Err(fail) => return usage(fail),
+        };
     // Refused before config, credentials, or a runtime can be read: an agent
     // reaching for an interactive surface gets an immediate error.
-    if let Some(fail) = access.denied(&command) {
+    if let Some(fail) = access
+        .denied(&command)
+        .or_else(|| access.denies_overrides(&overrides))
+    {
         return usage(fail);
     }
+    if matches!(command, Command::Config(_)) && !overrides.is_empty() {
+        return usage(Fail::new(
+            "`-c` does not apply to `servo config`",
+            "`-c` changes one run; `servo config` reads and writes the user config file",
+        ));
+    }
+    servo_agent_core::set_config_overrides(overrides);
     match command {
         Command::Help(topic) => {
             print!("{}", style::stdout(args::help(topic, access)));
@@ -134,6 +146,10 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
                 Err(fail) => usage(fail),
             }
         }
+        Command::Config(config_args) => match config::run(config_args) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Session(SessionArgs::Ls { all, json }) => match sessions::ls(all, json) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),

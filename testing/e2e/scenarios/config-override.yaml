@@ -1,0 +1,44 @@
+# `-c` sets a key for one run: it outranks `SERVO_MODEL` (which the harness sets
+# to `mock/scenario`), it draws the command block at the level it names, and the
+# next run without it is back on the configured values. A bad override is a
+# usage error, and the agent's bash tool cannot pass one at all.
+reply:
+  - assert:
+      body: '"model":\s*"overridden"'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo hi from bash"
+          description: "Print a line"
+  - text: "the override ran"
+  - assert:
+      body: '"model":\s*"scenario"'
+    text: "back on the config"
+actions:
+  - run:
+      - "-c"
+      - "model.default=mock/overridden"
+      - "-c"
+      - "tui.bash_verbosity=description"
+      - "run"
+      - "echo hi"
+  - run: ["run", "again"]
+  - run: ["-c", "tui.bash_verbosity=loud", "run", "never sent"]
+  - run: ["-c", "tui.bash_verbosity=output", "run", "never sent"]
+    env: { SERVO_BASH: "1" }
+  - run: ["-c", "tui.bash_verbosity=output", "config", "list"]
+expect:
+  requests: 3
+  processes:
+    - exit: 0
+      stdout_contains: ["the override ran"]
+      stderr_contains: ["$ Print a line\n"]
+      stderr_absent: ["> echo hi from bash"]
+    - exit: 0
+      stdout_contains: ["back on the config"]
+    - exit: 2
+      stderr_contains: ["Error: -c "]
+    - exit: 2
+      stderr_contains: ["Error: -c is not available from a bash tool call"]
+    - exit: 2
+      stderr_contains: ["Error: -c does not apply to servo config"]

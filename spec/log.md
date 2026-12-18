@@ -2,6 +2,16 @@
 
 ## 2026-12-18
 
+- Implemented configuration commands (`F89`, `S285`, `S286`, `S287`, `S325`,
+  [ADR-0021](adr/0021-config-commands-and-overrides.md)): `servo config
+  get|set|list|unset|edit` reads and writes only the user config file, editing one
+  key through jsonc-parser's CST so comments and formatting survive, validating
+  the whole candidate file before a write, and reporting when a running servo
+  applies each change (`after /reload`, `next session`, `restart`). A global
+  `-c key=value` overrides a key for one invocation, above the environment and
+  below the dedicated flags. Both are refused under `SERVO_BASH`. `servo sandbox
+  status` now names the source of a config error. Updated the config, surfaces,
+  and architecture specs and the roadmap.
 - `/compact` can be cancelled: `SlashCommand::cancellable` (default `false`) lets a person
   cancel a slow command with Esc or Ctrl-C, the terminal surface races such a command
   against a wait that keeps drawing and drops it on a cancel (which stops the summarizer

@@ -299,6 +299,18 @@ pub(crate) fn ls(json: bool) -> Result<u8, Fail> {
 
 /// `servo plugin enable|disable <name>`.
 pub(crate) fn set(name: &str, enabled: bool, json: bool) -> Result<u8, Fail> {
+    let toggle = toggle(name, enabled)?;
+    if json {
+        println!("{}", toggle_json(&toggle));
+    } else {
+        print!("{}", render_toggle(&toggle, enabled));
+    }
+    Ok(0)
+}
+
+/// Enable or disable one plugin in the user config, refused as
+/// `servo plugin enable|disable` refuses it, without printing anything.
+pub(crate) fn toggle(name: &str, enabled: bool) -> Result<PluginToggle, Fail> {
     let sources = Sources::from_process()
         .map_err(crate::app::fail_from)?
         .with_project_config(servo_agent_core::ProjectConfigPolicy::RequireTrust);
@@ -329,12 +341,7 @@ pub(crate) fn set(name: &str, enabled: bool, json: bool) -> Result<u8, Fail> {
         },
     )
     .map_err(|error| Fail::new(error.problem(), error.hint()))?;
-    if json {
-        println!("{}", toggle_json(&toggle));
-    } else {
-        print!("{}", render_toggle(&toggle, enabled));
-    }
-    Ok(0)
+    Ok(toggle)
 }
 
 /// Load the plugin set without checking the selected provider and executor.
@@ -354,6 +361,18 @@ pub(crate) fn load_set(
     enabling: bool,
 ) -> Result<PluginSet, PluginError> {
     load_settings(&setup.plugins, &setup.runtime, enabling)
+}
+
+/// Check plugin settings a config edit would produce: every plugin's own
+/// settings, and the provider and executor selections against what registers.
+///
+/// An external program that cannot run is not refused here, as for a disable:
+/// an edit that leaves such a plugin alone must still be writable.
+pub(crate) fn check_settings(
+    settings: &servo_agent_core::PluginSettings,
+    runtime: &servo_agent_core::RuntimeSelection,
+) -> Result<(), PluginError> {
+    load_settings(settings, runtime, false).map(|_| ())
 }
 
 /// The set a toggle produces, validated. Turning a plugin off has to work while

@@ -37,6 +37,12 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo secret rm <name>` | Delete the secret (`remove`/`delete` aliases) and report whether it existed |
 | `servo provider [ls\|show\|add\|remove\|test]` | Planned: inspect the resolved providers, and add or remove `providers.<name>`, keeping keys in the keychain |
 | `servo plugin [ls\|enable <name>\|disable <name>] [--json]` | List the plugins this build links, in load order, with whether the settings left each on and every contribution kind (commands, hooks, prompts, slash commands, frontends, secret stores, redactors, executors, providers, context policies, external commands); `ls` is the default sub-command. `enable` removes `<name>.disabled` and `disable` writes `<name>.disabled = true` in the user config with a surgical JSONC edit, report the resulting row/contributions, and name whether the change applies after `/reload` or in the next session. Unknown and required plugins are refused before writing; so is disabling the active frontend, a provider/executor/context policy in use, or the secret store a provider in use reads its key from, naming the cost. `enable` and `disable` are refused under `SERVO_BASH`. Errors are the standard `error:`/`hint:` pair with exit 2. |
+| `servo config [list\|ls] [--json]` | List every leaf key the user config file sets (`SERVO_CONFIG`, otherwise `<servo_home>/config.json`) as a `KEY`/`VALUE` table with JSON values, sorted, or one `{"key","value"}` object per line with `--json`; `list` is the default sub-command. Only the user file: project files, the environment, and `-c` are not shown. A file that sets nothing says so in one line (nothing with `--json`) |
+| `servo config get <key>` | Print the value the user file sets at the key: a string raw, anything else as compact JSON. Not set: no output, exit 1. A key this build does not read: exit 2 naming the keys its block accepts |
+| `servo config set <key> <value>` | Set one key in the user file, keeping comments, trailing commas, and key order, creating missing blocks and the file (`0600`, directories `0700`). The value is JSON when it parses and text otherwise; a value starting with `-` is still the value. The whole candidate file is validated before the write, and a refusal leaves it untouched (`Hint: …; nothing was written`). Prints `Set <key> in <path>` and `Applies: after /reload\|next session\|restart`, which is when a running servo applies it; a new `servo` reads it at once. `<plugin>.disabled` is `servo plugin enable\|disable`, with its refusals |
+| `servo config unset <key>` | Remove one key, keeping everything else, the block it was in included; an absent key says it was not set (exit 0), and an unknown absent key exits 2. Reported as `set` is |
+| `servo config edit` | Open a draft of the user file (beside it, `0600`) in `$VISUAL`, else `$EDITOR`, run through `sh` so an editor with arguments works. A nonzero exit leaves the config untouched (exit 2); an unchanged draft says so; a draft that does not validate, or a config that changed while the editor was open, is refused and the draft is kept and named. No lock is held while the editor runs. On success prints `Wrote <path>` and one `Applies:` line per timing with the changed keys |
+| `servo -c <key>=<value> [-c …] [command]` | Override one config key for this invocation, above the environment and below the dedicated flags; repeatable, in order, before the command. Refused with `servo config` |
 | `servo sandbox [status] [--json]` | Show the configured executor, availability, enforced network policy and allowlist, writable and protected paths, egress broker (`per-session loopback` without starting one), hosted-boundary note, and escalation grants; `status` is the default sub-command and `--json` prints one versioned object (`schema_version: 1`). Read-only, and needs no session |
 | `servo run [-r\|--resume[=ID]] [--effort LEVEL\|--thinking LEVEL] <task\|->` | Continue a stored session headlessly, with `-r`/`--resume` alone meaning the latest one in this directory |
 
@@ -92,11 +98,12 @@ resume. A missing feature and a typo must not look alike.
 When `SERVO_BASH` is set, the process was started by a command the agent's bash tool
 spawned. Commands that would cause the agent trouble or expose sensitive information
 are hidden from help and refused immediately, before configuration or a surface is
-read: bare `servo`, `servo session resume`, every `servo secret` and
-`servo trust` command, and `servo plugin enable|disable` (each including its help
-pages) exit 2 with an `error:`/`hint:` pair. The root help omits the `secret` and
-`trust` rows and offers `plugin` for listing only, and `servo plugin --help`
-omits `enable` and `disable`. `servo plugin ls` stays available. `servo run --approve always` is refused the same way, so a command cannot widen its own run's sandbox; `--approve never` is accepted. The
+read: bare `servo`, `servo session resume`, every `servo secret`, `servo trust`,
+and `servo config` command, and `servo plugin enable|disable` (each including its help
+pages) exit 2 with an `error:`/`hint:` pair, and so does any `-c` override, so a
+command cannot rerun `servo` with its own sandbox or endpoint. The root help omits
+the `secret`, `trust`, and `config` rows and the `-c` option and offers `plugin`
+for listing only, and `servo plugin --help` omits `enable` and `disable`. `servo plugin ls` stays available. `servo run --approve always` is refused the same way, so a command cannot widen its own run's sandbox; `--approve never` is accepted. The
 marker is an implicit guardrail, not a security boundary: a command can unset the
 variable, and keeping an agent out of something it must not reach is the executor's
 job. Sensitive command output is redacted before the model sees it (see Quality).
