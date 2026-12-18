@@ -10,8 +10,13 @@ use std::path::Path;
 
 use globset::{Glob, GlobBuilder, GlobMatcher};
 
+use crate::files;
+
 /// Directory entries one rule directory may contribute before the walk stops.
 const WALK_LIMIT: usize = 5_000;
+/// How much of one rule file is read. Front matter and the part of the body that
+/// can ever be shown fit well inside it, and a huge file costs no more than this.
+const RULE_READ_LIMIT: usize = 64 * 1024;
 
 /// Which editor's convention a directory of rules follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,7 +54,10 @@ pub(crate) struct Rule {
     /// Relative to the workspace root, `/`-separated.
     pub(crate) path: String,
     pub(crate) mode: Mode,
+    /// The start of the body, within [`RULE_READ_LIMIT`].
     pub(crate) body: String,
+    /// How long the whole body is, so a cut one can say so.
+    pub(crate) body_total: u64,
 }
 
 impl Rule {
@@ -75,41 +83,44 @@ pub(crate) struct Problem {
 /// rules is the usual case, not a mistake. A file that cannot be parsed is
 /// reported instead of failing the load, so one bad rule cannot hide the others.
 pub(crate) fn load(root: &Path, dirs: &[String], kind: Kind) -> (Vec<Rule>, Vec<Problem>) {
-    let mut files = Vec::new();
+    let mut found = Vec::new();
     for dir in dirs {
-        walk(&root.join(dir), kind, &mut files);
+        walk(root, &root.join(dir), kind, &mut found);
     }
-    files.sort();
-    files.dedup();
+    found.sort();
+    found.dedup();
     let mut rules = Vec::new();
     let mut problems = Vec::new();
-    for file in files {
+    for file in found {
         let path = file
             .strip_prefix(root)
             .unwrap_or(&file)
             .to_string_lossy()
             .replace('\\', "/");
-        match fs::read(&file) {
-            Err(error) => problems.push(Problem {
+        match files::read_prefix(&file, RULE_READ_LIMIT) {
+            None => problems.push(Problem {
                 path,
-                reason: error.to_string(),
+                reason: "not readable text".to_owned(),
             }),
-            Ok(bytes) => match String::from_utf8(bytes) {
-                Err(_) => problems.push(Problem {
+            Some((text, total)) => match parse(&text, kind) {
+                Ok((mode, body, front)) => rules.push(Rule {
                     path,
-                    reason: "not valid UTF-8".to_owned(),
+                    mode,
+                    body,
+                    body_total: total.saturating_sub(front as u64),
                 }),
-                Ok(text) => match parse(&text, kind) {
-                    Ok((mode, body)) => rules.push(Rule { path, mode, body }),
-                    Err(reason) => problems.push(Problem { path, reason }),
-                },
+                Err(reason) => problems.push(Problem { path, reason }),
             },
         }
     }
     (rules, problems)
 }
 
-fn walk(dir: &Path, kind: Kind, out: &mut Vec<std::path::PathBuf>) {
+/// Rule files under `dir`, skipping anything a link sends outside `root`.
+fn walk(root: &Path, dir: &Path, kind: Kind, out: &mut Vec<std::path::PathBuf>) {
+    if !files::contained(root, dir) {
+        return;
+    }
     let mut stack = vec![dir.to_path_buf()];
     let mut seen = 0;
     while let Some(dir) = stack.pop() {
@@ -127,7 +138,10 @@ fn walk(dir: &Path, kind: Kind, out: &mut Vec<std::path::PathBuf>) {
             let path = entry.path();
             if file_type.is_dir() {
                 stack.push(path);
-            } else if kind.owns(&entry.file_name().to_string_lossy()) && path.is_file() {
+            } else if kind.owns(&entry.file_name().to_string_lossy())
+                && path.is_file()
+                && files::contained(root, &path)
+            {
                 out.push(path);
             }
         }
@@ -135,14 +149,15 @@ fn walk(dir: &Path, kind: Kind, out: &mut Vec<std::path::PathBuf>) {
 }
 
 /// A rule's mode and body from its text.
-fn parse(text: &str, kind: Kind) -> Result<(Mode, String), String> {
+fn parse(text: &str, kind: Kind) -> Result<(Mode, String, usize), String> {
     let (fields, body) = front_matter(text)?;
+    let front = text.len() - body.len();
     let body = body.trim().to_owned();
     let mode = match kind {
         Kind::Cursor => cursor_mode(&fields)?,
         Kind::Copilot => copilot_mode(&fields)?,
     };
-    Ok((mode, body))
+    Ok((mode, body, front))
 }
 
 fn cursor_mode(fields: &BTreeMap<String, Vec<String>>) -> Result<Mode, String> {
@@ -243,23 +258,27 @@ fn compile(patterns: &[String]) -> Result<Vec<GlobMatcher>, String> {
 ///
 /// No front matter is not an error: a rule with none is a manual rule. An opening
 /// fence with no closing one is, because the rule's whole text would otherwise be
-/// read as configuration.
+/// read as configuration. Values may be plain, quoted, or bracketed lists, may end
+/// in a `# comment`, and a `|` or `>` block takes the indented lines under it.
 fn front_matter(text: &str) -> Result<(BTreeMap<String, Vec<String>>, &str), String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut lines = text.split_inclusive('\n');
-    let opens = lines.next().is_some_and(|line| line.trim_end() == "---");
-    if !opens {
+    let mut first = text.split_inclusive('\n');
+    if first.next().is_none_or(|line| line.trim_end() != "---") {
         return Ok((BTreeMap::new(), text));
     }
+    let rest: Vec<&str> = first.collect();
+    let mut consumed = text.len() - rest.iter().map(|line| line.len()).sum::<usize>();
     let mut fields: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut last: Option<String> = None;
-    let mut consumed = text.split_inclusive('\n').next().map_or(0, str::len);
-    for line in lines {
+    let mut at = 0;
+    while at < rest.len() {
+        let line = rest[at];
+        at += 1;
         consumed += line.len();
-        let trimmed = line.trim();
-        if trimmed == "---" {
+        if line.trim_end() == "---" {
             return Ok((fields, &text[consumed..]));
         }
+        let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
@@ -268,20 +287,30 @@ fn front_matter(text: &str) -> Result<(BTreeMap<String, Vec<String>>, &str), Str
                 Some(key) => fields
                     .entry(key.clone())
                     .or_default()
-                    .push(unquote(item.trim()).to_owned()),
+                    .push(unquote(strip_comment(item.trim())).to_owned()),
                 None => return Err("a list item before any key in the front matter".to_owned()),
             }
         } else if let Some((key, value)) = trimmed.split_once(':') {
             let key = key.trim().to_owned();
-            let value = value.trim();
-            let values =
-                if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
-                    split_commas(inner)
-                } else if value.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![unquote(value).to_owned()]
-                };
+            let value = strip_comment(value.trim());
+            let values = if value.starts_with(['|', '>']) {
+                let mut parts = Vec::new();
+                while at < rest.len()
+                    && (rest[at].starts_with([' ', '\t']) || rest[at].trim().is_empty())
+                {
+                    parts.push(rest[at].trim().to_owned());
+                    consumed += rest[at].len();
+                    at += 1;
+                }
+                let joined = parts.join(if value.starts_with('>') { " " } else { "\n" });
+                vec![joined.trim().to_owned()]
+            } else if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+                split_commas(inner)
+            } else if value.is_empty() {
+                Vec::new()
+            } else {
+                vec![unquote(value).to_owned()]
+            };
             fields.insert(key.clone(), values);
             last = Some(key);
         } else {
@@ -289,6 +318,27 @@ fn front_matter(text: &str) -> Result<(BTreeMap<String, Vec<String>>, &str), Str
         }
     }
     Err("the front matter is never closed with `---`".to_owned())
+}
+
+/// `value` without a trailing `# comment`. A `#` only starts one after whitespace
+/// and outside quotes, so `"a#b"` and `a#b` keep theirs.
+fn strip_comment(value: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut after_space = true;
+    for (at, ch) in value.char_indices() {
+        match quote {
+            Some(open) => {
+                if ch == open {
+                    quote = None;
+                }
+            }
+            None if (ch == '"' || ch == '\'') && after_space => quote = Some(ch),
+            None if ch == '#' && after_space => return value[..at].trim_end(),
+            None => {}
+        }
+        after_space = ch.is_whitespace();
+    }
+    value
 }
 
 fn unquote(value: &str) -> &str {
@@ -308,15 +358,16 @@ mod tests {
     use super::*;
 
     fn cursor(text: &str) -> Result<(Mode, String), String> {
-        parse(text, Kind::Cursor)
+        parse(text, Kind::Cursor).map(|(mode, body, _)| (mode, body))
     }
 
     fn matches(text: &str, kind: Kind, path: &str) -> bool {
-        let (mode, body) = parse(text, kind).unwrap();
+        let (mode, body, _) = parse(text, kind).unwrap();
         Rule {
             path: "r".to_owned(),
             mode,
             body,
+            body_total: 0,
         }
         .matches(path)
     }
@@ -421,6 +472,69 @@ mod tests {
     }
 
     #[test]
+    fn comments_quotes_and_block_values_are_read_as_yaml_would() {
+        let (mode, _) = cursor("---\nalwaysApply: true # team-wide\n---\n").unwrap();
+        assert!(matches!(mode, Mode::Always));
+        let (mode, _) = cursor("---\nglobs: \"src/#x/*.rs\" # only here\n---\n").unwrap();
+        assert!(matches!(&mode, Mode::Glob(globs) if globs[0].is_match("src/#x/a.rs")));
+        let (mode, _) = cursor(
+            "---\ndescription: >\n  Backend\n  conventions\n# done\nalwaysApply: false\n---\nx",
+        )
+        .unwrap();
+        assert!(matches!(mode, Mode::Described(text) if text == "Backend conventions"));
+        let (mode, _) = cursor("---\nglobs:\n  - \"*.rs\" # rust\n  - '*.toml'\n---\n").unwrap();
+        assert!(matches!(&mode, Mode::Glob(globs) if globs.len() == 2));
+        let (mode, _) = cursor("---\ndescription: it's a#b\n---\n").unwrap();
+        assert!(matches!(mode, Mode::Described(text) if text == "it's a#b"));
+    }
+
+    #[test]
+    fn a_huge_rule_is_read_only_as_far_as_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("r")).unwrap();
+        let body = "word ".repeat(400_000);
+        fs::write(
+            dir.path().join("r/big.mdc"),
+            format!("---\nalwaysApply: true\n---\n{body}"),
+        )
+        .unwrap();
+        let (rules, problems) = load(dir.path(), &["r".to_owned()], Kind::Cursor);
+        assert!(problems.is_empty());
+        assert!(rules[0].body.len() <= RULE_READ_LIMIT);
+        assert_eq!(rules[0].body_total, body.len() as u64);
+    }
+
+    #[test]
+    fn links_that_leave_the_workspace_are_not_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(
+            outside.path().join("secret.mdc"),
+            "---\nalwaysApply: true\n---\nTOP SECRET",
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("rules")).unwrap();
+        fs::write(
+            dir.path().join("rules/ok.mdc"),
+            "---\nalwaysApply: true\n---\nok",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("secret.mdc"),
+            dir.path().join("rules/link.mdc"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("linked")).unwrap();
+        let (rules, _) = load(
+            dir.path(),
+            &["rules".to_owned(), "linked".to_owned()],
+            Kind::Cursor,
+        );
+        let paths: Vec<&str> = rules.iter().map(|rule| rule.path.as_str()).collect();
+        assert_eq!(paths, ["rules/ok.mdc"]);
+    }
+
+    #[test]
     fn crlf_and_bom_files_still_parse() {
         let (mode, body) = cursor("\u{feff}---\r\nalwaysApply: true\r\n---\r\nBody\r\n").unwrap();
         assert!(matches!(mode, Mode::Always));
@@ -486,6 +600,6 @@ mod tests {
         fs::write(dir.path().join("r/x.mdc"), [0xff, 0xfe, b'\n']).unwrap();
         let (rules, problems) = load(dir.path(), &["r".to_owned()], Kind::Cursor);
         assert!(rules.is_empty());
-        assert_eq!(problems[0].reason, "not valid UTF-8");
+        assert_eq!(problems[0].reason, "not readable text");
     }
 }

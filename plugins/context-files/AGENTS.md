@@ -41,10 +41,19 @@ the slices are `S132`, `S441`, `S442`, and `S456` in `spec/ROADMAP.md`.
   same as a small one. Every path that shows file text goes through `Limits`.
 - Prompt blocks render once per session, so `render` must be deterministic for a
   given workspace: no clocks, no hash-order iteration (rules are sorted by path).
-  The `attached` set is session state, rebuilt at every `turn_start` from the
-  transcript (`Resync`), so resume and dropped outputs both work without
-  persisting anything. Attachments are recognised by the `<context_files>` block
-  format in `hooks.rs`: change that format and `attached_in` together.
+  The `attached` set is session state, rebuilt on every `model_request` from the
+  messages actually sent, after the context policy (`Resync`), so resume and
+  dropped outputs both work without persisting anything. Attachments are
+  recognised only by the manifest line that ends a `<context_files>` block, and
+  bodies have the block's tags escaped so they cannot forge one: change the block
+  format in `hooks.rs` and `attached_in` together. `Attach` caps one command's
+  attachments at four per-file limits and names the rest.
+- Nothing from outside the workspace is read: root files, nested files, rule
+  directories and rule files are checked with `files::contained` (canonical path
+  inside the canonical root) before they are read, because a repository can hold
+  a symlink to any file the user can read. Rule files are read only up to
+  `RULE_READ_LIMIT`, and the rule cache is keyed by the registered `Config`, so a
+  reload invalidates it.
 - Path detection (`paths.rs`) is a guess from the command string: its own small
   lexer (quotes, operators, heredocs), `cd` and subshell tracking, directory
   flags, and glob expansion. Keep failures benign: a wrong guess may miss or add

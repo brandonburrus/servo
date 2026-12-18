@@ -40,14 +40,31 @@ const DIRECTORY_FLAGS: [&str; 7] = [
 /// like a file or a nested path. Anything that resolves outside `root` is dropped:
 /// a context file from outside the workspace is not this repository's.
 pub(crate) fn touched(command: &str, dir: Option<&str>, root: &Path) -> Vec<PathBuf> {
+    // The shell reads `~` from its own environment, and so does this process.
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    touched_with_home(command, dir, root, home)
+}
+
+fn touched_with_home(
+    command: &str,
+    dir: Option<&str>,
+    root: &Path,
+    home: Option<PathBuf>,
+) -> Vec<PathBuf> {
     let roots = Roots::new(root);
-    let Some(start) = roots.inside(&normalize(&resolve_dir(root, dir, None))) else {
+    let Some(start) = roots.inside(&normalize(&resolve_dir(root, dir, home.as_deref()))) else {
         return Vec::new();
     };
     let mut scan = Scan {
         roots,
+        home,
         found: Vec::new(),
     };
+    // Where the command starts is touched even when it names nothing: `dir: sub`
+    // with `ls` is as much about `sub` as `cd sub && ls`.
+    if start.is_dir() {
+        scan.add(start.clone());
+    }
     let mut cwd = start;
     let mut saved: Vec<PathBuf> = Vec::new();
     let mut words: Vec<Word> = Vec::new();
@@ -121,6 +138,7 @@ impl Roots {
 
 struct Scan {
     roots: Roots,
+    home: Option<PathBuf>,
     found: Vec<PathBuf>,
 }
 
@@ -188,60 +206,64 @@ impl Scan {
                 }
                 continue;
             }
-            self.consider(&word.text, word.quoted, &base);
+            self.consider(word, &base);
         }
         for target in &targets {
-            self.consider(&target.text, target.quoted, &base);
+            self.consider(target, &base);
         }
+    }
+
+    /// `word` with `$PWD` and a leading `~` filled in, or `None` when it names
+    /// a variable or substitution that cannot be known from here.
+    fn expand(&self, word: &str, base: &Path) -> Option<String> {
+        let here = base.to_string_lossy();
+        let mut word = word.replace("${PWD}", &here).replace("$PWD", &here);
+        if word == "~" || word.starts_with("~/") {
+            let home = self.home.as_ref()?;
+            word = format!("{}{}", home.to_string_lossy(), &word[1..]);
+        }
+        let known = !word.is_empty() && !word.contains(['$', '`']) && !word.starts_with('~');
+        known.then_some(word)
     }
 
     /// `word` as an absolute path inside the workspace, without checking it exists.
     fn resolve(&self, word: &str, base: &Path) -> Option<PathBuf> {
-        let word = expand_pwd(word, base);
-        if word.is_empty() || word.contains(['$', '`', '~']) {
-            return None;
-        }
+        let word = self.expand(word, base)?;
         self.roots.inside(&normalize(&base.join(word)))
     }
 
     /// Decide whether one word is a path, and note what it names.
-    fn consider(&mut self, word: &str, quoted: bool, base: &Path) {
-        let mut word = word;
-        if word.starts_with('-') {
-            // `--out=path`: the path is what follows the `=`, a bare flag is not one.
-            match word.split_once('=') {
-                Some((_, value)) => word = value,
-                None => return,
-            }
-        } else if let Some((name, value)) = word.split_once('=')
-            && is_identifier(name)
+    fn consider(&mut self, word: &Word, base: &Path) {
+        let Some(text) = value_of(&word.text) else {
+            return;
+        };
+        if text.is_empty() || text.contains("://") || looks_like_scp(text) {
+            return;
+        }
+        // Quoting one part of a word does not stop the shell expanding the rest.
+        if let Some(pattern) = word.pattern.as_deref().and_then(value_of)
+            && let Some(pattern) = self.expand(pattern, base)
+            && has_meta(&pattern)
         {
-            word = value;
-        }
-        if word.is_empty() || word.contains("://") || looks_like_scp(word) {
+            self.glob(&pattern, base);
             return;
         }
-        let word = expand_pwd(word, base);
-        let word = word.as_str();
-        if word.contains(['$', '`']) || word.starts_with('~') {
+        let Some(text) = self.expand(text, base) else {
             return;
-        }
-        if !quoted && word.contains(['*', '?', '[', '{']) {
-            self.glob(word, base);
-            return;
-        }
-        if word.chars().any(char::is_whitespace) && !self.exists(word, base) {
+        };
+        let text = text.as_str();
+        if text.chars().any(char::is_whitespace) && !self.exists(text, base) {
             // A commit message or a search phrase, not a file name.
             return;
         }
-        let Some(path) = self.resolve(word, base) else {
+        let Some(path) = self.resolve(text, base) else {
             return;
         };
         // A quoted pattern (`find -name '*.rs'`) is for the command, not a file name;
         // only a file that really has such a name (`app/[id]/page.tsx`) is one.
-        let pattern = quoted && word.contains(['*', '?', '[', '{']);
+        let pattern = word.quoted && text.contains(META);
         let creatable =
-            !pattern && looks_creatable(word) && path.parent().is_some_and(Path::is_dir);
+            !pattern && looks_creatable(text) && path.parent().is_some_and(Path::is_dir);
         if path.exists() || creatable {
             self.add(path);
         }
@@ -256,17 +278,20 @@ impl Scan {
     /// The directory the pattern starts from counts as touched even when nothing
     /// matches, because naming it is what a person did.
     fn glob(&mut self, word: &str, base: &Path) {
-        let mut literal: Vec<&str> = Vec::new();
+        let mut literal: Vec<String> = Vec::new();
         let mut rest: Vec<&str> = Vec::new();
         for part in word.split('/') {
-            if rest.is_empty() && !part.contains(['*', '?', '[', '{']) {
-                literal.push(part);
+            if rest.is_empty() && !has_meta(part) {
+                literal.push(unescape(part));
             } else {
                 rest.push(part);
             }
         }
-        let prefix = literal.join("/");
-        let Some(dir) = self.resolve(if prefix.is_empty() { "." } else { &prefix }, base) else {
+        let mut prefix = literal.join("/");
+        if prefix.is_empty() {
+            prefix = if word.starts_with('/') { "/" } else { "." }.to_owned();
+        }
+        let Some(dir) = self.resolve(&prefix, base) else {
             return;
         };
         if !dir.is_dir() {
@@ -308,10 +333,47 @@ impl Scan {
     }
 }
 
-/// `$PWD` and `${PWD}` are the one variable whose value is known.
-fn expand_pwd(word: &str, base: &Path) -> String {
-    let here = base.to_string_lossy();
-    word.replace("${PWD}", &here).replace("$PWD", &here)
+/// Characters the shell expands in a word.
+const META: [char; 4] = ['*', '?', '[', '{'];
+
+/// Whether a pattern part has an unescaped glob character; `\*` is a plain star.
+fn has_meta(part: &str) -> bool {
+    let mut chars = part.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => {
+                chars.next();
+            }
+            ch if META.contains(&ch) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// A pattern part with its escapes removed, as the literal name it spells.
+fn unescape(part: &str) -> String {
+    let mut out = String::new();
+    let mut chars = part.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => out.extend(chars.next()),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// What a word names once a `--flag=` or `VAR=` prefix is set aside, or `None`
+/// for a bare flag, which names nothing.
+fn value_of(word: &str) -> Option<&str> {
+    if word.starts_with('-') {
+        return word.split_once('=').map(|(_, value)| value);
+    }
+    match word.split_once('=') {
+        Some((name, value)) if is_identifier(name) => Some(value),
+        _ => Some(word),
+    }
 }
 
 /// `VAR=value` before a command, which sets a variable for that command.
@@ -371,8 +433,11 @@ fn normalize(path: &Path) -> PathBuf {
 
 struct Word {
     text: String,
-    /// Whether any part was quoted: a quoted word is never a glob.
+    /// Whether any part was quoted.
     quoted: bool,
+    /// The word as a glob, with quoted wildcard characters escaped, when any
+    /// wildcard was left unquoted.
+    pattern: Option<String>,
 }
 
 enum Token {
@@ -397,6 +462,8 @@ fn lex(source: &str) -> Vec<Token> {
         at: 0,
         tokens: Vec::new(),
         word: String::new(),
+        pattern: String::new(),
+        meta: false,
         started: false,
         quoted: false,
         heredoc_next: None,
@@ -411,6 +478,10 @@ struct Lexer {
     at: usize,
     tokens: Vec<Token>,
     word: String,
+    /// The same word as a glob pattern: quoted wildcards escaped.
+    pattern: String,
+    /// Whether an unquoted wildcard went into `pattern`.
+    meta: bool,
     started: bool,
     quoted: bool,
     /// After `<<`: whether the delimiter word that follows strips leading tabs.
@@ -430,16 +501,35 @@ impl Lexer {
         }
         let text = std::mem::take(&mut self.word);
         let quoted = std::mem::take(&mut self.quoted);
+        let pattern = std::mem::take(&mut self.pattern);
+        let meta = std::mem::take(&mut self.meta);
         self.started = false;
         match self.heredoc_next.take() {
             Some(strip) => self.heredocs.push((text, strip)),
-            None => self.tokens.push(Token::Word(Word { text, quoted })),
+            None => self.tokens.push(Token::Word(Word {
+                text,
+                quoted,
+                pattern: meta.then_some(pattern),
+            })),
         }
     }
 
+    /// A character the shell would read as itself or as a wildcard.
     fn push(&mut self, ch: char) {
         self.started = true;
         self.word.push(ch);
+        self.pattern.push(ch);
+        self.meta |= META.contains(&ch);
+    }
+
+    /// A character that was quoted or escaped, so it is never a wildcard.
+    fn push_quoted(&mut self, ch: char) {
+        self.started = true;
+        self.word.push(ch);
+        if META.contains(&ch) || ch == '\\' {
+            self.pattern.push('\\');
+        }
+        self.pattern.push(ch);
     }
 
     fn run(&mut self) {
@@ -452,7 +542,7 @@ impl Lexer {
                     Some('\n') => self.at += 1,
                     Some(next) => {
                         self.at += 1;
-                        self.push(next);
+                        self.push_quoted(next);
                     }
                     None => {}
                 },
@@ -501,7 +591,7 @@ impl Lexer {
             if ch == '\'' {
                 return;
             }
-            self.word.push(ch);
+            self.push_quoted(ch);
         }
     }
 
@@ -515,10 +605,10 @@ impl Lexer {
                 '\\' if matches!(self.peek(0), Some('"' | '\\' | '$' | '`')) => {
                     if let Some(next) = self.peek(0) {
                         self.at += 1;
-                        self.word.push(next);
+                        self.push_quoted(next);
                     }
                 }
-                other => self.word.push(other),
+                other => self.push_quoted(other),
             }
         }
     }
@@ -528,6 +618,8 @@ impl Lexer {
         // A number straight before the operator is a file descriptor, not a word.
         if self.started && !self.quoted && self.word.chars().all(|c| c.is_ascii_digit()) {
             self.word.clear();
+            self.pattern.clear();
+            self.meta = false;
             self.started = false;
         } else {
             self.flush();
@@ -748,11 +840,11 @@ mod tests {
         let ws = Workspace::new();
         assert_eq!(
             ws.touched_in("cat lib.rs", Some("crates/x")),
-            ["crates/x/lib.rs"]
+            ["crates/x", "crates/x/lib.rs"]
         );
         assert_eq!(
             ws.touched_in("cat ../y/lib.rs", Some("crates/x")),
-            ["crates/y/lib.rs"]
+            ["crates/x", "crates/y/lib.rs"]
         );
         assert!(ws.touched_in("cat lib.rs", Some("../elsewhere")).is_empty());
     }
@@ -770,6 +862,54 @@ mod tests {
                 .contains(&"crates/y/lib.rs".to_owned())
         );
         assert_eq!(ws.touched("ls nothing/*.rs"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn quoting_part_of_a_word_does_not_stop_the_rest_expanding() {
+        let ws = Workspace::new();
+        let mut found = ws.touched("cat \"my dir\"/*.txt");
+        found.sort();
+        assert_eq!(found, ["my dir", "my dir/a b.txt"]);
+        let mut found = ws.touched("cat src/\"*\".rs");
+        found.sort();
+        assert_eq!(
+            found,
+            Vec::<String>::new(),
+            "a quoted star is a literal star"
+        );
+    }
+
+    #[test]
+    fn the_starting_directory_is_touched_even_when_the_command_names_nothing() {
+        let ws = Workspace::new();
+        assert_eq!(ws.touched_in("ls -la", Some("crates/x")), ["crates/x"]);
+        assert!(ws.touched_in("ls -la", None).is_empty());
+    }
+
+    #[test]
+    fn a_tilde_directory_means_the_home_the_shell_has() {
+        let ws = Workspace::new();
+        let relative = |command: &str, dir: Option<&str>, home: Option<PathBuf>| -> Vec<String> {
+            touched_with_home(command, dir, &ws.root, home)
+                .iter()
+                .map(|path| {
+                    path.strip_prefix(&ws.root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect()
+        };
+        let home = Some(ws.root.clone());
+        assert_eq!(
+            relative("ls", Some("~/crates/x"), home.clone()),
+            ["crates/x"]
+        );
+        assert_eq!(relative("cat ~/src/lib.rs", None, home), ["src/lib.rs"]);
+        assert!(
+            relative("cat ~/src/lib.rs", None, None).is_empty(),
+            "no home, no guess"
+        );
     }
 
     #[test]

@@ -62,11 +62,57 @@ impl Excerpt {
 }
 
 /// Cap a text already in memory, cutting on a line and a character boundary.
+#[cfg(test)]
 pub(crate) fn cap(text: &str, limits: Limits) -> Excerpt {
+    cap_of(text, limits, text.len() as u64)
+}
+
+/// [`cap`] for a text that is itself only the start of something `total` bytes long.
+pub(crate) fn cap_of(text: &str, limits: Limits, total: u64) -> Excerpt {
     Excerpt {
         text: clip(text, limits),
-        total: text.len() as u64,
+        total,
     }
+}
+
+/// Whether `path` resolves, through any links, to somewhere inside `root`.
+///
+/// A repository can contain a symlink to any file the user can read. What it
+/// points at is not the repository's, so it is never read as context: a link whose
+/// target stays inside the workspace is fine, one that leaves it is skipped.
+pub(crate) fn contained(root: &Path, path: &Path) -> bool {
+    match (fs::canonicalize(root), fs::canonicalize(path)) {
+        (Ok(root), Ok(path)) => path.starts_with(root),
+        _ => false,
+    }
+}
+
+/// At most `max` bytes from the start of a text file, and the file's whole length.
+///
+/// Cut on a character boundary. `None` when it is missing, not a file, or not text.
+pub(crate) fn read_prefix(path: &Path, max: usize) -> Option<(String, u64)> {
+    let file = File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(max as u64 + 4).read_to_end(&mut bytes).ok()?;
+    if bytes.contains(&0) {
+        return None;
+    }
+    let total = meta.len();
+    if total > max as u64 {
+        bytes.truncate(max);
+    }
+    let valid = match std::str::from_utf8(&bytes) {
+        Ok(_) => bytes.len(),
+        // An incomplete character at the cut is fine; at the end of the file it is not text.
+        Err(error) if error.error_len().is_none() && total > max as u64 => error.valid_up_to(),
+        Err(_) => return None,
+    };
+    bytes.truncate(valid);
+    Some((String::from_utf8(bytes).ok()?, total))
 }
 
 /// The first `limits.lines` lines of `text`, then at most `limits.bytes` bytes of
@@ -88,39 +134,8 @@ fn clip(text: &str, limits: Limits) -> String {
 /// Only the capped prefix is read, so a multi-gigabyte `AGENTS.md` costs what a
 /// small one does.
 pub(crate) fn excerpt(path: &Path, limits: Limits) -> Option<Excerpt> {
-    let file = File::open(path).ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() {
-        return None;
-    }
-    let total = meta.len();
-    // Four spare bytes so a character straddling the cap decodes whole or is cut.
-    let mut bytes = Vec::new();
-    file.take(limits.bytes as u64 + 4)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.contains(&0) {
-        return None;
-    }
-    if total <= limits.bytes as u64 {
-        let text = String::from_utf8(bytes).ok()?;
-        return Some(Excerpt {
-            text: clip(&text, limits),
-            total,
-        });
-    }
-    bytes.truncate(limits.bytes);
-    let valid = match std::str::from_utf8(&bytes) {
-        Ok(_) => bytes.len(),
-        Err(error) if error.error_len().is_none() => error.valid_up_to(),
-        Err(_) => return None,
-    };
-    bytes.truncate(valid);
-    let text = String::from_utf8(bytes).ok()?;
-    Some(Excerpt {
-        text: clip(&text, limits),
-        total,
-    })
+    let (text, total) = read_prefix(path, limits.bytes)?;
+    Some(cap_of(&text, limits, total))
 }
 
 /// The root files that exist, in list order, as `(label, excerpt)`.
@@ -137,13 +152,19 @@ pub(crate) fn root_files(root: &Path, names: &[String], limits: Limits) -> Vec<(
         let Ok(canonical) = fs::canonicalize(&path) else {
             continue;
         };
-        if !paths.insert(canonical) {
+        if !contained(root, &canonical) || !paths.insert(canonical) {
             continue;
         }
         let Some(excerpt) = excerpt(&path, limits) else {
             continue;
         };
-        if excerpt.text.trim().is_empty() || !texts.insert(excerpt.text.clone()) {
+        if excerpt.text.trim().is_empty() {
+            continue;
+        }
+        // Only a whole file can be the same instruction as another: two files that
+        // merely start alike differ in what the model is told to go and read.
+        let complete = excerpt.text.len() as u64 == excerpt.total;
+        if complete && !texts.insert(excerpt.text.clone()) {
             continue;
         }
         found.push((name.clone(), excerpt));

@@ -77,20 +77,25 @@ impl PromptContribution for Rules {
             .iter()
             .filter(|rule| matches!(rule.mode, Mode::Always))
         {
-            out.push_str(&section(&rule.path, &files::cap(&rule.body, self.0.limits)));
+            out.push_str(&section(
+                &rule.path,
+                &files::cap_of(&rule.body, self.0.limits, rule.body_total),
+            ));
         }
         let listed: Vec<String> = rules
             .iter()
             .filter_map(|rule| match &rule.mode {
-                Mode::Described(text) => Some(format!("- {}: {text}", rule.path)),
+                Mode::Described(text) => Some(format!("- {}: {}", rule.path, shorten(text))),
                 Mode::Manual => Some(format!("- {} (manual)", rule.path)),
                 Mode::Always | Mode::Glob(_) => None,
             })
-            .chain(
-                problems
-                    .iter()
-                    .map(|problem| format!("- {} (unreadable: {})", problem.path, problem.reason)),
-            )
+            .chain(problems.iter().map(|problem| {
+                format!(
+                    "- {} (unreadable: {})",
+                    problem.path,
+                    shorten(&problem.reason)
+                )
+            }))
             .collect();
         if !listed.is_empty() {
             out.push_str("\nRules to read with `cat` when they apply:\n");
@@ -115,6 +120,23 @@ pub(crate) fn load_all(root: &Path, config: &Config) -> (Vec<Rule>, Vec<Problem>
     rules.sort_by(|a, b| a.path.cmp(&b.path));
     problems.sort_by(|a, b| a.path.cmp(&b.path));
     (rules, problems)
+}
+
+/// The longest a rule's description or a parse error may be in the index. They are
+/// the file's own words, and the index is in the prompt on every request.
+const INDEX_TEXT_LIMIT: usize = 200;
+
+/// `text` on one line, cut on a character boundary with an ellipsis when long.
+fn shorten(text: &str) -> String {
+    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one_line.len() <= INDEX_TEXT_LIMIT {
+        return one_line;
+    }
+    let mut end = INDEX_TEXT_LIMIT;
+    while !one_line.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &one_line[..end])
 }
 
 fn section(label: &str, excerpt: &Excerpt) -> String {
@@ -221,6 +243,25 @@ mod tests {
             "scoped rules are not in the prompt"
         );
         assert!(text.contains("scoped to file patterns"));
+    }
+
+    #[test]
+    fn a_long_description_or_error_is_cut_in_the_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let cursor = dir.path().join(".cursor/rules");
+        fs::create_dir_all(&cursor).unwrap();
+        let long = "d".repeat(5000);
+        fs::write(
+            cursor.join("desc.mdc"),
+            format!("---\ndescription: {long}\n---\nx"),
+        )
+        .unwrap();
+        fs::write(cursor.join("bad.mdc"), format!("---\n{long}\n---\nx")).unwrap();
+        let text = Rules(config(serde_json::json!({})))
+            .render(&env(dir.path()))
+            .unwrap();
+        assert!(text.len() < 1200, "{}", text.len());
+        assert!(text.contains("..."));
     }
 
     #[test]

@@ -29,6 +29,9 @@ exists is shown under its own name, in list order.
   `AGENTS.md` is one file, and two different files with identical content count
   as one instruction. The first name in the list wins.
 - Missing, empty, binary, and non-UTF-8 files are skipped without an error.
+- A symlink is followed only when its target is inside the workspace. A link to a
+  file or directory outside it is skipped, for root files, nested files, and
+  rule files alike.
 - When a context file named in `files` without a `/` also exists in a
   subdirectory, the prompt says so. With `read_nested` on, it adds that those
   files are attached to a command's output when it touches that directory. With
@@ -62,7 +65,10 @@ session does not repeat a file its history already shows.
 Only bare file names from `files` are looked for in subdirectories. With the
 default list that is `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and `CONTEXT.md`; an
 entry such as `.github/copilot-instructions.md` matches only at the root. The
-same two read limits apply to each attached file.
+same two read limits apply to each attached file. A single command's attachments
+are also limited in total, to four times the per-file limit. Files over that are
+named in a short note at the end of the output, so the model can `cat` them, and
+attach on a later command.
 
 ### Rule files
 
