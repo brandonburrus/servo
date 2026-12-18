@@ -5,7 +5,7 @@
 //! again with the results in the transcript. Nothing here branches on the model,
 //! the provider, or the frontend, and nothing runs a loop of its own.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -529,6 +529,9 @@ pub struct Session {
     /// Whether the last reply ended at the output token limit, which a caller
     /// waiting for the whole answer needs to know.
     last_reply_truncated: bool,
+    /// The user messages that were steered into a turn rather than opening one,
+    /// which the log says and the transcript does not.
+    steered: BTreeSet<MsgId>,
     /// The host's explicit reload entry point, when one was installed.
     refresher: Option<Arc<dyn SessionRefresher>>,
     /// Input steered into the turn that is running, left by the task that drives
@@ -592,6 +595,7 @@ impl Session {
             last_input_tokens: None,
             tools_disabled: false,
             last_reply_truncated: false,
+            steered: BTreeSet::new(),
             refresher: None,
             steering: Steering::default(),
         }
@@ -722,6 +726,19 @@ impl Session {
                     .map(servo_agent_sdk::Event::transient),
             )
             .collect();
+        // Which messages were steered into a turn is the log's to say: the folded
+        // transcript keeps them as the user messages they are.
+        let steered: BTreeSet<MsgId> = repaired
+            .iter()
+            .filter_map(|event| match &event.payload {
+                EventPayload::UserMessage {
+                    msg_id,
+                    steered: true,
+                    ..
+                } => Some(msg_id.clone()),
+                _ => None,
+            })
+            .collect();
         let snapshot = fold(repaired);
 
         let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], true);
@@ -753,9 +770,11 @@ impl Session {
             last_input_tokens: None,
             tools_disabled: false,
             last_reply_truncated: false,
+            steered: BTreeSet::new(),
             refresher: None,
             steering: Steering::default(),
         };
+        session.steered = steered;
         for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
             match id {
                 Some(id) => {
@@ -1026,6 +1045,7 @@ impl Session {
                 id: id.clone(),
                 role,
                 bytes,
+                steered: self.steered.contains(id),
             });
         }
         entries
@@ -1759,6 +1779,9 @@ impl Session {
             content: vec![ContentPart::Text { text: text.clone() }],
             steered,
         });
+        if steered {
+            self.steered.insert(msg_id.clone());
+        }
         self.logged.push(msg_id.clone());
         self.transcript.push((msg_id, Message::user(&text)));
     }
@@ -1775,10 +1798,20 @@ impl Session {
         while !cancel.is_cancelled() {
             let mut text = self.steering.pop()?;
             if self.hooks.has(HookPoint::UserMessage) {
+                let typed = text.clone();
                 let verdict = self
                     .hooks
                     .run(HookEvent::UserMessage { input: &mut text }, Some(cancel))
                     .await;
+                // A cancel that landed while the hooks ran leaves the chain
+                // answering `Continue` for hooks that never finished, so the input
+                // cannot be committed as though they had: it goes back as typed,
+                // for the task that drives the session to run as a turn of its own,
+                // hooks and all.
+                if cancel.is_cancelled() {
+                    self.steering.restore(typed);
+                    return None;
+                }
                 if verdict.is_stop() {
                     return Some(verdict);
                 }
@@ -1925,8 +1958,11 @@ impl Session {
             }
 
             if calls.is_empty() {
+                // Set from every reply with no calls, not only a cut one: a reply
+                // that hit the limit can be followed by another in the same turn when
+                // steered input arrived, and the answer is the last one.
+                self.last_reply_truncated = finish.is_length();
                 if finish.is_length() {
-                    self.last_reply_truncated = true;
                     self.emitter.commit(EventPayload::Warning {
                         code: "truncated".to_owned(),
                         message: "the reply hit the output token limit".to_owned(),
@@ -9956,6 +9992,147 @@ mod tests {
             ["after"],
             "what waited behind the refused input is still there to be queued"
         );
+    }
+
+    /// The answer is the last reply, so whether it was cut off is the last reply's
+    /// to say: a reply the limit cut off is followed by another when steered input
+    /// arrived, and the flag does not outlive it.
+    #[tokio::test]
+    async fn only_the_last_reply_of_a_steered_turn_says_whether_it_was_cut_off() {
+        for (replies, cut) in [
+            (
+                [
+                    saying("cut off", FinishReason::LENGTH),
+                    saying("done", FinishReason::STOP),
+                ],
+                false,
+            ),
+            (
+                [
+                    saying("fine", FinishReason::STOP),
+                    saying("cut off", FinishReason::LENGTH),
+                ],
+                true,
+            ),
+        ] {
+            let cwd = std::env::temp_dir();
+            let keeps = Keeps::default();
+            let Steered { mut session, .. } = steered_at(
+                &cwd,
+                &keeps,
+                Plays::new(replies),
+                servo_agent_sdk::HookPoint::ModelRequest,
+                &["keep going"],
+                Vec::new(),
+            );
+
+            let turn = session
+                .send("hello", &CancellationToken::new())
+                .await
+                .expect("the turn runs");
+
+            assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+            assert_eq!(session.last_reply_truncated(), cut);
+        }
+    }
+
+    /// A cancel that lands while a `user_message` hook runs leaves the hook
+    /// unfinished, so the input is not committed as though it had: it goes back as
+    /// it was typed, for the turn that follows to run through the hooks properly.
+    #[tokio::test]
+    async fn steered_input_whose_hook_was_cancelled_is_restored_not_committed() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        let gate = pointed(
+            "gate",
+            servo_agent_sdk::HookPoint::UserMessage,
+            move |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                if let servo_agent_sdk::HookEvent::UserMessage { input } = event
+                    && input.contains("steer me")
+                {
+                    input.push_str(" (rewritten)");
+                    trigger.cancel();
+                }
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        );
+        let Steered { mut session, .. } = steered_at(
+            &cwd,
+            &keeps,
+            Plays::new([saying("first", FinishReason::STOP)]),
+            servo_agent_sdk::HookPoint::ModelRequest,
+            &["steer me"],
+            vec![gate],
+        );
+
+        let turn = session
+            .send("hello", &cancel)
+            .await
+            .expect("an interrupted turn is not a failure");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
+        assert_eq!(said_by_the_person(&keeps), [("hello".to_owned(), false)]);
+        assert_eq!(
+            session.steering().close(),
+            ["steer me"],
+            "the words as they were typed, not as the unfinished hook left them"
+        );
+    }
+
+    /// Which messages were steered in is something the log says and the transcript
+    /// does not, so the context a command reads has to carry it: a caller looking for
+    /// where the last turn began must not stop at one, live or after a resume.
+    #[tokio::test]
+    async fn a_steered_message_is_marked_in_the_context_live_and_after_a_resume() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let Steered { mut session, .. } = steered_at(
+            cwd.path(),
+            &keeps,
+            Plays::new([
+                saying("first", FinishReason::STOP),
+                saying("second", FinishReason::STOP),
+            ]),
+            servo_agent_sdk::HookPoint::ModelRequest,
+            &["use the v2 api"],
+            Vec::new(),
+        );
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let marks = |session: &Session| -> Vec<(&'static str, bool)> {
+            session
+                .context_entries()
+                .into_iter()
+                .map(|entry| (entry.role, entry.steered))
+                .collect()
+        };
+        let expected = [
+            ("user", false),
+            ("assistant", false),
+            ("user", true),
+            ("assistant", false),
+        ];
+        assert_eq!(marks(&session), expected, "live");
+
+        let resumed = Session::resume(
+            settings(cwd.path()),
+            reload_prompt("resumed"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(Keeps::default())),
+            &crate::recover::StoredLog::new(committed(&keeps)),
+            Vec::new(),
+            false,
+        );
+        assert_eq!(marks(&resumed), expected, "after a resume");
     }
 
     /// A turn that is cancelled does not read what was steered into it: the words

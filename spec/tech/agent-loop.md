@@ -78,7 +78,8 @@ on user input:
     deliver steered input, one message at a time, in arrival order:
       hooks.user_message(&mut input)  -> Continue | Stop(reason)
         (Stop commits nothing for that input and ends the turn stopped; what waited
-         behind it stays in the inbox for the task to queue)
+         behind it stays in the inbox for the task to queue. A cancel that lands
+         while the hooks run puts the input back as typed instead of committing it)
       emit user.message{steered: true}
     messages = context_policy.view(conversation)
     req = ModelRequest{ system_prompt, messages, tools:[bash], params,

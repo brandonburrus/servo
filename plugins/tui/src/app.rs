@@ -445,6 +445,17 @@ impl Status {
     }
 }
 
+/// A line steered into a turn, waiting for the turn to commit it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SteeredLine {
+    /// The turn the session said took it. A turn that is already finishing while
+    /// the next one starts is told apart from it by this, not by arrival order.
+    pub(crate) turn: TurnId,
+    /// What was typed, which the committed message may differ from once redaction
+    /// and hooks have been through it.
+    pub(crate) text: String,
+}
+
 /// What a keypress asked the surface to do next.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Action {
@@ -667,10 +678,11 @@ pub(crate) struct App {
     pub(crate) committed: bool,
     /// Turns sent that have not started yet, newest last.
     pub(crate) queued: Vec<String>,
-    /// Lines steered into the running turn that it has not committed yet, oldest
-    /// first. They leave this list one by one as their `user.message` arrives, and
-    /// what is left when the turn ends is queued by the session as turns of its own.
-    pub(crate) steering: Vec<String>,
+    /// Lines steered into a turn that it has not committed yet, oldest first, each
+    /// with the turn the session said took it. A line leaves this list when its
+    /// `user.message` arrives, and what its turn ends without reading is queued by
+    /// the session as turns of its own.
+    pub(crate) steering: Vec<SteeredLine>,
     /// What `Enter` does with a line sent while a turn runs.
     pub(crate) submit_while_running: SubmitWhileRunning,
     /// How much of each command the transcript shows before it is expanded.
@@ -1182,13 +1194,6 @@ impl App {
             EventPayload::UserMessage {
                 content, steered, ..
             } => {
-                // By position rather than by text: the message the log holds has
-                // been through redaction and hooks, and the line in the dock is
-                // what was typed. Steered input is committed in the order it was
-                // accepted, so the oldest pending line is the one that arrived.
-                if steered && !self.steering.is_empty() {
-                    self.steering.remove(0);
-                }
                 let text = content
                     .iter()
                     .filter_map(|part| match part {
@@ -1197,6 +1202,9 @@ impl App {
                     })
                     .collect::<Vec<_>>()
                     .join(" ");
+                if steered {
+                    self.committed_steer(&text);
+                }
                 if !text.trim().is_empty() {
                     self.push_block(Block::User { text, ran: true });
                 }
@@ -1552,7 +1560,15 @@ impl App {
                 // What the turn did not read, the session runs next as turns of
                 // their own, ahead of what was queued behind it. The dock says the
                 // same: those lines are queued now, in the order they were typed.
-                self.queued.splice(0..0, self.steering.drain(..));
+                // Only this turn's: a line the next turn has already taken is that
+                // turn's to read, and this `turn.finished` may be still on its way
+                // to a surface the session has moved past.
+                let (unread, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.steering)
+                    .into_iter()
+                    .partition(|line| line.turn == turn_id);
+                self.steering = others;
+                self.queued
+                    .splice(0..0, unread.into_iter().map(|line| line.text));
                 // Queued turns are counted by their own `TurnStarted`, so finishing
                 // one must not decrement another turn's place in the queue. A turn
                 // that started before this one finished is already streaming, and
@@ -1972,7 +1988,7 @@ impl App {
     /// a sent line does.
     pub(crate) fn delivered(&mut self, line: String, delivery: &Delivery) {
         match delivery {
-            Delivery::Steered(_) => self.steered(line),
+            Delivery::Steered(turn) => self.steered(line, turn.clone()),
             Delivery::Queued(_) => self.sent(line),
         }
     }
@@ -1982,9 +1998,31 @@ impl App {
     ///
     /// Unlike [`App::sent`] it starts nothing, so the status is the running
     /// turn's own and stays that way.
-    pub(crate) fn steered(&mut self, line: String) {
+    pub(crate) fn steered(&mut self, line: String, turn: TurnId) {
         self.history.push(&line).ok();
-        self.steering.push(line);
+        self.steering.push(SteeredLine { turn, text: line });
+    }
+
+    /// Take the line a committed steered message answers out of the dock.
+    ///
+    /// The message belongs to the turn that is running, so only that turn's lines
+    /// are candidates: a line another turn took is not this message's to clear.
+    /// Among them the one with the same words goes first, and the oldest otherwise,
+    /// because the committed words have been through redaction and hooks and the
+    /// line in the dock is what was typed.
+    fn committed_steer(&mut self, text: &str) {
+        let Some(turn) = self.turn.clone() else {
+            return;
+        };
+        let mine = |line: &SteeredLine| line.turn == turn;
+        let at = self
+            .steering
+            .iter()
+            .position(|line| mine(line) && line.text == text)
+            .or_else(|| self.steering.iter().position(mine));
+        if let Some(at) = at {
+            self.steering.remove(at);
+        }
     }
 
     /// A block a command printed.
@@ -4208,12 +4246,35 @@ mod tests {
             .collect()
     }
 
+    fn turn_id(id: &str) -> TurnId {
+        TurnId::from(id.to_owned())
+    }
+
+    /// The words of the lines waiting in the steering dock, oldest first.
+    fn waiting(app: &App) -> Vec<&str> {
+        app.steering.iter().map(|line| line.text.as_str()).collect()
+    }
+
+    fn started_turn(app: &mut App, id: &str) {
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: turn_id(id),
+        }));
+    }
+
+    fn finished_turn(app: &mut App, id: &str, reason: TurnReason) {
+        app.apply(event(EventPayload::TurnFinished {
+            turn_id: turn_id(id),
+            reason,
+            stopped_by: None,
+        }));
+    }
+
     #[test]
     fn a_steered_line_waits_in_its_own_dock_and_starts_nothing() {
         let mut app = app();
         app.status = Status::Working;
-        app.steered("use the v2 api".to_owned());
-        assert_eq!(app.steering, ["use the v2 api"]);
+        app.steered("use the v2 api".to_owned(), turn_id("t1"));
+        assert_eq!(waiting(&app), ["use the v2 api"]);
         assert!(app.queued.is_empty(), "it is not a turn waiting to run");
         assert!(
             matches!(app.status, Status::Working),
@@ -4222,42 +4283,61 @@ mod tests {
     }
 
     /// The session answers where a line went: into the turn, or behind it because
-    /// the turn could not take it. The dock a line waits in follows the answer.
+    /// the turn could not take it. The dock a line waits in follows the answer, and
+    /// a steered line remembers which turn took it.
     #[test]
     fn a_line_waits_in_the_dock_the_session_says_it_went_to() {
         let mut app = app();
-        app.delivered(
-            "steered".to_owned(),
-            &Delivery::Steered(TurnId::from("t1".to_owned())),
-        );
-        app.delivered(
-            "queued".to_owned(),
-            &Delivery::Queued(TurnId::from("t2".to_owned())),
-        );
-        assert_eq!(app.steering, ["steered"]);
+        app.delivered("steered".to_owned(), &Delivery::Steered(turn_id("t1")));
+        app.delivered("queued".to_owned(), &Delivery::Queued(turn_id("t2")));
+        assert_eq!(waiting(&app), ["steered"]);
+        assert_eq!(app.steering[0].turn, turn_id("t1"));
         assert_eq!(app.queued, ["queued"]);
     }
 
-    /// The oldest pending line leaves the dock when a steered message is committed,
-    /// and the message is drawn where the turn read it. The dock holds what was
-    /// typed and the log what the session kept, so they are matched by position.
+    /// A line leaves the dock when the turn that took it commits a steered message,
+    /// and the message is drawn where the turn read it. The words match first,
+    /// because they are what the dock holds, and the oldest line goes when they
+    /// do not, because the log holds what redaction and hooks left of them.
     #[test]
     fn a_committed_steered_message_leaves_the_dock_and_joins_the_transcript() {
         let mut app = app();
-        app.status = Status::Working;
-        app.steered("first".to_owned());
-        app.steered("second".to_owned());
+        started_turn(&mut app, "t1");
+        app.steered("first".to_owned(), turn_id("t1"));
+        app.steered("second".to_owned(), turn_id("t1"));
+        app.apply(user_message("second", true));
+        assert_eq!(
+            waiting(&app),
+            ["first"],
+            "the same words went, not the oldest"
+        );
         app.apply(user_message("first, after redaction", true));
-        assert_eq!(app.steering, ["second"]);
-        assert_eq!(user_blocks(&app), ["first, after redaction"]);
+        assert!(
+            waiting(&app).is_empty(),
+            "no words matched, so the oldest went"
+        );
+        assert_eq!(user_blocks(&app), ["second", "first, after redaction"]);
+    }
+
+    /// A steered message belongs to the turn that is running, so a line another
+    /// turn took is not the one it answers, whatever order they were typed in.
+    #[test]
+    fn a_steered_message_does_not_clear_a_line_another_turn_took() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        app.steered("for the next turn".to_owned(), turn_id("t2"));
+        app.apply(user_message("something else", true));
+        assert_eq!(waiting(&app), ["for the next turn"]);
+        assert_eq!(user_blocks(&app), ["something else"]);
     }
 
     #[test]
     fn a_message_that_opens_a_turn_leaves_the_steering_dock_alone() {
         let mut app = app();
-        app.steered("waiting".to_owned());
+        started_turn(&mut app, "t1");
+        app.steered("waiting".to_owned(), turn_id("t1"));
         app.apply(user_message("a new turn", false));
-        assert_eq!(app.steering, ["waiting"]);
+        assert_eq!(waiting(&app), ["waiting"]);
         assert_eq!(user_blocks(&app), ["a new turn"]);
     }
 
@@ -4266,17 +4346,11 @@ mod tests {
     #[test]
     fn lines_a_turn_never_read_move_to_the_front_of_the_queue_when_it_ends() {
         let mut app = app();
-        app.apply(event(EventPayload::TurnStarted {
-            turn_id: TurnId::from("t1".to_owned()),
-        }));
+        started_turn(&mut app, "t1");
         app.sent("queued before".to_owned());
-        app.steered("never read".to_owned());
-        app.steered("also never read".to_owned());
-        app.apply(event(EventPayload::TurnFinished {
-            turn_id: TurnId::from("t1".to_owned()),
-            reason: TurnReason::Interrupted,
-            stopped_by: None,
-        }));
+        app.steered("never read".to_owned(), turn_id("t1"));
+        app.steered("also never read".to_owned(), turn_id("t1"));
+        finished_turn(&mut app, "t1", TurnReason::Interrupted);
         assert!(app.steering.is_empty());
         assert_eq!(
             app.queued,
@@ -4289,19 +4363,26 @@ mod tests {
         );
     }
 
+    /// The session may have started the next turn before this surface has read the
+    /// last one's ending, and a line steered into that turn is its own to read.
+    #[test]
+    fn only_the_lines_of_the_turn_that_ended_are_queued() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        app.steered("for the turn ending".to_owned(), turn_id("t1"));
+        app.steered("for the turn already running".to_owned(), turn_id("t2"));
+        finished_turn(&mut app, "t1", TurnReason::Completed);
+        assert_eq!(app.queued, ["for the turn ending"]);
+        assert_eq!(waiting(&app), ["for the turn already running"]);
+    }
+
     #[test]
     fn a_turn_that_read_every_steered_line_leaves_nothing_to_requeue() {
         let mut app = app();
-        app.apply(event(EventPayload::TurnStarted {
-            turn_id: TurnId::from("t1".to_owned()),
-        }));
-        app.steered("read".to_owned());
+        started_turn(&mut app, "t1");
+        app.steered("read".to_owned(), turn_id("t1"));
         app.apply(user_message("read", true));
-        app.apply(event(EventPayload::TurnFinished {
-            turn_id: TurnId::from("t1".to_owned()),
-            reason: TurnReason::Completed,
-            stopped_by: None,
-        }));
+        finished_turn(&mut app, "t1", TurnReason::Completed);
         assert!(app.steering.is_empty());
         assert!(app.queued.is_empty());
         assert!(matches!(app.status, Status::Idle));
@@ -4310,7 +4391,7 @@ mod tests {
     #[test]
     fn a_turn_nothing_will_start_is_not_owed_a_steered_line_either() {
         let mut app = app();
-        app.steered("waiting".to_owned());
+        app.steered("waiting".to_owned(), turn_id("t1"));
         app.unreported();
         assert!(app.steering.is_empty());
     }

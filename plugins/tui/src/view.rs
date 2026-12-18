@@ -92,7 +92,7 @@ pub(crate) struct View<'a> {
     pub(crate) queued: &'a [String],
     /// The lines steered into the running turn that it has not committed yet,
     /// oldest first.
-    pub(crate) steering: &'a [String],
+    pub(crate) steering: Vec<&'a str>,
     /// What `Enter` does with a line sent while a turn runs.
     pub(crate) submit_while_running: SubmitWhileRunning,
     /// How long the turn in flight has run, which is the time the model has been
@@ -158,7 +158,7 @@ impl<'a> From<&'a App> for View<'a> {
             follow: app.follow,
             preview: app.preview(),
             queued: &app.queued,
-            steering: &app.steering,
+            steering: app.steering.iter().map(|line| line.text.as_str()).collect(),
             submit_while_running: app.submit_while_running,
             turn_ms: app.turn_ms,
             commands: app.commands,
@@ -291,7 +291,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     } else {
         view.menu.as_ref().map_or(0, |menu| menu.height() + 1)
     };
-    let dock = dock_rows(view.steering, view.queued) as usize;
+    let dock = dock_rows(&view.steering, view.queued) as usize;
     // A startup question is the only thing to answer, so it may take the room
     // the transcript would keep: a short terminal still has to show the
     // question and its choices.
@@ -313,7 +313,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let layout = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(if asking { 0 } else { TRANSCRIPT_FLOOR as u16 }),
-        Constraint::Length(dock_rows(view.steering, view.queued)),
+        Constraint::Length(dock_rows(&view.steering, view.queued)),
         Constraint::Length(1),
         Constraint::Length(menu as u16),
         Constraint::Length((rows + 2) as u16),
@@ -1472,13 +1472,13 @@ pub(crate) const THOUGHT_FLOOR: Duration = Duration::from_millis(100);
 const THOUGHT_ROWS: usize = 8;
 
 /// The rows the dock takes: nothing when no line is waiting.
-fn dock_rows(steering: &[String], queued: &[String]) -> u16 {
+fn dock_rows<S: AsRef<str>>(steering: &[S], queued: &[String]) -> u16 {
     section_rows(steering) + section_rows(queued)
 }
 
 /// The rows one section of the dock takes: its heading, the lines it shows, and
 /// the count of the rest.
-fn section_rows(lines: &[String]) -> u16 {
+fn section_rows<S>(lines: &[S]) -> u16 {
     if lines.is_empty() {
         return 0;
     }
@@ -1497,11 +1497,11 @@ fn section_rows(lines: &[String]) -> u16 {
 /// is why the mark takes the section's tone as well: a green turn docked here would
 /// read as already sent.
 fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let mut drawn = Vec::with_capacity(dock_rows(view.steering, view.queued) as usize);
+    let mut drawn = Vec::with_capacity(dock_rows(&view.steering, view.queued) as usize);
     drawn.extend(dock_section(
         "Steering Messages",
         Role::Steer,
-        view.steering,
+        &view.steering,
         area.width as usize,
         view.palette,
     ));
@@ -1516,10 +1516,10 @@ fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 }
 
 /// One section of the dock, or nothing when it has no line to show.
-fn dock_section(
+fn dock_section<S: AsRef<str>>(
     heading: &str,
     role: Role,
-    lines: &[String],
+    lines: &[S],
     width: usize,
     palette: &Palette,
 ) -> Vec<Line<'static>> {
@@ -1538,7 +1538,7 @@ fn dock_section(
     for text in &lines[..shown] {
         drawn.push(turned(
             Some("◆"),
-            &clip(text, width.saturating_sub(2)),
+            &clip(text.as_ref(), width.saturating_sub(2)),
             width,
             Ink::new(palette),
             palette.style(role),
@@ -3258,7 +3258,7 @@ mod tests {
             turn_start: 0,
             preview: None,
             queued,
-            steering: &[],
+            steering: Vec::new(),
             submit_while_running: SubmitWhileRunning::default(),
             turn_ms: None,
             commands: CommandLevel::Command,
@@ -4118,7 +4118,7 @@ mod tests {
         let view = queued_view(&blocks, &status, &queued);
         insta::assert_snapshot!(drawn_at(&view, 80, 24));
         assert_eq!(
-            dock_rows(&[], &queued),
+            dock_rows::<String>(&[], &queued),
             4,
             "a heading, two turns and the count"
         );
@@ -4137,11 +4137,11 @@ mod tests {
                 tool
             }),
         ];
-        let steering = vec!["use the v2 api".to_owned()];
+        let steering = ["use the v2 api".to_owned()];
         let queued = vec!["then update the docs".to_owned()];
         let status = Status::Executing;
         let view = View {
-            steering: &steering,
+            steering: steering.iter().map(String::as_str).collect(),
             ..queued_view(&blocks, &status, &queued)
         };
         insta::assert_snapshot!(drawn_at(&view, 80, 24));
@@ -4157,9 +4157,13 @@ mod tests {
     #[test]
     fn each_section_of_the_dock_counts_its_own_overflow() {
         let lines = |count: usize| -> Vec<String> { (0..count).map(|n| n.to_string()).collect() };
-        assert_eq!(dock_rows(&[], &[]), 0, "nothing waiting, no rows");
+        assert_eq!(dock_rows::<String>(&[], &[]), 0, "nothing waiting, no rows");
         assert_eq!(dock_rows(&lines(1), &[]), 2, "a heading and one line");
-        assert_eq!(dock_rows(&[], &lines(1)), 2, "the queue alone is as it was");
+        assert_eq!(
+            dock_rows::<String>(&[], &lines(1)),
+            2,
+            "the queue alone is as it was"
+        );
         assert_eq!(
             dock_rows(&lines(3), &[]),
             4,
@@ -4174,11 +4178,11 @@ mod tests {
     #[test]
     fn the_steering_dock_is_blue_and_the_queue_is_orange() {
         let blocks = vec![turn("run the tests")];
-        let steering = vec!["use the v2 api".to_owned()];
+        let steering = ["use the v2 api".to_owned()];
         let queued = vec!["then update the docs".to_owned()];
         let status = Status::Executing;
         let view = View {
-            steering: &steering,
+            steering: steering.iter().map(String::as_str).collect(),
             ..queued_view(&blocks, &status, &queued)
         };
         let frame = probe_at(&view, 64, 16);

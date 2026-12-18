@@ -388,7 +388,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   a `Steering Messages` heading in the `STEER` tone — the two that are read next
   behind a `STEER` `◆`, on the same band, then `+ N more`. It leaves the dock when
   the turn commits it and is drawn in the transcript where the turn read it; a
-  line the turn never read moves to the front of the queued dock.
+  line its turn never read moves to the front of the queued dock when that turn ends.
 
 ### Field and send control
 

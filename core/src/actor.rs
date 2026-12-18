@@ -1477,6 +1477,7 @@ mod tests {
                 id: "msg_1".into(),
                 role: "user",
                 bytes: 5,
+                steered: false,
             }],
             ..Default::default()
         });

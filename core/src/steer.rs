@@ -77,6 +77,18 @@ impl Steering {
         }
     }
 
+    /// Put an input that was popped and not committed back at the front, so it is
+    /// the next one read or, when the turn ends first, the first one requeued.
+    ///
+    /// Only the turn that popped it calls this, between the pop and the commit,
+    /// and nothing shuts the inbox then: the turn closes it itself, and the task
+    /// that drives the session closes it after the turn has returned.
+    pub(crate) fn restore(&self, input: String) {
+        if let Inbox::Open { pending, .. } = &mut *self.inbox() {
+            pending.push_front(input);
+        }
+    }
+
     /// Shut the inbox only if nothing is waiting, and say whether it was shut.
     ///
     /// The turn calls this once it knows a reply has no calls. Checking and
@@ -210,6 +222,21 @@ mod tests {
             Some("accepted"),
             "the second opener must not discard what the first accepted"
         );
+    }
+
+    #[test]
+    fn a_restored_input_is_read_before_the_ones_behind_it() {
+        let steering = Steering::default();
+        steering.open(turn("turn_1"));
+        steering
+            .offer("first".to_owned())
+            .expect("the inbox is open");
+        steering
+            .offer("second".to_owned())
+            .expect("the inbox is open");
+        let popped = steering.pop().expect("something is waiting");
+        steering.restore(popped);
+        assert_eq!(steering.close(), vec!["first", "second"]);
     }
 
     #[test]

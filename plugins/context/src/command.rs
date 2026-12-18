@@ -421,6 +421,7 @@ mod tests {
             id: id.into(),
             role,
             bytes,
+            steered: false,
         }
     }
 
