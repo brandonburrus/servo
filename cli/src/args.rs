@@ -6,6 +6,7 @@
 
 use std::ffi::OsString;
 use std::fmt;
+use std::path::PathBuf;
 
 use lexopt::prelude::*;
 use servo_agent_core::{BASH_ENV, ConfigError, ConfigOverride};
@@ -388,6 +389,9 @@ pub(crate) struct RunArgs {
     /// `--approve`: how this run answers a request to rerun a refused command,
     /// over `permissions.approval.headless`.
     pub approve: Option<ApprovalPolicy>,
+    /// `--attach <path>`, repeatable: files that go to the model ahead of the
+    /// task, in the order given.
+    pub attach: Vec<PathBuf>,
 }
 
 /// Which session `--resume` continues.
@@ -565,10 +569,20 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
         effort: None,
         resume: None,
         approve: None,
+        attach: Vec::new(),
     };
     while let Some(arg) = parser.next()? {
         match arg {
             Short('q') | Long("quiet") => args.quiet = true,
+            Long("attach") => {
+                let value = parser.value().map_err(|_| {
+                    Fail::new(
+                        "`--attach` takes a file",
+                        "pass the path of an image or a PDF, such as `--attach shot.png`",
+                    )
+                })?;
+                args.attach.push(PathBuf::from(value));
+            }
             Long("bash-verbosity") => {
                 let value = parser.value()?.into_string().map_err(|_| {
                     Fail::new(
@@ -1701,6 +1715,8 @@ Arguments:
 
 Options:
   --json                Write every event to stdout as JSON lines
+  --attach <path>       Send a file with the task: a PNG, JPEG, GIF, or WebP
+                        image, or a PDF. Repeat it for more than one
   --no-stream           Ask for the whole reply at once instead of the deltas as
                         they arrive, so the answer prints when the turn ends
                         rather than as it comes
@@ -2972,8 +2988,49 @@ mod tests {
                 effort: None,
                 resume: None,
                 approve: None,
+                attach: Vec::new(),
             })
         );
+    }
+
+    #[test]
+    fn attach_is_repeatable_and_keeps_its_order() {
+        let Command::Run(args) = parse_args(&[
+            "run",
+            "--attach",
+            "shot.png",
+            "describe",
+            "--attach=docs/spec.pdf",
+            "--attach",
+            "shot.png",
+        ])
+        .unwrap() else {
+            panic!("expected run")
+        };
+        assert_eq!(
+            args.attach,
+            [
+                PathBuf::from("shot.png"),
+                PathBuf::from("docs/spec.pdf"),
+                PathBuf::from("shot.png"),
+            ]
+        );
+        assert_eq!(args.task, Task::Text("describe".to_owned()));
+    }
+
+    #[test]
+    fn attach_without_a_path_says_what_it_takes() {
+        let fail = parse_args(&["run", "task", "--attach"]).unwrap_err();
+        assert!(
+            fail.to_string().contains("`--attach` takes a file"),
+            "{fail}"
+        );
+    }
+
+    #[test]
+    fn attach_is_listed_in_the_run_help() {
+        let help = help(HelpTopic::Run, Access::Human);
+        assert!(help.contains("--attach <path>"), "{help}");
     }
 
     #[test]

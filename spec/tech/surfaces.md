@@ -24,7 +24,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo help [command [subcommand...]]`, `servo --help`, `servo -h` | Show the top-level command index or help for the named topic |
 | `servo --version`, `servo -V` | Print `<version> (<build target>)` from the build itself, before any config or credential is read; needs no command, so a script can probe an install |
 | `servo update [--check]` | Planned: compare the running version with the available release and install only on an explicit request |
-| `servo run [--json] [--no-stream] [--bash-verbosity LEVEL] [--effort LEVEL\|--thinking LEVEL] [-q\|--quiet] [-m\|--model M] [-r\|--resume[=ID]] [--approve never\|always] <task\|->` | Headless run (see Frontends) |
+| `servo run [--json] [--no-stream] [--bash-verbosity LEVEL] [--effort LEVEL\|--thinking LEVEL] [-q\|--quiet] [-m\|--model M] [-r\|--resume[=ID]] [--approve never\|always] [--attach PATH]... <task\|->` | Headless run (see Frontends) |
 | `servo session [ls] [--all] [--json]` | List sessions for the current directory (or all of them), newest first; `ls` is the default sub-command. A fork's title cell ends with `(forked)`, and `--json` carries `forked_from` (where it came from) |
 | `servo session resume [id]` | Resume the given session, or the latest one in the current directory, in the frontend |
 | `servo session fork <id> [--at <turn>]` | Copy a session up to the end of a finished turn (`--at` counts from 1; default the latest finished) into a new session in its directory, without changing or locking the source ([sessions](sessions.md#forks)). Prints `Forked <source> at turn <n>[ (<how it ended>)] into <new>.` and the `Resume with:` line on stdout; a refusal is the `Error:`/`Hint:` pair with exit 2. Allowed under `SERVO_BASH`: it is not interactive. |
@@ -174,6 +174,7 @@ and eval exit codes.
   - At exit the writer is asked to finish within a second, and waits for room when the queue is full: a last event behind a reader that stopped must not be what the process dies holding.
   - Exit codes: `0` completed, `1` error, `2` usage/config error, `3` interrupted. `4` is reserved for the budgeting plugin (`F12`).
   - The task can be read from stdin with `-`.
+  - `--attach PATH` (repeatable, `S465`) sends a file with the task: a PNG, JPEG, GIF, or WebP image, or a PDF, ahead of the task text in the order given ([sessions](sessions.md) holds how a file is stored and replayed). Each is read whole and checked before a session is made for it: a path that is missing, unreadable, not a regular file, empty, over 32 MiB, or of a kind other than the five (read from its first bytes, never its name), and a kind `providers.<name>.capabilities.parts` rules out for the run's model, end the run with exit code `2`, a problem line naming the file and a hint, and no session, request, or blob. A resumed session sends the files again with every later turn. Redaction does not read a file.
 - **headless frontend** (also in `servo-agent`): what a build links when it has no terminal one.
   It opens a session through the manager, sends the task it was given, prints the answer, and
   closes with the reason the turn ended: the same exit codes as `servo run`, so a build without a
