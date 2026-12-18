@@ -104,6 +104,8 @@ pub(crate) struct View<'a> {
     pub(crate) picker: Option<&'a Picker>,
     /// The question blocking the session from opening, while the surface waits.
     pub(crate) startup: Option<&'a StartupQuestion>,
+    /// Whether that question is an approval request, where `Esc` denies.
+    pub(crate) approving: bool,
     /// Which startup choice the reader is on.
     pub(crate) startup_pick: usize,
     /// How many ticks the surface has counted, which is where the wide spinner's
@@ -152,8 +154,15 @@ impl<'a> From<&'a App> for View<'a> {
             commands: app.commands,
             menu: app.list(),
             picker: app.picker.as_ref(),
-            startup: app.startup.as_ref(),
-            startup_pick: app.startup_pick,
+            startup: app
+                .startup
+                .as_ref()
+                .or_else(|| app.approval.as_ref().map(|approval| &approval.question)),
+            startup_pick: app
+                .approval
+                .as_ref()
+                .map_or(app.startup_pick, |approval| approval.pick),
+            approving: app.approval.is_some(),
             ticks: app.ticks,
             palette: &app.palette,
             cache: Some(&app.rendered),
@@ -605,7 +614,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             },
             Hint {
                 keys: &["Esc"],
-                verb: "decline",
+                verb: if view.approving { "deny" } else { "decline" },
             },
         ];
     }
@@ -3167,6 +3176,7 @@ mod tests {
             menu: None,
             picker: None,
             startup: None,
+            approving: false,
             startup_pick: 0,
             ticks: 0,
             palette: palette(),

@@ -7,8 +7,8 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
 use servo_agent_sdk::{
-    CallId, ContentPart, Event, EventPayload, ReapOutcome, StartupQuestion, ToolCallDelta, TurnId,
-    TurnReason, Usage,
+    ApprovalDecision, ApprovalId, CallId, ContentPart, Escalation, Event, EventPayload,
+    NetworkGrant, ReapOutcome, StartupQuestion, ToolCallDelta, TurnId, TurnReason, Usage,
 };
 use servo_agent_sdk::{CommandLevel, StreamItem, TranscriptVerbosity, TurnOutcome};
 use std::borrow::Cow;
@@ -455,6 +455,58 @@ pub(crate) enum Action {
     Interrupt,
     /// Leave.
     Quit,
+    /// Answer the approval request on screen.
+    Resolve(ApprovalId, ApprovalDecision),
+}
+
+/// An approval request waiting in the prompt slot.
+pub(crate) struct Approval {
+    id: ApprovalId,
+    /// The words and choices, drawn as the startup question is.
+    pub(crate) question: StartupQuestion,
+    /// What each choice answers, in the order they are drawn.
+    decisions: Vec<ApprovalDecision>,
+    pub(crate) pick: usize,
+}
+
+impl Approval {
+    /// Refusing comes first, so a stray `Enter` grants nothing.
+    fn new(id: ApprovalId, detail: &Escalation) -> Self {
+        let denied: Vec<String> = detail
+            .denials
+            .iter()
+            .map(|denial| format!("{} {}", denial.operation, denial.target))
+            .collect();
+        let mut choices = vec!["Deny".to_owned()];
+        let mut decisions = vec![ApprovalDecision::Deny];
+        if let Some(grant) = &detail.grant {
+            let mut allowed = Vec::new();
+            if !grant.write.is_empty() {
+                allowed.push(format!("write {}", grant.write.join(", ")));
+            }
+            match &grant.network {
+                Some(NetworkGrant::Open) => allowed.push("network access".to_owned()),
+                Some(NetworkGrant::Hosts(hosts)) => {
+                    allowed.push(format!("connect to {}", hosts.join(", ")));
+                }
+                None => {}
+            }
+            choices.push(format!("Allow once: {}", allowed.join(" and ")));
+            decisions.push(ApprovalDecision::AllowOnce);
+        }
+        choices.push("Run once without the sandbox".to_owned());
+        decisions.push(ApprovalDecision::AllowUnsandboxed);
+        Self {
+            id,
+            question: StartupQuestion::new(
+                format!("The sandbox refused: {}", denied.join(", ")),
+                "Run the whole command again? What it already did will happen twice.",
+                choices,
+            ),
+            decisions,
+            pick: 0,
+        }
+    }
 }
 
 /// A surface's state for one session.
@@ -554,6 +606,8 @@ pub(crate) struct App {
     pub(crate) picker: Option<crate::picker::Picker>,
     /// The question blocking the session from opening, while the surface waits.
     pub(crate) startup: Option<StartupQuestion>,
+    /// The approval request on screen, if one is waiting.
+    pub(crate) approval: Option<Approval>,
     /// Which startup choice the reader is on.
     pub(crate) startup_pick: usize,
     /// The turn whose events are the ones arriving.
@@ -636,6 +690,7 @@ impl App {
             closed: None,
             picker: None,
             startup: None,
+            approval: None,
             startup_pick: 0,
             turn: None,
             turn_start: 0,
@@ -1379,6 +1434,7 @@ impl App {
                 reason,
                 stopped_by,
             } => {
+                self.approval = None;
                 // Queued turns are counted by their own `TurnStarted`, so finishing
                 // one must not decrement another turn's place in the queue. A turn
                 // that started before this one finished is already streaming, and
@@ -1415,6 +1471,18 @@ impl App {
                 self.warning(message);
                 true
             }
+            EventPayload::ApprovalRequested {
+                approval_id,
+                detail,
+                ..
+            } => {
+                self.approval = Some(Approval::new(approval_id, &detail));
+                true
+            }
+            EventPayload::ApprovalResolved { approval_id, .. } => self
+                .approval
+                .take_if(|approval| approval.id == approval_id)
+                .is_some(),
             _ => false,
         }
     }
@@ -1924,7 +1992,42 @@ impl App {
             return Action::None;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if self.approval.is_some() {
+            // Interrupting, and moving the view, still do what they always do.
+            let passes = (ctrl && key.code == KeyCode::Char('c'))
+                || matches!(
+                    key.code,
+                    KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End
+                );
+            if !passes {
+                return self.answer(key.code);
+            }
+        }
         self.route(key, ctrl)
+    }
+
+    /// The keys of the approval box, which takes the place of the field.
+    fn answer(&mut self, code: KeyCode) -> Action {
+        let Some(approval) = &mut self.approval else {
+            return Action::None;
+        };
+        let count = approval.decisions.len();
+        let decision = match code {
+            KeyCode::Char('j') | KeyCode::Down => {
+                approval.pick = (approval.pick + 1) % count;
+                return Action::None;
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                approval.pick = (approval.pick + count - 1) % count;
+                return Action::None;
+            }
+            KeyCode::Enter | KeyCode::Char(' ') => approval.decisions[approval.pick],
+            KeyCode::Esc => ApprovalDecision::Deny,
+            _ => return Action::None,
+        };
+        let id = approval.id.clone();
+        self.approval = None;
+        Action::Resolve(id, decision)
     }
 
     /// The list the field's line opens, read from the line rather than kept beside
@@ -2503,8 +2606,8 @@ fn boundary(text: &str, at: usize) -> usize {
 mod tests {
     use super::*;
     use servo_agent_sdk::{
-        BlobRef, ErrorKind, Event, FinishReason, MsgId, ReqId, SessionId, Sha256Hex, StoppedBy,
-        TurnId,
+        BlobRef, Capabilities, Denial, ErrorKind, Event, FinishReason, MsgId, ReqId, SessionId,
+        Sha256Hex, StoppedBy, TurnId,
     };
     fn app() -> App {
         let mut app = App::new("a/model".to_owned(), History::at(None));
@@ -2515,6 +2618,123 @@ mod tests {
     /// The title row names the workspace the session runs in, not the directory
     /// `servo` was typed in: a session resumed from another project would
     /// otherwise be titled with the project it was resumed from.
+    fn asked(grant: Option<Capabilities>) -> StreamItem {
+        event(EventPayload::ApprovalRequested {
+            approval_id: ApprovalId::from("apr_1"),
+            call_id: "call_1".into(),
+            kind: servo_agent_sdk::ESCALATION_KIND.to_owned(),
+            detail: Escalation {
+                exit_code: Some(1),
+                denials: vec![Denial::new("file-write-create", "/opt/out/a")],
+                grant,
+            },
+        })
+    }
+
+    fn narrow() -> Option<Capabilities> {
+        Some(Capabilities {
+            write: vec!["/opt/out".to_owned()],
+            network: None,
+        })
+    }
+
+    fn pressed(app: &mut App, code: KeyCode) -> Action {
+        app.key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    fn resolve(decision: ApprovalDecision) -> Action {
+        Action::Resolve(ApprovalId::from("apr_1"), decision)
+    }
+
+    #[test]
+    fn an_approval_request_opens_a_box_that_starts_on_deny() {
+        let mut app = app();
+        app.apply(asked(narrow()));
+
+        let question = &app.approval.as_ref().expect("a box").question;
+        assert_eq!(
+            question.choices,
+            vec![
+                "Deny".to_owned(),
+                "Allow once: write /opt/out".to_owned(),
+                "Run once without the sandbox".to_owned(),
+            ]
+        );
+        assert!(question.detail.contains("file-write-create /opt/out/a"));
+        assert!(question.question.contains("whole command"));
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            resolve(ApprovalDecision::Deny)
+        );
+        assert!(app.approval.is_none());
+    }
+
+    #[test]
+    fn moving_down_takes_the_narrow_grant_then_the_unsandboxed_run() {
+        for (moves, decision) in [
+            (1, ApprovalDecision::AllowOnce),
+            (2, ApprovalDecision::AllowUnsandboxed),
+        ] {
+            let mut app = app();
+            app.apply(asked(narrow()));
+            for _ in 0..moves {
+                pressed(&mut app, KeyCode::Down);
+            }
+
+            assert_eq!(pressed(&mut app, KeyCode::Enter), resolve(decision));
+        }
+    }
+
+    #[test]
+    fn without_a_narrow_grant_only_deny_and_unsandboxed_are_offered() {
+        let mut app = app();
+        app.apply(asked(None));
+        pressed(&mut app, KeyCode::Char('j'));
+
+        assert_eq!(
+            app.approval.as_ref().expect("a box").question.choices.len(),
+            2
+        );
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            resolve(ApprovalDecision::AllowUnsandboxed)
+        );
+    }
+
+    #[test]
+    fn escape_denies_typing_is_ignored_and_ctrl_c_still_interrupts() {
+        let mut app = app();
+        // A request is only ever pending inside a turn.
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: TurnId::from("turn_1"),
+        }));
+        app.apply(asked(narrow()));
+
+        assert_eq!(pressed(&mut app, KeyCode::Char('x')), Action::None);
+        assert_eq!(app.input.text(), "");
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            Action::Interrupt
+        );
+        assert_eq!(
+            pressed(&mut app, KeyCode::Esc),
+            resolve(ApprovalDecision::Deny)
+        );
+    }
+
+    #[test]
+    fn an_answered_request_closes_its_box_as_a_replay_would() {
+        let mut app = app();
+        app.apply(asked(narrow()));
+        app.apply(event(EventPayload::ApprovalResolved {
+            approval_id: ApprovalId::from("apr_1"),
+            decision: ApprovalDecision::Deny,
+            by: servo_agent_sdk::ApprovalBy::Policy,
+        }));
+
+        assert!(app.approval.is_none());
+    }
+
     #[test]
     fn the_startup_question_starts_on_the_first_choice() {
         let mut app = app();
