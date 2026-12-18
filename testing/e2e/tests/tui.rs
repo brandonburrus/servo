@@ -415,6 +415,79 @@ fn a_slash_command_runs_in_the_surface_and_is_not_a_turn() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// A skill is a slash command: it is listed by `/help`, and typing its name sends
+/// the skill, then the arguments, to the model as the next turn.
+#[test]
+fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let dir = scratch.path().join(".servo/skills/demo");
+    std::fs::create_dir_all(&dir).expect("a skill directory");
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: demo\ndescription: Demonstrates a skill.\n---\n\nDo the demo steps.\n",
+    )
+    .expect("a skill file");
+    let mock = Mock::start(vec![Reply {
+        assert: Assert::default(),
+        text: Some("The demo ran.".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    }]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/help\r");
+    surface.wait_for("/demo [args]");
+    surface.wait_for(SETTLED);
+    assert_eq!(mock.received(), 0, "listing skills is not a turn");
+
+    surface.type_at("/demo fix the bug\r");
+    surface.wait_for("The demo ran.");
+    surface.wait_for(SETTLED);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1, "one command, one turn");
+    let user = requests[0]["messages"]
+        .as_array()
+        .and_then(|messages| messages.iter().rfind(|message| message["role"] == "user"))
+        .expect("a user message")
+        .to_string();
+    assert!(user.contains("Do the demo steps."), "{user}");
+    assert!(user.contains("Full skill path: "), "{user}");
+    assert!(user.contains("ARGUMENTS: fix the bug"), "{user}");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A skill whose name is a command the build already has gives way to it: the
+/// command still runs, and no turn is sent.
+#[test]
+fn a_skill_named_like_a_command_does_not_take_its_name() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let dir = scratch.path().join(".servo/skills/help");
+    std::fs::create_dir_all(&dir).expect("a skill directory");
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: help\ndescription: Not the help command.\n---\n\nSKILL BODY\n",
+    )
+    .expect("a skill file");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/help\r");
+    surface.wait_for("/sandbox");
+    surface.wait_for(SETTLED);
+    assert_eq!(mock.received(), 0, "/help is still the help command");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// `/reload` rebuilds the session's prompt and slash commands, and `/plugin`
 /// lists contributions, writes the user config, and points at `/reload`.
 #[test]
