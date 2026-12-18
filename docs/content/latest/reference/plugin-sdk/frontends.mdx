@@ -20,6 +20,7 @@ pub trait Frontend: Send + Sync + 'static {
 pub trait SlashCommand: Send + Sync + 'static {
     fn name(&self) -> &str;
     fn aliases(&self) -> &[&str] { &[] }
+    fn yields(&self) -> bool { false }
     fn summary(&self) -> &str;
     fn usage(&self) -> &str { "" }
     fn details(&self) -> &str { "" }
@@ -49,6 +50,7 @@ verbosity (`CommandLevel::Command` by default).
 | `FrontendServices` method | Purpose |
 |---|---|
 | `print` | Write a line to the frontend's output. |
+| `submit` | Send text to the model as the next turn once the command returns. The default refuses. |
 | `ask` | Prompt for one line of input. |
 | `pick` | Choose one `PickItem` (with optional detail and trailing text). |
 | `manager` | The `SessionManager` to create, resume, list, or close sessions. |
@@ -56,6 +58,12 @@ verbosity (`CommandLevel::Command` by default).
 | `slash_docs` | Build `CommandDoc` entries for the `/help` surface. |
 | `replace_slash_commands` | Replace the surface's routable slash commands after a session reload. The default is a no-op. |
 | `quit` | Ask the frontend to exit. |
+
+A command that returns `true` from `yields` gives way when another plugin's
+command holds one of its names: it is dropped with a startup warning instead of
+stopping the build. Use it for names that come from files rather than from your
+code. `submit` queues the turn the way a typed line is queued, and a command that
+returns an error sends nothing.
 
 `CommandLevel` is `Description`, `Command`, or `Output`; it parses
 case-insensitively and has `as_str()` and `ALL`. The `--bash-verbosity` values are

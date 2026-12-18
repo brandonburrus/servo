@@ -59,7 +59,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
-`headless`, `secrets`, `tui`, `sandbox`, and `context_files`.
+`headless`, `secrets`, `tui`, `sandbox`, `context_files`, and `skills`.
 
 ## `model`
 
@@ -352,7 +352,9 @@ writing. Plugin registration, reload, enable/disable, and context-policy
 selection add no new config keys; there is no `context.policy` key. A plugin with no settings rejects keys it does
 not declare (`config.expect_no_settings()`); `core`, `headless`, and `secrets`
 accept no plugin-owned settings. `context_files` declares its own settings
-(below) and rejects any other key. `sandbox` is a shared block: the host owns
+(below) and rejects any other key. `skills` takes two lists, `global_dirs` and
+`project_dirs`, described under [Skills](/reference/built-in-plugins/skills/#configuration).
+`sandbox` is a shared block: the host owns
 `mode` and `network`, the plugin reads `disabled` and `hook_timeout_s`, and the
 plugin declares no settings of its own. The same split applies to `tui`, where
 the host owns rendering keys.

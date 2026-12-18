@@ -4,7 +4,7 @@ description: "The plugins compiled into the default Servo binary, their load ord
 order: 70
 ---
 
-Servo ships its core behavior as plugins. The default build links eight: `core`, `headless`, `secrets`, `context`, `compaction`, `tui`, `sandbox`, and `context_files`. A build can leave out the terminal interface, and another surface can link its own frontend in its place.
+Servo ships its core behavior as plugins. The default build links nine: `core`, `headless`, `secrets`, `context`, `compaction`, `tui`, `sandbox`, `context_files`, and `skills`. A build can leave out the terminal interface, and another surface can link its own frontend in its place.
 
 ## Load order
 
@@ -18,6 +18,7 @@ Plugins register in this fixed order, so contributions that do not set an explic
 6. `tui` (when the `tui` feature is enabled; default builds enable it)
 7. `sandbox` (linked in every build; its `macos` executor is available only on macOS)
 8. `context_files` (linked in every build)
+9. `skills`
 
 Test builds can also link the `fixtures` plugin. It is not part of a released binary.
 
@@ -37,9 +38,11 @@ Test builds can also link the `fixtures` plugin. It is not part of a released bi
 
 `context_files` is optional. Setting `context_files.disabled` to `true` removes the repository context files and rule files from the prompt and from command output; nothing else depends on it.
 
+`skills` is optional: setting `skills.disabled` to `true` removes the `skill` command, the skills prompt block, and the slash command each skill adds, and `servo skill` reports the plugin off.
+
 ## Configuration blocks
 
-Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` are shared blocks: the host owns their domain settings, and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `headless`, `secrets`, `context`, and `compaction` reject unknown keys. `context_files` takes its own [settings](/reference/built-in-plugins/context-files/#settings). See [Configuration](/reference/configuration/) for host-owned keys.
+Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` are shared blocks: the host owns their domain settings, and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `headless`, `secrets`, `context`, and `compaction` reject unknown keys. `context_files` takes its own [settings](/reference/built-in-plugins/context-files/#settings), and `skills` takes `global_dirs` and `project_dirs`. See [Configuration](/reference/configuration/) for host-owned keys.
 
 ```jsonc
 {
@@ -59,6 +62,7 @@ Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` 
 | [Compaction](/reference/built-in-plugins/compaction/) | `/compact`, the `compaction` context policy, and optional automatic summarizing of older turns |
 | [TUI](/reference/built-in-plugins/tui/) | Interactive terminal frontend, slash commands, display settings |
 | [Sandbox](/reference/built-in-plugins/sandbox/) | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection and one-run grants, `/sandbox` |
+| [Skills](/reference/built-in-plugins/skills/) | Finds agent skills, lists them in the prompt, and adds the `skill` command and a slash command per skill |
 
 ## Related
 

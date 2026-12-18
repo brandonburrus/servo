@@ -50,6 +50,10 @@ is off or on there.
 - [`/compact`](/reference/slash-commands/compact/)
 - [`/plugin`](/reference/slash-commands/plugin/)
 
+## Skills
+
+Each [skill](/reference/built-in-plugins/skills/) is a slash command named for it, `/<name> [args]`. It sends the skill's instructions, followed by `ARGUMENTS: <args>` when you typed any, as your next turn, so the model starts with the skill loaded. A skill never replaces a built-in or plugin command of the same name; the other command wins and a warning at startup says so.
+
 ## Plugin commands
 
 Plugins can register slash commands of their own. They appear in `/help`, complete from the prompt, and work the same way as built-in commands. Available commands depend on the plugins loaded in your build.
