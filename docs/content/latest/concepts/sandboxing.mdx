@@ -51,8 +51,18 @@ write-denied (`blobs`, `outputs`, `bin`, `run`, `meta.json`, `meta.json.tmp`,
 `events.jsonl`, `lock`, `dropped`, `dropped.tmp`, `reaped`, `reaped.tmp`). Git
 metadata (`config`, `config.worktree`, `hooks`, and `commondir`) is write-denied
 under the workspace's `.git` entries, nested repositories and submodules, and a
-worktree's resolved `gitdir` and `commondir` targets. Literal entry denies keep
-protected paths and their writable ancestors from being renamed, removed, or
+worktree's resolved `gitdir` and `commondir` targets.
+
+When the workspace is a linked worktree, its git data lives in the main
+repository. Servo also allows writes to what a commit needs there: the
+worktree's own git directory, and the repository's `objects`, `refs`, `logs`,
+and `packed-refs`. It does so only when the repository points back at this
+workspace. The main checkout's index and other worktrees stay read-only.
+
+In every checkout, commands cannot change another worktree's configuration or
+pointers, so `git worktree add`, `git worktree remove`, and `git gc` in a linked
+worktree are refused and need an [unsandboxed rerun](#approve-a-rerun-of-a-refused-command).
+Literal entry denies keep protected paths and their writable ancestors from being renamed, removed, or
 replaced even when they sit inside a writable path. Host-side session and audit
 files are opened without following symlinks.
 

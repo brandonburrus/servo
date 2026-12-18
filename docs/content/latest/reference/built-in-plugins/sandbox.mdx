@@ -61,6 +61,12 @@ except its host-owned state (`blobs`, `outputs`, `bin`, `run`, `meta.json`,
 `reaped.tmp`). Writes to Git metadata (`config`, `config.worktree`, `hooks`, and
 `commondir`) are denied under the workspace's `.git` entries, nested repositories
 and submodules, and a worktree's resolved `gitdir` and `commondir` targets.
+
+A linked worktree workspace also allows writes to its own git directory and the
+repository's `objects`, `refs`, `logs`, and `packed-refs`, when the repository
+points back at the workspace. In any checkout, the `worktrees` directory and its
+entries cannot be created, renamed, or removed, and each worktree's `config`,
+`config.worktree`, `hooks`, `commondir`, and `gitdir` are write-denied.
 Literal entry denies keep protected paths, own-session state, and their writable
 ancestors from being renamed, removed, or replaced even when the surrounding path
 would otherwise allow them. Host-side session and audit file opens refuse

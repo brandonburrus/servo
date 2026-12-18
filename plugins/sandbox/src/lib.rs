@@ -144,6 +144,49 @@ fn git_write_roots(workspace: &Path) -> Vec<PathBuf> {
     dirs
 }
 
+/// Where a commit from a linked worktree writes, outside the worktree itself:
+/// its own git directory, and the parts of the repository's that hold history.
+/// The rest of that directory belongs to the other checkouts.
+///
+/// A `.git` file is only a claim about where those are. It is followed when the
+/// repository points back at this workspace, which a workspace cannot arrange
+/// without already being able to write there.
+fn linked_worktree_writes(workspace: &Path) -> Vec<PathBuf> {
+    let pointer = workspace.join(".git");
+    let roots = git_write_roots(workspace);
+    let [common, gitdir] = roots.as_slice() else {
+        return Vec::new();
+    };
+    let points_back = std::fs::read_to_string(gitdir.join("gitdir")).is_ok_and(|text| {
+        let path = PathBuf::from(text.trim());
+        let path = if path.is_absolute() {
+            path
+        } else {
+            gitdir.join(path)
+        };
+        normalized(&path) == normalized(&pointer)
+    });
+    if !pointer.is_file()
+        || gitdir.parent() != Some(common.join("worktrees").as_path())
+        || !common.join("HEAD").is_file()
+        || !points_back
+    {
+        return Vec::new();
+    }
+    let mut writes: Vec<PathBuf> = [
+        "objects",
+        "refs",
+        "logs",
+        "packed-refs",
+        "packed-refs.lock",
+        "packed-refs.new",
+    ]
+    .map(|name| common.join(name))
+    .to_vec();
+    writes.push(gitdir.clone());
+    writes
+}
+
 fn git_write_denied(workspace: &Path) -> Vec<PathBuf> {
     let mut denied = Vec::new();
     for dir in git_write_roots(workspace) {
@@ -151,6 +194,10 @@ fn git_write_denied(workspace: &Path) -> Vec<PathBuf> {
         denied.push(dir.join("config.worktree"));
         denied.push(dir.join("hooks"));
         denied.push(dir.join("commondir"));
+        // A linked worktree's pointer back at its checkout.
+        if dir.join("commondir").is_file() {
+            denied.push(dir.join("gitdir"));
+        }
     }
     denied
 }
@@ -183,6 +230,17 @@ fn git_write_patterns(workspace: &Path) -> Vec<String> {
             "^{escaped_workspace}/(.*/)?[^/]*\\.git/modules/(.*/)?(config\\.worktree|config|hooks|commondir)(/.*)?$"
         ),
     ];
+    // Another worktree's configuration and pointers decide what git runs there,
+    // and moving its directory would take them out from under these rules.
+    let worktrees = |dir: &str| {
+        [
+            format!("^{dir}/worktrees(/[^/]+)?$"),
+            format!(
+                "^{dir}/worktrees/[^/]+/(config\\.worktree|config|hooks|commondir|gitdir)(/.*)?$"
+            ),
+        ]
+    };
+    patterns.extend(worktrees(&format!("{escaped_workspace}/(.*/)?[^/]*\\.git")));
     for dir in git_write_roots(workspace) {
         let Some(dir) = dir.to_str() else {
             continue;
@@ -194,6 +252,7 @@ fn git_write_patterns(workspace: &Path) -> Vec<String> {
         patterns.push(format!(
             "^{dir}/modules/(.*/)?(config\\.worktree|config|hooks|commondir)(/.*)?$"
         ));
+        patterns.extend(worktrees(&dir));
     }
     patterns.sort();
     patterns.dedup();
@@ -246,6 +305,8 @@ impl Layout {
         if let Some(session) = &own_session {
             writable.push(session.clone());
         }
+        let history = linked_worktree_writes(&workspace);
+        writable.extend(history.iter().cloned());
         writable.dedup();
         let mut write_denied = Vec::new();
         let mut write_denied_entries = Vec::new();
@@ -279,6 +340,11 @@ impl Layout {
                 write_denied.push(path.clone());
             }
             push_entry_with_ancestors(&mut write_denied_entries, &path);
+        }
+        // Writable in what they hold, but not to be moved or swapped for a link
+        // that host git would then write through.
+        for path in history.iter().filter(|path| path.is_dir()) {
+            push_entry_with_ancestors(&mut write_denied_entries, path);
         }
         // The workspace keeps its place too; only what is above it is pinned.
         if let Some(parent) = workspace.parent() {
@@ -2679,6 +2745,192 @@ mod tests {
 
         std::fs::remove_file(&link).expect("unlink");
         assert!(!victim.exists(), "the canary created {}", victim.display());
+    }
+
+    /// Git as the host runs it, with nobody's own config.
+    #[cfg(target_os = "macos")]
+    fn git_env() -> Vec<(String, String)> {
+        [
+            ("PATH", "/usr/bin:/bin"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_AUTHOR_NAME", "t"),
+            ("GIT_AUTHOR_EMAIL", "t@example.com"),
+            ("GIT_COMMITTER_NAME", "t"),
+            ("GIT_COMMITTER_EMAIL", "t@example.com"),
+        ]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .to_vec()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn host_git(dir: &Path, args: &[&str]) {
+        let status = std::process::Command::new("/usr/bin/git")
+            .args(args)
+            .current_dir(dir)
+            .env_clear()
+            .envs(git_env())
+            .status()
+            .expect("git runs");
+        assert!(status.success(), "git {args:?}");
+    }
+
+    /// A directory under the home directory, so outside every writable root,
+    /// that is removed even when the test fails.
+    #[cfg(target_os = "macos")]
+    fn home_scratch(name: &str) -> tempfile::TempDir {
+        let home = std::env::var_os("HOME").expect("HOME");
+        tempfile::Builder::new()
+            .prefix(&format!(".servo-macos-{name}-"))
+            .tempdir_in(home)
+            .expect("scratch dir")
+    }
+
+    #[cfg(target_os = "macos")]
+    fn executor_in(root: &Path, workspace: &Path) -> Arc<dyn Executor> {
+        MacosExecutorFactory
+            .create(&ExecutorContext {
+                workspace: workspace.to_path_buf(),
+                session_dir: None,
+                session_id: None,
+                home: Some(root.join("home")),
+                servo_home: Some(root.join("home/.servo")),
+                user_config: None,
+                temp_dir: std::env::temp_dir(),
+                policy: NetworkPolicy::default(),
+                audit_path: None,
+                audit: None,
+                redactor: None,
+            })
+            .expect("executor")
+    }
+
+    /// A repository at `main` with one commit, and a linked worktree at each of
+    /// `worktrees`, relative to it.
+    #[cfg(target_os = "macos")]
+    fn repository(root: &Path, worktrees: &[&str]) -> PathBuf {
+        let main = root.join("main");
+        std::fs::create_dir_all(&main).expect("dir");
+        host_git(&main, &["init", "-q", "-b", "main"]);
+        host_git(&main, &["commit", "-q", "--allow-empty", "-m", "start"]);
+        for path in worktrees {
+            let branch = Path::new(path).file_name().expect("name").to_string_lossy();
+            host_git(&main, &["worktree", "add", "-q", "-b", &branch, path]);
+        }
+        std::fs::canonicalize(main).expect("canonical")
+    }
+
+    #[cfg(target_os = "macos")]
+    async fn shell(executor: &Arc<dyn Executor>, cwd: &Path, command: &str) -> (bool, String) {
+        let (status, output) = run(executor, cwd, "/bin/sh", &["-c", command], git_env()).await;
+        (status.success(), output)
+    }
+
+    /// Beside the main checkout, and inside it as agent tools place them.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_linked_worktree_can_commit_branch_and_stash() {
+        let root = home_scratch("linked");
+        let main = repository(root.path(), &["../beside", ".agents/inside"]);
+        let beside = main.parent().expect("root").join("beside");
+        for linked in [beside, main.join(".agents/inside")] {
+            let executor = executor_in(root.path(), &linked);
+            let (ok, output) = shell(
+                &executor,
+                &linked,
+                "echo a > a.txt && git add a.txt && git commit -qm add && \
+                 git pack-refs --all && git switch -qc more-$$ && echo b >> a.txt && \
+                 git stash -q && git stash pop -q && git commit -qam more",
+            )
+            .await;
+            assert!(ok, "{}: {output}", linked.display());
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_linked_worktree_cannot_reach_what_runs_code_or_is_another_checkouts() {
+        let root = home_scratch("linked-guard");
+        let main = repository(root.path(), &[".agents/mine", ".agents/other"]);
+        let mine = main.join(".agents/mine");
+        let executor = executor_in(root.path(), &mine);
+        let git = main.join(".git");
+        let git = git.display();
+
+        for command in [
+            format!("echo x >> {git}/config"),
+            format!("echo x > {git}/hooks/pre-commit"),
+            format!("echo x > {git}/config.worktree"),
+            format!("echo x > {git}/HEAD"),
+            format!("echo x > {git}/index.lock"),
+            format!("echo x > {git}/info/attributes"),
+            format!("echo x > {git}/worktrees/other/index.lock"),
+            format!("echo x > {git}/worktrees/mine/commondir"),
+            format!("echo x > {git}/worktrees/mine/gitdir"),
+            format!("echo x > {git}/worktrees/mine/config.worktree"),
+            format!("mv {git}/worktrees/mine {git}/worktrees/moved"),
+            format!("mv {git}/objects {git}/refs/objects"),
+            format!("mv {git}/hooks {git}/refs/hooks"),
+            "echo gitdir: /tmp > .git".to_owned(),
+        ] {
+            let (ok, output) = shell(&executor, &mine, &command).await;
+            assert!(!ok, "{command}: {output}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_checkout_cannot_redirect_its_worktrees_but_can_still_commit_in_them() {
+        let root = home_scratch("main-guard");
+        let main = repository(root.path(), &[".agents/other"]);
+        // A nested repository with a worktree of its own.
+        let nested = main.join("nested");
+        std::fs::create_dir_all(&nested).expect("dir");
+        host_git(&nested, &["init", "-q", "-b", "main"]);
+        host_git(&nested, &["commit", "-q", "--allow-empty", "-m", "start"]);
+        host_git(&nested, &["worktree", "add", "-q", "-b", "deep", "../deep"]);
+        let executor = executor_in(root.path(), &main);
+
+        for dir in [".git/worktrees/other", "nested/.git/worktrees/deep"] {
+            for command in [
+                format!("echo /tmp > {dir}/commondir"),
+                format!("echo /tmp > {dir}/gitdir"),
+                format!("echo x > {dir}/config.worktree"),
+                format!("mv {dir} {dir}-moved"),
+            ] {
+                let (ok, output) = shell(&executor, &main, &command).await;
+                assert!(!ok, "{command}: {output}");
+            }
+        }
+        let (ok, output) = shell(
+            &executor,
+            &main,
+            "git commit -q --allow-empty -m here && \
+             git -C .agents/other commit -q --allow-empty -m there",
+        )
+        .await;
+        assert!(ok, "{output}");
+    }
+
+    /// A `.git` file is only a claim. Without the repository pointing back at
+    /// this workspace, following it would make any directory writable.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_git_file_the_repository_does_not_point_back_at_opens_nothing() {
+        let root = home_scratch("forged");
+        let main = repository(root.path(), &["../real"]);
+        let forged = root.path().join("forged");
+        std::fs::create_dir_all(&forged).expect("dir");
+        // A copy of another worktree's pointer.
+        let pointer = main.parent().expect("root").join("real/.git");
+        std::fs::copy(pointer, forged.join(".git")).expect("copy");
+
+        let writable = executor_in(root.path(), &forged).posture().writable_paths;
+
+        assert!(
+            !writable.iter().any(|path| path.starts_with(&main)),
+            "{writable:?}"
+        );
     }
 
     #[cfg(target_os = "macos")]
