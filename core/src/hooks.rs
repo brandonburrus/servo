@@ -89,10 +89,20 @@ impl HookChain {
         cwd: PathBuf,
         emitter: Emitter,
     ) -> Self {
+        let state = SessionState::new();
+        // A plugin's warning is the session's: it goes through the same emitter, so
+        // it is in the log and on the surface like any other.
+        let warnings = emitter.clone();
+        state.set_warner(Arc::new(move |plugin: &str, message: &str| {
+            warnings.commit(EventPayload::Warning {
+                code: plugin.to_owned(),
+                message: message.to_owned(),
+            });
+        }));
         Self {
             points: ordered(registered),
             timeouts: timeouts.clone(),
-            state: SessionState::new(),
+            state,
             session,
             cwd,
             emitter,
@@ -154,6 +164,11 @@ impl HookChain {
             emitter: self.emitter.clone(),
             off: Arc::clone(&self.off),
         }
+    }
+
+    /// Hand every plugin's context the handle a command in this session gets.
+    pub fn set_session_handle(&self, handle: Arc<dyn servo_agent_sdk::SessionHandle>) {
+        self.state.set_session_handle(Some(handle));
     }
 
     /// Tell every plugin's context the window of the model the session asks now.

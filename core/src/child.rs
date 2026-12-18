@@ -7,7 +7,7 @@
 //! Dropping the handle ends the child, which is what fires its `session.end` hooks;
 //! so does the process ending, which is why `Children` outlives every handle.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -328,13 +328,27 @@ impl ReasoningSelector {
 /// the way it does for the model and the reasoning effort. The edits are not
 /// here. The log holds them, and a handle reads them from its emitter.
 #[derive(Clone, Debug, Default)]
-pub struct SharedContext(Arc<Mutex<ContextInfo>>);
+pub struct SharedContext(Arc<Published>);
+
+#[derive(Debug, Default)]
+struct Published {
+    info: Mutex<ContextInfo>,
+    /// A copy of the session's transcript, kept so a plugin can read the messages
+    /// it is about to summarize. It only ever grows by what the session appended.
+    transcript: Mutex<Vec<(MsgId, Message)>>,
+}
+
+/// The most characters of one message's text, call arguments, or result a reader of
+/// the context is given. A summarizer's window is finite and one noisy command
+/// would otherwise fill it alone.
+const READ_LIMIT: usize = 4_000;
 
 impl SharedContext {
     /// What the session last published.
     #[must_use]
     pub fn get(&self) -> ContextInfo {
         self.0
+            .info
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
@@ -344,9 +358,115 @@ impl SharedContext {
     pub fn set(&self, info: ContextInfo) {
         *self
             .0
+            .info
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = info;
     }
+
+    /// Bring the published transcript up to `transcript`: append what is new, or
+    /// start over when `transcript` does not extend what was published.
+    pub fn sync_transcript(&self, transcript: &[(MsgId, Message)]) {
+        let mut held = self
+            .0
+            .transcript
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let extends = match held.last() {
+            None => true,
+            Some((last, _)) => {
+                held.len() <= transcript.len() && transcript[held.len() - 1].0 == *last
+            }
+        };
+        if !extends {
+            held.clear();
+        }
+        let from = held.len();
+        held.extend(transcript[from..].iter().cloned());
+    }
+
+    /// How many messages are published, for a test that proves the sync is
+    /// incremental.
+    #[cfg(test)]
+    fn transcript_len(&self) -> usize {
+        self.0
+            .transcript
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+
+    /// The messages `ids` name as text, in transcript order. An assistant message
+    /// is followed by the calls it made and their results.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] naming the first id the transcript does not hold.
+    pub fn read(&self, ids: &[MsgId]) -> Result<String> {
+        let held = self
+            .0
+            .transcript
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(unknown) = ids
+            .iter()
+            .find(|id| !held.iter().any(|(held, _)| held == *id))
+        {
+            return Err(Error::Invalid(format!(
+                "`{unknown}` is not a message in this session"
+            )));
+        }
+        let mut text = String::new();
+        let mut reading = false;
+        for (id, message) in held.iter() {
+            match message {
+                Message::Tool { content, .. } => {
+                    if reading {
+                        let _ = writeln!(text, "result: {}", shortened(content));
+                    }
+                }
+                Message::User { .. } | Message::Assistant { .. } => {
+                    reading = ids.contains(id);
+                    if !reading {
+                        continue;
+                    }
+                    if !text.is_empty() {
+                        text.push('\n');
+                    }
+                    match message {
+                        Message::User { .. } => {
+                            let _ = writeln!(text, "[{id} user]\n{}", shortened(&message.text()));
+                        }
+                        Message::Assistant {
+                            content,
+                            tool_calls,
+                            ..
+                        } => {
+                            let _ = writeln!(text, "[{id} assistant]\n{}", shortened(content));
+                            for call in tool_calls {
+                                let _ = writeln!(
+                                    text,
+                                    "called {}: {}",
+                                    call.name,
+                                    shortened(&call.arguments_raw)
+                                );
+                            }
+                        }
+                        Message::Tool { .. } => {}
+                    }
+                }
+            }
+        }
+        Ok(text)
+    }
+}
+
+/// `text`, cut to [`READ_LIMIT`] characters with a note of how much went.
+fn shortened(text: &str) -> String {
+    if text.chars().count() <= READ_LIMIT {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(READ_LIMIT).collect();
+    format!("{kept}[... {} more bytes]", text.len() - kept.len())
 }
 
 /// What a session is, where it runs, and what it can hand on to a child.
@@ -648,6 +768,10 @@ impl SessionHandle for CurrentSession {
         let mut info = self.lineage.hosting.context.get();
         info.edits = self.lineage.emitter.history().edits;
         Ok(info)
+    }
+
+    async fn context_text(&self, ids: &[MsgId]) -> Result<String> {
+        self.lineage.hosting.context.read(ids)
     }
 
     async fn edit_context(&self, edit: ContextEdit) -> Result<()> {
@@ -1102,6 +1226,12 @@ fn spec_json(spec: &ChildSpec, granted: &[String], redaction: &RedactionBoundary
     }
     if let Some(model) = &spec.model {
         map.insert("model".to_owned(), Value::String(model.clone()));
+    }
+    if spec.model_role != servo_agent_sdk::ModelRole::Default {
+        map.insert(
+            "model_role".to_owned(),
+            Value::String(spec.model_role.as_str().to_owned()),
+        );
     }
     if let Some(system_prompt) = &spec.system_prompt {
         map.insert(
@@ -2582,6 +2712,139 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A conversation the session published: a task, a reply that ran one command,
+    /// its result, and a later question.
+    fn published_transcript() -> Vec<(servo_agent_sdk::MsgId, Message)> {
+        vec![
+            ("msg_2".into(), Message::user("fix the build")),
+            (
+                "msg_4".into(),
+                Message::Assistant {
+                    content: "running it".to_owned(),
+                    tool_calls: vec![servo_agent_sdk::ToolCall {
+                        call_id: "call_1".into(),
+                        name: "bash".to_owned(),
+                        arguments_raw: r#"{"command":"cargo build"}"#.to_owned(),
+                    }],
+                    reasoning: None,
+                },
+            ),
+            (
+                "msg_5".into(),
+                Message::Tool {
+                    tool_call_id: "call_1".into(),
+                    content: "exit=0\nFinished".to_owned(),
+                },
+            ),
+            ("msg_6".into(), Message::user("and the tests?")),
+        ]
+    }
+
+    fn current_with_transcript(dir: &Path) -> CurrentSession {
+        let shared = super::SharedContext::default();
+        shared.set(published_context());
+        shared.sync_transcript(&published_transcript());
+        CurrentSession {
+            lineage: Lineage {
+                hosting: Hosting::new("sess_parent".into(), 0, dir)
+                    .with_identity(Identity::created())
+                    .with_context(shared),
+                ..lineage(dir)
+            },
+        }
+    }
+
+    /// A plugin that summarizes reads the messages it names as text, with the calls
+    /// an assistant message made and what they returned, and nothing it did not name.
+    #[tokio::test]
+    async fn a_handle_reads_the_messages_it_names_as_text_with_their_calls_and_results() {
+        let dir = tempdir("child-context-text");
+        let current = current_with_transcript(&dir);
+
+        let text = current
+            .context_text(&["msg_2".into(), "msg_4".into()])
+            .await
+            .expect("held messages can be read");
+
+        assert_eq!(
+            text,
+            "[msg_2 user]\nfix the build\n\n\
+             [msg_4 assistant]\nrunning it\n\
+             called bash: {\"command\":\"cargo build\"}\n\
+             result: exit=0\nFinished\n"
+        );
+        assert!(!text.contains("and the tests?"), "msg_6 was not named");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A message nobody holds is an error rather than silence, and a long result is
+    /// shortened so one noisy command cannot fill a summarizer's window alone.
+    #[tokio::test]
+    async fn reading_context_refuses_an_unknown_id_and_shortens_a_long_result() {
+        let dir = tempdir("child-context-text-edge");
+        let current = current_with_transcript(&dir);
+        let refused = current.context_text(&["msg_99".into()]).await.unwrap_err();
+        assert!(refused.to_string().contains("msg_99"), "{refused}");
+
+        let shared = super::SharedContext::default();
+        shared.sync_transcript(&[
+            ("msg_2".into(), Message::user("go")),
+            (
+                "msg_4".into(),
+                Message::Assistant {
+                    content: String::new(),
+                    tool_calls: vec![servo_agent_sdk::ToolCall {
+                        call_id: "call_1".into(),
+                        name: "bash".to_owned(),
+                        arguments_raw: "{}".to_owned(),
+                    }],
+                    reasoning: None,
+                },
+            ),
+            (
+                "msg_5".into(),
+                Message::Tool {
+                    tool_call_id: "call_1".into(),
+                    content: "x".repeat(50_000),
+                },
+            ),
+        ]);
+        let long = CurrentSession {
+            lineage: Lineage {
+                hosting: Hosting::new("sess_parent".into(), 0, &dir).with_context(shared),
+                ..lineage(&dir)
+            },
+        };
+        let text = long
+            .context_text(&["msg_4".into()])
+            .await
+            .expect("readable");
+        assert!(text.len() < 10_000, "{}", text.len());
+        assert!(text.contains("more bytes"), "says it cut: {text}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The transcript the session publishes grows by what it appended, and starts
+    /// over when the session's own transcript is not an extension of what was held.
+    #[test]
+    fn a_published_transcript_follows_the_session_and_starts_over_when_it_diverges() {
+        let shared = super::SharedContext::default();
+        let mut transcript = published_transcript();
+        shared.sync_transcript(&transcript[..2]);
+        assert_eq!(shared.transcript_len(), 2);
+
+        shared.sync_transcript(&transcript);
+        assert_eq!(shared.transcript_len(), 4, "only the tail was added");
+
+        transcript.remove(0);
+        shared.sync_transcript(&transcript);
+        assert_eq!(
+            shared.transcript_len(),
+            3,
+            "a rewritten transcript replaces it"
+        );
+    }
+
     /// A child has no context of its own to show or edit through its handle: the
     /// plugin that started it drives it with asks.
     #[tokio::test]
@@ -2821,5 +3084,22 @@ mod tests {
             None,
             "a child that inherited the model records none of its own"
         );
+    }
+
+    /// A role is recorded by name so a reader of the parent's log can tell why a
+    /// child ran on another model; the default role is the absence of one.
+    #[test]
+    fn a_child_started_on_a_role_records_the_role_and_the_default_records_none() {
+        let summarizer = servo_agent_sdk::ChildSpec::new("go")
+            .with_model_role(servo_agent_sdk::ModelRole::Summarizer);
+        let logged = spec_json(&summarizer, &[], &RedactionBoundary::default());
+        assert_eq!(logged["model_role"], "summarizer");
+
+        let default = spec_json(
+            &servo_agent_sdk::ChildSpec::new("go"),
+            &[],
+            &RedactionBoundary::default(),
+        );
+        assert_eq!(default.get("model_role"), None);
     }
 }

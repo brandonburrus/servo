@@ -275,6 +275,10 @@ impl SessionHandle for Driven {
         self.hosted.edit_context(edit).await
     }
 
+    async fn context_text(&self, ids: &[servo_agent_sdk::MsgId]) -> Result<String> {
+        self.hosted.context_text(ids).await
+    }
+
     async fn snapshot(&self) -> Result<SessionSnapshot> {
         // From the events already written rather than from the session itself,
         // which the turn that is running owns for as long as it runs.

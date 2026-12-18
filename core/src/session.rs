@@ -916,6 +916,12 @@ impl Session {
         self.sync_context();
     }
 
+    /// Hand the hooks the handle a command running in this session is given, so a
+    /// hook can start a child or edit the context as a command can.
+    pub fn set_session_handle(&mut self, handle: Arc<dyn servo_agent_sdk::SessionHandle>) {
+        self.hooks.set_session_handle(handle);
+    }
+
     /// Hand the session the cell a command's handle reads its context from.
     pub fn share_context(&mut self, shared: &SharedContext) {
         self.context_share = Some(shared.clone());
@@ -928,6 +934,7 @@ impl Session {
         self.hooks
             .set_context_window(self.settings.reasoning.context_window);
         if let Some(shared) = &self.context_share {
+            shared.sync_transcript(&self.transcript);
             shared.set(ContextInfo {
                 entries: self.context_entries(),
                 last_input_tokens: self.last_input_tokens,
@@ -9445,6 +9452,33 @@ mod tests {
         assert_eq!(entries[2].bytes, "done".len());
     }
 
+    /// What the session publishes is readable as text by the handle a plugin holds:
+    /// the user's words, the reply, the call it made and what it returned.
+    #[tokio::test]
+    async fn the_published_context_can_be_read_back_as_text() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            running("printf 'from the command'"),
+            saying("done", FinishReason::STOP),
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        let shared = crate::child::SharedContext::default();
+        session.share_context(&shared);
+        session
+            .send("run it", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let ids: Vec<MsgId> = shared.get().entries.into_iter().map(|e| e.id).collect();
+        let text = shared.read(&ids).expect("every published id is readable");
+
+        assert!(text.contains("run it"), "{text}");
+        assert!(text.contains("called bash:"), "{text}");
+        assert!(text.contains("from the command"), "{text}");
+        assert!(text.contains("done"), "{text}");
+    }
+
     /// Reads the window a hook's context carries and writes it down.
     struct WindowProbe(Arc<Mutex<Vec<Option<u64>>>>);
 
@@ -9538,5 +9572,81 @@ mod tests {
             .expect("turn");
 
         assert_eq!(*seen.lock().unwrap(), [None]);
+    }
+
+    /// Reads the handle and the warning channel a hook's context carries.
+    struct HandleProbe(Arc<Mutex<Vec<Option<String>>>>);
+
+    #[async_trait]
+    impl servo_agent_sdk::Hook for HandleProbe {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            servo_agent_sdk::HookPoint::UserMessage
+        }
+
+        async fn call(
+            &self,
+            _event: &mut servo_agent_sdk::HookEvent<'_>,
+            ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(ctx.session().map(|session| session.id().to_string()));
+            ctx.warn("the window is unknown");
+            Ok(servo_agent_sdk::HookOutcome::Continue)
+        }
+    }
+
+    struct NoChildren;
+
+    #[async_trait]
+    impl crate::child::ChildHost for NoChildren {
+        async fn build(
+            self: Arc<Self>,
+            _request: crate::child::ChildRequest<'_>,
+        ) -> servo_agent_sdk::Result<Session> {
+            Err(servo_agent_sdk::Error::Other("no child here".to_owned()))
+        }
+    }
+
+    /// A hook is handed the session's own handle once the host installs one, and
+    /// what it warns about reaches the log as a warning tagged with its plugin.
+    #[tokio::test]
+    async fn a_hook_is_handed_the_session_handle_and_can_warn_through_the_log() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let provider = Plays::new([
+            saying("one", FinishReason::STOP),
+            saying("two", FinishReason::STOP),
+        ]);
+        let mut set = settings(&cwd);
+        set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+            "probe",
+            Arc::new(HandleProbe(Arc::clone(&seen))),
+        )];
+        let mut session = session_with_settings(&cwd, &keeps, set, provider);
+
+        session
+            .send("before", &CancellationToken::new())
+            .await
+            .expect("turn");
+        session.set_session_handle(crate::child::CurrentSession::handle(
+            crate::child::Hosting::new("sess_1".into(), 0, &cwd),
+            Arc::new(NoChildren),
+            session.emitter().clone(),
+            crate::child::Children::new(),
+        ));
+        session
+            .send("after", &CancellationToken::new())
+            .await
+            .expect("turn");
+
+        assert_eq!(*seen.lock().unwrap(), [None, Some("sess_1".to_owned())]);
+        let warnings: Vec<_> = committed_of(
+            &keeps,
+            |payload: &servo_agent_sdk::EventPayload| matches!(payload, servo_agent_sdk::EventPayload::Warning { code, .. } if code == "probe"),
+        );
+        assert_eq!(warnings.len(), 2, "one per call: {warnings:?}");
     }
 }

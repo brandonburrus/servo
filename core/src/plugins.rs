@@ -216,6 +216,23 @@ impl PluginSet {
         &self.installed
     }
 
+    /// The hook timeout each enabled plugin's manifest declares, keyed by plugin id.
+    ///
+    /// A plugin that says nothing is absent and gets the host's default. A
+    /// configured `<id>.hook_timeout_s` is applied over these by the caller.
+    #[must_use]
+    pub fn default_hook_timeouts(&self) -> BTreeMap<String, std::time::Duration> {
+        self.enabled()
+            .filter_map(|manifest| {
+                let seconds = manifest.hook_timeout_s?;
+                Some((
+                    manifest.id.to_owned(),
+                    std::time::Duration::from_secs(seconds.max(1)),
+                ))
+            })
+            .collect()
+    }
+
     /// The enabled plugins, in load order.
     pub fn enabled(&self) -> impl Iterator<Item = &Manifest> {
         self.installed
@@ -1758,6 +1775,11 @@ mod tests {
             self
         }
 
+        fn with_hook_timeout(mut self, seconds: u64) -> Self {
+            self.manifest.hook_timeout_s = Some(seconds);
+            self
+        }
+
         fn failing(mut self) -> Self {
             self.fail = true;
             self
@@ -3098,6 +3120,30 @@ mod tests {
         assert!(
             none_executor.problem().contains("`none`"),
             "{none_executor}"
+        );
+    }
+
+    /// A plugin that needs longer than the host's default says so in its manifest;
+    /// a plugin that is off, or that says nothing, adds nothing.
+    #[test]
+    fn a_manifest_that_declares_a_hook_timeout_sets_the_default_for_its_plugin_only() {
+        let set = PluginSet::load(
+            &arced(vec![
+                TestPlugin::new("plain"),
+                TestPlugin::new("slow").with_hook_timeout(120),
+                TestPlugin::new("off").with_hook_timeout(60),
+            ]),
+            &settings(r#"{"off": {"disabled": true}}"#),
+            &[],
+            "servo",
+        )
+        .unwrap();
+
+        let defaults = set.default_hook_timeouts();
+
+        assert_eq!(
+            defaults,
+            BTreeMap::from([("slow".to_owned(), std::time::Duration::from_secs(120))])
         );
     }
 
