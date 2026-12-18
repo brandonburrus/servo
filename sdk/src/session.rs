@@ -261,10 +261,14 @@ pub trait SessionHandle: Send + Sync {
     /// names the session the caller is running inside, which includes a handle on
     /// that session kept from before the command started.
     ///
-    /// Dropping the returned future interrupts the turn it started, and only that
-    /// turn: the child stays usable and the next `ask` runs as any other. An `ask`
-    /// dropped while it is still queued behind a running turn never starts, and
-    /// nothing is committed to the child's log for it.
+    /// On a child's handle, dropping the returned future interrupts the turn it
+    /// started, and only that turn: the child stays usable and the next `ask` runs
+    /// as any other. An `ask` dropped while it is still queued behind a running
+    /// turn never starts, and nothing is committed to the child's log for it.
+    ///
+    /// A top-level session's handle does not do this. Its turns run to their end
+    /// whether or not anyone is still waiting, so dropping the future discards the
+    /// answer and leaves the turn running; stopping it is [`interrupt`](SessionHandle::interrupt).
     async fn ask(&self, task: &str) -> Result<String>;
 
     /// Send one turn and return as soon as it has started.
