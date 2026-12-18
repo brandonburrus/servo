@@ -1,6 +1,6 @@
 ---
 source: testing/testkit/tests/context.rs
-expression: "texts(&replayed).join(\"\\n---\\n\")"
+expression: "without_durations(&texts(&replayed).join(\"\\n---\\n\"))"
 ---
 first question
 ---
@@ -11,7 +11,7 @@ second question
 ---
 [calls] 
 ---
-[tool] exit=0 0.0s
+[tool] exit=0 <time>s
 hi
 ---
 second answer

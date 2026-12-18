@@ -73,13 +73,14 @@ impl Hook for Commander {
 }
 
 fn tempdir() -> PathBuf {
+    // The clock alone is not unique enough: tests start in parallel and a coarse
+    // clock gives two of them one name, so one's cleanup deletes the other's
+    // working directory under a running command.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let path = std::env::temp_dir().join(format!(
         "servo-context-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("the clock is after the epoch")
-            .as_nanos()
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&path).expect("a temporary directory");
     path
@@ -204,6 +205,34 @@ fn used(mut deltas: Vec<ModelDelta>) -> Vec<ModelDelta> {
         }
     }
     deltas
+}
+
+/// `text` with each `exit=N <seconds>s` header's duration replaced by `<time>`, so a
+/// snapshot does not depend on how fast the machine ran `printf`.
+fn without_durations(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("exit=") {
+        let (before, from) = rest.split_at(at);
+        out.push_str(before);
+        let header_end = from.find(' ').map_or(from.len(), |space| space + 1);
+        let (header, after) = from.split_at(header_end);
+        out.push_str(header);
+        let duration = after.find('s').filter(|end| {
+            after[..*end]
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '.')
+        });
+        match duration {
+            Some(end) => {
+                out.push_str("<time>");
+                rest = &after[end..];
+            }
+            None => rest = after,
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn texts(messages: &[Message]) -> Vec<String> {
@@ -405,6 +434,8 @@ async fn a_resumed_session_shows_the_model_what_the_live_one_would_have() {
     let replayed = resumed_provider.requests().last().unwrap().messages.clone();
 
     assert_eq!(replayed, live);
-    insta::assert_snapshot!(texts(&replayed).join("\n---\n"));
+    // The shell reports how long the command took, which is the one thing in the
+    // view that is not the same twice; the equality above is exact.
+    insta::assert_snapshot!(without_durations(&texts(&replayed).join("\n---\n")));
     std::fs::remove_dir_all(&rig.dir).ok();
 }
