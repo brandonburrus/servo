@@ -544,7 +544,7 @@ fn a_skill_named_like_a_command_does_not_take_its_name() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/help\r");
-    surface.wait_for("/sandbox");
+    surface.wait_for("Show this help message");
     surface.wait_for(SETTLED);
     assert_eq!(mock.received(), 0, "/help is still the help command");
 
