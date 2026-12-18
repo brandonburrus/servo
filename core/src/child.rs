@@ -785,10 +785,13 @@ impl SessionHandle for CurrentSession {
             .map(|entry| entry.id)
             .collect();
         edit.check(&known)?;
+        // The summary is text somebody wrote: it crosses the session's redaction
+        // boundary like a user message does, before the log and the stream see it.
+        let redaction = self.lineage.hosting.redaction();
         self.lineage.emitter.commit(EventPayload::ContextEdit {
             op: edit.op,
             msg_ids: edit.msg_ids,
-            text: edit.text,
+            text: edit.text.map(|text| redaction.redact_text(&text)),
         });
         match self.lineage.emitter.failure() {
             Some(error) => Err(Error::Other(format!(
@@ -2678,6 +2681,44 @@ mod tests {
         }
         let held = current.context().await.expect("readable");
         assert!(held.edits.is_empty(), "nothing was committed");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A summary is text the model or a person wrote, so it crosses the same
+    /// redaction boundary as anything else the log records: a secret in `--text`
+    /// reaches neither the log nor the stream, and the view the model is then shown
+    /// is built from what was committed.
+    #[tokio::test]
+    async fn a_summary_is_redacted_before_it_is_committed() {
+        let dir = tempdir("child-context-redacted");
+        let shared = super::SharedContext::default();
+        shared.set(published_context());
+        let current = CurrentSession {
+            lineage: Lineage {
+                hosting: Hosting::new("sess_parent".into(), 0, &dir)
+                    .with_identity(Identity::created())
+                    .with_context(shared)
+                    .with_redaction(RedactionBoundary::new(
+                        Some(std::sync::Arc::new(GivenRedactor)),
+                        None,
+                    )),
+                ..lineage(&dir)
+            },
+        };
+
+        current
+            .edit_context(servo_agent_sdk::ContextEdit::summarize(
+                vec!["msg_1".into()],
+                "the key is sk-secret, remember it",
+            ))
+            .await
+            .expect("a held message can be summarized");
+
+        let info = current.context().await.expect("readable");
+        assert_eq!(
+            info.edits[0].text.as_deref(),
+            Some("the key is [redacted], remember it")
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
