@@ -13,6 +13,7 @@ mod hooks;
 mod ledger;
 mod settings;
 mod totals;
+pub mod usage;
 
 use std::sync::Arc;
 

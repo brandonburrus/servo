@@ -266,13 +266,30 @@ pub(crate) mod fixtures {
             "encoder_version": 1, "model": model, "message_ids": [], "params": {},
             "system_prompt_sha256": "abc", "body_sha256": "def", "body_len": 10})
     }
+
+    /// A fork the way the store makes one: the source's records up to the end of a
+    /// turn, `seq` and `ts` kept, with only `session.created` rewritten to name the
+    /// fork and where the copy ends. What the fork does next continues the `seq`.
+    pub(crate) fn fork_through(source: &Log, last_copied_seq: usize) -> Log {
+        let mut fork = Log::default();
+        for record in &source.0[..last_copied_seq] {
+            let mut record = record.clone();
+            if record["type"] == "session.created" {
+                record["session_id"] = json!("sess_fork");
+                record["forked_from"] =
+                    json!({"session_id": "sess_src", "turn": 1, "seq": last_copied_seq});
+            }
+            fork.0.push(record);
+        }
+        fork
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use super::fixtures::{Log, created_record, request_record};
+    use super::fixtures::{Log, created_record, fork_through, request_record};
     use super::*;
 
     fn usage(input_tokens: u64, output_tokens: u64) -> Option<Usage> {
@@ -518,23 +535,6 @@ mod tests {
                 .trim_end_matches('\n'),
         );
         assert_eq!(parse(text.as_bytes()).unwrap().requests.len(), 1);
-    }
-
-    /// A fork the way the store makes one: the source's records up to the end of a
-    /// turn, `seq` and `ts` kept, with only `session.created` rewritten to name the
-    /// fork and where the copy ends. What the fork does next continues the `seq`.
-    fn fork_through(source: &Log, last_copied_seq: usize) -> Log {
-        let mut fork = Log::default();
-        for record in &source.0[..last_copied_seq] {
-            let mut record = record.clone();
-            if record["type"] == "session.created" {
-                record["session_id"] = json!("sess_fork");
-                record["forked_from"] =
-                    json!({"session_id": "sess_src", "turn": 1, "seq": last_copied_seq});
-            }
-            fork.0.push(record);
-        }
-        fork
     }
 
     /// The source's requests were not sent by the session that copied them, so they

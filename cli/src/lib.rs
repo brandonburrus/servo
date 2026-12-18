@@ -25,6 +25,7 @@ mod style;
 mod table;
 mod telemetry;
 mod trust;
+mod usage;
 mod version;
 
 use std::path::Path;
@@ -148,6 +149,10 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             Err(fail) => usage(fail),
         },
         Command::Skill(skill_args) => match skills::run(skill_args, access) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Usage(usage_args) => match usage::run(usage_args) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },

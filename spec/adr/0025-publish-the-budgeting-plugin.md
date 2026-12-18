@@ -95,6 +95,12 @@ prices and the model additively.
   being cut off. A hook cannot commit a transcript message, so the line rides on a
   result the loop already records and no core seam is added. It reads the totals the
   other hooks keep, never the log. A reminder with no limits is a startup warning.
+- **The usage report:** `servo usage` reports stored sessions by UTC day and model.
+  The plugin owns reading, grouping, pricing, and rendering (a public `usage`
+  module that takes the sessions' log paths and the configured prices), so the
+  logic is testable without the CLI and reuses the reader the totals are rebuilt
+  with, including its skip of a fork's copied prefix. The CLI, which already owns
+  the session store, resolves which sessions to hand it and draws the table.
 
 ## Alternatives Considered
 
