@@ -1163,3 +1163,84 @@ fn a_plugin_toggle_is_checked_against_the_sessions_own_workspace() {
     surface.type_at("/quit\r");
     assert_eq!(surface.wait_for_exit(), 0);
 }
+
+/// Editing the config moves nothing until `/reload`, so `/plugin` goes on
+/// refusing what the running session still uses, and allows it afterwards.
+#[test]
+fn a_provider_the_session_runs_on_is_held_until_a_reload_moves_off_it() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path();
+    let mock = Mock::start(Vec::new());
+    let config = home.join(".servo/config.json");
+    std::fs::create_dir_all(config.parent().expect("a parent")).expect("a servo home");
+    let served_by = |api: &str| {
+        std::fs::write(
+            &config,
+            format!(r#"{{"providers": {{"mock": {{"api": "{api}"}}}}}}"#),
+        )
+        .expect("a user config");
+    };
+
+    served_by("fixture_api");
+    let mut surface = Surface::start_fixture(home, &mock);
+    surface.wait_for(SETTLED);
+    served_by("chat_completions");
+    surface.type_at("/plugin disable hello\r");
+    surface.wait_for("provides the provider api `fixture_api`");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for(SETTLED);
+    surface.type_at("/plugin disable hello\r");
+    surface.wait_for("— disabled");
+    surface.wait_for(SETTLED);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// The same for where the key came from: the session read it from the store, so
+/// the store stays until a reload reads it from somewhere else.
+#[test]
+fn a_secret_store_the_session_read_its_key_from_is_held_until_a_reload() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path();
+    let mock = Mock::start(Vec::new());
+    two_providers(home, &mock);
+    let config = home.join(".servo/config.json");
+    let keyed = |source: &str| {
+        std::fs::write(
+            &config,
+            format!(
+                r#"{{"model": {{"default": "mock/scenario"}},
+                    "providers": {{"mock": {{"base_url": "{}"{source}}}}}}}"#,
+                mock.base_url()
+            ),
+        )
+        .expect("a user config");
+    };
+
+    keyed("");
+    headless(
+        home,
+        home,
+        &mock,
+        &["secret", "set", "provider/mock"],
+        "sk-held-e2e\n",
+    );
+    let mut surface = configured_surface(home, home, &mock);
+    surface.wait_for(SETTLED);
+    keyed(r#", "api_key_env": "MOCK_API_KEY""#);
+    surface.type_at("/plugin disable secrets\r");
+    surface.wait_for("reads its key from");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for(SETTLED);
+    surface.type_at("/plugin disable secrets\r");
+    surface.wait_for("— disabled");
+    surface.wait_for(SETTLED);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+}

@@ -9,16 +9,16 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
 
 use servo_agent_core::{
-    BlobStore, ChildHost, Children, CurrentSession, Dispatcher, Emitter, FANOUT_CAPACITY, Fanout,
-    Hosting, Identity, LockedDir, ModelSelector, OpenSession, ProviderConfig,
-    REASONING_CAPABILITIES_HINT, ReasoningSelector, Session, SessionRefresh, SessionRefresher,
-    SessionSettings, SessionStore, StoreError,
+    BlobStore, ChildHost, Children, Config, CurrentSession, Dispatcher, Emitter, Endpoint,
+    FANOUT_CAPACITY, Fanout, Hosting, Identity, KeySource, LockedDir, ModelSelector, OpenSession,
+    ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningSelector, Session, SessionRefresh,
+    SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
 use servo_agent_sdk::{Error, ReasoningEffort, ReasoningInfo, SessionId};
@@ -297,6 +297,66 @@ pub(crate) struct Request {
     pub(crate) policy: ProjectConfigPolicy,
 }
 
+/// The wiring an open session runs on, as of its build or its last reload.
+///
+/// An edit to the config moves nothing until a reload, so what `/plugin` refuses
+/// to take away is read from here and not from the file.
+pub(crate) struct Installed {
+    config: Config,
+    env: BTreeMap<String, String>,
+    pub(crate) context_policy: String,
+}
+
+impl Installed {
+    fn of(prepared: &app::Prepared) -> Self {
+        Self {
+            config: prepared.config.clone(),
+            env: prepared.env.clone(),
+            context_policy: prepared.plugins.context_policy().id().to_owned(),
+        }
+    }
+
+    /// The provider api serving `model`, which is the one the session asks now.
+    pub(crate) fn provider_api(&self, model: &str) -> String {
+        self.endpoint(model).api
+    }
+
+    /// The secret the session read a key in use from: `model`'s own, or one a
+    /// secondary role had resolved at startup.
+    pub(crate) fn stored_key(&self, model: &str) -> Option<StoredKey> {
+        let config = &self.config;
+        let selected = config
+            .resolve_again(model, &self.env, "the session's model")
+            .map_or_else(
+                |_| config.model.provider.clone(),
+                |(model, _)| model.provider,
+            );
+        let roles = [&config.model_roles.summarizer, &config.model_roles.decision]
+            .into_iter()
+            .filter_map(|role| {
+                let endpoint = if role.provider == config.model.provider {
+                    config.endpoint.clone()
+                } else {
+                    config.endpoint_for_role(role, &self.env).ok()?
+                };
+                Some((role.provider.clone(), endpoint))
+            });
+        std::iter::once((selected, self.endpoint(model)))
+            .chain(roles)
+            .find_map(|(provider, endpoint)| match endpoint.key {
+                KeySource::Secret(secret) => Some(StoredKey { provider, secret }),
+                KeySource::Env(_) => None,
+            })
+    }
+
+    fn endpoint(&self, model: &str) -> Endpoint {
+        // A session that cannot say what it asks is on the model it started on.
+        self.config
+            .resolve_again(model, &self.env, "the session's model")
+            .map_or_else(|_| self.config.endpoint.clone(), |(_, endpoint)| endpoint)
+    }
+}
+
 /// A session, built and ready to be driven by whichever frontend asked for it.
 pub(crate) struct Built {
     pub(crate) session: Session,
@@ -306,6 +366,8 @@ pub(crate) struct Built {
     /// The same session as a command running inside it sees it: it can start
     /// children, and it cannot drive.
     pub(crate) hosted: Arc<dyn SessionHandle>,
+    /// What the session is wired with, kept current across reloads.
+    pub(crate) installed: Arc<Mutex<Installed>>,
     /// What the frontend should report about the session it just opened.
     pub(crate) warnings: Vec<String>,
     /// A command hidden behind another binary of the same name: worth knowing
@@ -439,7 +501,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // before the session's first turn writes the session's identity through this
     // rather than committing a link that comes before the record it belongs to.
     let identity = Identity::pending();
-    let posture = Arc::new(std::sync::Mutex::new(None));
+    let posture = Arc::new(Mutex::new(None));
     let hosting = Hosting::new(open.meta().id.clone(), open.meta().depth, &workspace)
         // What this session hosts and the model it asks: every child of it
         // inherits both, and the child's filter can only narrow the first.
@@ -562,7 +624,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     session.share_reasoning(&reasoning_selector);
     session.share_identity(&identity);
     session.set_context_policy(prepared.plugins.context_policy());
+    let installed = Arc::new(Mutex::new(Installed::of(&prepared)));
     session.set_refresher(Arc::new(CliRefresher {
+        installed: Arc::clone(&installed),
         policy,
         open: Arc::clone(&open),
         workspace: workspace_for_reload,
@@ -588,6 +652,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         fanout,
         children,
         hosted: hosted_handle,
+        installed,
         warnings,
         shadowed,
     })
@@ -601,6 +666,7 @@ enum PromptMode {
 
 /// Re-reads config and plugin registrations for one live session.
 struct CliRefresher {
+    installed: Arc<Mutex<Installed>>,
     policy: ProjectConfigPolicy,
     open: Arc<OpenSession>,
     workspace: String,
@@ -694,7 +760,12 @@ impl SessionRefresher for CliRefresher {
         let refreshed_posture = shell.posture();
         let refresh_redaction = redaction.clone();
         let hosting = self.hosting.clone();
+        let installed = Arc::clone(&self.installed);
+        let refreshed = Installed::of(&prepared);
         let on_commit = Box::new(move || {
+            *installed
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = refreshed;
             hosting.set_commands(hosted_names);
             hosting.set_redaction(refresh_redaction);
             hosting.set_posture(refreshed_posture);

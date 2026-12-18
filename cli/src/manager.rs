@@ -16,13 +16,14 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, ListFilter, Listing, Opened, Presentation, Reaped, Result,
-    ResumeOpts, ResumeTarget, SessionHandle, SessionManager, StartupAnswer, StartupQuestion,
+    CreateOpts, EndReason, Error, ListFilter, Listing, Opened, PluginRuntimeView, Presentation,
+    Reaped, Result, ResumeOpts, ResumeTarget, SessionHandle, SessionManager, StartupAnswer,
+    StartupQuestion,
 };
 
 use crate::app;
 use crate::args::{Fail, Resume};
-use crate::assemble::{self, Built, Opening, Request};
+use crate::assemble::{self, Built, Installed, Opening, Request};
 use crate::logging::LoggingCell;
 use crate::plugins;
 use crate::sessions;
@@ -82,6 +83,8 @@ struct Registered {
     /// The directory the session runs in, which is the one its project config
     /// is read from: a resume can bring one from another project.
     workspace: String,
+    /// What the session is wired with now, which a reload replaces.
+    installed: Arc<Mutex<Installed>>,
 }
 
 impl Registered {
@@ -213,9 +216,9 @@ impl Sessions {
             fanout,
             children,
             hosted,
+            installed,
             warnings: reported,
             shadowed,
-            ..
         } = built;
         warnings.extend(reported);
         warnings.extend(shadowed);
@@ -227,6 +230,7 @@ impl Sessions {
                 session: Arc::downgrade(&session),
                 closer,
                 workspace,
+                installed,
             },
         );
         Ok(Opened { session, warnings })
@@ -314,17 +318,24 @@ impl Sessions {
         name: &str,
         enabled: bool,
     ) -> Result<servo_agent_sdk::PluginToggle> {
-        // The session's own workspace, or the surface's for a question no
-        // session asked and for a handle this manager did not open.
-        let cwd = match session {
+        // What this manager keeps about the session asking, when one is and this
+        // manager opened it.
+        let live = match session {
             Some(handle) => self
                 .registry()?
                 .get(&handle.id())
                 .filter(|registered| registered.holds(handle))
-                .map(|registered| PathBuf::from(&registered.workspace)),
+                .map(|registered| {
+                    let workspace = PathBuf::from(&registered.workspace);
+                    (handle, workspace, Arc::clone(&registered.installed))
+                }),
             None => None,
-        }
-        .or_else(|| self.cwd.clone());
+        };
+        // The session's own workspace, or else the surface's.
+        let cwd = live
+            .as_ref()
+            .map(|(_, workspace, _)| workspace.clone())
+            .or_else(|| self.cwd.clone());
         let policy = self.policy();
         let frontend = self.frontend.clone();
         let sources = app::sources_at(cwd.as_deref(), policy).map_err(failed)?;
@@ -333,25 +344,44 @@ impl Sessions {
         let set = plugins::load_unvalidated(&setup)
             .map_err(|error| failed(Fail::new(error.problem(), error.hint())))?;
         let selected_model = session.map(|handle| handle.model());
-        let provider_api = setup
-            .runtime
-            .provider_api(
-                selected_model
-                    .as_deref()
-                    .filter(|model| !model.trim().is_empty()),
-            )
-            .or_else(|| setup.runtime.default_provider_api());
+        let selected_model = selected_model
+            .as_deref()
+            .filter(|model| !model.trim().is_empty());
         let executor = session
             .and_then(|handle| handle.sandbox())
             .map(|posture| posture.executor)
             .or_else(|| Some(setup.runtime.sandbox_mode().to_owned()));
-        let runtime = servo_agent_core::admin::runtime_view_parts(
-            provider_api.as_deref(),
-            executor.as_deref(),
-            &set,
-            frontend.as_deref(),
-        );
-        let stored_key = setup.runtime.stored_key(selected_model.as_deref());
+        // The config on disk is what the next run or reload gets. The session
+        // may be running on something an edit has since moved away from, and
+        // that is what must not be taken from under it.
+        let next_stored_key = setup.runtime.stored_key(selected_model);
+        let (provider_api, context_policy, stored_key) = match &live {
+            Some((handle, _, installed)) => {
+                let installed = installed
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                let model = handle.model();
+                (
+                    Some(installed.provider_api(&model)),
+                    installed.context_policy.clone(),
+                    installed.stored_key(&model).or(next_stored_key),
+                )
+            }
+            None => (
+                setup
+                    .runtime
+                    .provider_api(selected_model)
+                    .or_else(|| setup.runtime.default_provider_api()),
+                set.context_policy().id().to_owned(),
+                next_stored_key,
+            ),
+        };
+        let runtime = PluginRuntimeView {
+            active_frontend: frontend,
+            provider_api,
+            executor,
+            context_policy: Some(context_policy),
+        };
         let reload_sources = sources.clone();
         servo_agent_core::admin::set_enabled(
             servo_agent_core::admin::ToggleRequest {
