@@ -79,7 +79,7 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 | `session.reloaded` | yes | `system_prompt_sha256`, `system_prompt_blob`, `plugins` [`{id, version}`], `api?`, `executor?` (the encoder and executor in force from here on; a fold and `meta.json` take them), `reasoning_effort_cleared?` (true when the reload withdrew the effort override; absent means it stands). Committed after an explicit `/reload` succeeds, once the session has a `session.created`; never written for a session that has not started. |
 | `model.changed` | yes | `provider`, `model`, `api`. A switch mid-session: the last one in the log is the model the session is on, and a resume starts there. |
 | `reasoning.changed` | yes | `reasoning_effort?`. The session's stored reasoning effort override changed between turns: a level sets it, and an absent field clears it to the model's default (or no control). Committed when a frontend changes or clears the override, when a model switch restores the target model's remembered level or falls back to its default when the target has no remembered level or does not declare it, or when a resume clears an unsupported override (a `/reload` says so on `session.reloaded` instead). A switch or resume that drops a remembered level the model no longer declares also commits it, even with no override in force. Levels chosen on more than one model before the first turn follow `session.created` as `model.changed` and `reasoning.changed` pairs that end on the model in use, since `session.created` holds only one. Selecting a level never changes the transcript. The event applies to the model in force at that point in the log, so replaying `session.created`, `session.resumed`, `session.reloaded`, `model.changed`, and `reasoning.changed` reconstructs each provider/model's remembered level. |
-| `user.message` | yes | `msg_id`, `content` [ContentPart] |
+| `user.message` | yes | `msg_id`, `content` [ContentPart], `steered?`. `steered` is `true` for a message delivered into a turn that was already running (`F88`) and absent for the one that opens a turn, so a log written before steering reads as it always did. A steered message is committed between rounds, after the results of the reply's calls and before the next `model.request`, and sits inside its turn between that turn's `turn.started` and `turn.finished`. |
 | `turn.started` | yes | `turn_id` |
 | `model.request` | yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `message_ids` [msg_id], `messages_blob`?, `tools_blob`?, `params` (object), `reasoning_effort?`, `system_prompt_sha256`, `body_sha256`, `body_len`. `reasoning_effort` is the post-hook canonical effort the round asked for, present when one is in force. |
 | `model.delta` | no | `req_id`, `reasoning?`, `text?`, `tool_call_delta?` {`index`, `id?`, `name?`, `arguments?`} |
@@ -140,7 +140,7 @@ The default view (`core.identity` policy) builds the request messages in log ord
 
 | Event | Message |
 |---|---|
-| `user.message` | `{role:"user", content}` |
+| `user.message` | `{role:"user", content}`. A steered message folds exactly like the one that opened its turn: where it sits in the log is where the model reads it, so a resume rebuilds the conversation the live turn saw. |
 | `model.response` | `{role:"assistant", content: text, reasoning?, tool_calls}`. Reasoning is carried only when the reply had some, so a resume draws the thought the live turn drew and the next request can echo it back. Tool calls are dropped when `interrupted` and the call never got a `tool.started`, in which case the synthesized result covers it. |
 | `tool.finished` / `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`. A vetoed call's content is `denied by <plugin>: <reason>`. |
 | `tool.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running when a `command.reaped` record says it was still there. |
@@ -164,6 +164,7 @@ names below are provisional and may change when the RPC is chosen.
 | `session.resume` | `{session_id?, cwd}` | `{session_id, snapshot}` |
 | `session.list` | `{cwd?, all?}` | `{sessions: [SessionMeta]}` |
 | `session.send` | `{session_id, input}` | `{turn_id}` |
+| `session.steer` | `{session_id, input}` | `{delivery: "steered"\|"queued", turn_id}` |
 | `session.interrupt` | `{session_id}` | `{}` |
 | `session.snapshot` | `{session_id}` | `{snapshot}` |
 | `session.subscribe` | `{session_id, from_seq?}` | `{}`, then `event` notifications. `from_seq` replays committed events first. |

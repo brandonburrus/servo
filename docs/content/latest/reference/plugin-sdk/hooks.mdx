@@ -25,7 +25,7 @@ plugin id.
 | `SessionStart` | `session_start` | Before a session's first turn, or when `/reload` adds the plugin to a started session. |
 | `SessionEnd` | `session_end` | A started session ends, or `/reload` removes the plugin from it. |
 | `TurnStart` | `turn_start` | A user turn begins. |
-| `UserMessage` | `user_message` | The user's message is recorded. |
+| `UserMessage` | `user_message` | A user message is about to be recorded: the one that opens a turn, or one steered into a running turn. |
 | `ModelRequest` | `model_request` | Before a request is encoded; can edit messages, tools, prompt, params, or reasoning effort. |
 | `ModelResponse` | `model_response` | After a reply is parsed. |
 | `ToolBefore` | `tool_before` | Before a tool call runs; may deny it. |

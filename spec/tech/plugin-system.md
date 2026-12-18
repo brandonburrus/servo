@@ -342,6 +342,7 @@ pub trait SessionHandle: Send + Sync {
 
     // What a frontend drives a session with.
     async fn send(&self, input: &str) -> Result<TurnId>;
+    async fn steer(&self, input: &str) -> Result<Delivery>;       // default: send, reported Queued
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
     async fn snapshot(&self) -> Result<SessionSnapshot>;
     async fn interrupt(&self) -> Result<()>;
@@ -373,6 +374,10 @@ pub enum StreamItem {
 }
 pub type EventStream = BoxStream<'static, StreamItem>;
 pub struct TurnOutcome { pub turn_id: TurnId, pub reason: TurnReason, pub text: String }
+pub enum Delivery {
+    Steered(TurnId),   // into the running turn, committed at its next round boundary
+    Queued(TurnId),    // a turn of its own: the session was idle, or the turn had decided its last reply
+}
 pub struct ModelInfo { pub provider: String, pub model: String, pub api: String }
 pub struct ReasoningInfo { pub effort: Option<String>, pub supported: Vec<String> }
 
@@ -401,6 +406,7 @@ pub struct ForkSpec {
 - **The manager keeps a closer, not a session.** A handle cannot end the session it names — that is what makes it safe to hand to a plugin — so `open` hands the manager the way to end it, keyed by the id the handle reports, and `close` is how a session ends. Closing one this manager did not open is an error rather than a silent success, and the same goes for a session that has already ended.
 - **`models()` names what the config resolves, not a catalogue.** No part of the config holds a switchable-model table, so the list is the one `-m` would resolve, and `/model` takes a `provider/model` a person types, resolved by `set_model` the same way. A config that will not load leaves the list empty: the failure belongs to whoever asks for a session, not to a listing nobody asked to run.
 - **A handle is the only way to drive a session, and `send`/`wait_idle` split the two halves of a turn.** `send` returns as soon as the turn is queued, so a surface can paint the prompt it was given without waiting for a reply; `wait_idle` is the answer as one string and reports the turn that ended, including an interrupted or failed one. `subscribe` is the live view: events committed since `since`, then everything as it happens, so a surface that missed nothing gets no duplicate and one that was away learns how much it missed. A `Lagged` notice counts what the log could not give back, so a surface told it dropped nothing has dropped nothing. Every event carries the moment the session handed it to the stream, because a surface that measures arrival-to-render would otherwise time its own queue as if it were the session's; an event read back out of the log carries none, because a replay never waited anywhere.
+- **`steer` is `send` for the turn that is running, and says which one it did (`F88`).** The input joins the running turn instead of waiting behind it: it is committed as a `user.message` with `steered: true` at the turn's next round boundary (before the first request, or after the results of every call of the reply before it, never between two of a reply's calls), so the model reads it on its next request and the turn does not restart. It passes the same redaction boundary and the `UserMessage` hook as any other input; a hook that `Stop`s a steered input ends the turn `stopped` with nothing committed for it. `Delivery::Steered` names the running turn. Once that turn has decided its last reply (a reply with no calls, with nothing already waiting), or when the session is idle, there is nothing to steer and the input is queued as a turn of its own and reported `Delivery::Queued`; one accepted before that point keeps the turn going, so it is answered in the turn it was steered into. Input a turn ends without reading (interrupted, failed, or stopped) runs next as a turn of its own, ahead of turns queued behind it, rather than being lost. The default method sends and reports `Queued`, which is honest for a handle that cannot steer; a handle for the session a command runs inside refuses it with `Error::Reentrant` like `send`.
 - **A closed session is over for everything watching it.** `close` waits for the teardown and returns its result, including a log that could not be finished; the turns queued behind the one that was running never run; `wait_idle` reports the session ended instead of the turn it ended on; and every `subscribe` stream ends. A stream that waited on events a finished session can no longer send would be a surface hanging on a session that is gone.
 - **`interrupt` on an idle session is not an error.** A cancel key and a signal both land here without knowing what the session was doing, so it is a no-op rather than a race for the caller to lose.
 - **`set_model` reads the same names `-m` does** and reports the resolved `provider/model/api`, because a switch may cross encoders and the transcript is Servo's own.

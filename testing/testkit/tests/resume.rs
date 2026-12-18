@@ -5,12 +5,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_agent_core::{
-    DiscardEvents, Emitter, LocalExecutor, NewSession, Prompt, RetryPolicy,
-    SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, SessionStore, Shell, ShellSettings,
-    StoredLog, fold, render,
+    Children, DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor,
+    NewSession, Prompt, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings,
+    SessionStore, Shell, ShellSettings, StoredLog, fold, render,
 };
-use servo_agent_sdk::{CallId, Event, EventPayload, Message, PromptEnv, TurnReason};
-use servo_agent_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
+use servo_agent_sdk::{
+    CallId, Delivery, EndReason, Event, EventPayload, Message, PromptEnv, TurnReason,
+};
+use servo_agent_testkit::{
+    FakeSession, RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply,
+};
 use tokio_util::sync::CancellationToken;
 
 fn tempdir(name: &str) -> PathBuf {
@@ -418,4 +422,115 @@ async fn a_resumed_session_does_not_reissue_an_id() {
     turns.sort();
     turns.dedup();
     assert_eq!(turns.len(), count, "turn ids are unique: {turns:?}");
+}
+
+/// Words steered into a turn are in the log where the model read them, so a
+/// session resumed from that log reads the same conversation, and the next
+/// request carries it ahead of whatever the person says next.
+#[tokio::test]
+async fn a_resumed_session_reads_steered_input_where_the_live_turn_did() {
+    let dir = tempdir("steered");
+    let cwd = dir.clone();
+    let store = SessionStore::at(dir.join("home"));
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let provider = ScriptedProvider::new([
+        Script::Gated(text_reply("first"), Arc::clone(&gate)),
+        Script::Deltas(text_reply("second")),
+    ]);
+    let open = Arc::new(
+        store
+            .create(NewSession {
+                cwd: cwd.display().to_string(),
+                model: "test-model".to_owned(),
+                provider: "test".to_owned(),
+                api: "chat_completions".to_owned(),
+                servo_version: "0.0.0".to_owned(),
+            })
+            .expect("a new session"),
+    );
+    let id = open.meta().id;
+    let fanout = Fanout::new(
+        open.append_only(),
+        Arc::new(DiscardEvents),
+        FANOUT_CAPACITY,
+        Vec::new(),
+    );
+    let session = Session::start(
+        settings(&cwd, "test-model"),
+        prompt(&cwd),
+        provider.clone(),
+        shell(&cwd),
+        Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
+    );
+    let started = servo_agent_core::start(
+        session,
+        Arc::new(FakeSession::new()),
+        Children::new(),
+        fanout,
+    );
+
+    let first = started.session.send("hello").await.expect("it starts");
+    let delivery = started
+        .session
+        .steer("use the v2 api")
+        .await
+        .expect("the session takes it");
+    assert_eq!(delivery, Delivery::Steered(first));
+    gate.notify_one();
+    started.session.wait_idle().await.expect("the turn ends");
+    // What the model read on the round that carried the steered words.
+    let live = provider.requests()[1].messages.clone();
+    started
+        .closer
+        .close(EndReason::Completed)
+        .await
+        .expect("the session ends");
+    drop(started);
+    drop(open);
+
+    let open = Arc::new(store.open(&id).expect("the stored session"));
+    let log = open.events();
+    assert!(
+        log.iter().any(|event| matches!(
+            &event.payload,
+            EventPayload::UserMessage { steered: true, .. }
+        )),
+        "the log says which message was steered in"
+    );
+    let provider = ScriptedProvider::always(Script::Deltas(text_reply("third")));
+    let shell = shell(&cwd);
+    let reconciled = shell.reconcile();
+    let mut resumed = Session::resume(
+        settings(&cwd, "test-model"),
+        prompt(&cwd),
+        provider.clone(),
+        shell,
+        Emitter::new(open.sink(Arc::new(DiscardEvents))),
+        &open.log(),
+        reconciled.reaped,
+        !reconciled.failed.is_empty(),
+    );
+
+    let transcript = resumed.messages();
+    assert_eq!(
+        &transcript[..live.len()],
+        &live[..],
+        "the resumed conversation opens with exactly what the model read when it was steered"
+    );
+    assert_eq!(
+        transcript,
+        fold(log.iter().cloned()).messages,
+        "and it is what the folded log says"
+    );
+    resumed
+        .send("and again", &CancellationToken::new())
+        .await
+        .expect("a turn after resuming");
+    let asked = provider.requests();
+    assert_eq!(
+        &asked[0].messages[..transcript.len()],
+        &transcript[..],
+        "the next request carries the steered words ahead of the new input"
+    );
+    assert_eq!(asked[0].messages.len(), transcript.len() + 1);
 }
