@@ -41,9 +41,9 @@ refactor, and needs an ADR in `spec/adr/`.
   CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The ten
   crates named in `spec/adr/0013-publish-the-secrets-plugin.md`,
   `spec/adr/0016-publish-the-sandbox-plugin.md`,
-  `spec/adr/0019-publish-the-skills-plugin.md`,
-  `spec/adr/0020-publish-the-context-and-compaction-plugins.md`, and
-  `spec/adr/0022-publish-the-context-files-plugin.md` set `publish = true`;
+  `spec/adr/0020-publish-the-context-and-compaction-plugins.md`,
+  `spec/adr/0022-publish-the-context-files-plugin.md`, and
+  `spec/adr/0023-publish-the-skills-plugin.md` set `publish = true`;
   everything else, including the test-only crates, stays `publish = false`.
 - **Releases use the `release` skill.** Cut every release with `/release`
   (`.claude/skills/release/SKILL.md`); never publish crates, push a release tag,

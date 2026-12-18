@@ -9,6 +9,19 @@
 
 ## 2026-12-17
 
+- Implemented skills (`F49`, `S133`, `S240`, `S305`, `S457`, `S460`,
+  [ADR-0023](adr/0023-publish-the-skills-plugin.md)): the `skills` plugin finds
+  `SKILL.md` directories per the Agent Skills specification in configurable
+  global and project directories (project ones only for a trusted project), lists
+  them in the prompt, and adds the `skill` command (`skill load <name>` prints the
+  first 200 lines, the path, and the other files; `skill ls` reports what was
+  found, shadowed, and skipped), a yielding `/<name> [args]` slash command per
+  skill, and `servo skill [ls|load]`. Plugins now register with a `HostContext`,
+  can report warnings, and slash commands can yield and submit a turn. Agent
+  definitions moved from `S305` to new `S458` under `F54`, and
+  `servo-agent-plugin-skills` is the tenth published crate. Updated the
+  roadmap, architecture, plugin system, configuration, surfaces, extensions, and
+  quality specs, and the docs.
 - Renamed `F48` to "Context files" and specified the `context_files` plugin: the
   top-level config entry replaces `agent-files`, the default root files gain
   `CONTEXT.md`, `nested` becomes `read_nested`, `S442` moves under

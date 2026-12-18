@@ -69,9 +69,17 @@ pub trait Plugin: Send + Sync + 'static {
     fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>;
 }
 
-/// Top-level `<id>` object, deserializable into the plugin's own config type.
-pub struct PluginConfig { /* serde_json::Map */ }
-impl PluginConfig { pub fn parse<T: DeserializeOwned + Default>(&self) -> Result<T>; }
+/// Top-level `<id>` object, deserializable into the plugin's own config type, and
+/// where the set is being built.
+pub struct PluginConfig { /* serde_json::Map, HostContext */ }
+impl PluginConfig {
+    pub fn parse<T: DeserializeOwned + Default>(&self) -> Result<T>;
+    pub fn host(&self) -> &HostContext;
+}
+
+/// The session's workspace: cwd, project root and whether it is trusted, the
+/// user's home, and Servo's home. Every part is optional.
+pub struct HostContext { /* opaque */ }
 
 pub struct Registry { /* opaque */ }
 impl Registry {
@@ -86,12 +94,21 @@ impl Registry {
     pub fn frontend(&mut self, f: Arc<dyn Frontend>);
     pub fn secret_store(&mut self, s: Arc<dyn SecretStore>);
     pub fn redactor(&mut self, r: Arc<dyn Redactor>);
+    pub fn warning(&mut self, message: impl Into<String>);
 }
 ```
 
-**Built now:** `command`, `external_command`, `hook`, `prompt`, `slash_command`, `provider`, `executor`, `context_policy`, `frontend`, `secret_store`, and `redactor`, plus `with_priority`, `plugin_id`, and `into_contributions`. Provider factories are keyed by `api`, executor factories by `sandbox.mode`, context policies by id, and external commands by command name; duplicate ids and duplicate names are rejected at startup naming both plugins. A configured `providers.*.api` or `sandbox.mode` is validated against the enabled registrations after structural config loading, and the error names the configured key and the registered ids. Context-policy selection stays host code: the host takes the policy of the enabled plugin with the highest `Manifest::priority` (a tie keeps the first registration) and uses `identity` only when no other policy is registered; there is no `context.policy` config key ([ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)).
+**Built now:** `command`, `external_command`, `hook`, `prompt`, `slash_command`, `provider`, `executor`, `context_policy`, `frontend`, `secret_store`, `redactor`, and `warning`, plus `with_priority`, `plugin_id`, and `into_contributions`. Provider factories are keyed by `api`, executor factories by `sandbox.mode`, context policies by id, and external commands by command name; duplicate ids and duplicate names are rejected at startup naming both plugins. A configured `providers.*.api` or `sandbox.mode` is validated against the enabled registrations after structural config loading, and the error names the configured key and the registered ids. Context-policy selection stays host code: the host takes the policy of the enabled plugin with the highest `Manifest::priority` (a tie keeps the first registration) and uses `identity` only when no other policy is registered; there is no `context.policy` config key ([ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)).
 
 **Names are checked once, at startup.** A slash command's name and every one of its aliases share one namespace across the whole build, because that is what a person types; a name, an alias, and another command's spelling collide as one error naming both plugins. Frontend IDs share a separate namespace. Each surface is a command rather than a flag or config key: bare `servo` and `servo session resume` request `tui`, `servo app` requests the desktop surface, and `servo web` requests the web surface. A `--frontend` option and a config key were both rejected, because a surface that does not exist is then a parse error instead of a runtime refusal. Frontend IDs reuse the command-name shape, because a surface is named on a command line and one vocabulary for what can be named is easier to hold. Slash spellings are not held to it: a spelling is only ever typed after a `/` and never resolved on `PATH`, so it has no reason to be shaped like a program. Its shape is the character set a person can type — lower case letters, digits, and hyphens, 1-32 characters, starting with a letter — which is why `q` is not a command name but `/q` is a spelling `/quit` carries. Each of these refuses startup with a problem and a how-to-fix line, the way two commands with one name already do.
+
+**A plugin reads the workspace through `PluginConfig::host()`, never the process's.** A set is built for one session's workspace, which for a resumed or child session is not the directory the process started in, so the host builds a `HostContext` from the same config sources the session is built from and every plugin registers with it: the working directory, the project root and whether the project is trusted (the store's answer; anything that stops it being read is untrusted), the user's home (the `HOME` the session was started with, never the account's), and Servo's home. `PluginSet::load_in` and `load_for_administration_in` take one; `load` and `load_for_administration` pass an empty one, and `plugin_config(settings, id, host)` builds what plugin `id` registers with, for a caller that runs one plugin outside a full set. A plugin that reads project content registers it only when `project_trusted()` holds ([ADR-0017](../adr/0017-project-trust-store.md)).
+
+**A plugin reports what it skipped with `Registry::warning`.** The host prints it with the startup warnings as ``the `<id>` plugin: <message>`` and carries it into a reload's report, so a plugin never prints. One line per kind of problem, not per item: detail belongs in the plugin's own listing.
+
+**A slash command whose name comes from the workspace yields.** `SlashCommand::yields` (default `false`) marks it. When a command that does not yield already holds one of its spellings, the yielding one is dropped with a warning instead of refusing startup, whichever plugin registered first; a file in a repository must not be able to stop the build or take a built-in away. Two commands that both yield, or neither, are still the error above.
+
+**A slash command sends a turn with `FrontendServices::submit(text)`.** The turn is queued once the command returns, the way a typed line is: the TUI docks it as the line that ran the command, leaves recall alone (the command's own line is already there), and sends nothing when the command failed. The default refuses, for a surface with no turn to start.
 
 Each contribution is tagged with the registering plugin's id and with its `Manifest::priority`; `Registry::with_priority` is what the host sets the latter with, so a plugin never states its own. The prompt budget breakdown uses the id tag, and ordering uses both; `servo plugin ls` reads the same tags, so a contribution is listed under the plugin that registered it. That listing reads the installed list the registry was built from, not the registry, which is why a plugin the settings disabled is named there with nothing under it.
 
@@ -218,6 +235,7 @@ pub trait PromptContribution: Send + Sync {
 pub trait SlashCommand: Send + Sync + 'static {
     fn name(&self) -> &str;                // without the slash
     fn aliases(&self) -> &[&str] { &[] }   // other spellings that route here
+    fn yields(&self) -> bool { false }     // give way to another plugin's spelling
     fn summary(&self) -> &str;             // shown in /help
     fn cancellable(&self) -> bool { false } // a person may cancel it while it runs
     async fn run(&self, args: &str, services: &dyn FrontendServices,
@@ -458,7 +476,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `sandbox` | servo-agent-plugin-sandbox | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection, and per-spawn grants (`F36`) |
 | `compaction` | servo-agent-plugin-compaction | `compaction` context policy, `/compact`, optional `ModelResponse` and `TurnStart` hooks |
 | `context_files` | servo-agent-plugin-context-files | Prompt contributions `context_files.files` and `context_files.rules`; `ModelRequest`/`ToolBefore`/`ToolAfter` hooks attaching nested context files and glob rules |
-| `skills` | servo-plugin-skills | `skill` command, per-skill index lines via a prompt contribution |
+| `skills` | servo-agent-plugin-skills | `skill` command (installed only when a skill exists), the `skills.index` prompt block, and one yielding slash command per skill |
 | `mcp` | servo-plugin-mcp | `mcp-<server>` commands |
 | `context` | servo-agent-plugin-context | `context` command (`usage`, `drop`, `summarize`, `pin`, `unpin`), `core.edits` context policy, `ModelResponse` usage hook and `ToolAfter` meter hook |
 | `agents` | servo-plugin-agents | `agent` command (subagents) |
