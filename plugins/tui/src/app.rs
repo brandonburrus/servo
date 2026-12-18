@@ -1478,8 +1478,10 @@ impl App {
             } => {
                 // A descendant's leftover is named for it: "the last session" is
                 // the resumed session's own predecessor, which did not leave it.
+                // The id comes out of a log file, so a terminal sequence in it is
+                // dropped rather than drawn.
                 let owner = match session_id {
-                    Some(session) => format!("session {session}"),
+                    Some(session) => format!("session {}", without_escapes(session.as_str())),
                     None => "the last session".to_owned(),
                 };
                 // Stopping the leftover is the machine tidying up after itself,
@@ -3306,6 +3308,22 @@ mod tests {
                 "stopped the command session ses_child left running (process group 4711)",
                 "could not confirm the command session ses_child left was stopped (the group leader is not this pid): process group 4711 may still be running",
             ]
+        );
+    }
+
+    /// A session id comes out of a log file, so one a hand-edited log filled with
+    /// a terminal sequence is shown without it: the note is for reading.
+    #[test]
+    fn a_descendants_session_id_cannot_carry_a_terminal_escape() {
+        let mut app = app();
+        app.apply(reaped(
+            ReapOutcome::Stopped,
+            None,
+            Some("ses_\u{1b}]0;owned\u{7}child"),
+        ));
+        assert_eq!(
+            notes(&app),
+            vec!["stopped the command session ses_child left running (process group 4711)"]
         );
     }
 

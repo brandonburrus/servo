@@ -590,8 +590,13 @@ fn reaped(
     reason: Option<&str>,
     session: Option<&SessionId>,
 ) -> Option<String> {
+    // The id comes out of a log file, like the text the lines around this one
+    // strip, so a terminal sequence in it is dropped rather than obeyed.
     let owner = match session {
-        Some(session) => format!("left by session {session}"),
+        Some(session) => format!(
+            "left by session {}",
+            servo_agent_sdk::without_escapes(session.as_str())
+        ),
         None => "from the interrupted turn".to_owned(),
     };
     match outcome {
@@ -1584,6 +1589,25 @@ mod tests {
             reap_note(&reaped_event(ReapOutcome::Unverified, Some("gone"), None)),
             "warning: a command from the interrupted turn (pid 4711) could not be confirmed stopped \
              and may still be running: gone\n"
+        );
+    }
+
+    /// A session id comes out of a log file and is printed verbatim, so an id a
+    /// hand-edited log filled with a terminal sequence would otherwise reach the
+    /// reader's terminal as one: the line is for reading, not for the terminal to
+    /// obey.
+    #[test]
+    fn a_descendants_session_id_cannot_carry_a_terminal_escape() {
+        let text = reap_note(&reaped_event(
+            ReapOutcome::Stopped,
+            None,
+            Some("ses_\u{1b}]0;owned\u{7}child"),
+        ));
+        assert!(!text.contains('\u{1b}'), "{text:?}");
+        assert!(!text.contains('\u{7}'), "{text:?}");
+        assert_eq!(
+            text,
+            "warning: a command left by session ses_child was still running (pid 4711) and was stopped\n"
         );
     }
 
