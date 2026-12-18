@@ -949,6 +949,98 @@ mod tests {
     }
 
     #[test]
+    fn the_host_context_places_a_plugin_set_in_the_sessions_workspace() {
+        let dir = tree(&[
+            ("home/.keep", ""),
+            ("repo/.git/HEAD", ""),
+            ("repo/sub/.keep", ""),
+        ]);
+        let sources = Sources::new(dir.path().join("repo/sub"))
+            .with_env("HOME", dir.path().join("home").to_str().expect("utf-8"))
+            .with_env(
+                "SERVO_HOME",
+                dir.path().join("servo").to_str().expect("utf-8"),
+            );
+
+        let host = host_context(&sources);
+
+        assert_eq!(host.cwd(), Some(sources.cwd.as_path()));
+        assert_eq!(host.home(), Some(dir.path().join("home").as_path()));
+        assert_eq!(host.servo_home(), Some(dir.path().join("servo").as_path()));
+        assert_eq!(
+            host.project_root(),
+            Some(
+                dir.path()
+                    .join("repo")
+                    .canonicalize()
+                    .expect("a root")
+                    .as_path()
+            ),
+            "the project is the repository the working directory is in"
+        );
+        assert!(
+            !host.project_trusted(),
+            "nothing is trusted until it is granted"
+        );
+    }
+
+    #[test]
+    fn a_granted_project_is_trusted_in_the_host_context() {
+        let dir = tree(&[("repo/.git/HEAD", "")]);
+        let servo_home = dir.path().join("servo");
+        let sources = Sources::new(dir.path().join("repo"))
+            .with_env("SERVO_HOME", servo_home.to_str().expect("utf-8"));
+        let root = ProjectRoot::resolve(&sources.cwd).expect("a root");
+        TrustStore::for_env(&sources.env)
+            .expect("a store")
+            .grant(&root)
+            .expect("a grant");
+
+        assert!(host_context(&sources).project_trusted());
+        let elsewhere =
+            Sources::new(dir.path()).with_env("SERVO_HOME", servo_home.to_str().unwrap());
+        assert!(
+            !host_context(&elsewhere).project_trusted(),
+            "trust is for the root it was given, not its parent"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_trust_store_is_no_trust() {
+        let dir = tree(&[("repo/.git/HEAD", ""), ("servo/trust.json", "{ not json")]);
+        let sources = Sources::new(dir.path().join("repo")).with_env(
+            "SERVO_HOME",
+            dir.path().join("servo").to_str().expect("utf-8"),
+        );
+        assert!(!host_context(&sources).project_trusted());
+    }
+
+    #[test]
+    fn an_unset_home_is_no_home_rather_than_the_accounts() {
+        let dir = tree(&[("repo/.keep", "")]);
+        let host = host_context(&Sources::new(dir.path().join("repo")));
+        assert_eq!(
+            host.home(),
+            None,
+            "a plugin must not read a home it was never told about"
+        );
+        assert_eq!(host.servo_home(), None);
+        assert_eq!(
+            host.project_root(),
+            Some(
+                dir.path()
+                    .join("repo")
+                    .canonicalize()
+                    .expect("a root")
+                    .as_path()
+            ),
+            "outside a repository the directory itself is the project"
+        );
+        let empty = Sources::new(dir.path().join("repo")).with_env("HOME", "");
+        assert_eq!(host_context(&empty).home(), None, "an empty HOME is unset");
+    }
+
+    #[test]
     fn the_builds_plugins_are_recorded_in_order() {
         let dir = tree(&[("home/config.json", USER_CONFIG)]);
         let prepared =

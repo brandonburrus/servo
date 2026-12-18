@@ -250,6 +250,7 @@ fn read_metadata(dir: &Path, canonical_dir: &Path) -> Result<(String, String), S
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::os::unix::fs::symlink;
 
     use super::*;
@@ -360,6 +361,7 @@ mod tests {
         assert_eq!(catalog.shadowed[0].dir, second.path().join("x"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn one_directory_reached_twice_is_one_skill_not_a_conflict() {
         let real = tempfile::tempdir().unwrap();
@@ -375,6 +377,7 @@ mod tests {
         assert!(catalog.shadowed.is_empty(), "{:?}", catalog.shadowed);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_symlinked_skill_directory_is_named_by_the_link() {
         let real = tempfile::tempdir().unwrap();
@@ -401,6 +404,7 @@ mod tests {
         assert!(catalog.skipped[0].problem.contains("must match"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_skill_file_that_links_out_of_its_directory_is_skipped() {
         let tmp = tempfile::tempdir().unwrap();

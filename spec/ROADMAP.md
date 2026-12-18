@@ -556,7 +556,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [ ] **S140** — Restore a chosen checkpoint through `/undo` and name what was restored.
     - [ ] **S141** — Keep checkpoints separate from user Git history and define handling of changed or missing files.
   - [ ] **F54 — Subagent command** (M7) (P2) (after `F5`, `F6`)
-    - [ ] **S146** — Provide an `agent` plugin command that delegates a bounded task through the existing in-process child session API with a model, context, and commands no broader than the parent's grant; it adds no new `servo run` path or loop. Review argument spelling before implementation.
+    - [ ] **S146** — Provide an `agent` plugin command that delegates a bounded task through the existing in-process child session API with a model, context, and commands no broader than the parent's grant; it adds no new `servo run` path or loop. Review argument spelling before implementation. A child's prompt drops the prompt blocks of a plugin whose commands the child does not host, so a child without `skill` is not told about skills ([ADR-0019](adr/0019-publish-the-skills-plugin.md)).
     - [ ] **S147** — Return the child's answer and account for cancellation and failure.
     - [ ] **S458** — Load agent definitions from both `~/.servo/` and `~/.agents/`, with the same name resolving by a stated precedence and a conflict reported rather than silently picked, as `S305` does for skills.
   - [ ] **F55 — Ephemeral side questions** (M7) (P2) (after `F5`)

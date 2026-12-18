@@ -103,6 +103,7 @@ fn walk(root: &Path, relative: &Path, found: &mut Vec<String>) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::os::unix::fs::symlink;
 
     use super::*;
@@ -202,6 +203,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn hidden_files_node_modules_and_linked_directories_are_not_listed() {
         let tmp = tempfile::tempdir().unwrap();
@@ -274,6 +276,7 @@ mod tests {
         assert!(render(&skill).unwrap_err().contains("could not be read"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_skill_file_that_now_links_outside_is_refused_at_load_time() {
         let tmp = tempfile::tempdir().unwrap();

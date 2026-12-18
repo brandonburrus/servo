@@ -122,9 +122,14 @@ contract additively so a plugin can read the workspace it is registered for.
   every session, and a plugin can say what it skipped without printing.
 - **Harder:** There are ten crates to publish and hold in step on each bump. A
   skill added to disk reaches a running session only on `/reload`, because the
-  catalog is read when the plugin registers.
+  catalog is read when the plugin registers. A child whose command filter hides
+  `skill` still gets the `skills.index` block, because the host renders every
+  plugin's prompt blocks for a child and filters only the command index, so the
+  block would name a command the child cannot run.
 - **Follow-ups:** Agent definitions move to `S458` under `F54`, which is where
-  they have a consumer.
+  they have a consumer. `S146` must also stop telling a child about skills it was
+  given no `skill` command to load, by dropping the plugin's prompt blocks from a
+  child's prompt when the child hosts none of that plugin's commands.
 
 ## Revisit When
 
