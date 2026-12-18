@@ -11,7 +11,10 @@
 //! that a live interrupt would have committed. A plugin command the dead process
 //! was hosting is closed the same way, before the call that hosted it.
 
-use servo_agent_sdk::{CallId, Event, EventPayload, InvocationId, TurnId, TurnReason};
+use servo_agent_sdk::{
+    ApprovalBy, ApprovalDecision, ApprovalId, CallId, Event, EventPayload, InvocationId, TurnId,
+    TurnReason,
+};
 
 /// The log as a store found it on disk, which is what a resume is built from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -72,6 +75,11 @@ impl Leftover {
         }
     }
 }
+
+/// What a call reads when servo ended while asking whether to rerun it.
+const UNANSWERED_APPROVAL_NOTE: &str = "The sandbox refused part of this command. servo ended \
+    before the request to rerun it was answered, so it was not rerun. What it did \
+    before the refusal happened.";
 
 /// The note for a command the log says started, when opening the session found no
 /// verdict about it at all: no record survived, or the record could not be
@@ -190,6 +198,30 @@ pub fn recovery_with(events: &[Event], leftover: Option<Leftover>) -> Recovery {
         return recovery;
     }
 
+    // An approval nobody answered granted nothing, and the log says so before
+    // the call it was about is closed.
+    let mut pending: Vec<(&ApprovalId, &CallId)> = Vec::new();
+    for event in &in_flight {
+        match &event.payload {
+            EventPayload::ApprovalRequested {
+                approval_id,
+                call_id,
+                ..
+            } => pending.push((approval_id, call_id)),
+            EventPayload::ApprovalResolved { approval_id, .. } => {
+                pending.retain(|(id, _)| *id != approval_id);
+            }
+            _ => {}
+        }
+    }
+    for (approval_id, _) in &pending {
+        recovery.repair.push(EventPayload::ApprovalResolved {
+            approval_id: (*approval_id).clone(),
+            decision: ApprovalDecision::Deny,
+            by: ApprovalBy::Policy,
+        });
+    }
+
     // The results the turn already has, in the order they were written. A
     // provider may reuse a call id within one turn, so a result answers one
     // occurrence of that id, not every occurrence: matching it against the
@@ -234,9 +266,14 @@ pub fn recovery_with(events: &[Event], leftover: Option<Leftover>) -> Recovery {
     // none, the log still says the command started, and that alone is worth
     // saying: it may have finished, and the resumed model must not assume it did
     // not.
-    let note = running
-        .as_ref()
-        .map(|_| leftover.map_or(NO_VERDICT_NOTE, Leftover::note));
+    let note = running.as_ref().map(|running| {
+        // Waiting on an answer, the command had already exited.
+        if pending.iter().any(|(_, call)| *call == running) {
+            UNANSWERED_APPROVAL_NOTE
+        } else {
+            leftover.map_or(NO_VERDICT_NOTE, Leftover::note)
+        }
+    });
     // The first unanswered occurrence of that id, not the last: the loop starts
     // one command at a time in the order the reply listed them, so a reply that
     // announced the same id twice ran the earlier occurrence first, and a crash
@@ -302,6 +339,7 @@ fn counter_of(event: &Event) -> u64 {
         EventPayload::ModelError { req_id, .. }
         | EventPayload::ModelRetry { req_id, .. }
         | EventPayload::ModelDelta { req_id, .. } => req_id.as_str(),
+        EventPayload::ApprovalRequested { approval_id, .. } => approval_id.as_str(),
         _ => return 0,
     };
     id.rsplit('_')
@@ -414,6 +452,51 @@ mod tests {
             system_prompt_blob: BlobRef::new("sha256:abc"),
             reasoning_effort: None,
         }
+    }
+
+    #[test]
+    fn a_pending_approval_is_denied_and_its_call_says_what_happened() {
+        let requested = EventPayload::ApprovalRequested {
+            approval_id: ApprovalId::from("apr_7"),
+            call_id: CallId::from("call_1"),
+            kind: servo_agent_sdk::ESCALATION_KIND.to_owned(),
+            detail: servo_agent_sdk::Escalation {
+                exit_code: Some(1),
+                denials: Vec::new(),
+                grant: None,
+            },
+        };
+        let events: Vec<Event> = [
+            created(),
+            started("turn_1"),
+            user("msg_2"),
+            reply("req_3", "msg_4", &["call_1"]),
+            tool_started("call_1"),
+            requested,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(seq, payload)| committed(seq as u64 + 1, payload))
+        .collect();
+
+        let recovery = recovery(&events);
+
+        assert_eq!(
+            recovery.repair[0],
+            EventPayload::ApprovalResolved {
+                approval_id: ApprovalId::from("apr_7"),
+                decision: ApprovalDecision::Deny,
+                by: ApprovalBy::Policy,
+            }
+        );
+        let EventPayload::ToolFinished { output_inline, .. } = &recovery.repair[1] else {
+            panic!(
+                "the call is answered after the approval: {:?}",
+                recovery.repair
+            );
+        };
+        assert_eq!(output_inline, UNANSWERED_APPROVAL_NOTE);
+        assert_eq!(recovery.last_counter, 7, "the id is not minted again");
     }
 
     fn call_ids(repair: &[EventPayload]) -> Vec<String> {

@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::protocol::{
-    ContentPart, FinishReason, HookPoint, ReasoningEffort, ToolCall, Usage, id_type,
+    ApprovalBy, ApprovalDecision, ApprovalId, ContentPart, Escalation, FinishReason, HookPoint,
+    ReasoningEffort, ToolCall, Usage, id_type,
 };
 
 id_type! {
@@ -197,7 +198,7 @@ impl Event {
 /// The event vocabulary this slice can emit. Names and fields come from
 /// `spec/tech/protocols.md`; renaming one breaks stored logs.
 ///
-/// Types the slice cannot produce yet (children, context edits, approvals) are
+/// Types the slice cannot produce yet (children, context edits) are
 /// deliberately absent: the range of an enum should be the states the program can
 /// reach.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -507,6 +508,22 @@ pub enum EventPayload {
         invocation_id: InvocationId,
         exit_code: i32,
         duration_ms: u64,
+    },
+    /// Something needs a decision before the call can go on.
+    #[serde(rename = "approval.requested")]
+    ApprovalRequested {
+        approval_id: ApprovalId,
+        call_id: CallId,
+        /// What is being asked, e.g. `sandbox.escalation`.
+        kind: String,
+        detail: Escalation,
+    },
+    /// The decision on one request.
+    #[serde(rename = "approval.resolved")]
+    ApprovalResolved {
+        approval_id: ApprovalId,
+        decision: ApprovalDecision,
+        by: ApprovalBy,
     },
     #[serde(rename = "warning")]
     Warning { code: String, message: String },

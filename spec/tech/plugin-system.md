@@ -171,7 +171,7 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 | `ModelRequest` | request | `Stop` | Spend and length limits, request params injection, reasoning effort rewrite |
 | `ModelResponse` | no | none | Cost tracking |
 | `ToolBefore` | call | `Deny` | Policy, approvals, command rewrite |
-| `ToolAfter` | output | none | Context meter, sandbox-denial escalation |
+| `ToolAfter` | output | none | Context meter, output rewriting |
 
 - **The event is the permission.** A variant that hands out `&mut` is the point's permission to change that thing; `HookEvent` is `#[non_exhaustive]`, so a new point is not a breaking change for a plugin that matches on it.
 - **`TurnStart` carries the transcript**, not a folded snapshot: a live session holds the transcript, and everything else a log reader sees is derived from it.
@@ -349,6 +349,11 @@ pub trait SessionHandle: Send + Sync {
     async fn set_reasoning(&self, effort: Option<&str>) -> Result<ReasoningInfo>;
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
     async fn reload(&self) -> Result<ReloadReport>;
+
+    // Approvals: who answers, and the answer to one pending request.
+    fn approval_report(&self) -> Option<ApprovalReport>;            // default: None
+    async fn resolve_approval(&self, approval_id: &ApprovalId,
+                              decision: ApprovalDecision) -> Result<()>; // default: Invalid
 }
 
 pub struct ReloadReport {
@@ -400,6 +405,7 @@ pub struct ForkSpec {
 - **`interrupt` on an idle session is not an error.** A cancel key and a signal both land here without knowing what the session was doing, so it is a no-op rather than a race for the caller to lose.
 - **`set_model` reads the same names `-m` does** and reports the resolved `provider/model/api`, because a switch may cross encoders and the transcript is Servo's own.
 - **`set_model` reads the same names `-m` does** and reports the resolved `provider/model/api`, because a switch may cross encoders and the transcript is Servo's own. Explicit reasoning levels are remembered per provider/model: a switch restores the target model's remembered level when it declares the level, drops a remembered level the target no longer declares, and otherwise falls back to the target model's configured default (or no control), committing `reasoning.changed` after `model.changed` whenever the effective override changes or a remembered level is dropped. A switch whose resulting effort the target provider cannot carry is refused.
+- **Only a driven session answers approvals.** `approval_report` says whether a person is asked and what the headless policy is, and `resolve_approval` answers the request it names while the asking turn waits; a request that is not pending, already answered, or given `allow_once` with no narrow grant on offer is refused. The handle a hosted command receives keeps the defaults, so a command cannot approve its own rerun.
 - **`reasoning` and `set_reasoning` mirror `set_model`.** `reasoning` reports the effort the next turn carries (the stored override or the model's configured default, absent for no control) and the configured supported levels. `set_reasoning(Some(level))` parses the level, refuses one the model does not declare or the encoder does not accept, and remembers it for the current provider/model; `set_reasoning(None)` clears the override and forgets that model's level. A change applies between turns and commits `reasoning.changed` after validation — before the first turn it updates the pending session identity instead — and selecting a level never changes the transcript. Both methods are defaulted: a log-stub or test handle reports an empty `ReasoningInfo` and refuses `set_reasoning` with `Invalid` ("this session handle cannot change reasoning effort").
 - **`reload` is explicit and all-or-nothing (`S131`).** A host `SessionRefresher` re-reads config/environment and builds a fresh `PluginSet`, re-rendered prompt, hooks, command table, slash commands, provider, executor, and context policy while keeping the session's current model/provider selector. The stored reasoning effort override is kept while the refreshed model declares it, otherwise the same `session.reloaded` record clears it (`reasoning_effort_cleared`), so the reload and the withdrawal are one write; a refreshed provider that cannot carry the resulting level refuses the reload. The refresh is refused while a turn or hosted command is active. Before anything swaps, prompt bytes are stored, replacement shims are prepared, and (for a started session) `session.reloaded{system_prompt_sha256, system_prompt_blob, plugins, api, executor, reasoning_effort_cleared?}` is committed; a failure at any step rolls back prepared commands and leaves the old prompt, plugins, hooks, commands, provider, executor, and policy untouched. The active frontend stays, and `FrontendServices::replace_slash_commands` installs the rebuilt list for later input while a running command keeps its own `Arc`. A newly created dispatcher is bound and shimmed during preparation but accepts only after the commit; a failed commit removes its socket and shims. Command admission, on an existing dispatcher or a new one, opens last, once the new redaction boundary and what children inherit are installed. `ReloadReport::warnings` carries what a start on the reloaded config would have warned about (plugin warnings, the prompt budget, shadowed command names, an ignored `extra_body.reasoning_effort`) and what the reload changed under the session: a cleared effort level, and a changed sandbox executor or network policy, naming old and new as the executors report them. They are report only: a warning never refuses a reload.
 - **A child is an ordinary session.** It gets its own directory beside the parent's, its own log, its own provider connection, and its own `bin/` with a dispatcher token of its own; the store records `parent_id` and `depth` in its meta, and the parent's log records `child.spawned{child_id, kind, spec}`. Nothing about a child is special-cased in the loop, so resuming it, listing it, and reading its log work the way they do for the session a person started.
@@ -435,7 +441,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `tui` | servo-agent-tui | `tui` frontend, TUI slash commands |
 | `jobs` | servo-agent-plugin-jobs | `job` command, `SessionEnd` hook (kills jobs) |
 | `secrets` | servo-agent-plugin-secrets | OS keychain `SecretStore`, `Redactor`, `SessionStart`/`UserMessage`/`ModelRequest`/`ToolAfter` redaction hooks |
-| `sandbox` | servo-agent-plugin-sandbox | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker and denial audit (escalation hook planned `F36`) |
+| `sandbox` | servo-agent-plugin-sandbox | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection, and per-spawn grants (`F36`) |
 | `agent-files` | servo-plugin-agent-files | Prompt contribution |
 | `skills` | servo-plugin-skills | `skill` command, per-skill index lines via a prompt contribution |
 | `mcp` | servo-plugin-mcp | `mcp-<server>` commands |

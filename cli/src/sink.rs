@@ -20,7 +20,9 @@ use std::time::Duration;
 use servo_agent_core::EventSink;
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{Event, EventPayload, ReapOutcome, TurnReason};
+use servo_agent_sdk::{
+    ApprovalDecision, Capabilities, Event, EventPayload, NetworkGrant, ReapOutcome, TurnReason,
+};
 
 use crate::hint;
 use crate::style;
@@ -279,6 +281,8 @@ struct Writer<O: Write, E: Write, A: Write> {
     /// Whether the answer being drawn is one the model streamed, which is what
     /// tells the turn's end whether a line is still open.
     open: bool,
+    /// The narrow grant last asked about, said when it is allowed.
+    offered: Option<Capabilities>,
 }
 
 impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>> {
@@ -303,6 +307,7 @@ impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>>
             err: Box::new(std::io::stderr()),
             answer: Box::new(std::io::stdout()),
             open: false,
+            offered: None,
         }
     }
 }
@@ -497,6 +502,37 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                     ink.paint_inline(Role::Warn, &format!("warning: {message}"))
                 );
             }
+            EventPayload::ApprovalRequested { detail, .. } => {
+                self.offered.clone_from(&detail.grant);
+                let denied: Vec<String> = detail
+                    .denials
+                    .iter()
+                    .map(|denial| format!("{} {}", denial.operation, denial.target))
+                    .collect();
+                // The paths are the refused command's own words.
+                let line = format!(
+                    "warning: sandbox denied: {}",
+                    servo_agent_sdk::without_escapes(&denied.join(", "))
+                );
+                let _ = writeln!(out, "{}", ink.paint_inline(Role::Warn, &line));
+            }
+            EventPayload::ApprovalResolved { decision, .. } => match decision {
+                ApprovalDecision::Deny => {
+                    if !quiet {
+                        let line = "not rerun: refused by the approval policy (see `--approve`)";
+                        let _ = writeln!(out, "{}", ink.paint(Role::Dim, line));
+                    }
+                }
+                // Said even when quiet: the run widened what a command may do.
+                ApprovalDecision::AllowOnce => {
+                    let line = format!("rerunning with {}", granted(self.offered.as_ref()));
+                    let _ = writeln!(out, "{}", ink.paint_inline(Role::Warn, &line));
+                }
+                ApprovalDecision::AllowUnsandboxed => {
+                    let line = "rerunning with no sandbox";
+                    let _ = writeln!(out, "{}", ink.paint_inline(Role::Warn, line));
+                }
+            },
             EventPayload::CommandReaped {
                 pid,
                 outcome,
@@ -518,6 +554,22 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
             _ => {}
         }
     }
+}
+
+/// What one rerun was allowed, in words a terminal will not act on.
+fn granted(grant: Option<&Capabilities>) -> String {
+    let Some(grant) = grant else {
+        return "the narrow grant".to_owned();
+    };
+    let mut parts: Vec<String> = grant.write.iter().map(|p| format!("write {p}")).collect();
+    match &grant.network {
+        Some(NetworkGrant::Open) => parts.push("network access".to_owned()),
+        Some(NetworkGrant::Hosts(hosts)) => {
+            parts.extend(hosts.iter().map(|host| format!("connect to {host}")));
+        }
+        None => {}
+    }
+    servo_agent_sdk::without_escapes(&parts.join(", ")).into_owned()
 }
 
 /// What to say about a command a killed servo left behind: the workspace may
@@ -707,6 +759,7 @@ mod tests {
             err: Vec::new(),
             answer: Vec::new(),
             open: false,
+            offered: None,
         }
     }
 
@@ -892,6 +945,7 @@ mod tests {
             err: log.clone(),
             answer: log.clone(),
             open: false,
+            offered: None,
         };
         let (jobs, queue) = channel();
         jobs.send(Job::Event(Box::new(printed("what the command said"))))
@@ -1330,6 +1384,96 @@ mod tests {
         let text = String::from_utf8(out.out).expect("the note is text");
         assert!(
             text.contains("warning: the reply hit the token limit"),
+            "{text:?}"
+        );
+    }
+
+    #[test]
+    fn a_refused_command_and_the_policys_answer_are_both_said() {
+        let asked = EventPayload::ApprovalRequested {
+            approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+            call_id: "call_1".into(),
+            kind: servo_agent_sdk::ESCALATION_KIND.to_owned(),
+            detail: servo_agent_sdk::Escalation {
+                exit_code: Some(1),
+                denials: vec![servo_agent_sdk::Denial::new(
+                    "file-write-create",
+                    "/opt/\u{1b}[2Ja",
+                )],
+                grant: None,
+            },
+        };
+        for (decision, expected) in [
+            (
+                servo_agent_sdk::ApprovalDecision::Deny,
+                "not rerun: refused by the approval policy (see `--approve`)",
+            ),
+            (
+                servo_agent_sdk::ApprovalDecision::AllowOnce,
+                "rerunning with ",
+            ),
+        ] {
+            let mut out = writer(Mode::Human {
+                quiet: false,
+                commands: CommandLevel::Command,
+            });
+            out.event(&Event::committed(1, "2026-01-01T00:00:00Z", asked.clone()));
+            out.event(&Event::committed(
+                2,
+                "2026-01-01T00:00:00Z",
+                EventPayload::ApprovalResolved {
+                    approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+                    decision,
+                    by: servo_agent_sdk::ApprovalBy::Policy,
+                },
+            ));
+            let text = String::from_utf8(out.out).expect("text");
+            assert!(
+                text.contains("warning: sandbox denied: file-write-create /opt/a"),
+                "{text:?}"
+            );
+            assert!(text.contains(expected), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn what_was_granted_is_said_even_when_quiet() {
+        let mut out = writer(Mode::Human {
+            quiet: true,
+            commands: CommandLevel::Command,
+        });
+        out.event(&Event::committed(
+            1,
+            "2026-01-01T00:00:00Z",
+            EventPayload::ApprovalRequested {
+                approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+                call_id: "call_1".into(),
+                kind: servo_agent_sdk::ESCALATION_KIND.to_owned(),
+                detail: servo_agent_sdk::Escalation {
+                    exit_code: Some(1),
+                    denials: Vec::new(),
+                    grant: Some(servo_agent_sdk::Capabilities {
+                        write: vec!["/opt/\u{1b}[2Jout".to_owned()],
+                        network: Some(servo_agent_sdk::NetworkGrant::Hosts(vec![
+                            "crates.io:443".to_owned(),
+                        ])),
+                    }),
+                },
+            },
+        ));
+        out.event(&Event::committed(
+            2,
+            "2026-01-01T00:00:00Z",
+            EventPayload::ApprovalResolved {
+                approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+                decision: servo_agent_sdk::ApprovalDecision::AllowOnce,
+                by: servo_agent_sdk::ApprovalBy::Policy,
+            },
+        ));
+
+        let text = String::from_utf8(out.out).expect("text");
+        assert!(
+            text.contains("rerunning with write /opt/out, connect to crates.io:443"),
             "{text:?}"
         );
     }

@@ -410,6 +410,14 @@ impl Interactive {
                             Action::Quit => {
                                 shared.app().quit = true;
                             }
+                            Action::Resolve(id, decision) => {
+                                // Refused only when the request is no longer
+                                // pending, which the reader should know.
+                                if let Err(error) = session.resolve_approval(&id, decision).await {
+                                    shared.app().failed(error.to_string(), None);
+                                }
+                                dirty = true;
+                            }
                         },
                         Some(Input::Paste(text)) => {
                             shared.app().input.insert(&text);

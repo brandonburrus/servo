@@ -117,6 +117,18 @@ pub trait SessionHandle: Send + Sync {
         ))
     }
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
+    fn approval_report(&self) -> Option<ApprovalReport> {
+        None
+    }
+    async fn resolve_approval(
+        &self,
+        approval_id: &ApprovalId,
+        decision: ApprovalDecision,
+    ) -> Result<()> {
+        Err(Error::Invalid(format!(
+            "this session handle cannot resolve approval {approval_id}"
+        )))
+    }
     async fn reload(&self) -> Result<ReloadReport>;
 }
 ```
@@ -135,8 +147,16 @@ and custom handles need not implement it. A failed reload leaves previous state
 untouched.
 
 `SessionSnapshot` carries `session`, `messages`, `ids`, `turns`,
-`last_message_id`, `warnings`, `model_errors`, `retries`, and `reaped`, plus
-`last_assistant_text()`.
+`last_message_id`, `warnings`, `model_errors`, `retries`, `reaped`, and
+`approvals`, plus `last_assistant_text()`.
+
+`ApprovalReport` carries `asks`, whether a person is asked about a refused
+command, and `headless`, the `ApprovalPolicy` for runs with nobody to ask. A
+frontend that draws the request answers it from the `approval.requested` event
+with `resolve_approval` while the turn waits. An answer to a request that is not
+pending is refused, as is `AllowOnce` when no narrow grant was offered. The handle
+a hosted command receives keeps the defaults, so a command cannot approve its own
+rerun.
 
 `ReasoningInfo` carries `effort: Option<String>` (the effective effort the next
 request will carry, from the stored override or the model's configured default)

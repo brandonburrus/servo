@@ -23,9 +23,12 @@ use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use servo_agent_sdk::{ApprovalDecision, ApprovalId, ApprovalReport};
+
 use crate::child::{Children, answer_since, answered, end_reason};
 use crate::events::{Fanout, SinkError};
 use crate::fold::fold;
+use crate::session::Approvals;
 use crate::session::{Ids, Session};
 
 /// What a frontend asks the task that owns the session.
@@ -127,6 +130,7 @@ pub fn start(
     fanout: Arc<Fanout>,
 ) -> Started {
     let ids = session.ids();
+    let approvals = session.approvals();
     let (calls, mailbox) = mpsc::unbounded_channel();
     let idle = Arc::new(Idle::default());
     // On the session's own runtime even when a child is being built from a
@@ -146,6 +150,7 @@ pub fn start(
     };
     Started {
         session: Arc::new(Driven {
+            approvals,
             hosted,
             calls,
             fanout,
@@ -157,6 +162,9 @@ pub fn start(
 
 /// A session driven by a task, as the frontend sees it.
 struct Driven {
+    /// Answered here rather than through the mailbox: the turn that asked is
+    /// the one holding the session.
+    approvals: Arc<Approvals>,
     /// The same session seen by a command running inside it, which can start
     /// children but cannot drive.
     hosted: Arc<dyn SessionHandle>,
@@ -197,6 +205,18 @@ impl SessionHandle for Driven {
 
     fn reasoning(&self) -> ReasoningInfo {
         self.hosted.reasoning()
+    }
+
+    fn approval_report(&self) -> Option<ApprovalReport> {
+        Some(self.approvals.report())
+    }
+
+    async fn resolve_approval(
+        &self,
+        approval_id: &ApprovalId,
+        decision: ApprovalDecision,
+    ) -> Result<()> {
+        self.approvals.resolve(approval_id, decision)
     }
 
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
@@ -996,6 +1016,7 @@ mod tests {
         let idle = Arc::new(Idle::default());
         let (calls, _mailbox) = mpsc::unbounded_channel();
         let driven = Driven {
+            approvals: Arc::default(),
             hosted: Arc::new(Hosted(hosted.clone())),
             calls,
             fanout: Fanout::new(
@@ -1279,6 +1300,7 @@ mod tests {
         let idle = Arc::new(Idle::default());
         let (calls, _mailbox) = mpsc::unbounded_channel();
         let driven = Driven {
+            approvals: Arc::default(),
             hosted: Arc::new(Hosted(hosted.clone())),
             calls,
             fanout: Fanout::new(
@@ -1303,6 +1325,7 @@ mod tests {
         let idle = Arc::new(Idle::default());
         let (calls, _mailbox) = mpsc::unbounded_channel();
         let driven = Driven {
+            approvals: Arc::default(),
             hosted: Arc::new(Hosted(hosted.clone())),
             calls,
             fanout: Fanout::new(
@@ -1327,6 +1350,7 @@ mod tests {
         let idle = Arc::new(Idle::default());
         let (calls, _mailbox) = mpsc::unbounded_channel();
         let driven = Driven {
+            approvals: Arc::default(),
             hosted: Arc::new(Hosted(hosted.clone())),
             calls,
             fanout: Fanout::new(
@@ -2159,6 +2183,7 @@ mod tests {
         let idle = Arc::new(Idle::default());
         let (calls, _mailbox) = mpsc::unbounded_channel();
         let driven = Driven {
+            approvals: Arc::default(),
             hosted: Arc::new(Hosted(hosted.clone())),
             calls,
             fanout: Fanout::new(

@@ -12,6 +12,8 @@ and is the default executor on macOS.
 
 - The `macos` executor factory, registered under the id `macos` and selected by
   `sandbox.mode` (available only on macOS).
+- Detection of what a command was refused, and grants that widen the profile for
+  one command.
 - A loopback HTTP/CONNECT egress broker for sessions whose effective
   `sandbox.network.mode` is `allowlist`.
 - Metadata-only network denial audit records with redacted host, reason, and
@@ -59,6 +61,12 @@ except its host-owned state (`blobs`, `outputs`, `bin`, `run`, `meta.json`,
 `reaped.tmp`). Writes to Git metadata (`config`, `config.worktree`, `hooks`, and
 `commondir`) are denied under the workspace's `.git` entries, nested repositories
 and submodules, and a worktree's resolved `gitdir` and `commondir` targets.
+
+A linked worktree workspace also allows writes to its own git directory and the
+repository's `objects`, `refs`, `logs`, and `packed-refs`, when the repository
+points back at the workspace. In any checkout, the `worktrees` directory and its
+entries cannot be created, renamed, or removed, and each worktree's `config`,
+`config.worktree`, `hooks`, `commondir`, and `gitdir` are write-denied.
 Literal entry denies keep protected paths, own-session state, and their writable
 ancestors from being renamed, removed, or replaced even when the surrounding path
 would otherwise allow them. Host-side session and audit file opens refuse
@@ -67,6 +75,31 @@ symlinks.
 In every mode, including `open`, the profile allows a connection to the
 dispatcher's Unix socket (`SERVO_SOCKET`) when the command has that variable, so
 command shims can call back into Servo. That is not external network access.
+`open` mode also allows the macOS DNS socket
+(`/private/var/run/mDNSResponder`), so commands can resolve host names.
+
+## Denial detection and grants
+
+Every deny rule of a command's profile, `(deny default)` included, carries a
+random tag, which macOS writes to the unified log with each refusal. Each
+session's executor follows one `/usr/bin/log stream` filtered to sandbox
+messages carrying its tag, started before its first command. After a command
+fails, the executor causes a tagged refusal of its own and reads the stream until
+that appears, so earlier refusals have been read. Only file and network refusals
+count. In `allowlist` mode, the destinations the broker refused are tracked
+against the command's proxy credential and reported without the log.
+
+If the log stream cannot be started or stops, the executor emits one `warning`
+with code `sandbox.audit` and reports no kernel refusal for the rest of the
+session. Reading the log has been verified for an administrator account only.
+
+A grant applies to one command. Added write paths are placed before the profile's
+protections in the generated profile, so protected paths and write denies still
+win. A grant that opens the network has no effect while deny rules are
+configured. Granted hosts are added to that command's proxy credential, which is
+revoked when the command ends. The process group of a granted command is killed
+when its shell exits. [Sandboxing](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command)
+describes when Servo offers a grant and who answers.
 
 ## Network policy
 
@@ -74,7 +107,7 @@ command shims can call back into Servo. That is not external network access.
 |---|---|
 | `off` (default; alias `deny`) | Deny all IP network except the dispatcher socket. |
 | `allowlist` | Deny direct egress; start a loopback HTTP/CONNECT broker and allow connections to it only, plus the dispatcher socket. |
-| `open` | Allow direct inbound and outbound IP network with no host filter, plus the dispatcher socket. User configuration only; combining it with deny rules is a configuration error. |
+| `open` | Allow direct inbound and outbound IP network with no host filter, plus the DNS and dispatcher sockets. User configuration only; combining it with deny rules is a configuration error. |
 
 In `allowlist` mode the broker binds `127.0.0.1:0` for the session. On each
 command spawn, the executor mints a fresh 24-byte random credential scoped to
@@ -124,8 +157,10 @@ the redacted warning to stderr.
 
 Commands executed inside the harness run in the sandbox. Hosted plugin commands
 that the harness invokes over its hosted boundary run outside this containment;
-`servo sandbox status` and `/sandbox` both say so. The posture always reports
-`escalation_grants: 0`.
+`servo sandbox status` and `/sandbox` both say so. `servo sandbox status` opens
+no session, so it always reports `escalation_grants: 0`;
+[`/permissions`](/reference/slash-commands/permissions/) lists what a session was
+granted.
 
 ## Settings
 

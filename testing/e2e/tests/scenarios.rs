@@ -204,3 +204,21 @@ fn the_reasoning_level_is_sent_overridden_carried_and_refused() {
 fn a_model_with_no_reasoning_levels_is_sent_none_and_refuses_one() {
     common::run("reasoning-unsupported");
 }
+
+// Sandbox refusals are read from the macOS log, so these need the real thing.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_refused_command_is_not_rerun_without_a_policy_that_allows_it() {
+    common::run("escalation-refused");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_approved_rerun_gets_past_the_sandbox() {
+    common::run("escalation-approved");
+}
+
+#[test]
+fn neither_an_agent_nor_a_project_can_widen_approval() {
+    common::run("escalation-guards");
+}

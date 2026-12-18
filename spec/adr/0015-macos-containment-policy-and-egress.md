@@ -65,7 +65,21 @@ and regex denies. Subpath write-deny covers the own session's host-owned state
 `lock`, `dropped`, `dropped.tmp`, `reaped`, `reaped.tmp`) and git metadata
 (`config`, `config.worktree`, `hooks`, `commondir`) under the workspace's `.git`
 entries, nested repositories and submodules, and a worktree's resolved `gitdir`
-and `commondir` targets. Literal entry denies include protected paths,
+and `commondir` targets.
+
+A workspace that is a linked worktree keeps its git data outside itself, so its
+writable allows also cover what a commit writes there: its own `gitdir`, and the
+repository's `objects`, `refs`, `logs`, and `packed-refs` (with the lock and
+temporary names git rewrites it through). The rest of the shared directory,
+including the main checkout's index and `HEAD` and every other worktree's
+directory, stays read-only, so `git gc` and `git worktree add` are refused. The
+`.git` file is followed only when `gitdir` sits under `<commondir>/worktrees` and
+its own `gitdir` file points back at this workspace; a pointer alone would let a
+directory's contents choose what becomes writable. Regex denies cover every
+worktree's `config`, `config.worktree`, `hooks`, `commondir`, and `gitdir`, in a
+main checkout as well, and the `worktrees` directory and its entries cannot be
+created, renamed, or removed: rewriting one would choose the hooks git runs
+there, outside the sandbox. Literal entry denies include protected paths,
 own-session state entries, and their writable ancestors, so protected roots and
 ancestors cannot be renamed, removed, or replaced even when they sit inside a
 writable path. Regex denies cover nested and submodule `.git` entries and their

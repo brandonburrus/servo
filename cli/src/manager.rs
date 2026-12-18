@@ -200,6 +200,10 @@ impl Sessions {
             params: serde_json::Map::new(),
             effort: None,
             forward: Arc::new(DiscardEvents),
+            // Only the terminal surface is built over this manager, and it
+            // draws the question.
+            asks: true,
+            approve: None,
             telemetry: self.telemetry.clone(),
             logging: self.logging.clone(),
             policy: self.policy(),

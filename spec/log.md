@@ -2,6 +2,21 @@
 
 ## 2026-12-17
 
+- The `macos` executor lets a linked worktree commit (its own git directory and
+  the shared objects, refs, logs, and packed refs), and write-denies every
+  other worktree's configuration and pointers. Updated
+  [ADR-0015](adr/0015-macos-containment-policy-and-egress.md) and the executors
+  spec.
+- Implemented sandbox escalation and approvals (`F36`, `S102`, `S103`, `S104`,
+  `S370`, `S73`, [ADR-0018](adr/0018-sandbox-escalation-in-the-tool-path.md)):
+  a command the sandbox refused is recorded as `approval.requested` and
+  `approval.resolved`, answered by the person or the headless policy
+  (`permissions.approval.headless`, `servo run --approve`), and rerun at most
+  once with a narrow grant or unsandboxed. The `macos` executor reads refusals
+  from the kernel log, the TUI adds the approval box and `/permissions`, and
+  `sandbox.network.mode = "open"` now resolves host names. Updated the
+  executors, protocols, plugin, sessions, agent loop, config, surfaces, quality,
+  and extensions specs, the PRD, architecture, and roadmap.
 - Tightened the roadmap's wording without changing any ID, status, or
   dependency: the preamble became a short reading guide, and the long delivered
   slices keep their contract and drop rationale that `DESIGN.md` and the

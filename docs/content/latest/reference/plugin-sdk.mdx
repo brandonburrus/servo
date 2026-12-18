@@ -39,6 +39,7 @@ re-exported at the root.
 | Messages | `Message`, `Role`, `ContentPart`, `ToolCall`, `ToolDefinition`, `FinishReason`, `Usage` |
 | Model I/O | `ModelRequest`, `WireRequest`, `ModelDelta`, `ModelInfo`, `ReasoningEffort` |
 | Sessions | `SessionId`, `MsgId`, `TurnId`, `ReqId`, `CallId`, `InvocationId`, `SessionMeta`, `SessionStatus`, `SessionSnapshot`, `Warning`, `BlobRef`, `Sha256Hex` |
+| Approvals | `ApprovalId`, `Denial`, `Capabilities`, `NetworkGrant`, `Grant`, `Escalation`, `ApprovalDecision`, `ApprovalBy`, `ApprovalPolicy`, `ApprovalRecord`, `ESCALATION_KIND` |
 | Hooks and prompts | `HookPoint`, `HookEvent` (non-exhaustive), `PromptEnv` |
 
 `HookEvent` is `#[non_exhaustive]`; match it with a wildcard arm.

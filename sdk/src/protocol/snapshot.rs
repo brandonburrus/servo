@@ -6,8 +6,8 @@
 //! plugin boundary, and plugins may depend only on this crate.
 
 use crate::protocol::{
-    CallId, Event, EventPayload, Message, MsgId, ReapOutcome, ReasoningEffort, SessionId,
-    Sha256Hex, TurnId, TurnReason,
+    ApprovalRecord, CallId, Event, EventPayload, Message, MsgId, ReapOutcome, ReasoningEffort,
+    SessionId, Sha256Hex, TurnId, TurnReason,
 };
 
 /// What `session.created` said about the session.
@@ -60,6 +60,8 @@ pub struct SessionSnapshot {
     /// Commands a dead process left running, and what opening the session did
     /// with them. The turn's own result says only that it was interrupted.
     pub reaped: Vec<ReapedRecord>,
+    /// Every approval the log records, in the order they were asked.
+    pub approvals: Vec<ApprovalRecord>,
 }
 
 impl SessionSnapshot {

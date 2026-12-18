@@ -7,8 +7,8 @@
 //! purpose rather than guessed.
 
 use servo_agent_sdk::{
-    Event, EventPayload, Message, ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord,
-    answered_calls,
+    ApprovalRecord, Event, EventPayload, Message, ReapedRecord, SessionInfo, SessionSnapshot,
+    TurnRecord, answered_calls,
 };
 
 use crate::shell::result_header;
@@ -234,6 +234,8 @@ pub(crate) fn is_history(payload: &EventPayload) -> bool {
             | EventPayload::Warning { .. }
             | EventPayload::ModelError { .. }
             | EventPayload::ModelRetry { .. }
+            | EventPayload::ApprovalRequested { .. }
+            | EventPayload::ApprovalResolved { .. }
     )
 }
 
@@ -270,6 +272,31 @@ pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: EventPayload) {
             reason,
         }),
         EventPayload::Warning { message, .. } => snapshot.warnings.push(message),
+        EventPayload::ApprovalRequested {
+            approval_id,
+            call_id,
+            detail,
+            ..
+        } => snapshot.approvals.push(ApprovalRecord {
+            approval_id,
+            call_id,
+            detail,
+            resolution: None,
+        }),
+        EventPayload::ApprovalResolved {
+            approval_id,
+            decision,
+            by,
+        } => {
+            if let Some(record) = snapshot
+                .approvals
+                .iter_mut()
+                .rev()
+                .find(|record| record.approval_id == approval_id)
+            {
+                record.resolution = Some((decision, by));
+            }
+        }
         EventPayload::ModelError {
             error_kind: kind,
             message,
@@ -298,6 +325,42 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn approvals_are_history_so_a_live_snapshot_keeps_them() {
+        let asked = EventPayload::ApprovalRequested {
+            approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+            call_id: CallId::from("call_1"),
+            kind: servo_agent_sdk::ESCALATION_KIND.to_owned(),
+            detail: servo_agent_sdk::Escalation {
+                exit_code: Some(1),
+                denials: Vec::new(),
+                grant: None,
+            },
+        };
+        let answered = EventPayload::ApprovalResolved {
+            approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+            decision: servo_agent_sdk::ApprovalDecision::Deny,
+            by: servo_agent_sdk::ApprovalBy::Policy,
+        };
+        assert!(is_history(&asked) && is_history(&answered));
+
+        let mut live = SessionSnapshot::default();
+        record(&mut live, asked.clone());
+        record(&mut live, answered.clone());
+
+        let folded = fold(
+            [asked, answered]
+                .into_iter()
+                .enumerate()
+                .map(|(at, payload)| {
+                    Event::committed(at as u64 + 1, "2026-12-09T10:00:00.000Z", payload)
+                }),
+        );
+        assert_eq!(live.approvals, folded.approvals);
+        assert_eq!(live.approvals.len(), 1);
+        assert!(live.approvals[0].resolution.is_some());
+    }
 
     fn created() -> EventPayload {
         EventPayload::SessionCreated {

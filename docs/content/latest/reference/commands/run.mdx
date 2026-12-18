@@ -35,6 +35,19 @@ printf 'summarize this repo' | servo run -
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
 | `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level it declares. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
 | `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session in this directory. |
+| `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. |
+
+## Refused commands
+
+A headless run never waits for approval. When a command fails and the sandbox
+refused something, stderr shows `warning: sandbox denied: …` and then whether the
+command is rerun; `-q` keeps the warning and drops the second line, and `--json`
+reports both as events instead. With
+`never`, the command is not rerun. With `always`, it is rerun once with the
+narrow grant when one exists, and never unsandboxed. The log records
+`approval.requested` and `approval.resolved` either way. `--approve always` is
+refused inside a `bash` tool call. See
+[Sandboxing](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command).
 
 ## Streams and exit codes
 
@@ -72,5 +85,6 @@ reference](/reference/servo-events/).
 ## Related
 
 - [servo command](/reference/commands/)
+- [Sandboxing](/docs/concepts/sandboxing/)
 - [servo session](/reference/commands/session/)
 - [Configuration reference](/reference/configuration/)

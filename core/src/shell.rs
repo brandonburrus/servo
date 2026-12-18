@@ -19,7 +19,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use servo_agent_sdk::resolve_dir;
-use servo_agent_sdk::{Error, ExecChild, Executor, ExitStatus, Reaped, Signal, SpawnSpec, Stdin};
+use servo_agent_sdk::{
+    Capabilities, Denial, Error, ExecChild, Executor, ExitStatus, Grant, Reaped, Signal, SpawnSpec,
+    Stdin,
+};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
@@ -162,6 +165,8 @@ pub struct ShellCall<'a> {
     pub dir: Option<&'a str>,
     /// The requested timeout. `None` is `bash.default_timeout_s`.
     pub timeout_s: Option<u64>,
+    /// What this one run is allowed beyond the executor's policy.
+    pub grant: Option<&'a Grant>,
 }
 
 /// Why the manager stopped a command itself.
@@ -176,6 +181,8 @@ pub enum Stop {
 /// What one call produced.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outcome {
+    /// What the sandbox refused a command that failed on its own.
+    pub denials: Vec<Denial>,
     /// How the shell exited.
     pub status: ExitStatus,
     /// Set when the manager stopped it rather than it finishing on its own.
@@ -383,6 +390,11 @@ impl Shell {
         &self.settings
     }
 
+    /// The narrow grant the executor offers for `denials`.
+    pub(crate) fn grant_for(&self, denials: &[Denial]) -> Option<Capabilities> {
+        self.executor.grant_for(denials)
+    }
+
     /// The timeout a call actually gets, after the clamp.
     ///
     /// The same number `run` enforces, so the log records the budget that was in
@@ -429,6 +441,10 @@ impl Shell {
         }
         let budget = Duration::from_secs(self.applied_timeout_s(call.timeout_s));
 
+        // Whatever the executor has to wait for before a spawn, waited for here
+        // rather than inside the synchronous spawn, on a runtime that is also
+        // drawing a surface.
+        self.executor.prepare().await;
         let mut child = self
             .executor
             .spawn(SpawnSpec {
@@ -438,6 +454,7 @@ impl Shell {
                 env: self.env.clone(),
                 stdin: Stdin::Null,
                 command_id: Some(call.call_id.to_owned()),
+                grant: call.grant.cloned(),
             })
             .map_err(ShellError::Executor)?;
         // The record is written as the very first thing after `spawn` returns:
@@ -480,6 +497,12 @@ impl Shell {
                 Some(stop),
             ),
         };
+        // A granted command takes its whole group with it: a child left in the
+        // background would keep what was granted for this one run. An error
+        // means the group is already empty.
+        if call.grant.is_some() {
+            let _ = child.signal_group(Signal::Kill);
+        }
         drain(output.as_mut(), &mut raw, &mut live).await;
         // Whatever the tap was still holding is the last thing the command wrote,
         // so it goes out before the call reports: a frontend that draws the result
@@ -505,7 +528,13 @@ impl Shell {
         };
         // The shell is told where the file is; the model is told how to name it.
         let named = output_path.as_deref().map(|path| self.named(path));
+        let denials = if stopped.is_none() && !status.success() {
+            child.denials().await
+        } else {
+            Vec::new()
+        };
         let outcome = Outcome {
+            denials,
             status,
             stopped,
             duration,
@@ -1233,6 +1262,7 @@ mod tests {
             command,
             dir: None,
             timeout_s: Some(timeout_s),
+            grant: None,
         }
     }
 
@@ -1866,6 +1896,57 @@ mod tests {
         )
     }
 
+    /// Notes the order its two steps are asked in.
+    struct Ordered {
+        steps: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    }
+
+    impl Executor for Ordered {
+        fn id(&self) -> &str {
+            "ordered"
+        }
+
+        fn info(&self) -> servo_agent_sdk::ExecutorInfo {
+            servo_agent_sdk::ExecutorInfo::new(false, "ordered")
+        }
+
+        fn prepare(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+            Box::pin(async move {
+                tokio::task::yield_now().await;
+                self.steps.lock().expect("steps").push("prepare");
+            })
+        }
+
+        fn spawn(&self, spec: SpawnSpec) -> servo_agent_sdk::Result<Box<dyn ExecChild>> {
+            self.steps.lock().expect("steps").push("spawn");
+            LocalExecutor::new().spawn(spec)
+        }
+    }
+
+    #[tokio::test]
+    async fn an_executor_is_prepared_before_each_spawn() {
+        let steps = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let shell = Shell::with_env(
+            Arc::new(Ordered {
+                steps: Arc::clone(&steps),
+            }),
+            ShellSettings::new(std::env::temp_dir()),
+            [("PATH".to_owned(), "/usr/bin:/bin".to_owned())],
+        );
+
+        for _ in 0..2 {
+            shell
+                .run(call("true", 30), &CancellationToken::new())
+                .await
+                .expect("it runs");
+        }
+
+        assert_eq!(
+            *steps.lock().expect("steps"),
+            ["prepare", "spawn"].repeat(2)
+        );
+    }
+
     #[test]
     fn a_record_name_another_record_holds_is_never_reused() {
         let root = std::env::temp_dir();
@@ -2023,6 +2104,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_granted_run_leaves_nothing_running_behind_it() {
+        let records = tempfile::tempdir().expect("a temporary directory");
+        let survivor = records.path().join("survived");
+        let command = format!(
+            "(sleep 0.3; touch {}) >/dev/null 2>&1 & exit 0",
+            survivor.display()
+        );
+        for (grant, expected) in [(None, true), (Some(Grant::Unsandboxed), false)] {
+            std::fs::remove_file(&survivor).ok();
+            shell(records.path())
+                .run(
+                    ShellCall {
+                        grant: grant.as_ref(),
+                        ..call(&command, 30)
+                    },
+                    &CancellationToken::new(),
+                )
+                .await
+                .expect("the command ran");
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            assert_eq!(survivor.exists(), expected, "{grant:?}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_missing_dir_runs_nothing() {
         let root = std::env::temp_dir();
         let error = shell(&root)
@@ -2032,6 +2138,7 @@ mod tests {
                     command: "exit 7",
                     dir: Some("definitely/not/here"),
                     timeout_s: None,
+                    grant: None,
                 },
                 &CancellationToken::new(),
             )
@@ -2054,6 +2161,7 @@ mod tests {
                     command: "pwd",
                     dir: Some("~"),
                     timeout_s: Some(30),
+                    grant: None,
                 },
                 &CancellationToken::new(),
             )
@@ -2249,6 +2357,7 @@ mod tests {
                     command: "echo hi",
                     dir: None,
                     timeout_s: Some(30),
+                    grant: None,
                 },
                 &CancellationToken::new(),
             )
@@ -2296,12 +2405,14 @@ mod tests {
             command: "echo first; for i in $(seq 1 100); do echo line $i; done",
             dir: None,
             timeout_s: Some(30),
+            grant: None,
         };
         let second_call = ShellCall {
             call_id: "call_a",
             command: "echo second; for i in $(seq 1 100); do echo line $i; done",
             dir: None,
             timeout_s: Some(30),
+            grant: None,
         };
 
         let first = shell
@@ -2521,6 +2632,7 @@ mod tests {
     #[test]
     fn a_result_is_the_header_and_the_output_under_it() {
         let bare = Outcome {
+            denials: Vec::new(),
             status: ExitStatus {
                 code: Some(0),
                 signal: None,
@@ -2540,6 +2652,7 @@ mod tests {
         assert_eq!(bare.header(), "exit=0 1.2s");
 
         let said_something = Outcome {
+            denials: Vec::new(),
             output: "hello\n".to_owned(),
             ..bare
         };
