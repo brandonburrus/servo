@@ -139,7 +139,7 @@ contract additively so a plugin can read the workspace it is registered for.
   `skill` still gets the `skills.index` block, because the host renders every
   plugin's prompt blocks for a child and filters only the command index, so the
   block would name a command the child cannot run.
-- **Follow-ups:** Agent definitions move to `S458` under `F54`, which is where
+- **Follow-ups:** Agent definitions move to `S464` under `F54`, which is where
   they have a consumer. `S146` must also stop telling a child about skills it was
   given no `skill` command to load, by dropping the plugin's prompt blocks from a
   child's prompt when the child hosts none of that plugin's commands.

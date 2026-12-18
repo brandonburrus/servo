@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::protocol::{
-    ApprovalBy, ApprovalDecision, ApprovalId, ContentPart, Escalation, FinishReason, HookPoint,
-    ReasoningEffort, ToolCall, Usage, id_type,
+    ApprovalBy, ApprovalDecision, ApprovalId, ContentPart, Escalation, FinishReason, ForkedFrom,
+    HookPoint, ReasoningEffort, ToolCall, Usage, id_type,
 };
 
 id_type! {
@@ -258,6 +258,10 @@ pub enum EventPayload {
         /// control. Absent means the model's default or no control at all.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning_effort: Option<ReasoningEffort>,
+        /// The session and turn this one was copied from, when it is a fork.
+        /// Absent for a session started from nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        forked_from: Option<ForkedFrom>,
     },
     /// A stored session was opened again. It carries everything the rest of the
     /// log cannot be trusted for after a crash: what was recovered, and the
@@ -330,6 +334,25 @@ pub enum EventPayload {
         /// model's own default (or no effort control at all).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning_effort: Option<ReasoningEffort>,
+    },
+    /// The session was named, by a person or by the model that summarized its
+    /// first prompt.
+    ///
+    /// The latest name a person gave is the session's title; with none, the latest
+    /// generated one; with none, the first message the title is otherwise taken
+    /// from. A generated name therefore never replaces one a person gave, whichever
+    /// landed first. It is a record of its own, not an edit of `meta.json`, because
+    /// the cache is rebuilt from the log and a name that lived only in the cache
+    /// would be lost with it. It is not conversation: a listing dates a session by
+    /// the last record that is.
+    #[serde(rename = "session.renamed")]
+    SessionRenamed {
+        /// The name as it is shown: trimmed, with no control characters, and cut
+        /// to the length a title is shown at.
+        title: String,
+        /// The name came from the summarizer model, not from a person.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        generated: bool,
     },
     #[serde(rename = "user.message")]
     UserMessage {
@@ -969,6 +992,40 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<EventPayload>(json).unwrap(),
             payload
+        );
+    }
+
+    /// A rename is one flat line, and the only field is the name.
+    #[test]
+    fn a_rename_is_a_flat_dotted_line() {
+        let payload = EventPayload::SessionRenamed {
+            title: "fix the parser".to_owned(),
+            generated: false,
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"type": "session.renamed", "title": "fix the parser"})
+        );
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            payload
+        );
+        let missing = serde_json::json!({"type": "session.renamed"});
+        assert!(serde_json::from_value::<EventPayload>(missing).is_err());
+
+        let generated = EventPayload::SessionRenamed {
+            title: "Fix the parser".to_owned(),
+            generated: true,
+        };
+        let json = serde_json::to_value(&generated).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"type": "session.renamed", "title": "Fix the parser", "generated": true})
+        );
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            generated
         );
     }
 

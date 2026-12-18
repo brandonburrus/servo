@@ -125,8 +125,23 @@ fn plugin_toggle_denied() -> Fail {
 /// `servo session`: what to do with stored sessions.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SessionArgs {
-    Ls { all: bool, json: bool },
-    Resume { id: Option<String> },
+    Ls {
+        all: bool,
+        json: bool,
+    },
+    Resume {
+        id: Option<String>,
+    },
+    /// Copy a session up to a finished turn into a new one.
+    Fork {
+        id: String,
+        at: Option<u32>,
+    },
+    /// Give a stored session a name.
+    Rename {
+        id: String,
+        name: String,
+    },
     Inspect(InspectArgs),
 }
 
@@ -181,6 +196,8 @@ pub(crate) enum HelpTopic {
     Session,
     SessionLs,
     SessionResume,
+    SessionFork,
+    SessionRename,
     SessionInspect,
     SessionInspectRequest,
     SessionInspectResponse,
@@ -514,10 +531,12 @@ fn session_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             match sub.as_str() {
                 "ls" => ls_args(parser, false, false),
                 "resume" => resume_args(parser),
+                "fork" => fork_args(parser),
+                "rename" => rename_args(parser),
                 "inspect" => inspect_args(parser),
                 other => Err(Fail::new(
                     format!("`session {other}` is not a sub-command"),
-                    "the sub-commands are `ls`, `resume`, and `inspect`",
+                    "the sub-commands are `ls`, `resume`, `fork`, `rename`, and `inspect`",
                 )),
             }
         }
@@ -560,6 +579,91 @@ fn resume_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
         }
     }
     Ok(Command::Session(SessionArgs::Resume { id }))
+}
+
+/// `servo session fork <id> [--at <turn>]`.
+fn fork_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut id = None;
+    let mut at = None;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionFork)),
+            Long("at") => {
+                let value = parser.value()?;
+                let turn = value
+                    .to_str()
+                    .and_then(|text| text.parse::<u32>().ok())
+                    .filter(|turn| *turn > 0)
+                    .ok_or_else(|| {
+                        Fail::new(
+                            format!("`--at {}` is not a turn", value.to_string_lossy()),
+                            "turns are counted from 1, in the order they ran",
+                        )
+                    })?;
+                at = Some(turn);
+            }
+            Value(value) => {
+                if id.is_some() {
+                    return Err(Fail::new(
+                        "`session fork` takes one session id",
+                        "the id is what `servo session ls` prints",
+                    ));
+                }
+                id = Some(value.into_string().map_err(|_| {
+                    Fail::new("a session id has to be text", "see `servo session ls`")
+                })?);
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let id = id.ok_or_else(|| {
+        Fail::new(
+            "`session fork` needs the session to copy",
+            "the id is what `servo session ls` prints",
+        )
+    })?;
+    Ok(Command::Session(SessionArgs::Fork { id, at }))
+}
+
+/// `servo session rename <id> <name>...`.
+///
+/// The words after the id are the name, joined by one space, so a name does not
+/// have to be quoted. A name that starts with a dash follows `--`.
+fn rename_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut id = None;
+    let mut words: Vec<String> = Vec::new();
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionRename)),
+            Value(value) => {
+                let text = value.into_string().map_err(|_| {
+                    Fail::new("a name has to be text", "see `servo session rename --help`")
+                })?;
+                if id.is_none() {
+                    id = Some(text);
+                } else {
+                    words.push(text);
+                }
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let id = id.ok_or_else(|| {
+        Fail::new(
+            "`session rename` needs the session to rename",
+            "the id is what `servo session ls` prints",
+        )
+    })?;
+    if words.is_empty() {
+        return Err(Fail::new(
+            "`session rename` needs a name",
+            "`servo session rename <id> <name>`",
+        ));
+    }
+    Ok(Command::Session(SessionArgs::Rename {
+        id,
+        name: words.join(" "),
+    }))
 }
 
 /// `servo secret <cmd>`: listing is the default.
@@ -999,6 +1103,8 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
         HelpTopic::Session => SESSION_HELP,
         HelpTopic::SessionLs => SESSION_LS_HELP,
         HelpTopic::SessionResume => SESSION_RESUME_HELP,
+        HelpTopic::SessionFork => SESSION_FORK_HELP,
+        HelpTopic::SessionRename => SESSION_RENAME_HELP,
         HelpTopic::SessionInspect => SESSION_INSPECT_HELP,
         HelpTopic::SessionInspectRequest => SESSION_INSPECT_REQUEST_HELP,
         HelpTopic::SessionInspectResponse => SESSION_INSPECT_RESPONSE_HELP,
@@ -1057,7 +1163,7 @@ Usage: servo [command]
 Commands:
   (none)                 Start an interactive session in the terminal
   run <task|->           Run one task headlessly and exit
-  session <cmd>          List, resume, or inspect a session
+  session <cmd>          List, resume, fork, or inspect a session
   secret <cmd>           Store, list, and remove secrets from the OS keychain
   trust <cmd>            Show, grant, or revoke trust for this project root
   plugin <cmd>           List, enable, or disable plugins
@@ -1111,6 +1217,10 @@ Work with stored sessions. Without a command, list them.
 Sub-commands:
   ls [options]       List sessions, newest first
   resume [id]        Resume a session in the terminal, keeping its transcript
+  fork <id> [--at <turn>]
+                     Copy a session up to a finished turn into a new one
+  rename <id> <name>
+                     Give a session a name
   inspect <subject>  Show the system prompt, re-encode a request, or show a response
 ";
 
@@ -1129,6 +1239,38 @@ Usage: servo session resume [id]
 
 Resume a session in the terminal, keeping its transcript. Without an id, the
 most recent session in this directory.
+";
+
+const SESSION_FORK_HELP: &str = "\
+Usage: servo session fork <id> [--at <turn>]
+
+Copy a session up to the end of a finished turn into a new session in the same
+directory. The session is left as it was, and may be running.
+
+Arguments:
+  <id>         A session id, or enough of one to name it, as `servo session ls`
+               prints it
+
+Options:
+  --at <turn>  The turn to end on, counted from 1 (default: the latest finished)
+
+Prints the new session's id and how to resume it.
+";
+
+const SESSION_RENAME_HELP: &str = "\
+Usage: servo session rename <id> <name>
+
+Give a session a name, which a listing shows as its title in place of the first
+line of its first message. Naming it again replaces the name.
+
+Arguments:
+  <id>         A session id, or enough of one to name it, as `servo session ls`
+               prints it
+  <name>       The words after the id, joined by single spaces. One line, cut to
+               60 characters; a name that starts with a dash follows `--`
+
+A session another servo process is running cannot be renamed from here; use
+`/rename` inside it. Prints the name as it is stored.
 ";
 
 const SESSION_INSPECT_HELP: &str = "\
@@ -1380,6 +1522,8 @@ fn help_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             })?,
             (HelpTopic::Session, "ls") => HelpTopic::SessionLs,
             (HelpTopic::Session, "resume") => HelpTopic::SessionResume,
+            (HelpTopic::Session, "fork") => HelpTopic::SessionFork,
+            (HelpTopic::Session, "rename") => HelpTopic::SessionRename,
             (HelpTopic::Session, "inspect") => HelpTopic::SessionInspect,
             (HelpTopic::SessionInspect, "request") => HelpTopic::SessionInspectRequest,
             (HelpTopic::SessionInspect, "response") => HelpTopic::SessionInspectResponse,
@@ -2284,9 +2428,18 @@ mod tests {
 
         let session = help(HelpTopic::Session, Access::Human);
         assert!(session.starts_with("Usage: servo session"));
-        for sub in ["ls", "resume", "inspect"] {
+        for sub in ["ls", "resume", "fork", "rename", "inspect"] {
             assert!(session.contains(sub), "session help is missing {sub}");
         }
+
+        let fork = help(HelpTopic::SessionFork, Access::Human);
+        assert!(fork.starts_with("Usage: servo session fork <id> [--at <turn>]"));
+        assert!(fork.contains("--at <turn>"));
+        assert_eq!(
+            help(HelpTopic::SessionFork, Access::AgentBash),
+            fork,
+            "forking is not interactive, so an agent reads the same page"
+        );
         assert!(
             !session.contains("--all"),
             "the session index borrowed a ls flag"
@@ -2303,6 +2456,8 @@ mod tests {
             HelpTopic::Session,
             HelpTopic::SessionLs,
             HelpTopic::SessionResume,
+            HelpTopic::SessionFork,
+            HelpTopic::SessionRename,
             HelpTopic::SessionInspect,
             HelpTopic::SessionInspectRequest,
         ] {
@@ -2410,7 +2565,7 @@ mod tests {
         assert_eq!(error.problem, "`session rm` is not a sub-command");
         assert_eq!(
             error.hint,
-            "the sub-commands are `ls`, `resume`, and `inspect`"
+            "the sub-commands are `ls`, `resume`, `fork`, `rename`, and `inspect`"
         );
     }
 
@@ -2428,6 +2583,117 @@ mod tests {
         );
         let error = parse_args(&["session", "resume", "01ABC", "01DEF"]).unwrap_err();
         assert_eq!(error.problem, "`session resume` takes one session id");
+    }
+
+    #[test]
+    fn fork_takes_an_id_and_an_optional_turn() {
+        assert_eq!(
+            parse_args(&["session", "fork", "01ABC"]).unwrap(),
+            Command::Session(SessionArgs::Fork {
+                id: "01ABC".to_owned(),
+                at: None
+            })
+        );
+        for args in [
+            &["session", "fork", "01ABC", "--at", "3"][..],
+            &["session", "fork", "--at=3", "01ABC"][..],
+        ] {
+            assert_eq!(
+                parse_args(args).unwrap(),
+                Command::Session(SessionArgs::Fork {
+                    id: "01ABC".to_owned(),
+                    at: Some(3)
+                }),
+                "{args:?}"
+            );
+        }
+        assert_eq!(
+            parse_args(&["session", "fork", "--help"]).unwrap(),
+            Command::Help(HelpTopic::SessionFork)
+        );
+        assert_eq!(
+            parse_args(&["help", "session", "fork"]).unwrap(),
+            Command::Help(HelpTopic::SessionFork)
+        );
+    }
+
+    #[test]
+    fn fork_refuses_what_is_not_an_id_and_a_turn() {
+        let error = parse_args(&["session", "fork"]).unwrap_err();
+        assert_eq!(error.problem, "`session fork` needs the session to copy");
+        let error = parse_args(&["session", "fork", "01ABC", "01DEF"]).unwrap_err();
+        assert_eq!(error.problem, "`session fork` takes one session id");
+        for turn in ["0", "-1", "x", "4294967296"] {
+            let error = parse_args(&["session", "fork", "01ABC", "--at", turn]).unwrap_err();
+            assert_eq!(error.problem, format!("`--at {turn}` is not a turn"));
+            assert_eq!(
+                error.hint,
+                "turns are counted from 1, in the order they ran"
+            );
+        }
+        assert!(parse_args(&["session", "fork", "01ABC", "--at"]).is_err());
+        assert!(parse_args(&["session", "fork", "01ABC", "--json"]).is_err());
+    }
+
+    #[test]
+    fn rename_takes_an_id_and_the_words_after_it_as_the_name() {
+        assert_eq!(
+            parse_args(&["session", "rename", "01ABC", "fix", "the", "parser"]).unwrap(),
+            Command::Session(SessionArgs::Rename {
+                id: "01ABC".to_owned(),
+                name: "fix the parser".to_owned()
+            })
+        );
+        assert_eq!(
+            parse_args(&["session", "rename", "01ABC", "fix the parser"]).unwrap(),
+            Command::Session(SessionArgs::Rename {
+                id: "01ABC".to_owned(),
+                name: "fix the parser".to_owned()
+            })
+        );
+        assert_eq!(
+            parse_args(&["session", "rename", "01ABC", "--", "--odd", "name"]).unwrap(),
+            Command::Session(SessionArgs::Rename {
+                id: "01ABC".to_owned(),
+                name: "--odd name".to_owned()
+            }),
+            "a name that starts with a dash follows `--`"
+        );
+        assert_eq!(
+            parse_args(&["session", "rename", "--help"]).unwrap(),
+            Command::Help(HelpTopic::SessionRename)
+        );
+        assert_eq!(
+            parse_args(&["help", "session", "rename"]).unwrap(),
+            Command::Help(HelpTopic::SessionRename)
+        );
+    }
+
+    #[test]
+    fn rename_refuses_a_missing_id_or_name_and_an_unknown_flag() {
+        let error = parse_args(&["session", "rename"]).unwrap_err();
+        assert_eq!(
+            error.problem,
+            "`session rename` needs the session to rename"
+        );
+        let error = parse_args(&["session", "rename", "01ABC"]).unwrap_err();
+        assert_eq!(error.problem, "`session rename` needs a name");
+        assert_eq!(error.hint, "`servo session rename <id> <name>`");
+        assert!(parse_args(&["session", "rename", "01ABC", "--json"]).is_err());
+    }
+
+    #[test]
+    fn an_agent_may_rename_a_session() {
+        let rename = parse_args(&["session", "rename", "01ABC", "a name"]).unwrap();
+        assert!(Access::AgentBash.denied(&rename).is_none());
+        assert!(help(HelpTopic::Session, Access::AgentBash).contains("rename <id>"));
+    }
+
+    #[test]
+    fn an_agent_may_fork_a_session() {
+        let fork = parse_args(&["session", "fork", "01ABC"]).unwrap();
+        assert!(Access::AgentBash.denied(&fork).is_none());
+        assert!(help(HelpTopic::Session, Access::AgentBash).contains("fork <id>"));
     }
 
     #[test]

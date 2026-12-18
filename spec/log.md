@@ -2,6 +2,37 @@
 
 ## 2026-12-18
 
+- Delivered `F7`, durable user forks. `SessionStore::fork` copies a session's log up
+  to a finished turn (any reason; the cut keeps what was committed after the turn
+  until the next question) into a new depth-0 session in the same directory, with
+  its own copies of the blobs and saved outputs the kept records cite and
+  `forked_from` {`session_id`, `turn`, `seq`} on its `session.created` and in
+  `meta.json`. The source is read without its lock and never written. `servo
+  session fork <id> [--at <turn>]` and `/fork [turn]` (which switches to the fork)
+  are its surfaces, through a new defaulted `SessionManager::fork`; a child session
+  is refused so a fork can never run on a wider grant than its source.
+
+- Added `/rename <name>` and `servo session rename <id> <name>` (`S457`, under `F7`;
+  `S61` keeps archive and unarchive). A name is a committed `session.renamed`, a new
+  event: the latest is the session's title, ahead of the first message, and a
+  rebuilt `meta.json` reads it. `SessionHandle::rename` (defaulted, so a child
+  refuses) commits it through the hosted handle without waiting for a running turn;
+  `SessionStore::rename` opens a stored session under its lock and appends it. A
+  name is not activity, so it moves neither `updated_at` nor the log tail that dates
+  a session. A fork's listing mark is now `(forked)`, with the source and turn left
+  to `forked_from` in `--json`.
+
+- Added automatic session titles (`S458`, under `F7`). With `session.auto_title` (new,
+  default on, the first key of the `session` root), the first message of a new session
+  is sent as one tool-less request to the `model.summarizer` role (the default model
+  when unset) and the answer is committed as a `session.renamed` with
+  `generated: true`. It is a direct provider call from core, not a child session, so
+  nothing is stored beyond its result; it runs beside the turn, gives up after 30
+  seconds, and a failure is silent. A person's name always beats a generated one:
+  `session.renamed` gained `generated?`, and `Providers::resolve_summarizer` and
+  `Config::resolve_role` give a summarizer on another provider its own endpoint and
+  key instead of the default role's overrides.
+
 - Drew loaded skills as one row in the terminal (`F49`, `S462`): the turn a skill's
   slash command sends now opens with a `<skill name="...">` tag and shows as
   `Loaded 1 skill: <name>`, as does a successful `skill load <name>` the model
@@ -35,7 +66,7 @@
 
 ## 2026-12-17
 
-- Implemented skills (`F49`, `S133`, `S240`, `S305`, `S457`, `S460`,
+- Implemented skills (`F49`, `S133`, `S240`, `S305`, `S463`, `S460`,
   [ADR-0023](adr/0023-publish-the-skills-plugin.md)): the `skills` plugin finds
   `SKILL.md` directories per the Agent Skills specification in configurable
   global and project directories (project ones only for a trusted project), lists
@@ -44,7 +75,7 @@
   found, shadowed, and skipped), a yielding `/<name> [args]` slash command per
   skill, and `servo skill [ls|load]`. Plugins now register with a `HostContext`,
   can report warnings, and slash commands can yield and submit a turn. Agent
-  definitions moved from `S305` to new `S458` under `F54`, and
+  definitions moved from `S305` to new `S464` under `F54`, and
   `servo-agent-plugin-skills` is the tenth published crate. Updated the
   roadmap, architecture, plugin system, configuration, surfaces, extensions, and
   quality specs, and the docs.

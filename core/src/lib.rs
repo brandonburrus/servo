@@ -21,6 +21,7 @@ mod events;
 mod exec;
 mod external_command;
 mod fold;
+mod fork;
 mod hash;
 mod hooks;
 mod id;
@@ -38,6 +39,8 @@ mod shell;
 mod steer;
 mod store;
 mod telemetry;
+mod title;
+mod titler;
 mod trust;
 
 pub use actor::{Closer, Started, start};
@@ -53,16 +56,18 @@ pub use config::{
     ModelCapabilities, ModelProfile, ModelRoles, OtlpConfig, OtlpProtocol, ProjectConfigPolicy,
     ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig,
     REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, ResolvedModel,
-    RuntimeSelection, SandboxConfig, SandboxSetup, Sources, StoredKey, TelemetryConfig,
-    TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode, in_repository, load,
-    load_prompt_config, load_prompt_config_report, load_sandbox_config, load_tui_config, load_with,
-    load_with_report, project_config_files, refresh_models_dev, set_plugin_disabled,
+    RuntimeSelection, SandboxConfig, SandboxSetup, SessionConfig, Sources, StoredKey,
+    TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode,
+    in_repository, load, load_prompt_config, load_prompt_config_report, load_sandbox_config,
+    load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
+    set_plugin_disabled,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
 pub use exec::LocalExecutor;
 pub use external_command::ExternalCommand;
 pub use fold::{fold, tool_result_text};
+pub use fork::ForkRefusal;
 pub use hash::sha256_hex;
 pub use hooks::{DEFAULT_HOOK_TIMEOUT, HookChain, Verdict};
 pub use id::new_session_id;
@@ -100,4 +105,5 @@ pub use store::{
 pub use telemetry::{
     SessionTrace, TELEMETRY_WARNING_CODE, TELEMETRY_WARNING_MESSAGE, Telemetry, TelemetryError,
 };
+pub use title::NameRefusal;
 pub use trust::{ProjectRoot, ProjectTrust, TRUST_FILE, TRUST_VERSION, TrustError, TrustStore};

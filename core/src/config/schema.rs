@@ -26,11 +26,12 @@ pub(crate) const CORE_ROOTS: &[&str] = &[
     "logging",
     "trust",
     "permissions",
+    "session",
 ];
 
 /// Roots reserved for planned core slices so a plugin cannot claim them later.
 /// They are rejected today with hints instead of being mistaken for plugin ids.
-pub(crate) const PLANNED_CORE_ROOTS: &[&str] = &["session", "theme"];
+pub(crate) const PLANNED_CORE_ROOTS: &[&str] = &["theme"];
 
 /// Removed or renamed roots that get their relocation hint instead of a plugin
 /// lookup.
@@ -149,6 +150,8 @@ static TELEMETRY: Node = Node::Object(&[(
 )]);
 
 static LOGGING: Node = Node::Object(&[("level", Node::String), ("include_content", Node::Bool)]);
+
+static SESSION: Node = Node::Object(&[("auto_title", Node::Bool)]);
 
 static TRUST: Node = Node::Object(&[("deny_behavior", Node::String)]);
 static PERMISSIONS: Node =
@@ -417,6 +420,7 @@ fn walk_root(
             "tui" => &TUI,
             "telemetry" => &TELEMETRY,
             "logging" => &LOGGING,
+            "session" => &SESSION,
             "trust" => &TRUST,
             "permissions" => &PERMISSIONS,
             "experimental" => {
@@ -678,9 +682,10 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              `rules: [{ command, decision }]`; only `permissions.approval.headless` is read",
         ),
         "session" => Some(
-            "session settings are planned for F101 / S342; `session.storage_limit` is a size \
-             string with SI/IEC units such as \"32GiB\", \"10MB\", or \"100KiB\" (S443), and \
-             bare byte numbers are rejected",
+            "`session.auto_title` is the only session setting this build reads; \
+             `session.storage_limit` is planned for S443 as a size string with SI/IEC units \
+             such as \"32GiB\", \"10MB\", or \"100KiB\", and other session settings are planned \
+             for F101 / S342",
         ),
         "providers" if segments.contains(&"capabilities") => Some(
             "provider/model capabilities beyond reasoning are planned for F112 / S421 / S424 / \
@@ -897,13 +902,13 @@ mod tests {
 
     #[test]
     fn roots_after_providers_are_still_validated() {
-        let planned = user(json!({ "providers": {}, "session": {} }))
+        let planned = user(json!({ "providers": {}, "theme": "dark" }))
             .expect_err("a planned root after providers is still rejected");
         assert_eq!(
             planned.problem(),
-            "sets session, which this build does not read"
+            "sets theme, which this build does not read"
         );
-        assert!(planned.hint().contains("F101"), "{}", planned.hint());
+        assert!(planned.hint().contains("S75"), "{}", planned.hint());
 
         let unknown = user(json!({ "providers": {}, "tui": { "layout": "compact" } }))
             .expect_err("an unknown TUI key after providers is still rejected");

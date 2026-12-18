@@ -132,6 +132,16 @@ fn a_stored_session_shows_up_in_the_listing() {
 }
 
 #[test]
+fn a_fork_resumes_on_the_turns_before_its_branch_point() {
+    common::run("session-fork");
+}
+
+#[test]
+fn a_renamed_session_is_listed_by_its_name_and_still_resumes() {
+    common::run("session-rename");
+}
+
+#[test]
 fn a_plugin_command_runs_through_its_shim_and_reports_both_ends() {
     common::run("plugin-command");
 }
