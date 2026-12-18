@@ -350,6 +350,7 @@ mod tests {
                 tools: Vec::new(),
                 params: serde_json::Map::new(),
                 reasoning_effort: None,
+                cache_markers: false,
             };
             Resync
                 .call(

@@ -16,11 +16,11 @@ use super::error::ConfigError;
 use super::files::{KeyPath, Origins};
 use super::schema::CORE_ROOTS;
 use super::{
-    AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, DEFAULT_API, Endpoint, KeySource, LogLevel,
-    LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol, PermissionsConfig,
-    ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, RESERVED_HEADERS,
-    ReasoningCapabilities, SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig,
-    TrustDenyBehavior, TuiConfig,
+    AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
+    LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol,
+    PermissionsConfig, ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT,
+    RESERVED_HEADERS, ReasoningCapabilities, SandboxConfig, SessionConfig, TelemetryConfig,
+    TrustConfig, TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -134,6 +134,12 @@ fn extract_providers(
             name,
             &capabilities,
         )?;
+        let caching = extract_caching(
+            value.get("caching"),
+            origins,
+            &field("caching"),
+            &format!("providers.{name}"),
+        )?;
         result.insert(
             name.clone(),
             ProviderConfig {
@@ -145,10 +151,45 @@ fn extract_providers(
                 headers,
                 capabilities,
                 models,
+                caching,
             },
         );
     }
     Ok(result)
+}
+
+/// Read a `caching` block: its `mode`, or nothing when the block says none, so
+/// the endpoint's setting (or the default) applies. `owner` names the provider or
+/// model the block sits under, for the message.
+fn extract_caching(
+    value: Option<&Value>,
+    origins: &Origins,
+    path: &KeyPath,
+    owner: &str,
+) -> Result<Option<CacheMode>, ConfigError> {
+    let Some(mode) = value.and_then(|block| block.get("mode")) else {
+        return Ok(None);
+    };
+    let mode_path = append(path, "mode");
+    let Some(text) = mode.as_str() else {
+        return Err(wrong_type(
+            origins,
+            &mode_path,
+            &format!("{owner}.caching.mode"),
+            "a string",
+        ));
+    };
+    CacheMode::parse(text).map(Some).ok_or_else(|| {
+        located(
+            origins,
+            &mode_path,
+            format!("{owner}.caching.mode is `{text}`, which is not a cache mode"),
+            format!(
+                "use one of: {}",
+                CacheMode::ALL.map(CacheMode::as_str).join(", ")
+            ),
+        )
+    })
 }
 
 fn extract_capabilities(
@@ -278,12 +319,19 @@ fn extract_models(
                 ));
             }
         };
+        let caching = extract_caching(
+            profile.get("caching"),
+            origins,
+            &append(&model_path, "caching"),
+            &format!("providers.{provider}.models.{id}"),
+        )?;
         result.insert(
             id.clone(),
             ModelProfile {
                 default_reasoning_effort,
                 capabilities,
                 context_window,
+                caching,
             },
         );
     }

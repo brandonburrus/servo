@@ -108,12 +108,20 @@ impl Message {
 }
 
 /// Token counts reported by the provider.
+///
+/// `input_tokens` is the whole prompt, whether or not any of it came from or went
+/// into the provider's prompt cache: `cached_tokens` and `cache_write_tokens` say
+/// how much of it did, and are part of it rather than added to it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// Input tokens the provider read from its prompt cache, when it says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cached_tokens: Option<u64>,
+    /// Input tokens the provider wrote into its prompt cache, when it says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_tokens: Option<u64>,
 }
 
 /// Why the model stopped. Providers report reasons servo does not enumerate, so
@@ -226,6 +234,12 @@ pub struct ModelRequest {
     /// control. Absent means the model's own default or no control at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// Whether the encoder marks this request for a provider whose prompt cache
+    /// only caches where it is told to. It is an input to the encoding, like the
+    /// effort: the session sets it from the model's `caching.mode`, and the
+    /// record of the request keeps it, so the same bytes can be built again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cache_markers: bool,
 }
 
 /// A reply the model gave, in servo's own shape: what `model.response` records,
@@ -351,6 +365,7 @@ mod tests {
             tools: Vec::new(),
             params,
             reasoning_effort: None,
+            cache_markers: false,
         };
         let body = serde_json::to_string(&request).unwrap();
         let effort = body.find("effort").unwrap();
@@ -422,6 +437,63 @@ mod tests {
         assert!(serde_json::from_value::<ReasoningEffort>(serde_json::json!("")).is_err());
     }
 
+    /// A reply from before the field existed reads back with no write count, and
+    /// one that reports none serializes without the key, so every stored reply and
+    /// its blob hash are exactly what they were.
+    #[test]
+    fn usage_omits_unreported_cache_counts_and_keeps_a_reported_zero() {
+        let silent = Usage {
+            input_tokens: 7,
+            output_tokens: 2,
+            ..Usage::default()
+        };
+        let json = serde_json::to_value(silent).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"input_tokens": 7, "output_tokens": 2})
+        );
+        assert_eq!(serde_json::from_value::<Usage>(json).unwrap(), silent);
+
+        let zeroed = Usage {
+            cached_tokens: Some(0),
+            cache_write_tokens: Some(0),
+            ..silent
+        };
+        let json = serde_json::to_value(zeroed).unwrap();
+        assert_eq!(json["cached_tokens"], 0);
+        assert_eq!(json["cache_write_tokens"], 0);
+        assert_eq!(serde_json::from_value::<Usage>(json).unwrap(), zeroed);
+    }
+
+    /// A request that asks for no markers serializes exactly as it did before the
+    /// field existed, and a record from before it reads as asking for none.
+    #[test]
+    fn cache_markers_are_absent_when_off_and_default_to_off() {
+        let mut request = ModelRequest {
+            system_prompt: "sys".to_owned(),
+            messages: vec![Message::user("hi")],
+            tools: Vec::new(),
+            params: Map::new(),
+            reasoning_effort: None,
+            cache_markers: false,
+        };
+        let json = serde_json::to_value(&request).unwrap();
+        assert!(json.get("cache_markers").is_none(), "{json}");
+        assert!(
+            !serde_json::from_value::<ModelRequest>(json)
+                .unwrap()
+                .cache_markers
+        );
+
+        request.cache_markers = true;
+        let json = serde_json::to_value(&request).unwrap();
+        assert_eq!(json["cache_markers"], true);
+        assert_eq!(
+            serde_json::from_value::<ModelRequest>(json).unwrap(),
+            request
+        );
+    }
+
     #[test]
     fn request_effort_is_optional_and_round_trips() {
         let mut request = ModelRequest {
@@ -430,6 +502,7 @@ mod tests {
             tools: Vec::new(),
             params: Map::new(),
             reasoning_effort: Some(ReasoningEffort::parse("high").unwrap()),
+            cache_markers: false,
         };
         let json = serde_json::to_value(&request).unwrap();
         assert_eq!(json["reasoning_effort"], "high");

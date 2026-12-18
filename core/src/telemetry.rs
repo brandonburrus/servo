@@ -1813,6 +1813,7 @@ mod tests {
             body_sha256: sha(),
             body_len: 12,
             reasoning_effort: None,
+            cache_markers: false,
         }
     }
 
@@ -1833,6 +1834,7 @@ mod tests {
                 input_tokens: 7,
                 output_tokens: 5,
                 cached_tokens: Some(3),
+                cache_write_tokens: None,
             },
             latency_ms: 40,
             raw_blob: blob(),
@@ -2548,6 +2550,7 @@ mod tests {
                     input_tokens: 7,
                     output_tokens: 5,
                     cached_tokens: None,
+                    cache_write_tokens: None,
                 },
                 latency_ms: 40,
                 raw_blob: blob(),

@@ -99,8 +99,9 @@ The setting arrives with background jobs (`F33`).
   - `api`: the provider factory that encodes for that endpoint. It defaults to `chat_completions`, which the required `core` plugin registers through the same `Registry::provider` path plugins use (the OpenAI-compatible Chat Completions wire format). Config extraction reads `api` structurally; after plugins load, every configured `providers.*.api` is validated against the enabled registrations, and an unknown id is an error naming the key and the registered ids. The planned Anthropic-compatible API name is `messages`; it is unsupported until its plugin ships and its error hint names `F9`/`S23`.
   - `extra_body`: merged into every request body (for example, reasoning params). A canonical `reasoning_effort` the session asks for overrides `extra_body` and `params` for that key, and an absent canonical effort removes any configured `reasoning_effort` from the body; other keys pass through untouched. A configured `extra_body.reasoning_effort` is therefore never sent, and a run warns about it, naming the keys that replace it.
   - `headers`: extra request headers, sent on every request to that endpoint. For gateways that route or cache on one, such as OpenCode's `x-opencode-session`, or for a client-specific `user-agent`. Header names are case-insensitive and stored lowercased. The encoder's own headers (`authorization`, `content-type`, `accept`), and the framing headers it must control (`host`, `content-length`, `connection`, `transfer-encoding`), cannot be replaced: setting one is an error at load rather than a duplicate on the wire.
-  - `pricing` and `caching`: reserved for cost display, evals, and cache pricing; this build rejects them with hints (`F12`/`S31`, `F102`/`S348`/`S349`, `F118`/`S447`).
-  - `models.<id>`: per-model profile. `default_reasoning_effort` is the default reasoning effort for new sessions using that model: user-only, a free-form single-token level validated against the model's effective declared efforts, applied when a session has no override, and overridden by `--effort`/`--thinking`, `/effort`, and a resumed session's stored override. `context_window` is the model's context window, a positive whole number of tokens (`F10`): user-only, read by `context usage`, the tool-result meter, and automatic compaction. When it is unset the window comes from the models.dev catalog cache (`S456`), and when that does not list the model either it is unknown: nothing guesses one. The catalog is fetched at most once a day, by a background task that never delays or fails a turn (the attempt is recorded before the fetch, so an unreachable catalog is also tried once a day, and a stale cache that supplies a model's window is refreshed like any other), from `SERVO_MODELS_DEV_URL` (default `https://models.dev/api.json`; empty turns the fetch off), into `<servo home>/cache/models-dev.json`; a session reads only that file, so a window the cache gains is seen by the next session, and offline use keeps the last cache. A provider name the catalog does not use still matches when every provider that lists the model id agrees on its window. A model switch or a reload changes the window the meter measures against. Explicit pricing and cache pricing remain planned and override models.dev inference (`F12`/`F102`). There is no top-level `reasoning` root.
+  - `pricing`: reserved for cost display and evals; this build rejects it with a hint (`F12`/`S31`, `F118`/`S447`).
+  - `caching` (provider and model): `{ "mode": "prefix" | "markers" | "none" }`, how the endpoint's prompt cache is fed (`F102`/`S348`). `prefix` is the default and sends nothing extra, `markers` adds the cache markers of `S347`, and `none` sends none and says nothing about cache invalidation. A model's mode overrides its endpoint's, an unknown mode is an error naming the key and the three values, and the key is user-only. `caching.read_per_mtok` and `caching.write_per_mtok` are rejected with a hint until explicit pricing ships (`F12`/`S31`).
+  - `models.<id>`: per-model profile. `default_reasoning_effort` is the default reasoning effort for new sessions using that model: user-only, a free-form single-token level validated against the model's effective declared efforts, applied when a session has no override, and overridden by `--effort`/`--thinking`, `/effort`, and a resumed session's stored override. `context_window` is the model's context window, a positive whole number of tokens (`F10`): user-only, read by `context usage`, the tool-result meter, and automatic compaction. When it is unset the window comes from the models.dev catalog cache (`S456`), and when that does not list the model either it is unknown: nothing guesses one. The catalog is fetched at most once a day, by a background task that never delays or fails a turn (the attempt is recorded before the fetch, so an unreachable catalog is also tried once a day, and a stale cache that supplies a model's window is refreshed like any other), from `SERVO_MODELS_DEV_URL` (default `https://models.dev/api.json`; empty turns the fetch off), into `<servo home>/cache/models-dev.json`; a session reads only that file, so a window the cache gains is seen by the next session, and offline use keeps the last cache. A provider name the catalog does not use still matches when every provider that lists the model id agrees on its window. A model switch or a reload changes the window the meter measures against. Explicit pricing, with cache rates, remains planned and overrides models.dev inference (`F12`). There is no top-level `reasoning` root.
   - `capabilities` (provider and model): `capabilities.reasoning.efforts` declares the free-form single-token reasoning levels an endpoint and model accept, in declared order with duplicates collapsed. It is user-only. A model's `efforts` list overrides the provider's even when empty, so an empty model list disables reasoning there, while a model `reasoning` object without `efforts` inherits the provider's; with neither declared, effective supported levels are empty. The effective set is authoritative: every flag, slash command, and configured default is validated against it, and the selected encoder can refuse a level its dialect cannot carry; reasoning levels are never sniffed, so an undeclared endpoint supports none and the error points at this key. Roles, parts, request params, and reasoning echo remain planned (`F112`/`S421`/`S424`/`S425`); explicit declarations for those win and omitted endpoint capabilities are sniffed once per endpoint, cached, and never re-guessed per reply.
 
   Two names can share an `api`. For example, `openai` and `github` both speak `chat_completions`. Servo ships no built-in provider definitions; plugins may contribute provider factories, and the required `core` plugin contributes the built-in `chat_completions` factory. Every provider is still defined in config or environment. Every configured provider's `api` is validated after plugin registration, even if it is not selected, so an unsupported encoder cannot sit dormant until selected. `sandbox.mode` is validated the same way against registered executor ids. Context policy selection stays host code (the highest-priority registered policy, `identity` when none is registered; [ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)) and adds no `context.policy` key; plugin registration, reload, and enable/disable likewise add no config keys.
@@ -270,11 +271,11 @@ The setting arrives with background jobs (`F33`).
   produce hints. Every planned core root is reserved now so a plugin cannot claim
   it: `permissions.rules` and the `session` keys this build does not read
   (`session.storage_limit`) get hints naming their owning slices, and
-  `providers.*.pricing`/`caching`, model pricing/caching and capabilities beyond
-  `reasoning.efforts`, and planned plugin blocks are rejected with hints until the
-  code that reads them ships. `sandbox`, `sandbox.network`, provider/model
-  `capabilities.reasoning.efforts`, per-model `default_reasoning_effort`, and
-  per-model `context_window` are read by this build. Unknown keys elsewhere
+  `providers.*.pricing`, model pricing, cache rates under `caching`, capabilities
+  beyond `reasoning.efforts`, and planned plugin blocks are rejected with hints
+  until the code that reads them ships. `sandbox`, `sandbox.network`, provider/model
+  `capabilities.reasoning.efforts`, provider/model `caching.mode`, per-model
+  `default_reasoning_effort`, and per-model `context_window` are read by this build. Unknown keys elsewhere
   are errors naming the accepted keys. JSONC syntax errors name the file and
   line/column.
 - **Errors are actionable:** every config error uses the two-line standard shape
@@ -350,10 +351,13 @@ owning roadmap item; they are not accepted early.
           // models.dev inference (F118/S447).
           "pricing": { "input_per_mtok": 0.0, "output_per_mtok": 0.0 },
 
-          // PLANNED F102/S348/S349 — cache pricing also wins over inference.
+          // Shipped F102/S348 — how the prompt cache is fed: "prefix" (default),
+          // "markers", or "none". The model's value overrides the endpoint's;
+          // user-only. The rates are PLANNED F12/S31 and also win over inference.
           "caching": {
-            "read_per_mtok": 0.0,
-            "write_per_mtok": 0.0
+            "mode": "prefix"
+            // "read_per_mtok": 0.0,
+            // "write_per_mtok": 0.0
           }
         }
       }
@@ -448,8 +452,8 @@ Future domains, owned by existing roadmap slices, are:
 - **Permissions** (`F38`): ordered command-centric `permissions.rules`
   (`{ command, decision: allow|ask|deny }`, no `tool` field). Rules never widen
   sandbox containment.
-- **Providers and models** (`F12`/`F13`/`F87`/`F102`/`F112`): explicit pricing and
-  cache pricing, remaining explicit `capabilities`, and credential references.
+- **Providers and models** (`F12`/`F13`/`F87`/`F112`): explicit pricing and
+  cache rates, remaining explicit `capabilities`, and credential references.
   Reasoning defaults and `capabilities.reasoning.efforts` already ship (`F87`):
   they are user-only, never sniffed, and a model's declaration overrides the
   provider's even when empty. Explicit declarations are authoritative; remaining

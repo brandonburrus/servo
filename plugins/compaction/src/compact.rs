@@ -36,6 +36,8 @@ pub(crate) enum Outcome {
         summary_bytes: usize,
         /// The input tokens the last request used, when a reply has reported them.
         tokens_before: Option<u64>,
+        /// Whether to say what the edit does to the provider's prompt cache.
+        prompt_cache: bool,
     },
 }
 
@@ -54,6 +56,7 @@ impl Outcome {
                 removed_bytes,
                 summary_bytes,
                 tokens_before,
+                prompt_cache,
             } => {
                 // Four bytes a token is the usual rough rule, and it is only a rough
                 // one: the real number is the next reply's `input_tokens`.
@@ -66,11 +69,16 @@ impl Outcome {
                 let before = tokens_before
                     .map(|tokens| format!(" The last request used {tokens} tokens.",))
                     .unwrap_or_default();
+                let cache = if *prompt_cache {
+                    " The provider's prompt cache is invalidated from the first replaced \
+                     message on, so the next request is a cache miss from there."
+                } else {
+                    ""
+                };
                 format!(
                     "compacted {replaced} messages{folded} into one summary, freeing roughly \
-                     {saved} tokens.{before} The last turn and pinned messages are kept as they were. \
-                     The provider's prompt cache is invalidated from the first replaced message \
-                     on, so the next request is a cache miss from there."
+                     {saved} tokens.{before} The last turn and pinned messages are kept as they \
+                     were.{cache}"
                 )
             }
         }
@@ -196,6 +204,7 @@ pub(crate) async fn compact(session: &dyn SessionHandle) -> Result<Outcome, Stri
         removed_bytes,
         summary_bytes: summary.len(),
         tokens_before: info.last_input_tokens,
+        prompt_cache: info.prompt_cache,
     })
 }
 
@@ -263,6 +272,7 @@ pub(crate) mod fake {
             last_input_tokens: Some(7000),
             limit: Some(8000),
             edits: Vec::new(),
+            prompt_cache: false,
         }
     }
 
@@ -385,6 +395,7 @@ mod tests {
                 removed_bytes: 1900,
                 summary_bytes: "the build was fixed".len(),
                 tokens_before: Some(7000),
+                prompt_cache: false,
             }
         );
         assert_eq!(
@@ -668,6 +679,36 @@ mod tests {
     }
 
     #[test]
+    fn an_endpoint_with_no_prompt_cache_hears_nothing_about_one() {
+        let report = Outcome::Compacted {
+            replaced: 4,
+            merged: 0,
+            removed_bytes: 4_000,
+            summary_bytes: 400,
+            tokens_before: Some(7000),
+            prompt_cache: false,
+        }
+        .describe();
+        assert!(report.contains("compacted 4 messages"), "{report}");
+        assert!(!report.contains("cache"), "{report}");
+        assert!(report.ends_with("kept as they were."), "{report}");
+    }
+
+    #[tokio::test]
+    async fn the_outcome_carries_whether_the_session_speaks_of_a_cache() {
+        for held in [true, false] {
+            let mut context = conversation();
+            context.prompt_cache = held;
+            let session = Fake::new(context, answers("a summary"));
+            let outcome = compact(&*session).await.expect("compacts");
+            assert!(
+                matches!(outcome, Outcome::Compacted { prompt_cache, .. } if prompt_cache == held),
+                "{outcome:?}"
+            );
+        }
+    }
+
+    #[test]
     fn the_report_says_what_was_replaced_roughly_what_it_saved_and_the_cache_cost() {
         let report = Outcome::Compacted {
             replaced: 4,
@@ -675,12 +716,16 @@ mod tests {
             removed_bytes: 4_000,
             summary_bytes: 400,
             tokens_before: Some(7000),
+            prompt_cache: true,
         }
         .describe();
         assert!(report.contains("compacted 4 messages"), "{report}");
         assert!(report.contains("roughly 900 tokens"), "{report}");
         assert!(report.contains("7000 tokens"), "{report}");
-        assert!(report.contains("cache"), "{report}");
+        assert!(
+            report.contains("prompt cache is invalidated from the first replaced message on"),
+            "{report}"
+        );
 
         let no_usage = Outcome::Compacted {
             replaced: 1,
@@ -688,6 +733,7 @@ mod tests {
             removed_bytes: 10,
             summary_bytes: 50,
             tokens_before: None,
+            prompt_cache: false,
         }
         .describe();
         assert!(

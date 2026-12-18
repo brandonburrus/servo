@@ -378,6 +378,11 @@ pub enum EventPayload {
         /// The effort the request asked for, when one was in force.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning_effort: Option<ReasoningEffort>,
+        /// Whether the encoder marked the request for the provider's prompt
+        /// cache. Only the fact is recorded: the markers themselves are part of
+        /// the wire bytes and never of the transcript. Absent means no markers.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cache_markers: bool,
         message_ids: Vec<MsgId>,
         /// The messages a `ModelRequest` hook left in the request, as the JSON
         /// array of the canonical `Message` list, when the hook changed them.
@@ -945,13 +950,25 @@ mod tests {
             system_prompt_sha256: Sha256Hex::new("abc"),
             body_sha256: Sha256Hex::new("def"),
             body_len: 12,
+            cache_markers: false,
         };
         let json = serde_json::to_value(&request).unwrap();
         assert_eq!(json["reasoning_effort"], "high");
+        // Off is absent, so a log written before the field existed reads back the
+        // same and its recorded fingerprint still verifies.
+        assert!(json.get("cache_markers").is_none(), "{json}");
         assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
+            serde_json::from_value::<EventPayload>(json.clone()).unwrap(),
             request
         );
+        let mut marked = json;
+        marked["cache_markers"] = true.into();
+        let EventPayload::ModelRequest { cache_markers, .. } =
+            serde_json::from_value::<EventPayload>(marked).unwrap()
+        else {
+            panic!("a request reads back as a request");
+        };
+        assert!(cache_markers);
     }
 
     /// `-m` on a resume has to be readable from the log, or a reader cannot tell
