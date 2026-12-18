@@ -151,10 +151,18 @@ impl ChildSessions {
         // the child's own config. A role that resolves to the model it already
         // has needs no second load.
         if spec.model.is_none() {
-            let role_model = prepared.config.role_selector(spec.model_role);
-            if role_model != prepared.config.model_selector() {
-                prepared =
-                    app::prepare_with_policy(Some(&role_model), None, Some(&dir), self.policy)?;
+            let role = prepared.config.role_selector(spec.model_role);
+            if role != prepared.config.model_selector() {
+                // On the provider the child already runs on, the endpoint is the
+                // one the parent's overrides gave it. On another provider the
+                // overrides are not its own, and neither is the parent's key.
+                let same_provider = role.split_once('/').map(|(provider, _)| provider)
+                    == Some(prepared.config.model.provider.as_str());
+                prepared = if same_provider {
+                    app::prepare_with_policy(Some(&role), None, Some(&dir), self.policy)?
+                } else {
+                    app::prepare_role_with_policy(&role, Some(&dir), self.policy)?
+                };
             }
         }
         for warning in prepared.plugins.warnings() {
