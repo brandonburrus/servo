@@ -27,10 +27,19 @@ impl Limits {
     }
 }
 
+/// How often the model is told what is left, when it is told at all.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Reminder {
+    /// Model requests between one reminder and the next.
+    pub every: u64,
+}
+
 /// The `budgeting` block of the config, less the keys the host owns.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Settings {
     pub limits: Limits,
+    /// `None` leaves the model unreminded, which is what an unset block means.
+    pub reminder: Option<Reminder>,
     /// Refuse a request whose own input would cross a token or cost cap, instead
     /// of sending it and stopping afterwards.
     pub predictive_stopping: bool,
@@ -40,6 +49,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             limits: Limits::default(),
+            reminder: None,
             predictive_stopping: true,
         }
     }
@@ -51,6 +61,7 @@ impl Default for Settings {
 #[serde(default, deny_unknown_fields)]
 struct Raw {
     limits: RawLimits,
+    reminder: Option<Value>,
     predictive_stopping: bool,
 }
 
@@ -58,6 +69,7 @@ impl Default for Raw {
     fn default() -> Self {
         Self {
             limits: RawLimits::default(),
+            reminder: None,
             predictive_stopping: Settings::default().predictive_stopping,
         }
     }
@@ -72,13 +84,20 @@ struct RawLimits {
     cost: Option<Value>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RawReminder {
+    every: Option<Value>,
+}
+
 impl Settings {
     /// Read and check the plugin's settings.
     ///
     /// # Errors
     ///
-    /// A setting of the wrong type, a key the plugin does not have, or a limit that
-    /// is not a whole number of at least 1 (`cost`: a finite number above 0).
+    /// A setting of the wrong type, a key the plugin does not have, a limit that
+    /// is not a whole number of at least 1 (`cost`: a finite number above 0), or a
+    /// reminder cadence that is not a whole number of at least 1.
     pub(crate) fn read(config: &PluginConfig) -> Result<Self> {
         // A derived struct also reads a JSON array, by position, so `"limits": [5]`
         // would silently cap `turns`. A spend cap is not the place for a typo to land.
@@ -91,6 +110,7 @@ impl Settings {
         }
         let raw: Raw = config.parse()?;
         Ok(Self {
+            reminder: reminder(raw.reminder)?,
             limits: Limits {
                 turns: whole("turns", raw.limits.turns)?,
                 requests: whole("requests", raw.limits.requests)?,
@@ -100,6 +120,35 @@ impl Settings {
             predictive_stopping: raw.predictive_stopping,
         })
     }
+}
+
+/// The reminder block: absent for none, and `{}` for a reminder on every request.
+fn reminder(value: Option<Value>) -> Result<Option<Reminder>> {
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    // As with `limits`, an array would otherwise be read by position.
+    if !value.is_object() {
+        return Err(Error::Invalid(format!(
+            "budgeting.reminder is {value}, which is not an object; use {{}} to remind on every \
+             request, or {{\"every\": 5}} to remind every 5 requests"
+        )));
+    }
+    let raw: RawReminder = serde_json::from_value(value)
+        .map_err(|error| Error::Invalid(format!("budgeting.reminder: {error}")))?;
+    let every = match raw.every.filter(|every| !every.is_null()) {
+        None => 1,
+        Some(value) => match value.as_u64() {
+            Some(every) if every >= 1 => every,
+            _ => {
+                return Err(Error::Invalid(format!(
+                    "budgeting.reminder.every is {value}, which is not a cadence; use a whole \
+                     number of at least 1"
+                )));
+            }
+        },
+    };
+    Ok(Some(Reminder { every }))
 }
 
 /// A count limit: a whole number of at least 1, or absent.
@@ -265,8 +314,6 @@ mod tests {
         for bad in [
             serde_json::json!({"typo": true}),
             serde_json::json!({"limits": {"turn": 3}}),
-            // The reminder arrives in a later slice; until then it is a typo.
-            serde_json::json!({"reminder": {"every": 5}}),
         ] {
             assert!(read(bad.clone()).is_err(), "{bad}");
         }
@@ -280,6 +327,103 @@ mod tests {
             serde_json::json!({"limits": [1, 2]}),
         ] {
             assert!(read(bad.clone()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn no_reminder_block_leaves_the_model_unreminded() {
+        for settings in [
+            serde_json::json!({}),
+            serde_json::json!({"limits": {"requests": 5}}),
+            serde_json::json!({"reminder": null}),
+        ] {
+            assert_eq!(read(settings.clone()).unwrap().reminder, None, "{settings}");
+        }
+    }
+
+    #[test]
+    fn an_empty_reminder_block_turns_it_on_for_every_request() {
+        for settings in [
+            serde_json::json!({"reminder": {}}),
+            serde_json::json!({"reminder": {"every": null}}),
+        ] {
+            assert_eq!(
+                read(settings.clone()).unwrap().reminder,
+                Some(Reminder { every: 1 }),
+                "{settings}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_sets_the_cadence_in_model_requests() {
+        for every in [1, 5, 1_000] {
+            let settings = read(serde_json::json!({"reminder": {"every": every}})).unwrap();
+            assert_eq!(settings.reminder, Some(Reminder { every }));
+        }
+    }
+
+    #[test]
+    fn a_reminder_sits_beside_the_limits_without_changing_them() {
+        let settings = read(serde_json::json!({
+            "limits": {"requests": 40, "cost": 2.0},
+            "reminder": {"every": 5},
+        }))
+        .unwrap();
+        assert_eq!(settings.limits.requests, Some(40));
+        assert_eq!(settings.limits.cost, Some(2.0));
+        assert_eq!(settings.reminder, Some(Reminder { every: 5 }));
+    }
+
+    #[test]
+    fn an_every_that_is_not_a_whole_number_of_one_or_more_is_refused() {
+        for bad in [
+            serde_json::json!(0),
+            serde_json::json!(-3),
+            serde_json::json!(2.5),
+            serde_json::json!(5.0),
+            serde_json::json!("5"),
+            serde_json::json!(true),
+            serde_json::json!([5]),
+        ] {
+            let error = read(serde_json::json!({"reminder": {"every": bad.clone()}})).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "Invalid: budgeting.reminder.every is {bad}, which is not a cadence; use a \
+                     whole number of at least 1"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_key_inside_the_reminder_is_refused() {
+        let error = read(serde_json::json!({"reminder": {"evry": 5}})).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with("Invalid: budgeting.reminder: "),
+            "{error}"
+        );
+        assert!(error.to_string().contains("evry"), "{error}");
+    }
+
+    #[test]
+    fn a_reminder_that_is_not_an_object_is_refused_naming_the_key() {
+        for bad in [
+            serde_json::json!(true),
+            serde_json::json!(5),
+            serde_json::json!("every"),
+            serde_json::json!([5]),
+        ] {
+            let error = read(serde_json::json!({"reminder": bad.clone()})).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .starts_with(&format!("Invalid: budgeting.reminder is {bad},")),
+                "{bad}: {error}"
+            );
         }
     }
 }

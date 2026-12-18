@@ -89,6 +89,12 @@ prices and the model additively.
   asked for a cap is unbounded, as before. `predictive_stopping` (default on)
   refuses a request whose estimated input would cross `tokens` or `cost`; output is
   unknowable before the reply, so a limit can still be overshot by one reply.
+- **The reminder:** with `budgeting.reminder` set, a `ToolAfter` hook at priority
+  1010, after the context meter's 1000, appends `[budget left: ...]` to a tool result
+  every `every` model requests, so a model that knows its limit can wrap up instead of
+  being cut off. A hook cannot commit a transcript message, so the line rides on a
+  result the loop already records and no core seam is added. It reads the totals the
+  other hooks keep, never the log. A reminder with no limits is a startup warning.
 
 ## Alternatives Considered
 
