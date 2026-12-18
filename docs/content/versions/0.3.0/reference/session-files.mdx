@@ -1,0 +1,79 @@
+---
+title: Session Files
+description: "The on-disk session layout, resume recovery, and verifiable request and reply records."
+order: 90
+---
+
+Each session keeps its state in its own directory under `$SERVO_HOME`. Servo writes the log and derived records there so a session can be inspected, audited, and resumed. Host-wide audit records such as `<servo_home>/logs/network-denials.jsonl` live under `$SERVO_HOME/logs/`.
+
+## Session directory
+
+Each session is a directory under `$SERVO_HOME/sessions/<ulid>/`. The id is a
+26-character Crockford base32 ULID, which sorts by creation time.
+
+```text
+sessions/<ulid>/
+  meta.json              # index cache: what `session ls` reads
+  events.jsonl           # append-only event log, the source of truth
+  lock                   # flock held by the one process allowed to write
+  dropped                # torn-tail bytes a resume accounted for
+  reaped                 # what a resume found running in run/, until recorded
+  blobs/<sha256>         # content-addressed prompts and parsed replies
+  outputs/bash-<n>.txt   # full bash output the log truncated
+  run/<pid>-<n>.guard    # process group of a command still running
+  bin/                   # command shims, rebuilt at each start
+```
+
+`meta.json` is a cache written atomically on creation, title, status, or model
+change. It is derived from the log and rebuilt when lost. A session is dated by
+the `ts` of its last event, not by the cache. Session directories are mode
+`0700` and files `0600`.
+
+The id is the name the UI shows; `servo session ls` puts it last on the row,
+after the title, because a ULID is 26 cells of noise ahead of what the session
+is about.
+
+## Resume and recovery
+
+A session has one writer. Opening takes the `lock` before reading or repairing,
+so a second process learns who holds the session instead of interleaving with
+it.
+
+- A torn tail in `events.jsonl` is truncated to the last valid newline. The
+  dropped bytes are recorded in `dropped` and reported as `dropped_bytes` in
+  `session.resumed`.
+- A turn left open by a dead process is closed with synthesized events so the
+  folded transcript stays valid: tool calls and commands get their missing
+  endings before the turn's `turn.finished`.
+- Process groups left in `run/` are checked. If the group is confirmed to be the
+  recorded one, it is killed and `command.reaped` records `stopped`; if it cannot
+  be confirmed, nothing is signalled and the outcome is `unverified` with a
+  reason.
+- `meta.json` is rebuilt from the log if missing or behind.
+
+The resume starts with the configuration and surface resolved from the
+session's stored `cwd`, not from wherever the command was typed.
+
+## Verifiable records
+
+Stored requests and replies are hashed so `servo session inspect` can tell an
+intact record from an edited one.
+
+- `model.request` carries `body_sha256` over the encoded request body and blobs
+  for the message list and tool schema when they are large. `inspect request`
+  re-encodes the stored request from the canonical transcript, checks the hash,
+  and reports a mismatch as a failure.
+- `model.response` carries `raw_blob`, a content-addressed parsed reply in
+  `blobs/<sha256>`. `inspect response` reads that blob, verifies it against its
+  address, and reports `fidelity: "parsed_reply"` with
+  `raw_wire_bytes: false` unless raw wire bytes were recorded.
+
+Blob references are validated as sixty-four lowercase hex digits before being
+joined to `blobs/`, so a hand-edited record cannot name a file outside the
+session directory.
+
+## Related
+
+- [Servo Events](/reference/servo-events/)
+- [Servo Protocol](/reference/servo-protocol/)
+- [servo session](/reference/commands/session/)

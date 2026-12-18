@@ -1,0 +1,76 @@
+---
+title: servo sandbox
+description: "Show the resolved sandbox executor, network policy, and protected paths without starting a session."
+order: 50
+---
+
+`servo sandbox status` reports what would confine a session's commands. It reads
+the user and project configuration, resolves the executor named by
+`sandbox.mode`, and prints its posture without opening a session, running a
+command, or starting an egress broker. Use it to check the effective policy
+before trusting a task with sensitive files.
+
+## Synopsis
+
+```text
+servo sandbox [status] [--json]
+```
+
+`status` is the only subcommand and is the default. `servo sandbox` and
+`servo sandbox status` are equivalent. The command is read-only; it creates no
+session, no log, and no audit file.
+
+## Human output
+
+```text
+executor: macos
+available: yes
+network: allowlist
+  allow: api.github.com, *.npmjs.org:443
+  deny:  telemetry.example.com
+containment: sandboxed
+summary: macOS seatbelt: workspace, session, and temp writes only
+writable paths: /Users/me/project, /private/tmp, ...
+protected paths: /Users/me/.ssh, /Users/me/.gnupg, /Users/me/Library/Keychains, /Users/me/.servo/config.json, ...
+egress broker: per-session loopback
+hosted commands outside containment: yes
+```
+
+When the configured executor is unavailable, `available` shows `no` with the
+reason and the posture lines are omitted. `allow` appears only when the
+effective allowlist is non-empty, `deny` only when deny rules are configured,
+and `egress broker` only in `allowlist` network mode. Status reports the
+`per-session loopback` marker without binding a listener or minting
+credentials; a running session's posture carries the actual
+`127.0.0.1:<port>` address.
+
+## `--json`
+
+Prints one JSON object with `schema_version: 1`:
+
+| Field | Notes |
+|---|---|
+| `configured_mode` | The resolved `sandbox.mode`. |
+| `executor` | The reporting executor's id, or `null` when unavailable. |
+| `available` | Whether the executor reported a usable posture on this machine. |
+| `unavailable_reason` | Why not, or `null`. |
+| `sandboxed` | Whether commands are confined, or `null` when unavailable. |
+| `summary` | One-line description of the confinement. |
+| `writable_paths`, `protected_paths` | Absolute paths the profile allows writes to and denies read/write access to. Protected paths include the user home's credential dirs, the Servo home's config, secrets, credentials, sessions, history, and logs, and the resolved user config file (`SERVO_CONFIG` or `<servo_home>/config.json`); paths are canonicalized through their longest existing prefix so absent protected paths are still denied. The profile also write-denies the session's host-owned state (`blobs`, `outputs`, `bin`, `run`, `meta.json`, `meta.json.tmp`, `events.jsonl`, `lock`, `dropped`, `dropped.tmp`, `reaped`, `reaped.tmp`), keeps protected paths and their writable ancestors from being renamed or replaced, and write-denies Git metadata (`config`, `config.worktree`, `hooks`, `commondir`) under `.git`, nested repositories and submodules, and a worktree's resolved `gitdir` and `commondir` targets. |
+| `network.mode`, `network.allow`, `network.deny`, `network.effective_allow` | The policy the executor enforces and the allow rules left after deny rules are applied. `none` reports `open` with empty rules, and an executor that does not override `posture()` reports `open` with empty rules too; when the executor is unavailable, this is the configured policy. |
+| `egress_broker` | `per-session loopback` in allowlist mode, otherwise `null`. Status starts no broker; a live session posture reports `127.0.0.1:<port>`. |
+| `hosted_boundary_outside_containment` | True when hosted plugin commands run outside the sandbox: for `macos` always, for an executor that leaves the default `posture()` equal to its sandboxed flag, and for `none` false. |
+| `escalation_grants` | Reserved; always `0` in this build. |
+| `available_executors` | Executor ids this build can create on this machine. |
+
+The report reflects project narrowing: a project `.servo.json` can tighten the
+user's policy, and the resolved result is what this command shows. An invalid or
+widening configuration fails with the same error a session start would report.
+
+## Related
+
+- [Sandboxing](/docs/concepts/sandboxing/)
+- [Configuration](/reference/configuration/config-json/#sandbox)
+- [Sandbox plugin](/reference/built-in-plugins/sandbox/)
+- [Slash command `/sandbox`](/reference/slash-commands/sandbox/)
+- [servo session](/reference/commands/session/)

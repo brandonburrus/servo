@@ -1,0 +1,34 @@
+---
+title: Core
+description: "The core built-in plugin: the agent loop, bash tool, built-in provider and executor, and system prompt blocks."
+order: 10
+---
+
+`core` is the plugin that runs the agent loop. It is required and cannot be disabled.
+
+## Contributions
+
+- The agent loop that turns user input into model requests, tool calls, and event log entries.
+- The built-in `bash` tool and its system prompt guidance.
+- The built-in `chat_completions` provider and the `LocalExecutorFactory` that registers the `none` executor.
+- The identity context view that folds committed events into the next model request.
+- The core system prompt blocks and their budget accounting.
+
+## Prompt blocks
+
+| Block | Order | Purpose |
+|---|---|---|
+| `core.base` | `0` | Base operating instructions and tool usage guidance |
+| `core.index` | `100` | Command index assembled from the commands registered by enabled plugins |
+
+A block's budget attribution in `servo session inspect --system-prompt` uses `<plugin id>.<block id>`, which is why these appear as `core.base` and `core.index`.
+
+## Configuration
+
+`core` accepts no plugin settings. Its top-level config keys are documented under [Configuration](/reference/configuration/), including `bash`, `budgets`, and `providers`. Setting `core.disabled` is an error.
+
+## Related
+
+- [Built-in Plugins](/reference/built-in-plugins/)
+- [Headless](/reference/built-in-plugins/headless/)
+- [Architecture overview](/docs/architecture/agent-loop/)
