@@ -52,6 +52,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 | `context_files` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | see below |
 | `telemetry` | Yes | object | disabled |
 | `logging` | Yes | object | `level: "info"`, `include_content: false` |
+| `session` | No | object | `auto_title: true` |
 | `experimental` | Yes | object | reserved |
 | `trust` | Yes | object | `deny_behavior: "quit"` |
 | `permissions` | Yes | object | `approval.headless: "never"` |
@@ -68,7 +69,7 @@ Model roles are `<provider>/<model-id>` or a bare `<model-id>`.
 | Role | Required | Purpose |
 |---|---|---|
 | `default` | Yes | The session's primary work. |
-| `summarizer` | No | Summarization calls; falls back to the resolved default. |
+| `summarizer` | No | Summarization calls, including the title of a new session; falls back to the resolved default. |
 | `decision` | No | Lightweight decision calls; falls back to the resolved default. |
 
 With a provider prefix, the name before the first `/` must be a defined
@@ -308,6 +309,19 @@ Local diagnostic log at `<servo_home>/logs/servo.log`.
 |---|---|---|---|
 | `level` | `error` \| `warn` \| `info` \| `debug` \| `trace` \| `off` | `"info"` | Minimum level written locally. `SERVO_LOG_LEVEL` overrides it. |
 | `include_content` | boolean | `false` | Write interaction content locally. Credentials are never written. Independent of `telemetry.otlp.include_content`. |
+
+## `session`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `auto_title` | boolean | `true` | Title a new session from its first message. The message is sent once to the `summarizer` model role (the default model when none is set) for a title of a few words, which a listing shows instead of the first line of the message. `false` makes no request. |
+
+The title request runs beside the first turn and never holds it up. A summarizer
+that is unreachable, slow, or answers with nothing leaves the first line of the
+message as the title, without a warning. A resumed or forked session is not
+titled again, and a name you give with [`/rename`](/reference/slash-commands/rename/)
+is never replaced by a generated one. A summarizer on a different provider than
+the default model is reached at that provider's own endpoint and key.
 
 ## `trust`
 

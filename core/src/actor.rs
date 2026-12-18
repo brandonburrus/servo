@@ -328,6 +328,12 @@ impl SessionHandle for Driven {
         self.hosted.edit_context(edit).await
     }
 
+    // The same hosted handle: a name is a record in the log, not a call the turn
+    // that is running has to answer.
+    async fn rename(&self, title: &str) -> Result<()> {
+        self.hosted.rename(title).await
+    }
+
     async fn context_text(&self, ids: &[servo_agent_sdk::MsgId]) -> Result<String> {
         self.hosted.context_text(ids).await
     }
@@ -1488,6 +1494,53 @@ mod tests {
         let info = driven.context().await.expect("readable");
         assert_eq!(info.entries.len(), 1);
         assert_eq!(info.edits.len(), 1, "the edit is the log's");
+    }
+
+    /// A name is a record, not a turn: it is committed through the hosted handle
+    /// while a turn is running, and never queued behind it in the mailbox.
+    #[tokio::test]
+    async fn a_session_is_named_while_a_turn_runs_without_going_through_the_mailbox() {
+        struct Keep(std::sync::Mutex<Vec<servo_agent_sdk::EventPayload>>);
+        impl crate::events::EventSink for Keep {
+            fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
+                self.0.lock().expect("the record").push(event.payload);
+                Ok(())
+            }
+        }
+        let keep = Arc::new(Keep(std::sync::Mutex::new(Vec::new())));
+        let hosted = crate::child::CurrentSession::handle(
+            crate::child::Hosting::new(SessionId::from("01J0000000000000000000000A"), 0, "/work")
+                .with_identity(crate::session::Identity::created()),
+            Arc::new(NoChildren),
+            crate::events::Emitter::new(keep.clone()),
+            crate::child::Children::new(),
+        );
+        let (calls, mut mailbox) = mpsc::unbounded_channel();
+        let idle = Arc::new(Idle::default());
+        idle.begin();
+        let driven = Driven {
+            hosted,
+            calls,
+            fanout: Fanout::new(
+                Arc::new(DiscardEvents),
+                Arc::new(DiscardEvents),
+                8,
+                Vec::new(),
+            ),
+            idle,
+            approvals: Arc::default(),
+        };
+
+        driven.rename("  a name ").await.expect("a rename");
+
+        assert_eq!(
+            *keep.0.lock().expect("the record"),
+            vec![servo_agent_sdk::EventPayload::SessionRenamed {
+                title: "a name".to_owned(),
+                generated: false,
+            }]
+        );
+        assert!(mailbox.try_recv().is_err(), "the turn was not asked");
     }
 
     /// A command cannot interrupt the session it runs inside either: the turn it

@@ -47,7 +47,7 @@ pub use message::{
     ToolCall, Usage, WireRequest,
 };
 pub use prompt::PromptEnv;
-pub use session::{SessionMeta, SessionStatus};
+pub use session::{ForkedFrom, SessionMeta, SessionStatus};
 pub use snapshot::{
     ContextEdit, ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord, answered_calls,
 };

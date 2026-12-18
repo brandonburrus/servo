@@ -25,13 +25,30 @@ sessions/<ulid>/
 ```
 
 `meta.json` is a cache written atomically on creation, title, status, or model
-change. It is derived from the log and rebuilt when lost. A session is dated by
-the `ts` of its last event, not by the cache. Session directories are mode
+change. It is derived from the log and rebuilt when lost. The title is the latest
+`session.renamed`, or the first line of the first message when the session was
+never named. A session is dated by the `ts` of its last event, not by the cache;
+a rename is not counted as an event for this. Session directories are mode
 `0700` and files `0600`.
 
 The id is the name the UI shows; `servo session ls` puts it last on the row,
 after the title, because a ULID is 26 cells of noise ahead of what the session
 is about.
+
+## Forks
+
+A fork made by `servo session fork` is an ordinary session directory beside its
+source's, in the same working directory. Its `events.jsonl` is the source's log
+up to the turn it was cut at, with the first record, `session.created`, carrying
+the fork's own id and `forked_from` (the source's id, the turn, and the `seq` of
+the last record copied). Every other record keeps its `seq` and `ts`, except that
+`tool.finished.output_path` names the fork's own copy of a saved output.
+
+The fork holds its own copies of every blob and saved output its log cites, so
+`$SESSION/outputs/bash-<n>.txt` in a copied result reads the fork's file and
+`servo session inspect` verifies copied records. `run/`, `jobs/`, `dropped`, and
+`reaped` are not copied. The source directory is never written, and the log is
+written whole, so a crash leaves either no fork or a complete one.
 
 ## Resume and recovery
 

@@ -78,6 +78,16 @@ servo session resume
 
 Without an ID, this opens the most recent session in the current directory. Run `servo session ls` to list the session IDs and titles in that directory.
 
+## Fork a session
+
+To try a different direction without losing the conversation you have, type `/fork` in the terminal interface. Servo copies the session up to the latest finished turn, opens the copy, and switches to it. `/fork 2` ends the copy at the second turn instead. The original is not changed, and `/resume` with its ID switches back.
+
+A fork is listed in `servo session ls` and the `/resume` picker with `(forked)` after its title, and it resumes like any other session. See [/fork](/reference/slash-commands/fork/) for when it is refused, or [Forking a session](/docs/concepts/sessions/#forking-a-session) for forking from the command line.
+
+## Name a session
+
+A new session is titled from its first message by your `summarizer` model (the default model when none is set), so `servo session ls` shows a few words rather than the whole line. To choose the title yourself, type `/rename <name>`, for example `/rename parser rewrite`. The name replaces the first message in `servo session ls` and the `/resume` picker, and it works while a turn is running. See [/rename](/reference/slash-commands/rename/).
+
 ## Next
 
 Read [Sessions](/docs/concepts/sessions/) to learn what Servo keeps between turns, or [Sandboxing](/docs/concepts/sandboxing/) to see how Servo confines the commands it runs. Use [servo run](/reference/commands/run/) for non-interactive tasks. The [servo session reference](/reference/commands/session/) covers inspection and other session commands. For terminal controls, see [Keybinds](/reference/keybinds/) and [Slash commands](/reference/slash-commands/).

@@ -851,7 +851,9 @@ fn help_lists_the_commands_this_build_has() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/help\r");
-    surface.wait_for("/model");
+    // A row near the end of the listing: the table is taller than the surface,
+    // so the first rows have scrolled above it by the time it settles.
+    surface.wait_for("/help [command]");
     surface.wait_for("/fixture-thing");
     // The alias suffix is the table's second column, so waiting on it waits for
     // the listing itself rather than for a name the completion list also shows.
@@ -2092,4 +2094,136 @@ fn a_refused_command_is_answered_at_the_surface() {
     );
     resumed.type_at("\u{3}");
     assert_eq!(resumed.wait_for_exit(), 0);
+}
+
+/// `/rename` between turns names the session in its log and its index, and the
+/// name is still there when the session is resumed.
+#[test]
+fn a_rename_is_kept_in_the_log_and_survives_a_resume() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![says("first answer"), says("second answer")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "first question", "first answer");
+    let session = only_session(scratch.path());
+
+    surface.type_at("/rename parser rewrite\r");
+    surface.wait_for("The session is now named");
+    surface.wait_for(SETTLED);
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    let dir = scratch.path().join(".servo/sessions").join(&session);
+    let log = std::fs::read_to_string(dir.join("events.jsonl")).expect("the log");
+    assert!(
+        log.contains(r#""type":"session.renamed","title":"parser rewrite""#),
+        "{log}"
+    );
+    let meta = std::fs::read_to_string(dir.join("meta.json")).expect("the index");
+    assert!(meta.contains(r#""title": "parser rewrite""#), "{meta}");
+
+    let mut resumed = Surface::start_in(
+        scratch.path(),
+        scratch.path(),
+        &["session", "resume", &session],
+        &mock,
+    );
+    resumed.wait_for(SETTLED);
+    turn(&mut resumed, "second question", "second answer");
+    resumed.type_at("\u{3}");
+    assert_eq!(resumed.wait_for_exit(), 0);
+    let meta = std::fs::read_to_string(dir.join("meta.json")).expect("the index");
+    assert!(
+        meta.contains(r#""title": "parser rewrite""#),
+        "a resumed session keeps its name: {meta}"
+    );
+}
+
+/// A name is a record, not a turn: typed while a reply is still being written it
+/// lands at once, inside the turn, and the turn is neither held nor stopped by it.
+#[test]
+fn a_session_is_renamed_while_a_turn_is_running() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![slow_reply()]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("ask something slow\r");
+    surface.wait_for(&alternate_key());
+    surface.type_at("/rename mid turn\r");
+    surface.wait_for("The session is now named");
+    surface.wait_for(&alternate_key());
+    surface.type_at("\u{3}");
+    surface.wait_until_gone(&alternate_key());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
+
+    let session = only_session(scratch.path());
+    let log = std::fs::read_to_string(
+        scratch
+            .path()
+            .join(".servo/sessions")
+            .join(session)
+            .join("events.jsonl"),
+    )
+    .expect("the log");
+    let at = |needle: &str| {
+        log.find(needle)
+            .unwrap_or_else(|| panic!("no {needle}: {log}"))
+    };
+    assert!(
+        at(r#""type":"turn.started""#) < at(r#""type":"session.renamed""#)
+            && at(r#""type":"session.renamed""#) < at(r#""type":"turn.finished""#),
+        "the name landed inside the turn: {log}"
+    );
+}
+
+/// `/fork` at an earlier turn switches the surface to a copy that ends there: the
+/// next prompt is asked with the first exchange and without the second, and the
+/// source keeps everything it had and none of what the fork was asked after.
+#[test]
+fn a_fork_switches_to_a_session_that_ends_at_the_turn_it_named() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        says("first answer"),
+        says("second answer"),
+        asserting(
+            "the fork's answer",
+            body("first question", Some("second question")),
+        ),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "first question", "first answer");
+    turn(&mut surface, "second question", "second answer");
+    let source = only_session(scratch.path());
+
+    surface.type_at("/fork 1\r");
+    surface.wait_for("at turn 1 into");
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "another way", "the fork's answer");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    let root = scratch.path().join(".servo/sessions");
+    let source_log =
+        std::fs::read_to_string(root.join(&source).join("events.jsonl")).expect("the source");
+    assert!(source_log.contains("second question"), "{source_log}");
+    assert!(!source_log.contains("another way"), "{source_log}");
+    let forks: Vec<String> = std::fs::read_dir(&root)
+        .expect("the store")
+        .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path().join("events.jsonl")).ok())
+        .filter(|log| log.contains(r#""forked_from""#))
+        .collect();
+    assert_eq!(forks.len(), 1, "one fork");
+    assert!(forks[0].contains("another way"), "{}", forks[0]);
+    assert!(!forks[0].contains("second question"), "{}", forks[0]);
+    assert!(
+        forks[0].contains(&format!(
+            r#""forked_from":{{"session_id":"{source}","turn":1"#
+        )),
+        "{}",
+        forks[0]
+    );
 }

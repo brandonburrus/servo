@@ -332,6 +332,19 @@ pub trait SessionHandle: Send + Sync {
     /// session on the model it was using.
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
 
+    /// Name the session, replacing what a listing shows for it.
+    ///
+    /// The name is trimmed and cut to the length a title is shown at; an empty
+    /// one, or one with a control character in it, is refused. It is a committed
+    /// `session.renamed`, so it needs no turn to be idle and it survives a
+    /// resume. A session that has not started yet has no log to name: it is
+    /// refused until the first message makes it one.
+    async fn rename(&self, _title: &str) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot be renamed".to_owned(),
+        ))
+    }
+
     /// What the session's context holds: the messages an edit can name, how many
     /// tokens the last request used, the model's limit, and the edits so far.
     ///
