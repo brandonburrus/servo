@@ -487,9 +487,10 @@ impl SessionStore {
     /// continue. A servo killed while a plugin's child session runs leaves the
     /// child with the newest log in the directory and the parent unfinished, so
     /// resuming the newest session of any kind would continue the child and
-    /// never settle the parent. A child stays in [`SessionStore::list`] and is resumed by its id;
-    /// when children are all a directory holds, [`StoreError::NothingToResume`]
-    /// says so, because "nothing stored" would be false.
+    /// never settle the parent. A child stays in [`SessionStore::list`] and is resumed by its id,
+    /// while the session that started it is still stored; when children are all a
+    /// directory holds, [`StoreError::NothingToResume`] says so, because "nothing
+    /// stored" would be false.
     ///
     /// Newest is decided from the logs, not from the cached `updated_at` the
     /// listing sorts by. The index is a cache: a `meta.json` write that did not
@@ -545,7 +546,8 @@ impl SessionStore {
     /// The order says nothing about which sessions are listed. A listing shows
     /// every session, children included, so its first entry is the newest one of
     /// any kind; [`SessionStore::latest_in`] takes the first of the ones a person
-    /// started, and a child is resumed by its id.
+    /// started, and a child is resumed by its id while the session that started it
+    /// is still stored.
     #[must_use]
     pub fn ordered_by_activity(&self, entries: Vec<SessionMeta>) -> Vec<SessionMeta> {
         let mut ordered: Vec<(String, SessionMeta)> = entries

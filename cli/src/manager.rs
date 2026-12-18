@@ -110,10 +110,11 @@ fn holds(opened: &Weak<dyn SessionHandle>, session: &Arc<dyn SessionHandle>) -> 
 /// order `resume(Latest)` chooses in: a limit of one names the newest session
 /// listed, not the one the cache happens to sort first. Every session is listed,
 /// children included, so that newest may be a child; `resume(Latest)` takes the
-/// newest a person started and a child is resumed by its id, which is why the
-/// listing is where a child is found. A session that could not be read is named
-/// in the warnings rather than dropped, because the frontends show those and the
-/// manager writes to no terminal of its own.
+/// newest a person started and a child is resumed by its id (while the session
+/// that started it is still stored), which is why the listing is where a child is
+/// found. A session that could not be read is named in the warnings rather than
+/// dropped, because the frontends show those and the manager writes to no terminal
+/// of its own.
 fn listing(store: &SessionStore, listed: servo_agent_core::Listed, limit: usize) -> Listing {
     let mut entries = store.ordered_by_activity(listed.entries);
     entries.truncate(limit);

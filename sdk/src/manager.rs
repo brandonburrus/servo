@@ -88,7 +88,8 @@ impl CreateOpts {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResumeTarget {
     /// The newest session a person started in the directory asked about. A child
-    /// session a plugin started is never chosen; it is resumed by its id.
+    /// session a plugin started is never chosen; it is resumed by its id, while the
+    /// session that started it is still stored.
     Latest,
     /// A session by id, or by a prefix of one long enough to name it alone.
     Id(String),

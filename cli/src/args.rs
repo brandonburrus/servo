@@ -1012,7 +1012,8 @@ Options:
                         Ask for a reasoning effort level the model supports
   -r, --resume[=<id>]   Continue a session: the id after `=`, or the latest one
                         started in this directory by a person, not a child
-                        session (a child resumes by its id)
+                        session (a child resumes by its id while the session
+                        that started it is still stored)
       --approve POLICY  When the sandbox refuses a command: `never` rerun it, or
                         `always` rerun it once with the narrow grant (default:
                         permissions.approval.headless, else never)
@@ -1048,7 +1049,7 @@ Usage: servo session resume [id]
 
 Resume a session in the terminal, keeping its transcript. Without an id, the
 most recent session a person started in this directory; a child session resumes
-by its id.
+by its id while the session that started it is still stored.
 ";
 
 const SESSION_INSPECT_HELP: &str = "\
@@ -2303,6 +2304,26 @@ mod tests {
         let error =
             parse_args(&["session", "inspect", "response", "01ABC", "12", "-q"]).unwrap_err();
         assert!(error.problem.contains("-q"), "{}", error.problem);
+    }
+
+    /// A resume reads a child's spawn spec back from the logs of the sessions above
+    /// it, and refuses a child whose ancestor is gone, so the two places that tell a
+    /// person a child resumes by its id say it only holds while its parent is stored.
+    #[test]
+    fn the_resume_help_says_a_child_resumes_by_id_only_while_its_parent_is_stored() {
+        let stored = "by its id while the session that started it is still stored";
+        for (topic, said) in [
+            (HelpTopic::Run, format!("(a child resumes {stored})")),
+            (
+                HelpTopic::SessionResume,
+                format!("a child session resumes {stored}."),
+            ),
+        ] {
+            let text = help(topic, Access::Human);
+            // The help is wrapped to a column, so the sentence is read unwrapped.
+            let unwrapped = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(unwrapped.contains(&said), "{text}");
+        }
     }
 
     #[test]

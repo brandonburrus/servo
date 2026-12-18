@@ -94,7 +94,7 @@ a tree deeper than the stack is the one case a recursion has to refuse. For each
 | No directory | Skipped | Nothing |
 | Any other failure to lock it | One line (could not be opened); not descended into | Unsettled |
 | Its `run/` and `reaped` file | The same `run::reconcile` the session uses; each verdict is stored in that session's own `reaped` file as it is reached; its lines are prefixed with the session id | Unsettled if a record could not be settled or the file could not be read or stored |
-| A log with no `session.created` | Nothing ran in it: skipped, directory kept, nothing below it looked at | Nothing |
+| A log with no `session.created` | Skipped, directory kept, nothing below it looked at. Its `run/` was already settled by the row above, so a group there is stopped but never recorded in the resumed session's log: its verdicts stay in its own `reaped` file. None is expected, since nothing ran in it | Nothing |
 | A log that will not read or scan | One line (could not be read); the groups it left are still stopped and reported to the parent, its `reaped` file is kept, its log is untouched, and its children are still looked for | Unsettled |
 | A log that cannot name its children (an I/O failure) | One line (could not be listed) | The session whose log it was: unsettled |
 | A log that names a session more than 255 levels down | One line; not followed. The session at level 255 is walked like any other, and only a name below it is refused | Unsettled |
@@ -266,19 +266,21 @@ the ancestor until it expires.
   - `Descendant { id, interrupted, reaped, unsettled, children }` is new and public;
     `interrupted` and `unsettled` are each session's own flags.
   - `SessionStore::children_of` is new and public.
-  - `StoreError::NothingToResume` is a struct variant, `{ cwd, only_children }`, in place
-    of the tuple variant.
   - `command.reaped` and `ReapedRecord` gain `session_id`. It is compatible on the wire:
     an older log reads, `null` reads as absent, and a record without it serializes as it
     did.
   - To confirm (not yet reviewed by the owner): `Descendant::settle`, the one place a
     descendant's log is closed, is public because the CLI crate calls it; `turn_left_open`
     is a new public function in `servo_agent_core`; `LockedDir::id` is a new public
-    accessor.
-- **Known residuals**: a child whose log has no `session.created` is skipped even if its
-  `reaped` file holds verdicts, which cannot happen because `session.created` precedes any
-  command. A descendant's torn tail is truncated and counted when its log is scanned, but
-  the `session.resumed` that records the count waits for a real resume of that session.
+    accessor; `StoreError::NothingToResume` is a struct variant, `{ cwd, only_children }`,
+    in place of the tuple variant.
+- **Known residuals**: a child whose log has no `session.created` is skipped after its
+  `run/` was settled, so a group there would be stopped but never recorded in the resumed
+  session's log, its verdicts sitting in its own `reaped` file for every later resume to
+  skip again. That cannot happen, because `session.created` is committed before any command
+  can run, so such a `run/` is empty. A descendant's torn tail is truncated and counted
+  when its log is scanned, but the `session.resumed` that records the count waits for a
+  real resume of that session.
 
 ## Revisit When
 
