@@ -72,6 +72,13 @@ ancestors from being renamed, removed, or replaced even when the surrounding pat
 would otherwise allow them. Host-side session and audit file opens refuse
 symlinks.
 
+`.servo.json` files from the project root to the working directory are
+write-protected so a sandboxed command cannot add project configuration that
+Servo would later act on outside the sandbox. Each `<dir>/.servo.json` from the
+nearest directory holding `.git` down to the working directory (the working
+directory alone outside a repository) gets a literal write deny, whether or not
+the file exists. The deny comes after every allow, so a grant does not lift it.
+
 In every mode, including `open`, the profile allows a connection to the
 dispatcher's Unix socket (`SERVO_SOCKET`) when the command has that variable, so
 command shims can call back into Servo. That is not external network access.

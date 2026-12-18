@@ -206,6 +206,28 @@ fn git_write_denied(workspace: &Path) -> Vec<PathBuf> {
     denied
 }
 
+/// The file a project keeps its Servo configuration in.
+const PROJECT_FILE: &str = ".servo.json";
+
+/// The project file in each directory Servo reads one from for a session in
+/// `workspace`: every directory from the nearest repository root down to
+/// `workspace`, or `workspace` alone outside a repository. This is the rule of
+/// core's `project_files`, which a plugin cannot depend on.
+///
+/// A project file can name processes Servo starts outside the sandbox, and a
+/// project is trusted by its root rather than by what its files say. The files
+/// need not exist: a rule for the name also stops a command creating one.
+fn project_config_files(workspace: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<&Path> = workspace.ancestors().collect();
+    // A linked worktree's `.git` is a file, so existence is the test.
+    let kept = dirs
+        .iter()
+        .position(|dir| dir.join(".git").exists())
+        .map_or(1, |root| root + 1);
+    dirs.truncate(kept);
+    dirs.into_iter().map(|dir| dir.join(PROJECT_FILE)).collect()
+}
+
 fn regex_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for character in value.chars() {
@@ -343,6 +365,11 @@ impl Layout {
             if !write_denied.contains(&path) {
                 write_denied.push(path.clone());
             }
+            push_entry_with_ancestors(&mut write_denied_entries, &path);
+        }
+        // Pinning the directories keeps the working directory from being moved
+        // away and back, which would swap the file under its rule.
+        for path in project_config_files(&workspace) {
             push_entry_with_ancestors(&mut write_denied_entries, &path);
         }
         // Writable in what they hold, but not to be moved or swapped for a link
@@ -5391,5 +5418,373 @@ mod tests {
         );
         assert_eq!(format_host_header("::1", 443, 443), "[::1]");
         assert_eq!(format_host_header("::1", 8443, 80), "[::1]:8443");
+    }
+
+    fn layout_for(workspace: &Path) -> Layout {
+        Layout::from_context(&ExecutorContext {
+            workspace: workspace.to_path_buf(),
+            session_dir: None,
+            session_id: None,
+            home: None,
+            servo_home: None,
+            user_config: None,
+            temp_dir: std::env::temp_dir(),
+            policy: NetworkPolicy::default(),
+            audit_path: None,
+            audit: None,
+            redactor: None,
+        })
+    }
+
+    fn rendered(layout: Layout) -> String {
+        Profile {
+            writable: layout.writable,
+            protected: layout.protected,
+            own_session: layout.own_session,
+            write_denied: layout.write_denied,
+            write_denied_entries: layout.write_denied_entries,
+            write_denied_patterns: layout.write_denied_patterns,
+            policy: NetworkPolicy::default(),
+            broker_port: None,
+        }
+        .render(None, "servo-t-0", None)
+    }
+
+    fn project_file_denies(layout: &Layout) -> Vec<PathBuf> {
+        layout
+            .write_denied_entries
+            .iter()
+            .filter(|path| path.file_name().is_some_and(|name| name == ".servo.json"))
+            .cloned()
+            .collect()
+    }
+
+    fn project_file_rule(path: &Path) -> String {
+        format!(
+            "(deny file-write* (literal {}) (with message \"servo-t-0\"))",
+            quote(path.to_str().expect("path"))
+        )
+    }
+
+    /// A canonical scratch directory, so expected paths match what the layout
+    /// resolves.
+    fn canonical_scratch() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("scratch dir");
+        let path = std::fs::canonicalize(dir.path()).expect("canonical");
+        (dir, path)
+    }
+
+    #[test]
+    fn the_project_file_is_write_denied_where_the_repository_root_is_the_working_directory() {
+        let (_dir, workspace) = canonical_scratch();
+        std::fs::create_dir(workspace.join(".git")).expect("git dir");
+
+        let layout = layout_for(&workspace);
+
+        // The file does not exist, and the rule is for its name all the same.
+        let file = workspace.join(".servo.json");
+        assert!(!file.exists());
+        assert_eq!(project_file_denies(&layout), vec![file.clone()]);
+        assert!(rendered(layout).contains(&project_file_rule(&file)));
+    }
+
+    #[test]
+    fn the_project_file_is_write_denied_at_every_directory_from_the_root_to_a_nested_working_directory()
+     {
+        let (_dir, root) = canonical_scratch();
+        std::fs::create_dir(root.join(".git")).expect("git dir");
+        let workspace = root.join("packages/app");
+        std::fs::create_dir_all(&workspace).expect("workspace");
+        // Servo reads this one even though the session starts below it.
+        std::fs::write(root.join(".servo.json"), "{}").expect("root file");
+
+        let layout = layout_for(&workspace);
+
+        let expected = vec![
+            root.join(".servo.json"),
+            root.join("packages/.servo.json"),
+            root.join("packages/app/.servo.json"),
+        ];
+        assert_eq!(project_file_denies(&layout), expected);
+        let profile = rendered(layout);
+        for file in &expected {
+            assert!(profile.contains(&project_file_rule(file)), "{profile}");
+        }
+    }
+
+    #[test]
+    fn a_git_file_marks_the_project_root_like_a_git_directory() {
+        let (_dir, root) = canonical_scratch();
+        // A linked worktree's `.git` is a file.
+        std::fs::write(root.join(".git"), "gitdir: /elsewhere\n").expect("git file");
+        let workspace = root.join("sub");
+        std::fs::create_dir(&workspace).expect("workspace");
+
+        let layout = layout_for(&workspace);
+
+        assert_eq!(
+            project_file_denies(&layout),
+            vec![root.join(".servo.json"), root.join("sub/.servo.json")]
+        );
+    }
+
+    #[test]
+    fn outside_a_repository_only_the_working_directorys_project_file_is_write_denied() {
+        let (_dir, outer) = canonical_scratch();
+        let workspace = outer.join("inner");
+        std::fs::create_dir(&workspace).expect("workspace");
+        assert!(
+            workspace.ancestors().all(|dir| !dir.join(".git").exists()),
+            "the scratch directory must not sit inside a repository"
+        );
+        // Servo ignores a project file above the working directory here.
+        std::fs::write(outer.join(".servo.json"), "{}").expect("outer file");
+
+        let layout = layout_for(&workspace);
+
+        assert_eq!(
+            project_file_denies(&layout),
+            vec![workspace.join(".servo.json")]
+        );
+    }
+
+    #[test]
+    fn the_project_file_denies_come_after_the_workspace_allow_and_leave_the_allows_alone() {
+        let (_dir, workspace) = canonical_scratch();
+        std::fs::create_dir(workspace.join(".git")).expect("git dir");
+        let layout = layout_for(&workspace);
+        assert_eq!(
+            layout.writable,
+            vec![
+                workspace.clone(),
+                std::fs::canonicalize(std::env::temp_dir()).expect("temp"),
+                PathBuf::from("/private/tmp"),
+            ]
+        );
+        let expected_allows: Vec<String> = layout
+            .writable
+            .iter()
+            .map(|path| {
+                format!(
+                    "(allow file-write* (subpath {}))",
+                    quote(path.to_str().expect("path"))
+                )
+            })
+            .chain([
+                "(allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\"))".to_owned(),
+            ])
+            .collect();
+
+        let profile = rendered(layout);
+
+        let lines: Vec<&str> = profile.lines().collect();
+        let allows: Vec<&str> = lines
+            .iter()
+            .copied()
+            .filter(|line| line.starts_with("(allow file-write*"))
+            .collect();
+        assert_eq!(allows, expected_allows);
+        let allow = lines
+            .iter()
+            .position(|line| *line == expected_allows[0])
+            .expect("workspace allow");
+        let deny = lines
+            .iter()
+            .position(|line| *line == project_file_rule(&workspace.join(".servo.json")))
+            .expect("project file deny");
+        assert!(allow < deny, "{profile}");
+    }
+
+    #[test]
+    fn the_working_directory_and_its_parents_cannot_be_moved_away_from_the_project_file() {
+        let (_dir, outer) = canonical_scratch();
+        let workspace = outer.join("inner");
+        std::fs::create_dir(&workspace).expect("workspace");
+
+        let layout = layout_for(&workspace);
+
+        // A rule names a path, so renaming the directory that holds it would
+        // take the file out from under the rule.
+        for dir in [&workspace, &outer] {
+            assert!(
+                layout.write_denied_entries.contains(dir),
+                "{} can be moved: {:?}",
+                dir.display(),
+                layout.write_denied_entries
+            );
+        }
+    }
+
+    /// What a command cannot do to the project file in `cwd`, whether or not it
+    /// exists yet, and what it can still do to its neighbors.
+    #[cfg(target_os = "macos")]
+    async fn assert_project_file_protected(executor: &Arc<dyn Executor>, cwd: &Path) {
+        let file = cwd.join(".servo.json");
+        std::fs::write(cwd.join("other.json"), "other").expect("neighbor");
+
+        let create = [
+            "echo '{}' > .servo.json",
+            "ln other.json .servo.json",
+            "ln -s other.json .servo.json",
+            "mv other.json .servo.json",
+            "cp other.json .servo.json",
+        ]
+        .map(str::to_owned);
+        assert_protected_actions_denied(executor, cwd, &create).await;
+        assert!(
+            std::fs::symlink_metadata(&file).is_err(),
+            "the project file was created"
+        );
+
+        let (ok, output) = shell(executor, cwd, "echo '{}' > fresh.json && cat fresh.json").await;
+        assert!(ok, "a neighbor should be writable: {output}");
+        assert_eq!(output, "{}\n");
+
+        std::fs::write(&file, "original").expect("project file");
+        let change = [
+            "echo '{}' > .servo.json",
+            "echo '{}' >> .servo.json",
+            ": > .servo.json",
+            "rm .servo.json",
+            "mv .servo.json moved.json",
+            "mv other.json .servo.json",
+            "ln -f other.json .servo.json",
+        ]
+        .map(str::to_owned);
+        assert_protected_actions_denied(executor, cwd, &change).await;
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("project file"),
+            "original"
+        );
+        assert!(!cwd.join("moved.json").exists());
+        assert_eq!(
+            std::fs::read_to_string(cwd.join("other.json")).expect("neighbor"),
+            "other"
+        );
+    }
+
+    /// Moving the directory away and back would swap the project file under the
+    /// rule that names it.
+    #[cfg(target_os = "macos")]
+    async fn assert_directories_cannot_be_moved(
+        executor: &Arc<dyn Executor>,
+        cwd: &Path,
+        directories: &[&Path],
+    ) {
+        let elsewhere = tempfile::tempdir().expect("elsewhere");
+        let moves: Vec<String> = directories
+            .iter()
+            .map(|dir| {
+                format!(
+                    "mv {} {}",
+                    shell_quote(dir),
+                    shell_quote(&elsewhere.path().join("moved"))
+                )
+            })
+            .collect();
+        assert_protected_actions_denied(executor, cwd, &moves).await;
+        for dir in directories {
+            assert!(dir.is_dir(), "{} was moved", dir.display());
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn sandbox_exec_protects_the_project_file_where_the_repository_root_is_the_working_directory()
+     {
+        let root = home_scratch("project-root");
+        let repo = std::fs::canonicalize(root.path())
+            .expect("canonical")
+            .join("repo");
+        std::fs::create_dir_all(repo.join(".git")).expect("repository");
+        let executor = executor_in(root.path(), &repo);
+
+        assert_project_file_protected(&executor, &repo).await;
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn sandbox_exec_protects_the_project_file_in_a_working_directory_below_the_root() {
+        let root = home_scratch("project-nested");
+        let repo = std::fs::canonicalize(root.path())
+            .expect("canonical")
+            .join("repo");
+        let packages = repo.join("packages");
+        let app = packages.join("app");
+        std::fs::create_dir_all(repo.join(".git")).expect("repository");
+        std::fs::create_dir_all(&app).expect("working directory");
+        let executor = executor_in(root.path(), &app);
+
+        assert_project_file_protected(&executor, &app).await;
+        assert_directories_cannot_be_moved(&executor, &app, &[&app, &packages, &repo]).await;
+
+        // A grant that opens the directories above makes them writable, but not
+        // their project files: those are what Servo reads from the root down.
+        let grant = Some(Grant::Capabilities(Capabilities {
+            write: vec![repo.to_string_lossy().into_owned()],
+            network: None,
+        }));
+        let neighbor = format!("echo ok > {}", shell_quote(&packages.join("neighbor.json")));
+        let (status, _) = run_granted(&executor, &app, &neighbor, grant.clone()).await;
+        assert!(
+            status.success(),
+            "the grant should open {}",
+            packages.display()
+        );
+        for file in [repo.join(".servo.json"), packages.join(".servo.json")] {
+            let write = format!("echo '{{}}' > {}", shell_quote(&file));
+            let (status, _) = run_granted(&executor, &app, &write, grant.clone()).await;
+            assert!(!status.success(), "{} was written", file.display());
+            assert!(!file.exists());
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_refused_project_file_write_is_not_offered_a_grant() {
+        let root = home_scratch("project-grant");
+        let repo = std::fs::canonicalize(root.path())
+            .expect("canonical")
+            .join("repo");
+        let app = repo.join("app");
+        std::fs::create_dir_all(repo.join(".git")).expect("repository");
+        std::fs::create_dir_all(&app).expect("working directory");
+        let executor = executor_in(root.path(), &app);
+
+        // One in the working directory, where it is refused by the rule, and one
+        // above it, where it is refused for being outside the workspace.
+        for file in [app.join(".servo.json"), repo.join(".servo.json")] {
+            let write = format!("echo '{{}}' > {}", shell_quote(&file));
+            let (status, denials) = run_granted(&executor, &app, &write, None).await;
+            assert!(!status.success(), "{} was written", file.display());
+            assert!(
+                !denials.is_empty(),
+                "no refusal was read for {}",
+                file.display()
+            );
+            assert_eq!(
+                executor.grant_for(&denials),
+                None,
+                "a grant cannot lift the rule on {}",
+                file.display()
+            );
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn sandbox_exec_protects_the_project_file_outside_a_repository() {
+        let root = home_scratch("project-bare");
+        let outer = std::fs::canonicalize(root.path()).expect("canonical");
+        let workspace = outer.join("work");
+        std::fs::create_dir(&workspace).expect("working directory");
+        assert!(
+            workspace.ancestors().all(|dir| !dir.join(".git").exists()),
+            "the scratch directory must not sit inside a repository"
+        );
+        let executor = executor_in(root.path(), &workspace);
+
+        assert_project_file_protected(&executor, &workspace).await;
+        assert_directories_cannot_be_moved(&executor, &workspace, &[&workspace]).await;
     }
 }
