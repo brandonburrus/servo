@@ -72,7 +72,12 @@ The owner decided three things.
 `SessionStore::children_of(id)` reads a session's `events.jsonl` without its lock and
 repairs nothing, line by line, and keeps every `child.spawned` with `kind: child` in
 log order, once each. A fork is an independent session, not work the parent was
-waiting on, and is left out. A line that does not parse is skipped rather than failing
+waiting on, and is left out. So are the records a user fork copied from its source:
+they are history, and the sessions they name are the source's to settle. The fork's
+`session.created` tells them apart, because its `forked_from.seq` is the last record
+copied and what the fork spawns after that is its own; a log whose first record will
+not read cannot say it was a fork, and names every child it can read. A line that does
+not parse is skipped rather than failing
 the read: a crash ends the log in a torn line, and one corrupt record says nothing
 about the children around it, which may be the ones still running. A session with no
 log started nothing. The link is the parent's `child.spawned`, committed before the

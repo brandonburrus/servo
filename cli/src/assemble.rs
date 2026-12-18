@@ -1723,6 +1723,64 @@ pub(crate) mod tests {
         assert!(node.summary().reaped.is_empty());
     }
 
+    /// A session with one finished turn and a prompt blob on disk, which is what a
+    /// fork needs of its source.
+    fn finished_once(store: &SessionStore) -> SessionId {
+        let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+        let id = open.meta().id.clone();
+        let mut opening = created(&id);
+        if let servo_agent_sdk::EventPayload::SessionCreated {
+            system_prompt_blob, ..
+        } = &mut opening
+        {
+            *system_prompt_blob = open.write_blob(b"the prompt").expect("the prompt blob");
+        }
+        let emitter = servo_agent_core::Emitter::new(open.sink(Arc::new(DiscardEvents)));
+        emitter.commit(opening);
+        emitter.commit(servo_agent_sdk::EventPayload::UserMessage {
+            msg_id: servo_agent_sdk::MsgId::from("msg_1"),
+            content: Vec::new(),
+            steered: false,
+        });
+        emitter.commit(turn_started());
+        emitter.commit(servo_agent_sdk::EventPayload::TurnFinished {
+            turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+            reason: servo_agent_sdk::TurnReason::Completed,
+            stopped_by: None,
+        });
+        id
+    }
+
+    /// A fork copies the record that names its source's child, and the child is
+    /// still the source's: resuming the fork walks nothing below it, so the
+    /// command the child left running is left for the source's own resume, which
+    /// is the one whose log was waiting on it.
+    #[test]
+    fn a_fork_leaves_the_sessions_its_source_started_for_the_source() {
+        let (_dir, store) = temp_store();
+        let root = finished_once(&store);
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+        leave(&store, &child, vec![Reaped::Stopped { pid: 4242 }]);
+        let forked = store.fork(&root, None).expect("a fork of the whole log");
+
+        let mut recovery = Vec::new();
+        let below = settle_below(&store, &forked.id, &mut recovery);
+
+        assert!(
+            below.nodes.is_empty(),
+            "{} below the fork",
+            below.nodes.len()
+        );
+        assert!(recovery.is_empty(), "{recovery:?}");
+        assert!(
+            kept_pending(&store, &child),
+            "what the child left is still there for the source's resume"
+        );
+        let own = settle_below(&store, &root, &mut Vec::new());
+        assert_eq!(own.nodes.len(), 1, "the source still finds its child");
+    }
+
     /// The tree is walked all the way down: a grandchild is a session with its own
     /// `run/`, and the command it left running is the one still writing.
     #[test]

@@ -172,7 +172,8 @@ Tool-call/result pairing invariant: after step 5, every assistant `tool_call` id
 A fork is a new session copied from a stored one at a finished turn (`F7`). It is
 an ordinary session in its source's working directory, with its own directory,
 log, and lock, and nothing about it is special-cased by a listing, a resume, or
-recovery. `SessionStore::fork(source, turn)` makes one; `servo session fork` and
+recovery, except that a resume reads as its children only the `child.spawned` records
+the fork wrote itself. `SessionStore::fork(source, turn)` makes one; `servo session fork` and
 `SessionManager::fork` are that call, after the source prefix is resolved the way
 a resume resolves one.
 
@@ -201,9 +202,11 @@ a resume resolves one.
   copied result reads the fork's own file and a replay of a copied request verifies.
   `run/`, `dropped`, `reaped`, `jobs/`, and `bin/` are not copied: the fork has run
   nothing, its background jobs are its source's, and a resume rebuilds `bin/`.
-  Copied `child.spawned` records stay as history; a child still resumes through its
-  own `parent_id`, which names the source. The fork needs nothing from the source
-  once it is written, so it outlives a deleted source.
+  Copied `child.spawned` records stay as history: a child still resumes through its
+  own `parent_id`, which names the source, and a resume of the fork does not settle
+  it ([ADR-0027](../adr/0027-settle-descendants-on-resume.md)), because only the
+  records after the fork's `forked_from.seq` are children the fork started. The fork
+  needs nothing from the source once it is written, so it outlives a deleted source.
 - **The source is never written.** It is read the way the inspector reads it,
   without its lock, so a session another process is running can be forked and a
   torn tail is left where it is. The fork takes its own lock while it is written,

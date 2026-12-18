@@ -130,7 +130,8 @@ anything that can fail early. The sequence is:
    so a crash mid-pass preserves verdicts for groups already settled. Records
    unresolved for a day are dropped as `Unverified`. The same pass then walks
    the sessions this one started, found from its `child.spawned` records (forks
-   are independent sessions and are skipped), down to 255 levels. Each is
+   are independent sessions and are skipped, and so are the records a fork copied
+   from its source), down to 255 levels. Each is
    locked without waiting, reconciled the same way with its verdicts kept in its
    own `reaped` file, and read to see whether its last turn was left open. A
    session another process holds is left to that process, and Servo says so. A

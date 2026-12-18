@@ -24,8 +24,10 @@
   skip every session that has a parent; children stay listed and resume by id while the
   session that started them is stored. Breaking: `Session::resume` takes a
   `ResumeFindings`, `recovery_with` takes the descendants, `StoreError::NothingToResume`
-  is a struct variant, and `command.reaped` and `ReapedRecord` gain `session_id`. Amends
-  [ADR-0008](adr/0008-reconcile-an-orphaned-command.md) and
+  is a struct variant, and `command.reaped` and `ReapedRecord` gain `session_id`. A
+  resume of a user fork (`F7`) walks only the children the fork started itself, not the
+  `child.spawned` records it copied from its source, which are the source's to settle.
+  Amends [ADR-0008](adr/0008-reconcile-an-orphaned-command.md) and
   [ADR-0009](adr/0009-record-a-reaped-command-in-the-log.md).
 
 - Delivered `F14`, image and document inputs. A person's message can carry PNG, JPEG,

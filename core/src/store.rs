@@ -463,6 +463,15 @@ impl SessionStore {
     /// running. A fork is left out: it is an independent session, not work the
     /// parent was waiting on. A session with no log started nothing.
     ///
+    /// A user fork copies its source's records, `child.spawned` included, and the
+    /// ones it copied stay history: the sessions they name are the source's, and
+    /// the source is the session a resume settles them for. They are told apart by
+    /// the fork's `session.created`, whose `forked_from.seq` is the last record
+    /// copied; what the fork spawns after that is its own. A log whose first
+    /// record will not read cannot say it was a fork, and names every child it can
+    /// read: settling a child twice costs a lock, and skipping one that is still
+    /// running costs the workspace.
+    ///
     /// The cost is one read of the whole log, and a resume does it for every
     /// descendant. The upgrade path, if that ever matters, is a marker under
     /// `run/` written when the child is made.
@@ -474,6 +483,18 @@ impl SessionStore {
             Err(error) => return Err(StoreError::io(&path, error)),
         };
         const SPAWN: &[u8] = b"child.spawned";
+        let copied_through = bytes
+            .split(|byte| *byte == b'\n')
+            .next()
+            .and_then(|first| serde_json::from_slice::<Event>(first).ok())
+            .and_then(|event| match event.payload {
+                EventPayload::SessionCreated {
+                    forked_from: Some(from),
+                    ..
+                } => Some(from.seq),
+                _ => None,
+            })
+            .unwrap_or(0);
         let mut children = Vec::new();
         for line in bytes.split(|byte| *byte == b'\n') {
             // A log holds every reply the model wrote, and only a handful of its
@@ -485,6 +506,9 @@ impl SessionStore {
             let Ok(event) = serde_json::from_slice::<Event>(line) else {
                 continue;
             };
+            if event.seq.is_some_and(|seq| seq <= copied_through) {
+                continue;
+            }
             if let EventPayload::ChildSpawned {
                 child_id,
                 kind: ChildKind::Child,
@@ -2323,6 +2347,64 @@ mod tests {
                 child_spawned(3, &named("child_a"), Child),
             ]),
         );
+
+        assert_eq!(
+            store.children_of(&id).expect("the log reads"),
+            [named("child_a")]
+        );
+    }
+
+    /// A user fork copies its source's log, `child.spawned` records included, and
+    /// they stay history: the sessions they name belong to the source, so they are
+    /// the source's to settle. A fork that claimed them would stop what the
+    /// source's children left running and write the verdict into a log that was
+    /// never waiting on them.
+    #[test]
+    fn a_fork_does_not_claim_the_children_its_source_started() {
+        use servo_agent_sdk::ChildKind::Child;
+        let (_home, store) = store();
+        let (source, dir) = forkable(&store);
+        append(&dir, &jsonl(&[child_spawned(11, &named("child_a"), Child)]));
+        let forked = store.fork(&source, None).expect("a fork of the whole log");
+
+        assert_eq!(
+            store.children_of(&source).expect("the source's log reads"),
+            [named("child_a")]
+        );
+        assert_eq!(
+            store.children_of(&forked.id).expect("the fork's log reads"),
+            []
+        );
+    }
+
+    /// What the fork spawns after the cut is its own: the cut is where its history
+    /// ends, not where its children stop counting.
+    #[test]
+    fn a_fork_names_the_children_it_started_itself() {
+        use servo_agent_sdk::ChildKind::Child;
+        let (_home, store) = store();
+        let (source, dir) = forkable(&store);
+        append(&dir, &jsonl(&[child_spawned(11, &named("child_a"), Child)]));
+        let forked = store.fork(&source, None).expect("a fork of the whole log");
+        let own = store.dir(&forked.id).expect("the fork's directory");
+        append(&own, &jsonl(&[child_spawned(12, &named("child_b"), Child)]));
+
+        assert_eq!(
+            store.children_of(&forked.id).expect("the fork's log reads"),
+            [named("child_b")]
+        );
+    }
+
+    /// A log whose first record will not read cannot say it was a fork, and
+    /// leaving a running child unsettled costs more than looking at one twice, so
+    /// it keeps naming every child it can read.
+    #[test]
+    fn a_log_whose_first_record_will_not_read_names_every_child() {
+        use servo_agent_sdk::ChildKind::Child;
+        let (_home, store) = store();
+        let (id, dir) = leftover(&store);
+        append(&dir, b"not json at all\n");
+        append(&dir, &jsonl(&[child_spawned(2, &named("child_a"), Child)]));
 
         assert_eq!(
             store.children_of(&id).expect("the log reads"),
