@@ -62,6 +62,11 @@ fn the_model_drops_and_pins_its_own_context_and_a_resume_shows_the_same_view() {
 }
 
 #[test]
+fn every_request_extends_the_one_before_it_across_tool_rounds_and_a_resume() {
+    common::run("prompt-cache-prefix");
+}
+
+#[test]
 fn the_meter_speaks_once_when_the_window_reaches_half_full() {
     common::run("context-meter");
 }

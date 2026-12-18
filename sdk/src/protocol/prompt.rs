@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 
 /// What a prompt contribution may say about the session it is rendered into.
 ///
-/// The prompt is built once per session (tech spec A5), so every value here is
-/// fixed for the session's lifetime: a contribution that renders something
+/// The prompt is built at session start, resume, and `/reload` (tech spec A5), so
+/// every value here is fixed while a process holds the session: a contribution that renders something
 /// time-varying would make two sessions look different for no reason, and the
 /// prompt is hashed into `session.created`.
 ///
@@ -17,7 +17,9 @@ pub struct PromptEnv {
     pub arch: String,
     /// The root the session's commands run in.
     pub workspace_root: String,
-    /// The date the session started, as `YYYY-MM-DD`.
+    /// The date the prompt was rendered, as `YYYY-MM-DD`: the day the session
+    /// started, or the day it was last resumed or reloaded, because each of those
+    /// renders the prompt again.
     pub date: String,
 }
 

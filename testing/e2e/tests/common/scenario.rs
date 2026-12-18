@@ -85,6 +85,12 @@ pub struct Assert {
     pub body_not: Option<String>,
     /// The exact `Authorization` header the request must carry.
     pub authorization: Option<String>,
+    /// Whether the request must be the previous request with more after it: the
+    /// same tool schema and the same messages, in the same order, byte for byte
+    /// once parsed. This is what a provider's prompt cache reads, so a request
+    /// that fails it starts the cache cold. It needs an earlier request.
+    #[serde(default)]
+    pub extends_previous: bool,
 }
 
 /// One call the assistant asks for.
