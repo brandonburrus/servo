@@ -1920,6 +1920,20 @@ impl App {
     /// state of the next one.
     pub(crate) fn sent(&mut self, line: String) {
         self.history.push(&line).ok();
+        self.queue(line);
+    }
+
+    /// A turn a command sent for the person, shown in the dock as the line they
+    /// typed to run it.
+    ///
+    /// The line is already in recall from [`App::slashed`], and what the session
+    /// receives can be far longer than anything typed (a whole skill), so the dock
+    /// names the command and the transcript shows the turn once it starts.
+    pub(crate) fn sent_by_command(&mut self, line: String) {
+        self.queue(line);
+    }
+
+    fn queue(&mut self, line: String) {
         self.queued.push(line);
         // The session owes a turn from the moment it is accepted. Nothing else
         // says so until its `TurnStarted` arrives, and until then ctrl-c would
@@ -4015,6 +4029,35 @@ mod tests {
         let tools = tools(&app);
         assert_eq!(tools[0].output, "first", "the finished block is untouched");
         assert_eq!(tools[1].output, "second");
+    }
+
+    /// A turn a command sent for the person waits in the dock as the line that
+    /// ran the command, and recall already has that line from `slashed`.
+    #[test]
+    fn a_turn_sent_by_a_command_is_docked_as_its_line_and_not_recalled_twice() {
+        let mut app = app();
+        app.slashed("/review the diff");
+        app.sent_by_command("/review the diff".to_owned());
+        assert_eq!(app.queued, ["/review the diff"]);
+        assert!(
+            matches!(app.status, Status::Thinking),
+            "the session owes a turn from the moment it is sent"
+        );
+        assert_eq!(
+            app.history.entries(),
+            ["/review the diff"],
+            "the line is in recall once, from the command, not again from the turn"
+        );
+    }
+
+    #[test]
+    fn a_turn_sent_by_a_command_while_one_runs_leaves_the_status_alone() {
+        let mut app = app();
+        app.apply(started("t1"));
+        let before = app.status.busy();
+        app.sent_by_command("/review".to_owned());
+        assert!(before && app.status.busy());
+        assert_eq!(app.queued, ["/review"]);
     }
 
     #[test]

@@ -406,6 +406,13 @@ impl Interactive {
                                     // that was just put away.
                                     monitor = Monitor::default();
                                 }
+                                // What the command asked to send goes to the session
+                                // now on screen, the way a typed line would.
+                                for turn in shared.take_submitted() {
+                                    shared.app().sent_by_command(line.clone());
+                                    session.send(&turn).await?;
+                                    monitor.watch(Arc::clone(session));
+                                }
                                 dirty = true;
                             }
                             Action::Interrupt => {
@@ -646,6 +653,8 @@ async fn slash(
     let before = shared.app().blocks.len();
     if let Some(said) = caught(&name, command.run(args, shared, Arc::clone(session))).await {
         shared.app().failed(said, None);
+        // A command that failed has sent nothing, whatever it asked for first.
+        shared.take_submitted();
     }
     // A command can be the thing that changed the model, and the session is asked
     // rather than the log: a switch made before the first turn commits no
