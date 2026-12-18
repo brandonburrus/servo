@@ -515,10 +515,14 @@ async fn a_secret_store_that_cannot_be_read_fails_the_command_with_its_reason() 
 
 #[tokio::test]
 async fn a_server_that_fails_to_start_exits_1_with_what_it_wrote_to_stderr_and_is_not_retried() {
+    let log_dir = tempfile::tempdir().expect("a temporary directory");
+    let start_log = log_dir.path().join("starts");
     let harness = Harness::new(&user_config(json!({
-        "fixture": fixture(json!({ "env": { "FIXTURE_FAIL_START": "1" } }))
+        "fixture": fixture(json!({ "env": {
+            "FIXTURE_FAIL_START": "1",
+            "FIXTURE_START_LOG": start_log.display().to_string(),
+        } }))
     })));
-    let started = Instant::now();
 
     let ran = harness.run(&[]).await;
 
@@ -537,10 +541,13 @@ async fn a_server_that_fails_to_start_exits_1_with_what_it_wrote_to_stderr_and_i
         ran.stderr
     );
     assert!(ran.stderr.contains("\nhint: "), "{}", ran.stderr);
-    assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "took {:?}: a program that exits at once is not worth retrying",
-        started.elapsed()
+    // Counted rather than timed: a retry would add 3.5 seconds, but how long one start
+    // takes depends on the machine.
+    let starts = std::fs::read_to_string(&start_log).expect("the program ran");
+    assert_eq!(
+        starts.lines().count(),
+        1,
+        "a program that exits at once is not worth retrying"
     );
 }
 

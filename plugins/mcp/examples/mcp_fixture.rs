@@ -2,7 +2,9 @@
 //! process.
 //!
 //! Set `FIXTURE_FAIL_START` and it writes a line to stderr and exits with status 3
-//! before it speaks MCP, as a server with a broken setup does.
+//! before it speaks MCP, as a server with a broken setup does. Set `FIXTURE_START_LOG` to a
+//! path and every start appends a line to it first, so a test can count how many times the
+//! program was started without depending on how long that took.
 
 use std::sync::Arc;
 
@@ -13,6 +15,16 @@ mod server;
 
 #[tokio::main]
 async fn main() {
+    if let Some(log) = std::env::var_os("FIXTURE_START_LOG") {
+        use std::io::Write as _;
+        if let Ok(mut log) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+        {
+            let _ = writeln!(log, "started");
+        }
+    }
     if std::env::var_os("FIXTURE_FAIL_START").is_some() {
         eprintln!("fixture: refusing to start because FIXTURE_FAIL_START is set");
         std::process::exit(3);
