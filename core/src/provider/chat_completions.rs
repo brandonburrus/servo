@@ -762,8 +762,8 @@ fn excerpt(body: &[u8]) -> String {
     format!("{}…", &text[..end])
 }
 
-/// The most breakpoints a request may carry. Anthropic's documented limit; the
-/// placement below uses at most three, which leaves room for none to be wasted.
+/// The most breakpoints a request may carry: Anthropic's documented limit. The
+/// placement below uses at most three, one under it.
 const MAX_CACHE_MARKERS: usize = 4;
 
 /// Where a marked request carries its cache breakpoints, as indexes into the wire

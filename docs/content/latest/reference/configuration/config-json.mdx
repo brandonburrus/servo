@@ -168,6 +168,8 @@ plugins can register more `api` factories.
 }
 ```
 
+A provider ignores a breakpoint on a prefix shorter than its minimum cacheable length, which the gateways document as between 512 and 4096 tokens depending on the model, so a short session caches nothing in `markers` mode either.
+
 Markers live on the wire only. The session log records that a request was marked, never the markers, and `servo session inspect request` builds them again. Gateways differ in what they accept: the ones this was written against document markers on system and user text, and do not say whether a tool result can carry one, so `markers` is opt-in. LiteLLM notes that a marker on a Gemini request takes that prefix out of Gemini's own implicit cache, so leave those endpoints on `prefix`. A mode other than the three is an error naming the key. `caching.read_per_mtok` and `caching.write_per_mtok` are rejected until pricing ships.
 
 ### Context window

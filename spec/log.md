@@ -1,5 +1,21 @@
 # Log
 
+## 2026-12-18
+
+- Implemented prompt caching (`F102`, `S346`–`S351`): `providers.<name>.caching.mode`
+  and the model's own override choose how an endpoint's cache is fed (`prefix`,
+  `markers`, `none`), `markers` puts `cache_control` breakpoints on at most three
+  messages and `model.request.cache_markers` records the fact so a replay builds the
+  same bytes, `Usage` gains `cache_write_tokens` read from the three spellings
+  gateways use, and everything that rewrites the prefix says so where it happens
+  unless the mode is `none`. The mock endpoint's `extends_previous` assertion holds
+  every request to the previous one through tool rounds and a resume. Hit rate and
+  discounted cost moved to the cost surfaces of `F12` (`S31`, `S74`, `S328`,
+  `S330`), because a surface the model reads cannot show whether a request hit
+  without breaking `S350`. The `messages` api hint now names `F9`/`S23`, and the
+  prompt's `date` is documented as the day it was rendered, which a resume renders
+  again.
+
 ## 2026-12-17
 
 - Fixed review findings on model-managed context and compaction: a summary is redacted
