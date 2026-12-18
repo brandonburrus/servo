@@ -2861,6 +2861,7 @@ fn record_reaped(emitter: &Emitter, reaped: &[Reaped]) {
             pid,
             outcome,
             reason,
+            session_id: None,
         });
     }
 }
@@ -9426,6 +9427,7 @@ mod tests {
             pid: 7,
             outcome: servo_agent_sdk::ReapOutcome::Stopped,
             reason: None,
+            session_id: None,
         });
         emitter.commit(servo_agent_sdk::EventPayload::ContextEdit {
             op: servo_agent_sdk::ContextOp::Pin,

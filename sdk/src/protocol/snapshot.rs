@@ -38,6 +38,9 @@ pub struct ReapedRecord {
     pub outcome: ReapOutcome,
     /// Why nothing was signalled, when nothing was.
     pub reason: Option<String>,
+    /// The descendant session the group belonged to, when a resumed session
+    /// settled it on that session's behalf; `None` for the session's own command.
+    pub session_id: Option<SessionId>,
 }
 
 /// One `context.edit` the log recorded, in the shape a context policy reads it.
