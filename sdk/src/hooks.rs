@@ -20,6 +20,7 @@ use crate::protocol::{
 use async_trait::async_trait;
 
 use crate::Result;
+use crate::session::SessionHandle;
 
 /// One plugin's answer to one point of the loop.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -137,6 +138,20 @@ impl SessionState {
         Self::default()
     }
 
+    /// Hand every plugin's context a handle on the session the hooks run in.
+    ///
+    /// It is the same handle a command running in that session is given, so a hook
+    /// can start a child or edit the context the way a command can. A host that has
+    /// no such handle never sets one, and [`SessionCtx::session`] answers `None`.
+    pub fn set_session_handle(&self, session: Option<Arc<dyn SessionHandle>>) {
+        *lock(&self.cells.session) = session;
+    }
+
+    /// Say where a plugin's warnings go: called with the plugin's id and the text.
+    pub fn set_warner(&self, warner: WarnFn) {
+        *lock(&self.cells.warner) = Some(Warner(warner));
+    }
+
     /// Record the context window of the model the session asks now, in tokens,
     /// or that it is unknown.
     ///
@@ -192,6 +207,25 @@ impl SessionCtx {
     #[must_use]
     pub fn context_window(&self) -> Option<u64> {
         Some(self.state.context_window.load(Ordering::Relaxed)).filter(|tokens| *tokens > 0)
+    }
+
+    /// The session the hooks run in, as a command running there would hold it.
+    ///
+    /// Absent when the host has no handle to give. A hook runs in the session's own
+    /// turn, so [`ask`](SessionHandle::ask) and the driving calls are refused for the
+    /// same reason a command's are; `spawn`, `context`, and `edit_context` work.
+    #[must_use]
+    pub fn session(&self) -> Option<Arc<dyn SessionHandle>> {
+        lock(&self.state.session).clone()
+    }
+
+    /// Tell the person something about this plugin's work, as a `warning` the log
+    /// records. Dropped when the host has nowhere to put it.
+    pub fn warn(&self, message: &str) {
+        let warner = lock(&self.state.warner).clone();
+        if let Some(warner) = warner {
+            (warner.0)(&self.plugin, message);
+        }
     }
 
     /// The id of the plugin this context is tagged with.
@@ -261,6 +295,23 @@ struct StateMap {
     /// The model's context window, shared by every plugin because it is the
     /// session's fact and not any plugin's. Zero is unknown.
     context_window: AtomicU64,
+    /// The handle a hook may use on its own session, when the host gave one.
+    session: Mutex<Option<Arc<dyn SessionHandle>>>,
+    /// Where a plugin's warnings go.
+    warner: Mutex<Option<Warner>>,
+}
+
+/// How the host takes a plugin's warning: the plugin's id, then the text.
+pub type WarnFn = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
+/// A plugin's warning channel, which has no useful `Debug` of its own.
+#[derive(Clone)]
+struct Warner(WarnFn);
+
+impl fmt::Debug for Warner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Warner")
+    }
 }
 
 /// The point of the loop a hook is being asked at, and what it may change there.
@@ -450,6 +501,28 @@ mod tests {
             first.context_window(),
             None,
             "a switch to an unknown window"
+        );
+    }
+
+    /// A hook has no handle on a session that did not give it one, and a warning
+    /// has nowhere to go until the host says where.
+    #[test]
+    fn a_context_has_no_session_and_no_warning_channel_until_the_host_sets_them() {
+        let state = SessionState::new();
+        let ctx = state.ctx(&SessionId::from("sess_1"), "/work".as_ref(), "compaction");
+        assert!(ctx.session().is_none());
+        ctx.warn("dropped on the floor");
+
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&heard);
+        state.set_warner(Arc::new(move |plugin: &str, message: &str| {
+            sink.lock().unwrap().push(format!("{plugin}: {message}"));
+        }));
+        ctx.warn("the window is unknown");
+        assert_eq!(
+            *heard.lock().unwrap(),
+            ["compaction: the window is unknown"],
+            "tagged with the plugin the context was minted for"
         );
     }
 

@@ -64,7 +64,7 @@ pub use frontend::{
 };
 pub use hooks::{
     BashCall, BashOutput, EndReason, Hook, HookEvent, HookOutcome, RegisteredHook, SessionCtx,
-    SessionState,
+    SessionState, WarnFn,
 };
 pub use manager::{
     CreateOpts, ListFilter, Listing, Opened, Presentation, ResumeOpts, ResumeTarget,
@@ -89,6 +89,6 @@ pub use sandbox::{
 };
 pub use secrets::{Redaction, Redactor, SecretEntry, SecretStore, SecretValue, StreamRedaction};
 pub use session::{
-    ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, EventStream, ModelInfo, ReasoningInfo,
+    ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, EventStream, ModelInfo, ModelRole, ReasoningInfo,
     ReloadReport, SessionHandle, Spawned, StreamItem, TurnOutcome,
 };

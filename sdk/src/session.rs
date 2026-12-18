@@ -58,6 +58,30 @@ impl CommandFilter {
     }
 }
 
+/// Which of the configured model roles a child asks, when its spec names no model.
+///
+/// A role is the config's own: `model.summarizer` is the model for summarizing,
+/// and falls back to the default role when the config does not set one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModelRole {
+    /// The model the spawning session asks.
+    #[default]
+    Default,
+    /// The `model.summarizer` role.
+    Summarizer,
+}
+
+impl ModelRole {
+    /// The name the config and the log spell the role with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Summarizer => "summarizer",
+        }
+    }
+}
+
 /// What a plugin asks for when it starts a session of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChildSpec {
@@ -70,6 +94,8 @@ pub struct ChildSpec {
     /// The model the child asks, when it is not the one this session uses. The
     /// name is the `provider/model` form config uses.
     pub model: Option<String>,
+    /// The configured role the child's model comes from when `model` names none.
+    pub model_role: ModelRole,
     /// Which commands the child may see and run.
     pub commands: CommandFilter,
     /// The directory the child works in, when it is not the parent's.
@@ -88,6 +114,7 @@ impl ChildSpec {
             task: task.into(),
             system_prompt: None,
             model: None,
+            model_role: ModelRole::Default,
             commands: CommandFilter::All,
             cwd: None,
             max_depth: DEFAULT_MAX_DEPTH,
@@ -105,6 +132,14 @@ impl ChildSpec {
     #[must_use]
     pub fn with_model(mut self, model: impl Into<String>) -> Self {
         self.model = Some(model.into());
+        self
+    }
+
+    /// Ask the child's turns of a configured role rather than the spawning
+    /// session's model. A `with_model` still outranks it.
+    #[must_use]
+    pub fn with_model_role(mut self, role: ModelRole) -> Self {
+        self.model_role = role;
         self
     }
 
@@ -272,6 +307,18 @@ pub trait SessionHandle: Send + Sync {
         ))
     }
 
+    /// The messages `ids` name, as text a model can read: each with its id and
+    /// role, and for an assistant message the calls it made and their results.
+    ///
+    /// This is what a plugin that summarizes context reads, since `context` reports
+    /// sizes and not content. Long results are shortened. A handle that cannot say
+    /// answers with an error.
+    async fn context_text(&self, _ids: &[crate::protocol::MsgId]) -> Result<String> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot read its context".to_owned(),
+        ))
+    }
+
     /// Explicitly reload config, plugins, the prompt, and session wiring for
     /// later turns.
     ///
@@ -430,6 +477,15 @@ mod tests {
         let filter = CommandFilter::Except(vec!["job".to_owned()]);
         assert!(!filter.allows("job"));
         assert!(filter.allows("hello"));
+    }
+
+    #[test]
+    fn a_child_spec_asks_the_default_role_until_told_otherwise() {
+        let spec = ChildSpec::new("summarize this");
+        assert_eq!(spec.model_role, ModelRole::Default);
+        let summarizer = spec.with_model_role(ModelRole::Summarizer);
+        assert_eq!(summarizer.model_role, ModelRole::Summarizer);
+        assert_eq!(summarizer.model, None, "a role is not a named model");
     }
 
     #[test]
