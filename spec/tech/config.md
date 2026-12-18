@@ -424,7 +424,10 @@ owning roadmap item; they are not accepted early.
   },
 
   // PLANNED plugin/built-in entries (top-level, user-only until project trust).
-  "budgeting": { "limits": {}, "reminder": {} },
+  // shipped (F12): `limits` caps the whole session (a resume carries what the log
+  // holds); `predictive_stopping` (default true) refuses a request whose own input
+  // would cross `tokens` or `cost`. `reminder` is PLANNED (S373): refused until it ships.
+  "budgeting": { "limits": { "turns": 10, "requests": 200, "tokens": 2000000, "cost": 5.0 }, "predictive_stopping": true },
   "context": {},        // shipped: takes no settings, only `disabled`/`hook_timeout_s`
   "compaction": { "auto": false, "auto_threshold_percent": 80 }, // shipped (F11): and `hook_timeout_s`, default 120
   "hooks": { "handlers": [] },
@@ -466,8 +469,20 @@ Future domains, owned by existing roadmap slices, are:
   unit: SI `KB`/`MB`/`GB`/`TB` (powers of 1000) or IEC `KiB`/`MiB`/`GiB`/`TiB`
   (powers of 1024), such as `"10mb"` or `"100KiB"`. Bare numbers are rejected; the
   proposed default is `"32GiB"`.
-- **Plugins and built-ins** (`F33`/`F48`/`F53`/...): `budgeting.limits` (no limits
-  means unbounded) and `budgeting.reminder`, `compaction.auto` (default `false`)
+- **Plugins and built-ins** (`F12`/`F33`/`F48`/`F53`/...): `budgeting.limits` and
+  `budgeting.predictive_stopping` (both ship with `F12`; `budgeting.reminder` is
+  planned under `S373` and refused until it ships). `limits` takes `turns`,
+  `requests`, and `tokens` as whole numbers of at least 1, and `cost` as a finite
+  number above 0 in USD; a key left out is unbounded, and with none set the plugin
+  registers no hooks. They count the whole session: `turns` are Servo turns that
+  sent at least one model request, `requests` are model rounds (a retry of one round
+  is not another), `tokens` are input plus output as the provider reports them,
+  and `cost` is priced per request at `providers.*.pricing` (a request on a model
+  with no price adds nothing to `cost`, and a warning names the model once).
+  `predictive_stopping` (boolean, default `true`) also refuses a request whose
+  estimated input alone would cross `tokens` or `cost`; with it off, a request is
+  refused only after a limit is reached. A value outside these ranges, or a key
+  the plugin does not have, stops the build naming the key. `compaction.auto` (default `false`)
   with `compaction.auto_threshold_percent` (integer 1–100, default `80`, percentage
   of the resolved model's context window, used only when `auto` is true; both ship
   with `F11` and a value outside the range stops the build naming the key),

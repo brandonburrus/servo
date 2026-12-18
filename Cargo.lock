@@ -2821,6 +2821,7 @@ dependencies = [
  "nix 0.31.4",
  "serde_json",
  "servo-agent-core",
+ "servo-agent-plugin-budgeting",
  "servo-agent-plugin-compaction",
  "servo-agent-plugin-context",
  "servo-agent-plugin-context-files",
@@ -2891,6 +2892,18 @@ version = "0.6.0"
 dependencies = [
  "async-trait",
  "servo-agent-sdk",
+ "tokio",
+]
+
+[[package]]
+name = "servo-agent-plugin-budgeting"
+version = "0.6.0"
+dependencies = [
+ "async-trait",
+ "serde",
+ "serde_json",
+ "servo-agent-sdk",
+ "tempfile",
  "tokio",
 ]
 

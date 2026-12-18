@@ -1,0 +1,128 @@
+---
+type: Architecture Decision Record
+title: "ADR-0025: Publish the budgeting plugin as the eleventh crate, and let it rebuild its totals from the session log"
+description: Publish servo-agent-plugin-budgeting because the CLI links it, and settle how a plugin learns prices, the model in use, and what a resumed session already spent.
+tags: [spec, adr]
+status: draft
+generated: { by: "claude-code/sonnet-5-5", at: "2026-12-18T00:00:00Z" }
+---
+
+# ADR-0025: Publish the budgeting plugin as the eleventh crate, and let it rebuild its totals from the session log
+
+**Status**: Proposed
+**Date**: 2026-12-18
+**Deciders**: @brandonburrus
+**Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0016](0016-publish-the-sandbox-plugin.md) · [ADR-0020](0020-publish-the-context-and-compaction-plugins.md) · [ADR-0022](0022-publish-the-context-files-plugin.md) · [ADR-0024](0024-publish-the-skills-plugin.md)
+
+## Context
+
+Servo has no spend or length cap: a model that keeps calling tools runs until a
+person interrupts it ([quality](../tech/quality.md)). `F12` adds one as a plugin,
+because the loop is fixed ([ADR-0003](0003-fixed-loop-drivable-sessions.md)) and a
+plugin can already end a turn by returning `Stop` from a `TurnStart` or
+`ModelRequest` hook. Three things the plugin needs, the contract could not yet
+carry.
+
+- **What a model costs.** A cost limit needs a price per model, and the config now
+  states one (`providers.<id>.pricing`, `F12`/`S31`). A hook sees a request and a
+  reply, not the config.
+- **Which model a request goes to.** A reply carries usage but not a model, and a
+  session can switch models, so pricing a reply needs the model the session is on
+  when it arrives.
+- **What a resumed session already spent.** A hook's state lives in memory and ends
+  with the process. A cap that counted only the current process would let a
+  session at its limit run again by being resumed.
+
+The CLI links the plugin unconditionally, so `servo-agent` has a path dependency a
+registry package cannot resolve unless the plugin is on crates.io, as with
+[ADR-0013](0013-publish-the-secrets-plugin.md) and
+[ADR-0024](0024-publish-the-skills-plugin.md).
+
+## Decision
+
+Publish `servo-agent-plugin-budgeting` as the eleventh crate, and give plugins the
+prices and the model additively.
+
+- **Published set:** `servo-agent-plugin-budgeting` sets `publish = true`, keeps the
+  `servo-agent` prefix, the FSL-1.1-MIT license, and its own `LICENSE.md`, and
+  depends only on `servo-agent-sdk` among workspace crates. It publishes after
+  `servo-agent-plugin-skills` and before `servo-agent`; `scripts/publish-crates.sh`
+  and the release skill carry the eleven-crate list. The release procedure in
+  [ADR-0014](0014-local-releases-with-the-release-skill.md) is otherwise unchanged.
+- **Prices:** `HostContext::pricing()` returns the `PriceTable` the host built from
+  the config, empty when none is stated. The plugin takes it when it registers, so
+  a price change reaches a session with a reload, as every other setting does.
+- **The model:** `SessionCtx::model()` returns the provider and model the session
+  asks now, kept current by the host across a model switch and a reload.
+- **Totals from the log:** the plugin reads `<servo_home>/sessions/<id>/events.jsonl`
+  once, at a session's first turn or request, and counts the requests the log
+  records. That file is the documented session-files format, so the plugin reads a
+  published contract, not core's internals. A cap holds across a resume because the
+  log is the one record that survives the process. A fork starts with a copy of its
+  source's records, so the records the copy carries are not the fork's spend and
+  are skipped, by the `seq` the fork's `session.created` names.
+- **A stop is a plugin `Stop`:** the loop stays fixed. The plugin ends a turn from
+  `TurnStart`, and a request from `ModelRequest` at a priority after the plugins
+  that rewrite the request, so it measures what will be sent. Core already records
+  `turn.finished { reason: stopped, stopped_by }` and the surfaces already say who
+  stopped the turn.
+- **Fail closed:** a log that cannot be read stops the turn with the reason, rather
+  than letting a spend cap lapse because its input was unreadable. A missing log is
+  a session that has not started, and counts as nothing. A torn last line, which a
+  crash leaves, is ignored; corruption anywhere else is an error.
+- **Limits:** `turns` (Servo turns that sent a request), `requests` (model rounds),
+  `tokens` (input plus output), and `cost` (USD at the configured prices), each
+  optional. With none set the plugin registers no hook, so an install that never
+  asked for a cap is unbounded, as before. `predictive_stopping` (default on)
+  refuses a request whose estimated input would cross `tokens` or `cost`; output is
+  unknowable before the reply, so a limit can still be overshot by one reply.
+
+## Alternatives Considered
+
+### Count in memory and ask the host for the history on a resume
+
+- **Pros:** No file read in a hook.
+- **Cons:** A new host API for a number the log already holds, and a second source
+  of truth that can drift from it.
+- **Why rejected:** The log is authoritative and already documented
+  ([sessions](../tech/sessions.md)).
+
+### Put the cap in core
+
+- **Pros:** No new crate, and exit handling is local.
+- **Cons:** Core would hold pricing and policy, and every install would carry a
+  limit mechanism its owner may never use.
+- **Why rejected:** Capabilities arrive as removable plugins
+  ([ADR-0001](0001-single-bash-tool-progressive-disclosure.md)).
+
+### Stop only after a limit is reached
+
+- **Pros:** No estimate of a request's size, so no false stops.
+- **Cons:** A request that would cross a cap by a large margin is sent anyway.
+- **Why rejected:** The estimate is a floor on a certain cost, so refusing on it is
+  right when it is over; the setting turns it off for an owner who prefers the
+  other trade.
+
+## Consequences
+
+- **Easier:** An owner can cap a session, and a resumed session cannot reset its
+  cap by restarting.
+- **Harder:** There are eleven crates to publish and hold in step on each bump. The
+  first hook of a session does a blocking file read, so the manifest asks for a
+  longer hook timeout than the default. A hook that faults turns enforcement off
+  for the rest of the session, recorded as `plugin.error`.
+- **Follow-ups:** A turn the plugin stops should end a headless run with exit code
+  `4`, and a trusted project may tighten but not loosen a budget. Both are later
+  commits of the same change.
+
+## Revisit When
+
+- The log grows large enough that the first read is slow, which asks for a read off
+  the runtime thread or a running total kept beside the log.
+- Child sessions (a summarizer, subagents) must count against their parent, which
+  asks for a roll-up the per-session log does not give.
+- Cache pricing (`F102`) changes how input tokens are priced.
+
+## Related
+
+[ADR-0003](0003-fixed-loop-drivable-sessions.md) · [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0024](0024-publish-the-skills-plugin.md) · [Tech spec: Config](../tech/config.md) · [Tech spec: Plugin system](../tech/plugin-system.md) · [Tech spec: Sessions](../tech/sessions.md) · [Roadmap: F12](../ROADMAP.md)

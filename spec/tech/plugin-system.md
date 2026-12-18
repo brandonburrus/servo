@@ -516,7 +516,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `context` | servo-agent-plugin-context | `context` command (`usage`, `drop`, `summarize`, `pin`, `unpin`), `core.edits` context policy, `ModelResponse` usage hook and `ToolAfter` meter hook |
 | `agents` | servo-plugin-agents | `agent` command (subagents) |
 | `btw` | servo-plugin-btw | `/btw` slash command |
-| `budgeting` | servo-plugin-budgeting | `TurnStart`/`ModelRequest` hooks, `/cost` |
+| `budgeting` | servo-agent-plugin-budgeting | `TurnStart`/`ModelRequest`/`ModelResponse` hooks; registers none when no `budgeting.limits` key is set |
 | `hooks` | servo-plugin-hooks | User script hooks from config |
 | `checkpoint` | servo-plugin-checkpoint | `ToolAfter` snapshots, `/undo` |
 | `anthropic`, `openai-responses` | own crates | Providers |
