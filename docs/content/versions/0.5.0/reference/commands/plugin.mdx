@@ -1,0 +1,106 @@
+---
+title: servo plugin
+description: "List the plugins compiled into this build, enable or disable one, and see every contribution each makes."
+order: 30
+---
+
+`servo plugin` shows what this build of Servo installs and lets you turn optional
+plugins on or off in your user config. Use it to confirm which plugins are
+compiled in, which ones your settings turned off, and what each one adds to a
+session.
+
+## Synopsis
+
+```text
+servo plugin [ls]
+servo plugin enable <name> [--json]
+servo plugin disable <name> [--json]
+```
+
+Without a subcommand it lists the plugins, the same output as `servo plugin ls`.
+
+## `servo plugin ls [--json]`
+
+Lists every plugin linked into the build, in load order, including plugins that
+are configured off. The table shows the id, version, state, commands, hooks,
+prompts, slash commands, frontends, secret stores, redactors, providers,
+executors, context policies, external commands, and description. `on (required)` marks a plugin the build
+cannot run without; `off` means user settings disabled it.
+
+`--json` prints one JSON object per line:
+
+```json
+{"id":"core","version":"0.2.0","description":"…","enabled":true,"required":true,"commands":[],"hooks":[],"prompts":[{"id":"base","order":0}],"slash_commands":[],"frontends":[],"secret_stores":[],"redactors":[],"executors":["none"],"providers":["chat_completions"],"context_policies":["identity"],"external_commands":[]}
+```
+
+| Field | Notes |
+|---|---|
+| `id`, `version`, `description` | From the plugin manifest. |
+| `enabled` | False when the plugin's top-level settings block sets `disabled: true`. Required plugins cannot be disabled. |
+| `required` | True for `core` and `headless`. |
+| `commands` | Model-facing command names, in registration order. Empty when the plugin is disabled. |
+| `hooks` | One entry per registered hook: `point` (wire name) and `priority`. |
+| `prompts` | One entry per prompt contribution: `id` and `order`. |
+| `slash_commands` | Slash-command names. |
+| `frontends` | Frontend ids. |
+| `secret_stores`, `redactors` | Secret-store and redactor ids. |
+| `executors` | Executor ids (`sandbox.mode` values). |
+| `providers` | Provider `api` ids. |
+| `context_policies` | Context-policy ids. |
+| `external_commands` | External executable command names. |
+
+A disabled plugin still appears, with empty contribution lists. Listing asks it
+to register, discarding what it contributes, only to learn whether it supplies a
+frontend and so takes a new session to turn on.
+
+## `servo plugin enable <name>` and `servo plugin disable <name>`
+
+`enable` removes `<name>.disabled` from your user config; `disable` sets it to
+`true`. The write is a surgical JSONC edit: comments, formatting, trailing commas,
+and unrelated settings are preserved. A symlinked config stays a link: its target
+is what gets written. It writes atomically through a temporary
+file and rename, creates missing directories and files with private modes, and
+preserves an existing file's mode. Concurrent edits take turns on a `.lock` file
+beside the config, so neither drops the other's change. Enabling a plugin that is not mentioned in the
+file leaves the file absent rather than creating one.
+
+Both are hidden from agent help and refused inside bash tool calls
+(`SERVO_BASH`), so only a person changes which plugins load. `servo plugin ls`
+stays available there.
+
+Refusals happen before the file is touched:
+
+- A name this build does not have is refused instead of creating a dead config
+  entry.
+- A required plugin (`core`, `headless`) cannot be disabled.
+- Disabling the active frontend plugin, or a plugin providing the session's
+  selected provider `api` or executor id (`sandbox.mode`) is
+  refused, naming what the session depends on. A plugin that supplies the
+  context policy in use is not: the host falls back to the next policy.
+- Disabling the plugin that supplies the secret store is refused while a
+  provider in use (the session's, the configured default, or a summarizer or
+  decision role) reads its key from it. A provider whose key comes from an
+  environment variable (`api_key_env` or `SERVO_API_KEY_ENV`) does not.
+- The resulting plugin set is validated against the config before writing.
+
+A successful toggle prints the plugin's resulting row and a line naming where the
+config was written and when the change applies:
+
+- `after /reload` for a plugin whose contributions do not include a frontend;
+- `next session` for a plugin that owns a frontend.
+
+`--json` prints one JSON object with the listing fields plus `config_path`,
+`changed`, and `apply`. If enabling succeeds but the resulting set cannot load,
+the command reports that the config was written and shows the error. Unknown and
+refused operations print the standard `Error:`/`Hint:` pair and exit with status
+`2`.
+
+The same operations are available inside the TUI as
+[`/plugin`](/reference/slash-commands/plugin/).
+
+## Related
+
+- [Plugins](/docs/concepts/plugins/)
+- [Plugin architecture](/docs/architecture/plugin-architecture/)
+- [Plugin SDK reference](/reference/plugin-sdk/)
+- [Slash command `/plugin`](/reference/slash-commands/plugin/)
