@@ -1,0 +1,202 @@
+---
+title: servo mcp
+description: "List the MCP servers this install is configured with, see their tools, add or remove a server, and log in to a remote one."
+order: 35
+---
+
+`servo mcp` manages the MCP servers the `mcp` plugin connects to. Each configured
+server becomes one command, `mcp-<name>`, and its tools are subcommands of it. This
+command reads and edits that configuration, and shows what each server offers
+without starting a session.
+
+## Synopsis
+
+```text
+servo mcp [ls] [--json]
+servo mcp tools <name> [--json]
+servo mcp add <name> [--scope user|project] [--description TEXT]
+              [--env KEY=VALUE]... [--env-secret KEY=SECRET]... -- <command> [args...]
+servo mcp add <name> --type http|sse --url URL [--scope user|project] [--description TEXT]
+              [--header NAME=VALUE]... [--header-secret NAME=SECRET]...
+              [--oauth-client-id ID] [--oauth-client-secret SECRET]
+              [--oauth-scope SCOPE]... [--oauth-callback-port PORT]
+servo mcp rm <name> [--scope user|project]
+servo mcp login <name>
+```
+
+Without a subcommand it lists the servers, the same output as `servo mcp ls`.
+`list` is an alias of `ls`, and `remove` and `delete` are aliases of `rm`.
+
+## `servo mcp ls [--json]`
+
+Connects to every configured server in parallel, waiting at most ten seconds for
+each, then closes them again. It prints one row per definition:
+
+```text
+NAME    TYPE   SCOPE    STATUS       TOOLS  SOURCE
+github  stdio  user     ready        12     /home/me/.servo/config.json
+linear  http   user     needs login  -      /home/me/.servo/config.json
+docs    http   project  ready        4      /work/app/.servo.json
+```
+
+| Column | Meaning |
+|---|---|
+| `NAME` | The server's name. |
+| `TYPE` | `stdio`, `http` (Streamable HTTP), or `sse` (legacy HTTP+SSE). |
+| `SCOPE` | `user` for the user config, `project` for a `.servo.json`. |
+| `STATUS` | `ready`, `needs login`, `failed: <reason>`, or `shadowed by <file>`. |
+| `TOOLS` | How many tools a ready server offers, otherwise `-`. |
+| `SOURCE` | The file that defines it. |
+
+A name defined in more than one file is in effect from the file nearest the working
+directory, with a project file beating the user config. The definitions that lose are
+listed after the one that won, as `shadowed by <file>`. A server that fails to start or
+answer is a row with its reason, not a failed command: `ls` still exits 0. A long
+reason is cut to fit its cell, and `--json` carries it whole.
+
+A project that is not trusted contributes no servers. `ls` says so on stderr, naming the
+project and the `servo trust grant` command that would include it.
+
+`--json` prints one array of objects:
+
+```json
+[
+  {
+    "name": "github",
+    "type": "stdio",
+    "scope": "user",
+    "source": "/home/me/.servo/config.json",
+    "status": "ready",
+    "tools": 12
+  },
+  {
+    "name": "linear",
+    "type": "http",
+    "scope": "user",
+    "source": "/home/me/.servo/config.json",
+    "status": "needs_login"
+  }
+]
+```
+
+| Field | Notes |
+|---|---|
+| `name`, `type`, `scope`, `source` | As in the table. `source` is the file's path. |
+| `status` | One of `ready`, `failed`, `needs_login`, `shadowed`. |
+| `tools` | The tool count, for `ready` rows. |
+| `error` | The whole failure reason, for `failed` rows. |
+| `shadowed_by` | The file whose definition is in effect, for `shadowed` rows. |
+
+## `servo mcp tools <name> [--json]`
+
+Connects to one server and lists its tools the way `mcp-<name>` does: each tool's
+name, two spaces, and the first line of its description, cut to 100 characters. A
+server that offers none says so.
+
+`--json` prints an array of `{name, title?, description?, input_schema}` objects,
+where `input_schema` is the tool's JSON Schema and `title` and `description` are left
+out when the tool has none.
+
+A name nothing defines exits 2 and lists the names that are defined. A server that
+cannot be started or reached, or that needs a login, prints the `Error:` and `Hint:`
+lines and exits 1, because it is the server that failed and not the way it was asked
+about.
+
+## `servo mcp add <name> ...`
+
+Writes `mcp.servers.<name>` with a surgical JSONC edit: comments, formatting, and
+unrelated settings are preserved, and the write is atomic. The entry is validated
+exactly as it will be read back before anything is written, so a name or a flag the
+plugin would refuse never reaches the file. A name already defined in the target file
+is refused with a hint to remove it first.
+
+A program after `--` makes a stdio server; the program is resolved on `PATH` and its
+arguments are passed unchanged:
+
+```sh
+servo mcp add github --env-secret GITHUB_PERSONAL_ACCESS_TOKEN=github-pat -- github-mcp-server stdio
+```
+
+`--url` makes a remote server, `http` unless `--type sse` says otherwise:
+
+```sh
+servo mcp add linear --url https://mcp.linear.app/mcp
+```
+
+| Flag | Applies to | Meaning |
+|---|---|---|
+| `--scope user\|project` | all | Where to write it. `user` (the default) is the user config. `project` is the trusted project root's `.servo.json`, created when absent. |
+| `--description TEXT` | all | The server's line in the command index, sixty words at most. |
+| `--type stdio\|http\|sse` | all | The transport. `stdio` by default, or `http` when `--url` is given. |
+| `--env KEY=VALUE` | stdio | Set an environment variable for the program. Repeatable. |
+| `--env-secret KEY=SECRET` | stdio | Set one from a stored secret. Repeatable. |
+| `--url URL` | `http`, `sse` | The server's address. |
+| `--header NAME=VALUE` | `http`, `sse` | Send a header with every request. Repeatable. |
+| `--header-secret NAME=SECRET` | `http`, `sse` | Send a header whose value is a stored secret. Repeatable. |
+| `--oauth-client-id ID` | `http`, `sse` | Use a pre-registered OAuth client. |
+| `--oauth-client-secret SECRET` | `http`, `sse` | The stored secret holding that client's secret. |
+| `--oauth-scope SCOPE` | `http`, `sse` | Ask for an OAuth scope. Repeatable. |
+| `--oauth-callback-port PORT` | `http`, `sse` | Listen for the login callback on this port, from 1024 to 65535. |
+
+A value is split at the first `=`, so `--env DSN=host=a` sets `DSN` to `host=a`. A key
+may be given once across `--env` and `--env-secret`, and across `--header` and
+`--header-secret`. A flag that does not fit the transport is refused naming the key.
+
+No flag takes a secret value. `--env-secret`, `--header-secret`, and
+`--oauth-client-secret` take the *name* of a secret that [`servo secret set`](/reference/commands/secret/)
+stores, and the config holds only that reference.
+
+Writing to a project needs the project to be trusted. In an untrusted project the
+command exits 2 with a hint to run [`servo trust grant`](/reference/commands/trust/),
+and nothing is written. Granting trust to a project that defines servers lets their
+programs run on the host, outside the sandbox.
+
+The command prints where the entry went and that the server starts with the next
+session, or after `/reload` in a running one.
+
+## `servo mcp rm <name> [--scope user|project]`
+
+Removes the entry from the given scope, `user` by default. In project scope that is the
+nearest project file that defines it. A name the scope does not define is refused,
+naming where it is defined.
+
+When the removal leaves no file defining the name, the server's stored OAuth login is
+deleted too, and the command says so. A stdio server has no login, so removing one does
+not touch the secret store. If the entry was removed but the store could not delete the
+login, the command reports that and exits 1.
+
+## `servo mcp login <name>`
+
+Runs the OAuth flow for an `http` or `sse` server that answered with a request for
+authorization: it prints the authorization URL, opens it in the browser, waits for the
+callback on `127.0.0.1`, and stores the credentials in the secret store as
+`mcp/<name>`. It prints the scopes the server granted. A stdio server has no login and
+is refused with exit 2.
+
+A server that needs a login fails `mcp-<name>` calls with a message naming this
+command; the model cannot run it.
+
+## Agent access
+
+Under a bash tool call (`SERVO_BASH`), `servo mcp add`, `rm`, and `login` and their help
+pages are refused with exit 2 and left out of `servo mcp --help` and the root help,
+which offers `mcp` for listing only. Adding a server is running a program on the host
+outside the sandbox, and a login is interactive, so only a person does either.
+`servo mcp ls` and `servo mcp tools` stay available.
+
+## Exit codes
+
+| Code | When |
+|---|---|
+| `0` | The command did what it was asked, including a listing with failed rows. |
+| `1` | A server could not be started or reached, or needs a login (`tools`, `login`), or a stored login could not be deleted (`rm`). |
+| `2` | A usage or configuration error: a bad flag, a name nothing defines or already defined, an invalid entry, an untrusted project. |
+
+Errors print the standard `Error:` and `Hint:` lines on stderr.
+
+## Related
+
+- [servo secret](/reference/commands/secret/)
+- [servo trust](/reference/commands/trust/)
+- [servo plugin](/reference/commands/plugin/)
+- [Commands](/reference/commands/)

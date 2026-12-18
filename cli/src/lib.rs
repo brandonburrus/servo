@@ -12,6 +12,7 @@ mod hint;
 mod inspect;
 mod logging;
 mod manager;
+mod mcp;
 mod plugins;
 mod run;
 mod sandbox;
@@ -115,6 +116,10 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             Err(fail) => usage(fail),
         },
         Command::Sandbox(SandboxArgs::Status { json }) => match sandbox::status(json) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Mcp(mcp_args) => match mcp::run(mcp_args) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },

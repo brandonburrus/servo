@@ -1,0 +1,119 @@
+---
+source: cli/src/args.rs
+expression: pages
+---
+=== root, as an agent sees it ===
+Usage: servo [command]
+
+Commands:
+  run <task|->           Run one task headlessly and exit
+  session <cmd>          List, resume, or inspect a session
+  plugin <cmd>           List plugins
+  mcp <cmd>              List MCP servers and their tools
+  sandbox <cmd>          Show how commands would be confined
+  help [command]         Show this text, or one command's
+
+Options:
+  -h, --help             Show this text, or the one for a command
+  -V, --version          Print the version and the build target
+
+Run `servo <command> --help` for its arguments, options, and output.
+
+=== mcp ===
+Usage: servo mcp <cmd>
+
+The MCP servers this install is configured with. Without a command, list them.
+
+Sub-commands:
+  ls [options]             List every server with its status and tool count (alias: list)
+  tools <name> [options]   List one server's tools
+  add <name> [options]     Add a server to the config
+  rm <name> [options]      Remove a server from the config (aliases: remove, delete)
+  login <name>             Log in to a remote server with OAuth
+
+=== mcp, as an agent sees it ===
+Usage: servo mcp <cmd>
+
+The MCP servers this install is configured with. Without a command, list them.
+
+Sub-commands:
+  ls [options]             List every server with its status and tool count (alias: list)
+  tools <name> [options]   List one server's tools
+
+=== mcp ls ===
+Usage: servo mcp ls [options]
+
+Connect to every configured server and list it with its type, scope, status, tool
+count, and the file that defines it. A definition that a nearer file overrides is
+listed as shadowed. A server that cannot be started is a row with its reason, not
+a failed command. Aliases: `list`.
+
+Options:
+  --json    Print an array of objects: name, type, scope, source, status, and,
+            where they apply, error, tools, and shadowed_by
+
+=== mcp tools ===
+Usage: servo mcp tools <name> [options]
+
+List the tools of one server, as `mcp-<name>` does: each tool's name and the first
+line of its description. Exits 1 when the server cannot be started or reached.
+
+Arguments:
+  <name>    A server name, as `servo mcp ls` prints it
+
+Options:
+  --json    Print an array of objects: name, title, description, and input_schema
+
+=== mcp add ===
+Usage: servo mcp add <name> [options] -- <command> [args...]
+       servo mcp add <name> --url <url> [options]
+
+Add a server to the config, keeping the file's comments and formatting. A program
+after `--` makes a stdio server, and `--url` makes a remote one. The entry is
+checked before anything is written, and a name already defined in the target file
+is refused. The server starts with the next session, or after `/reload` in a
+running one.
+
+No option takes a secret value: store it with `servo secret set <name>`, then name
+it with `--env-secret`, `--header-secret`, or `--oauth-client-secret`.
+
+Options:
+      --scope SCOPE          Write to the `user` config (default), or to the
+                             trusted project's `.servo.json`
+      --description TEXT     The server's line in the command index
+      --env KEY=VALUE        Set an environment variable for the program
+      --env-secret KEY=SECRET
+                             Set one from a stored secret
+      --type TYPE            `stdio`, `http` (Streamable HTTP), or `sse` (legacy
+                             HTTP+SSE); `http` when --url is given
+      --url URL              The server's address
+      --header NAME=VALUE    Send a header with every request
+      --header-secret NAME=SECRET
+                             Send a header whose value is a stored secret
+      --oauth-client-id ID   Use a pre-registered OAuth client
+      --oauth-client-secret SECRET
+                             The stored secret holding that client's secret
+      --oauth-scope SCOPE    Ask for an OAuth scope (repeatable)
+      --oauth-callback-port PORT
+                             Listen for the login callback on this port
+
+=== mcp rm ===
+Usage: servo mcp rm <name> [options]
+
+Remove a server from the config, keeping the file's comments and formatting. In
+project scope that is the nearest project file that defines it. When no other file
+still defines the name, its stored OAuth login is deleted too. The server stops
+with the next session, or after `/reload` in a running one. Aliases: `remove`,
+`delete`.
+
+Options:
+  --scope SCOPE    Remove from the `user` config (default), or from the project's
+                   `.servo.json`
+
+=== mcp login ===
+Usage: servo mcp login <name>
+
+Log in to a remote (`http` or `sse`) server with OAuth: print the authorization
+URL, open it in the browser, and wait up to five minutes for the callback. The
+credentials are stored in the secret store as `mcp/<name>`. Refused for a stdio
+server.
