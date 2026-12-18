@@ -75,7 +75,7 @@ These criteria describe intended behavior, not implementation status. Use the
 - Inputs: keystrokes. Outputs: rendered conversation.
 - Business rules: the UI shows only what the session reports; it holds no conversation state of its own.
 - Edge cases: terminal resized mid-stream → layout reflows without losing content; very long output → preview stays bounded and scrolling stays responsive.
-- Deferred from the interactive baseline: the prompt and job views depend on inspectability and background jobs. The interrupt guarantee covers only the foreground turn; a child started by `delegate` can outlive its parent's cancel. The roadmap tracks nested cancellation, forks, and `serve` separately.
+- Deferred from the interactive baseline: the prompt and job views depend on inspectability and background jobs. The interrupt guarantee covers only the foreground turn; a child started by `delegate` can outlive its parent's cancel. The roadmap tracks nested cancellation and `serve` separately; forking a session at a finished turn shipped later as `F7` (`/fork`).
 - Not in this feature: mouse capture, tabs, `@`-mentions, and file completion (a line naming a command lists command names; nothing else completes), and paste markers (pasted text is inserted as it arrives); `/clear` and `/copy`; a read-only view of a locked session; the inline viewport; other `tui.*` settings; and a one-time notice that there is no sandbox.
 - Dependencies: the agent loop, plugin registry, frontend and slash-command contributions, and session store.
 

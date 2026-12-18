@@ -2,6 +2,16 @@
 
 ## 2026-12-18
 
+- Delivered `F7`, durable user forks. `SessionStore::fork` copies a session's log up
+  to a finished turn (any reason; the cut keeps what was committed after the turn
+  until the next question) into a new depth-0 session in the same directory, with
+  its own copies of the blobs and saved outputs the kept records cite and
+  `forked_from` {`session_id`, `turn`, `seq`} on its `session.created` and in
+  `meta.json`. The source is read without its lock and never written. `servo
+  session fork <id> [--at <turn>]` and `/fork [turn]` (which switches to the fork)
+  are its surfaces, through a new defaulted `SessionManager::fork`; a child session
+  is refused so a fork can never run on a wider grant than its source.
+
 - `/compact` can be cancelled: `SlashCommand::cancellable` (default `false`) lets a person
   cancel a slow command with Esc or Ctrl-C, the terminal surface races such a command
   against a wait that keeps drawing and drops it on a cancel (which stops the summarizer

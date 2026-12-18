@@ -212,11 +212,11 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [ ] **F6 — Nested cancellation and recovery** (M6) (P2) (after `F5`, `F32`)
     - [ ] **S16** — Propagate interruption to a child turn the parent is waiting on.
     - [ ] **S17** — Decide and verify which session reconciles descendants' orphaned work after a crash; never silently report it stopped.
-  - [ ] **F7 — Durable user forks** (M7) (P3) (after `F3`, `F5`, `F37`)
-    - [ ] **S18** — Start an independent, resumable session from a completed turn without changing the source log.
-    - [ ] **S19** — Show lineage and use the fork's own lock; verify resumed forks do not acquire broader grants.
-    - [ ] **S20** — Define refusals for unsupported branch points and missing source records.
-    - [ ] **S365** — `servo session fork <id> [--at <turn>]` starts the fork from a completed turn, defaulting to the latest, and ships with `/fork [turn]`; both name the source session and turn, refuse a turn the log does not have, and print the new session ID and how to reach it.
+  - [x] **F7 — Durable user forks** (M7) (after `F3`, `F5`, `F37`) ([store](../core/src/store.rs), [cut](../core/src/fork.rs), [CLI](../cli/src/sessions.rs), [TUI](../plugins/tui/src/commands.rs), [scenario](../testing/e2e/scenarios/session-fork.yaml), [E2E](../testing/e2e/tests/fork.rs), [spec](tech/sessions.md#forks))
+    - [x] **S18** — Start an independent, resumable session from a finished turn without changing the source log: the fork holds its own copy of the source's records up to the cut and of every blob and saved output they cite.
+    - [x] **S19** — Show lineage (`forked_from` on `session.created` and `meta.json`, after the title in `session ls` and the `/resume` picker) and use the fork's own lock, reading the source without its lock; resumed forks do not acquire broader grants, because a child is never forked and a fork is a depth-0 session nobody spawned.
+    - [x] **S20** — Refuse, before anything is made, a session with no finished turn, a turn the log does not have, an unfinished turn, a session another session started, and a source missing a file a kept record cites.
+    - [x] **S365** — `servo session fork <id> [--at <turn>]` starts the fork from a finished turn, defaulting to the latest, and ships with `/fork [turn]`, which switches to the fork; both name the source session and turn, refuse a turn the log does not have, and print the new session ID and how to reach it.
   - [ ] **F8 — Forked workspace isolation (proposed)** (M7) (P3) (after `F7`)
     - [ ] **S21** — Keep documentable boundaries between transcript forks and optional Git worktrees.
     - [ ] **S22** — Demonstrate isolated file changes without modifying or automatically deleting the source workspace.
