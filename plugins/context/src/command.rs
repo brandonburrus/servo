@@ -29,8 +29,9 @@ each 10% step above that, and stays quiet in between and while the window size i
 unknown. As the meter rises, trim what you no longer need. From 90% the meter becomes a
 warning that names this command.
 
-usage      show the tokens the last request used, the window, and every message
-           by id with its size. Bare `context` does the same.
+usage      show the tokens the last request used, the window, every message by id
+           with its size, and the edits so far with their summaries. Bare
+           `context` does the same.
 drop       leave messages out of what you are sent, for example a long test log
            you have already read.
 summarize  replace messages with one summary you write. --text is required. Keep
