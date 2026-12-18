@@ -2228,7 +2228,11 @@ impl Session {
             raw_blob: blob,
             interrupted,
         });
-        self.last_input_tokens = Some(reply.usage.input_tokens).filter(|tokens| *tokens > 0);
+        // A reply that reports no usage (zero, or an interrupted one) says nothing
+        // about the context's size, so the last reading stands.
+        if reply.usage.input_tokens > 0 {
+            self.last_input_tokens = Some(reply.usage.input_tokens);
+        }
         self.transcript.push((
             msg_id,
             Message::Assistant {
@@ -9566,6 +9570,52 @@ mod tests {
             "the call and its result"
         );
         assert_eq!(entries[2].bytes, "done".len());
+    }
+
+    /// A reply that says `text` and reports `input_tokens` for its request.
+    fn saying_with_usage(text: &str, input_tokens: u64) -> Vec<super::Result<ModelDelta>> {
+        vec![
+            Ok(ModelDelta::Text {
+                text: text.to_owned(),
+            }),
+            Ok(ModelDelta::Finish {
+                finish_reason: FinishReason::new(FinishReason::STOP),
+                usage: Usage {
+                    input_tokens,
+                    output_tokens: 1,
+                    cached_tokens: None,
+                },
+            }),
+        ]
+    }
+
+    /// A reply that reports no usage says nothing about the size of the context, so
+    /// the last reading stands: `context usage` does not claim that no reply ever
+    /// reported one.
+    #[tokio::test]
+    async fn a_reply_that_reports_no_usage_leaves_the_last_reading_in_place() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying_with_usage("one", 500), saying_with_usage("two", 0)]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        let shared = crate::child::SharedContext::default();
+        session.share_context(&shared);
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("turn");
+        assert_eq!(shared.get().last_input_tokens, Some(500));
+
+        session
+            .send("second", &CancellationToken::new())
+            .await
+            .expect("turn");
+        assert_eq!(
+            shared.get().last_input_tokens,
+            Some(500),
+            "a reply with no usage does not erase the one before it"
+        );
     }
 
     /// What the session publishes is readable as text by the handle a plugin holds:
