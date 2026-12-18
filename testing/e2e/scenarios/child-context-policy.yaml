@@ -22,6 +22,9 @@ actions:
     run: ["run", "--no-stream", "delegate the work"]
     env:
       FIXTURE_CUSTOM_CORE: "1"
+    write:
+      .servo/config.json: |
+        { "compaction": { "disabled": true } }
 expect:
   requests: 3
   processes:

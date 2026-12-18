@@ -74,8 +74,9 @@ Refusals happen before the file is touched:
   entry.
 - A required plugin (`core`, `headless`) cannot be disabled.
 - Disabling the active frontend plugin, or a plugin providing the session's
-  selected provider `api`, executor id (`sandbox.mode`), or context policy is
-  refused, naming what the session depends on.
+  selected provider `api` or executor id (`sandbox.mode`) is
+  refused, naming what the session depends on. A plugin that supplies the
+  context policy in use is not: the host falls back to the next policy.
 - Disabling the plugin that supplies the secret store is refused while a
   provider in use (the session's, the configured default, or a summarizer or
   decision role) reads its key from it. A provider whose key comes from an

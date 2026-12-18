@@ -42,19 +42,20 @@ mod trust;
 pub use actor::{Closer, Started, start};
 pub use child::{
     ChildHost, ChildRequest, ChildSession, Children, CurrentSession, Hosting, ModelSelector,
-    ReasoningSelector, commands_from, granted_from,
+    ReasoningSelector, SharedContext, commands_from, granted_from,
 };
 pub use clock::{rfc3339_millis, today};
 pub use config::{
     AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, Config, ConfigEdit,
-    ConfigError, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel, LoggingConfig,
-    MACOS_SANDBOX_MODE, ModelCapabilities, ModelProfile, ModelRoles, OtlpConfig, OtlpProtocol,
-    ProjectConfigPolicy, ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig,
+    ConfigError, ContextWindows, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel,
+    LoggingConfig, MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE,
+    ModelCapabilities, ModelProfile, ModelRoles, OtlpConfig, OtlpProtocol, ProjectConfigPolicy,
+    ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig,
     REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, ResolvedModel,
     RuntimeSelection, SandboxConfig, SandboxSetup, Sources, StoredKey, TelemetryConfig,
     TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode, in_repository, load,
     load_prompt_config, load_prompt_config_report, load_sandbox_config, load_tui_config, load_with,
-    load_with_report, project_config_files, set_plugin_disabled,
+    load_with_report, project_config_files, refresh_models_dev, set_plugin_disabled,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};

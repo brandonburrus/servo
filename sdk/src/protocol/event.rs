@@ -107,6 +107,36 @@ pub enum ChildKind {
     Fork,
 }
 
+/// What a context edit does to the model's view of the transcript.
+///
+/// The log is never rewritten: an edit is its own record, and the view a policy
+/// builds from the log changes while the stored messages stay as they were.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextOp {
+    /// Leave the messages out of the view.
+    Drop,
+    /// Replace the messages in the view with one summary.
+    Summarize,
+    /// Protect the messages from a later `drop` or `summarize`.
+    Pin,
+    /// Withdraw a pin.
+    Unpin,
+}
+
+impl ContextOp {
+    /// The wire name, as the log spells it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Drop => "drop",
+            Self::Summarize => "summarize",
+            Self::Pin => "pin",
+            Self::Unpin => "unpin",
+        }
+    }
+}
+
 /// What opening a session did with a process group a dead process left behind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -469,6 +499,19 @@ pub enum EventPayload {
         /// The spec it was started with, as the plugin wrote it.
         spec: Value,
     },
+    /// A change to the model's view of the transcript, applied by the context
+    /// policy both live and when the log is read back.
+    ///
+    /// The ids name logged messages. A tool result has none: it is edited with
+    /// the assistant message that made its call.
+    #[serde(rename = "context.edit")]
+    ContextEdit {
+        op: ContextOp,
+        msg_ids: Vec<MsgId>,
+        /// The summary, for `summarize` and for nothing else.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
     #[serde(rename = "turn.finished")]
     TurnFinished {
         turn_id: TurnId,
@@ -596,6 +639,44 @@ mod tests {
             line,
             r#"{"seq":1,"ts":"2026-12-09T10:00:00.000Z","type":"user.message","msg_id":"msg_1","content":[{"type":"text","text":"hello"}]}"#
         );
+    }
+
+    /// An edit is a flat `context.edit` line whose op is lower-case, and a `drop`
+    /// carries no text: an absent field must not appear as `null`.
+    #[test]
+    fn a_context_edit_is_a_flat_dotted_line() {
+        let drop = EventPayload::ContextEdit {
+            op: ContextOp::Drop,
+            msg_ids: vec![MsgId::from("msg_1"), MsgId::from("msg_3")],
+            text: None,
+        };
+        let json = serde_json::to_value(&drop).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"type": "context.edit", "op": "drop", "msg_ids": ["msg_1", "msg_3"]})
+        );
+        assert_eq!(serde_json::from_value::<EventPayload>(json).unwrap(), drop);
+
+        let summarize = EventPayload::ContextEdit {
+            op: ContextOp::Summarize,
+            msg_ids: vec![MsgId::from("msg_1")],
+            text: Some("the build was fixed".to_owned()),
+        };
+        let json = serde_json::to_value(&summarize).unwrap();
+        assert_eq!(json["op"], "summarize");
+        assert_eq!(json["text"], "the build was fixed");
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            summarize
+        );
+    }
+
+    /// A reader must refuse an op it does not know rather than guess what the
+    /// edit meant: the view is derived from these lines.
+    #[test]
+    fn an_unknown_context_op_is_not_read() {
+        let line = serde_json::json!({"type": "context.edit", "op": "shuffle", "msg_ids": []});
+        assert!(serde_json::from_value::<EventPayload>(line).is_err());
     }
 
     /// Transient events are broadcast only, so they carry no `seq`.

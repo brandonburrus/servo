@@ -216,6 +216,23 @@ impl PluginSet {
         &self.installed
     }
 
+    /// The hook timeout each enabled plugin's manifest declares, keyed by plugin id.
+    ///
+    /// A plugin that says nothing is absent and gets the host's default. A
+    /// configured `<id>.hook_timeout_s` is applied over these by the caller.
+    #[must_use]
+    pub fn default_hook_timeouts(&self) -> BTreeMap<String, std::time::Duration> {
+        self.enabled()
+            .filter_map(|manifest| {
+                let seconds = manifest.hook_timeout_s?;
+                Some((
+                    manifest.id.to_owned(),
+                    std::time::Duration::from_secs(seconds.max(1)),
+                ))
+            })
+            .collect()
+    }
+
     /// The enabled plugins, in load order.
     pub fn enabled(&self) -> impl Iterator<Item = &Manifest> {
         self.installed
@@ -271,21 +288,26 @@ impl PluginSet {
 
     /// The host-selected context policy.
     ///
-    /// Selection stays host code rather than configuration: the host prefers the
-    /// `identity` policy and falls back to the first enabled registration. A
-    /// registered alternative is therefore visible to listings and validation but
-    /// not selected until the host chooses it.
+    /// Selection stays host code rather than configuration: the policy of the
+    /// enabled plugin with the highest manifest priority wins, `identity` is the
+    /// choice only when no other policy is registered, and a tie keeps the first
+    /// registration. Highest wins here, unlike hooks and prompt blocks, because a
+    /// policy that wraps another must outrank the one it wraps.
     #[must_use]
     pub fn context_policy(&self) -> Arc<dyn servo_agent_sdk::ContextPolicy> {
-        let policies = self.contributions.context_policies();
-        policies
-            .iter()
-            .find(|registered| {
-                registered.policy.id() == servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID
-            })
-            .or_else(|| policies.first())
-            .map(|registered| Arc::clone(&registered.policy))
-            .unwrap_or_else(|| Arc::new(servo_agent_sdk::IdentityContextPolicy))
+        let mut chosen: Option<&RegisteredContextPolicy> = None;
+        for registered in self.contributions.context_policies() {
+            if registered.policy.id() == servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID {
+                continue;
+            }
+            if chosen.is_none_or(|best| registered.priority > best.priority) {
+                chosen = Some(registered);
+            }
+        }
+        chosen.map_or_else(
+            || Arc::new(servo_agent_sdk::IdentityContextPolicy) as Arc<_>,
+            |registered| Arc::clone(&registered.policy),
+        )
     }
 
     /// Resolve the configured provider/executor ids against this set.
@@ -1753,6 +1775,11 @@ mod tests {
             self
         }
 
+        fn with_hook_timeout(mut self, seconds: u64) -> Self {
+            self.manifest.hook_timeout_s = Some(seconds);
+            self
+        }
+
         fn failing(mut self) -> Self {
             self.fail = true;
             self
@@ -3096,9 +3123,42 @@ mod tests {
         );
     }
 
+    /// A plugin that needs longer than the host's default says so in its manifest;
+    /// a plugin that is off, or that says nothing, adds nothing.
     #[test]
-    fn context_policies_prefer_identity_then_fall_back_to_the_first_enabled() {
-        let identity = PluginSet::load(
+    fn a_manifest_that_declares_a_hook_timeout_sets_the_default_for_its_plugin_only() {
+        let set = PluginSet::load(
+            &arced(vec![
+                TestPlugin::new("plain"),
+                TestPlugin::new("slow").with_hook_timeout(120),
+                TestPlugin::new("off").with_hook_timeout(60),
+            ]),
+            &settings(r#"{"off": {"disabled": true}}"#),
+            &[],
+            "servo",
+        )
+        .unwrap();
+
+        let defaults = set.default_hook_timeouts();
+
+        assert_eq!(
+            defaults,
+            BTreeMap::from([("slow".to_owned(), std::time::Duration::from_secs(120))])
+        );
+    }
+
+    #[test]
+    fn the_highest_priority_policy_beats_identity_and_ties_keep_the_first_enabled() {
+        let identity_alone = PluginSet::load(
+            &arced(vec![TestPlugin::new("core").with_policy("identity")]),
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .unwrap();
+        assert_eq!(identity_alone.context_policy().id(), "identity");
+
+        let beats_identity = PluginSet::load(
             &arced(vec![
                 TestPlugin::new("core").with_policy("identity"),
                 TestPlugin::new("custom").with_policy("custom"),
@@ -3108,7 +3168,44 @@ mod tests {
             "servo",
         )
         .unwrap();
-        assert_eq!(identity.context_policy().id(), "identity");
+        assert_eq!(beats_identity.context_policy().id(), "custom");
+
+        let by_priority = PluginSet::load(
+            &arced(vec![
+                TestPlugin::new("core").with_policy("identity"),
+                TestPlugin::new("edits").with_policy("edits"),
+                TestPlugin::new("compact")
+                    .with_policy("compact")
+                    .with_priority(10),
+                TestPlugin::new("other").with_policy("other"),
+            ]),
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .unwrap();
+        assert_eq!(by_priority.context_policy().id(), "compact");
+
+        let disabled = PluginSet::load(
+            &arced(vec![
+                TestPlugin::new("core").with_policy("identity"),
+                TestPlugin::new("compact")
+                    .with_policy("compact")
+                    .with_priority(10),
+            ]),
+            &settings(r#"{"compact": {"disabled": true}}"#),
+            &[],
+            "servo",
+        )
+        .unwrap();
+        assert_eq!(
+            disabled.context_policy().id(),
+            "identity",
+            "a policy whose plugin is off is not a candidate"
+        );
+
+        let empty = PluginSet::load(&[], &settings("{}"), &[], "servo").unwrap();
+        assert_eq!(empty.context_policy().id(), "identity");
 
         let fallback = PluginSet::load(
             &arced(vec![

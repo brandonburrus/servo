@@ -2821,6 +2821,8 @@ dependencies = [
  "nix 0.31.4",
  "serde_json",
  "servo-agent-core",
+ "servo-agent-plugin-compaction",
+ "servo-agent-plugin-context",
  "servo-agent-plugin-context-files",
  "servo-agent-plugin-sandbox",
  "servo-agent-plugin-secrets",
@@ -2887,6 +2889,27 @@ name = "servo-agent-fixture-plugin"
 version = "0.4.1"
 dependencies = [
  "async-trait",
+ "servo-agent-sdk",
+ "tokio",
+]
+
+[[package]]
+name = "servo-agent-plugin-compaction"
+version = "0.4.1"
+dependencies = [
+ "async-trait",
+ "serde",
+ "serde_json",
+ "servo-agent-sdk",
+ "tokio",
+]
+
+[[package]]
+name = "servo-agent-plugin-context"
+version = "0.4.1"
+dependencies = [
+ "async-trait",
+ "serde_json",
  "servo-agent-sdk",
  "tokio",
 ]
@@ -2961,6 +2984,7 @@ version = "0.4.1"
 dependencies = [
  "async-trait",
  "futures",
+ "insta",
  "serde_json",
  "servo-agent-core",
  "servo-agent-sdk",

@@ -75,7 +75,7 @@ pub trait SessionManager: Send + Sync + 'static {
 `plugins`, `set_plugin_enabled`, and `set_plugin_enabled_for_session` default to
 unsupported errors so non-host managers still compile; the CLI manager implements
 them with the shared admin logic. The `_for_session` form uses the running
-session's active frontend, provider `api`, executor id, and context policy for
+session's active frontend, provider `api`, and executor id for
 refusal and applicability.
 
 `slash_commands` returns the commands of the plugins an open session loaded, which
@@ -130,6 +130,21 @@ pub trait SessionHandle: Send + Sync {
         )))
     }
     async fn reload(&self) -> Result<ReloadReport>;
+    async fn context(&self) -> Result<ContextInfo> {
+        Err(Error::Invalid(
+            "this session handle cannot report its context".to_owned(),
+        ))
+    }
+    async fn context_text(&self, ids: &[MsgId]) -> Result<String> {
+        Err(Error::Invalid(
+            "this session handle cannot read its context".to_owned(),
+        ))
+    }
+    async fn edit_context(&self, edit: ContextEdit) -> Result<()> {
+        Err(Error::Invalid(
+            "this session handle cannot edit its context".to_owned(),
+        ))
+    }
 }
 ```
 
@@ -147,8 +162,21 @@ and custom handles need not implement it. A failed reload leaves previous state
 untouched.
 
 `SessionSnapshot` carries `session`, `messages`, `ids`, `turns`,
-`last_message_id`, `warnings`, `model_errors`, `retries`, `reaped`, and
-`approvals`, plus `last_assistant_text()`.
+`last_message_id`, `warnings`, `model_errors`, `retries`, `reaped`, `approvals`, and
+`edits` (the `context.edit` records, in log order), plus `last_assistant_text()`.
+
+`context` reports what the session's context holds: `entries` (each message an
+edit can name, with its id, `user` or `assistant` role, and size in bytes),
+`last_input_tokens`, the model's `limit`, and the `edits` so far. `edit_context`
+commits a `context.edit` built with `ContextEdit::drop_messages`, `summarize`,
+`pin`, or `unpin`; an edit that names no message, a message the session does not
+hold, or a summary with no text is refused and commits nothing. `context_text(ids)` returns the named messages as text a model can read, with the
+calls an assistant message made and their results, each shortened to 4000
+characters; an id the session does not hold is refused. Unlike `snapshot`,
+they work from the handle a command runs with, because a command cannot ask the
+session it runs inside; the handle a frontend drives delegates to it. A child
+handle uses the defaults, which return an error.
+
 
 `ApprovalReport` carries `asks`, whether a person is asked about a refused
 command, and `headless`, the `ApprovalPolicy` for runs with nobody to ask. A
@@ -176,8 +204,18 @@ effort; it never inherits the parent's explicit override. Switching models with
 model's configured default applies.
 
 `ChildSpec::new(task)` carries optional `system_prompt`, `model`, `commands`
-(`CommandFilter::Only` or `All`), `cwd`, and `max_depth`. `DEFAULT_MAX_DEPTH` is
-`2`. `Spawned` returns the child id and handle.
+(`CommandFilter::Only` or `All`), `no_tools`, `cwd`, and `max_depth`, and a `model_role`
+(`ModelRole::Default` or `Summarizer`, set with `with_model_role`): with no `model`
+named the child runs on that role's model from its own config, and
+`model.summarizer` falls back to the default. `DEFAULT_MAX_DEPTH` is
+`2`. `Spawned` returns the child's handle and its reply, and `end`: `ReplyEnd::Complete`,
+`Truncated` (the reply stopped at the output token limit), or `Interrupted`. The text is
+returned either way and the caller decides what a cut-off reply is worth.
+`ChildSpec::without_tools()` offers the child no tool at all and refuses a call it
+makes anyway, for a child that reads text it must not act on. A model role on another
+provider keeps that provider's own endpoint and key. If the future `spawn` returned is
+dropped before the first turn answers, the turn is interrupted rather than run to the
+end for nobody.
 
 `TurnOutcome` returns `turn_id`, `reason` (`TurnReason`), and final `text`.
 `EndReason` is `Completed`, `Interrupted`, or `Error`.

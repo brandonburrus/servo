@@ -51,8 +51,8 @@ How later features map onto the API (validation of "zero loop changes"):
 | Subagents | `agent` command → `spawn(ChildSpec)` with a task, optional model and command filter → print the returned reply |
 | `/btw` | slash command → `fork(ForkSpec{ ephemeral:true, tools:false })` → `send(question)` → render → drop |
 | Spend and length limits (`F12`) | `turn_start` / `model_request` hooks return `Stop("budget reached: …")` |
-| Model-managed context | `context` command emits `context.edit` events. The `ContextPolicy` applies them in `view()`. |
-| Auto-compaction (`F11`) | `ContextPolicy` plugin with a summarizing child session |
+| Model-managed context | `context` command emits `context.edit` events through the session's handle. The `core.edits` policy applies them in `view()`, live and after a resume ([ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)). |
+| Compaction (`F11`) | `compaction` plugin: `/compact` and an optional `TurnStart` hook start a summarizer child through the session's handle and commit one `context.edit`; its `compaction` policy wraps `core.edits` |
 | Dynamic workflows | Plugin that orchestrates multiple child sessions |
 | Desktop | `serve` frontend: JSON-RPC over stdio mapped to `SessionManager` and `SessionHandle` |
 

@@ -204,11 +204,12 @@ impl Emitter {
         earlier.model_errors.append(&mut history.model_errors);
         earlier.retries.append(&mut history.retries);
         earlier.reaped.append(&mut history.reaped);
+        earlier.edits.append(&mut history.edits);
         *history = earlier;
     }
 
-    /// The turns, warnings, model errors, retries, and reaped commands committed
-    /// so far, in a snapshot that says nothing else.
+    /// The turns, warnings, model errors, retries, reaped commands, and context
+    /// edits committed so far, in a snapshot that says nothing else.
     pub(crate) fn history(&self) -> SessionSnapshot {
         self.history_guard().clone()
     }
