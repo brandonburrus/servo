@@ -40,6 +40,21 @@
 - Aligned `S362` (provider management) with the key sources config has today: a stored key
   lives under `provider/<name>` and config holds `api_key_env` or `api_key_secret`; the
   reported key source is keychain or environment, since no file source is defined.
+- Implemented configuration commands (`F89`, `S285`, `S286`, `S287`, `S325`,
+  [ADR-0023](adr/0023-config-commands-and-overrides.md)): `servo config
+  get|set|list|unset|edit` reads and writes only the user config file, editing one
+  key through jsonc-parser's CST so comments and formatting survive, validating
+  the whole candidate file before a write, and reporting when a running servo
+  applies each change (`after /reload`, `next session`, `restart`). A global
+  `-c key=value` overrides a key for one invocation, above the environment and
+  below the dedicated flags. Both are refused under `SERVO_BASH`. `servo sandbox
+  status` now names the source of a config error. Updated the config, surfaces,
+  and architecture specs and the roadmap.
+- Added `/config` to the terminal surface (`S352`), closing `F89` and the `M5`
+  exit-gate item for managing configuration from the CLI and slash surfaces: it
+  lists, reads, sets, and unsets the user config through the session manager
+  with the same validation and timing report as `servo config`, and never
+  applies a change to the running session.
 
 - Drew loaded skills as one row in the terminal (`F49`, `S462`): the turn a skill's
   slash command sends now opens with a `<skill name="...">` tag and shows as
@@ -66,7 +81,7 @@
   model's `skill ls`, and its `skill load` (refused with a pointer to the slash
   command), and a skill only the model may load gets no slash command. A value
   that is not true or false skips the skill and names the field. Updated the
-  roadmap, ADR-0023, the extensions and surfaces specs, and the docs.
+  roadmap, ADR-0024, the extensions and surfaces specs, and the docs.
 - `/compact` can be cancelled: `SlashCommand::cancellable` (default `false`) lets a person
   cancel a slow command with Esc or Ctrl-C, the terminal surface races such a command
   against a wait that keeps drawing and drops it on a cancel (which stops the summarizer
@@ -75,7 +90,7 @@
 ## 2026-12-17
 
 - Implemented skills (`F49`, `S133`, `S240`, `S305`, `S463`, `S460`,
-  [ADR-0023](adr/0023-publish-the-skills-plugin.md)): the `skills` plugin finds
+  [ADR-0024](adr/0024-publish-the-skills-plugin.md)): the `skills` plugin finds
   `SKILL.md` directories per the Agent Skills specification in configurable
   global and project directories (project ones only for a trusted project), lists
   them in the prompt, and adds the `skill` command (`skill load <name>` prints the

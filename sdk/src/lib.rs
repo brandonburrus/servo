@@ -46,8 +46,8 @@ pub use futures::stream::BoxStream;
 pub use tokio_util::sync::CancellationToken;
 
 pub use admin::{
-    HookListing, PluginApply, PluginContributionsListing, PluginListing, PluginPromptListing,
-    PluginRuntimeView, PluginToggle,
+    ConfigApply, ConfigChange, ConfigEntry, HookListing, PluginApply, PluginContributionsListing,
+    PluginListing, PluginPromptListing, PluginRuntimeView, PluginToggle,
 };
 pub use command::{Command, CommandIo, CommandSpec, Invocation};
 pub use context::{

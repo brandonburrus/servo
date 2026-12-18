@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0023: Publish the skills plugin as the tenth crate, and give plugins the workspace"
+title: "ADR-0024: Publish the skills plugin as the tenth crate, and give plugins the workspace"
 description: Publish servo-agent-plugin-skills because the CLI links it, and settle how a plugin reads the session's workspace, trust, and slash names.
 tags: [spec, adr]
 status: draft
 generated: { by: "claude-code/opus-5-5", at: "2026-12-17T00:00:00Z" }
 ---
 
-# ADR-0023: Publish the skills plugin as the tenth crate, and give plugins the workspace
+# ADR-0024: Publish the skills plugin as the tenth crate, and give plugins the workspace
 
 **Status**: Proposed
 **Date**: 2026-12-17

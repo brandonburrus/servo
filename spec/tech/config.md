@@ -22,8 +22,9 @@ Config is loaded in layers. Each layer overrides the ones before it:
 |---|---|---|
 | 1 (lowest) | User config: `~/.servo/config.json` | `SERVO_CONFIG` replaces this path; `SERVO_HOME` replaces `~/.servo` |
 | 2 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. A resumed session layers from the session's own `cwd`, not from wherever the resume was typed, so a resume runs with the configuration the workspace had. The surface a resume starts is chosen from those same layers, so they are read from the session's workspace before the surface is built: resuming project A from project B starts A's frontend, not B's. |
-| 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` | See environment overrides below |
-| 4 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL`, `--effort LEVEL`/`--thinking LEVEL`, `--approve never\|always` | Model value (`provider/model` or `model`); a `tui.bash_verbosity` level (`description`, `command`, `output`); or a reasoning effort level the resolved model declares (`--effort` and `--thinking` set the same override, which outranks `default_reasoning_effort` and, on resume, a stored override) |
+| 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` (and `SERVO_LOG_LEVEL` for `logging.level`) | See environment overrides below |
+| 4 | `-c <key>=<value>`, global and repeatable before the command | One invocation only: every config read in the process (the surface, a run, an in-process child, `/reload`) sees it, nothing writes it, and a command the session spawns does not inherit it. It is the person's command line, so it may set user-only keys and is not narrowed as a project is. A `SERVO_*` variable yields to a `-c` of the same key (`-c model.default` over `SERVO_MODEL`, `-c providers.<resolved>.base_url` over `SERVO_BASE_URL`, `-c providers.<resolved>.api_key_env`/`api_key_secret` over `SERVO_API_KEY_ENV`, `-c logging.level` over `SERVO_LOG_LEVEL`). It is checked as a user layer, and an error names `-c` as its source. Refused under `SERVO_BASH`. Key and value grammar as `servo config` below. |
+| 5 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL`, `--effort LEVEL`/`--thinking LEVEL`, `--approve never\|always` | Model value (`provider/model` or `model`); a `tui.bash_verbosity` level (`description`, `command`, `output`); or a reasoning effort level the resolved model declares (`--effort` and `--thinking` set the same override, which outranks `default_reasoning_effort` and, on resume, a stored override) |
 
 Every config file is parsed as **JSONC**: `//` and `/* */` comments and trailing commas are valid. Other JSON5 extensions are not accepted; single quotes, bare property names, missing commas, and non-JSON numbers are syntax errors naming the file and line/column. A UTF-8 BOM is ignored, and a comments-only file is an empty settings object. The same parser is the intended parser for the dedicated keybind and theme files; wire payloads, session records, and plugin payloads remain strict JSON.
 
@@ -131,7 +132,7 @@ The setting arrives with background jobs (`F33`).
   | `SERVO_THEME` | `light` selects the light palette. |
   | `SERVO_TUI_TRACE` | Names the file that receives TUI frame timings; unset writes nothing. |
 
-  Terminal and runtime-directory conventions Servo observes but does not own: `NO_COLOR` (non-empty disables colour), `COLORTERM` (`truecolor`/`24bit` selects 24-bit colour), `TERM=dumb` (plain output), `HOME` (fallback for the user's home directory), and `XDG_RUNTIME_DIR` / `TMPDIR` (choose the dispatcher socket root, with `/tmp` as the fallback; see [Sessions and storage](sessions.md)). Provider credentials are arbitrary variable names named by a provider's `api_key_env` (for example `OPENAI_API_KEY` or `GITHUB_TOKEN`), or for the resolved provider by `SERVO_API_KEY_ENV`; Servo reads them for auth and strips every configured credential variable plus the resolved endpoint's effective variable from command environments.
+  Terminal and runtime-directory conventions Servo observes but does not own: `NO_COLOR` (non-empty disables colour), `COLORTERM` (`truecolor`/`24bit` selects 24-bit colour), `TERM=dumb` (plain output), `HOME` (fallback for the user's home directory), `XDG_RUNTIME_DIR` / `TMPDIR` (choose the dispatcher socket root, with `/tmp` as the fallback; see [Sessions and storage](sessions.md)), and `VISUAL` / `EDITOR` (the editor `servo config edit` opens, `VISUAL` first; an empty value counts as unset). Provider credentials are arbitrary variable names named by a provider's `api_key_env` (for example `OPENAI_API_KEY` or `GITHUB_TOKEN`), or for the resolved provider by `SERVO_API_KEY_ENV`; Servo reads them for auth and strips every configured credential variable plus the resolved endpoint's effective variable from command environments.
 
   Servo sets these in the environment of every session command and command shim, overriding any inherited value: `SESSION` (the session directory), `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_BASH=1` (commands spawned by the bash tool, after `bash.env_strip` so config cannot remove it), `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`, and prepends the session `bin/` directory to `PATH`. In `sandbox.network.mode = "allowlist"` under the `macos` executor it also sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lower-case forms to the per-command broker URL `http://servo:<token>@127.0.0.1:<port>` (replacing inherited values) and removes every case variant of `no_proxy`/`NO_PROXY`; it never sets `NO_PROXY`, because a proxy bypass would escape the allowlist. Other modes leave inherited proxy variables untouched. These are session wiring, not user configuration.
 
@@ -259,7 +260,7 @@ The setting arrives with background jobs (`F33`).
   shared roots are the exceptions). An id that is not compiled into the build is an error listing the
   installed plugins and the core keys, so a typo cannot silently leave a plugin
   enabled.
-- **Skills** (`F49`, [ADR-0023](../adr/0023-publish-the-skills-plugin.md)): the `skills` entry takes two optional lists, and an unknown key or a bad entry is a startup error naming it. A list that is present replaces its default, and `[]` turns that scope off.
+- **Skills** (`F49`, [ADR-0024](../adr/0024-publish-the-skills-plugin.md)): the `skills` entry takes two optional lists, and an unknown key or a bad entry is a startup error naming it. A list that is present replaces its default, and `[]` turns that scope off.
   - `global_dirs`: absolute paths or `~/`-prefixed ones, searched in order. The default is `skills/` under Servo's home (`SERVO_HOME`, else `~/.servo`), then under `~/.agents`, `~/.claude`, `~/.pi`, `~/.codex`, `~/.gemini`, `~/.github`, `~/.copilot`, and `~/.cursor`. A `~/` entry on a session with no `HOME` is skipped with a warning.
   - `project_dirs`: paths relative to the project root (the trust identity: the nearest ancestor holding `.git`, else the working directory), which may not be absolute or use `..`. The default is `skills/` under `.servo`, `.agents`, `.claude`, `.pi`, `.codex`, `.gemini`, `.github`, `.copilot`, and `.cursor`.
   - A skill's name belongs to the first directory that has it: project directories before global ones, then list order. Project directories are read only when the project is trusted, and the `skills` block is a plugin entry, so a project layer may set it only for a trusted project like any other.
@@ -480,7 +481,31 @@ Future domains, owned by existing roadmap slices, are:
   (`F92`) is user-only session behavior.
 - **Writes:** config writers preserve JSONC and only ever target user config, never
   project `.servo.json` files; provider credentials are stored through the secrets
-  plugin, never in config. Plugin enable/disable writes only `<id>.disabled` in the
+  plugin, never in config. `servo config set|unset` and `/config set|unset`
+  (`F89`) edit one key through jsonc-parser's CST, so comments, trailing commas,
+  key order, a byte-order mark, and the file mode survive; a key added to a
+  one-line object lays that object and the objects around it out one property per
+  line, missing blocks are created, and a removal keeps its block even when empty.
+  `servo config edit` replaces the whole file from an editor's draft, only while
+  the file still holds what the draft was made from. Every write validates the
+  whole candidate file on its own (the schema, every extracted value, and the
+  plugins' settings against it), not merged with project files, so a broken
+  `.servo.json` cannot block fixing the user file and a bad `SERVO_*` variable is
+  the environment's problem. A refusal leaves the file untouched. `<id>.disabled`
+  for an installed plugin goes through the plugin toggle below, with its refusals.
+  A key is dot-separated; a segment holding a dot is written as a JSON string
+  (`models."gpt-4.1"`) or in brackets (`models[gpt-4.1]`), and a listing prints the
+  quoted form only where a segment needs it. A value is JSON when it parses as
+  JSON and the text itself otherwise. A key the schema does not place, or one
+  under a plugin this build does not install, is refused before anything is read
+  or written. Each write reports when a running servo applies it, from one table
+  (`core/src/config/apply.rs`): `after /reload` for what the reload refresher
+  rebuilds (`providers`, `sandbox`, `bash`, `budgets`, `permissions`,
+  `model.summarizer`/`model.decision`, plugin settings and hook timeouts),
+  `next session` for what a session reads when it opens (`model.default`, `tui`
+  presentation, `logging`, `telemetry.otlp.include_content`), and `restart` for
+  what a process reads once (`telemetry` exporter settings, `trust`,
+  `experimental`, and any key the table does not name). Plugin enable/disable writes only `<id>.disabled` in the
   user config: disable writes `"disabled": true`, enable removes that key, and every
   other key, comment, trailing comma, and formatting decision is left intact. The
   edit is a JSONC-aware targeted scan (not a parse-and-reserialize), writes through

@@ -16,12 +16,18 @@ Later layers override earlier ones, key by key:
 |---|---|---|
 | 1 (lowest) | User file: `~/.servo/config.json` | Everything, including user-only keys. |
 | 2 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys; `sandbox` may only narrow the user's policy, and plugin and built-in blocks apply only when the canonical project root is trusted. Nearer files override farther ones. Outside a repository only the working directory is checked. |
-| 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` | See [Environment Variables](/reference/configuration/environment-variables/). `SERVO_API_KEY_ENV` overrides either provider key source. |
-| 4 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, and `--approve never\|always` on `servo run` | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), or the headless approval policy. |
+| 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_LOG_LEVEL` | See [Environment Variables](/reference/configuration/environment-variables/). `SERVO_API_KEY_ENV` overrides either provider key source. |
+| 4 | `-c <key>=<value>` before the command, repeatable | Any key, including user-only keys, for that invocation only; never written to a file. A `-c` of a key beats the environment variable for the same key. See [`servo config`](/reference/commands/config/#one-run-overrides-with--c). |
+| 5 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, and `--approve never\|always` on `servo run` | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), or the headless approval policy. |
 
 `SERVO_CONFIG` replaces the user file path. `SERVO_HOME` replaces `~/.servo`
 for config, sessions, history, logs, and the project trust store
 (`trust.json`).
+
+[`servo config`](/reference/commands/config/) and
+[`/config`](/reference/slash-commands/config/) read and write the user file key
+by key, keeping its comments and formatting and validating the whole file before
+each write. They never touch a project `.servo.json`.
 
 A resumed session resolves project layers from the session's stored working
 directory, not from where the resume command was typed. The surface it opens
@@ -363,7 +369,8 @@ preserves comments, formatting, trailing commas, and unrelated keys; writes are
 atomic, create missing directories and files as `0700`/`0600`, preserve an
 existing mode, refuse before touching disk when the plugin is unknown, required,
 or in use by the running session, and validate the resulting plugin set before
-writing. Plugin registration, reload, enable/disable, and context-policy
+writing. `servo config set <id>.disabled true|false` and `/config` make the same
+change through the same path. Plugin registration, reload, enable/disable, and context-policy
 selection add no new config keys; there is no `context.policy` key. A plugin with no settings rejects keys it does
 not declare (`config.expect_no_settings()`); `core`, `headless`, and `secrets`
 accept no plugin-owned settings. `context_files` declares its own settings

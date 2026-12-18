@@ -29,6 +29,7 @@ own options:
 | `secret` | Secret listing, storing, showing, and removal. |
 | `plugin` | Plugin listing. |
 | `sandbox` | Sandbox posture, network policy, and protected paths. |
+| `config` | Reading and writing the user config file, one page per sub-command. |
 
 You can drill down with the words of a subcommand:
 
@@ -40,6 +41,7 @@ servo help session inspect request
 servo help session inspect response
 servo help plugin ls
 servo help sandbox status
+servo help config set
 ```
 
 An unknown command name exits as a usage error and names the commands listed by
@@ -55,3 +57,4 @@ as a usage error.
 - [servo secret](/reference/commands/secret/)
 - [servo sandbox](/reference/commands/sandbox/)
 - [servo skill](/reference/commands/skill/)
+- [servo config](/reference/commands/config/)

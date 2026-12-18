@@ -17,13 +17,16 @@ Complete inventory of variables Servo reads or sets:
 | `SERVO_LOG_LEVEL` | Yes | Overrides `logging.level` for the local log only. Empty counts as unset; invalid values error. Never affects OTLP or `include_content`. |
 | `SERVO_THEME` | Yes | `light` selects the light palette. |
 | `SERVO_TUI_TRACE` | Yes | File receiving TUI frame timings; unset writes nothing. |
-| `SERVO_BASH` | Presence | Set to `1` by the bash tool on every command it spawns; its presence hides and refuses person-only interfaces such as `servo secret get`, `servo trust`, and `servo plugin disable`, and refuses `servo run --approve always`. An implicit guardrail, not a security boundary. |
+| `SERVO_BASH` | Presence | Set to `1` by the bash tool on every command it spawns; its presence hides and refuses person-only interfaces such as `servo secret get`, `servo trust`, `servo plugin disable`, `servo config`, and the `-c` option, and refuses `servo run --approve always`. An implicit guardrail, not a security boundary. |
 
 Terminal conventions Servo observes: `NO_COLOR` (non-empty disables colour),
 `COLORTERM` (`truecolor` or `24bit` selects 24-bit colour), `TERM=dumb` (plain
 output), and `HOME` (fallback for the home directory; when unset or empty, Servo
-uses the account's home directory). Credentials use arbitrary variable names
-named by `api_key_env`.
+uses the account's home directory). `VISUAL`, then `EDITOR`, names the editor
+[`servo config edit`](/reference/commands/config/#servo-config-edit) opens; an
+empty value counts as unset, the value runs through `sh` so it may carry
+arguments (`code --wait`), and nothing else reads either variable. Credentials
+use arbitrary variable names named by `api_key_env`.
 
 Variables Servo sets in every session command and command shim, overriding
 inherited values:

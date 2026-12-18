@@ -1,0 +1,60 @@
+# The user config through `servo config`: a set that keeps the file's comments,
+# reading it back, a listing, a removal, and the refusals for a value the schema
+# rejects, a key this build does not read, and a call from the agent's bash tool.
+reply: []
+actions:
+  - run: ["config", "set", "tui.bash_verbosity", "output"]
+    write:
+      .servo/config.json: |
+        {
+          // kept across every edit below
+          "bash": { "default_timeout_s": 30, },
+        }
+  - run: ["config", "get", "tui.bash_verbosity"]
+  - run: ["config", "set", "providers.mock.models[gpt-4.1].context_window", "200000"]
+  - run: ["config", "list", "--json"]
+  - run: ["config", "unset", "tui.bash_verbosity"]
+  - run: ["config", "get", "tui.bash_verbosity"]
+  - run: ["config", "set", "bash.default_timeout_s", "soon"]
+  - run: ["config", "get", "tui.bash_verbosty"]
+  - run: ["config", "list"]
+    env: { SERVO_BASH: "1" }
+  - run: ["config", "ls"]
+expect:
+  requests: 0
+  processes:
+    - exit: 0
+      stdout_contains:
+        - "Set tui.bash_verbosity in "
+        - "Applies: next session"
+    - exit: 0
+      stdout_contains: ["output\n"]
+    - exit: 0
+      stdout_contains:
+        - "Set providers.mock.models.\"gpt-4.1\".context_window"
+        - "Applies: after /reload"
+    - exit: 0
+      stdout_contains:
+        - '{"key":"bash.default_timeout_s","value":30}'
+        - '{"key":"providers.mock.models.\"gpt-4.1\".context_window","value":200000}'
+        - '{"key":"tui.bash_verbosity","value":"output"}'
+    - exit: 0
+      stdout_contains: ["Removed tui.bash_verbosity in "]
+    - exit: 1
+      stdout_absent: ["output"]
+    - exit: 2
+      stderr_contains:
+        - "Error: "
+        - "sets bash.default_timeout_s to a string, where a whole number is expected"
+        - "nothing was written"
+    - exit: 2
+      stderr_contains:
+        - "Error: tui.bash_verbosty is not a key this build reads"
+        - "Hint: use one of: tui.bash_verbosity"
+    - exit: 2
+      stderr_contains: ["Error: servo config is not available from a bash tool call"]
+    - exit: 0
+      stdout_contains:
+        - "bash.default_timeout_s"
+        - "30"
+      stdout_absent: ["soon", "tui.bash_verbosity"]
