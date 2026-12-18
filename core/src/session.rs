@@ -682,6 +682,17 @@ impl Session {
                 reasoning_by_model.remove(&current_key);
             }
         }
+        let cache_note = (settings.reasoning.caching != CacheMode::None)
+            .then(|| {
+                resume_cache_causes(
+                    &log.events,
+                    recorded.as_ref(),
+                    &prompt_sha256,
+                    &settings.api,
+                    provider.encoder_version(),
+                )
+            })
+            .and_then(|causes| cache_reset_note(&causes));
         emitter.commit(EventPayload::SessionResumed {
             recovered_events: recovery.last_seq + recovery.repair.len() as u64,
             dropped_bytes,
@@ -695,6 +706,12 @@ impl Session {
         if retained != after_resume || withdrawn {
             emitter.commit(EventPayload::ReasoningChanged {
                 reasoning_effort: retained,
+            });
+        }
+        if let Some(message) = cache_note {
+            emitter.commit(EventPayload::Warning {
+                code: "prompt_cache".to_owned(),
+                message,
             });
         }
 
@@ -975,6 +992,7 @@ impl Session {
                 last_input_tokens: self.last_input_tokens,
                 limit: self.settings.reasoning.context_window,
                 edits: Vec::new(),
+                prompt_cache: self.settings.reasoning.caching != CacheMode::None,
             });
         }
     }
@@ -1342,6 +1360,17 @@ impl Session {
             self.settings.dispatcher.clone_from(&fresh);
         }
         let before = self.info();
+        // What this reload does to the provider's prompt cache is decided by what
+        // it replaces, so it is read before the replacement.
+        let mut cache_causes = Vec::new();
+        if self.prompt_sha256 != prompt_sha256 {
+            cache_causes.push("the system prompt changed".to_owned());
+        }
+        if (self.settings.reasoning.caching == CacheMode::Markers)
+            != (refresh.reasoning.caching == CacheMode::Markers)
+        {
+            cache_causes.push("the cache markers were turned on or off".to_owned());
+        }
         self.prompt = refresh.prompt;
         self.prompt_sha256 = prompt_sha256;
         self.provider = refresh.provider;
@@ -1388,6 +1417,11 @@ impl Session {
             ));
         }
         report.warnings.extend(confinement);
+        if self.settings.reasoning.caching != CacheMode::None
+            && let Some(note) = cache_reset_note(&cache_causes)
+        {
+            report.warnings.push(note);
+        }
         drop(settling);
         // Last, with the new wiring all in place. A session that has not started
         // owes nobody an end, and announces whatever it holds when it does.
@@ -2681,6 +2715,59 @@ fn listed<T: serde::Serialize + ?Sized>(items: &T, what: &str) -> Result<Vec<u8>
 /// `sha256:<hex>`, the blob reference shape the log stores.
 pub(crate) fn blob_ref(hash: &Sha256Hex) -> BlobRef {
     BlobRef::new(format!("sha256:{hash}"))
+}
+
+/// The sentence that says a provider's prompt cache starts cold, from the causes
+/// found, or nothing when there are none.
+fn cache_reset_note(causes: &[String]) -> Option<String> {
+    (!causes.is_empty()).then(|| {
+        format!(
+            "{}, so the provider's prompt cache is invalidated in full and the next request \
+             is a cache miss",
+            causes.join(" and ")
+        )
+    })
+}
+
+/// Why a resumed session's first request cannot read the cache its last one wrote.
+///
+/// Both are compared with what the log says the last request was built from: the
+/// prompt hash the session last recorded (not the request's own, which a hook may
+/// have rewritten), and the encoder version of the last `model.request` for the
+/// same api. A log with no request has cached nothing, so it has nothing to lose.
+fn resume_cache_causes(
+    events: &[servo_agent_sdk::Event],
+    recorded: Option<&servo_agent_sdk::SessionInfo>,
+    prompt_sha256: &Sha256Hex,
+    api: &str,
+    encoder_version: u32,
+) -> Vec<String> {
+    let last_request = events.iter().rev().find_map(|event| match &event.payload {
+        EventPayload::ModelRequest {
+            api,
+            encoder_version,
+            ..
+        } => Some((api.as_str(), *encoder_version)),
+        _ => None,
+    });
+    let Some((last_api, last_version)) = last_request else {
+        return Vec::new();
+    };
+    let mut causes = Vec::new();
+    if recorded.is_some_and(|info| &info.system_prompt_sha256 != prompt_sha256) {
+        causes.push(
+            "the system prompt differs from the one the last request sent, as a new day, a \
+             plugin, or a config change makes it"
+                .to_owned(),
+        );
+    }
+    if last_api == api && last_version != encoder_version {
+        causes.push(format!(
+            "the encoder is version {encoder_version}, not the {last_version} that wrote the \
+             last request"
+        ));
+    }
+    causes
 }
 
 /// What `session.created` says about a session.
@@ -7680,6 +7767,237 @@ mod tests {
         assert_eq!(*dropped_bytes, 17, "a torn tail is said out loud");
     }
 
+    /// What a resume says about the provider's prompt cache: the session first runs
+    /// on `first` (and asks one question when `ask` is set, so the log holds a
+    /// request), then resumes on `second` in the cache mode given.
+    async fn resume_cache_warnings(
+        first: &str,
+        second: &str,
+        mode: crate::config::CacheMode,
+        ask: bool,
+    ) -> Vec<String> {
+        let cwd = std::env::temp_dir();
+        let shell = || Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd));
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(&cwd),
+            reload_prompt(first),
+            Plays::new([saying("done", FinishReason::STOP)]),
+            shell(),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        if ask {
+            session
+                .send("hello", &CancellationToken::new())
+                .await
+                .expect("the first turn runs");
+        }
+        let stored = crate::recover::StoredLog::new(committed(&keeps));
+        drop(session);
+
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.reasoning.caching = mode;
+        let _resumed = Session::resume(
+            set,
+            reload_prompt(second),
+            Plays::new([]),
+            shell(),
+            Emitter::new(Arc::new(keeps.clone())),
+            &stored,
+            Vec::new(),
+            false,
+        );
+        committed_of(&keeps, |payload| {
+            matches!(
+                payload,
+                servo_agent_sdk::EventPayload::Warning { code, .. } if code == "prompt_cache"
+            )
+        })
+        .into_iter()
+        .map(|payload| match payload {
+            servo_agent_sdk::EventPayload::Warning { message, .. } => message,
+            other => panic!("a warning was expected: {other:?}"),
+        })
+        .collect()
+    }
+
+    #[tokio::test]
+    async fn a_resume_on_the_same_prompt_says_nothing_about_the_cache() {
+        let said =
+            resume_cache_warnings("base", "base", crate::config::CacheMode::Prefix, true).await;
+        assert!(said.is_empty(), "{said:?}");
+    }
+
+    #[tokio::test]
+    async fn a_resume_on_another_prompt_says_the_cache_starts_cold() {
+        let said = resume_cache_warnings(
+            "base",
+            "base, a day later",
+            crate::config::CacheMode::Prefix,
+            true,
+        )
+        .await;
+        let [message] = &said[..] else {
+            panic!("one warning: {said:?}");
+        };
+        assert!(
+            message.contains("system prompt differs")
+                && message.contains("invalidated in full")
+                && message.contains("cache miss"),
+            "{message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_resume_says_the_same_in_markers_mode_and_nothing_in_none_mode() {
+        let marked =
+            resume_cache_warnings("base", "other", crate::config::CacheMode::Markers, true).await;
+        assert_eq!(marked.len(), 1, "{marked:?}");
+        let silent =
+            resume_cache_warnings("base", "other", crate::config::CacheMode::None, true).await;
+        assert!(silent.is_empty(), "{silent:?}");
+    }
+
+    #[tokio::test]
+    async fn a_resume_with_no_request_in_the_log_has_no_cache_to_lose() {
+        let said =
+            resume_cache_warnings("base", "other", crate::config::CacheMode::Prefix, false).await;
+        assert!(said.is_empty(), "{said:?}");
+    }
+
+    #[test]
+    fn a_new_encoder_version_is_a_cause_only_for_the_same_api() {
+        let request = |api: &str, encoder_version: u32| servo_agent_sdk::Event {
+            seq: Some(1),
+            ts: None,
+            payload: servo_agent_sdk::EventPayload::ModelRequest {
+                turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+                req_id: servo_agent_sdk::ReqId::from("req_1"),
+                attempt: 1,
+                provider: "test".to_owned(),
+                api: api.to_owned(),
+                encoder_version,
+                model: "m".to_owned(),
+                reasoning_effort: None,
+                cache_markers: false,
+                message_ids: Vec::new(),
+                messages_blob: None,
+                tools_blob: None,
+                params: serde_json::Map::new(),
+                system_prompt_sha256: crate::hash::sha256_hex(b"p"),
+                body_sha256: crate::hash::sha256_hex(b"b"),
+                body_len: 1,
+            },
+        };
+        let prompt = crate::hash::sha256_hex(b"p");
+        let causes = |events: &[servo_agent_sdk::Event], api: &str, version: u32| {
+            super::resume_cache_causes(events, None, &prompt, api, version)
+        };
+        let log = [request("chat_completions", 3)];
+        let moved = causes(&log, "chat_completions", 4);
+        assert_eq!(moved.len(), 1, "{moved:?}");
+        assert!(
+            moved[0].contains("version 4") && moved[0].contains("not the 3"),
+            "{moved:?}"
+        );
+        assert!(causes(&log, "chat_completions", 3).is_empty());
+        assert!(
+            causes(&log, "messages", 9).is_empty(),
+            "another dialect has no version to compare"
+        );
+        assert!(causes(&[], "chat_completions", 4).is_empty());
+        assert_eq!(super::cache_reset_note(&[]), None);
+    }
+
+    /// The warnings a reload from `(old, old_mode)` to `(new, new_mode)` reports.
+    async fn reload_cache_warnings(
+        old: &str,
+        old_mode: crate::config::CacheMode,
+        new: &str,
+        new_mode: crate::config::CacheMode,
+    ) -> Vec<String> {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let mut set = settings(cwd.path());
+        set.reasoning.caching = old_mode;
+        let mut session = Session::start(
+            set,
+            reload_prompt(old),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(DiscardEvents)),
+        );
+        let path = cwd.path().to_path_buf();
+        let new = new.to_owned();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&path, reload_prompt(&new));
+            fresh.reasoning.caching = new_mode;
+            Ok(fresh)
+        })));
+        session
+            .reload()
+            .await
+            .expect("the reload succeeds")
+            .warnings
+    }
+
+    #[tokio::test]
+    async fn a_reload_that_changes_the_prompt_says_the_cache_is_invalidated_in_full() {
+        use crate::config::CacheMode::Prefix;
+        let warnings = reload_cache_warnings("before", Prefix, "after", Prefix).await;
+        let [note] = &warnings[..] else {
+            panic!("one warning: {warnings:?}");
+        };
+        assert!(
+            note.starts_with("the system prompt changed, so")
+                && note.contains("invalidated in full"),
+            "{note}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reload_that_renders_the_same_prompt_leaves_the_cache_alone() {
+        use crate::config::CacheMode::Prefix;
+        let warnings = reload_cache_warnings("same", Prefix, "same", Prefix).await;
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[tokio::test]
+    async fn turning_markers_on_or_off_rewrites_every_message_and_the_reload_says_so() {
+        use crate::config::CacheMode::{Markers, None, Prefix};
+        let on = reload_cache_warnings("same", Prefix, "same", Markers).await;
+        assert!(
+            on.len() == 1 && on[0].starts_with("the cache markers were turned on or off"),
+            "{on:?}"
+        );
+        let off = reload_cache_warnings("same", Markers, "same", None).await;
+        assert_eq!(
+            off.len(),
+            0,
+            "the new mode is none, so nothing is said: {off:?}"
+        );
+        let off_loud = reload_cache_warnings("same", Markers, "same", Prefix).await;
+        assert_eq!(off_loud.len(), 1, "{off_loud:?}");
+        let both = reload_cache_warnings("a", Prefix, "b", Markers).await;
+        assert!(
+            both.len() == 1
+                && both[0].starts_with("the system prompt changed and the cache markers"),
+            "{both:?}"
+        );
+        let between_quiet_modes = reload_cache_warnings("same", Prefix, "same", None).await;
+        assert!(between_quiet_modes.is_empty(), "{between_quiet_modes:?}");
+    }
+
+    #[tokio::test]
+    async fn a_reload_to_none_says_nothing_even_when_the_prompt_changed() {
+        use crate::config::CacheMode::{None, Prefix};
+        let warnings = reload_cache_warnings("before", Prefix, "after", None).await;
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
     /// A session in a log line names the conversation and what answers it, which is
     /// what a person reading a crash needs, and its counter begins at one when
     /// nothing has started it.
@@ -8688,7 +9006,18 @@ mod tests {
         let mut session = session_with_settings(cwd, keeps, set, Arc::new(UnusedProvider));
         let cwd = cwd.to_path_buf();
         session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
-            let mut fresh = refresh(&cwd, reload_prompt("after"));
+            // The prompt the session started with, so these tests see only what the
+            // reload does to the model's profile and not the cache note a changed
+            // prompt adds.
+            let mut fresh = refresh(
+                &cwd,
+                crate::prompt::render(
+                    &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                    &servo_agent_sdk::Contributions::default(),
+                    &[],
+                    SYSTEM_PROMPT_WARN_LIMIT,
+                ),
+            );
             fresh.reasoning = reloaded.clone();
             fresh.provider = Arc::clone(&provider);
             Ok(fresh)
@@ -8770,7 +9099,9 @@ mod tests {
         let host: Vec<String> = host.iter().map(|line| (*line).to_owned()).collect();
         let (name, network) = (after.0, after.1);
         session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
-            let mut fresh = refresh(&path, reload_prompt("after"));
+            // The prompt stays the same: a reload that changes it also warns about
+            // the cache, which is not what these tests are about.
+            let mut fresh = refresh(&path, reload_prompt("before"));
             fresh.shell = shell(Posed(name, network.clone()), &path);
             fresh.warnings.clone_from(&host);
             Ok(fresh)

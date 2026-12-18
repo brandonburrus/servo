@@ -38,6 +38,11 @@ pub struct ContextInfo {
     pub limit: Option<u64>,
     /// The edits made so far, in log order.
     pub edits: Vec<ContextEdit>,
+    /// Whether the model's endpoint has a prompt cache this session speaks of:
+    /// false when its `caching.mode` is `none`, and for a context no session
+    /// built. An edit or a compaction says what it does to that cache only when
+    /// this is set.
+    pub prompt_cache: bool,
 }
 
 /// The host-selected view of a session's transcript.
@@ -382,6 +387,32 @@ mod tests {
                 "a2"
             ]
         );
+    }
+
+    /// What a provider's prompt cache keeps is the longest prefix two requests
+    /// share, so an edit may only change the view from the first message it
+    /// touches: everything before that must be the messages it was.
+    #[test]
+    fn an_edit_leaves_every_message_before_the_first_it_touches_exactly_as_it_was() {
+        let before = EditContextPolicy.view(&snapshot(vec![]));
+        for (edit, untouched) in [
+            // q1 and a1 with its result come before q2.
+            (ContextEdit::drop_messages(vec![id(3)]), 3),
+            (ContextEdit::summarize(vec![id(3), id(4)], "gist"), 3),
+            // A tool result goes with the message that made its call.
+            (ContextEdit::drop_messages(vec![id(2)]), 1),
+            (ContextEdit::summarize(vec![id(1), id(2)], "gist"), 0),
+        ] {
+            let after = EditContextPolicy.view(&snapshot(vec![edit.clone()]));
+            assert_eq!(
+                before[..untouched],
+                after[..untouched],
+                "{edit:?} moved a message it did not name"
+            );
+        }
+        // A pin changes nothing sent, so the whole view is the prefix.
+        let pinned = EditContextPolicy.view(&snapshot(vec![ContextEdit::pin(vec![id(2)])]));
+        assert_eq!(before, pinned);
     }
 
     #[test]

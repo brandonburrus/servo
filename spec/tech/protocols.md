@@ -104,7 +104,7 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 | `approval.resolved` | yes | `approval_id`, `decision` (`allow_once`\|`allow_unsandboxed`\|`deny`), `by` (`user`\|`policy`) |
 | `plugin.error` | yes | `plugin`, `point`, `message` |
 | `plugin.event` | yes | `plugin`, `kind`, `data` (opaque; namespaced by plugin) |
-| `warning` | yes | `code`, `message`. A plugin's `SessionCtx::warn` commits one with the plugin's id as `code`. |
+| `warning` | yes | `code`, `message`. A plugin's `SessionCtx::warn` commits one with the plugin's id as `code`. A resume commits one with code `prompt_cache` when the provider's prompt cache starts cold: the prompt is not the one the last request sent, or the encoder version moved (never when `caching.mode` is `none`, and never when the log holds no `model.request`). |
 
 `plugin.event` is the session-visible notification a plugin emits about its own domain. The `sandbox` plugin's `macos` executor emits `{ plugin: "sandbox", kind: "network.denied", data: { ts_ms, session_id?, command_id?, host, port, reason } }` when the egress broker refuses a destination; destination host, reason, and `command_id` are redacted before the session commits the event, and the same redacted metadata is appended as JSONL to host-wide `<servo_home>/logs/network-denials.jsonl` (a `0600` file in a real `0700` directory opened without following symlinks, `event: "sandbox.network.denied"`). If that append fails, the broker emits a `warning` event with code `sandbox.audit` carrying a redacted message instead of discarding the failure. No request or response content is recorded. The event is metadata only and grants nothing. The same `warning` code reports that the executor cannot read kernel refusals.
 

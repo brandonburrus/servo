@@ -449,6 +449,9 @@ fn reload_and_plugin_work_from_the_surface() {
     assert!(written().contains("\"disabled\""), "{}", written());
 
     surface.type_at("/reload\r");
+    // The plugin's block left the prompt, and a prompt another request did not
+    // send is a prompt the provider's cache has not seen.
+    surface.wait_for("the system prompt changed");
     surface.type_at("/fixture-thing gone\r");
     surface.wait_for("there is no `/fixture-thing`");
     surface.wait_for(SETTLED);

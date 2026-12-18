@@ -72,6 +72,11 @@ fn a_replys_cache_counts_reach_the_log_as_reported_in_every_spelling() {
 }
 
 #[test]
+fn a_resume_says_the_cache_starts_cold_only_when_it_does_and_never_on_none() {
+    common::run("cache-resume");
+}
+
+#[test]
 fn each_cache_mode_sends_what_it_promises_and_no_log_keeps_a_marker() {
     common::run("cache-modes");
 }

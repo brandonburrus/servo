@@ -2766,6 +2766,7 @@ mod tests {
             last_input_tokens: Some(900),
             limit: Some(8000),
             edits: Vec::new(),
+            prompt_cache: false,
         }
     }
 

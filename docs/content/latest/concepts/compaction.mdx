@@ -87,6 +87,9 @@ The provider's prompt cache is invalidated from the first replaced message on, s
 the next request is a cache miss from there.
 ```
 
+The last sentence is left out for a model whose
+[`caching.mode`](/reference/configuration/config-json/#prompt-caching) is `none`.
+
 When nothing older than the last turn is left to replace, `/compact` says so and
 asks no model.
 
