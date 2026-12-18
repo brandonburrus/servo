@@ -43,8 +43,8 @@ the [ADRs](adr/index.md) record decisions.
 
 ## Milestones
 
-M1 and M2 are delivered, and M1 remains the agreed MVP boundary. `M3` to `M10`
-and `M13` to `M17` are proposed outcome groups ordered by owner priority.
+M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
+`M10` and `M13` to `M17` are proposed outcome groups ordered by owner priority.
 
 - [x] **M1 — Terminal MVP.** Run a real coding task through the minimal harness. **Requires:** `F1`, `F2`, `F3`, `F4`, `F17`, `F18`, `F19`, `F21`, `F24`, `F25`, `F31`, `F32`, `F42`, `F43`, `F44`, `F45`, `F46`, `F60`, `F79`.
   Execution is local and unsandboxed at this gate. Jobs, request replay, and the benchmark baseline are not MVP requirements.
@@ -58,12 +58,12 @@ and `M13` to `M17` are proposed outcome groups ordered by owner priority.
   The Harbor harness and fixed 10-task subset (`F62`) are in place for a future run; recording the first live baseline (`S173`) and FreeHand parity (`F63`) are deferred.
   **Exit gate:**
   - [x] Replay a stored request byte-for-byte with a matching hash.
-- [ ] **M3 — Trusted core (proposed).** Run routine macOS coding tasks with containment, trust decisions, secrets, dynamic registration, and per-turn reasoning, and publish the crates. **Requires:** `F13`, `F35`, `F36`, `F37`, `F47`, `F81`, `F87`.
+- [x] **M3 — Trusted core.** Run routine macOS coding tasks with containment, trust decisions, secrets, dynamic registration, and per-turn reasoning, and publish the crates. **Requires:** `F13`, `F35`, `F36`, `F37`, `F47`, `F81`, `F87`.
   **Exit gate:**
-  - [ ] Demonstrate a workspace task under the default sandbox with an escalation that waits for approval.
+  - [x] Demonstrate a workspace task under the default sandbox with an escalation that waits for approval. ([E2E](../testing/e2e/tests/tui.rs), `a_refused_command_is_answered_at_the_surface`)
   - [x] Demonstrate a project trust decision. ([E2E](../testing/e2e/tests/trust.rs))
   - [x] Demonstrate secret redaction. ([E2E](../testing/e2e/scenarios/secrets-redaction.yaml))
-  - [ ] Demonstrate plugin enable/disable and prompt reload.
+  - [x] Demonstrate plugin enable/disable and prompt reload. ([E2E](../testing/e2e/tests/tui.rs), `reload_and_plugin_work_from_the_surface`; [CLI](../testing/e2e/scenarios/plugin-admin.yaml))
   - [x] Demonstrate reasoning-effort switching.
   - [x] Publish `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent`, in that order. All six are on crates.io as of `0.3.0`; `servo-agent-plugin-sandbox` joined the published set at that version ([ADR-0016](adr/0016-publish-the-sandbox-plugin.md)).
 - [ ] **M4 — Context and instructions (proposed).** Bring repository instructions, skills, MCP, managed context, compaction, and caching. **Requires:** `F10`, `F11`, `F48`, `F49`, `F50`, `F99`, `F102`.
