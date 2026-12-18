@@ -101,6 +101,14 @@ project's config skipped and a visible notice naming its keys. A child session
 inherits its parent surface's policy. Trusting a project never unlocks the
 security-owned keys listed above.
 
+Project trust also gates MCP servers. A project's `mcp.servers` entries are
+plugin entries, so they load only after the grant, and a project that defines
+servers contributes none until then. Granting trust to such a project lets its
+server programs run on your machine, with your rights and outside the sandbox, so
+read a project's `.servo.json` before you trust it. `servo mcp add --scope project`
+writes a trusted project's file and is refused in an untrusted one. See
+[MCP servers](/docs/concepts/mcp/).
+
 `servo trust` is hidden from agent help and refused inside bash tool calls
 (`SERVO_BASH`); only a person can grant or revoke trust.
 
@@ -170,6 +178,7 @@ default, and accepted value.
 
 - [Secrets](/docs/concepts/secrets/) explains keychain storage, provider key resolution, and redaction.
 - [Sandboxing](/docs/concepts/sandboxing/) explains how commands are confined and how projects can narrow the sandbox policy.
+- [MCP servers](/docs/concepts/mcp/) explains how a configured server becomes a command and why project servers need trust.
 - [Configuration reference](/reference/configuration/) covers every key and environment variable.
 - [Providers and models](/docs/concepts/providers-and-models/) explains endpoints, credentials, and model roles.
 - [Plugin SDK reference](/reference/plugin-sdk/) covers plugin-owned settings.

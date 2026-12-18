@@ -328,6 +328,12 @@ covers proxy variables and the log location.
   confidentiality boundary for the rest of your home directory.
 - Hosted plugin commands that the harness invokes over its hosted boundary run
   outside this containment. `servo sandbox status` and `/sandbox` report this.
+- MCP servers run on the host, outside the sandbox. A stdio server is a program
+  Servo starts with your user's rights and environment, and requests to a remote
+  server leave from the host instead of through the egress broker, so
+  `sandbox.network` governs neither. A server runs because it is in your user
+  config or in a project you trusted; [MCP servers](/docs/concepts/mcp/) explains
+  that boundary.
 - A [rerun approval](#approve-a-rerun-of-a-refused-command) covers one run.
   Change the policy in configuration to grant broader access to every command.
 - `SERVO_BASH`, which hides `servo secret` from model-started commands, is a
@@ -342,3 +348,4 @@ covers proxy variables and the log location.
 - [`/permissions`](/reference/slash-commands/permissions/) shows the approval policy and what has been granted.
 - [Configuration](/reference/configuration/config-json/#sandbox) defines every `sandbox` key and project narrowing rule.
 - [Secrets](/docs/concepts/secrets/) explains keychain storage and how the sandbox relates to credential handling.
+- [MCP servers](/docs/concepts/mcp/) explains why configured servers run outside the sandbox and what gates them.

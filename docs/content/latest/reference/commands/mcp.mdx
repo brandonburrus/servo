@@ -107,8 +107,8 @@ about.
 Writes `mcp.servers.<name>` with a surgical JSONC edit: comments, formatting, and
 unrelated settings are preserved, and the write is atomic. The entry is validated
 exactly as it will be read back before anything is written, so a name or a flag the
-plugin would refuse never reaches the file. A name already defined in the target file
-is refused with a hint to remove it first.
+plugin would refuse never reaches the file. A name already defined at that scope, in
+any of its files, is refused with a hint to remove it first.
 
 A program after `--` makes a stdio server; the program is resolved on `PATH` and its
 arguments are passed unchanged:

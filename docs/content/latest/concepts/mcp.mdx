@@ -1,0 +1,123 @@
+---
+title: MCP Servers
+description: "How Servo turns MCP servers into commands, why each server is one command, and what trusting a server means."
+order: 45
+---
+
+The Model Context Protocol (MCP) lets a program offer tools to an AI agent. Servo
+reaches those programs through its built-in `mcp` plugin. You list a server in
+config, and the plugin adds one command for it, `mcp-<name>`, to the commands the
+model can run through `bash`. The server's tools are that command's subcommands.
+
+## One command per server
+
+Servo gives the model a single tool, `bash`, and every other capability is a
+command reachable through it. An MCP server follows the same rule. The command
+index in the system prompt gains one line for each server:
+
+```text
+- mcp-github: GitHub issues, pull requests, and code search.
+```
+
+That line is the server's `description`, or a default naming the server when you
+give none. The model sees no tool schema until it asks: running `mcp-github` lists
+the tools, `mcp-github <tool> --help` shows one tool's description and input
+schema, and `mcp-github <tool> --json '{...}'` calls it. The result is text on
+stdout, so the model can pipe it through the same shell tools it uses for
+everything else.
+
+Exposing each tool as its own model-facing tool would put every schema of every
+server into every request, whether or not the turn touches that server. With one
+command per server, a server you do not use in a turn costs one line.
+
+## What trusting a server means
+
+A server runs because a person put it in config. A stdio server is a program on
+your machine that Servo starts with your user's rights, your environment, and no
+sandbox. A remote server is reached from your host directly, not through the
+sandbox's egress broker. Servers in your user config are your own choice. A
+server in a project's `.servo.json` needs a [project trust grant](/docs/concepts/configuration-and-trust/#project-trust),
+and granting trust to a project that defines servers lets those programs run on
+your machine. Read a project's `.servo.json` before you trust it.
+
+The model cannot add a server. `servo mcp add`, `rm`, and `login` are refused
+inside bash tool calls, and on macOS the sandbox write-protects `.servo.json` so a
+confined command cannot plant a server that would start unconfined after the next
+reload. That protection is defense in depth and has a known gap: a command can
+build a directory tree outside the workspace and rename it into place. The
+boundary is the configuration and the trust grant, not the write protection. See
+the [MCP plugin reference](/reference/built-in-plugins/mcp/#containment) for the
+full list.
+
+## Add a stdio server and a remote server
+
+Store the token a stdio server needs, then add it. The config then holds only the
+secret's name, never its value:
+
+```sh
+servo secret set github-pat
+servo mcp add github \
+  --env-secret GITHUB_PERSONAL_ACCESS_TOKEN=github-pat \
+  --description "GitHub issues, pull requests, and code search." \
+  -- github-mcp-server stdio
+```
+
+Add a remote server by its URL. It is `http` (Streamable HTTP) unless you pass
+`--type sse` for a legacy server:
+
+```sh
+servo mcp add linear --url https://mcp.linear.app/mcp
+servo mcp ls
+```
+
+```text
+NAME    TYPE   SCOPE  STATUS       TOOLS  SOURCE
+github  stdio  user   ready        12     /home/me/.servo/config.json
+linear  http   user   needs login  -      /home/me/.servo/config.json
+```
+
+A remote server that asks for authorization shows `needs login`. Run
+`servo mcp login linear` in a terminal: Servo prints an authorization URL, opens
+it in your browser, waits for the redirect on `127.0.0.1`, and stores the
+credentials in the secret store as `mcp/linear`. Add `--scope project` to
+`servo mcp add` to write a trusted project's `.servo.json` instead of your user
+config.
+
+A new server reaches a session that is already running after `/reload`, and a new
+session picks it up at start. From then on the model sees both commands in its
+index and can work with them like this:
+
+```text
+$ mcp-github
+github: stdio server, 2 tools
+
+get_issue      Get one issue by number.
+search_issues  Search issues with GitHub's query syntax.
+
+$ mcp-github search_issues --help
+mcp-github search_issues
+
+Search issues with GitHub's query syntax.
+
+Flags:
+  --query <string>  (required)  The search query.
+  --limit <integer>             The most results to return.
+
+Input schema:
+{ ... }
+
+$ mcp-github search_issues --query 'is:open label:bug' --limit 5
+```
+
+The tools above are an example: each server reports its own, and each prints
+whatever its tools return. If a call goes wrong, the command prints an `error:`
+line and a `hint:` line on stderr and exits non-zero, so the model can read the
+failure and adjust.
+
+## Where to go next
+
+- [MCP plugin reference](/reference/built-in-plugins/mcp/) covers every config key, the command's arguments and exit codes, transports, OAuth, and containment.
+- [`servo mcp`](/reference/commands/mcp/) and [`/mcp`](/reference/slash-commands/mcp/) list, add, remove, and log in to servers.
+- [Configuration](/docs/concepts/configuration-and-trust/) explains project trust.
+- [Secrets](/docs/concepts/secrets/) explains how secret references and stored logins work.
+- [Sandboxing](/docs/concepts/sandboxing/) explains what a server runs outside of.

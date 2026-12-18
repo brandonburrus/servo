@@ -70,7 +70,7 @@ Two compile checks hold the separation:
 ## How plugins load
 
 Plugins are compiled into the binary, and the composition root lists them in
-load order: `core`, `headless`, `secrets`, `tui` when its feature is on, then `sandbox`. Registration
+load order: `core`, `headless`, `secrets`, `tui` when its feature is on, `sandbox`, then `mcp`. Registration
 happens in that order. An error registering one plugin stops startup naming that
 plugin and its settings key. `Manifest::priority` orders contributions among
 themselves within their kind, for example prompt blocks with equal `order()` or

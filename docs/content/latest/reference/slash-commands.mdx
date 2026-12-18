@@ -19,6 +19,7 @@ Lines that start with `/` are handled by the terminal interface and are not sent
 | `/effort [level]` | Show the current reasoning effort and supported levels, or set it between turns (`/thinking` is an alias) |
 | `/reload` | Re-read config and plugin registrations, re-render the prompt, and rebuild session wiring for later turns |
 | `/plugin [ls\|enable <name>\|disable <name>]` | List installed plugins, or enable or disable one in user config |
+| `/mcp [ls\|tools <name>\|add <name> ...\|rm <name>\|login <name>]` | List MCP servers and their status, see a server's tools, add or remove a server, or log in to one (contributed by the `mcp` plugin) |
 | `/quit` | Exit the terminal interface (`/exit` and `/q` also work) |
 
 ## `/help` and `/quit`
@@ -47,6 +48,7 @@ is off or on there.
 - [`/effort`](/reference/slash-commands/effort/)
 - [`/reload`](/reference/slash-commands/reload/)
 - [`/plugin`](/reference/slash-commands/plugin/)
+- [`/mcp`](/reference/slash-commands/mcp/)
 
 ## Plugin commands
 
