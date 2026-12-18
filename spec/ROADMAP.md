@@ -210,7 +210,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [x] **S14** — Record `child.spawned` and give the child a separate log and token, resolved model and workspace, and a hosted command grant no wider than its parent's.
     - [x] **S15** — Preserve depth and effective grants through resume; refuse a resume whose lineage cannot establish the grant.
   - [ ] **F6 — Nested cancellation and recovery** (M6) (P2) (after `F5`, `F32`)
-    - [ ] **S16** — Propagate interruption to a child turn the parent is waiting on.
+    - [x] **S16** — Propagate interruption to a child turn the parent is waiting on. ([dispatcher](../core/src/dispatch.rs), [child](../core/src/child.rs), [TUI E2E](../testing/e2e/tests/tui.rs))
     - [ ] **S17** — Decide and verify which session reconciles descendants' orphaned work after a crash; never silently report it stopped.
   - [ ] **F7 — Durable user forks** (M7) (P3) (after `F3`, `F5`, `F37`)
     - [ ] **S18** — Start an independent, resumable session from a completed turn without changing the source log.

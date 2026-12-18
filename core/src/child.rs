@@ -1147,7 +1147,7 @@ async fn drive(
         if *stopping.borrow_and_update() {
             break;
         }
-        let (task, reply) = tokio::select! {
+        let (task, mut reply) = tokio::select! {
             // Between turns, so the last thing a child was asked is answered.
             _ = stopping.changed() => break,
             ask = asks.recv() => match ask {
@@ -1155,10 +1155,27 @@ async fn drive(
                 None => break,
             },
         };
+        // An ask given up on while it queued behind another turn is not started:
+        // the turn would be run, and written to the log, for nobody.
+        if reply.is_closed() {
+            continue;
+        }
         let cancel = interrupt.child_token();
-        let (outcome, reason) = turn(&mut session, &task, &cancel).await;
+        let running = turn(&mut session, &task, &cancel);
+        tokio::pin!(running);
+        let (outcome, reason) = tokio::select! {
+            ran = &mut running => ran,
+            // The caller dropped its ask (its hook timed out, its own turn was
+            // interrupted), so nobody will read the answer. Only this turn's own
+            // token is cancelled, never `interrupt`: that one outlives the turn
+            // and every later ask is a child of it. The turn is still awaited, so
+            // the log closes it and the session is whole for the next one.
+            () = reply.closed() => {
+                cancel.cancel();
+                running.await
+            }
+        };
         last = reason;
-        // The caller may have given up; the turn still ran and is in the log.
         let _ = reply.send(outcome);
     }
     // A child whose last turn failed ended on an error, and its `session.end` hooks
@@ -2252,6 +2269,282 @@ mod tests {
             );
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Asks `task` and gives up on the answer, the way a plugin whose hook timed
+    /// out does: the ask future is dropped while its turn is still running.
+    async fn give_up_on(session: &dyn SessionHandle, task: &str) {
+        let abandoned =
+            tokio::time::timeout(std::time::Duration::from_millis(300), session.ask(task)).await;
+        assert!(abandoned.is_err(), "{task} was never answered");
+    }
+
+    /// Waits for the provider to have been told `task` was cancelled.
+    async fn cancelled(task: &str) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !CANCELLED
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|cancelled| cancelled.contains(task))
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the child kept waiting for a model nobody was waiting for: {task}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
+    /// A plugin that asks a child and then gives up on the answer (its hook timed
+    /// out, its own turn was interrupted) drops the ask future; the turn that ask
+    /// started stops rather than running on for nobody.
+    #[tokio::test]
+    async fn dropping_an_ask_stops_the_turn_it_started() {
+        let dir = tempdir("child-ask-dropped");
+        let (handle, _host) = handle(&dir, 0);
+        let spawned = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("first"))
+            .await
+            .expect("the child starts");
+
+        give_up_on(&*spawned.session, "hang: second").await;
+
+        cancelled("hang: second").await;
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Only the turn that was abandoned is cut short: the child it ran in is still
+    /// there, and the next thing it is asked is answered as any other.
+    #[tokio::test]
+    async fn a_child_answers_the_ask_after_one_that_was_dropped() {
+        let dir = tempdir("child-ask-after-dropped");
+        let (handle, _host) = handle(&dir, 0);
+        let spawned = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("first"))
+            .await
+            .expect("the child starts");
+        give_up_on(&*spawned.session, "hang: second").await;
+
+        let reply = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            spawned.session.ask("third"),
+        )
+        .await
+        .expect("the child is not still running the turn nobody wanted")
+        .expect("the child answers");
+
+        assert_eq!(reply, "echo: third");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Why the sessions a test's hook saw end ended, in the order they did.
+    type Ends = std::sync::Arc<Mutex<Vec<EndReason>>>;
+
+    /// Records why each session it sees end, so a test can tell how a child ended.
+    struct EndedBecause(Ends);
+
+    #[async_trait]
+    impl servo_agent_sdk::Hook for EndedBecause {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            servo_agent_sdk::HookPoint::SessionEnd
+        }
+
+        async fn call(
+            &self,
+            event: &mut servo_agent_sdk::HookEvent<'_>,
+            _ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            if let servo_agent_sdk::HookEvent::SessionEnd { reason, .. } = event
+                && let Ok(mut ends) = self.0.lock()
+            {
+                ends.push(*reason);
+            }
+            Ok(servo_agent_sdk::HookOutcome::Continue)
+        }
+    }
+
+    /// Builds children whose own log, and the reason they ended, a test can read.
+    struct Logs {
+        cwd: std::path::PathBuf,
+        record: std::sync::Arc<Record>,
+        ends: Ends,
+    }
+
+    #[async_trait]
+    impl ChildHost for Logs {
+        async fn build(
+            self: std::sync::Arc<Self>,
+            request: ChildRequest<'_>,
+        ) -> servo_agent_sdk::Result<Session> {
+            Ok(session_with(
+                &self.cwd.join(request.depth.to_string()),
+                vec![servo_agent_sdk::RegisteredHook::new(
+                    "reasons",
+                    std::sync::Arc::new(EndedBecause(std::sync::Arc::clone(&self.ends))),
+                )],
+                self.record.clone(),
+            ))
+        }
+    }
+
+    /// A session to spawn children from, with what they log and how they end.
+    fn logging_handle(
+        cwd: &Path,
+    ) -> (
+        std::sync::Arc<dyn SessionHandle>,
+        std::sync::Arc<Record>,
+        Ends,
+    ) {
+        let record = std::sync::Arc::new(Record::default());
+        let ends = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let handle = CurrentSession::handle(
+            Hosting::new("sess_parent".into(), 0, cwd).with_identity(Identity::created()),
+            std::sync::Arc::new(Logs {
+                cwd: cwd.to_path_buf(),
+                record: record.clone(),
+                ends: std::sync::Arc::clone(&ends),
+            }),
+            Emitter::new(std::sync::Arc::new(DiscardEvents)),
+            Children::new(),
+        );
+        (handle, record, ends)
+    }
+
+    /// What the child was asked, in the order its log committed it.
+    fn asked_in(record: &Record) -> Vec<String> {
+        record
+            .payloads()
+            .into_iter()
+            .filter_map(|payload| match payload {
+                EventPayload::UserMessage { content, .. } => Some(
+                    content
+                        .iter()
+                        .filter_map(|part| match part {
+                            ContentPart::Text { text } => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .collect::<String>(),
+                ),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A turn nobody waits for does not start: an ask that was queued behind a
+    /// running turn and abandoned before its turn came is not run when it does, and
+    /// the child's log never hears of it.
+    #[tokio::test]
+    async fn an_ask_dropped_while_it_waits_its_turn_never_starts() {
+        let dir = tempdir("child-ask-queued");
+        let (handle, record, _ends) = logging_handle(&dir);
+        let spawned = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("first"))
+            .await
+            .expect("the child starts");
+
+        // Both asks are sent, the running one first. The queued one is given up on
+        // while the running one still holds the child, and both futures are then
+        // dropped together.
+        let running = spawned.session.ask("hang: running");
+        let queued = tokio::time::timeout(
+            std::time::Duration::from_millis(300),
+            spawned.session.ask("queued: nobody waits"),
+        );
+        tokio::select! {
+            biased;
+            _ = running => panic!("the running turn was never answered"),
+            gave_up = queued => assert!(gave_up.is_err(), "the queued ask waited for its turn"),
+        }
+
+        let reply = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            spawned.session.ask("after"),
+        )
+        .await
+        .expect("the child went on to the next ask")
+        .expect("the child answers");
+        assert_eq!(reply, "echo: after");
+        assert_eq!(
+            asked_in(&record),
+            ["first", "hang: running", "after"],
+            "the abandoned ask was never committed to the child's log"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The turn that was cut short is still finished: the child's log closes it as
+    /// interrupted rather than leaving it open, and the turns around it are whole.
+    #[tokio::test]
+    async fn the_turn_of_a_dropped_ask_is_closed_in_the_childs_log_as_interrupted() {
+        let dir = tempdir("child-ask-logged");
+        let (handle, record, _ends) = logging_handle(&dir);
+        let spawned = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("first"))
+            .await
+            .expect("the child starts");
+        give_up_on(&*spawned.session, "hang: second").await;
+        spawned
+            .session
+            .ask("third")
+            .await
+            .expect("the child answers once the dropped turn is over");
+
+        let payloads = record.payloads();
+        let started = payloads
+            .iter()
+            .filter(|payload| matches!(payload, EventPayload::TurnStarted { .. }))
+            .count();
+        let finished: Vec<TurnReason> = payloads
+            .iter()
+            .filter_map(|payload| match payload {
+                EventPayload::TurnFinished { reason, .. } => Some(*reason),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(started, 3, "one turn for each ask that started");
+        assert_eq!(
+            finished,
+            [
+                TurnReason::Completed,
+                TurnReason::Interrupted,
+                TurnReason::Completed
+            ],
+            "every turn is closed, and the abandoned one as interrupted"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The child is not ended by the turn that was interrupted for it: it ends when
+    /// the last handle on it goes, and its `session.end` hooks are told how its last
+    /// turn ended, as for any other.
+    #[tokio::test]
+    async fn a_child_whose_last_ask_was_dropped_ends_as_interrupted_when_its_handle_goes() {
+        let dir = tempdir("child-ask-dropped-ends");
+        let (handle, _record, ends) = logging_handle(&dir);
+        let spawned = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("first"))
+            .await
+            .expect("the child starts");
+        give_up_on(&*spawned.session, "hang: second").await;
+        cancelled("hang: second").await;
+        assert!(
+            ends.lock().unwrap().is_empty(),
+            "an interrupted turn does not end the child"
+        );
+
+        drop(spawned);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while ends.lock().unwrap().is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the child did not end after its last handle went"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(*ends.lock().unwrap(), [EndReason::Interrupted]);
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -1,5 +1,17 @@
 # Log
 
+## 2026-12-18
+
+- Propagated interruption to the child turn a parent is waiting on (`S16`). A hosted
+  command is now stopped when its call's turn is cancelled, not only when its shim hangs
+  up, so a shim that ignores SIGINT or was put in the background no longer holds the
+  child; an abandoned `ask` interrupts the turn it started (and one still queued behind
+  another never starts), as a dropped `spawn` already did; and the rule repeats at every
+  level because each child has its own dispatcher. The shim of an interrupted call is
+  told "the call was interrupted". Replaced the stale known gap in the
+  [plugin system](tech/plugin-system.md) with the rule and dropped the deferral in the
+  interactive requirements. Recovering a killed run's descendants (`S17`) stays open.
+
 ## 2026-12-17
 
 - Fixed review findings on model-managed context and compaction: a summary is redacted

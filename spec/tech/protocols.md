@@ -61,7 +61,7 @@ Output travels in frames of at most 64 KiB, one per write of that size, so a com
 | `-32600` | Not a `command.invoke` this protocol defines | stderr message, exit 1 |
 | `-32001` | Bad token | stderr `servo: the session token does not match`, exit 126 |
 | `-32002` | Unknown command | stderr ``servo: `<name>` is not a command this session hosts``, exit 127 |
-| `-32003` | Command failed (plugin `Err`, or a panic) | stderr message, exit 1 |
+| `-32003` | Command failed (plugin `Err`, a panic, or the call that invoked it was interrupted) | stderr message, exit 1 |
 | `-32004` | Session closing | stderr message, exit 75 |
 
 The shim prints the server's message on one line, prefixed `servo: `, the way a command reports its own failure. Output already streamed stays streamed: a refusal is not a rollback.
