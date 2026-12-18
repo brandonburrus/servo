@@ -949,6 +949,23 @@ impl ChildSession {
     }
 }
 
+/// Cancels a token when it is dropped before being disarmed.
+struct CancelOnDrop(Option<CancellationToken>);
+
+impl CancelOnDrop {
+    fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if let Some(token) = self.0.take() {
+            token.cancel();
+        }
+    }
+}
+
 /// Build the child, log that it exists, and run the task it was started with.
 async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // A process on its way out does not start children: `Children::shutdown` ends
@@ -1051,11 +1068,17 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         lineage.children.clone(),
         interrupt.clone(),
     ));
+    // A caller that stops waiting (its hook timed out, its own turn was interrupted)
+    // drops this future; the child's opening turn is then interrupted rather than
+    // run to the end for an answer nobody will read.
+    let stop_if_abandoned = CancelOnDrop(Some(interrupt.clone()));
     lineage.children.started(driver, interrupt);
     drop(building);
     let reply = started
         .await
-        .map_err(|_| Error::Other(format!("session {id} did not finish its first turn")))??;
+        .map_err(|_| Error::Other(format!("session {id} did not finish its first turn")));
+    stop_if_abandoned.disarm();
+    let reply = reply??;
 
     Ok(Spawned {
         session: Arc::new(ChildSession {
@@ -1389,6 +1412,20 @@ mod tests {
         ) -> servo_agent_sdk::Result<BoxStream<'static, servo_agent_sdk::Result<ModelDelta>>>
         {
             let asked = String::from_utf8(wire.body).unwrap_or_default();
+            // A task that starts with `hang:` is never answered: the turn waits for
+            // its own cancellation, which a test then finds written down.
+            if asked.starts_with("hang:") {
+                // The turn stops waiting by dropping this future, which is the only
+                // way a cancelled round tells a provider.
+                struct Abandoned(String);
+                impl Drop for Abandoned {
+                    fn drop(&mut self) {
+                        CANCELLED.lock().unwrap().push(std::mem::take(&mut self.0));
+                    }
+                }
+                let _abandoned = Abandoned(asked.clone());
+                std::future::pending::<()>().await;
+            }
             Ok(futures::stream::iter(vec![
                 Ok(ModelDelta::Text {
                     text: format!("echo: {asked}"),
@@ -1405,6 +1442,9 @@ mod tests {
             .boxed())
         }
     }
+
+    /// The tasks whose turn was cancelled while it waited for an answer.
+    static CANCELLED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
     /// Records the id of the session it ends, so a test can see a child was over.
     struct Ended(std::sync::Arc<Mutex<Vec<String>>>);
@@ -2148,6 +2188,37 @@ mod tests {
             "a turn that was interrupted is not a failure"
         );
         assert!(interrupt.is_cancelled(), "the child was told to stop");
+    }
+
+    /// A plugin that gives up on a spawn (its hook timed out, its turn was
+    /// interrupted) drops the future; the child it was building the answer for stops
+    /// its turn rather than running on, with nobody to read the result.
+    #[tokio::test]
+    async fn dropping_a_spawn_stops_the_child_it_started() {
+        let dir = tempdir("child-spawn-dropped");
+        let (handle, _host) = handle(&dir, 0);
+
+        let abandoned = tokio::time::timeout(
+            std::time::Duration::from_millis(300),
+            handle.spawn(servo_agent_sdk::ChildSpec::new("hang: summarize")),
+        )
+        .await;
+        assert!(abandoned.is_err(), "the child never answered");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !CANCELLED
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|task| task.contains("hang: summarize"))
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the child kept waiting for a model nobody was waiting for"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A child a shutdown has already ended must not be started after it: the driver
