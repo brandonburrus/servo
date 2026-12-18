@@ -1,5 +1,12 @@
 # Log
 
+## 2026-12-18
+
+- `/compact` can be cancelled: `SlashCommand::cancellable` (default `false`) lets a person
+  cancel a slow command with Esc or Ctrl-C, the terminal surface races such a command
+  against a wait that keeps drawing and drops it on a cancel (which stops the summarizer
+  child), and other keys typed meanwhile are ignored.
+
 ## 2026-12-17
 
 - Fixed review findings on model-managed context and compaction: a summary is redacted
