@@ -2,6 +2,9 @@
 
 ## 2026-12-17
 
+- Closed `M3`: the last two exit-gate items, the approval-gated escalation and
+  plugin enable/disable with reload, are checked against the real-binary TUI
+  E2E tests, and the milestone drops its `proposed` marker.
 - The `macos` executor lets a linked worktree commit (its own git directory and
   the shared objects, refs, logs, and packed refs), and write-denies every
   other worktree's configuration and pointers. Updated
