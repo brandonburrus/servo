@@ -99,10 +99,11 @@ flowchart LR
 | `core` | `servo-agent-core` | FSL | yes | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `chat_completions` provider, `LocalExecutorFactory` (`none` executor), executor registry, retry, tracing | sdk |
 | `plugins/tui` | `servo-agent-tui` | FSL | yes | `tui` frontend plugin (ratatui) | sdk |
 | `plugins/secrets` | `servo-agent-plugin-secrets` | FSL | yes | Keychain-backed secret store, redactor, and redaction hooks; the `fixtures` feature adds test-only file and in-memory backends | sdk |
+| `plugins/context` | `servo-agent-plugin-context` | FSL | no | `context` command, the `core.edits` policy registration, and the usage and meter hooks ([ADR-0018](adr/0018-model-managed-context-by-edits-and-priority-selection.md)) | sdk |
 | `plugins/jobs` | `servo-agent-plugin-jobs` | FSL | no | `job` command | sdk |
 | `plugins/sandbox` | `servo-agent-plugin-sandbox` | FSL | yes | Base sandbox plugin; `macos` executor (`sandbox-exec` profile, loopback egress broker, denial audit) | sdk |
 | `testing/fixture-plugin` | `servo-agent-fixture-plugin` | FSL | no | Test-only plugin that installs a hosted command and slash command. Linked only by the unpublished E2E `servo-fixture` binary, so no published crate depends on it | sdk |
-| `cli` | `servo-agent` | FSL | yes | Library entry point (`servo_agent::run`) and thin `servo` binary: composition root, arg parsing, headless runner, shim-client mode. The terminal frontend is a default-on `tui` feature | core, sdk, plugin-secrets, plugin-sandbox, tui (optional) |
+| `cli` | `servo-agent` | FSL | yes | Library entry point (`servo_agent::run`) and thin `servo` binary: composition root, arg parsing, headless runner, shim-client mode. The terminal frontend is a default-on `tui` feature | core, sdk, plugin-context, plugin-secrets, plugin-sandbox, tui (optional) |
 | `testing/testkit` | `servo-agent-testkit` | FSL | no | In-process fakes: scripted provider, fake executor, event-log builders and fold helpers | core, sdk |
 | `testing/e2e` | `servo-agent-e2e` | FSL | no | Scenario-driven mock Chat Completions server (axum, SSE), real-binary end-to-end tests, scenario files, and the `servo-fixture` test binary | servo-agent, testkit, fixture-plugin, plugin-secrets (`fixtures`) |
 | `evals/benchmark` | `servo-bench` | FSL | no | Python Harbor agent adapter and the task subset list | — |

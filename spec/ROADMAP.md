@@ -188,12 +188,12 @@ and `M13` to `M17` are proposed outcome groups ordered by owner priority.
     - [ ] **S29** — Wrap the edit-applying policy with a summarizing child session inside a removable plugin; `compaction.auto` defaults to `false` and a build without the plugin never compacts. Context-policy selection stays internal with no `context.policy` config key.
     - [ ] **S366** — `/compact` summarizes the current session on demand through the same policy as `S29`, reports what it replaced and roughly what it saved, and refuses instead of discarding turns when the summarizer fails. Automatic compaction is configured by `compaction.auto` and `compaction.auto_threshold_percent` (proposed integer 1–100, default `80`, percentage of the resolved model's context window, used only when `auto` is true).
     - [ ] **S30** — Preserve pinned context and expose the resulting edits for inspection.
-  - [ ] **F10 — Model-managed context** (M4) (P2) (after `S129`)
-    - [ ] **S26** — Report use and model limit with `context usage`; include a bounded meter in tool results.
-    - [ ] **S27** — Use `context drop <ids>` to exclude selected messages through a `context.edit` event, not by deleting their log records.
-    - [ ] **S238** — Use `context summarize <ids> --text` to replace selected messages in the model's view while preserving the original events.
-    - [ ] **S239** — Use `context pin <ids>` to protect context and support reversing a pin through an `unpin` edit; the unpin command spelling is open.
-    - [ ] **S28** — Apply edits through `ContextPolicy` both live and on replay; the same committed edits produce the same model view after resume.
+  - [x] **F10 — Model-managed context** (M4) (after `S129`) ([ADR-0018](adr/0018-model-managed-context-by-edits-and-priority-selection.md), [plugin](../plugins/context/src/lib.rs), [policy](../sdk/src/context.rs), [E2E](../testing/e2e/scenarios/context.yaml))
+    - [x] **S26** — Report use and model limit with `context usage`; include a bounded meter in tool results. The limit is `providers.<name>.models.<id>.context_window`, unset means unknown, and the meter is one `[context: used/limit]` line (`?` for an unknown limit) appended to a text result once a reply has reported its usage.
+    - [x] **S27** — Use `context drop <ids>` to exclude selected messages through a `context.edit` event, not by deleting their log records.
+    - [x] **S238** — Use `context summarize <ids> --text` to replace selected messages in the model's view while preserving the original events.
+    - [x] **S239** — Use `context pin <ids>` to protect context and `context unpin <ids>` to reverse a pin through an `unpin` edit.
+    - [x] **S28** — Apply edits through `ContextPolicy` both live and on replay; the same committed edits produce the same model view after resume.
   - [ ] **F102 — Prompt caching** (M4) (P2) (after `F10`)
     - [ ] **S346** — Keep the cached prefix byte-identical across turns: the system prompt, command index, and tool schema come first, and volatile values (clock, cwd, session and request ids, per-request nonces) never enter it. Prove stability by hashing the prefix across two consecutive turns.
     - [ ] **S347** — Place explicit cache markers where a provider requires them, within that provider's limit, advancing them as the transcript grows and retiring the oldest without disturbing the ones after it.
@@ -730,7 +730,8 @@ and `M13` to `M17` are proposed outcome groups ordered by owner priority.
 
 Persistent-shell limits (`S96`/`S444`), provider and executor selection (`S129`),
 the local provider (`F98`), agent/skill discovery (`F49`/`S305`), and plugin registration
-(`F47`) introduce no additional config keys. `F37` stores trust decisions in
+(`F47`) introduce no additional config keys. Model-managed context (`F10`) adds
+only the user-only `providers.<name>.models.<id>.context_window`. `F37` stores trust decisions in
 `$SERVO_HOME/trust.json`, not in config; config adds only the user-only
 `trust.deny_behavior` (`quit` default or `no_config`) that selects what the TUI
 does after the TUI's startup trust question is declined, and project layers reject it.

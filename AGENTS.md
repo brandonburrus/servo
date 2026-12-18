@@ -67,6 +67,7 @@ refactor, and needs an ADR in `spec/adr/`.
 | `sdk/` | `servo-agent-sdk` | Wire types (`servo_agent_sdk::protocol`) and the plugin contract, plus the palette (MIT) |
 | `cli/` | `servo-agent` | The `servo` binary; `tui` is a default-on feature |
 | `plugins/tui/` | `servo-agent-tui` | Terminal frontend |
+| `plugins/context/` | `servo-agent-plugin-context` | `context` command, `core.edits` policy registration, usage and meter hooks |
 | `plugins/jobs/` | `servo-agent-plugin-jobs` | Background job commands |
 | `plugins/sandbox/` | `servo-agent-plugin-sandbox` | Host-process sandbox executors (macOS containment) |
 | `plugins/secrets/` | `servo-agent-plugin-secrets` | Keychain secret store and secret-redaction hooks |

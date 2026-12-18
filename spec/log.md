@@ -2,6 +2,18 @@
 
 ## 2026-12-17
 
+- Implemented model-managed context (`F10`, [ADR-0018](adr/0018-model-managed-context-by-edits-and-priority-selection.md)):
+  `context.edit` is a committed event folded onto `SessionSnapshot.edits`; the SDK's
+  `core.edits` policy applies it live and after a resume; the removable
+  `servo-agent-plugin-context` plugin adds `context usage|drop|summarize|pin|unpin`
+  and a `[context: used/limit]` meter on tool results; `SessionHandle::context` and
+  `edit_context` let a command read and edit the context; and
+  `providers.<name>.models.<id>.context_window` states the model's window. Host
+  context-policy selection now takes the highest manifest priority instead of
+  preferring `identity`, so disabling the plugin that supplies the policy in use is
+  no longer refused. Recorded in the protocols, plugin-system, config, sessions,
+  architecture, and quality specs. The crate is not yet in the published set, which
+  the ADR leaves open for the owner.
 - Tightened the roadmap's wording without changing any ID, status, or
   dependency: the preamble became a short reading guide, and the long delivered
   slices keep their contract and drop rationale that `DESIGN.md` and the
