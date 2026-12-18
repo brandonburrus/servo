@@ -802,3 +802,102 @@ fn changing_the_reasoning_level_is_refused_during_a_turn() {
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 3);
 }
+
+/// The whole approval journey under the real sandbox: the box appears, each of
+/// its three answers does what it says, `/permissions` reports the grants, and a
+/// resume does not ask again.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_refused_command_is_answered_at_the_surface() {
+    // Outside the workspace and the temporary directories, so refused.
+    let target = "/Users/Shared/servo-e2e-surface";
+    std::fs::remove_file(target).ok();
+    let asks = || Reply {
+        assert: Assert::default(),
+        text: None,
+        tool_calls: vec![common::scenario::ToolCall {
+            name: "bash".to_owned(),
+            arguments: serde_json::json!({
+                "command": format!("echo ok > {target}"),
+                "description": "Write outside the workspace",
+            }),
+        }],
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    };
+    let says = |text: &str, result: &str| Reply {
+        assert: Assert {
+            last_tool_result: Some(result.to_owned()),
+            ..Assert::default()
+        },
+        text: Some(text.to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    };
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        asks(),
+        says("first done", "(?s)^exit=0.*second time with write access"),
+        asks(),
+        says("second done", "(?s)^exit=1.*Not rerun: refused by the user"),
+        asks(),
+        says("third done", "(?s)^exit=0.*second time with no sandbox"),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("narrow\r");
+    surface.wait_for("Run once without the sandbox");
+    surface.wait_for("› Deny");
+    surface.wait_for("Allow once: write /Users/Shared");
+    surface.type_at("\u{1b}[B\r");
+    surface.wait_for("first done");
+    assert_eq!(std::fs::read_to_string(target).expect("written"), "ok\n");
+    std::fs::remove_file(target).expect("removed");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("refuse\r");
+    surface.wait_for("Run once without the sandbox");
+    surface.type_at("\u{1b}");
+    surface.wait_for("second done");
+    assert!(!Path::new(target).exists(), "a denied command does not run");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("unsandboxed\r");
+    surface.wait_for("Run once without the sandbox");
+    surface.type_at("\u{1b}[B\u{1b}[B\r");
+    surface.wait_for("third done");
+    assert!(Path::new(target).exists());
+    std::fs::remove_file(target).expect("removed");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/permissions\r");
+    surface.wait_for("Granted by you, one run");
+    surface.wait_for("no sandbox");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    let mut resumed = Surface::start_with(
+        "servo",
+        scratch.path(),
+        scratch.path(),
+        &["session", "resume"],
+        &mock,
+    );
+    resumed.wait_for("third done");
+    resumed.wait_for(SETTLED);
+    assert!(
+        !resumed
+            .screen
+            .text()
+            .contains("Run once without the sandbox"),
+        "an answered request is not asked again:\n{}",
+        resumed.screen.text()
+    );
+    resumed.type_at("\u{3}");
+    assert_eq!(resumed.wait_for_exit(), 0);
+}
