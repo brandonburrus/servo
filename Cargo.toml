@@ -4,6 +4,7 @@ members = [
   "cli",
   "core",
   "plugins/jobs",
+  "plugins/mcp",
   "plugins/sandbox",
   "plugins/secrets",
   "plugins/tui",
@@ -32,6 +33,7 @@ servo-agent-tui = { path = "plugins/tui", version = "0.4.1" }
 servo-agent-fixture-plugin = { path = "testing/fixture-plugin", version = "0.4.1" }
 servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.4.1" }
 servo-agent-plugin-sandbox = { path = "plugins/sandbox", version = "0.4.1" }
+servo-agent-plugin-mcp = { path = "plugins/mcp", version = "0.4.1" }
 
 # Only the crates below are third-party so far. Everything else the harness
 # needs is added as the milestone that needs it lands (see spec/ROADMAP.md).
@@ -155,6 +157,23 @@ portable-pty = "0.9"
 tempfile = "3"
 tokio = { version = "1", default-features = false }
 tokio-util = { version = "0.7", default-features = false }
+# The MCP client for the `mcp` plugin. Only the client halves of stdio, Streamable
+# HTTP, and OAuth are on; none of rmcp's TLS features is, because the plugin
+# runs its HTTP and OAuth traffic through the workspace `reqwest` (rustls with
+# compiled-in roots and ring), so no aws-lc or system certificate store enters the
+# build. `auth` still compiles rmcp's own `reqwest` 0.13 without TLS; nothing calls
+# it. Pinned exactly: the protocol moves with each release.
+rmcp = { version = "=3.16.0", default-features = false, features = [
+  "client",
+  "transport-child-process",
+  "transport-streamable-http-client",
+  "auth",
+] }
+# Parses the event stream of the legacy HTTP+SSE MCP transport, the one transport
+# rmcp no longer carries. It is the parser rmcp itself uses.
+sse-stream = "0.2"
+# Absolute URLs for MCP endpoints and OAuth redirects.
+url = "2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
