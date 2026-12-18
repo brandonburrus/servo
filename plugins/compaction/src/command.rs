@@ -29,6 +29,12 @@ impl SlashCommand for Compact {
         "Summarize the older conversation to free the model's context window"
     }
 
+    /// Waiting on the summarizer can take a while, and until it answers nothing has
+    /// changed, so dropping the command (which stops the summarizer) is safe.
+    fn cancellable(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &str {
         "Replaces everything before the last turn, except pinned messages, with one summary \
          written by the summarizer model. The last turn and the pinned messages stay as they \
@@ -80,6 +86,11 @@ mod tests {
         info.entries.truncate(2);
         let session = Fake::new(info, Summarizer::Answers("x".to_owned()));
         assert!(report(&*session).await.contains("nothing to compact"));
+    }
+
+    #[test]
+    fn the_command_can_be_cancelled_while_it_waits_for_the_summarizer() {
+        assert!(Compact.cancellable());
     }
 
     #[test]
