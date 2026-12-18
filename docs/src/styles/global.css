@@ -2682,6 +2682,10 @@ svg {
   color: var(--steer);
 }
 
+.tui-mock-field[data-action='steer'] .tui-mock-arrow {
+  color: var(--steer);
+}
+
 .tui-mock-field[data-action='queue'] .tui-mock-arrow {
   color: var(--queued);
 }

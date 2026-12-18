@@ -24,6 +24,10 @@ pub struct ContextEntry {
     /// The text this message adds to the transcript, in bytes, with the results
     /// of its tool calls: what dropping it would take out.
     pub bytes: usize,
+    /// A user message delivered into a turn that was already running. It sits
+    /// inside that turn rather than opening one, so a caller that looks for where
+    /// the last turn began must not stop at it.
+    pub steered: bool,
 }
 
 /// What a session's context holds and how full it is, for a command that

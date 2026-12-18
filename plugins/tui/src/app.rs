@@ -5,13 +5,17 @@
 //! is [`crate::view`]'s business and the terminal is [`crate::terminal`]'s, so
 //! everything here can be tested without either.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode, MouseEvent, MouseEventKind,
+};
 use servo_agent_sdk::without_escapes;
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, CallId, ContentPart, Escalation, Event, EventPayload,
     NetworkGrant, ReapOutcome, StartupQuestion, ToolCallDelta, TurnId, TurnReason, Usage,
 };
-use servo_agent_sdk::{CommandLevel, StreamItem, TranscriptVerbosity, TurnOutcome};
+use servo_agent_sdk::{
+    CommandLevel, Delivery, StreamItem, SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
+};
 use std::borrow::Cow;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -443,13 +447,26 @@ impl Status {
     }
 }
 
+/// A line steered into a turn, waiting for the turn to commit it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SteeredLine {
+    /// The turn the session said took it. A turn that is already finishing while
+    /// the next one starts is told apart from it by this, not by arrival order.
+    pub(crate) turn: TurnId,
+    /// What was typed, which the committed message may differ from once redaction
+    /// and hooks have been through it.
+    pub(crate) text: String,
+}
+
 /// What a keypress asked the surface to do next.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     /// Nothing beyond a redraw.
     None,
-    /// Send this line.
+    /// Send this line: as the turn that runs next, or as a turn to start now.
     Send(String),
+    /// Deliver this line to the turn that is running.
+    Steer(String),
     /// Run this `/name` line here rather than sending it.
     Slash(String),
     /// Stop the turn that is running.
@@ -663,6 +680,16 @@ pub(crate) struct App {
     pub(crate) committed: bool,
     /// Turns sent that have not started yet, newest last.
     pub(crate) queued: Vec<String>,
+    /// Lines steered into a turn that it has not committed yet, oldest first, each
+    /// with the turn the session said took it. A line leaves this list when its
+    /// `user.message` arrives, and what its turn ends without reading is queued by
+    /// the session as turns of its own.
+    pub(crate) steering: Vec<SteeredLine>,
+    /// What `Enter` does with a line sent while a turn runs.
+    pub(crate) submit_while_running: SubmitWhileRunning,
+    /// The Ctrl and Alt keys the terminal says are down right now, which only a
+    /// terminal that reports a modifier key on its own ever fills in.
+    pub(crate) held: Vec<ModifierKeyCode>,
     /// How much of each command the transcript shows before it is expanded.
     pub(crate) commands: CommandLevel,
     /// How much of the session's working the transcript folds into a summary.
@@ -768,6 +795,9 @@ impl App {
             command: None,
             committed: false,
             queued: Vec::new(),
+            steering: Vec::new(),
+            submit_while_running: SubmitWhileRunning::default(),
+            held: Vec::new(),
             commands: CommandLevel::default(),
             transcript: TranscriptVerbosity::default(),
             expanded_group: None,
@@ -1167,7 +1197,9 @@ impl App {
                 self.effort = None;
                 true
             }
-            EventPayload::UserMessage { content, .. } => {
+            EventPayload::UserMessage {
+                content, steered, ..
+            } => {
                 let text = content
                     .iter()
                     .filter_map(|part| match part {
@@ -1176,6 +1208,9 @@ impl App {
                     })
                     .collect::<Vec<_>>()
                     .join(" ");
+                if steered {
+                    self.committed_steer(&text);
+                }
                 if !text.trim().is_empty() {
                     self.push_block(Block::User { text, ran: true });
                 }
@@ -1528,6 +1563,18 @@ impl App {
                 stopped_by,
             } => {
                 self.approval = None;
+                // What the turn did not read, the session runs next as turns of
+                // their own, ahead of what was queued behind it. The dock says the
+                // same: those lines are queued now, in the order they were typed.
+                // Only this turn's: a line the next turn has already taken is that
+                // turn's to read, and this `turn.finished` may be still on its way
+                // to a surface the session has moved past.
+                let (unread, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.steering)
+                    .into_iter()
+                    .partition(|line| line.turn == turn_id);
+                self.steering = others;
+                self.queued
+                    .splice(0..0, unread.into_iter().map(|line| line.text));
                 // Queued turns are counted by their own `TurnStarted`, so finishing
                 // one must not decrement another turn's place in the queue. A turn
                 // that started before this one finished is already streaming, and
@@ -1900,7 +1947,11 @@ impl App {
     }
 
     /// Turn what is in the field into the next action, leaving the field empty.
-    fn submit(&mut self) -> Action {
+    ///
+    /// `alternate` is the key that does the other thing than the setting says. It
+    /// only matters while a turn runs: with nothing running there is no turn to
+    /// steer, so both keys start one.
+    fn submit(&mut self, alternate: bool) -> Action {
         if self.input.is_empty() {
             return Action::None;
         }
@@ -1910,7 +1961,14 @@ impl App {
         if line.starts_with('/') {
             return Action::Slash(line);
         }
-        Action::Send(line)
+        let mode = match alternate {
+            true => self.submit_while_running.inverse(),
+            false => self.submit_while_running,
+        };
+        match self.status.busy() && mode == SubmitWhileRunning::Steer {
+            true => Action::Steer(line),
+            false => Action::Send(line),
+        }
     }
 
     /// Send what is in the line, if anything is.
@@ -1926,6 +1984,50 @@ impl App {
         // quit the surface instead of stopping the turn.
         if !self.status.busy() {
             self.status = Status::Thinking;
+        }
+    }
+
+    /// Book a line `steer` was handed where the session says it went.
+    ///
+    /// A turn that had already decided its last reply, or none running at all,
+    /// cannot take a line, and the session queues it instead: it waits in the dock
+    /// a sent line does.
+    pub(crate) fn delivered(&mut self, line: String, delivery: &Delivery) {
+        match delivery {
+            Delivery::Steered(turn) => self.steered(line, turn.clone()),
+            Delivery::Queued(_) => self.sent(line),
+        }
+    }
+
+    /// A line the running turn took: it waits in the steering dock until the turn
+    /// commits it, which can be a whole model round away.
+    ///
+    /// Unlike [`App::sent`] it starts nothing, so the status is the running
+    /// turn's own and stays that way.
+    pub(crate) fn steered(&mut self, line: String, turn: TurnId) {
+        self.history.push(&line).ok();
+        self.steering.push(SteeredLine { turn, text: line });
+    }
+
+    /// Take the line a committed steered message answers out of the dock.
+    ///
+    /// The message belongs to the turn that is running, so only that turn's lines
+    /// are candidates: a line another turn took is not this message's to clear.
+    /// Among them the one with the same words goes first, and the oldest otherwise,
+    /// because the committed words have been through redaction and hooks and the
+    /// line in the dock is what was typed.
+    fn committed_steer(&mut self, text: &str) {
+        let Some(turn) = self.turn.clone() else {
+            return;
+        };
+        let mine = |line: &SteeredLine| line.turn == turn;
+        let at = self
+            .steering
+            .iter()
+            .position(|line| mine(line) && line.text == text)
+            .or_else(|| self.steering.iter().position(mine));
+        if let Some(at) = at {
+            self.steering.remove(at);
         }
     }
 
@@ -2078,13 +2180,53 @@ impl App {
         // would leave the dock above the field promising turns the session has
         // given up on.
         self.queued.clear();
+        self.steering.clear();
     }
 
     /// What a keypress does.
     pub(crate) fn key(&mut self, key: KeyEvent) -> Action {
+        self.track_modifiers(&key);
         // Typing, moving the cursor, and paging change no block, so the transcript
         // the view keeps stays good: only the handlers that change one say so.
         self.handle(key)
+    }
+
+    /// Whether Ctrl or Alt is down: the keys that turn `Enter` into the alternate
+    /// submit, so the send control can show what it would do now.
+    pub(crate) fn alternate_held(&self) -> bool {
+        !self.held.is_empty()
+    }
+
+    /// Follow the Ctrl and Alt keys going down and up.
+    fn track_modifiers(&mut self, key: &KeyEvent) {
+        match key.code {
+            KeyCode::Modifier(
+                code @ (ModifierKeyCode::LeftControl
+                | ModifierKeyCode::RightControl
+                | ModifierKeyCode::LeftAlt
+                | ModifierKeyCode::RightAlt),
+            ) => {
+                // The event says which key moved and the kind says which way: the
+                // modifiers it carries are no help on a release, because they name
+                // the key that was just let go.
+                self.held.retain(|held| *held != code);
+                if key.kind != KeyEventKind::Release {
+                    self.held.push(code);
+                }
+            }
+            KeyCode::Modifier(_) => {}
+            // Any other key says what is down as it is pressed, which corrects a
+            // release the terminal never sent: the window lost focus with a key
+            // held, say, and the control would otherwise stay on the other mode.
+            _ if key.kind != KeyEventKind::Release
+                && !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                self.held.clear();
+            }
+            _ => {}
+        }
     }
 
     fn handle(&mut self, key: KeyEvent) -> Action {
@@ -2266,20 +2408,22 @@ impl App {
                 self.input.insert(&ch.to_string());
                 Action::None
             }
-            // One key starts a new line: the shift-enter. `Alt+Enter` and `Ctrl+J`
-            // were newlines too and are not any more, and `Alt+Enter` reaches no
-            // arm at all rather than reaching the send below, so a mistyped
-            // modifier cannot hand a half-written line to the model.
+            // One key starts a new line: the shift-enter. `Ctrl+J` was a newline too
+            // and is not any more: it reaches no arm, so a mistyped key cannot hand
+            // a half-written line to the model.
             KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => {
                 self.input.insert("\n");
                 Action::None
             }
-            // The alternate submit. The session contract has one way in — a line
-            // sent while a turn runs waits in the dock — so this is the queue
-            // side of the pair rather than a second path, and `ctrl` is only
-            // distinguishable on a terminal that reports the modifier.
-            KeyCode::Enter if ctrl => self.submit(),
-            KeyCode::Enter if key.modifiers.is_empty() => self.submit(),
+            // The alternate submit: with a turn running, the other of steering and
+            // queueing than the setting chose. `ctrl` is only distinguishable on a
+            // terminal that reports the modifier, which is why `alt` does it too: it
+            // reaches the surface as an escape and an Enter on terminals that cannot
+            // tell Ctrl+Enter from Enter, and a terminal that can still sends it.
+            KeyCode::Enter if ctrl || key.modifiers.contains(KeyModifiers::ALT) => {
+                self.submit(true)
+            }
+            KeyCode::Enter if key.modifiers.is_empty() => self.submit(false),
             KeyCode::Backspace => {
                 self.input.backspace();
                 Action::None
@@ -4035,24 +4179,147 @@ mod tests {
         assert_eq!(app.input.text(), "first\n");
     }
 
-    /// The newline is the shift-enter and nothing else: the alt-enter that used
-    /// to start one reaches no arm and so neither opens a line nor sends the one
-    /// being written, and the ctrl-j that did the same is unbound.
+    /// The newline is the shift-enter and nothing else: the ctrl-j that used to
+    /// start one reaches no arm and so neither opens a line nor sends the one
+    /// being written.
     #[test]
-    fn neither_alt_enter_nor_ctrl_j_starts_a_new_line() {
+    fn ctrl_j_does_not_start_a_new_line() {
         let mut app = app();
         app.input.insert("first");
-        let keys = [
-            KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT),
-            KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL),
-        ];
-        for key in keys {
-            assert!(
-                app.key(key) == Action::None,
-                "a removed newline key neither sends nor does anything else"
+        assert!(
+            app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL)) == Action::None,
+            "a removed newline key neither sends nor does anything else"
+        );
+        assert_eq!(app.input.text(), "first", "the line is left as it was");
+    }
+
+    /// The terminals that cannot tell Ctrl+Enter from Enter send Alt+Enter as an
+    /// escape and an Enter, so that is the alternate submit they can reach: it does
+    /// what Ctrl+Enter does under each setting, and is never a newline.
+    #[test]
+    fn alt_enter_is_the_alternate_submit_where_ctrl_enter_cannot_be_sent() {
+        for (mode, steers) in [
+            (SubmitWhileRunning::Steer, false),
+            (SubmitWhileRunning::Queue, true),
+        ] {
+            let mut app = app();
+            app.submit_while_running = mode;
+            app.status = Status::Working;
+            app.input.insert("and then the docs");
+            let expected = match steers {
+                true => Action::Steer("and then the docs".to_owned()),
+                false => Action::Send("and then the docs".to_owned()),
+            };
+            assert_eq!(
+                app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+                expected,
+                "{mode}"
             );
-            assert_eq!(app.input.text(), "first", "the line is left as it was");
+            assert_eq!(app.input.text(), "", "the field is emptied either way");
         }
+    }
+
+    fn modifier(code: ModifierKeyCode, kind: KeyEventKind) -> KeyEvent {
+        KeyEvent::new_with_kind(KeyCode::Modifier(code), KeyModifiers::NONE, kind)
+    }
+
+    /// A terminal that reports a modifier key on its own says when Ctrl or Option goes
+    /// down and when it comes up, and the app follows it: that is what lets the send
+    /// control show the other mode while the key is held.
+    #[test]
+    fn a_held_ctrl_or_alt_is_followed_until_it_is_let_go() {
+        for code in [
+            ModifierKeyCode::LeftControl,
+            ModifierKeyCode::RightControl,
+            ModifierKeyCode::LeftAlt,
+            ModifierKeyCode::RightAlt,
+        ] {
+            let mut app = app();
+            assert!(!app.alternate_held());
+            app.key(modifier(code, KeyEventKind::Press));
+            assert!(app.alternate_held(), "{code:?} is down");
+            app.key(modifier(code, KeyEventKind::Release));
+            assert!(!app.alternate_held(), "{code:?} is up");
+        }
+    }
+
+    #[test]
+    fn the_alternate_stays_held_until_every_key_that_holds_it_is_up() {
+        let mut app = app();
+        app.key(modifier(ModifierKeyCode::LeftAlt, KeyEventKind::Press));
+        app.key(modifier(ModifierKeyCode::LeftControl, KeyEventKind::Press));
+        app.key(modifier(ModifierKeyCode::LeftAlt, KeyEventKind::Release));
+        assert!(app.alternate_held(), "Ctrl is still down");
+        app.key(modifier(
+            ModifierKeyCode::LeftControl,
+            KeyEventKind::Release,
+        ));
+        assert!(!app.alternate_held());
+    }
+
+    /// Shift is the newline key, not the alternate submit, so holding it changes
+    /// nothing about what `Enter` does.
+    #[test]
+    fn shift_is_not_the_alternate() {
+        let mut app = app();
+        app.key(modifier(ModifierKeyCode::LeftShift, KeyEventKind::Press));
+        assert!(!app.alternate_held());
+    }
+
+    /// A key typed while Ctrl is down says so in its own modifiers, and that is not
+    /// a release.
+    #[test]
+    fn a_key_typed_with_the_modifier_down_leaves_it_held() {
+        let mut app = app();
+        app.key(modifier(ModifierKeyCode::LeftControl, KeyEventKind::Press));
+        app.key(KeyEvent::new_with_kind(
+            KeyCode::Char('a'),
+            KeyModifiers::CONTROL,
+            KeyEventKind::Press,
+        ));
+        assert!(app.alternate_held());
+    }
+
+    /// A terminal can lose the release: the window lost focus with the key down. The
+    /// next key typed says no modifier is down, so the control goes back instead of
+    /// staying on the other mode.
+    #[test]
+    fn a_plain_key_corrects_a_release_the_terminal_never_sent() {
+        let mut app = app();
+        app.key(modifier(ModifierKeyCode::LeftAlt, KeyEventKind::Press));
+        app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert!(!app.alternate_held());
+    }
+
+    /// The release of an ordinary key carries no news about the modifiers.
+    #[test]
+    fn the_release_of_an_ordinary_key_does_not_move_the_held_keys() {
+        let mut app = app();
+        app.key(modifier(ModifierKeyCode::LeftAlt, KeyEventKind::Press));
+        app.key(KeyEvent::new_with_kind(
+            KeyCode::Char('a'),
+            KeyModifiers::NONE,
+            KeyEventKind::Release,
+        ));
+        assert!(app.alternate_held());
+    }
+
+    #[test]
+    fn alt_enter_with_nothing_running_starts_a_turn() {
+        let mut app = app();
+        app.input.insert("hello");
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+            Action::Send("hello".to_owned())
+        );
+    }
+
+    #[test]
+    fn alt_enter_on_an_empty_field_asks_for_nothing_and_adds_no_line() {
+        let mut app = app();
+        app.status = Status::Working;
+        assert!(app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)) == Action::None);
+        assert_eq!(app.input.text(), "");
     }
 
     #[test]
@@ -4062,9 +4329,241 @@ mod tests {
         let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
         assert!(
             action == Action::Send("and then the budget".to_owned()),
-            "the queue submit is still a send"
+            "with nothing running there is nothing to steer, so it starts a turn"
         );
         assert_eq!(app.input.text(), "");
+    }
+
+    /// What a key does to a line typed over a running turn, under each setting:
+    /// `Enter` is the setting and `Ctrl+Enter` is the other one.
+    #[test]
+    fn enter_follows_the_setting_while_a_turn_runs_and_ctrl_enter_does_the_other_thing() {
+        let cases = [
+            (SubmitWhileRunning::Steer, KeyModifiers::NONE, true),
+            (SubmitWhileRunning::Steer, KeyModifiers::CONTROL, false),
+            (SubmitWhileRunning::Queue, KeyModifiers::NONE, false),
+            (SubmitWhileRunning::Queue, KeyModifiers::CONTROL, true),
+        ];
+        for (mode, modifiers, steers) in cases {
+            let mut app = app();
+            app.submit_while_running = mode;
+            app.status = Status::Working;
+            app.input.insert("use the v2 api");
+            let expected = match steers {
+                true => Action::Steer("use the v2 api".to_owned()),
+                false => Action::Send("use the v2 api".to_owned()),
+            };
+            assert_eq!(
+                app.key(KeyEvent::new(KeyCode::Enter, modifiers)),
+                expected,
+                "{mode} with {modifiers:?}"
+            );
+            assert_eq!(app.input.text(), "", "the field is emptied either way");
+        }
+    }
+
+    /// With no turn running there is no turn to steer: whichever key and whichever
+    /// setting, the line starts one.
+    #[test]
+    fn an_idle_surface_sends_whatever_the_setting_and_the_key() {
+        for mode in SubmitWhileRunning::ALL {
+            for modifiers in [KeyModifiers::NONE, KeyModifiers::CONTROL] {
+                let mut app = app();
+                app.submit_while_running = mode;
+                app.input.insert("hello");
+                assert_eq!(
+                    app.key(KeyEvent::new(KeyCode::Enter, modifiers)),
+                    Action::Send("hello".to_owned()),
+                    "{mode} with {modifiers:?}"
+                );
+            }
+        }
+    }
+
+    /// A slash line is the surface's, whatever is running and whichever key sent
+    /// it: it is never handed to the session to steer.
+    #[test]
+    fn a_slash_line_is_never_steered() {
+        for modifiers in [KeyModifiers::NONE, KeyModifiers::CONTROL] {
+            let mut app = app();
+            app.status = Status::Working;
+            app.input.insert("/help");
+            assert_eq!(
+                app.key(KeyEvent::new(KeyCode::Enter, modifiers)),
+                Action::Slash("/help".to_owned()),
+                "{modifiers:?}"
+            );
+        }
+    }
+
+    fn user_message(text: &str, steered: bool) -> StreamItem {
+        event(EventPayload::UserMessage {
+            msg_id: MsgId::from("m2".to_owned()),
+            content: vec![ContentPart::Text {
+                text: text.to_owned(),
+            }],
+            steered,
+        })
+    }
+
+    fn user_blocks(app: &App) -> Vec<&str> {
+        app.blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::User { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn turn_id(id: &str) -> TurnId {
+        TurnId::from(id.to_owned())
+    }
+
+    /// The words of the lines waiting in the steering dock, oldest first.
+    fn waiting(app: &App) -> Vec<&str> {
+        app.steering.iter().map(|line| line.text.as_str()).collect()
+    }
+
+    fn started_turn(app: &mut App, id: &str) {
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: turn_id(id),
+        }));
+    }
+
+    fn finished_turn(app: &mut App, id: &str, reason: TurnReason) {
+        app.apply(event(EventPayload::TurnFinished {
+            turn_id: turn_id(id),
+            reason,
+            stopped_by: None,
+        }));
+    }
+
+    #[test]
+    fn a_steered_line_waits_in_its_own_dock_and_starts_nothing() {
+        let mut app = app();
+        app.status = Status::Working;
+        app.steered("use the v2 api".to_owned(), turn_id("t1"));
+        assert_eq!(waiting(&app), ["use the v2 api"]);
+        assert!(app.queued.is_empty(), "it is not a turn waiting to run");
+        assert!(
+            matches!(app.status, Status::Working),
+            "the running turn's own state is untouched"
+        );
+    }
+
+    /// The session answers where a line went: into the turn, or behind it because
+    /// the turn could not take it. The dock a line waits in follows the answer, and
+    /// a steered line remembers which turn took it.
+    #[test]
+    fn a_line_waits_in_the_dock_the_session_says_it_went_to() {
+        let mut app = app();
+        app.delivered("steered".to_owned(), &Delivery::Steered(turn_id("t1")));
+        app.delivered("queued".to_owned(), &Delivery::Queued(turn_id("t2")));
+        assert_eq!(waiting(&app), ["steered"]);
+        assert_eq!(app.steering[0].turn, turn_id("t1"));
+        assert_eq!(app.queued, ["queued"]);
+    }
+
+    /// A line leaves the dock when the turn that took it commits a steered message,
+    /// and the message is drawn where the turn read it. The words match first,
+    /// because they are what the dock holds, and the oldest line goes when they
+    /// do not, because the log holds what redaction and hooks left of them.
+    #[test]
+    fn a_committed_steered_message_leaves_the_dock_and_joins_the_transcript() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        app.steered("first".to_owned(), turn_id("t1"));
+        app.steered("second".to_owned(), turn_id("t1"));
+        app.apply(user_message("second", true));
+        assert_eq!(
+            waiting(&app),
+            ["first"],
+            "the same words went, not the oldest"
+        );
+        app.apply(user_message("first, after redaction", true));
+        assert!(
+            waiting(&app).is_empty(),
+            "no words matched, so the oldest went"
+        );
+        assert_eq!(user_blocks(&app), ["second", "first, after redaction"]);
+    }
+
+    /// A steered message belongs to the turn that is running, so a line another
+    /// turn took is not the one it answers, whatever order they were typed in.
+    #[test]
+    fn a_steered_message_does_not_clear_a_line_another_turn_took() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        app.steered("for the next turn".to_owned(), turn_id("t2"));
+        app.apply(user_message("something else", true));
+        assert_eq!(waiting(&app), ["for the next turn"]);
+        assert_eq!(user_blocks(&app), ["something else"]);
+    }
+
+    #[test]
+    fn a_message_that_opens_a_turn_leaves_the_steering_dock_alone() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        app.steered("waiting".to_owned(), turn_id("t1"));
+        app.apply(user_message("a new turn", false));
+        assert_eq!(waiting(&app), ["waiting"]);
+        assert_eq!(user_blocks(&app), ["a new turn"]);
+    }
+
+    /// Lines the turn ended without reading are queued by the session as turns of
+    /// their own, ahead of what was already queued, and the dock says so.
+    #[test]
+    fn lines_a_turn_never_read_move_to_the_front_of_the_queue_when_it_ends() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        app.sent("queued before".to_owned());
+        app.steered("never read".to_owned(), turn_id("t1"));
+        app.steered("also never read".to_owned(), turn_id("t1"));
+        finished_turn(&mut app, "t1", TurnReason::Interrupted);
+        assert!(app.steering.is_empty());
+        assert_eq!(
+            app.queued,
+            ["never read", "also never read", "queued before"],
+            "the steered lines run first, in the order they were typed"
+        );
+        assert!(
+            matches!(app.status, Status::Working),
+            "turns are owed, so the surface stays busy until they start"
+        );
+    }
+
+    /// The session may have started the next turn before this surface has read the
+    /// last one's ending, and a line steered into that turn is its own to read.
+    #[test]
+    fn only_the_lines_of_the_turn_that_ended_are_queued() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        app.steered("for the turn ending".to_owned(), turn_id("t1"));
+        app.steered("for the turn already running".to_owned(), turn_id("t2"));
+        finished_turn(&mut app, "t1", TurnReason::Completed);
+        assert_eq!(app.queued, ["for the turn ending"]);
+        assert_eq!(waiting(&app), ["for the turn already running"]);
+    }
+
+    #[test]
+    fn a_turn_that_read_every_steered_line_leaves_nothing_to_requeue() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        app.steered("read".to_owned(), turn_id("t1"));
+        app.apply(user_message("read", true));
+        finished_turn(&mut app, "t1", TurnReason::Completed);
+        assert!(app.steering.is_empty());
+        assert!(app.queued.is_empty());
+        assert!(matches!(app.status, Status::Idle));
+    }
+
+    #[test]
+    fn a_turn_nothing_will_start_is_not_owed_a_steered_line_either() {
+        let mut app = app();
+        app.steered("waiting".to_owned(), turn_id("t1"));
+        app.unreported();
+        assert!(app.steering.is_empty());
     }
 
     #[test]

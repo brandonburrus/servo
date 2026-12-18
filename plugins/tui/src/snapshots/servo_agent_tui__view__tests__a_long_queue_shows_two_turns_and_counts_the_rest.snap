@@ -22,7 +22,7 @@ Queued Messages
 + 2 more
  ◜ Executing
 ╭──────────────────────────────────────────────────────────────────────────────╮
-│ run the tests                                                        queue → │
+│ run the tests                                                        Steer → │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5             Shift+Enter newline  Ctrl+O expand  Ctrl+Enter queue
+claude-sonnet-5             Shift+Enter Newline  Ctrl+O Expand  Ctrl+Enter Queue
