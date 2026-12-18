@@ -32,6 +32,14 @@
   `session.renamed` gained `generated?`, and `Providers::resolve_summarizer` and
   `Config::resolve_role` give a summarizer on another provider its own endpoint and
   key instead of the default role's overrides.
+
+- Corrected the roadmap IDs in the unsupported `messages` api hint: it named `F13`/`S361`
+  (secrets and the planned `/provider` command) where the Anthropic Messages provider is
+  `F9`/`S23`, in the error text, `providers.md`, and `config.md`.
+
+- Aligned `S362` (provider management) with the key sources config has today: a stored key
+  lives under `provider/<name>` and config holds `api_key_env` or `api_key_secret`; the
+  reported key source is keychain or environment, since no file source is defined.
 - Implemented configuration commands (`F89`, `S285`, `S286`, `S287`, `S325`,
   [ADR-0023](adr/0023-config-commands-and-overrides.md)): `servo config
   get|set|list|unset|edit` reads and writes only the user config file, editing one
