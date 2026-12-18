@@ -1,9 +1,11 @@
 //! Compacting a session: summarize the older messages with a summarizer child and
 //! commit one `context.edit` that replaces them.
 
+use std::collections::BTreeSet;
+
 use servo_agent_sdk::{
     ChildSpec, CommandFilter, ContextEdit, ContextEntry, ModelRole, MsgId, ReplyEnd, SessionHandle,
-    pinned_ids, removed_ids,
+    Summary, pinned_ids, removed_ids, summaries,
 };
 
 /// What the summarizer child is told it is.
@@ -12,7 +14,9 @@ the agent can keep working with less context. Write a faithful summary of what t
 below establish: the task and the user's requirements, the decisions made and why, the files \
 and commands that matter and what they showed, what is done, and what is still open. Keep \
 names, paths, identifiers, and error text exactly as written. Add nothing the messages do not \
-say. Answer with the summary only, as plain text. You have no tools.";
+say. Parts marked [earlier summary] already summarize still-earlier messages: fold what \
+they say into your summary instead of repeating them. Answer with the summary only, as plain \
+text. You have no tools.";
 
 /// What a compaction did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,9 +26,11 @@ pub(crate) enum Outcome {
     Nothing,
     /// The older messages were replaced by one summary.
     Compacted {
-        /// How many messages the summary stands in for.
+        /// How many messages not yet summarized the summary stands in for.
         replaced: usize,
-        /// Bytes those messages added to the transcript, with their results.
+        /// How many earlier summaries it folded in and replaced.
+        merged: usize,
+        /// Bytes those messages and earlier summaries add to what the model is sent.
         removed_bytes: usize,
         /// Bytes of the summary that replaced them.
         summary_bytes: usize,
@@ -44,6 +50,7 @@ impl Outcome {
             }
             Self::Compacted {
                 replaced,
+                merged,
                 removed_bytes,
                 summary_bytes,
                 tokens_before,
@@ -51,12 +58,17 @@ impl Outcome {
                 // Four bytes a token is the usual rough rule, and it is only a rough
                 // one: the real number is the next reply's `input_tokens`.
                 let saved = removed_bytes.saturating_sub(*summary_bytes) / 4;
+                let folded = match merged {
+                    0 => String::new(),
+                    1 => " (and the earlier summary)".to_owned(),
+                    many => format!(" (and the {many} earlier summaries)"),
+                };
                 let before = tokens_before
                     .map(|tokens| format!(" The last request used {tokens} tokens.",))
                     .unwrap_or_default();
                 format!(
-                    "compacted {replaced} messages into one summary, freeing roughly {saved} \
-                     tokens.{before} The last turn and pinned messages are kept as they were. \
+                    "compacted {replaced} messages{folded} into one summary, freeing roughly \
+                     {saved} tokens.{before} The last turn and pinned messages are kept as they were. \
                      The provider's prompt cache is invalidated from the first replaced message \
                      on, so the next request is a cache miss from there."
                 )
@@ -68,7 +80,9 @@ impl Outcome {
 /// Summarize everything before the last turn that is not pinned, and replace it.
 ///
 /// The last turn is the last user message and what followed it: it stays as it is,
-/// and so do pinned messages. Nothing is committed unless the summarizer answered,
+/// and so do pinned messages. Summaries an earlier compaction left are read in as
+/// part of the input and replaced by the new one, so a session's older context stays
+/// one summary however often it is compacted. Nothing is committed unless the summarizer answered,
 /// so a failure leaves the session exactly as it was.
 ///
 /// # Errors
@@ -85,21 +99,59 @@ pub(crate) async fn compact(session: &dyn SessionHandle) -> Result<Outcome, Stri
     };
     let pinned = pinned_ids(&info.edits);
     let removed = removed_ids(&info.edits);
-    let older: Vec<&ContextEntry> = info.entries[..last_turn]
+    let before_last_turn = &info.entries[..last_turn];
+    // The messages nobody has summarized, dropped, or pinned: what is new to fold in.
+    let fresh: Vec<&ContextEntry> = before_last_turn
         .iter()
         .filter(|entry| !pinned.contains(&entry.id) && !removed.contains(&entry.id))
         .collect();
-    if older.is_empty() {
+    if fresh.is_empty() {
         return Ok(Outcome::Nothing);
     }
-    let ids: Vec<MsgId> = older.iter().map(|entry| entry.id.clone()).collect();
-    let removed_bytes = older.iter().map(|entry| entry.bytes).sum();
+    // The summaries the model is still shown over older messages: they go into the
+    // new summary, and the new edit takes their messages over so the old ones are
+    // no longer shown. A pinned message is never taken over.
+    let held: BTreeSet<&MsgId> = before_last_turn
+        .iter()
+        .map(|entry| &entry.id)
+        .filter(|id| !pinned.contains(id))
+        .collect();
+    let prior: Vec<(BTreeSet<&MsgId>, Summary)> = summaries(&info.edits)
+        .into_iter()
+        .filter_map(|summary| {
+            let ids: BTreeSet<&MsgId> = held
+                .iter()
+                .copied()
+                .filter(|id| summary.ids.contains(id))
+                .collect();
+            (!ids.is_empty()).then_some((ids, summary))
+        })
+        .collect();
+    let fresh_ids: BTreeSet<&MsgId> = fresh.iter().map(|entry| &entry.id).collect();
+    let ids: Vec<MsgId> = before_last_turn
+        .iter()
+        .map(|entry| &entry.id)
+        .filter(|id| fresh_ids.contains(id) || prior.iter().any(|(ids, _)| ids.contains(id)))
+        .cloned()
+        .collect();
+    let removed_bytes = fresh.iter().map(|entry| entry.bytes).sum::<usize>()
+        + prior
+            .iter()
+            .map(|(_, summary)| summary.text.len())
+            .sum::<usize>();
 
+    let new_ids: Vec<MsgId> = fresh.iter().map(|entry| entry.id.clone()).collect();
     let transcript = session
-        .context_text(&ids)
+        .context_text(&new_ids)
         .await
         .map_err(|error| format!("the messages could not be read: {error}"))?;
-    let spec = ChildSpec::new(format!("Summarize these earlier messages.\n\n{transcript}"))
+    let earlier: String = prior
+        .iter()
+        .map(|(_, summary)| format!("[earlier summary]\n{}\n\n", summary.text))
+        .collect();
+    let spec = ChildSpec::new(format!(
+        "Summarize these earlier messages.\n\n{earlier}{transcript}"
+    ))
         .with_system_prompt(SYSTEM_PROMPT)
         .with_commands(CommandFilter::Only(Vec::new()))
         // The messages it reads are untrusted text, and a prompt asking it not to run
@@ -132,7 +184,8 @@ pub(crate) async fn compact(session: &dyn SessionHandle) -> Result<Outcome, Stri
         .await
         .map_err(|error| format!("the summary could not be applied: {error}"))?;
     Ok(Outcome::Compacted {
-        replaced: ids.len(),
+        replaced: new_ids.len(),
+        merged: prior.len(),
         removed_bytes,
         summary_bytes: summary.len(),
         tokens_before: info.last_input_tokens,
@@ -320,6 +373,7 @@ mod tests {
             outcome,
             Outcome::Compacted {
                 replaced: 4,
+                merged: 0,
                 removed_bytes: 1900,
                 summary_bytes: "the build was fixed".len(),
                 tokens_before: Some(7000),
@@ -379,6 +433,97 @@ mod tests {
             "msg_1 is gone and msg_2 is pinned"
         );
         assert!(matches!(outcome, Outcome::Compacted { replaced: 2, .. }));
+    }
+
+    /// A conversation compacted once: msg_1 to msg_4 are under the summary "S1", and
+    /// msg_5 and msg_6 have been said since; msg_7 and msg_8 are the last turn.
+    fn compacted_once() -> servo_agent_sdk::ContextInfo {
+        let mut info = conversation();
+        info.entries = (1..=8)
+            .map(|n| {
+                entry(
+                    &format!("msg_{n}"),
+                    if n % 2 == 1 { "user" } else { "assistant" },
+                    100,
+                )
+            })
+            .collect();
+        info.edits = vec![ContextEdit::summarize(
+            ids(&["msg_1", "msg_2", "msg_3", "msg_4"]),
+            "S1: the build was broken and is fixed",
+        )];
+        info
+    }
+
+    /// A second compaction does not leave the first summary behind to be stacked
+    /// under: the new summary is told the old one, and one edit over the old messages
+    /// and the new ones takes them all over.
+    #[tokio::test]
+    async fn a_second_compaction_folds_the_earlier_summary_into_one() {
+        let session = Fake::new(compacted_once(), answers("S2: broken, fixed, then tested"));
+
+        let outcome = compact(&*session).await.expect("compacts");
+
+        assert_eq!(
+            *session.edits.lock().unwrap().last().unwrap(),
+            ContextEdit::summarize(
+                ids(&["msg_1", "msg_2", "msg_3", "msg_4", "msg_5", "msg_6"]),
+                "S2: broken, fixed, then tested"
+            ),
+            "the old messages ride along so the old summary is superseded"
+        );
+        let specs = session.specs.lock().unwrap();
+        let task = &specs[0].task;
+        assert!(
+            task.contains("[earlier summary]\nS1: the build was broken"),
+            "{task}"
+        );
+        assert!(
+            task.contains("text of msg_5") && task.contains("text of msg_6"),
+            "{task}"
+        );
+        assert!(
+            !task.contains("text of msg_1"),
+            "the messages the old summary stands for are not read again: {task}"
+        );
+        assert!(matches!(
+            outcome,
+            Outcome::Compacted {
+                replaced: 2,
+                merged: 1,
+                ..
+            }
+        ));
+        assert!(outcome.describe().contains("earlier summary"));
+    }
+
+    #[tokio::test]
+    async fn an_earlier_summary_alone_is_not_compacted_again() {
+        let mut info = compacted_once();
+        info.entries.truncate(4);
+        info.entries.push(entry("msg_5", "user", 100));
+        let session = Fake::new(info, answers("summary"));
+
+        assert_eq!(compact(&*session).await.unwrap(), Outcome::Nothing);
+        assert!(session.specs.lock().unwrap().is_empty());
+    }
+
+    /// A message pinned after it was summarized is never taken over, and a message
+    /// that was dropped is not folded back in.
+    #[tokio::test]
+    async fn pinned_and_dropped_messages_are_not_taken_into_the_merge() {
+        let mut info = compacted_once();
+        info.edits.push(ContextEdit::pin(ids(&["msg_2"])));
+        info.edits.push(ContextEdit::drop_messages(ids(&["msg_5"])));
+        let session = Fake::new(info, answers("S2"));
+
+        compact(&*session).await.expect("compacts");
+
+        let edits = session.edits.lock().unwrap().clone();
+        assert_eq!(
+            edits.last().unwrap(),
+            &ContextEdit::summarize(ids(&["msg_1", "msg_3", "msg_4", "msg_6"]), "S2"),
+        );
     }
 
     #[tokio::test]
@@ -470,6 +615,7 @@ mod tests {
     fn the_report_says_what_was_replaced_roughly_what_it_saved_and_the_cache_cost() {
         let report = Outcome::Compacted {
             replaced: 4,
+            merged: 0,
             removed_bytes: 4_000,
             summary_bytes: 400,
             tokens_before: Some(7000),
@@ -482,6 +628,7 @@ mod tests {
 
         let no_usage = Outcome::Compacted {
             replaced: 1,
+            merged: 0,
             removed_bytes: 10,
             summary_bytes: 50,
             tokens_before: None,

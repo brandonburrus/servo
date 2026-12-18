@@ -1185,6 +1185,22 @@ fn compact_summarizes_on_request_and_then_has_nothing_left_to_do() {
             "third answer",
             body("the summary of the first exchange", Some("first answer")),
         ),
+        says("fourth answer"),
+        // The second compaction is told the first summary and what came after it, and
+        // is not shown the messages the first summary already stands for. That is the
+        // second question onward; the first exchange is only in the summary.
+        asserting(
+            "the one summary of everything",
+            body("earlier summary", Some("first question")),
+        ),
+        // Afterwards the model is sent that one summary and not the first.
+        asserting(
+            "fifth answer",
+            body(
+                "the one summary of everything",
+                Some("the summary of the first exchange"),
+            ),
+        ),
     ]);
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_for(SETTLED);
@@ -1198,6 +1214,11 @@ fn compact_summarizes_on_request_and_then_has_nothing_left_to_do() {
     assert_eq!(mock.received(), 3, "the second /compact asked no model");
 
     turn(&mut surface, "third question", "third answer");
+    turn(&mut surface, "fourth question", "fourth answer");
+    surface.type_at("/compact\r");
+    surface.wait_for("earlier summary)");
+    turn(&mut surface, "fifth question", "fifth answer");
+
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
