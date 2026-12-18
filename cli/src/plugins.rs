@@ -88,6 +88,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
     ];
     plugins.extend(tui());
     plugins.push(servo_agent_plugin_sandbox::sandbox_plugin());
+    plugins.push(servo_agent_plugin_context_files::plugin());
     let shipped = plugins.len();
     if let Some(extra) = EXTRA.get() {
         for plugin in extra {

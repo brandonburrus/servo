@@ -630,6 +630,7 @@ impl SessionHandle for FakeSession {
             content: vec![ContentPart::Text {
                 text: input.to_owned(),
             }],
+            steered: false,
         });
         self.commit(EventPayload::TurnStarted {
             turn_id: turn_id.clone(),
@@ -1076,6 +1077,17 @@ mod tests {
         assert_eq!(outcome.text, "hello");
         assert_eq!(session.sent(), ["hi"]);
         assert!(!session.is_busy());
+    }
+
+    /// A handle that cannot steer must not claim a delivery it did not make: the
+    /// default sends the input as a turn and says it was queued.
+    #[tokio::test]
+    async fn a_handle_that_cannot_steer_queues_the_input_and_says_so() {
+        let session = FakeSession::with_script([FakeTurn::new("use v2", "ok")]);
+        let delivery = session.steer("use v2").await.unwrap();
+        let outcome = session.finish_turn();
+        assert_eq!(delivery, servo_agent_sdk::Delivery::Queued(outcome.turn_id));
+        assert_eq!(session.sent(), ["use v2"]);
     }
 
     #[tokio::test]

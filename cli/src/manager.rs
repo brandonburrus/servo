@@ -540,6 +540,7 @@ impl SessionManager for Sessions {
         Presentation {
             commands: app::commands_at_policy(Some(cwd), self.policy()),
             transcript: app::transcript_at_policy(Some(cwd), self.policy()),
+            submit_while_running: app::submit_at_policy(Some(cwd), self.policy()),
         }
     }
 
@@ -669,6 +670,7 @@ impl SessionManager for Sessions {
             commands: Some(plugins::commands(&plugins)),
             command_level: Some(app::commands_at_policy(self.cwd.as_deref(), policy)),
             transcript: Some(app::transcript_at_policy(self.cwd.as_deref(), policy)),
+            submit_while_running: Some(app::submit_at_policy(self.cwd.as_deref(), policy)),
         })
     }
 

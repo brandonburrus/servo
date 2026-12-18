@@ -27,6 +27,58 @@ pub struct FrontendStart {
     pub commands: CommandLevel,
     /// How much of a session's working a surface folds into a summary.
     pub transcript: TranscriptVerbosity,
+    /// What a line sent while a turn runs does by default.
+    pub submit_while_running: SubmitWhileRunning,
+}
+
+/// What a line sent while a turn is running does: join that turn, or wait for the
+/// next one.
+///
+/// The surface's one setting for it. `Steer` is the default because a person who
+/// types over a running turn is usually correcting it, and the words are worth
+/// more to the model before the turn is over than after.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SubmitWhileRunning {
+    /// Deliver it to the running turn ([`SessionHandle::steer`]).
+    #[default]
+    Steer,
+    /// Hold it for the next turn ([`SessionHandle::send`]).
+    Queue,
+}
+
+impl SubmitWhileRunning {
+    /// Every mode.
+    pub const ALL: [Self; 2] = [Self::Steer, Self::Queue];
+
+    /// The mode a config value names, or `None` when it names no mode.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.as_str() == name)
+    }
+
+    /// The name config and an error message spell this mode with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Steer => "steer",
+            Self::Queue => "queue",
+        }
+    }
+
+    /// The other mode, which is what the alternate submit key does.
+    #[must_use]
+    pub fn inverse(self) -> Self {
+        match self {
+            Self::Steer => Self::Queue,
+            Self::Queue => Self::Steer,
+        }
+    }
+}
+
+impl fmt::Display for SubmitWhileRunning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// How much of a session's working the terminal surface shows.
@@ -323,6 +375,41 @@ impl fmt::Debug for dyn FrontendServices {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_sent_while_a_turn_runs_steers_unless_told_otherwise() {
+        assert_eq!(SubmitWhileRunning::default(), SubmitWhileRunning::Steer);
+    }
+
+    #[test]
+    fn every_submit_mode_is_named_by_its_config_value() {
+        for mode in SubmitWhileRunning::ALL {
+            assert_eq!(SubmitWhileRunning::parse(mode.as_str()), Some(mode));
+            assert_eq!(mode.to_string(), mode.as_str());
+        }
+    }
+
+    #[test]
+    fn a_name_that_is_not_a_submit_mode_parses_to_nothing() {
+        for name in ["", "Steer", "queued", "interrupt"] {
+            assert_eq!(SubmitWhileRunning::parse(name), None, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn the_alternate_submit_does_the_other_thing_and_twice_is_the_same() {
+        assert_eq!(
+            SubmitWhileRunning::Steer.inverse(),
+            SubmitWhileRunning::Queue
+        );
+        assert_eq!(
+            SubmitWhileRunning::Queue.inverse(),
+            SubmitWhileRunning::Steer
+        );
+        for mode in SubmitWhileRunning::ALL {
+            assert_eq!(mode.inverse().inverse(), mode);
+        }
+    }
 
     struct Plain;
 

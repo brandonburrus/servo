@@ -34,9 +34,11 @@ blocks; they do not replace it or run a loop of their own.
    refused something, the loop records an approval request and, if the person or
    the headless policy allows it, runs the command once more before recording its
    one result. The model sees the results on the next request.
-5. **The loop repeats or closes.** A reply with no tool calls is the answer. The
-   turn closes with `turn.finished` and one of four reasons: `completed`,
-   `interrupted`, `error`, or `stopped`.
+5. **The loop repeats or closes.** A reply with no tool calls is the answer,
+   unless input was steered into the turn while the model was writing it: then
+   the turn continues and the model answers that input too. The turn closes with
+   `turn.finished` and one of four reasons: `completed`, `interrupted`, `error`,
+   or `stopped`.
 
 </Steps>
 

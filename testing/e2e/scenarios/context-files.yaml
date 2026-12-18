@@ -1,0 +1,36 @@
+# Repository context reaches the model through the real binary: root files and an
+# always-on rule ride in the system prompt, and a nested context file plus a
+# glob-scoped rule are attached to the output of the first command that touches
+# their directory, once.
+reply:
+  - assert:
+      body: "Repository context files.*ROOT-MARKER.*exist in subdirectories.*Repository rules.*ALWAYS-RULE-MARKER"
+      body_not: "SUB-MARKER|RUST-RULE-MARKER"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "cat sub/x.rs"
+          description: "Read the file"
+  - assert:
+      last_tool_result: "(?s)<context_files>.*\\[sub/AGENTS\\.md\\].*SUB-MARKER.*\\[\\.cursor/rules/rs\\.mdc\\].*RUST-RULE-MARKER"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "cat sub/x.rs"
+          description: "Read it again"
+  - assert:
+      last_tool_result: "(?s)\\Aexit=0[^<]*\\z"
+    text: "the context arrived once"
+actions:
+  - run: ["run", "--bash-verbosity", "output", "read the file"]
+    write:
+      AGENTS.md: "ROOT-MARKER use tabs\n"
+      sub/AGENTS.md: "SUB-MARKER sub rules\n"
+      sub/x.rs: "fn main() {}\n"
+      .cursor/rules/always.mdc: "---\nalwaysApply: true\n---\nALWAYS-RULE-MARKER\n"
+      .cursor/rules/rs.mdc: "---\nglobs: \"**/*.rs\"\n---\nRUST-RULE-MARKER\n"
+expect:
+  requests: 3
+  processes:
+    - exit: 0
+      stdout_contains: ["the context arrived once"]
