@@ -1,0 +1,175 @@
+---
+title: Configuration
+description: "How Servo layers user, project, environment, and command settings, and what a repository can change."
+order: 50
+---
+
+Servo reads settings from a user file, project files, environment variables,
+and command-line flags. Later layers override earlier ones, and a repository can
+change only a small set of keys so a project cannot redirect your credentials or
+disable security controls.
+
+## How layers apply
+
+| Order | Source | Scope |
+|---|---|---|
+| 1 (lowest) | `~/.servo/config.json` | All keys, including user-only keys. |
+| 2 | `.servo.json` from the repository root down to the working directory | Project-safe keys only. Nearer files override farther ones. |
+| 3 | `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` | Overrides the default model, provider endpoint, and credential source (an environment variable name). |
+| 4 (highest) | `-m` or `--model`, and `--bash-verbosity LEVEL` on `servo run` | Overrides the default model role or the command block verbosity for one run. |
+
+Outside a git repository, Servo checks only the working directory for
+`.servo.json`. A resumed session resolves project files from its stored working
+directory, not from where you ran the resume command.
+
+`SERVO_CONFIG` replaces the user config path. `SERVO_HOME` replaces `~/.servo`
+for config, sessions, history, logs, and the project trust store.
+
+Objects merge key by key. Scalars and arrays replace the earlier value whole.
+For example, a later `bash.env_strip` list replaces an earlier list instead of
+appending to it.
+
+## File syntax
+
+Config files are JSONC: comments and trailing commas are accepted. Single
+quotes, bare property names, missing commas, and non-JSON numbers such as `NaN`
+are syntax errors that report the file, line, and column. A comments-only file
+is an empty object. Session records, wire payloads, and plugin payloads remain
+strict JSON.
+
+Unknown top-level keys and wrong types stop startup with an error naming the
+file and key. Servo rejects unknown keys on purpose so a typo in a trust setting
+fails loudly instead of being ignored. An unknown plugin block is refused with
+the list of plugins this build installs.
+
+## What a project can set
+
+Project files can set only:
+
+- `model` and `budgets`.
+- `bash.default_timeout_s`, `bash.max_timeout_s`, `bash.inline_output_bytes`, and `bash.inline_output_lines`.
+- `tui.bash_verbosity` and `tui.transcript_verbosity`.
+- `sandbox` only to **narrow** the effective policy: it cannot weaken the configured mode, widen `sandbox.network.mode`, add allowlist destinations outside the user allowlist, or drop a user deny rule. Project denials are appended to the user's.
+- Plugin and built-in settings blocks, after you trust the project root.
+
+Security-owned keys stay user-only even for a trusted project: `providers`
+(`base_url`, `api_key_env`, `api_key_secret`, `api`, `headers`), `telemetry`,
+`logging`, `experimental`, `trust.*`, `bash.env_strip`, `tui.disabled`, and
+`tui.hook_timeout_s`, plus host-owned plugin `disabled`/`hook_timeout_s`.
+
+If a project sets a user-only key, Servo refuses to start, names the file and
+key, and suggests moving the value to user config or setting the matching
+environment variable:
+
+```text
+Error: /repo/.servo.json sets providers.openai.base_url, which only user config may set
+Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
+```
+
+## Project trust
+
+A `.servo.json` that sets plugin or built-in entries requires a trust decision
+for the project. Trust is keyed by the canonical local project root (symlinks
+resolved, nearest ancestor with `.git`, or the canonical working directory
+outside a repository) and stored in `$SERVO_HOME/trust.json`, never in project
+config:
+
+```json
+{"version": 1, "trusted_roots": ["/canonical/path/to/project"]}
+```
+
+The file is written atomically with owner-only permissions. A missing store
+trusts nothing. Manage trust with [`servo trust`](/reference/commands/trust/):
+
+```sh
+servo trust status
+servo trust grant
+servo trust revoke
+```
+
+Headless runs (`servo run`) never prompt. An untrusted project whose config sets
+gated keys exits 2 with an error naming the root and keys and a hint to run
+`servo trust grant`. Bare `servo` asks inside the TUI before opening a session:
+a question box replaces the prompt field and offers `Trust` and `Decline`
+(`j`/`k` or the arrow keys move, Enter or Space chooses, and Esc or Ctrl-C
+declines). It asks for any untrusted project workspace (a repository or a
+directory with project config), even when the config sets no gated keys.
+Accepting records the root and loads the project's config; declining follows the
+user-only `trust.deny_behavior` config key: `quit` (the default) exits without
+starting a session, and `no_config` starts with every layer of the untrusted
+project's config skipped and a visible notice naming its keys. A child session
+inherits its parent surface's policy. Trusting a project never unlocks the
+security-owned keys listed above.
+
+`servo trust` is hidden from agent help and refused inside bash tool calls
+(`SERVO_BASH`); only a person can grant or revoke trust.
+
+## Credentials and shell commands
+
+No config key holds a secret. A provider names its key source with exactly one
+of `api_key_env` (an environment variable) or `api_key_secret` (a logical secret
+in the OS keychain). If neither is set, Servo reads the default keychain secret
+`provider/<name>`. `SERVO_API_KEY_ENV` overrides either source with an
+environment variable name. Keys are resolved at startup, so a missing variable
+or secret fails before the first request.
+
+Store keychain secrets with [`servo secret`](/reference/commands/secret/):
+
+```sh
+servo secret set provider/openai
+servo secret ls
+```
+
+Stored values are never written to config, session logs, or diagnostics. The
+secrets plugin also redacts common credential patterns, authorization tokens,
+URL userinfo, PEM private keys, and exact stored values of at least eight
+characters from bash output before the model sees it, as well as from user
+messages and model requests; shorter stored values are not matched exactly.
+Setting `secrets.disabled: true` removes keychain storage, lookup, and redaction
+hooks.
+
+Servo removes the credential variables named by `api_key_env` from the
+environment of every shell command it runs, in addition to any names in
+`bash.env_strip`. Commands can still read files your user account can read.
+`servo secret get` is refused in commands spawned by the bash tool
+(`SERVO_BASH`), which is an implicit guardrail rather than a security boundary:
+the real boundary is the executor and OS keychain access controls.
+
+<Callout type="warning" label="Containment depends on the platform">
+On macOS, `sandbox.mode` defaults to `macos`, so commands run under Seatbelt with
+credential paths protected and network access off unless configured. On other
+platforms the default is `none`, and every command runs with your user
+permissions. A project can narrow the sandbox but never widen or remove it.
+Hosted plugin commands run outside this containment. Run `servo sandbox status`
+before trusting a task with sensitive files, and treat the model's output as
+untrusted until you have checked it.
+</Callout>
+
+## Logging and telemetry
+
+Logging and telemetry are user-only. Servo writes a local log to
+`<servo_home>/logs/servo.log` at level `info` by default. Prompts and command
+output stay out of the log unless `logging.include_content` is true, and
+credentials are never written. `SERVO_LOG_LEVEL` overrides the local level only.
+
+Trace export stays off until you configure `telemetry.otlp.endpoint`.
+`telemetry.otlp.include_content` defaults to false, and credentials are never
+exported even when it is true. Changes to logging and telemetry settings apply
+at the next session start or resume; [`/reload`](/reference/slash-commands/reload/)
+does not re-apply them.
+
+## Errors
+
+Configuration and usage errors print two lines: an `Error:` line that names the
+problem, file, key, or variable, and a `Hint:` line that suggests a fix when one
+exists. These errors exit with status 2. The
+[config.json reference](/reference/configuration/config-json/) lists every key,
+default, and accepted value.
+
+## Where to go next
+
+- [Secrets](/docs/concepts/secrets/) explains keychain storage, provider key resolution, and redaction.
+- [Sandboxing](/docs/concepts/sandboxing/) explains how commands are confined and how projects can narrow the sandbox policy.
+- [Configuration reference](/reference/configuration/) covers every key and environment variable.
+- [Providers and models](/docs/concepts/providers-and-models/) explains endpoints, credentials, and model roles.
+- [Plugin SDK reference](/reference/plugin-sdk/) covers plugin-owned settings.
