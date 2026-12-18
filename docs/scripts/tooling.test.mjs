@@ -1,15 +1,33 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { archiveVersion } from './archive.mjs';
 import { releaseVersion } from './release.mjs';
 import { verifySite } from './verify-site.mjs';
 import { validateManifest } from '../src/lib/versioning.ts';
 
+// Ignores the developer's git config so signing and hooks cannot break tests.
+function git(cwd, ...args) {
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+    cwd,
+    stdio: 'ignore',
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+  });
+}
+
+function tagRelease(root, version) {
+  git(root, 'add', 'content');
+  git(root, 'commit', '--allow-empty', '-m', version);
+  git(root, 'tag', `v${version}`);
+}
+
+// `root` sits below the repository top level, as `docs/` does.
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'servo-docs-'));
+  const repo = mkdtempSync(join(tmpdir(), 'servo-docs-'));
+  const root = join(repo, 'docs');
   mkdirSync(join(root, 'content', 'latest', 'concepts'), { recursive: true });
   mkdirSync(join(root, 'content', 'changelog'), { recursive: true });
   writeFileSync(join(root, 'content', 'latest', 'home.mdx'), '---\ntitle: Home\n---\nHome\n');
@@ -27,12 +45,18 @@ function fixture() {
       2,
     )}\n`,
   );
+  git(repo, 'init');
+  tagRelease(root, '0.1.0');
   return root;
+}
+
+function cleanup(t, root) {
+  t.after(() => rmSync(dirname(root), { recursive: true, force: true }));
 }
 
 test('archive then release freezes the previous docs and advances current', (t) => {
   const root = fixture();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  cleanup(t, root);
 
   const archived = archiveVersion(root, '0.1.0');
   assert.equal(archived.version, '0.1.0');
@@ -57,6 +81,7 @@ test('archive then release freezes the previous docs and advances current', (t) 
     ['0.2.0', false],
   ]);
 
+  tagRelease(root, '0.2.0');
   archiveVersion(root, '0.2.0');
   const annotated = releaseVersion(root, '0.2.0', {
     date: '2026-02-02',
@@ -70,7 +95,7 @@ test('archive then release freezes the previous docs and advances current', (t) 
 
 test('annotating cratesPublished preserves the existing release date', (t) => {
   const root = fixture();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  cleanup(t, root);
 
   archiveVersion(root, '0.1.0');
   releaseVersion(root, '0.2.0', { date: '2026-02-01' });
@@ -82,7 +107,7 @@ test('annotating cratesPublished preserves the existing release date', (t) => {
 
 test('release refuses to advance while previous current is not archived', (t) => {
   const root = fixture();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  cleanup(t, root);
   assert.throws(() => releaseVersion(root, '0.2.0'), /not archived/);
   assert.throws(() => releaseVersion(root, 'not-semver'), /not a semver/);
   assert.throws(() => releaseVersion(root, '0.2.0', { date: 'June 1' }), /YYYY-MM-DD/);
@@ -90,15 +115,55 @@ test('release refuses to advance while previous current is not archived', (t) =>
 
 test('archive tolerates only the current version and never overwrites', (t) => {
   const root = fixture();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  cleanup(t, root);
   assert.throws(() => archiveVersion(root, '0.9.0'), /only the current docs/);
   mkdirSync(join(root, 'content', 'versions', '0.1.0'), { recursive: true });
   assert.throws(() => archiveVersion(root, '0.1.0'), /immutable/);
 });
 
+test('archive snapshots the docs at the release tag, not the newer working tree', (t) => {
+  const root = fixture();
+  cleanup(t, root);
+  const latest = join(root, 'content', 'latest');
+  writeFileSync(join(latest, 'home.mdx'), 'Next release\n');
+  writeFileSync(join(latest, 'unreleased.mdx'), 'Unreleased\n');
+  rmSync(join(latest, 'concepts', 'plugins.mdx'));
+  git(root, 'add', '-A', 'content');
+  git(root, 'commit', '-m', 'next');
+
+  const { archiveDir } = archiveVersion(root, '0.1.0');
+
+  assert.equal(readFileSync(join(archiveDir, 'home.mdx'), 'utf8'), '---\ntitle: Home\n---\nHome\n');
+  assert.equal(readFileSync(join(archiveDir, 'concepts', 'plugins.mdx'), 'utf8'), 'Plugins\n');
+  assert.ok(!existsSync(join(archiveDir, 'unreleased.mdx')));
+});
+
+test('archive fails without the release tag and changes nothing', (t) => {
+  const root = fixture();
+  cleanup(t, root);
+  git(root, 'tag', '-d', 'v0.1.0');
+  const manifest = readFileSync(join(root, 'versions.json'), 'utf8');
+
+  assert.throws(() => archiveVersion(root, '0.1.0'), /cannot read the docs at tag v0\.1\.0/);
+
+  assert.ok(!existsSync(join(root, 'content', 'versions', '0.1.0')));
+  assert.equal(readFileSync(join(root, 'versions.json'), 'utf8'), manifest);
+});
+
+test('archive refuses a release tag that holds no docs', (t) => {
+  const root = fixture();
+  cleanup(t, root);
+  git(root, 'rm', '-r', '-q', '--cached', 'content/latest');
+  git(root, 'commit', '-m', 'no docs');
+  git(root, 'tag', '-f', 'v0.1.0');
+
+  assert.throws(() => archiveVersion(root, '0.1.0'), /tag v0\.1\.0 has no content\/latest/);
+  assert.ok(!existsSync(join(root, 'content', 'versions', '0.1.0')));
+});
+
 test('verifySite finds broken links and missing deployment artifacts', (t) => {
   const root = fixture();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  cleanup(t, root);
   writeFileSync(
     join(root, 'versions.json'),
     JSON.stringify({ current: '0.1.0', releases: [{ version: '0.1.0', released: '2026-01-01', archived: false, cratesPublished: false }] }),
@@ -127,7 +192,7 @@ test('verifySite finds broken links and missing deployment artifacts', (t) => {
 
 test('verifySite warns about missing archived release pages', (t) => {
   const root = fixture();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  cleanup(t, root);
   writeFileSync(
     join(root, 'versions.json'),
     JSON.stringify({
