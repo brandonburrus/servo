@@ -17,7 +17,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.94"
 authors = ["Brandon Burrus"]
@@ -27,17 +27,17 @@ readme = "README.md"
 publish = false
 
 [workspace.dependencies]
-servo-agent = { path = "cli", version = "0.4.1" }
-servo-agent-core = { path = "core", version = "0.4.1" }
-servo-agent-sdk = { path = "sdk", version = "0.4.1" }
-servo-agent-testkit = { path = "testing/testkit", version = "0.4.1" }
-servo-agent-tui = { path = "plugins/tui", version = "0.4.1" }
-servo-agent-fixture-plugin = { path = "testing/fixture-plugin", version = "0.4.1" }
-servo-agent-plugin-compaction = { path = "plugins/compaction", version = "0.4.1" }
-servo-agent-plugin-context = { path = "plugins/context", version = "0.4.1" }
-servo-agent-plugin-context-files = { path = "plugins/context-files", version = "0.4.1" }
-servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.4.1" }
-servo-agent-plugin-sandbox = { path = "plugins/sandbox", version = "0.4.1" }
+servo-agent = { path = "cli", version = "0.5.0" }
+servo-agent-core = { path = "core", version = "0.5.0" }
+servo-agent-sdk = { path = "sdk", version = "0.5.0" }
+servo-agent-testkit = { path = "testing/testkit", version = "0.5.0" }
+servo-agent-tui = { path = "plugins/tui", version = "0.5.0" }
+servo-agent-fixture-plugin = { path = "testing/fixture-plugin", version = "0.5.0" }
+servo-agent-plugin-compaction = { path = "plugins/compaction", version = "0.5.0" }
+servo-agent-plugin-context = { path = "plugins/context", version = "0.5.0" }
+servo-agent-plugin-context-files = { path = "plugins/context-files", version = "0.5.0" }
+servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.5.0" }
+servo-agent-plugin-sandbox = { path = "plugins/sandbox", version = "0.5.0" }
 
 # Only the crates below are third-party so far. Everything else the harness
 # needs is added as the milestone that needs it lands (see spec/ROADMAP.md).

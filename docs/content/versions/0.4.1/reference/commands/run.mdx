@@ -1,0 +1,90 @@
+---
+title: servo run
+description: "Run one task headlessly, with flags, streams, exit codes, and JSON event output."
+order: 10
+---
+
+`servo run` sends one task to the model, lets the turn finish, prints the
+answer, and exits. Use it for scripts, pipelines, or any task that has no person
+watching a terminal.
+
+## Synopsis
+
+```text
+servo run <task|-> [options]
+```
+
+`<task>` is the text you want carried out. `-` reads the task from standard
+input.
+
+## Examples
+
+```sh
+servo run "explain the failing test"
+printf 'summarize this repo' | servo run -
+```
+
+## Options
+
+| Flag | Meaning |
+|---|---|
+| `--json` | Write every event to stdout as one JSON line per event. |
+| `--no-stream` | Request the reply whole instead of streaming deltas. The answer prints when the turn ends. |
+| `--bash-verbosity LEVEL` | Command block detail: `description`, `command`, or `output`. Overrides `tui.bash_verbosity` for this run. |
+| `-q`, `--quiet` | Keep the command block, drop its output and progress. |
+| `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
+| `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level it declares. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
+| `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session in this directory. |
+| `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. |
+
+## Refused commands
+
+A headless run never waits for approval. When a command fails and the sandbox
+refused something, stderr shows `warning: sandbox denied: …` and then whether the
+command is rerun; `-q` keeps the warning and drops the second line, and `--json`
+reports both as events instead. With
+`never`, the command is not rerun. With `always`, it is rerun once with the
+narrow grant when one exists, and never unsandboxed. The log records
+`approval.requested` and `approval.resolved` either way. `--approve always` is
+refused inside a `bash` tool call. See
+[Sandboxing](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command).
+
+## Streams and exit codes
+
+Without `--json`, the answer goes to stdout and progress (command blocks,
+warnings, retries) goes to stderr. With `--json`, stdout is an event log and the
+plain answer stream stays empty. `model.error` and `command.reaped` also print a
+human line on stderr in JSON mode so a failure or a reaped command is not hidden
+inside the log, while stdout remains parseable JSONL.
+
+| Exit | Meaning |
+|---|---|
+| `0` | The turn completed. |
+| `1` | A model or tool failure. |
+| `2` | Usage or configuration problem. |
+| `3` | Interrupted (`Ctrl-C`). |
+
+## Event JSON lines
+
+Every line is an `Event`: optional `seq` and `ts` (present only for committed
+events), plus a tagged payload with `"type"`:
+
+```json
+{"seq":4,"ts":"2026-12-15T12:00:00.000Z","type":"tool.started","call_id":"call_1","description":"Run the test suite","command":"./scripts/test.sh","timeout_s":120}
+{"type":"model.delta","req_id":"req_2","text":"The test"}
+{"seq":7,"ts":"2026-12-15T12:00:02.000Z","type":"turn.finished","turn_id":"turn_1","reason":"completed"}
+```
+
+Committed events have gap-free `seq` starting at 1 and are written to
+`events.jsonl`. Transient events (`model.delta` and `tool.output`) exist only on
+the live stream and carry neither `seq` nor `ts`. `model.delta` has
+`req_id` plus whichever of `reasoning`, `text`, or `tool_call_delta` the delta
+carries. The complete vocabulary is on the [Servo Events
+reference](/reference/servo-events/).
+
+## Related
+
+- [servo command](/reference/commands/)
+- [Sandboxing](/docs/concepts/sandboxing/)
+- [servo session](/reference/commands/session/)
+- [Configuration reference](/reference/configuration/)
