@@ -6,6 +6,7 @@ export const pageIcons: Record<string, IconName> = {
   'start/setup-provider': 'route-arrow-right',
   'start/interactive-sessions': 'square-terminal',
   'concepts/sessions': 'message-square-code',
+  'concepts/worktrees': 'folder-git-2',
   'concepts/providers-and-models': 'graph-star',
   'concepts/plugins': 'toy-brick',
   'concepts/secrets': 'key-round',

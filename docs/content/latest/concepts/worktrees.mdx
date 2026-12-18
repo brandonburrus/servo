@@ -1,0 +1,110 @@
+---
+title: Worktrees
+description: "How Servo gives a session its own git checkout and branch, so parallel sessions in one repository stop colliding."
+order: 15
+---
+
+A session's working directory is also your checkout. Two sessions started in the
+same directory edit the same files and share one branch, so a command one is
+running can change what the other reads mid-turn. A worktree gives a session its
+own linked checkout and its own branch instead, on the same repository, so
+sessions you run in parallel stay out of each other's way.
+
+## What a worktree is
+
+A git worktree is a second working directory backed by the same repository: its
+own files and its own branch, sharing the same commits, history, and remotes as
+the checkout it came from. Servo creates one with `git worktree add` and keeps
+it under `worktree.root`, at `<worktree.root>/<repo>/<name>`, on a new branch
+named `servo/<name>`. The [`worktree` plugin](/reference/built-in-plugins/worktree/)
+owns the git operations behind this; this page covers the idea.
+
+Nothing about a worktree is special to Servo once it exists: it is a directory
+`git status`, `git log`, and your editor all recognize, and `git worktree list`
+shows it beside your other checkouts.
+
+## Getting a worktree
+
+Three ways reach the same place, through the same creation path, so every
+worktree is made consistently:
+
+- `servo run --worktree` creates one before the task runs.
+- `/worktree new` creates one and switches you to a fresh session in it,
+  branched from the session you typed it in.
+- `worktree.auto` gives every new top-level session one automatically, the
+  first time you send it a prompt rather than when it opens. Open `servo` and
+  quit without typing anything, and nothing was created.
+
+```jsonc
+{
+  "worktree": { "auto": true }
+}
+```
+
+With `auto` on, a bare `servo`, `/new`, and a plain `servo run` all get a
+worktree; a resume keeps the directory it already has, and a session a plugin
+spawns shares its parent's. A directory that is not a git checkout, is already
+a worktree, or has no commit to branch from runs in place instead, with a note
+saying which.
+
+<Callout type="tip" label="Name it when it matters">
+Leave the name out and Servo picks eight random characters, which is fine for a
+worktree you will clean up soon. Name it (`/worktree new fix-login`, `servo run
+--worktree=fix-login`) when you expect to come back to it, since the name is
+also the branch, `servo/fix-login`, and shows up in `git worktree list` and
+`servo session ls`.
+</Callout>
+
+## Finding your way around
+
+A worktree is still a directory, so the usual ways of telling sessions apart
+work on it:
+
+- The terminal interface's title row shows the working directory and the
+  branch, and both update as you switch branches or sessions move.
+- `servo session ls` has a `BRANCH` column, so a listing across directories
+  still says which checkout each session edits.
+- `/worktree` with no argument reports the checkout you are in: the main
+  repository it belongs to, its branch, and any other session working in the
+  same checkout.
+- `/worktree ls` lists every worktree of the repository, whether Servo made it,
+  and who, if anyone, is in it.
+
+Switching the branch in place is `/branch <name>`, which never touches the
+conversation: it moves the checkout, the way `git switch` would, and refuses a
+switch that would strand uncommitted changes or a branch another worktree
+already has checked out.
+
+## Trust follows the worktree
+
+[Trust](/docs/concepts/configuration-and-trust/) is decided per project root, and a
+linked worktree is a root of its own. Rather than asking you to trust every
+worktree Servo creates on your behalf, it copies the decision from the checkout
+the worktree came from: a worktree of a project you trust is trusted too, and
+one of a project you have not is not. You are only ever asked once, for the
+source.
+
+## Cleaning up
+
+`/worktree rm` is the only way Servo removes one it made, and it never forces
+the issue: a worktree with uncommitted changes is refused, naming the files,
+and a worktree a live session is working in is refused too, with a hint to
+switch away first. Once it is gone, Servo deletes its `servo/*` branch if git
+agrees nothing else needs it, and keeps it, named, otherwise. A branch you
+renamed away from that convention with `/branch` is left for you to deal with,
+since Servo did not name it.
+
+A worktree you made yourself with `git worktree add` is not Servo's to remove;
+clean it up with `git worktree remove` as you always would.
+
+## Where to go next
+
+- [Worktree plugin reference](/reference/built-in-plugins/worktree/) covers every
+  setting, refusal, and the naming rules in full.
+- [`/worktree` reference](/reference/slash-commands/worktree/) and
+  [`/branch` reference](/reference/slash-commands/branch/) cover the commands.
+- [`servo run` reference](/reference/commands/run/#worktrees) covers the flags.
+- [Sessions](/docs/concepts/sessions/) explains what a session is and how its
+  working directory is stored.
+- [Configuration and trust](/docs/concepts/configuration-and-trust/) covers how
+  trust decisions are made and stored.
