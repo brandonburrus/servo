@@ -42,9 +42,33 @@ pub(crate) struct Skill {
     pub(crate) scope: Scope,
     /// The skill's directory, as it was reached from a searched directory.
     pub(crate) dir: PathBuf,
+    /// What a person is shown after `/<name>`, from `argument-hint`.
+    pub(crate) argument_hint: Option<String>,
+    /// Whether the model may load it: false when `disable-model-invocation` is true.
+    pub(crate) model_invocable: bool,
+    /// Whether a person may run it as `/<name>`: false when `user-invocable` is false.
+    pub(crate) user_invocable: bool,
 }
 
 impl Skill {
+    /// A skill both the model and a person may invoke, with no argument hint.
+    pub(crate) fn new(
+        name: impl Into<String>,
+        description: impl Into<String>,
+        scope: Scope,
+        dir: impl Into<PathBuf>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            scope,
+            dir: dir.into(),
+            argument_hint: None,
+            model_invocable: true,
+            user_invocable: true,
+        }
+    }
+
     pub(crate) fn file(&self) -> PathBuf {
         self.dir.join(SKILL_FILE)
     }
@@ -133,21 +157,21 @@ pub(crate) fn discover(dirs: &Dirs) -> Catalog {
                     dir: found,
                     problem,
                 }),
-                Ok((name, description)) => match by_name.get(&name) {
+                Ok(parsed) => match by_name.get(&parsed.name) {
                     Some(winner) => catalog.shadowed.push(Shadowed {
-                        name,
+                        name: parsed.name,
                         scope,
                         dir: found,
                         by: winner.dir.clone(),
                     }),
                     None => {
                         by_name.insert(
-                            name.clone(),
+                            parsed.name.clone(),
                             Skill {
-                                name,
-                                description,
-                                scope,
-                                dir: found,
+                                argument_hint: parsed.argument_hint,
+                                model_invocable: parsed.model_invocable,
+                                user_invocable: parsed.user_invocable,
+                                ..Skill::new(parsed.name, parsed.description, scope, found)
                             },
                         );
                     }
@@ -235,7 +259,7 @@ pub(crate) fn read_skill_file(dir: &Path) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| format!("{SKILL_FILE} is not valid UTF-8"))
 }
 
-fn read_metadata(dir: &Path, canonical_dir: &Path) -> Result<(String, String), String> {
+fn read_metadata(dir: &Path, canonical_dir: &Path) -> Result<skill::Parsed, String> {
     let text = read_skill_file(dir)?;
     // The name has to match the directory the skill is reached by, which for a
     // symlinked skill directory is the link's name and not the target's.
@@ -244,8 +268,7 @@ fn read_metadata(dir: &Path, canonical_dir: &Path) -> Result<(String, String), S
         .or_else(|| canonical_dir.file_name())
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let parsed = skill::parse(&text, &dir_name)?;
-    Ok((parsed.name, parsed.description))
+    skill::parse(&text, &dir_name)
 }
 
 #[cfg(test)]
@@ -498,5 +521,56 @@ mod tests {
         assert_eq!(catalog.skipped.len(), 1);
         assert_eq!(catalog.skipped[0].dir, file);
         assert!(catalog.skipped[0].problem.contains("could not be read"));
+    }
+
+    #[test]
+    fn what_a_skill_says_about_who_may_invoke_it_is_carried_into_the_catalog() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(
+            tmp.path(),
+            "plain/SKILL.md",
+            "---\nname: plain\ndescription: d\n---\nb",
+        );
+        write(
+            tmp.path(),
+            "limited/SKILL.md",
+            "---\nname: limited\ndescription: d\nargument-hint: [id]\n\
+             disable-model-invocation: true\nuser-invocable: false\n---\nb",
+        );
+        let catalog = discover(&dirs(&[tmp.path().to_path_buf()], &[], false));
+        let plain = catalog.find("plain").unwrap();
+        assert_eq!(
+            (
+                plain.argument_hint.as_deref(),
+                plain.model_invocable,
+                plain.user_invocable
+            ),
+            (None, true, true)
+        );
+        let limited = catalog.find("limited").unwrap();
+        assert_eq!(
+            (
+                limited.argument_hint.as_deref(),
+                limited.model_invocable,
+                limited.user_invocable
+            ),
+            (Some("[id]"), false, false)
+        );
+    }
+
+    #[test]
+    fn a_skill_with_a_bad_invocation_field_is_skipped_with_the_field_named() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(
+            tmp.path(),
+            "typo/SKILL.md",
+            "---\nname: typo\ndescription: d\ndisable-model-invocation: ture\n---\nb",
+        );
+        let catalog = discover(&dirs(&[tmp.path().to_path_buf()], &[], false));
+        assert!(catalog.skills.is_empty());
+        assert_eq!(
+            catalog.skipped[0].problem,
+            "`disable-model-invocation` must be true or false"
+        );
     }
 }

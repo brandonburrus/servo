@@ -115,12 +115,7 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text).unwrap();
         }
-        Skill {
-            name: "demo".to_owned(),
-            description: "d".to_owned(),
-            scope: Scope::Global,
-            dir: root.join("demo"),
-        }
+        Skill::new("demo", "d", Scope::Global, root.join("demo"))
     }
 
     fn body_of(lines: usize) -> String {

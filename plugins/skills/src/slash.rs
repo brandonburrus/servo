@@ -12,6 +12,9 @@ use crate::skill::one_line;
 /// The longest summary `/help` gets before it is cut.
 const SUMMARY_MAX: usize = 80;
 
+/// What `/help` shows after the name when the skill gives no `argument-hint`.
+const DEFAULT_USAGE: &str = "[args]";
+
 /// One skill as a slash command.
 ///
 /// It gives way to any other plugin's command of the same name: the names come
@@ -20,6 +23,7 @@ const SUMMARY_MAX: usize = 80;
 #[derive(Debug)]
 pub(crate) struct SkillSlash {
     skill: Skill,
+    usage: String,
     summary: String,
     details: String,
 }
@@ -33,8 +37,13 @@ impl SkillSlash {
         } else {
             details.clone()
         };
+        let usage = skill
+            .argument_hint
+            .clone()
+            .unwrap_or_else(|| DEFAULT_USAGE.to_owned());
         Self {
             skill,
+            usage,
             summary,
             details,
         }
@@ -68,7 +77,7 @@ impl SlashCommand for SkillSlash {
     }
 
     fn usage(&self) -> &str {
-        "[args]"
+        &self.usage
     }
 
     fn details(&self) -> &str {
@@ -198,12 +207,7 @@ mod tests {
             "---\nname: demo\ndescription: d\n---\nDo the demo.\n",
         )
         .unwrap();
-        Skill {
-            name: "demo".to_owned(),
-            description: description.to_owned(),
-            scope: Scope::Global,
-            dir,
-        }
+        Skill::new("demo", description, Scope::Global, dir)
     }
 
     #[tokio::test]
@@ -278,12 +282,12 @@ mod tests {
 
     #[test]
     fn it_is_named_for_the_skill_and_yields_to_every_other_command() {
-        let command = SkillSlash::new(Skill {
-            name: "review".to_owned(),
-            description: "Reviews\n  code.".to_owned(),
-            scope: Scope::Project,
-            dir: "/x/review".into(),
-        });
+        let command = SkillSlash::new(Skill::new(
+            "review",
+            "Reviews\n  code.",
+            Scope::Project,
+            "/x/review",
+        ));
         assert_eq!(command.name(), "review");
         assert!(command.yields());
         assert_eq!(command.usage(), "[args]");
@@ -295,12 +299,7 @@ mod tests {
     #[test]
     fn a_long_description_is_cut_for_the_listing_but_kept_in_full_for_help() {
         let long = "word ".repeat(40);
-        let command = SkillSlash::new(Skill {
-            name: "long".to_owned(),
-            description: long.clone(),
-            scope: Scope::Global,
-            dir: "/x/long".into(),
-        });
+        let command = SkillSlash::new(Skill::new("long", long.clone(), Scope::Global, "/x/long"));
         assert!(command.summary().chars().count() <= SUMMARY_MAX);
         assert!(command.summary().ends_with("..."));
         assert_eq!(command.details(), long.trim());
@@ -309,12 +308,18 @@ mod tests {
     #[test]
     fn a_summary_exactly_at_the_limit_is_not_cut() {
         let text = "x".repeat(SUMMARY_MAX);
-        let command = SkillSlash::new(Skill {
-            name: "edge".to_owned(),
-            description: text.clone(),
-            scope: Scope::Global,
-            dir: "/x/edge".into(),
-        });
+        let command = SkillSlash::new(Skill::new("edge", text.clone(), Scope::Global, "/x/edge"));
         assert_eq!(command.summary(), text);
+    }
+
+    #[test]
+    fn the_argument_hint_is_the_usage_and_args_is_the_default() {
+        let hinted = Skill {
+            argument_hint: Some("[issue-number]".to_owned()),
+            ..Skill::new("fix", "Fixes an issue.", Scope::Project, "/x/fix")
+        };
+        assert_eq!(SkillSlash::new(hinted).usage(), "[issue-number]");
+        let plain = Skill::new("plain", "No hint.", Scope::Project, "/x/plain");
+        assert_eq!(SkillSlash::new(plain).usage(), "[args]");
     }
 }

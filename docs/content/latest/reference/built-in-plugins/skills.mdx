@@ -42,9 +42,14 @@ Read the diff, then ...
 |---|---|
 | `name` | Required. 1 to 64 characters of lowercase letters, digits, and hyphens, with no leading, trailing, or doubled hyphen, equal to the directory's name. |
 | `description` | Required. 1 to 1024 characters. Say what the skill does and when to use it: this line is all the model sees until it loads the skill. |
+| `argument-hint` | Optional. What to type after the name, such as `[issue-number]`. `/help` shows it after `/<name>`. It is read as text however it is written, and cut at 80 characters. |
+| `disable-model-invocation` | Optional, `true` or `false`, default `false`. When `true`, only you can run the skill. See [Who can invoke a skill](#who-can-invoke-a-skill). |
+| `user-invocable` | Optional, `true` or `false`, default `true`. When `false`, the skill has no slash command and only the model loads it. |
 
 Other fields (`license`, `compatibility`, `metadata`, `allowed-tools`) are
-allowed and ignored. The file may be at most 1 MiB. A skill that breaks a rule is
+allowed and ignored. A value for either true or false field that is neither is
+not read as the default: the skill is skipped and the field is named, so a typo
+cannot leave a skill open to the model it was meant to be kept from. The file may be at most 1 MiB. A skill that breaks a rule is
 skipped, not loaded with a warning: `servo skill ls` says which rule. A plain
 `description` that contains a colon followed by a space is read as text rather
 than refused.
@@ -106,12 +111,35 @@ after the name:
 /review the changes on this branch
 ```
 
-The skill appears in `/help` with its description. If another command already
+The skill appears in `/help` with its description, and with its `argument-hint`
+after the name when it has one. If another command already
 has the name, such as a skill called `help`, the other command wins, a warning at
 startup says so, and the model can still load the skill.
 
 A skill whose name starts with a digit, or is over 32 characters, cannot be typed
 as a slash command; the model can still load it.
+
+## Who can invoke a skill
+
+By default both you and the model can. Two fields narrow that:
+
+| Frontmatter | The model | You |
+|---|---|---|
+| neither field | Sees it in the prompt and loads it | Types `/<name>` |
+| `disable-model-invocation: true` | Is not told it exists and is refused if it asks | Types `/<name>` |
+| `user-invocable: false` | Sees it in the prompt and loads it | Has no slash command |
+
+Use `disable-model-invocation` for a skill with side effects you want to decide
+on, such as a deploy: the model never offers it, and you run it with `/deploy`.
+Use `user-invocable: false` for background knowledge the model should reach for
+on its own and you would never type.
+
+A held-back skill is not in the prompt, not in the model's `skill ls`, and
+`skill load` refuses it with a pointer to the slash command. That is guidance
+and not a lock: the model can still read the file with a command like `cat`,
+the way it can read anything its commands reach. [`servo skill`](/reference/commands/skill/)
+lists every skill and who may invoke it, and loads any of them. A skill with both
+fields set cannot be run by anyone except through `servo skill load`.
 
 ## Configuration
 

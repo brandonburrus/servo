@@ -463,6 +463,70 @@ fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// The frontmatter that says who may invoke a skill shapes the slash commands: a
+/// hint is what `/help` shows after the name, a skill only the model may load is not
+/// typed, and a skill held back from the model is still sent when its name is.
+#[test]
+fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let skills = scratch.path().join(".servo/skills");
+    for (name, extra) in [
+        ("fix", "argument-hint: [issue-number]"),
+        ("quiet", "user-invocable: false"),
+        ("deploy", "disable-model-invocation: true"),
+    ] {
+        let dir = skills.join(name);
+        std::fs::create_dir_all(&dir).expect("a skill directory");
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: The {name} skill.\n{extra}\n---\n\nBody of {name}.\n"),
+        )
+        .expect("a skill file");
+    }
+    let mock = Mock::start(vec![Reply {
+        assert: Assert::default(),
+        text: Some("Deployed.".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    }]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/help\r");
+    surface.wait_for("/fix [issue-number]");
+    surface.wait_for("/deploy [args]");
+    surface.wait_for(SETTLED);
+    surface.type_at("/quiet\r");
+    surface.wait_for("there is no `/quiet`");
+    surface.wait_for(SETTLED);
+    assert_eq!(mock.received(), 0);
+
+    surface.type_at("/deploy now\r");
+    surface.wait_for("Deployed.");
+    surface.wait_for(SETTLED);
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1);
+    let sent = requests[0].to_string();
+    assert!(
+        sent.contains("Body of deploy."),
+        "a person may run it: {sent}"
+    );
+    assert!(sent.contains("ARGUMENTS: now"), "{sent}");
+    assert!(
+        sent.contains("- quiet: The quiet skill.") && sent.contains("- fix: The fix skill."),
+        "the prompt names the skills the model may load: {sent}"
+    );
+    assert!(
+        !sent.contains("The deploy skill."),
+        "and not the one held back from it: {sent}"
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// A skill whose name is a command the build already has gives way to it: the
 /// command still runs, and no turn is sent.
 #[test]

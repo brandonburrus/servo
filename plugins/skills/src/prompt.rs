@@ -15,6 +15,9 @@ Skills are instructions for particular kinds of task. When a task matches one be
 `skill load <name>` before starting and follow it.";
 
 /// The block, or nothing when there is no skill to name.
+///
+/// A skill that sets `disable-model-invocation` is left out: the model is told
+/// about what it may load, and a description it must not act on is only noise.
 #[derive(Debug)]
 pub(crate) struct SkillsIndex {
     text: String,
@@ -22,14 +25,15 @@ pub(crate) struct SkillsIndex {
 
 impl SkillsIndex {
     pub(crate) fn new(catalog: &Catalog) -> Option<Self> {
-        if catalog.skills.is_empty() {
-            return None;
-        }
         let lines: Vec<String> = catalog
             .skills
             .iter()
+            .filter(|skill| skill.model_invocable)
             .map(|skill| format!("- {}: {}", skill.name, one_line(&skill.description)))
             .collect();
+        if lines.is_empty() {
+            return None;
+        }
         Some(Self {
             text: format!("{INTRODUCTION}\n\n{}", lines.join("\n")),
         })
@@ -61,11 +65,13 @@ mod tests {
         Catalog {
             skills: skills
                 .iter()
-                .map(|(name, description)| Skill {
-                    name: (*name).to_owned(),
-                    description: (*description).to_owned(),
-                    scope: Scope::Global,
-                    dir: PathBuf::from("/skills").join(name),
+                .map(|(name, description)| {
+                    Skill::new(
+                        *name,
+                        *description,
+                        Scope::Global,
+                        PathBuf::from("/skills").join(name),
+                    )
                 })
                 .collect(),
             ..Catalog::default()
@@ -108,5 +114,30 @@ mod tests {
     fn the_block_never_carries_a_skills_instructions() {
         let index = SkillsIndex::new(&catalog(&[("a", "Short.")])).unwrap();
         assert!(!index.render(&env()).unwrap().contains("/skills/a"));
+    }
+
+    #[test]
+    fn a_skill_the_model_may_not_invoke_is_not_named() {
+        let mut catalog = catalog(&[("open", "Open to the model."), ("held", "Held back.")]);
+        catalog.skills[1].model_invocable = false;
+        let text = SkillsIndex::new(&catalog).unwrap().render(&env()).unwrap();
+        assert!(text.contains("- open: Open to the model."), "{text}");
+        assert!(!text.contains("held"), "{text}");
+        assert!(!text.contains("Held back."), "{text}");
+    }
+
+    #[test]
+    fn skills_the_model_may_not_invoke_leave_no_block_at_all() {
+        let mut catalog = catalog(&[("held", "Held back.")]);
+        catalog.skills[0].model_invocable = false;
+        assert!(SkillsIndex::new(&catalog).is_none());
+    }
+
+    #[test]
+    fn a_skill_only_the_model_may_invoke_is_named_like_any_other() {
+        let mut catalog = catalog(&[("quiet", "Not typed by people.")]);
+        catalog.skills[0].user_invocable = false;
+        let text = SkillsIndex::new(&catalog).unwrap().render(&env()).unwrap();
+        assert!(text.contains("- quiet: Not typed by people."), "{text}");
     }
 }

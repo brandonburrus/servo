@@ -1,0 +1,56 @@
+# Who may invoke a skill is honored where the model is: the prompt names only the
+# skills it may load, `skill ls` shows it the same, and asking for one that only the
+# user may run is refused with a pointer to the slash command, not loaded.
+reply:
+  - assert:
+      messages: 2
+      tools: true
+      body: '- open: The open skill\.'
+      body_not: 'held|Not for the model'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "skill ls | grep -c held || true"
+          description: "Count the held skill in the listing"
+  - assert:
+      messages: 4
+      last_tool_result: '^exit=0 [0-9.]+s\n0\n$'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "skill load held; echo \"code=$?\""
+          description: "Ask for the skill held back"
+  - assert:
+      messages: 6
+      last_tool_result: '(?s)error: the skill `held` can only be run by the user.*hint: ask them to type `/held`.*code=1'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "servo skill load held; echo \"code=$?\""
+          description: "Ask for the held back skill through the servo command"
+  - assert:
+      messages: 8
+      last_tool_result: '(?s)error: the skill `held` can only be run by the user.*code=1'
+    text: "done"
+actions:
+  - run: ["run", "--json", "use the skills"]
+    write:
+      .servo/skills/open/SKILL.md: |
+        ---
+        name: open
+        description: The open skill.
+        ---
+
+        Open body.
+      .servo/skills/held/SKILL.md: |
+        ---
+        name: held
+        description: Not for the model.
+        disable-model-invocation: true
+        ---
+
+        Held body.
+expect:
+  requests: 4
+  processes:
+    - exit: 0

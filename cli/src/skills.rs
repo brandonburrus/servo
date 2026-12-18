@@ -8,16 +8,26 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use servo_agent_core::{PluginSet, ProjectConfigPolicy, load_prompt_config, plugin_config};
-use servo_agent_plugin_skills::{PLUGIN_ID, skill_command};
+use servo_agent_plugin_skills::{Audience, PLUGIN_ID, skill_command};
 use servo_agent_sdk::{CommandIo, Invocation};
 use tokio::io::AsyncWrite;
 
 use crate::app::{fail_from, fail_plugin, host_context, sources_at};
-use crate::args::{Fail, SkillArgs};
+use crate::args::{Access, Fail, SkillArgs};
 use crate::plugins;
 
+/// Who `servo skill` is answering: the model when a bash tool call ran it, and a
+/// person otherwise, so the model cannot get from here what its own `skill` command
+/// would refuse it.
+fn audience(access: Access) -> Audience {
+    match access {
+        Access::AgentBash => Audience::Model,
+        Access::Human => Audience::Person,
+    }
+}
+
 /// Run one `servo skill` form and return its exit status.
-pub(crate) fn run(args: SkillArgs) -> Result<u8, Fail> {
+pub(crate) fn run(args: SkillArgs, access: Access) -> Result<u8, Fail> {
     let sources = sources_at(None, ProjectConfigPolicy::RequireTrust)?;
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
     let set = plugins::load_unvalidated(&setup, &sources).map_err(fail_plugin)?;
@@ -25,7 +35,7 @@ pub(crate) fn run(args: SkillArgs) -> Result<u8, Fail> {
 
     let host = host_context(&sources);
     let config = plugin_config(&setup.plugins, PLUGIN_ID, &host);
-    let command = skill_command(&config).map_err(|error| {
+    let command = skill_command(&config, audience(access)).map_err(|error| {
         Fail::new(
             format!("the `skills` settings could not be used: {error}"),
             "check the `skills` entry in the config",
@@ -149,5 +159,11 @@ mod tests {
             "{}",
             fail.message()
         );
+    }
+
+    #[test]
+    fn a_bash_tool_call_is_the_model_and_a_terminal_is_a_person() {
+        assert_eq!(audience(Access::AgentBash), Audience::Model);
+        assert_eq!(audience(Access::Human), Audience::Person);
     }
 }

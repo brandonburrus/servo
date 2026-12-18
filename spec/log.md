@@ -2,6 +2,13 @@
 
 ## 2026-12-18
 
+- Added the `argument-hint`, `disable-model-invocation`, and `user-invocable`
+  skill frontmatter fields (`F49`, `S459`): the hint is what `/help` shows after
+  `/<name>`, a skill held back from the model is left out of the prompt block, the
+  model's `skill ls`, and its `skill load` (refused with a pointer to the slash
+  command), and a skill only the model may load gets no slash command. A value
+  that is not true or false skips the skill and names the field. Updated the
+  roadmap, ADR-0023, the extensions and surfaces specs, and the docs.
 - `/compact` can be cancelled: `SlashCommand::cancellable` (default `false`) lets a person
   cancel a slow command with Esc or Ctrl-C, the terminal surface races such a command
   against a wait that keeps drawing and drops it on a cancel (which stops the summarizer

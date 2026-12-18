@@ -18,7 +18,8 @@ use std::sync::Arc;
 
 use servo_agent_sdk::{Command, CommandSpec, Manifest, Plugin, PluginConfig, Registry, Result};
 
-use crate::catalog::{Catalog, discover};
+use crate::catalog::{Catalog, Skill, discover};
+pub use crate::command::Audience;
 use crate::command::SkillCommand;
 use crate::prompt::SkillsIndex;
 use crate::settings::Dirs;
@@ -34,15 +35,17 @@ pub fn plugin() -> Arc<dyn Plugin> {
 }
 
 /// The `skill` command over the skills this config and workspace find, whether or
-/// not there are any.
+/// not there are any, as `audience` sees them.
 ///
 /// The plugin only installs the command for a model when there is a skill to load,
 /// because an index line for a command that can load nothing is a cost every
 /// session pays. A person running `servo skill ls` still wants the answer "none,
-/// and here is where I looked", which is what this serves.
-pub fn skill_command(config: &PluginConfig) -> Result<Arc<dyn Command>> {
+/// and here is where I looked", which is what this serves. The same command run
+/// from the model's own shell is the model's audience, so it cannot be used to load
+/// a skill that is held back from it.
+pub fn skill_command(config: &PluginConfig, audience: Audience) -> Result<Arc<dyn Command>> {
     let catalog = Arc::new(discover(&Dirs::resolve(config)?));
-    Ok(Arc::new(SkillCommand::new(catalog)))
+    Ok(Arc::new(SkillCommand::new(catalog, audience)))
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -61,30 +64,57 @@ impl Plugin for Skills {
         let dirs = Dirs::resolve(config)?;
         let catalog = discover(&dirs);
         report(registry, &dirs, &catalog);
-        if catalog.skills.is_empty() {
-            return Ok(());
-        }
 
-        let mut unnamed = Vec::new();
-        for skill in &catalog.skills {
+        // A person types the name of a skill they may run, and the model loads the ones
+        // it may, so each side is registered for its own set. A skill can be both,
+        // either, or neither.
+        let mut untypeable = Vec::new();
+        for skill in catalog.skills.iter().filter(|skill| skill.user_invocable) {
             if CommandSpec::is_valid_spelling(&skill.name) {
                 registry.slash_command(Arc::new(SkillSlash::new(skill.clone())));
             } else {
-                unnamed.push(format!("`{}`", skill.name));
+                untypeable.push(skill);
             }
         }
-        if !unnamed.is_empty() {
-            registry.warning(format!(
-                "{} cannot be typed as a slash command, so only the model can load it",
-                unnamed.join(", ")
-            ));
-        }
+        warn_untypeable(registry, &untypeable);
 
+        // Nothing for the model to load means nothing to tell it and no command to
+        // spend an index line on.
         if let Some(index) = SkillsIndex::new(&catalog) {
             registry.prompt(Arc::new(index));
+            registry.command(Arc::new(SkillCommand::new(
+                Arc::new(catalog),
+                Audience::Model,
+            )));
         }
-        registry.command(Arc::new(SkillCommand::new(Arc::new(catalog))));
         Ok(())
+    }
+}
+
+/// Say which skills asked to be a slash command and cannot be one, because a name
+/// that starts with a digit or runs past 32 characters is not something to type.
+fn warn_untypeable(registry: &mut Registry, untypeable: &[&Skill]) {
+    let names = |skills: Vec<&&Skill>| {
+        skills
+            .iter()
+            .map(|skill| format!("`{}`", skill.name))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let (loadable, stranded): (Vec<_>, Vec<_>) =
+        untypeable.iter().partition(|skill| skill.model_invocable);
+    if !loadable.is_empty() {
+        registry.warning(format!(
+            "{} cannot be typed as a slash command, so only the model can load it",
+            names(loadable)
+        ));
+    }
+    if !stranded.is_empty() {
+        registry.warning(format!(
+            "{} cannot be typed as a slash command and is hidden from the model, so only \
+             `servo skill load` can read it",
+            names(stranded)
+        ));
     }
 }
 
@@ -129,11 +159,16 @@ mod tests {
     use super::*;
 
     fn write_skill(root: &Path, name: &str) {
+        write_skill_with(root, name, "");
+    }
+
+    /// A skill whose frontmatter carries `extra` lines after its description.
+    fn write_skill_with(root: &Path, name: &str, extra: &str) {
         let dir = root.join(name);
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("SKILL.md"),
-            format!("---\nname: {name}\ndescription: The {name} skill.\n---\nBody.\n"),
+            format!("---\nname: {name}\ndescription: The {name} skill.\n{extra}\n---\nBody.\n"),
         )
         .unwrap();
     }
@@ -346,7 +381,158 @@ mod tests {
             .with_project(tmp.path(), true)
             .with_home(tmp.path());
         let config = PluginConfig::default().with_host(host);
-        let command = skill_command(&config).unwrap();
+        let command = skill_command(&config, Audience::Person).unwrap();
         assert_eq!(command.spec().name, "skill");
+    }
+    fn slash_names(contributions: &servo_agent_sdk::Contributions) -> Vec<String> {
+        let mut names: Vec<String> = contributions
+            .slash_commands()
+            .iter()
+            .map(|registered| registered.command().name().to_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn prompt_text(contributions: &servo_agent_sdk::Contributions) -> Option<String> {
+        let env = PromptEnv::new("macos", "aarch64", "/repo", "2026-12-17");
+        contributions
+            .prompts()
+            .first()
+            .and_then(|prompt| prompt.contribution().render(&env))
+    }
+
+    #[test]
+    fn a_skill_only_the_user_may_run_is_typed_but_never_offered_to_the_model() {
+        let workspace = workspace();
+        let skills = workspace.project.join(".agents/skills");
+        write_skill_with(&skills, "deploy", "disable-model-invocation: true");
+        let contributions = register(&workspace, true, json!({})).into_contributions();
+
+        assert!(slash_names(&contributions).contains(&"deploy".to_owned()));
+        let block = prompt_text(&contributions).unwrap();
+        assert!(!block.contains("deploy"), "{block}");
+        assert!(
+            block.contains("- from-home:"),
+            "the others are still named: {block}"
+        );
+    }
+
+    #[test]
+    fn a_skill_only_the_model_may_run_is_offered_but_has_no_slash_command() {
+        let workspace = workspace();
+        let skills = workspace.project.join(".agents/skills");
+        write_skill_with(&skills, "background", "user-invocable: false");
+        let contributions = register(&workspace, true, json!({})).into_contributions();
+
+        assert!(!slash_names(&contributions).contains(&"background".to_owned()));
+        assert!(
+            prompt_text(&contributions)
+                .unwrap()
+                .contains("- background:")
+        );
+        assert!(
+            contributions.warnings().is_empty(),
+            "a choice is not a warning"
+        );
+    }
+
+    #[test]
+    fn with_only_skills_the_model_may_not_run_there_is_no_prompt_block_and_no_command() {
+        let tmp = tempfile::tempdir().unwrap();
+        let workspace = Workspace {
+            home: tmp.path().join("home"),
+            project: tmp.path().join("project"),
+            _tmp: tmp,
+        };
+        let skills = workspace.project.join(".agents/skills");
+        write_skill_with(&skills, "deploy", "disable-model-invocation: true");
+        let contributions = register(&workspace, true, json!({})).into_contributions();
+
+        assert!(
+            contributions.commands().is_empty(),
+            "no index line for a command with nothing to load"
+        );
+        assert!(contributions.prompts().is_empty());
+        assert_eq!(
+            slash_names(&contributions),
+            ["deploy"],
+            "the person can still run it"
+        );
+    }
+
+    #[test]
+    fn a_skill_nobody_may_invoke_registers_nothing_but_is_still_listed_to_a_person() {
+        let tmp = tempfile::tempdir().unwrap();
+        let workspace = Workspace {
+            home: tmp.path().join("home"),
+            project: tmp.path().join("project"),
+            _tmp: tmp,
+        };
+        let skills = workspace.project.join(".agents/skills");
+        write_skill_with(
+            &skills,
+            "dormant",
+            "disable-model-invocation: true\nuser-invocable: false",
+        );
+        let contributions = register(&workspace, true, json!({})).into_contributions();
+        assert!(contributions.commands().is_empty());
+        assert!(contributions.prompts().is_empty());
+        assert!(contributions.slash_commands().is_empty());
+    }
+
+    #[test]
+    fn the_argument_hint_is_what_help_shows_after_the_name() {
+        let workspace = workspace();
+        let skills = workspace.project.join(".agents/skills");
+        write_skill_with(&skills, "fix", "argument-hint: [issue-number]");
+        let contributions = register(&workspace, true, json!({})).into_contributions();
+        let usage: Vec<(String, String)> = contributions
+            .slash_commands()
+            .iter()
+            .map(|registered| {
+                (
+                    registered.command().name().to_owned(),
+                    registered.command().usage().to_owned(),
+                )
+            })
+            .collect();
+        assert!(
+            usage.contains(&("fix".to_owned(), "[issue-number]".to_owned())),
+            "{usage:?}"
+        );
+        assert!(
+            usage.contains(&("from-home".to_owned(), "[args]".to_owned())),
+            "{usage:?}"
+        );
+    }
+
+    #[test]
+    fn a_name_that_cannot_be_typed_is_reported_by_who_can_still_reach_it() {
+        let workspace = workspace();
+        let skills = workspace.project.join(".agents/skills");
+        write_skill(&skills, "3d-open");
+        write_skill_with(&skills, "3d-hidden", "disable-model-invocation: true");
+        write_skill_with(&skills, "3d-model-only", "user-invocable: false");
+        let contributions = register(&workspace, true, json!({})).into_contributions();
+        let said: Vec<&str> = contributions
+            .warnings()
+            .iter()
+            .map(|warning| warning.message.as_str())
+            .collect();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(
+            said.iter()
+                .any(|message| message.starts_with("`3d-open` cannot be typed")
+                    && message.ends_with("so only the model can load it")),
+            "{said:?}"
+        );
+        assert!(
+            said.iter()
+                .any(|message| message.starts_with("`3d-hidden` cannot be typed")
+                    && message
+                        .contains("hidden from the model, so only `servo skill load` can read it")),
+            "{said:?}"
+        );
     }
 }

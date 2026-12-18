@@ -4,7 +4,7 @@
 //! The specification is at <https://agentskills.io/specification>. A file that
 //! breaks a rule here is not loaded, and the rule it broke is the reason reported.
 
-use serde::Deserialize;
+use serde_json::{Map, Value};
 
 /// The longest `name` the specification allows.
 const NAME_MAX: usize = 64;
@@ -12,21 +12,24 @@ const NAME_MAX: usize = 64;
 /// The longest `description` the specification allows.
 const DESCRIPTION_MAX: usize = 1024;
 
+/// The longest `argument-hint` that is shown whole. It sits in `/help`'s usage
+/// column, which has room for a few words and not for a description.
+const HINT_MAX: usize = 80;
+
 /// A valid skill file, split into the fields Servo reads and the instructions.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Parsed {
     pub(crate) name: String,
     pub(crate) description: String,
+    /// What a person is shown after `/<name>`: `[issue-number]`. Not a rule on
+    /// what they may type.
+    pub(crate) argument_hint: Option<String>,
+    /// False when `disable-model-invocation` is true: only a person runs it.
+    pub(crate) model_invocable: bool,
+    /// False when `user-invocable` is false: only the model loads it.
+    pub(crate) user_invocable: bool,
     /// The text after the frontmatter, without its leading blank lines.
     pub(crate) body: String,
-}
-
-/// The two required fields. Everything else a skill may carry is ignored: it is
-/// either optional in the specification or a client's own extension.
-#[derive(Debug, Default, Deserialize)]
-struct Frontmatter {
-    name: Option<String>,
-    description: Option<String>,
 }
 
 /// Read a skill file whose directory is called `dir_name`.
@@ -36,16 +39,10 @@ pub(crate) fn parse(text: &str, dir_name: &str) -> Result<Parsed, String> {
     let (yaml, body) = split(text)?;
     let front = frontmatter(yaml)?;
 
-    let name = front
-        .name
-        .map(|name| name.trim().to_owned())
-        .unwrap_or_default();
+    let name = text_field(&front, "name")?.unwrap_or_default();
     check_name(&name, dir_name)?;
 
-    let description = front
-        .description
-        .map(|description| description.trim().to_owned())
-        .unwrap_or_default();
+    let description = text_field(&front, "description")?.unwrap_or_default();
     if description.is_empty() {
         return Err("`description` is missing or empty".to_owned());
     }
@@ -55,11 +52,55 @@ pub(crate) fn parse(text: &str, dir_name: &str) -> Result<Parsed, String> {
         ));
     }
 
+    let argument_hint = text_field(&front, "argument-hint")?
+        .map(|hint| one_line(&hint))
+        .filter(|hint| !hint.is_empty())
+        .map(|hint| cut(&hint, HINT_MAX));
+    let model_invocable = !flag(&front, "disable-model-invocation", false)?;
+    let user_invocable = flag(&front, "user-invocable", true)?;
+
     Ok(Parsed {
         name,
         description,
+        argument_hint,
+        model_invocable,
+        user_invocable,
         body: without_leading_blank_lines(body).to_owned(),
     })
+}
+
+/// `text` cut to `max` characters, with `...` where it was cut.
+fn cut(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(max - 3).collect();
+    format!("{}...", kept.trim_end())
+}
+
+/// A field that holds text, trimmed. A number or a boolean is the text it was
+/// written as, so `name: 123` is the name `123`; a list or a mapping is an error.
+fn text_field(front: &Map<String, Value>, key: &str) -> Result<Option<String>, String> {
+    match front.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.trim().to_owned())),
+        Some(Value::Number(number)) => Ok(Some(number.to_string())),
+        Some(Value::Bool(value)) => Ok(Some(value.to_string())),
+        Some(_) => Err(format!("`{key}` must be text")),
+    }
+}
+
+/// A field that is true or false. A value that is neither is an error rather than
+/// the default: `disable-model-invocation: ture` that quietly let the model
+/// invoke a skill its author meant to hold back would be the worse mistake.
+fn flag(front: &Map<String, Value>, key: &str, default: bool) -> Result<bool, String> {
+    match front.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(Value::String(text)) if text.trim().eq_ignore_ascii_case("true") => Ok(true),
+        Some(Value::String(text)) if text.trim().eq_ignore_ascii_case("false") => Ok(false),
+        Some(_) => Err(format!("`{key}` must be true or false")),
+    }
 }
 
 /// A description as one line, which is what an index or a listing has room for.
@@ -86,28 +127,59 @@ fn split(text: &str) -> Result<(&str, &str), String> {
     Err("the frontmatter is not closed by a `---` line".to_owned())
 }
 
-fn frontmatter(yaml: &str) -> Result<Frontmatter, String> {
-    if yaml.trim().is_empty() {
-        return Ok(Frontmatter::default());
-    }
-    match serde_saphyr::from_str::<Frontmatter>(yaml) {
+fn frontmatter(yaml: &str) -> Result<Map<String, Value>, String> {
+    let yaml = literal_hint(yaml);
+    match read(&yaml) {
         Ok(front) => Ok(front),
-        Err(error) => {
+        Err(problem) => {
             // An unquoted value with a colon in it is not YAML, and is the commonest
             // way a skill written for a more forgiving client fails: "Use when: ...".
-            // Quoting the two fields this reads and trying once more loads it
+            // Quoting the two fields this reads as text and trying once more loads it
             // without loosening anything else.
-            if let Some(requoted) = requote(yaml)
-                && let Ok(front) = serde_saphyr::from_str::<Frontmatter>(&requoted)
+            if let Some(requoted) = requote(&yaml)
+                && let Ok(front) = read(&requoted)
             {
                 return Ok(front);
             }
-            Err(format!(
-                "the frontmatter is not valid YAML: {}",
-                first_line(&error.to_string())
-            ))
+            Err(format!("the frontmatter is not valid YAML: {problem}"))
         }
     }
+}
+
+/// The frontmatter as a mapping. Nothing at all is an empty one.
+fn read(yaml: &str) -> Result<Map<String, Value>, String> {
+    if yaml.trim().is_empty() {
+        return Ok(Map::new());
+    }
+    match serde_saphyr::from_str::<Value>(yaml) {
+        Ok(Value::Object(front)) => Ok(front),
+        Ok(Value::Null) => Ok(Map::new()),
+        Ok(_) => Err("it is not a mapping of fields".to_owned()),
+        Err(error) => Err(first_line(&error.to_string()).to_owned()),
+    }
+}
+
+/// The frontmatter with a plain `argument-hint:` value made a quoted string.
+///
+/// The hint is text for a person, and the way it is usually written is not text
+/// to YAML: `[issue-number]` is a list, and `[filename] [format]` is not valid.
+/// Reading the value as written is what the author meant, so it is quoted before
+/// the parse and never depends on the retry. A value already quoted, or written as
+/// a block scalar, is left alone.
+fn literal_hint(yaml: &str) -> String {
+    yaml.lines()
+        .map(|line| {
+            let Some(value) = line.strip_prefix("argument-hint:") else {
+                return line.to_owned();
+            };
+            let value = value.trim();
+            if value.is_empty() || value.starts_with(['"', '\'', '|', '>']) {
+                return line.to_owned();
+            }
+            format!("argument-hint: '{}'", value.replace('\'', "''"))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The frontmatter with each plain `name:` or `description:` value that YAML would
@@ -339,6 +411,150 @@ mod tests {
             "{problem}"
         );
         assert!(!problem.contains('\n'), "{problem}");
+    }
+
+    #[test]
+    fn a_skill_is_invocable_by_both_and_has_no_hint_unless_it_says_otherwise() {
+        let got = parsed(&skill("name: demo\ndescription: d", "b"));
+        assert!(got.model_invocable);
+        assert!(got.user_invocable);
+        assert_eq!(got.argument_hint, None);
+    }
+
+    #[test]
+    fn an_argument_hint_is_read_as_the_text_it_was_written_as() {
+        for (written, shown) in [
+            ("[issue-number]", "[issue-number]"),
+            ("[filename] [format]", "[filename] [format]"),
+            ("<id> [--force]", "<id> [--force]"),
+            ("\"[quoted]\"", "[quoted]"),
+            ("'it''s [x]'", "it's [x]"),
+            ("[a, b]", "[a, b]"),
+            ("[owner's repo]", "[owner's repo]"),
+        ] {
+            let got = parsed(&skill(
+                &format!("name: demo\ndescription: d\nargument-hint: {written}"),
+                "b",
+            ));
+            assert_eq!(got.argument_hint.as_deref(), Some(shown), "{written}");
+        }
+    }
+
+    #[test]
+    fn an_argument_hint_may_be_a_block_scalar_and_is_one_line() {
+        let front = "name: demo\ndescription: d\nargument-hint: >\n  [one]\n  [two]";
+        assert_eq!(
+            parsed(&skill(front, "b")).argument_hint.as_deref(),
+            Some("[one] [two]")
+        );
+    }
+
+    #[test]
+    fn an_empty_argument_hint_is_no_hint() {
+        for written in [
+            "argument-hint:",
+            "argument-hint: ''",
+            "argument-hint: \"  \"",
+        ] {
+            let got = parsed(&skill(
+                &format!("name: demo\ndescription: d\n{written}"),
+                "b",
+            ));
+            assert_eq!(got.argument_hint, None, "{written}");
+        }
+    }
+
+    #[test]
+    fn a_long_argument_hint_is_cut_for_the_usage_column() {
+        let long = format!("[{}]", "word ".repeat(30));
+        let got = parsed(&skill(
+            &format!("name: demo\ndescription: d\nargument-hint: {long}"),
+            "b",
+        ));
+        let hint = got.argument_hint.expect("a hint");
+        assert!(hint.chars().count() <= 80, "{hint}");
+        assert!(hint.ends_with("..."), "{hint}");
+        let exact = "x".repeat(80);
+        let got = parsed(&skill(
+            &format!("name: demo\ndescription: d\nargument-hint: {exact}"),
+            "b",
+        ));
+        assert_eq!(got.argument_hint, Some(exact));
+    }
+
+    #[test]
+    fn the_two_invocation_fields_are_booleans() {
+        let got = parsed(&skill(
+            "name: demo\ndescription: d\ndisable-model-invocation: true\nuser-invocable: false",
+            "b",
+        ));
+        assert!(!got.model_invocable);
+        assert!(!got.user_invocable);
+        let got = parsed(&skill(
+            "name: demo\ndescription: d\ndisable-model-invocation: false\nuser-invocable: true",
+            "b",
+        ));
+        assert!(got.model_invocable && got.user_invocable);
+    }
+
+    #[test]
+    fn a_quoted_boolean_is_the_boolean_and_an_empty_value_is_the_default() {
+        let got = parsed(&skill(
+            "name: demo\ndescription: d\ndisable-model-invocation: \"True\"\nuser-invocable: 'false'",
+            "b",
+        ));
+        assert!(!got.model_invocable);
+        assert!(!got.user_invocable);
+        let got = parsed(&skill(
+            "name: demo\ndescription: d\ndisable-model-invocation:\nuser-invocable:",
+            "b",
+        ));
+        assert!(got.model_invocable && got.user_invocable);
+    }
+
+    #[test]
+    fn a_value_that_is_not_true_or_false_refuses_the_skill() {
+        for (field, value) in [
+            ("disable-model-invocation", "ture"),
+            ("disable-model-invocation", "1"),
+            ("user-invocable", "maybe"),
+            ("user-invocable", "[true]"),
+        ] {
+            let problem = refused(&skill(
+                &format!("name: demo\ndescription: d\n{field}: {value}"),
+                "b",
+            ));
+            assert_eq!(
+                problem,
+                format!("`{field}` must be true or false"),
+                "{field}: {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_field_that_must_be_text_refuses_a_list_or_a_mapping() {
+        assert_eq!(
+            refused(&skill("name: demo\ndescription: [a, b]", "b")),
+            "`description` must be text"
+        );
+        assert_eq!(
+            refused(&skill("name:\n  first: demo\ndescription: d", "b")),
+            "`name` must be text"
+        );
+    }
+
+    #[test]
+    fn frontmatter_that_is_not_a_mapping_is_refused() {
+        let problem = refused("---\n- one\n- two\n---\nbody");
+        assert!(problem.contains("not valid YAML"), "{problem}");
+        assert!(problem.contains("not a mapping"), "{problem}");
+    }
+
+    #[test]
+    fn an_unquoted_number_is_the_name_it_was_written_as() {
+        let got = parse(&skill("name: 123\ndescription: d", "b"), "123").unwrap();
+        assert_eq!(got.name, "123");
     }
 
     #[test]

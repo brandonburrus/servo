@@ -339,3 +339,84 @@ fn a_skill_file_that_links_out_of_its_directory_is_skipped() {
     assert_eq!(load.status.code(), Some(1), "{load:?}");
     assert!(!text(&load.stdout).contains("SECRET"));
 }
+
+/// `servo skill` shows a person every skill and who may invoke it, and loads the ones
+/// the model is not offered.
+#[test]
+fn a_person_is_shown_who_may_invoke_each_skill_and_can_load_any_of_them() {
+    let world = world();
+    let skills = world.home.join("skills");
+    for (name, extra) in [
+        ("held", "disable-model-invocation: true"),
+        ("quiet", "user-invocable: false"),
+        ("hinted", "argument-hint: [issue-number]"),
+    ] {
+        let dir = skills.join(name);
+        std::fs::create_dir_all(&dir).expect("a skill directory");
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: The {name} skill.\n{extra}\n---\n\nBody of {name}.\n"),
+        )
+        .expect("a skill file");
+    }
+
+    let table = text(&world.servo(&["skill", "ls"]).stdout);
+    let line = |name: &str| {
+        table
+            .lines()
+            .find(|line| line.starts_with(name))
+            .unwrap_or_else(|| panic!("{name} is listed: {table}"))
+            .to_owned()
+    };
+    assert!(line("held").ends_with("  (user only)"), "{table}");
+    assert!(line("quiet").ends_with("  (model only)"), "{table}");
+    assert!(!line("hinted").contains('('), "{table}");
+
+    let listing = world.json(&["skill", "ls", "--json"]);
+    let find = |name: &str| {
+        listing["skills"]
+            .as_array()
+            .expect("an array")
+            .iter()
+            .find(|skill| skill["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is listed"))
+            .clone()
+    };
+    assert_eq!(find("held")["model_invocable"], false);
+    assert_eq!(find("held")["user_invocable"], true);
+    assert_eq!(find("quiet")["user_invocable"], false);
+    assert_eq!(find("hinted")["argument_hint"], "[issue-number]");
+    assert_eq!(find("shared")["argument_hint"], serde_json::Value::Null);
+
+    let load = world.servo(&["skill", "load", "held"]);
+    assert_eq!(load.status.code(), Some(0), "{load:?}");
+    assert!(text(&load.stdout).starts_with("Body of held."), "{load:?}");
+}
+
+/// A value that is neither true nor false is not a default: the skill is skipped and
+/// the field named, so a typo cannot leave a skill open to the model it meant to hold
+/// back from it.
+#[test]
+fn a_misspelled_invocation_flag_skips_the_skill_and_names_the_field() {
+    let world = world();
+    let dir = world.home.join("skills/typo");
+    std::fs::create_dir_all(&dir).expect("a skill directory");
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: typo\ndescription: d\ndisable-model-invocation: ture\n---\nb\n",
+    )
+    .expect("a skill file");
+
+    let listing = world.json(&["skill", "ls", "--json"]);
+    assert!(!names(&listing, "skills").contains(&"typo".to_owned()));
+    let problems: Vec<&str> = listing["skipped"]
+        .as_array()
+        .expect("an array")
+        .iter()
+        .filter_map(|entry| entry["problem"].as_str())
+        .collect();
+    assert!(
+        problems.contains(&"`disable-model-invocation` must be true or false"),
+        "{problems:?}"
+    );
+}

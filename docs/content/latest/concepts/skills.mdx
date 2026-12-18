@@ -61,7 +61,9 @@ You can hand the model a skill yourself by typing its name as a slash command:
 
 Servo sends the skill's instructions, then what you typed after the name, as
 your next turn. The model starts the turn with the skill already loaded and
-your words as its task. Skills appear in `/help` alongside the other commands.
+your words as its task. Skills appear in `/help` alongside the other commands,
+with a hint after the name when the skill gives one, such as
+`/fix [issue-number]`.
 
 `servo skill` shows what a session started in this directory would have, and
 prints a skill exactly as the model would be given it. That is the way to check
@@ -176,6 +178,16 @@ project](/docs/concepts/configuration-and-trust/#project-trust), so
   notes from the commits since the last tag. Use when asked for release notes"
   gets picked at the right moment; "Release helper" does not. It can be up to
   1024 characters.
+- **Decide who should start it.** By default you and the model both can. Add
+  `disable-model-invocation: true` to a skill with side effects you want to
+  choose the moment for, like a deploy: the model is not told it exists, and
+  you run it by typing its name. Add `user-invocable: false` to background
+  knowledge the model should reach for on its own: it has no slash command.
+  Neither is a lock, since the model can still read any file its commands
+  reach; they decide what it is offered and what Servo will load for it.
+- **Tell people what to type.** If the skill takes an argument, add
+  `argument-hint: [issue-number]` to the frontmatter and `/help` shows it after
+  the name.
 - **Keep one skill to one job.** A skill that covers three tasks gets loaded
   for all three. Several small skills with sharp descriptions are easier for
   the model to choose between.

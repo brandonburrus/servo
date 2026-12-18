@@ -29,15 +29,38 @@ load    Print a skill's instructions, the path to its directory, and the other
 A skill is a directory holding a SKILL.md. The prompt lists each one by name and
 description; `load` is how its instructions reach you.";
 
+/// Who is running the command, which decides what a skill that limits who may
+/// invoke it looks like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Audience {
+    /// The model, through its shim. A skill with `disable-model-invocation` is not
+    /// listed to it and is refused when it asks for one.
+    ///
+    /// That is guidance and not a boundary: the model can still read the file with
+    /// `cat`, as it can anything else its commands can reach.
+    Model,
+    /// A person, through `servo skill`. Every skill is listed and loads.
+    Person,
+}
+
 /// The `skill` command over one session's catalog.
 #[derive(Debug)]
 pub(crate) struct SkillCommand {
     catalog: Arc<Catalog>,
+    audience: Audience,
 }
 
 impl SkillCommand {
-    pub(crate) fn new(catalog: Arc<Catalog>) -> Self {
-        Self { catalog }
+    pub(crate) fn new(catalog: Arc<Catalog>, audience: Audience) -> Self {
+        Self { catalog, audience }
+    }
+
+    /// The skills this audience is shown.
+    fn visible(&self) -> impl Iterator<Item = &Skill> {
+        self.catalog
+            .skills
+            .iter()
+            .filter(|skill| self.audience == Audience::Person || skill.model_invocable)
     }
 
     fn list(&self, json: bool) -> String {
@@ -55,11 +78,14 @@ impl SkillCommand {
         json!({
             "schema_version": 1,
             "project_trusted": catalog.project_trusted,
-            "skills": catalog.skills.iter().map(|skill| json!({
+            "skills": self.visible().map(|skill| json!({
                 "name": skill.name,
                 "description": one_line(&skill.description),
                 "scope": skill.scope.as_str(),
                 "path": skill.dir.to_string_lossy(),
+                "argument_hint": skill.argument_hint,
+                "model_invocable": skill.model_invocable,
+                "user_invocable": skill.user_invocable,
             })).collect::<Vec<_>>(),
             "shadowed": catalog.shadowed.iter().map(|shadowed| json!({
                 "name": shadowed.name,
@@ -76,8 +102,9 @@ impl SkillCommand {
 
     fn table(&self) -> String {
         let catalog = &self.catalog;
+        let skills: Vec<&Skill> = self.visible().collect();
         let mut out = String::new();
-        if catalog.skills.is_empty() {
+        if skills.is_empty() {
             out.push_str("no skills found\n");
             if catalog.searched.is_empty() {
                 out.push_str("no directories are searched\n");
@@ -88,21 +115,16 @@ impl SkillCommand {
                 }
             }
         } else {
-            let name = column(
-                catalog.skills.iter().map(|skill| skill.name.as_str()),
-                "NAME",
-            );
-            let scope = column(
-                catalog.skills.iter().map(|skill| skill.scope.as_str()),
-                "SCOPE",
-            );
+            let name = column(skills.iter().map(|skill| skill.name.as_str()), "NAME");
+            let scope = column(skills.iter().map(|skill| skill.scope.as_str()), "SCOPE");
             out.push_str(&format!("{:name$}  {:scope$}  PATH\n", "NAME", "SCOPE"));
-            for skill in &catalog.skills {
+            for skill in skills {
                 out.push_str(&format!(
-                    "{:name$}  {:scope$}  {}\n",
+                    "{:name$}  {:scope$}  {}{}\n",
                     skill.name,
                     skill.scope.as_str(),
-                    skill.dir.display()
+                    skill.dir.display(),
+                    self.limit(skill)
                 ));
             }
         }
@@ -138,12 +160,41 @@ impl SkillCommand {
         out
     }
 
+    /// What a listing says after the path about a skill that limits who may invoke it,
+    /// for a person: the model is only shown skills it may load, so it is told nothing.
+    fn limit(&self, skill: &Skill) -> &'static str {
+        if self.audience == Audience::Model {
+            return "";
+        }
+        match (skill.model_invocable, skill.user_invocable) {
+            (true, true) => "",
+            (false, true) => "  (user only)",
+            (true, false) => "  (model only)",
+            (false, false) => "  (neither)",
+        }
+    }
+
     fn load(&self, name: &str) -> std::result::Result<String, Failure> {
         let skill = self.catalog.find(name).ok_or_else(|| Failure {
             code: 1,
             problem: format!("no skill named `{name}`"),
             hint: "`skill ls` lists the skills this session can load".to_owned(),
         })?;
+        if self.audience == Audience::Model && !skill.model_invocable {
+            return Err(if skill.user_invocable {
+                Failure {
+                    code: 1,
+                    problem: format!("the skill `{name}` can only be run by the user"),
+                    hint: format!("ask them to type `/{name}`"),
+                }
+            } else {
+                Failure {
+                    code: 1,
+                    problem: format!("the skill `{name}` is not available to the model"),
+                    hint: "`skill ls` lists the skills this session can load".to_owned(),
+                }
+            });
+        }
         render(skill)
     }
 }
@@ -278,15 +329,14 @@ mod tests {
             format!("---\nname: {name}\ndescription: The {name}\n  skill.\n---\nBody of {name}.\n"),
         )
         .unwrap();
-        Skill {
-            name: name.to_owned(),
-            description: format!("The {name}\nskill."),
-            scope,
-            dir,
-        }
+        Skill::new(name, format!("The {name}\nskill."), scope, dir)
     }
 
     async fn run(catalog: Catalog, argv: &[&str]) -> (i32, String, String) {
+        run_as(Audience::Person, catalog, argv).await
+    }
+
+    async fn run_as(audience: Audience, catalog: Catalog, argv: &[&str]) -> (i32, String, String) {
         let out = Capture::default();
         let err = Capture::default();
         let io = CommandIo::new(out.clone(), err.clone());
@@ -294,7 +344,7 @@ mod tests {
             argv.iter().map(|arg| (*arg).to_owned()).collect(),
             PathBuf::from("/tmp"),
         );
-        let code = SkillCommand::new(Arc::new(catalog))
+        let code = SkillCommand::new(Arc::new(catalog), audience)
             .invoke(invocation, io)
             .await
             .unwrap();
@@ -311,7 +361,7 @@ mod tests {
 
     #[test]
     fn the_summary_fits_the_index_and_names_the_load_command() {
-        let spec = SkillCommand::new(Arc::default()).spec();
+        let spec = SkillCommand::new(Arc::default(), Audience::Model).spec();
         assert_eq!(spec.name, "skill");
         assert!(spec.summary_words() <= 60, "{}", spec.summary_words());
         assert!(spec.summary.contains("skill load <name>"));
@@ -462,10 +512,149 @@ mod tests {
                     "description": "The demo skill.",
                     "scope": "project",
                     "path": demo.dir.to_string_lossy(),
+                    "argument_hint": null,
+                    "model_invocable": true,
+                    "user_invocable": true,
                 }],
                 "shadowed": [],
                 "skipped": [{"path": "/x", "problem": "p"}],
             })
         );
+    }
+    /// A catalog with one skill of each kind of limit, each on disk.
+    fn limited(root: &Path) -> Catalog {
+        let both = skill_on_disk(root, "both", Scope::Global);
+        let user_only = Skill {
+            model_invocable: false,
+            ..skill_on_disk(root, "user-only", Scope::Global)
+        };
+        let model_only = Skill {
+            user_invocable: false,
+            ..skill_on_disk(root, "model-only", Scope::Global)
+        };
+        let neither = Skill {
+            model_invocable: false,
+            user_invocable: false,
+            ..skill_on_disk(root, "neither", Scope::Global)
+        };
+        catalog_of(vec![both, model_only, neither, user_only])
+    }
+
+    #[tokio::test]
+    async fn a_person_is_listed_every_skill_with_who_may_invoke_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (code, out, _) = run(limited(tmp.path()), &["ls"]).await;
+        assert_eq!(code, 0);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 5, "{out}");
+        assert!(
+            !lines[1].contains('('),
+            "invocable by both says nothing: {out}"
+        );
+        assert!(lines[2].ends_with("  (model only)"), "{out}");
+        assert!(lines[3].ends_with("  (neither)"), "{out}");
+        assert!(lines[4].ends_with("  (user only)"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn the_model_is_listed_only_the_skills_it_may_load_and_is_not_told_why_others_are_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, out, _) = run_as(Audience::Model, limited(tmp.path()), &["ls"]).await;
+        let names: Vec<&str> = out
+            .lines()
+            .skip(1)
+            .filter_map(|line| line.split_whitespace().next())
+            .collect();
+        assert_eq!(names, ["both", "model-only"], "{out}");
+        assert!(!out.contains('('), "{out}");
+
+        let (_, json, _) = run_as(Audience::Model, limited(tmp.path()), &["ls", "--json"]).await;
+        let value: Value = serde_json::from_str(&json).unwrap();
+        let listed: Vec<&str> = value["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|skill| skill["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(listed, ["both", "model-only"]);
+        assert_eq!(value["skills"][1]["user_invocable"], false);
+    }
+
+    #[tokio::test]
+    async fn a_model_with_nothing_it_may_load_finds_no_skills() {
+        let tmp = tempfile::tempdir().unwrap();
+        let hidden = Skill {
+            model_invocable: false,
+            ..skill_on_disk(tmp.path(), "hidden", Scope::Global)
+        };
+        let (_, out, _) = run_as(Audience::Model, catalog_of(vec![hidden]), &["ls"]).await;
+        assert!(out.starts_with("no skills found\n"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn the_model_is_refused_a_skill_only_the_user_may_run_and_told_how_to_ask() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (code, out, err) =
+            run_as(Audience::Model, limited(tmp.path()), &["load", "user-only"]).await;
+        assert_eq!(code, 1);
+        assert_eq!(out, "", "nothing of the skill is printed");
+        assert_eq!(
+            err,
+            "error: the skill `user-only` can only be run by the user\nhint: ask them to type `/user-only`\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_skill_nobody_may_invoke_is_not_available_to_the_model() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (code, out, err) =
+            run_as(Audience::Model, limited(tmp.path()), &["load", "neither"]).await;
+        assert_eq!((code, out.as_str()), (1, ""));
+        assert!(
+            err.starts_with("error: the skill `neither` is not available to the model\n"),
+            "{err}"
+        );
+        assert!(
+            !err.contains("/neither"),
+            "there is no slash command to point at: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_model_still_loads_a_skill_only_it_may_invoke() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (code, out, _) = run_as(
+            Audience::Model,
+            limited(tmp.path()),
+            &["load", "model-only"],
+        )
+        .await;
+        assert_eq!(code, 0);
+        assert!(out.starts_with("Body of model-only."), "{out}");
+    }
+
+    #[tokio::test]
+    async fn a_person_loads_a_skill_the_model_may_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in ["user-only", "neither"] {
+            let (code, out, err) = run(limited(tmp.path()), &["load", name]).await;
+            assert_eq!((code, err.as_str()), (0, ""), "{name}");
+            assert!(
+                out.starts_with(&format!("Body of {name}.")),
+                "{name}: {out}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_listing_carries_the_argument_hint() {
+        let tmp = tempfile::tempdir().unwrap();
+        let hinted = Skill {
+            argument_hint: Some("[issue-number]".to_owned()),
+            ..skill_on_disk(tmp.path(), "fix", Scope::Project)
+        };
+        let (_, json, _) = run(catalog_of(vec![hinted]), &["ls", "--json"]).await;
+        let value: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["skills"][0]["argument_hint"], "[issue-number]");
     }
 }

@@ -119,7 +119,7 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Skill(skill_args) => match skills::run(skill_args) {
+        Command::Skill(skill_args) => match skills::run(skill_args, access) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },

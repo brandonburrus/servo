@@ -29,7 +29,11 @@ deploy  global   /home/me/.claude/skills/deploy
 ```
 
 `project` skills come from the project's directories and `global` ones from yours.
-Below the table, when there is anything to say:
+A skill whose frontmatter limits who may invoke it says so after its path:
+`(user only)` for `disable-model-invocation: true`, `(model only)` for
+`user-invocable: false`, and `(neither)` for both. This list shows every skill,
+including the ones the model is not offered. Below the table, when there is
+anything to say:
 
 - `shadowed`: skills passed over because an earlier one has the same name, and
   which one has it.
@@ -42,14 +46,14 @@ With no skills it prints `no skills found` and the directories it searched.
 `--json` prints one object:
 
 ```json
-{"project_trusted":true,"schema_version":1,"shadowed":[],"skills":[{"description":"Review a diff.","name":"review","path":"/repo/.agents/skills/review","scope":"project"}],"skipped":[]}
+{"project_trusted":true,"schema_version":1,"shadowed":[],"skills":[{"argument_hint":null,"description":"Review a diff.","model_invocable":true,"name":"review","path":"/repo/.agents/skills/review","scope":"project","user_invocable":true}],"skipped":[]}
 ```
 
 | Field | Notes |
 |---|---|
 | `schema_version` | `1`. |
 | `project_trusted` | Whether project skills were read. |
-| `skills` | `name`, `description` (on one line), `scope` (`project` or `global`), and `path` of each skill's directory. |
+| `skills` | `name`, `description` (on one line), `scope` (`project` or `global`), `path` of each skill's directory, `argument_hint` (text or `null`), and `model_invocable` and `user_invocable` (booleans). |
 | `shadowed` | `name`, `scope`, `path`, and `by`, the path of the skill that has the name. |
 | `skipped` | `path` and `problem`. |
 
@@ -57,6 +61,7 @@ With no skills it prints `no skills found` and the directories it searched.
 
 Prints the skill's first 200 lines, its directory, and the other files it carries,
 in the format described under [`skill load`](/reference/built-in-plugins/skills/#skill-load).
+It loads any skill, including one held back from the model.
 An unknown name exits 1:
 
 ```text
@@ -67,8 +72,9 @@ hint: `skill ls` lists the skills this session can load
 ## Notes
 
 - Skills are found from the current directory, so run it in the project you mean.
-- It is not refused inside bash tool calls (`SERVO_BASH`); the model can run
-  `servo skill ls` as well as `skill ls`.
+- Inside a bash tool call (`SERVO_BASH`) it answers as the model's own `skill`
+  command does: skills held back from the model are not listed and do not load.
+  Run from your terminal it shows and loads everything.
 - With the `skills` plugin off, it exits 2 and says to run
   `servo plugin enable skills`.
 

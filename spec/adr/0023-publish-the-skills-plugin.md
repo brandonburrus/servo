@@ -75,6 +75,13 @@ contract additively so a plugin can read the workspace it is registered for.
   [Agent Skills specification](https://agentskills.io/specification), checked
   strictly: a skill that breaks a rule is skipped and the rule is reported by
   `servo skill ls`, not loaded and warned about.
+- **Invocation fields:** three optional fields that other clients' skills carry
+  are honored. `disable-model-invocation` and `user-invocable` are strict
+  booleans, because a misspelled one that fell back to the default would leave a
+  skill open to the model its author meant to hold back from it; the model's own
+  `skill` command refuses a held-back skill, which is guidance and not a
+  boundary, since the model can still read the file. `argument-hint` is text for
+  a person and is read as written, however it is quoted.
 
 ## Alternatives Considered
 
