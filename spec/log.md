@@ -12,6 +12,16 @@
   are its surfaces, through a new defaulted `SessionManager::fork`; a child session
   is refused so a fork can never run on a wider grant than its source.
 
+- Added `/rename <name>` and `servo session rename <id> <name>` (`S457`, under `F7`;
+  `S61` keeps archive and unarchive). A name is a committed `session.renamed`, a new
+  event: the latest is the session's title, ahead of the first message, and a
+  rebuilt `meta.json` reads it. `SessionHandle::rename` (defaulted, so a child
+  refuses) commits it through the hosted handle without waiting for a running turn;
+  `SessionStore::rename` opens a stored session under its lock and appends it. A
+  name is not activity, so it moves neither `updated_at` nor the log tail that dates
+  a session. A fork's listing mark is now `(forked)`, with the source and turn left
+  to `forked_from` in `--json`.
+
 - `/compact` can be cancelled: `SlashCommand::cancellable` (default `false`) lets a person
   cancel a slow command with Esc or Ctrl-C, the terminal surface races such a command
   against a wait that keeps drawing and drops it on a cancel (which stops the summarizer

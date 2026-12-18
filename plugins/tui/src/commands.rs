@@ -24,6 +24,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(New),
         Arc::new(Resume),
         Arc::new(Fork),
+        Arc::new(Rename),
         Arc::new(Model),
         Arc::new(Sandbox),
         Arc::new(Permissions),
@@ -79,10 +80,11 @@ impl SlashCommand for Help {
 /// reads or changes it, then the way out. A command a plugin registers is none of
 /// these, so it keeps its registered place after them rather than being sorted
 /// among them by a name this file does not own.
-const LISTED: [&str; 11] = [
+const LISTED: [&str; 12] = [
     "new",
     "resume",
     "fork",
+    "rename",
     "model",
     "sandbox",
     "permissions",
@@ -365,6 +367,52 @@ fn ended(reason: TurnReason) -> &'static str {
 /// with its source's first message, so without this the two rows read the same.
 fn lineage(meta: &SessionMeta) -> Option<String> {
     meta.forked_from.as_ref().map(|_| "(forked)".to_owned())
+}
+
+/// `/rename`: give this session a name.
+struct Rename;
+
+#[async_trait]
+impl SlashCommand for Rename {
+    fn name(&self) -> &str {
+        "rename"
+    }
+
+    fn summary(&self) -> &str {
+        "Give this session a name"
+    }
+
+    fn usage(&self) -> &str {
+        "<name>"
+    }
+
+    fn details(&self) -> &str {
+        "The name is what `servo session ls` and `/resume` show for this session in place \
+         of the first line of its first message, and it is kept when the session is \
+         resumed. It is one line, trimmed and cut to 60 characters. Naming it again \
+         replaces the name. It works while a turn is running, and a session that has \
+         not had its first message yet has no log to name."
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let name = args.trim();
+        if name.is_empty() {
+            services.print("`/rename` takes the name to give this session: `/rename <name>`");
+            return Ok(());
+        }
+        // A name is a record in the log, not a turn, so it is not held back for
+        // the running one: a person names a session while it works.
+        match session.rename(name).await {
+            Ok(()) => services.print(&format!("The session is now named `{name}`")),
+            Err(error) => services.print(&format!("The session could not be renamed: {error}")),
+        }
+        Ok(())
+    }
 }
 
 /// `/permissions`: who answers for a refused command, and what has been granted.
@@ -1233,6 +1281,8 @@ mod tests {
         efforts: Mutex<Vec<Option<String>>>,
         /// Whether a turn has finished, which is what a fork needs.
         finished: bool,
+        /// The names the session was given.
+        renames: Mutex<Vec<String>>,
     }
 
     impl Fake {
@@ -1248,6 +1298,7 @@ mod tests {
                 refuse_reasoning: false,
                 efforts: Mutex::new(Vec::new()),
                 finished: false,
+                renames: Mutex::new(Vec::new()),
             })
         }
 
@@ -1265,6 +1316,7 @@ mod tests {
                 refuse_reasoning: false,
                 efforts: Mutex::new(Vec::new()),
                 finished: false,
+                renames: Mutex::new(Vec::new()),
             })
         }
 
@@ -1281,6 +1333,7 @@ mod tests {
                 refuse_reasoning: false,
                 efforts: Mutex::new(Vec::new()),
                 finished: true,
+                renames: Mutex::new(Vec::new()),
             })
         }
 
@@ -1296,6 +1349,7 @@ mod tests {
                 refuse_reasoning: false,
                 efforts: Mutex::new(Vec::new()),
                 finished: false,
+                renames: Mutex::new(Vec::new()),
             })
         }
 
@@ -1313,6 +1367,7 @@ mod tests {
                 refuse_reasoning: false,
                 efforts: Mutex::new(Vec::new()),
                 finished: false,
+                renames: Mutex::new(Vec::new()),
             })
         }
 
@@ -1345,6 +1400,7 @@ mod tests {
                 refuse_reasoning: false,
                 efforts: Mutex::new(Vec::new()),
                 finished: false,
+                renames: Mutex::new(Vec::new()),
                 reload_error: false,
             })
         }
@@ -1366,6 +1422,13 @@ mod tests {
 
         fn efforts(&self) -> Vec<Option<String>> {
             self.efforts
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn renames(&self) -> Vec<String> {
+            self.renames
                 .lock()
                 .expect("the record is not poisoned")
                 .clone()
@@ -1400,6 +1463,19 @@ mod tests {
 
         fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
             self.posture.clone()
+        }
+
+        // A session that will not take a model is one whose log will not take a
+        // record, so it refuses a name for the same reason.
+        async fn rename(&self, title: &str) -> Result<()> {
+            if self.refuse {
+                return Err(Error::Other("the session log could not be written".into()));
+            }
+            self.renames
+                .lock()
+                .expect("the record is not poisoned")
+                .push(title.to_owned());
+            Ok(())
         }
 
         fn model(&self) -> String {
@@ -2015,6 +2091,7 @@ mod tests {
                 "/new",
                 "/resume",
                 "/fork",
+                "/rename",
                 "/model",
                 "/sandbox",
                 "/permissions",
@@ -2425,6 +2502,85 @@ mod tests {
                 "a plugin had something to say".to_owned(),
                 "Forked `fake` at turn 2 into `forked`; `/resume fake` goes back to the source"
                     .to_owned(),
+            ]
+        );
+    }
+
+    /// `/rename` names the session with what follows it, trimmed, and says so.
+    #[tokio::test]
+    async fn a_session_is_renamed_with_the_words_after_the_command() {
+        let surface = Said::over(Arc::new(Manager::opening(&[])));
+        let commands = builtins();
+        let command = named(&commands, "rename").expect("`/rename` is a command");
+        let session = Fake::ready();
+
+        command
+            .run("  parser rewrite ", &surface, session.clone())
+            .await
+            .expect("a rename is not an error");
+
+        assert_eq!(session.renames(), vec!["parser rewrite".to_owned()]);
+        assert_eq!(
+            surface.said(),
+            vec!["The session is now named `parser rewrite`".to_owned()]
+        );
+        assert!(surface.switched().is_empty(), "a rename keeps the session");
+    }
+
+    /// A name is a record, not a turn: it does not wait for the one that runs.
+    #[tokio::test]
+    async fn a_session_is_renamed_while_a_turn_is_running() {
+        let surface = Said::over(Arc::new(Manager::opening(&[])));
+        let commands = builtins();
+        let command = named(&commands, "rename").expect("`/rename` is a command");
+        let session = Fake::mid_turn();
+
+        command
+            .run("mid turn", &surface, session.clone())
+            .await
+            .expect("a rename is not an error");
+
+        assert_eq!(session.renames(), vec!["mid turn".to_owned()]);
+    }
+
+    /// Nothing after the command is a usage line, and nothing is renamed.
+    #[tokio::test]
+    async fn rename_with_no_name_says_how_it_is_used() {
+        let surface = Said::over(Arc::new(Manager::opening(&[])));
+        let commands = builtins();
+        let command = named(&commands, "rename").expect("`/rename` is a command");
+        let session = Fake::ready();
+
+        for args in ["", "   "] {
+            command
+                .run(args, &surface, session.clone())
+                .await
+                .expect("a missing name is not an error");
+        }
+
+        assert!(session.renames().is_empty());
+        assert_eq!(
+            surface.said(),
+            vec!["`/rename` takes the name to give this session: `/rename <name>`".to_owned(); 2]
+        );
+    }
+
+    /// A refusal is the person's to hear, with the reason the session gave.
+    #[tokio::test]
+    async fn a_name_the_session_refuses_is_reported_with_its_reason() {
+        let surface = Said::over(Arc::new(Manager::opening(&[])));
+        let commands = builtins();
+        let command = named(&commands, "rename").expect("`/rename` is a command");
+
+        command
+            .run("a name", &surface, Fake::refusing())
+            .await
+            .expect("a refusal is not an error");
+
+        assert_eq!(
+            surface.said(),
+            vec![
+                "The session could not be renamed: the session log could not be written".to_owned()
             ]
         );
     }

@@ -86,6 +86,14 @@ you fork it.
 Only a session you started can be forked; a session a plugin started for its own
 work is refused.
 
+## Naming a session
+
+A session is listed by the first line of its first message until you name it.
+`/rename <name>` in the terminal interface, or `servo session rename <id> <name>`
+for a session nothing is running, gives it a name that the listings show instead.
+The name is one line, cut to 60 characters, and it is kept across resumes and
+forks. Renaming is not activity: the session keeps the date of its last turn.
+
 ## Switching models
 
 Use `/model` to switch the model between turns. The conversation carries over.
