@@ -28,7 +28,7 @@ use servo_agent_sdk::{Event, EventPayload, SessionId, SessionMeta};
 
 use crate::app;
 use crate::args::Fail;
-use crate::assemble::{hook_timeouts, store_prompt};
+use crate::assemble::{effective_hook_timeouts, store_prompt};
 use crate::logging::LoggingCell;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
@@ -128,12 +128,22 @@ impl ChildSessions {
         // The child's own config layers: its directory is its workspace, and a
         // model override is resolved the way `run -m` resolves one. A child that
         // names no model asks the one its parent asked.
-        let prepared = app::prepare_with_policy(
+        let mut prepared = app::prepare_with_policy(
             spec.model.as_deref(),
             Some(request.parent_model),
             Some(&dir),
             self.policy,
         )?;
+        // A spec that names a role and no model asks that role's model, read from
+        // the child's own config. A role that resolves to the model it already
+        // has needs no second load.
+        if spec.model.is_none() {
+            let role_model = prepared.config.role_selector(spec.model_role);
+            if role_model != prepared.config.model_selector() {
+                prepared =
+                    app::prepare_with_policy(Some(&role_model), None, Some(&dir), self.policy)?;
+            }
+        }
         for warning in prepared.plugins.warnings() {
             eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
         }
@@ -293,7 +303,7 @@ impl ChildSessions {
             blobs: Some(blobs),
             dispatcher,
             hooks: prepared.plugins.hooks().to_vec(),
-            hook_timeouts: hook_timeouts(&prepared.config.plugins),
+            hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
         };
         let mut session = Session::start(settings, prompt, provider, shell, emitter);
         session.set_redaction(redaction);

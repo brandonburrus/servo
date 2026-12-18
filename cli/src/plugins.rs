@@ -84,6 +84,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
         Arc::new(Headless),
         secrets_plugin(),
         servo_agent_plugin_context::plugin(),
+        servo_agent_plugin_compaction::plugin(),
     ];
     plugins.extend(tui());
     plugins.push(servo_agent_plugin_sandbox::sandbox_plugin());

@@ -8,7 +8,7 @@
 //! a surface renders what it subscribes to.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -611,7 +611,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         blobs: Some(blobs),
         dispatcher,
         hooks: prepared.plugins.hooks().to_vec(),
-        hook_timeouts: hook_timeouts(&prepared.config.plugins),
+        hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
     };
     let mut session = if resuming {
         Session::resume(
@@ -627,10 +627,18 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     } else {
         Session::start(settings, prompt, provider, shell, emitter)
     };
+    if let Some((url, path)) = models_dev_refresh(&prepared, std::time::SystemTime::now()) {
+        // Never awaited: a failure leaves the cache as it was and the window unknown.
+        tokio::spawn(async move {
+            let _ = servo_agent_core::refresh_models_dev(&url, &path, std::time::SystemTime::now())
+                .await;
+        });
+    }
     session.set_redaction(redaction);
     session.share_model(&selector);
     session.share_reasoning(&reasoning_selector);
     session.share_context(&context);
+    session.set_session_handle(hosted_handle.clone());
     session.share_identity(&identity);
     session.set_context_policy(prepared.plugins.context_policy());
     let installed = Arc::new(Mutex::new(Installed::of(&prepared)));
@@ -785,7 +793,7 @@ impl SessionRefresher for CliRefresher {
             reasoning: prepared.config.reasoning_profile(&prepared.config.model),
             shell,
             hooks: prepared.plugins.hooks().to_vec(),
-            hook_timeouts: hook_timeouts(&prepared.config.plugins),
+            hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
             plugins: prepared.plugins.refs(),
             context_policy: prepared.plugins.context_policy(),
             providers: Some(Arc::new(prepared.providers())),
@@ -888,6 +896,48 @@ pub(crate) fn hook_timeouts(
         .collect()
 }
 
+/// The catalog to fetch and the cache file to write, when this session should ask
+/// models.dev for a fresher list of context windows.
+///
+/// Only a model whose window nothing states needs it: a configured
+/// `context_window` wins and means no request. The fetch is skipped while the
+/// cache is fresh, when `SERVO_MODELS_DEV_URL` is empty, and, outside a release
+/// build's tests, when it is unset. What it fetches is read by the next session:
+/// this one never waits for it.
+pub(crate) fn models_dev_refresh(
+    prepared: &app::Prepared,
+    now: std::time::SystemTime,
+) -> Option<(String, PathBuf)> {
+    let url = match prepared.env.get(servo_agent_core::MODELS_DEV_URL_VARIABLE) {
+        Some(url) if url.is_empty() => return None,
+        Some(url) => url.clone(),
+        None if cfg!(test) => return None,
+        None => servo_agent_core::MODELS_DEV_URL.to_owned(),
+    };
+    let known = prepared
+        .config
+        .reasoning_profile(&prepared.config.model)
+        .context_window
+        .is_some();
+    let path = servo_agent_core::ContextWindows::cache_path(prepared.home.as_deref()?);
+    let stale = prepared
+        .config
+        .context_windows
+        .is_stale(now, servo_agent_core::MODELS_DEV_MAX_AGE);
+    (!known && stale).then_some((url, path))
+}
+
+/// Each plugin's hook timeout: what its manifest declares, then what the config
+/// sets for it, so `<id>.hook_timeout_s` overrides a plugin's own default.
+pub(crate) fn effective_hook_timeouts(
+    plugins: &servo_agent_core::PluginSet,
+    settings: &BTreeMap<String, Map<String, Value>>,
+) -> BTreeMap<String, Duration> {
+    let mut timeouts = plugins.default_hook_timeouts();
+    timeouts.extend(hook_timeouts(settings));
+    timeouts
+}
+
 /// Start the socket a session's plugin commands answer on, when it hosts any.
 ///
 /// A session with no commands gets no socket and no `PATH` entry: there would be
@@ -929,7 +979,10 @@ pub(crate) mod tests {
     use crate::args::Resume;
     use crate::plugins;
 
-    use super::{NO_SESSION, Request, build, hook_timeouts, lock, missing, scan, spec, workspace};
+    use super::{
+        NO_SESSION, Request, build, effective_hook_timeouts, hook_timeouts, lock, missing,
+        models_dev_refresh, scan, spec, workspace,
+    };
 
     fn id() -> SessionId {
         SessionId::from("20260101-120000-dead".to_owned())
@@ -1551,6 +1604,83 @@ pub(crate) mod tests {
             workspace(None, &unreadable, "/accepted"),
             "/accepted",
             "a directory that has no spelling is not recorded lossily"
+        );
+    }
+
+    /// The compaction plugin waits on a child session, so its manifest asks for
+    /// longer than the host's default; a configured `hook_timeout_s` still wins, and
+    /// a plugin that says nothing has none.
+    #[test]
+    fn a_plugin_declared_hook_timeout_is_the_default_and_the_config_overrides_it() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let prepared = prepared(dir.path());
+
+        let defaults = effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins);
+        assert_eq!(defaults.get("compaction"), Some(&Duration::from_secs(120)));
+        assert_eq!(defaults.get("secrets"), None, "the host default applies");
+
+        let settings: BTreeMap<String, serde_json::Map<String, serde_json::Value>> =
+            serde_json::from_value(json!({"compaction": {"hook_timeout_s": 7}})).expect("settings");
+        let overridden = effective_hook_timeouts(&prepared.plugins, &settings);
+        assert_eq!(overridden.get("compaction"), Some(&Duration::from_secs(7)));
+    }
+
+    /// The catalog is fetched for a model nothing gives a window to, once the cache
+    /// is stale, and never for a model the config states, with the fetch turned off,
+    /// or while the cache is fresh.
+    #[test]
+    fn the_catalog_is_fetched_only_for_an_unknown_window_with_a_stale_cache() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let with_url = |mut prepared: crate::app::Prepared, url: &str| {
+            prepared
+                .env
+                .insert("SERVO_MODELS_DEV_URL".to_owned(), url.to_owned());
+            prepared
+        };
+        let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
+
+        let unknown = with_url(prepared(dir.path()), "http://catalog.test/api.json");
+        let (url, path) = models_dev_refresh(&unknown, now).expect("asked for");
+        assert_eq!(url, "http://catalog.test/api.json");
+        assert_eq!(path, dir.path().join("home/cache/models-dev.json"));
+
+        assert!(
+            models_dev_refresh(&prepared(dir.path()), now).is_none(),
+            "no variable means no fetch under test"
+        );
+        assert!(
+            models_dev_refresh(&with_url(prepared(dir.path()), ""), now).is_none(),
+            "an empty variable turns it off"
+        );
+
+        let stated = with_url(
+            prepared_with(
+                dir.path(),
+                r#"{
+                    "model": {"default": "openai/gpt-5"},
+                    "providers": {"openai": {
+                        "base_url": "https://api.example.test/v1",
+                        "api_key_env": "PATH",
+                        "models": {"gpt-5": {"context_window": 200000}}
+                    }}
+                }"#,
+            ),
+            "http://catalog.test/api.json",
+        );
+        assert!(
+            models_dev_refresh(&stated, now).is_none(),
+            "the config wins"
+        );
+
+        let mut fresh = with_url(prepared(dir.path()), "http://catalog.test/api.json");
+        fresh.config.context_windows = servo_agent_core::ContextWindows::from_catalog(
+            r#"{"other": {"models": {"m": {"limit": {"context": 1000}}}}}"#,
+            10_000_000 - 60,
+        )
+        .expect("a catalog");
+        assert!(
+            models_dev_refresh(&fresh, now).is_none(),
+            "a fresh cache is not asked again, even for a model it does not list"
         );
     }
 

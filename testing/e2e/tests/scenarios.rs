@@ -67,6 +67,16 @@ fn a_build_without_the_context_plugin_has_no_context_command_or_meter() {
 }
 
 #[test]
+fn the_compaction_plugin_lists_what_it_installs_and_checks_its_settings() {
+    common::run("compaction");
+}
+
+#[test]
+fn the_compaction_plugin_can_be_turned_off_and_the_build_still_runs() {
+    common::run("compaction-disabled");
+}
+
+#[test]
 fn a_session_killed_mid_command_resumes_where_it_stopped() {
     common::run("resume");
 }

@@ -31,6 +31,7 @@ tui = ["dep:servo-agent-tui"]
 
 [dependencies]
 servo-agent-core.workspace = true
+servo-agent-plugin-compaction.workspace = true
 servo-agent-plugin-context.workspace = true
 servo-agent-plugin-sandbox.workspace = true
 servo-agent-plugin-secrets.workspace = true
