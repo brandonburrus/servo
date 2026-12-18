@@ -1143,6 +1143,7 @@ pub(crate) mod tests {
             system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("00"),
             system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:00"),
             reasoning_effort: None,
+            forked_from: None,
         }
     }
 

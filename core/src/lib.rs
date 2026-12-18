@@ -21,6 +21,7 @@ mod events;
 mod exec;
 mod external_command;
 mod fold;
+mod fork;
 mod hash;
 mod hooks;
 mod id;
@@ -62,6 +63,7 @@ pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, Sin
 pub use exec::LocalExecutor;
 pub use external_command::ExternalCommand;
 pub use fold::{fold, tool_result_text};
+pub use fork::ForkRefusal;
 pub use hash::sha256_hex;
 pub use hooks::{DEFAULT_HOOK_TIMEOUT, HookChain, Verdict};
 pub use id::new_session_id;

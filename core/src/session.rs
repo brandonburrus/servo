@@ -2769,6 +2769,7 @@ pub(crate) fn identity_of(settings: &SessionSettings, prompt_sha256: &Sha256Hex)
         system_prompt_sha256: prompt_sha256.clone(),
         system_prompt_blob: blob_ref(prompt_sha256),
         reasoning_effort: settings.reasoning_effort.clone(),
+        forked_from: None,
     }
 }
 

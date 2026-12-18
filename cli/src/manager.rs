@@ -773,6 +773,7 @@ mod tests {
             api: "chat_completions".to_owned(),
             parent_id: None,
             depth: 0,
+            forked_from: None,
             status: servo_agent_sdk::SessionStatus::Idle,
             servo_version: "0.1.0".to_owned(),
         }

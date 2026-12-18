@@ -769,6 +769,7 @@ mod tests {
             system_prompt_sha256: Sha256Hex::new("00"),
             system_prompt_blob: BlobRef::new("sha256:00"),
             reasoning_effort: None,
+            forked_from: None,
         }
     }
 

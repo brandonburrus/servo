@@ -300,6 +300,7 @@ impl FakeSession {
                 system_prompt_sha256: Sha256Hex::new("0".repeat(64)),
                 system_prompt_blob: BlobRef::new(""),
                 reasoning_effort: None,
+                forked_from: None,
             },
         );
         events.push(event.clone());
@@ -1005,6 +1006,7 @@ impl SessionManager for FakeManager {
                     api: info.api,
                     parent_id: None,
                     depth: session.depth(),
+                    forked_from: None,
                     status: session.status(),
                     servo_version: "fake".to_owned(),
                 }

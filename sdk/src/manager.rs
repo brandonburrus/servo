@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use crate::admin::{PluginListing, PluginToggle};
 use crate::frontend::{CommandLevel, SlashCommand, TranscriptVerbosity};
-use crate::protocol::SessionMeta;
+use crate::protocol::{ForkedFrom, SessionId, SessionMeta, TurnReason};
 use crate::session::SessionHandle;
 use crate::{EndReason, Error, Result};
 use async_trait::async_trait;
@@ -268,6 +268,17 @@ impl StartupAnswer {
             transcript: None,
         }
     }
+}
+
+/// A session copied from another one at a finished turn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Forked {
+    /// The new session, which resumes like any other.
+    pub id: SessionId,
+    /// The session and turn it was copied from.
+    pub from: ForkedFrom,
+    /// How the turn it ends on finished.
+    pub reason: TurnReason,
 }
 
 /// What a frontend opens sessions through.

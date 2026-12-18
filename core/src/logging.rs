@@ -1559,6 +1559,7 @@ mod tests {
                 system_prompt_sha256: Sha256Hex::new("a".repeat(64)),
                 system_prompt_blob: BlobRef::new("blob_prompt"),
                 reasoning_effort: None,
+                forked_from: None,
             },
         );
         let text = read_log(&dir);
@@ -1591,6 +1592,7 @@ mod tests {
                 system_prompt_sha256: Sha256Hex::new("a".repeat(64)),
                 system_prompt_blob: BlobRef::new("sha256:abc"),
                 reasoning_effort: Some(high.clone()),
+                forked_from: None,
             },
         );
         handle.observe(

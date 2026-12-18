@@ -1777,6 +1777,7 @@ mod tests {
             system_prompt_sha256: sha(),
             system_prompt_blob: blob(),
             reasoning_effort: None,
+            forked_from: None,
         }
     }
 

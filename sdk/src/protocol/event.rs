@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::protocol::{
-    ApprovalBy, ApprovalDecision, ApprovalId, ContentPart, Escalation, FinishReason, HookPoint,
-    ReasoningEffort, ToolCall, Usage, id_type,
+    ApprovalBy, ApprovalDecision, ApprovalId, ContentPart, Escalation, FinishReason, ForkedFrom,
+    HookPoint, ReasoningEffort, ToolCall, Usage, id_type,
 };
 
 id_type! {
@@ -258,6 +258,10 @@ pub enum EventPayload {
         /// control. Absent means the model's default or no control at all.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning_effort: Option<ReasoningEffort>,
+        /// The session and turn this one was copied from, when it is a fork.
+        /// Absent for a session started from nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        forked_from: Option<ForkedFrom>,
     },
     /// A stored session was opened again. It carries everything the rest of the
     /// log cannot be trusted for after a crash: what was recovered, and the

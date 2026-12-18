@@ -66,7 +66,7 @@ How later features map onto the API (validation of "zero loop changes"):
   logs/servo.log.YYYY-MM-DD       # active file plus up to six dated archives kept
   sessions/<ulid>/
     meta.json                     # id, cwd, title, created_at, updated_at, model, provider, api,
-                                  # parent_id, depth, status, servo_version
+                                  # parent_id, depth, forked_from, status, servo_version
     events.jsonl                  # append-only event log (authoritative)
     lock                          # flock held by the owning process
     dropped                       # the offset and length of the torn tail the count
@@ -141,3 +141,59 @@ With `--effort`/`--thinking`, the flag overrides the stored reasoning effort whe
 The prompt blob goes out before the first request of the run, so the hash the log points at always resolves. A prompt that cannot be stored fails the run before the first event is committed: a record must never reference a blob that was not written. Prompt and model are the session that was stored, not the configuration: only an explicit `-m` moves them. The model that decides the endpoint is taken from the index after step 3 has rebuilt it from the log, so an index write that was dropped cannot point a resume at an endpoint the log says the session has left; a fresh session has no log to rebuild it from, so there the configured model decides.
 
 Tool-call/result pairing invariant: after step 5, every assistant `tool_call` id has exactly one tool result. Providers reject requests otherwise. Results are matched by id and occurrence, in order, because a provider may reuse an id inside one turn. Recovery tests exercise this invariant; broader property coverage is tracked on the roadmap.
+
+## Forks
+
+A fork is a new session copied from a stored one at a finished turn (`F7`). It is
+an ordinary session in its source's working directory, with its own directory,
+log, and lock, and nothing about it is special-cased by a listing, a resume, or
+recovery. `SessionStore::fork(source, turn)` makes one.
+
+- **The cut.** Turns are counted from 1 by `turn.started`, because a turn id is
+  minted from the counter message and request ids share and so is not a turn
+  number. With no turn named, the latest turn that has a `turn.finished` is the
+  branch point. Any finished turn is one, whatever its reason: a resume treats an
+  interrupted or failed turn as settled, so its transcript is as consistent as a
+  completed one's. The fork keeps the source's records through that turn's
+  `turn.finished` and everything committed after it until the next turn is asked
+  for (a `user.message` or a `turn.started`), because a `/model`, an `/effort`, a
+  context edit, or a resume between turns is how the session stood before the next
+  question, and it is the next question a fork replaces. Forking the latest turn
+  of an idle session therefore copies the whole log, and forking a session that is
+  running copies up to the question it is answering.
+- **A copy, not a reference.** The fork's log opens with the source's
+  `session.created`, renamed to the fork's id and given `forked_from` {`session_id`,
+  `turn`, `seq`}; every other kept record is copied as it was, `seq` and `ts`
+  included, so the log stays gap-free and in time order, and `created_at` is when
+  the conversation began. The one rewrite is `tool.finished.output_path`: a path
+  into the source's `outputs/` names the fork's copy instead. Every blob a kept
+  record cites and every saved output a kept record names is copied into the fork,
+  owner-only and never over an existing file, so `$SESSION/outputs/bash-<n>.txt` in a
+  copied result reads the fork's own file and a replay of a copied request verifies.
+  `run/`, `dropped`, `reaped`, `jobs/`, and `bin/` are not copied: the fork has run
+  nothing, its background jobs are its source's, and a resume rebuilds `bin/`.
+  Copied `child.spawned` records stay as history; a child still resumes through its
+  own `parent_id`, which names the source. The fork needs nothing from the source
+  once it is written, so it outlives a deleted source.
+- **The source is never written.** It is read the way the inspector reads it,
+  without its lock, so a session another process is running can be forked and a
+  torn tail is left where it is. The fork takes its own lock while it is written,
+  and its log is written to a file beside `events.jsonl`, synced, and renamed into
+  place, so a crash leaves either no log (a directory no listing shows) or the whole
+  one: a log cut short would be read as a torn tail and repaired into a shorter fork
+  without anyone being told. `meta.json` is rebuilt from that log.
+- **Refusals** are decided before the fork's directory is made, and each names the
+  source: a session with no finished turn; a turn the log does not have (naming how
+  many it holds); a turn that has not finished, which is the one running or the one
+  a killed process left for a resume to settle; a session another session started
+  (`parent_id` or a `depth` above 0), because a child runs on the command grant its
+  spawn recorded and a fork, being nobody's child, would run on whatever its config
+  loads; and a blob or saved output a kept record cites that is missing or is not a
+  plain file. A missing session, an ambiguous prefix, a log with no
+  `session.created`, a complete record that does not parse, and a blob reference
+  that is not a content address are the store's ordinary errors. A copy that fails
+  after the directory is made takes the directory with it.
+- **Lineage** is `forked_from` on the fork's `session.created` and in its `meta.json`,
+  where a rebuild of the cache finds it the way it finds `parent_id`. It is shown to
+  a person and followed by nothing: a fork has no `parent_id` and a `depth` of 0, and
+  a resume reads only the fork's own log.

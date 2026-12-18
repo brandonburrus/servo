@@ -67,7 +67,7 @@ pub use hooks::{
     SessionState, WarnFn,
 };
 pub use manager::{
-    CreateOpts, ListFilter, Listing, Opened, Presentation, ResumeOpts, ResumeTarget,
+    CreateOpts, Forked, ListFilter, Listing, Opened, Presentation, ResumeOpts, ResumeTarget,
     SessionManager, StartupAnswer, StartupQuestion,
 };
 pub use manifest::{API_VERSION, Manifest};

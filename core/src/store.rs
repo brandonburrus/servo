@@ -29,12 +29,14 @@ use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
 use servo_agent_sdk::Reaped;
 use servo_agent_sdk::{
-    BlobRef, ContentPart, Event, EventPayload, SessionId, SessionMeta, SessionStatus, TurnReason,
+    BlobRef, ContentPart, Event, EventPayload, Forked, ForkedFrom, SessionId, SessionMeta,
+    SessionStatus, TurnReason,
 };
 
 use crate::clock::utc_now;
 use crate::events::EventSink;
 use crate::fold::fold;
+use crate::fork::{ForkRefusal, cited_blobs, cut};
 use crate::hash::sha256_hex;
 use crate::recover::StoredLog;
 
@@ -107,6 +109,13 @@ pub enum StoreError {
     },
     /// A file exists but does not say what it should.
     Corrupt { path: PathBuf, reason: String },
+    /// The session cannot be forked where it was asked to be.
+    Fork {
+        /// The session that was asked to be forked.
+        source: SessionId,
+        /// Why not.
+        refusal: ForkRefusal,
+    },
     /// A read, write, or lock failed.
     Io { path: PathBuf, source: io::Error },
 }
@@ -156,6 +165,7 @@ impl std::fmt::Display for StoreError {
                     .join(", ")
             ),
             Self::Corrupt { path, reason } => write!(f, "{}: {reason}", path.display()),
+            Self::Fork { source, refusal } => write!(f, "cannot fork {source}: {refusal}"),
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
         }
     }
@@ -330,6 +340,7 @@ impl SessionStore {
             api: new.api,
             parent_id: parent.as_ref().map(|(id, _)| id.clone()),
             depth: parent.map_or(0, |(_, depth)| depth),
+            forked_from: None,
             status: SessionStatus::Idle,
             servo_version: new.servo_version,
         };
@@ -398,6 +409,120 @@ impl SessionStore {
     /// answered, not an error: the caller decides what an absent record means.
     pub fn committed(&self, id: &SessionId) -> Result<Vec<Event>, StoreError> {
         Ok(read_log(&self.dir(id)?)?.events)
+    }
+
+    /// Copy `source` up to the end of a finished turn into a new session.
+    ///
+    /// `turn` counts from 1; `None` is the latest turn that finished. The new
+    /// session is an ordinary one in its source's directory: its log is the
+    /// source's records up to the cut ([`crate::fork`] decides where), led by a
+    /// `session.created` that names the new id and records where it came from,
+    /// and it holds its own copy of every blob and saved output those records
+    /// cite. A resume needs nothing from the source, so a fork outlives it.
+    ///
+    /// The source is read the way an inspector reads it, without its lock, so a
+    /// session another process is running can be forked; the fork takes its own
+    /// lock while it is written. Nothing of the source is written.
+    ///
+    /// Every refusal is decided before the new directory is made. A failure after
+    /// that takes the directory back with it, because the log is the last thing
+    /// written and a directory with no log is one [`Discard`] removes.
+    pub fn fork(&self, source: &SessionId, turn: Option<u32>) -> Result<Forked, StoreError> {
+        let refuse = |refusal| StoreError::Fork {
+            source: source.clone(),
+            refusal,
+        };
+        let from_dir = self.dir(source)?;
+        if !from_dir.is_dir() {
+            return Err(StoreError::NotFound(source.clone()));
+        }
+        let events = read_log(&from_dir)?.events;
+        match events.iter().find_map(|event| match &event.payload {
+            EventPayload::SessionCreated {
+                parent_id, depth, ..
+            } => Some(parent_id.is_some() || *depth > 0),
+            _ => None,
+        }) {
+            None => return Err(StoreError::NotInitialized(source.clone())),
+            Some(true) => return Err(refuse(ForkRefusal::Child)),
+            Some(false) => {}
+        }
+        let cut = cut(&events, turn).map_err(refuse)?;
+        let kept = &events[..cut.end];
+
+        // What the kept records cite, found before anything is made: a source
+        // that lost one cannot be copied whole, and a half-made fork is not one.
+        let mut files = std::collections::BTreeSet::new();
+        for event in kept {
+            for blob in cited_blobs(&event.payload) {
+                files.insert(PathBuf::from(BLOBS_DIR).join(blob_name(blob)?));
+            }
+            if let Some(name) = spill_name(&event.payload, source) {
+                files.insert(PathBuf::from(OUTPUTS_DIR).join(name));
+            }
+        }
+        for file in &files {
+            let path = from_dir.join(file);
+            if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
+                return Err(refuse(ForkRefusal::Missing { path }));
+            }
+        }
+
+        let id = crate::id::new_session_id();
+        let dir = self.dir(&id)?;
+        self.make_dirs(&dir)?;
+        let lock = self.lock(&id, &dir)?;
+        let discard = Discard::made(dir.clone());
+        for file in &files {
+            copy_private(&from_dir.join(file), &dir.join(file))?;
+        }
+
+        let from = ForkedFrom {
+            session_id: source.clone(),
+            turn: cut.turn,
+            seq: kept.last().and_then(|event| event.seq).unwrap_or_default(),
+        };
+        let mut copied = Vec::with_capacity(kept.len());
+        let mut named = false;
+        for event in kept {
+            let mut event = event.clone();
+            match &mut event.payload {
+                EventPayload::SessionCreated {
+                    session_id,
+                    forked_from,
+                    ..
+                } if !named => {
+                    named = true;
+                    *session_id = id.clone();
+                    *forked_from = Some(from.clone());
+                }
+                EventPayload::ToolFinished {
+                    output_path: Some(path),
+                    ..
+                } => {
+                    // The record names the file it saved; in the fork that is
+                    // the fork's copy, so the log cites nothing outside its own
+                    // directory and still reads after the source is gone.
+                    if let Some(name) = spill_file(path, source) {
+                        *path = dir.join(OUTPUTS_DIR).join(name).display().to_string();
+                    }
+                }
+                _ => {}
+            }
+            copied.push(event);
+        }
+        write_log(&dir, &copied)?;
+        write_meta(&dir, &rebuild_meta(&id, &copied))?;
+
+        // The log is there, so the discard keeps the directory; the lock goes
+        // after it, as it does for every handle.
+        drop(discard);
+        drop(lock);
+        Ok(Forked {
+            id,
+            from,
+            reason: cut.reason,
+        })
     }
 
     pub fn lock_only(&self, id: &SessionId) -> Result<LockedDir, StoreError> {
@@ -949,6 +1074,7 @@ impl LogSink {
                 api,
                 parent_id,
                 depth,
+                forked_from,
                 servo_version,
                 ..
             } => self.publish(|meta| {
@@ -958,6 +1084,7 @@ impl LogSink {
                 meta.api = api.clone();
                 meta.parent_id = parent_id.clone();
                 meta.depth = *depth;
+                meta.forked_from = forked_from.clone();
                 meta.servo_version = servo_version.clone();
                 meta.created_at = now.clone();
                 meta.updated_at = now.clone();
@@ -1224,16 +1351,20 @@ fn rebuild_meta(id: &SessionId, events: &[Event]) -> SessionMeta {
     };
 
     // A child's own `session.created` is the only record of the link: the parent
-    // has a `child.spawned`, but a rebuild reads one log.
+    // has a `child.spawned`, but a rebuild reads one log. A fork's lineage is
+    // there for the same reason: its source's log never mentions it.
     let origin = events
         .iter()
         .find_map(|event| match &event.payload {
             EventPayload::SessionCreated {
-                parent_id, depth, ..
-            } => Some((parent_id.clone(), *depth)),
+                parent_id,
+                depth,
+                forked_from,
+                ..
+            } => Some((parent_id.clone(), *depth, forked_from.clone())),
             _ => None,
         })
-        .unwrap_or((None, 0));
+        .unwrap_or((None, 0, None));
     let info = snapshot.session;
     SessionMeta {
         id: id.clone(),
@@ -1258,6 +1389,7 @@ fn rebuild_meta(id: &SessionId, events: &[Event]) -> SessionMeta {
             .unwrap_or_default(),
         parent_id: origin.0,
         depth: origin.1,
+        forked_from: origin.2,
         status,
         servo_version: info
             .as_ref()
@@ -1731,6 +1863,78 @@ fn read_private(path: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// The file name of a blob a record cites, checked to be a content address
+/// before it is joined to a directory.
+fn blob_name(blob: &BlobRef) -> Result<&str, StoreError> {
+    blob.as_str()
+        .strip_prefix("sha256:")
+        .filter(|name| is_blob_name(name))
+        .ok_or_else(|| StoreError::InvalidBlob(blob.clone()))
+}
+
+/// The name of the saved output a `tool.finished` points at in `session`'s own
+/// `outputs/`, when it points at one.
+fn spill_name<'a>(payload: &'a EventPayload, session: &SessionId) -> Option<&'a str> {
+    match payload {
+        EventPayload::ToolFinished {
+            output_path: Some(path),
+            ..
+        } => spill_file(path, session),
+        _ => None,
+    }
+}
+
+/// The file name of `path` when it is `<session>/outputs/<name>`.
+///
+/// Matched on the last three components rather than the store's root, because
+/// the root may be spelled differently from one run to the next (a symlinked
+/// home), and a path that ends anywhere else is not a file this store saved.
+fn spill_file<'a>(path: &'a str, session: &SessionId) -> Option<&'a str> {
+    let path = Path::new(path);
+    let outputs = path.parent()?;
+    let owner = outputs.parent()?;
+    (outputs.file_name()? == OUTPUTS_DIR && owner.file_name()? == session.as_str())
+        .then(|| path.file_name()?.to_str())
+        .flatten()
+}
+
+/// Copy a session-owned file into another session, owner-only and never over an
+/// existing file, without following a symlink at either end.
+fn copy_private(from: &Path, to: &Path) -> Result<(), StoreError> {
+    let mut read = OpenOptions::new();
+    read.read(true);
+    let mut source = open_private(from, &mut read).map_err(|error| StoreError::io(from, error))?;
+    let mut write = OpenOptions::new();
+    write.write(true).create_new(true);
+    let mut target = open_private(to, &mut write).map_err(|error| StoreError::io(to, error))?;
+    io::copy(&mut source, &mut target).map_err(|error| StoreError::io(to, error))?;
+    Ok(())
+}
+
+/// Write a whole log at once: synced to a file beside it, then renamed into
+/// place, so a crash leaves either no log or all of it. A log cut short would be
+/// read as a torn tail and silently repaired into a shorter fork.
+fn write_log(dir: &Path, events: &[Event]) -> Result<(), StoreError> {
+    let path = dir.join(EVENTS_FILE);
+    let temp = dir.join(format!("{EVENTS_FILE}.tmp"));
+    let mut bytes = Vec::new();
+    for event in events {
+        serde_json::to_writer(&mut bytes, event).map_err(|error| StoreError::Corrupt {
+            path: path.clone(),
+            reason: error.to_string(),
+        })?;
+        bytes.push(b'\n');
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    let mut file =
+        open_private(&temp, &mut options).map_err(|error| StoreError::io(&temp, error))?;
+    file.write_all(&bytes)
+        .and_then(|()| file.sync_data())
+        .map_err(|error| StoreError::io(&temp, error))?;
+    fs::rename(&temp, &path).map_err(|error| StoreError::io(&path, error))
+}
+
 /// Replace a file's contents with `bytes`, owner-only when it is new.
 fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut options = OpenOptions::new();
@@ -1797,6 +2001,7 @@ mod tests {
                 system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
                 system_prompt_blob: BlobRef::new("sha256:abc"),
                 reasoning_effort: None,
+                forked_from: None,
             },
         )
     }
@@ -3554,5 +3759,359 @@ mod tests {
         sink.write(created(&id, "/work"))
             .expect_err("the log sink refuses a symlink");
         assert_eq!(fs::read(&outside).expect("outside file"), b"precious\n");
+    }
+
+    /// A blob the fixtures cite: content-addressed, as every real one is.
+    fn blob(dir: &Path, text: &str) -> String {
+        let name = sha256_hex(text.as_bytes()).as_str().to_owned();
+        fs::create_dir_all(dir.join(BLOBS_DIR)).expect("blobs");
+        fs::write(dir.join(BLOBS_DIR).join(&name), text).expect("a blob");
+        format!("sha256:{name}")
+    }
+
+    /// A stored session with two finished turns: the first ran a command whose
+    /// output was saved under its old `call_` name, the second answered with a
+    /// reply blob, and a model change sits between them.
+    fn forkable(store: &SessionStore) -> (SessionId, PathBuf) {
+        let (id, dir) = leftover(store);
+        let prompt = blob(&dir, "the prompt");
+        let reply = blob(&dir, "the reply");
+        fs::create_dir_all(dir.join(OUTPUTS_DIR)).expect("outputs");
+        fs::write(dir.join(OUTPUTS_DIR).join("call_1.txt"), "full output").expect("a spill");
+        let spill = dir.join(OUTPUTS_DIR).join("call_1.txt");
+        let records = [
+            serde_json::json!({"type": "session.created", "schema_version": 1,
+                "session_id": id, "depth": 0, "cwd": "/work", "model": "m", "provider": "p",
+                "api": "chat_completions", "executor": "none", "servo_version": "0.0.0",
+                "plugins": [], "system_prompt_sha256": "abc", "system_prompt_blob": prompt}),
+            serde_json::json!({"type": "user.message", "msg_id": "msg_1",
+                "content": [{"type": "text", "text": "first"}]}),
+            serde_json::json!({"type": "turn.started", "turn_id": "turn_2"}),
+            serde_json::json!({"type": "tool.finished", "call_id": "call_1", "exit_code": 0,
+                "timed_out": false, "interrupted": false, "shell_reset": false,
+                "duration_ms": 1, "output_inline": "full; full output: $SESSION/outputs/call_1.txt",
+                "output_path": spill.display().to_string(), "output_bytes": 11,
+                "output_lines": 1, "binary": false}),
+            serde_json::json!({"type": "turn.finished", "turn_id": "turn_2", "reason": "completed"}),
+            serde_json::json!({"type": "model.changed", "provider": "p", "model": "other",
+                "api": "chat_completions"}),
+            serde_json::json!({"type": "user.message", "msg_id": "msg_3",
+                "content": [{"type": "text", "text": "second"}]}),
+            serde_json::json!({"type": "turn.started", "turn_id": "turn_4"}),
+            serde_json::json!({"type": "model.response", "req_id": "req_5", "msg_id": "msg_6",
+                "text": "done", "tool_calls": [], "finish_reason": "stop",
+                "usage": {"input_tokens": 1, "output_tokens": 1}, "latency_ms": 1,
+                "raw_blob": reply, "interrupted": false}),
+            serde_json::json!({"type": "turn.finished", "turn_id": "turn_4", "reason": "completed"}),
+        ];
+        let events: Vec<Event> = records
+            .into_iter()
+            .enumerate()
+            .map(|(index, mut record)| {
+                record["seq"] = serde_json::json!(index + 1);
+                record["ts"] = serde_json::json!(format!("2026-12-18T10:00:{index:02}.000Z"));
+                serde_json::from_value(record).expect("a record")
+            })
+            .collect();
+        append(&dir, &jsonl(&events));
+        (id, dir)
+    }
+
+    #[test]
+    fn a_fork_copies_the_log_up_to_a_turn_and_leaves_the_source_alone() {
+        let (_home, store) = store();
+        let (source, from_dir) = forkable(&store);
+        let before = fs::read(from_dir.join(EVENTS_FILE)).expect("the source log");
+
+        let forked = store.fork(&source, Some(1)).expect("a fork");
+        assert_eq!(
+            fs::read(from_dir.join(EVENTS_FILE)).expect("the source log"),
+            before,
+            "the source's log is not written"
+        );
+        assert_eq!(forked.reason, TurnReason::Completed);
+        assert_eq!(
+            forked.from,
+            ForkedFrom {
+                session_id: source.clone(),
+                turn: 1,
+                seq: 6,
+            },
+            "the model change after turn 1 is kept, the second question is not"
+        );
+
+        let dir = store.dir(&forked.id).expect("the fork's directory");
+        let source_events = store.committed(&source).expect("the source");
+        let events = store.committed(&forked.id).expect("the fork");
+        assert_eq!(events.len(), 6);
+        match &events[0].payload {
+            EventPayload::SessionCreated {
+                session_id,
+                forked_from,
+                parent_id,
+                depth,
+                ..
+            } => {
+                assert_eq!(session_id, &forked.id);
+                assert_eq!(forked_from.as_ref(), Some(&forked.from));
+                assert_eq!((parent_id, *depth), (&None, 0));
+            }
+            other => panic!("the fork starts with {other:?}"),
+        }
+        assert_eq!(events[0].seq, source_events[0].seq);
+        assert_eq!(events[0].ts, source_events[0].ts);
+        let spill = dir.join(OUTPUTS_DIR).join("call_1.txt");
+        for (copy, original) in events.iter().zip(&source_events).skip(1) {
+            match (&copy.payload, &original.payload) {
+                (
+                    EventPayload::ToolFinished {
+                        output_path: Some(copied),
+                        ..
+                    },
+                    EventPayload::ToolFinished { .. },
+                ) => assert_eq!(copied, &spill.display().to_string()),
+                _ => assert_eq!(copy, original, "kept as it was"),
+            }
+        }
+        assert_eq!(
+            fs::read_to_string(&spill).expect("the spill"),
+            "full output"
+        );
+        let prompt = events[0].payload.clone();
+        let EventPayload::SessionCreated {
+            system_prompt_blob, ..
+        } = prompt
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            read_blob_in(&dir, &system_prompt_blob).expect("the prompt blob"),
+            b"the prompt"
+        );
+        assert!(
+            !dir.join(BLOBS_DIR)
+                .join(sha256_hex(b"the reply").as_str())
+                .exists(),
+            "a blob only a later turn cites is not copied"
+        );
+        for file in [
+            dir.join(BLOBS_DIR).join(sha256_hex(b"the prompt").as_str()),
+            spill,
+        ] {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(&file).expect("a copy").permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{}", file.display());
+        }
+        assert!(!dir.join(format!("{EVENTS_FILE}.tmp")).exists());
+    }
+
+    #[test]
+    fn a_fork_is_listed_with_its_lineage_and_opens_on_its_own() {
+        let (_home, store) = store();
+        let (source, _) = forkable(&store);
+        let forked = store.fork(&source, None).expect("a fork");
+        assert_eq!(forked.from.turn, 2);
+
+        let meta = read_meta(&store.dir(&forked.id).expect("dir")).expect("the index");
+        assert_eq!(meta.forked_from.as_ref(), Some(&forked.from));
+        assert_eq!(meta.title.as_deref(), Some("first"));
+        assert_eq!(meta.model, "other");
+        assert_eq!(meta.status, SessionStatus::Idle);
+
+        let open = store.open(&forked.id).expect("the fork opens");
+        assert_eq!(open.meta().forked_from.as_ref(), Some(&forked.from));
+        drop(open);
+        fs::remove_file(store.dir(&forked.id).expect("dir").join(META_FILE)).expect("drop meta");
+        let rebuilt = store.open(&forked.id).expect("the fork opens");
+        assert_eq!(
+            rebuilt.meta().forked_from.as_ref(),
+            Some(&forked.from),
+            "the lineage is rebuilt from the fork's own log"
+        );
+        let listed = store.list(None).expect("a listing");
+        assert_eq!(listed.entries.len(), 2);
+    }
+
+    #[test]
+    fn a_running_source_is_forked_without_waiting_for_its_lock() {
+        let (_home, store) = store();
+        let (source, _) = forkable(&store);
+        let held = store.open(&source).expect("the source is open elsewhere");
+        let forked = store.fork(&source, None).expect("forked while locked");
+        let open = store.open(&forked.id).expect("the fork takes its own lock");
+        assert!(matches!(
+            store.open(&source),
+            Err(StoreError::SessionLocked { .. })
+        ));
+        drop((held, open));
+    }
+
+    #[test]
+    fn a_fork_of_a_fork_names_its_own_source() {
+        let (_home, store) = store();
+        let (source, _) = forkable(&store);
+        let first = store.fork(&source, None).expect("a fork");
+        let second = store.fork(&first.id, Some(1)).expect("a fork of the fork");
+        assert_eq!(second.from.session_id, first.id);
+        let events = store.committed(&second.id).expect("the second fork");
+        let spill = store
+            .dir(&second.id)
+            .expect("dir")
+            .join(OUTPUTS_DIR)
+            .join("call_1.txt");
+        assert!(events.iter().any(|event| matches!(
+            &event.payload,
+            EventPayload::ToolFinished { output_path: Some(path), .. }
+                if path == &spill.display().to_string()
+        )));
+    }
+
+    #[test]
+    fn a_child_is_not_forked() {
+        let (_home, store) = store();
+        let (parent, _) = forkable(&store);
+        let (child, dir) = leftover(&store);
+        append(
+            &dir,
+            &jsonl(&[spawned(&child, "/work", Some(&parent), 1), user(2, "task")]),
+        );
+        assert!(matches!(
+            store.fork(&child, None),
+            Err(StoreError::Fork {
+                refusal: ForkRefusal::Child,
+                ..
+            })
+        ));
+        assert_eq!(store.list(None).expect("a listing").entries.len(), 2);
+    }
+
+    #[test]
+    fn a_source_missing_a_cited_file_makes_no_fork() {
+        let (_home, store) = store();
+        let (source, dir) = forkable(&store);
+        fs::remove_file(dir.join(OUTPUTS_DIR).join("call_1.txt")).expect("lose the spill");
+        match store.fork(&source, None) {
+            Err(
+                error @ StoreError::Fork {
+                    refusal: ForkRefusal::Missing { .. },
+                    ..
+                },
+            ) => assert!(
+                error.to_string().contains("call_1.txt is missing"),
+                "{error}"
+            ),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        let sessions = fs::read_dir(store.root()).expect("the store").count();
+        assert_eq!(sessions, 1, "no directory was made for the fork");
+    }
+
+    #[test]
+    fn sources_that_cannot_be_forked_are_refused() {
+        let (_home, store) = store();
+        assert!(matches!(
+            store.fork(&SessionId::from("01NOPE"), None),
+            Err(StoreError::NotFound(_))
+        ));
+        assert!(matches!(
+            store.fork(&SessionId::from("../x"), None),
+            Err(StoreError::InvalidId(_))
+        ));
+        let (never, _) = leftover(&store);
+        assert!(matches!(
+            store.fork(&never, None),
+            Err(StoreError::NotInitialized(_))
+        ));
+        let (corrupt, dir) = leftover(&store);
+        append(&dir, b"{not json}\n");
+        assert!(matches!(
+            store.fork(&corrupt, None),
+            Err(StoreError::Corrupt { .. })
+        ));
+        let (idle, dir) = leftover(&store);
+        append(&dir, &jsonl(&[created(&idle, "/work"), user(2, "hi")]));
+        match store.fork(&idle, None) {
+            Err(
+                error @ StoreError::Fork {
+                    refusal: ForkRefusal::NoFinishedTurn,
+                    ..
+                },
+            ) => assert_eq!(
+                error.to_string(),
+                format!("cannot fork {idle}: it has no finished turn to fork")
+            ),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        let (bad_blob, dir) = forkable(&store);
+        let mut events = store.committed(&bad_blob).expect("a log");
+        if let EventPayload::SessionCreated {
+            system_prompt_blob, ..
+        } = &mut events[0].payload
+        {
+            *system_prompt_blob = BlobRef::new("sha256:../../x");
+        }
+        fs::write(dir.join(EVENTS_FILE), jsonl(&events)).expect("rewrite");
+        assert!(matches!(
+            store.fork(&bad_blob, None),
+            Err(StoreError::InvalidBlob(_))
+        ));
+    }
+
+    #[test]
+    fn a_symlink_in_place_of_a_cited_file_is_missing() {
+        let (home, store) = store();
+        let (source, dir) = forkable(&store);
+        let spill = dir.join(OUTPUTS_DIR).join("call_1.txt");
+        fs::remove_file(&spill).expect("remove");
+        let outside = home.path().join("outside.txt");
+        fs::write(&outside, "elsewhere").expect("outside");
+        std::os::unix::fs::symlink(&outside, &spill).expect("a symlink");
+        assert!(
+            matches!(
+                store.fork(&source, None),
+                Err(StoreError::Fork {
+                    refusal: ForkRefusal::Missing { .. },
+                    ..
+                })
+            ),
+            "a symlink is not a file the source saved"
+        );
+        assert_eq!(fs::read_dir(store.root()).expect("the store").count(), 1);
+    }
+
+    #[test]
+    fn a_copy_that_fails_takes_the_new_directory_with_it() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (_home, store) = store();
+        let (source, dir) = forkable(&store);
+        // A file that is there but cannot be read fails the copy, which comes
+        // after the fork's directory is made.
+        let spill = dir.join(OUTPUTS_DIR).join("call_1.txt");
+        fs::set_permissions(&spill, fs::Permissions::from_mode(0o000)).expect("chmod");
+        let result = store.fork(&source, None);
+        fs::set_permissions(&spill, fs::Permissions::from_mode(0o600)).expect("chmod back");
+        assert!(matches!(result, Err(StoreError::Io { .. })), "{result:?}");
+        assert_eq!(
+            fs::read_dir(store.root()).expect("the store").count(),
+            1,
+            "the half-made fork is gone"
+        );
+    }
+
+    #[test]
+    fn only_a_path_into_the_sources_own_outputs_is_a_spill() {
+        let id = SessionId::from("01S");
+        assert_eq!(
+            spill_file("/h/sessions/01S/outputs/bash-1.txt", &id),
+            Some("bash-1.txt")
+        );
+        assert_eq!(
+            spill_file("/other/01S/outputs/bash-1.txt", &id),
+            Some("bash-1.txt")
+        );
+        assert_eq!(spill_file("/h/sessions/01T/outputs/bash-1.txt", &id), None);
+        assert_eq!(spill_file("/h/sessions/01S/blobs/bash-1.txt", &id), None);
+        assert_eq!(spill_file("bash-1.txt", &id), None);
+        assert_eq!(spill_file("/", &id), None);
     }
 }

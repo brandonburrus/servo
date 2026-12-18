@@ -7,7 +7,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use servo_agent_core::{SessionStore, Skipped, Sources, StoreError};
+use servo_agent_core::{ForkRefusal, SessionStore, Skipped, Sources, StoreError};
 use servo_agent_sdk::{SessionMeta, SessionStatus};
 
 use crate::args::Fail;
@@ -100,6 +100,17 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
         StoreError::NotInitialized(_) => "start a new session instead of resuming this one",
         StoreError::NothingToResume(_) => "start one without `--resume`",
         StoreError::Ambiguous { .. } => "type more of the id to name one session",
+        StoreError::Fork { refusal, .. } => match refusal {
+            ForkRefusal::NoFinishedTurn => "fork it once a turn has finished",
+            ForkRefusal::NoSuchTurn { .. } => "turns are counted from 1, in the order they ran",
+            ForkRefusal::Unfinished { .. } => {
+                "fork an earlier turn, or resume the session so the turn is settled first"
+            }
+            ForkRefusal::Child => "fork the session that started it",
+            ForkRefusal::Missing { .. } => {
+                "the session lost a file its log cites, so it cannot be copied whole"
+            }
+        },
         StoreError::Corrupt { .. } | StoreError::Io { .. } => {
             "check that the session directory is readable"
         }
@@ -208,6 +219,7 @@ mod tests {
             api: "chat_completions".to_owned(),
             parent_id: None,
             depth: 0,
+            forked_from: None,
             status: SessionStatus::Idle,
             servo_version: "0.1.0".to_owned(),
         }
