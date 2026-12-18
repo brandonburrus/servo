@@ -50,7 +50,10 @@ pub use admin::{
     PluginRuntimeView, PluginToggle,
 };
 pub use command::{Command, CommandIo, CommandSpec, Invocation};
-pub use context::{ContextPolicy, IDENTITY_CONTEXT_POLICY_ID, IdentityContextPolicy};
+pub use context::{
+    ContextEntry, ContextInfo, ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy,
+    IDENTITY_CONTEXT_POLICY_ID, IdentityContextPolicy, pinned_ids, removed_ids,
+};
 pub use error::{Error, Result};
 pub use executor::{
     ExecChild, Executor, ExecutorInfo, ExitStatus, Reaped, Signal, SpawnSpec, Stdin,

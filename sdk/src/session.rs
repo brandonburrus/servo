@@ -17,7 +17,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::protocol::{Event, SessionId, SessionSnapshot, TurnId, TurnReason};
+use crate::context::ContextInfo;
+use crate::protocol::{ContextEdit, Event, SessionId, SessionSnapshot, TurnId, TurnReason};
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 
@@ -246,6 +247,30 @@ pub trait SessionHandle: Send + Sync {
     /// config the session started with. A name that does not resolve leaves the
     /// session on the model it was using.
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
+
+    /// What the session's context holds: the messages an edit can name, how many
+    /// tokens the last request used, the model's limit, and the edits so far.
+    ///
+    /// A command running inside the session can ask this of it, which `snapshot`
+    /// refuses. A handle that cannot say, such as a child's, answers with an
+    /// error.
+    async fn context(&self) -> Result<ContextInfo> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot report its context".to_owned(),
+        ))
+    }
+
+    /// Change what the model is shown of the transcript, by committing a
+    /// `context.edit`. The log keeps every message.
+    ///
+    /// An edit naming no message, a message the session does not hold, or a
+    /// summary with no text is refused and commits nothing; the next request
+    /// carries an accepted one.
+    async fn edit_context(&self, _edit: ContextEdit) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot edit its context".to_owned(),
+        ))
+    }
 
     /// Explicitly reload config, plugins, the prompt, and session wiring for
     /// later turns.

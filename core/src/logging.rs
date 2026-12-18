@@ -576,6 +576,13 @@ impl LocalLogHandle {
                 }
                 (LogLevel::Info, "user.message", fields)
             }
+            EventPayload::ContextEdit { op, msg_ids, .. } => (
+                LogLevel::Info,
+                "context.edit",
+                fields()
+                    .string("op", op.as_str())
+                    .uint("message_count", msg_ids.len() as u64),
+            ),
             EventPayload::TurnStarted { turn_id } => (
                 LogLevel::Info,
                 "turn.started",
@@ -1577,6 +1584,26 @@ mod tests {
             2,
             "{text}"
         );
+    }
+
+    /// An edit is logged by what it did and how many messages it named: the
+    /// summary text is conversation content and stays out of the diagnostic log.
+    #[test]
+    fn a_context_edit_is_logged_without_its_summary() {
+        let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+        handle.observe(
+            &session(),
+            &EventPayload::ContextEdit {
+                op: servo_agent_sdk::ContextOp::Summarize,
+                msg_ids: vec![MsgId::from("msg_1"), MsgId::from("msg_2")],
+                text: Some("the password is hunter2".to_owned()),
+            },
+        );
+        let text = read_log(&dir);
+        assert!(text.contains("context.edit"), "{text}");
+        assert!(text.contains("op=\"summarize\""), "{text}");
+        assert!(text.contains("message_count=2"), "{text}");
+        assert!(!text.contains("hunter2"), "{text}");
     }
 
     #[test]

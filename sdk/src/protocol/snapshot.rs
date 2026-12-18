@@ -6,8 +6,8 @@
 //! plugin boundary, and plugins may depend only on this crate.
 
 use crate::protocol::{
-    CallId, Event, EventPayload, Message, MsgId, ReapOutcome, ReasoningEffort, SessionId,
-    Sha256Hex, TurnId, TurnReason,
+    CallId, ContextOp, Event, EventPayload, Message, MsgId, ReapOutcome, ReasoningEffort,
+    SessionId, Sha256Hex, TurnId, TurnReason,
 };
 
 /// What `session.created` said about the session.
@@ -40,6 +40,15 @@ pub struct ReapedRecord {
     pub reason: Option<String>,
 }
 
+/// One `context.edit` the log recorded, in the shape a context policy reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContextEdit {
+    pub op: ContextOp,
+    pub msg_ids: Vec<MsgId>,
+    /// The summary, for [`ContextOp::Summarize`] and for nothing else.
+    pub text: Option<String>,
+}
+
 /// Everything the log says, in the shape a frontend or the next request needs.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SessionSnapshot {
@@ -60,6 +69,9 @@ pub struct SessionSnapshot {
     /// Commands a dead process left running, and what opening the session did
     /// with them. The turn's own result says only that it was interrupted.
     pub reaped: Vec<ReapedRecord>,
+    /// The `context.edit` records, in log order. They change what a context
+    /// policy shows the model; `messages` stays the whole transcript.
+    pub edits: Vec<ContextEdit>,
 }
 
 impl SessionSnapshot {

@@ -9210,6 +9210,11 @@ mod tests {
             outcome: servo_agent_sdk::ReapOutcome::Stopped,
             reason: None,
         });
+        emitter.commit(servo_agent_sdk::EventPayload::ContextEdit {
+            op: servo_agent_sdk::ContextOp::Pin,
+            msg_ids: vec![servo_agent_sdk::MsgId::from("msg_past")],
+            text: None,
+        });
         emitter.commit(servo_agent_sdk::EventPayload::TurnFinished {
             turn_id: turn,
             reason: servo_agent_sdk::TurnReason::Error,
@@ -9228,6 +9233,8 @@ mod tests {
         assert_eq!(seen.model_errors, folded.model_errors);
         assert_eq!(seen.retries, folded.retries);
         assert_eq!(seen.reaped, folded.reaped);
+        assert!(!folded.edits.is_empty(), "the edit is part of the history");
+        assert_eq!(seen.edits, folded.edits);
     }
 
     #[tokio::test]

@@ -7,8 +7,8 @@
 //! purpose rather than guessed.
 
 use servo_agent_sdk::{
-    Event, EventPayload, Message, ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord,
-    answered_calls,
+    ContextEdit, Event, EventPayload, Message, ReapedRecord, SessionInfo, SessionSnapshot,
+    TurnRecord, answered_calls,
 };
 
 use crate::shell::result_header;
@@ -234,6 +234,7 @@ pub(crate) fn is_history(payload: &EventPayload) -> bool {
             | EventPayload::Warning { .. }
             | EventPayload::ModelError { .. }
             | EventPayload::ModelRetry { .. }
+            | EventPayload::ContextEdit { .. }
     )
 }
 
@@ -270,6 +271,9 @@ pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: EventPayload) {
             reason,
         }),
         EventPayload::Warning { message, .. } => snapshot.warnings.push(message),
+        EventPayload::ContextEdit { op, msg_ids, text } => {
+            snapshot.edits.push(ContextEdit { op, msg_ids, text });
+        }
         EventPayload::ModelError {
             error_kind: kind,
             message,
@@ -377,6 +381,45 @@ mod tests {
             output_lines: 1,
             binary: false,
         }
+    }
+
+    /// An edit changes the view, never the record: the transcript the fold
+    /// returns stays whole and the edits ride beside it in log order.
+    #[test]
+    fn context_edits_fold_in_log_order_and_leave_the_transcript_whole() {
+        let pin = EventPayload::ContextEdit {
+            op: servo_agent_sdk::ContextOp::Pin,
+            msg_ids: vec![MsgId::from("msg_1")],
+            text: None,
+        };
+        let summarize = EventPayload::ContextEdit {
+            op: servo_agent_sdk::ContextOp::Summarize,
+            msg_ids: vec![MsgId::from("msg_1")],
+            text: Some("asked for a listing".to_owned()),
+        };
+        let snapshot = fold(vec![
+            committed(1, created()),
+            committed(2, user("msg_1", "list the tree")),
+            committed(3, pin),
+            committed(4, summarize),
+        ]);
+
+        assert_eq!(snapshot.messages, [Message::user("list the tree")]);
+        assert_eq!(
+            snapshot.edits,
+            [
+                ContextEdit {
+                    op: servo_agent_sdk::ContextOp::Pin,
+                    msg_ids: vec![MsgId::from("msg_1")],
+                    text: None,
+                },
+                ContextEdit {
+                    op: servo_agent_sdk::ContextOp::Summarize,
+                    msg_ids: vec![MsgId::from("msg_1")],
+                    text: Some("asked for a listing".to_owned()),
+                },
+            ]
+        );
     }
 
     #[test]
