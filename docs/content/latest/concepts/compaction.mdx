@@ -39,7 +39,7 @@ A compaction summarizes everything before the last turn, with these exceptions:
   as they were, so the model keeps its immediate working state, including the exact
   output of the command it just ran.
 - Pinned messages. A message the model pinned with the
-  [`context`](/reference/commands/context/) command is never replaced.
+  `context` command is never replaced.
 - The system prompt. It is not part of the conversation, so compaction leaves it
   alone.
 
@@ -125,11 +125,13 @@ The `context` plugin gives the model two ways to see how full the window is.
 - The meter. A text tool result ends with a line such as `[context 63%]`: how full
   the window was at the last reply. It appears the first time the window reaches
   50% and again at each 10% step above that, then stays quiet until the next step,
-  so the model hears about a filling window without being told on every call. If
+  so the model hears about a filling window without being told on every call. From
+  90% the line becomes a warning that tells the model to use the `context` command
+  to drop or summarize old messages. If
   the window shrinks, for example after a compaction, the meter speaks again as it
   climbs back. A new session shows no meter until its first reply, and neither
   does the first turn after a resume.
-- `context usage`. The [`context`](/reference/commands/context/) command prints the
+- `context usage`. The `context` command prints the
   exact tokens used against the window, then one row per message: its id, role, size in bytes, and whether
   an edit has pinned it or taken it out of view.
 
@@ -206,6 +208,5 @@ be known.
 
 - [Compaction plugin reference](/reference/built-in-plugins/compaction/) lists its contributions and settings.
 - [`/compact` reference](/reference/slash-commands/compact/) covers the command and its output.
-- [Context plugin reference](/reference/built-in-plugins/context/) covers the meter, the edit policy, and its limits.
-- [servo context reference](/reference/commands/context/) covers the command the model uses to edit its own context.
+- [Context plugin reference](/reference/built-in-plugins/context/) covers the `context` command, the meter, the edit policy, and its limits.
 - [config.json reference](/reference/configuration/config-json/) explains the `context_window` setting.

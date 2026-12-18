@@ -25,8 +25,7 @@ summary replaces those messages from the next request on.
 
 - The last turn stays word for word, so the model keeps its immediate working
   state.
-- Messages the model pinned with [`context pin`](/reference/commands/context/) stay
-  as they were.
+- Messages the model pinned with `context pin` stay as they were.
 - The system prompt is not touched.
 - Nothing is deleted. The session log keeps every message, and the replacement is
   one `context.edit` record in it, so a resumed session sends the model the same
