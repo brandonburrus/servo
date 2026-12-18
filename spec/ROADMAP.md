@@ -43,8 +43,8 @@ the [ADRs](adr/index.md) record decisions.
 
 ## Milestones
 
-M1 and M2 are delivered, and M1 remains the agreed MVP boundary. `M3` to `M10`
-and `M13` to `M17` are proposed outcome groups ordered by owner priority.
+M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
+`M10` and `M13` to `M17` are proposed outcome groups ordered by owner priority.
 
 - [x] **M1 — Terminal MVP.** Run a real coding task through the minimal harness. **Requires:** `F1`, `F2`, `F3`, `F4`, `F17`, `F18`, `F19`, `F21`, `F24`, `F25`, `F31`, `F32`, `F42`, `F43`, `F44`, `F45`, `F46`, `F60`, `F79`.
   Execution is local and unsandboxed at this gate. Jobs, request replay, and the benchmark baseline are not MVP requirements.
@@ -58,12 +58,12 @@ and `M13` to `M17` are proposed outcome groups ordered by owner priority.
   The Harbor harness and fixed 10-task subset (`F62`) are in place for a future run; recording the first live baseline (`S173`) and FreeHand parity (`F63`) are deferred.
   **Exit gate:**
   - [x] Replay a stored request byte-for-byte with a matching hash.
-- [ ] **M3 — Trusted core (proposed).** Run routine macOS coding tasks with containment, trust decisions, secrets, dynamic registration, and per-turn reasoning, and publish the crates. **Requires:** `F13`, `F35`, `F36`, `F37`, `F47`, `F81`, `F87`.
+- [x] **M3 — Trusted core.** Run routine macOS coding tasks with containment, trust decisions, secrets, dynamic registration, and per-turn reasoning, and publish the crates. **Requires:** `F13`, `F35`, `F36`, `F37`, `F47`, `F81`, `F87`.
   **Exit gate:**
-  - [ ] Demonstrate a workspace task under the default sandbox with an escalation that waits for approval.
+  - [x] Demonstrate a workspace task under the default sandbox with an escalation that waits for approval. ([E2E](../testing/e2e/tests/tui.rs), `a_refused_command_is_answered_at_the_surface`)
   - [x] Demonstrate a project trust decision. ([E2E](../testing/e2e/tests/trust.rs))
   - [x] Demonstrate secret redaction. ([E2E](../testing/e2e/scenarios/secrets-redaction.yaml))
-  - [ ] Demonstrate plugin enable/disable and prompt reload.
+  - [x] Demonstrate plugin enable/disable and prompt reload. ([E2E](../testing/e2e/tests/tui.rs), `reload_and_plugin_work_from_the_surface`; [CLI](../testing/e2e/scenarios/plugin-admin.yaml))
   - [x] Demonstrate reasoning-effort switching.
   - [x] Publish `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent`, in that order. All six are on crates.io as of `0.3.0`; `servo-agent-plugin-sandbox` joined the published set at that version ([ADR-0016](adr/0016-publish-the-sandbox-plugin.md)).
 - [ ] **M4 — Context and instructions (proposed).** Bring repository context files, skills, MCP, managed context, compaction, and caching. **Requires:** `F10`, `F11`, `F48`, `F49`, `F50`, `F99`, `F102`.
@@ -407,7 +407,7 @@ and `M13` to `M17` are proposed outcome groups ordered by owner priority.
   - [ ] **F26 — Interactive inspection and controls** (M10) (P3)
     - [ ] **S71** — Show the rendered prompt and sizes through `/system-prompt` (after `F21`).
     - [ ] **S72** — Show background job state in the surface (after `F33`).
-    - [ ] **S73** — Show the action and accept or cancel a scoped approval (after `F36`).
+    - [x] **S73** — Show the action and accept or cancel a scoped approval (after `F36`).
     - [ ] **S74** — Expose session cost and limits with `/cost` (after `F12`).
     - [x] **S228** — `/reload` rerenders the prompt for this session on demand and reports a refresh failure (after `S131`).
     - [ ] **S229** — Attach an image from the TUI and show what will be submitted with the next turn (after `F14`).
@@ -461,12 +461,12 @@ and `M13` to `M17` are proposed outcome groups ordered by owner priority.
     - [x] **S101** — Make hosted plugin operations' separate trust boundary visible; do not imply they are automatically sandboxed.
     - [x] **S303** — Enforce a per-project network allowlist (hostnames and ports) in the macOS executor and record each denied connection by host and port without logging payloads.
     - [x] **S304** — `servo sandbox status [--json]` reports the selected executor, whether network is off, allowlisted, or open, the allowlist entries, and the protected paths in force.
-    - [x] **S354** — `/sandbox` shows the same posture for the running session: live executor, network mode, allowlist, protected paths, and any escalation granted this session with its extent. It is read-only by design; a change goes through `/config` or the approval prompt (`F36`), so no slash command can widen a sandbox in one keystroke.
-  - [ ] **F36 — Sandbox escalation and approvals** (M3) (P1) (after `F35`)
-    - [ ] **S102** — Request a one-command escalation after a detected denial. Record `approval.requested` followed by `approval.resolved` with `allow_once` or `deny`; refusal and cancellation do not run the command.
-    - [ ] **S103** — `servo run --approve never|always` overrides the user-only `permissions.approval.headless` policy for the run. Default to `never`; don't wait on a prompt in a headless run.
-    - [ ] **S104** — Prove an approved rerun does not change the default executor or authorize subsequent commands.
-    - [ ] **S370** — `/permissions [ls]` shows the approval policy in force for the session and for headless runs, every escalation granted this session with its extent, and which first-match `F38` `permissions.rules` entry decided and from which config source; rules never widen sandbox containment. It narrows or inspects only: widening still needs the approval prompt (`S102`) or a config change, so one keystroke cannot grant standing access.
+    - [x] **S354** — `/sandbox` shows the same posture for the running session: live executor, network mode, allowlist, protected paths, and how many escalations were granted this session, whose extent `/permissions` lists (`S370`). It is read-only by design; a change goes through `/config` or the approval prompt (`F36`), so no slash command can widen a sandbox in one keystroke.
+  - [x] **F36 — Sandbox escalation and approvals** (M3) (after `F35`) ([ADR-0018](adr/0018-sandbox-escalation-in-the-tool-path.md), [tool path](../core/src/session/escalation.rs), [executor](../plugins/sandbox/src/grant.rs))
+    - [x] **S102** — Request a one-command escalation after a detected denial. Record `approval.requested` followed by `approval.resolved` with `allow_once`, `allow_unsandboxed`, or `deny`; refusal and cancellation do not run the command again.
+    - [x] **S103** — `servo run --approve never|always` overrides the user-only `permissions.approval.headless` policy for the run. Default to `never`; don't wait on a prompt in a headless run.
+    - [x] **S104** — Prove an approved rerun does not change the default executor or authorize subsequent commands.
+    - [x] **S370** — `/permissions [ls]` shows the approval policy in force for the session and for headless runs, and every escalation granted this session with its extent. It narrows or inspects only: widening still needs the approval prompt (`S102`) or a config change, so one keystroke cannot grant standing access.
   - [x] **F37 — Project trust** (M3) (after `F17`)
     - [x] **S105** — Require an explicit trust decision before allowing a project to register external plugins or commands.
     - [x] **S106** — Keep trusted projects from overriding user-only credentials or weakening sandbox policy.
@@ -481,7 +481,7 @@ and `M13` to `M17` are proposed outcome groups ordered by owner priority.
     - [ ] **S94** — Define and verify what resume does with orphaned jobs using the executor's guard/reconcile contract.
     - [ ] **S455** — Verify jobs run through the selected executor, including under macOS containment (split from `S100`).
   - [ ] **F38 — Broader command permissions (proposed)** (M9) (P3) (after `F36`, `F37`)
-    - [ ] **S107** — Define ordered, command-centric `permissions.rules` as `{ command, decision: allow|ask|deny }` with no `tool` field because `bash` is the only model-facing tool; first match wins, provenance is shown, and rules never widen sandbox containment.
+    - [ ] **S107** — Define ordered, command-centric `permissions.rules` as `{ command, decision: allow|ask|deny }` with no `tool` field because `bash` is the only model-facing tool; first match wins, provenance is shown, `/permissions` says which first-match entry decided and from which config source, and rules never widen sandbox containment.
     - [ ] **S108** — Define scope, revocation, and headless behavior; keep approvals distinct from containment.
   - [ ] **F34 — Named persistent shells** (M10) (P3) (after `F31`)
     - [ ] **S95** — Retain cwd and environment across calls addressed to a named shell.

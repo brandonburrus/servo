@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publish the seven ADR-0013, ADR-0016, and ADR-0019 crates in dependency order.
+# Publish the seven ADR-0013, ADR-0016, and ADR-0020 crates in dependency order.
 #
 # The release skill runs this from a clean, synced main checkout using local
 # cargo credentials (the cargo credential store or CARGO_REGISTRY_TOKEN). Reruns

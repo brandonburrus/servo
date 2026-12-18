@@ -9,12 +9,30 @@
   rule files under `context_files.rule_files` in four modes (always, glob,
   described, manual). Context files load even when project trust is declined.
 - Made config keys and plugin ids underscore-joined
-  ([ADR-0018](adr/0018-underscore-config-keys-and-plugin-ids.md)): the id shape
+  ([ADR-0019](adr/0019-underscore-config-keys-and-plugin-ids.md)): the id shape
   in `Manifest::is_valid_id` is a breaking SDK contract change that affected no
   shipped id; command, slash, and frontend names stay hyphenated.
 - Made `servo-agent-plugin-context-files` the seventh published crate
-  ([ADR-0019](adr/0019-publish-the-context-files-plugin.md)), between
+  ([ADR-0020](adr/0020-publish-the-context-files-plugin.md)), between
   `servo-agent-plugin-sandbox` and `servo-agent` in the publish order.
+- Closed `M3`: the last two exit-gate items, the approval-gated escalation and
+  plugin enable/disable with reload, are checked against the real-binary TUI
+  E2E tests, and the milestone drops its `proposed` marker.
+- The `macos` executor lets a linked worktree commit (its own git directory and
+  the shared objects, refs, logs, and packed refs), and write-denies every
+  other worktree's configuration and pointers. Updated
+  [ADR-0015](adr/0015-macos-containment-policy-and-egress.md) and the executors
+  spec.
+- Implemented sandbox escalation and approvals (`F36`, `S102`, `S103`, `S104`,
+  `S370`, `S73`, [ADR-0018](adr/0018-sandbox-escalation-in-the-tool-path.md)):
+  a command the sandbox refused is recorded as `approval.requested` and
+  `approval.resolved`, answered by the person or the headless policy
+  (`permissions.approval.headless`, `servo run --approve`), and rerun at most
+  once with a narrow grant or unsandboxed. The `macos` executor reads refusals
+  from the kernel log, the TUI adds the approval box and `/permissions`, and
+  `sandbox.network.mode = "open"` now resolves host names. Updated the
+  executors, protocols, plugin, sessions, agent loop, config, surfaces, quality,
+  and extensions specs, the PRD, architecture, and roadmap.
 - Tightened the roadmap's wording without changing any ID, status, or
   dependency: the preamble became a short reading guide, and the long delivered
   slices keep their contract and drop rationale that `DESIGN.md` and the

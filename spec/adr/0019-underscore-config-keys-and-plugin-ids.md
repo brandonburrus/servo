@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0018: Config keys and plugin ids use underscores"
+title: "ADR-0019: Config keys and plugin ids use underscores"
 description: Plugin ids become underscore-joined words because a plugin id is a top-level config key, and every other config key is underscore-separated.
 tags: [spec, adr, config]
 status: draft
 generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-17T00:00:00Z" }
 ---
 
-# ADR-0018: Config keys and plugin ids use underscores
+# ADR-0019: Config keys and plugin ids use underscores
 
 **Status**: Proposed
 **Date**: 2026-12-17
@@ -84,7 +84,7 @@ Config keys and plugin ids are lower-case words joined by single underscores.
   hyphens for typed names. The boundary is stated in the config and plugin
   system specs so it is not rediscovered per plugin.
 - **Follow-ups:** `F48` ships the first multi-word id, `context_files`.
-  [ADR-0019](0019-publish-the-context-files-plugin.md) covers publishing it.
+  [ADR-0020](0020-publish-the-context-files-plugin.md) covers publishing it.
 
 ## Revisit When
 
@@ -94,4 +94,4 @@ Config keys and plugin ids are lower-case words joined by single underscores.
 
 ## Related
 
-[ADR-0002](0002-compile-time-plugins-then-jsonrpc.md) · [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0019](0019-publish-the-context-files-plugin.md) · [Tech spec: Configuration](../tech/config.md) · [Tech spec: Plugin system](../tech/plugin-system.md) · [Roadmap: F48](../ROADMAP.md)
+[ADR-0002](0002-compile-time-plugins-then-jsonrpc.md) · [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0020](0020-publish-the-context-files-plugin.md) · [Tech spec: Configuration](../tech/config.md) · [Tech spec: Plugin system](../tech/plugin-system.md) · [Roadmap: F48](../ROADMAP.md)

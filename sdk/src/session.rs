@@ -17,7 +17,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::protocol::{Event, SessionId, SessionSnapshot, TurnId, TurnReason};
+use crate::protocol::{
+    ApprovalDecision, ApprovalId, ApprovalPolicy, Event, SessionId, SessionSnapshot, TurnId,
+    TurnReason,
+};
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 
@@ -171,6 +174,23 @@ pub trait SessionHandle: Send + Sync {
     /// nothing rather than guessing; a live session reports its executor's posture.
     fn sandbox(&self) -> Option<crate::SandboxPosture> {
         None
+    }
+
+    /// How this session answers approval requests, when the handle can say.
+    fn approval_report(&self) -> Option<ApprovalReport> {
+        None
+    }
+
+    /// Answer the pending request named `approval_id`. A request that is not
+    /// pending is refused, so a late or repeated answer grants nothing.
+    async fn resolve_approval(
+        &self,
+        approval_id: &ApprovalId,
+        _decision: ApprovalDecision,
+    ) -> Result<()> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot resolve approval {approval_id}"
+        )))
     }
 
     /// Start a child, run its task, and hand back the handle that drives it.
@@ -337,6 +357,15 @@ pub struct ReasoningInfo {
     pub effort: Option<String>,
     /// The levels the model offers, as configured.
     pub supported: Vec<String>,
+}
+
+/// Who answers a session's approval requests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ApprovalReport {
+    /// Whether a person is asked. When not, `headless` answers.
+    pub asks: bool,
+    /// The policy for runs with nobody to ask, child sessions included.
+    pub headless: ApprovalPolicy,
 }
 
 /// The model a session is asking now.

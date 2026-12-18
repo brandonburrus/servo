@@ -102,7 +102,7 @@ the current root-relative path.
   with `cratesPublished: true` links to the version-pinned docs.rs API docs.
 
 The archive is immutable once written. The `release` skill at
-`.agents/skills/release/SKILL.md` runs this flow as part of its release PR, then
+`.claude/skills/release/SKILL.md` runs this flow as part of its release PR, then
 publishes the crates and creates the GitHub Release after the PR merges. New
 releases follow the two-step flow documented in `docs/README.md`:
 `task docs:archive -- <outgoing>` writes

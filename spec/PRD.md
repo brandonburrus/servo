@@ -60,7 +60,8 @@ drawn in — a terminal system with no browser or mobile conventions, because th
 the only surfaces that ship.
 
 macOS workspace containment is the default on macOS, with network off by
-default; explicit escalation is planned (`F36`). Spend and length limits and automatic
+default; a command the sandbox refused can be run once more with the owner's
+approval (`F36`). Spend and length limits and automatic
 compaction stay out of core: each is a plugin (`F12`, `F11`) that does nothing
 unless it is installed and configured, so an unconfigured install has no cap and
 never compacts on its own. OTLP tracing is opt-in and only for user-configured

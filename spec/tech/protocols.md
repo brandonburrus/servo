@@ -98,13 +98,15 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 | `turn.finished` | yes | `turn_id`, `reason` (`completed`\|`interrupted`\|`error`\|`stopped`), `stopped_by?` {`plugin`, `reason`} |
 | `child.spawned` | yes | `child_id`, `kind` (`child`\|`fork`), `spec` |
 | `context.edit` | yes | Planned: `op` (`drop`\|`summarize`\|`pin`\|`unpin`), `msg_ids`, `text?` |
-| `approval.requested` | yes | Planned: `approval_id`, `kind`, `detail` |
-| `approval.resolved` | yes | Planned: `approval_id`, `decision` (`allow_once`\|`deny`), `by` (`user`\|`policy`) |
+| `approval.requested` | yes | `approval_id`, `call_id`, `kind` (`sandbox.escalation`), `detail` {`exit_code?`, `denials` [{`operation`, `target`}], `grant?` {`write?`, `network?`}} |
+| `approval.resolved` | yes | `approval_id`, `decision` (`allow_once`\|`allow_unsandboxed`\|`deny`), `by` (`user`\|`policy`) |
 | `plugin.error` | yes | `plugin`, `point`, `message` |
 | `plugin.event` | yes | `plugin`, `kind`, `data` (opaque; namespaced by plugin) |
 | `warning` | yes | `code`, `message` |
 
-`plugin.event` is the session-visible notification a plugin emits about its own domain. The `sandbox` plugin's `macos` executor emits `{ plugin: "sandbox", kind: "network.denied", data: { ts_ms, session_id?, command_id?, host, port, reason } }` when the egress broker refuses a destination; destination host, reason, and `command_id` are redacted before the session commits the event, and the same redacted metadata is appended as JSONL to host-wide `<servo_home>/logs/network-denials.jsonl` (a `0600` file in a real `0700` directory opened without following symlinks, `event: "sandbox.network.denied"`). If that append fails, the broker emits a `warning` event with code `sandbox.audit` carrying a redacted message instead of discarding the failure. No request or response content is recorded. The event is metadata only: reading it does not grant escalation (`F36`).
+`plugin.event` is the session-visible notification a plugin emits about its own domain. The `sandbox` plugin's `macos` executor emits `{ plugin: "sandbox", kind: "network.denied", data: { ts_ms, session_id?, command_id?, host, port, reason } }` when the egress broker refuses a destination; destination host, reason, and `command_id` are redacted before the session commits the event, and the same redacted metadata is appended as JSONL to host-wide `<servo_home>/logs/network-denials.jsonl` (a `0600` file in a real `0700` directory opened without following symlinks, `event: "sandbox.network.denied"`). If that append fails, the broker emits a `warning` event with code `sandbox.audit` carrying a redacted message instead of discarding the failure. No request or response content is recorded. The event is metadata only and grants nothing. The same `warning` code reports that the executor cannot read kernel refusals.
+
+`approval.requested` and `approval.resolved` record a request to rerun a `bash` call the sandbox refused ([executors](executors.md#escalation-on-denial)). `detail.grant` is the narrow grant on offer, absent when only an unsandboxed run would get past the denials; `network` is `"open"` or `{"hosts": ["host:port"]}`. Both are persisted and neither adds a message.
 
 `ContentPart` is `{"type":"text","text":…}`. The image form
 `{"type":"image","media_type":…,"blob":…}` is reserved for planned image input.
@@ -142,6 +144,7 @@ The default view (`core.identity` policy) builds the request messages in log ord
 | `model.response` | `{role:"assistant", content: text, reasoning?, tool_calls}`. Reasoning is carried only when the reply had some, so a resume draws the thought the live turn drew and the next request can echo it back. Tool calls are dropped when `interrupted` and the call never got a `tool.started`, in which case the synthesized result covers it. |
 | `tool.finished` / `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`. A vetoed call's content is `denied by <plugin>: <reason>`. |
 | `tool.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running when a `command.reaped` record says it was still there. |
+| `approval.requested` / `approval.resolved` | Nothing: the call's result carries what the model is told. The snapshot lists each request with its resolution. |
 | `command.invoked` / `command.finished` | Nothing: an invocation is a record of a plugin command, not a message. A resume writes the missing `command.finished` (exit code 1) before the synthesized `tool.finished` of the call that hosted it. |
 | `reasoning.changed` | Nothing: reasoning effort is request metadata, not a message. The next request carries it as `model.request.reasoning_effort` when one is in force. |
 
@@ -200,7 +203,7 @@ stdin/stdout. The plugin's stderr goes to `~/.servo/logs`.
 | `session.spawn_child` | `SessionHandle::spawn` → `{child_id}` |
 | `session.fork` | Pending `S246`; no `SessionHandle::fork` method exists yet |
 | `session.send` / `session.wait_idle` / `session.snapshot` / `session.interrupt` | Same-named handle methods, on children the plugin created |
-| `session.request_approval` | `SessionHandle::request_approval` |
+| `session.request_approval` | Pending `S248`; `SessionHandle` reports the policy and resolves a pending request but has no method that makes one |
 | `ui.print` | `FrontendServices::print` during `slash.run` |
 
 Timeouts: `hook.call` 5s, `initialize` 10s. Other calls have no host timeout because commands carry the model's bash timeout. If the plugin crashes, the host disables its contributions for the process lifetime. In-flight command invocations get exit 1 with `servo: plugin <id> exited`.

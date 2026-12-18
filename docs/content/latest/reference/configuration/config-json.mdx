@@ -17,7 +17,7 @@ Later layers override earlier ones, key by key:
 | 1 (lowest) | User file: `~/.servo/config.json` | Everything, including user-only keys. |
 | 2 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys; `sandbox` may only narrow the user's policy, and plugin and built-in blocks apply only when the canonical project root is trusted. Nearer files override farther ones. Outside a repository only the working directory is checked. |
 | 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` | See [Environment Variables](/reference/configuration/environment-variables/). `SERVO_API_KEY_ENV` overrides either provider key source. |
-| 4 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, and `--bash-verbosity LEVEL` on `servo run` | The default model role, the reasoning effort override, or the command block verbosity (`description`, `command`, `output`). |
+| 4 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, and `--approve never\|always` on `servo run` | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), or the headless approval policy. |
 
 `SERVO_CONFIG` replaces the user file path. `SERVO_HOME` replaces `~/.servo`
 for config, sessions, history, logs, and the project trust store
@@ -54,6 +54,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 | `logging` | Yes | object | `level: "info"`, `include_content: false` |
 | `experimental` | Yes | object | reserved |
 | `trust` | Yes | object | `deny_behavior: "quit"` |
+| `permissions` | Yes | object | `approval.headless: "never"` |
 | `<plugin id>` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | host-owned `disabled`, `hook_timeout_s`; plugin-owned settings |
 
 A top-level key that is neither a core key nor an installed plugin id is an
@@ -223,6 +224,23 @@ configured user config file and history, with absent paths still protected), and
 whether hosted commands fall outside containment. An executor that does not
 override `posture()` reports `open` with empty rules, and `none` reports `open`
 with the workspace and no hosted boundary outside containment.
+
+## `permissions`
+
+`permissions` is user-only; project layers reject every key under it.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `approval.headless` | `never` \| `always` | `"never"` | How a request to [rerun a command the sandbox refused](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command) is answered when there is nobody to ask: `servo run` and child sessions. `always` reruns once with the narrow grant when one exists and never unsandboxed. `servo run --approve` overrides it for one run. |
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": { "approval": { "headless": "never" } }
+}
+```
+
+`permissions.rules` is not accepted, and neither is any other key under
+`permissions`.
 
 ## `bash`
 

@@ -13,17 +13,21 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use servo_agent_sdk::{
+    ApprovalReport, BashCall, BashOutput, ContextPolicy, EndReason, Error, HookEvent,
+    IdentityContextPolicy, NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook,
+    ReloadReport, Result, SandboxPosture, SlashCommand,
+};
+use servo_agent_sdk::{
     BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint,
     Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, ReapOutcome, ReasoningEffort,
     ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, StoppedBy, ToolCall, ToolCallDelta,
     ToolDefinition, TurnId, TurnReason, Usage,
 };
-use servo_agent_sdk::{
-    BashCall, BashOutput, ContextPolicy, EndReason, Error, HookEvent, IdentityContextPolicy,
-    NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook, ReloadReport, Result,
-    SandboxPosture, SlashCommand,
-};
 use tokio_util::sync::CancellationToken;
+
+mod escalation;
+
+pub(crate) use escalation::Approvals;
 
 use crate::child::{ModelSelector, ReasoningSelector};
 use crate::config::ReasoningProfile;
@@ -139,6 +143,9 @@ pub struct SessionRefresh {
     pub dispatcher: Option<Arc<Dispatcher>>,
     /// Rebuilt slash commands for the active surface.
     pub slash_commands: Vec<Arc<dyn SlashCommand>>,
+    /// Who answers approval requests from now on, when the reloaded config says
+    /// differently from what the session started with.
+    pub approval: Option<ApprovalReport>,
     /// What the host would have warned about had it started a session on what it
     /// rebuilt.
     pub warnings: Vec<String>,
@@ -442,6 +449,8 @@ impl Identity {
 /// the `transcript` here is the same log folded forward, kept so a round does not
 /// re-read it.
 pub struct Session {
+    /// Who answers when a refused command asks to run again.
+    approvals: Arc<Approvals>,
     settings: SessionSettings,
     prompt: Prompt,
     prompt_sha256: Sha256Hex,
@@ -542,6 +551,7 @@ impl Session {
         }
         Self {
             hooks: chain_for(&settings, emitter.clone()),
+            approvals: Arc::default(),
             redaction: RedactionBoundary::default(),
             settings,
             prompt,
@@ -697,6 +707,7 @@ impl Session {
         let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], true);
         let mut session = Self {
             hooks: chain_for(&settings, emitter.clone()),
+            approvals: Arc::default(),
             redaction: RedactionBoundary::default(),
             settings,
             prompt,
@@ -1042,6 +1053,16 @@ impl Session {
         self.selector = Some(selector.clone());
     }
 
+    /// Say who answers this session's approval requests. Until then nobody is
+    /// asked and every request is refused.
+    pub fn set_approvals(&mut self, report: ApprovalReport) {
+        self.approvals = Arc::new(Approvals::new(report));
+    }
+
+    pub(crate) fn approvals(&self) -> Arc<Approvals> {
+        Arc::clone(&self.approvals)
+    }
+
     /// Install the host's redaction boundary.
     ///
     /// The callers that compose plugins apply [`RedactionBoundary::redact_prompt`]
@@ -1226,6 +1247,9 @@ impl Session {
         self.settings.hook_timeouts = refresh.hook_timeouts;
         self.settings.api = refresh.api;
         self.settings.executor = refresh.executor;
+        if let Some(report) = refresh.approval {
+            self.approvals.set_report(report);
+        }
         if withdrawn {
             self.remember_reasoning(&None);
         }
@@ -2278,22 +2302,27 @@ impl Session {
             emitter: &self.emitter,
             call_id: call_id.clone(),
         };
-        let outcome = self
-            .shell
-            .run_with(
-                ShellCall {
-                    call_id: call_id.as_str(),
-                    command: &args.command,
-                    dir: args.dir.as_deref(),
-                    timeout_s: args.timeout,
-                },
-                cancel,
-                Some(&tap),
-            )
-            .await;
+        let call = ShellCall {
+            call_id: call_id.as_str(),
+            command: &args.command,
+            dir: args.dir.as_deref(),
+            timeout_s: args.timeout,
+            grant: None,
+        };
+        let mut outcome = self.shell.run_with(call, cancel, Some(&tap)).await;
+        let mut note = None;
+        if let Ok(refused) = &outcome
+            && !refused.denials.is_empty()
+            && !cancel.is_cancelled()
+        {
+            let refused = refused.clone();
+            let escalated = self.escalate(&call_id, call, refused, cancel, &tap).await;
+            outcome = escalated.outcome;
+            note = Some(escalated.note);
+        }
 
         let (payload, content) = match outcome {
-            Ok(outcome) => self.ran(&call_id, outcome, cancel).await,
+            Ok(outcome) => self.ran(&call_id, outcome, note.as_deref(), cancel).await,
             Err(error) => {
                 let mut note = error.to_string();
                 if let Some(pass) = self.redaction.pass() {
@@ -2334,9 +2363,15 @@ impl Session {
         &self,
         call_id: &CallId,
         outcome: Outcome,
+        note: Option<&str>,
         cancel: &CancellationToken,
     ) -> (EventPayload, String) {
         let mut output = self.after_hooks(call_id, &outcome, cancel).await;
+        // Ahead of the output, and before redaction, which covers it too. The
+        // byte and line counts stay the command's own.
+        if let Some(note) = note {
+            output.text = format!("{note}\n{}", output.text);
+        }
         // Mandatory host redaction runs after the hooks and independently of turn
         // cancellation: a cancelled turn skips `ToolAfter`, but the command's
         // output is still committed to `tool.finished` and the transcript.
@@ -3183,6 +3218,7 @@ mod tests {
                     command: "for i in $(seq 1 100); do echo line $i; done",
                     dir: None,
                     timeout_s: Some(30),
+                    grant: None,
                 },
                 &CancellationToken::new(),
             )
@@ -5048,6 +5084,7 @@ mod tests {
                 command: "printf 'a\\nb\\n'",
                 dir: None,
                 timeout_s: Some(30),
+                grant: None,
             },
             &CancellationToken::new(),
             Some(&tap),
@@ -5913,6 +5950,7 @@ mod tests {
                 env: Vec::new(),
                 stdin: servo_agent_sdk::Stdin::Null,
                 command_id: None,
+                grant: None,
             })
             .expect("the command starts");
         let record = records
@@ -8235,6 +8273,7 @@ mod tests {
             commands: Vec::new(),
             dispatcher: None,
             slash_commands: Vec::new(),
+            approval: None,
             warnings: Vec::new(),
             on_commit: None,
         }
@@ -8326,6 +8365,47 @@ mod tests {
         let recorded = serde_json::to_string(&fanout.committed()).expect("events serialize");
         assert!(recorded.contains("[redacted]"), "{recorded}");
         assert!(!recorded.contains("resolved-key"), "{recorded}");
+    }
+
+    /// Revoking `always` in config and reloading has to stop the next request
+    /// from being approved on the old policy.
+    #[tokio::test]
+    async fn a_reload_changes_who_answers_the_requests_that_follow() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let mut session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(Keeps::default())),
+        );
+        let always = servo_agent_sdk::ApprovalReport {
+            asks: false,
+            headless: servo_agent_sdk::ApprovalPolicy::Always,
+        };
+        session.set_approvals(always);
+        let handle = session.approvals();
+        let path = cwd.path().to_path_buf();
+        let never = servo_agent_sdk::ApprovalReport {
+            headless: servo_agent_sdk::ApprovalPolicy::Never,
+            ..always
+        };
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&path, reload_prompt("after"));
+            fresh.approval = Some(never);
+            Ok(fresh)
+        })));
+
+        session.reload().await.expect("the reload succeeds");
+
+        assert_eq!(
+            handle.report(),
+            never,
+            "the handle a frontend holds sees it"
+        );
     }
 
     #[tokio::test]

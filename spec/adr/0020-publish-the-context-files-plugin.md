@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0019: Publish the context files plugin as the seventh crate"
+title: "ADR-0020: Publish the context files plugin as the seventh crate"
 description: Publish servo-agent-plugin-context-files alongside the ADR-0016 crates because the CLI links it unconditionally.
 tags: [spec, adr]
 status: draft
 generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-17T00:00:00Z" }
 ---
 
-# ADR-0019: Publish the context files plugin as the seventh crate
+# ADR-0020: Publish the context files plugin as the seventh crate
 
 **Status**: Proposed
 **Date**: 2026-12-17
@@ -93,4 +93,4 @@ Publish `servo-agent-plugin-context-files` as the seventh crate, keeping the
 
 ## Related
 
-[ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0016](0016-publish-the-sandbox-plugin.md) · [ADR-0018](0018-underscore-config-keys-and-plugin-ids.md) · [Tech spec: Quality gates and release](../tech/quality.md#rollout-and-observability) · [Roadmap: F48](../ROADMAP.md)
+[ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0016](0016-publish-the-sandbox-plugin.md) · [ADR-0019](0019-underscore-config-keys-and-plugin-ids.md) · [Tech spec: Quality gates and release](../tech/quality.md#rollout-and-observability) · [Roadmap: F48](../ROADMAP.md)

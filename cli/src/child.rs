@@ -9,7 +9,7 @@
 //! child's last reply, and the full account of what it did is in its own log.
 
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::style;
 use async_trait::async_trait;
@@ -20,6 +20,7 @@ use servo_agent_core::{
     ReasoningSelector, RetryPolicy, Session, SessionSettings, SessionStore, commands_from,
     granted_from,
 };
+use servo_agent_sdk::{ApprovalPolicy, ApprovalReport};
 use servo_agent_sdk::{
     ChildSpec, CommandFilter, Error, ReasoningInfo, RegisteredCommand, Result as PluginResult,
     SessionHandle,
@@ -59,10 +60,20 @@ pub(crate) struct ChildSessions {
     /// How the parent treated project config, so a child in the same untrusted
     /// workspace skips it too instead of demanding a second trust decision.
     policy: ProjectConfigPolicy,
+    /// The parent's headless policy. A child has nobody to ask, and its own
+    /// directory's config must not answer for the person who started the run.
+    headless: HeadlessPolicy,
 }
+
+/// The headless policy of the run, shared with whatever reloads its config so
+/// that children started afterwards follow it.
+pub(crate) type HeadlessPolicy = Arc<Mutex<ApprovalPolicy>>;
 
 impl ChildSessions {
     /// The factory every session in this process builds its children with.
+    // Each argument is one thing the whole process shares; a bundle struct would
+    // only rename them at the one call site.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         store: SessionStore,
         children: Children,
@@ -70,6 +81,7 @@ impl ChildSessions {
         telemetry: TelemetryCell,
         logging: LoggingCell,
         policy: ProjectConfigPolicy,
+        headless: HeadlessPolicy,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
@@ -78,6 +90,7 @@ impl ChildSessions {
             telemetry,
             logging,
             policy,
+            headless,
         })
     }
 }
@@ -295,6 +308,13 @@ impl ChildSessions {
         };
         let mut session = Session::start(settings, prompt, provider, shell, emitter);
         session.set_redaction(redaction);
+        session.set_approvals(ApprovalReport {
+            asks: false,
+            headless: *self
+                .headless
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        });
         session.share_model(&selector);
         session.share_reasoning(&reasoning_selector);
         session.share_identity(&identity);

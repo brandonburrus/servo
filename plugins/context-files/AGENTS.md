@@ -63,5 +63,5 @@ the slices are `S132`, `S441`, `S442`, and `S456` in `spec/ROADMAP.md`.
 - Sibling `secrets` owns redaction and the priority-100 `tool_after` hook this
   plugin is ordered against. It is otherwise independent of `secrets`,
   `sandbox`, and `jobs`.
-- Published crate (ADR-0019); a change to its published surface follows the
+- Published crate (ADR-0020); a change to its published surface follows the
   `release` skill.

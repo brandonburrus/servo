@@ -219,3 +219,21 @@ fn disabling_the_context_files_plugin_keeps_the_repository_out_of_the_prompt() {
 fn a_resumed_session_does_not_attach_a_context_file_its_transcript_already_shows() {
     common::run("context-files-resume");
 }
+
+// Sandbox refusals are read from the macOS log, so these need the real thing.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_refused_command_is_not_rerun_without_a_policy_that_allows_it() {
+    common::run("escalation-refused");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_approved_rerun_gets_past_the_sandbox() {
+    common::run("escalation-approved");
+}
+
+#[test]
+fn neither_an_agent_nor_a_project_can_widen_approval() {
+    common::run("escalation-guards");
+}

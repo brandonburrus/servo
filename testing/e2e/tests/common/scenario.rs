@@ -248,4 +248,6 @@ pub struct EventExpect {
     pub kind: String,
     /// The `reason` field's value, for the events that have one.
     pub reason: Option<String>,
+    /// The `decision` field's value, on `approval.resolved`.
+    pub decision: Option<String>,
 }

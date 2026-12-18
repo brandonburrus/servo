@@ -19,10 +19,11 @@ A session is a directory and its event log is the truth. `meta.json` is a cache 
 The `SessionHandle` trait is the only way to drive a session. The TUI, the headless runner, and plugins use it; the planned `serve` frontend uses the same boundary ([ADR-0003](../adr/0003-fixed-loop-drivable-sessions.md)).
 
 The trait has two halves: what a command in a session asks for (`spawn`, `ask`), and what a
-frontend drives with (`send`, `subscribe`, `snapshot`, `interrupt`, `wait_idle`, `reasoning`, `set_reasoning`, `set_model`).
+frontend drives with (`send`, `subscribe`, `snapshot`, `interrupt`, `wait_idle`, `reasoning`, `set_reasoning`, `set_model`, `approval_report`,
+`resolve_approval`).
 The signatures and the rules behind them are in
-[tech/plugin-system.md](plugin-system.md#session-api); fork and approval
-methods are planned, not methods on today's handle.
+[tech/plugin-system.md](plugin-system.md#session-api). Fork, and a method that
+requests an approval (`S248`), are planned, not methods on today's handle.
 
 `SessionManager` (`create`, `resume`, `list`, `models`, `close`) is handed to frontends and to
 plugins that need top-level sessions. `servo-agent` implements it once, over the same assembly
@@ -125,6 +126,7 @@ How later features map onto the API (validation of "zero loop changes"):
 3. Read `meta.json`, and scan `events.jsonl`. The index is read here and not before, because step 2 does not need it; a directory whose index is missing or names another session is rebuilt from the log, and one whose log holds no `session.created` is not a session at all, so the resume fails here with nothing left to reconcile. An incomplete final record (no trailing newline) is torn: truncate the file to the last good offset and record the dropped byte count. A complete record that fails to parse is corruption, not a torn tail: the open fails and the log is left untouched rather than truncated. The truncation offset, the length of the torn tail, and the new running total are written to `dropped` in the session directory (temp file plus rename) before the `set_len`, not after it, because the truncation destroys the only evidence of how long the tail was: a crash between the two would otherwise leave a log that lost bytes and a sidecar that never said how many. The recorded offset and length are what make a retried scan idempotent — a record naming the tail this scan found has already counted it, so it is not counted again, and a record holding a single bare number predates the offset and counts for no tail. Once the truncation succeeds the offset and length are cleared and only the total is kept, because the bytes they named are gone: the identity is written for the truncation it describes, never left behind as a claim about a tail a later scan might find. The sidecar survives so the loss outlives this process: an open that truncates nothing still reports what the sidecar holds, and the sidecar is removed only after the `session.resumed` record that carries the count is appended and synced. Because this runs after step 2, a log this process cannot read costs the resume its history, not the command the killed process left running.
 4. Fold the events.
 5. If the last turn has no `turn.finished`:
+   - append `approval.resolved{decision: "deny", by: "policy"}` for each unanswered `approval.requested`, ahead of the results; the result of the call that was waiting says the request was never answered, so the command was not rerun
    - append `tool.finished{interrupted}` for each started-but-unfinished call
    - append synthetic results for each unexecuted tool call
    - append `turn.finished{reason:"interrupted"}`
