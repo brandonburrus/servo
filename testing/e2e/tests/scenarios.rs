@@ -204,3 +204,13 @@ fn the_reasoning_level_is_sent_overridden_carried_and_refused() {
 fn a_model_with_no_reasoning_levels_is_sent_none_and_refuses_one() {
     common::run("reasoning-unsupported");
 }
+
+#[test]
+fn context_files_reach_the_prompt_and_nested_ones_attach_once() {
+    common::run("context-files");
+}
+
+#[test]
+fn disabling_the_context_files_plugin_keeps_the_repository_out_of_the_prompt() {
+    common::run("context-files-disabled");
+}

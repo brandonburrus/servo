@@ -1282,7 +1282,7 @@ mod tests {
     impl servo_agent_sdk::Plugin for PromptLeaker {
         fn manifest(&self) -> Manifest {
             Manifest::new(
-                "prompt-leaker",
+                "prompt_leaker",
                 "0.0.0",
                 "leaks a configured secret in a block",
             )

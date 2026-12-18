@@ -3,6 +3,7 @@ resolver = "3"
 members = [
   "cli",
   "core",
+  "plugins/context-files",
   "plugins/jobs",
   "plugins/sandbox",
   "plugins/secrets",
@@ -30,6 +31,7 @@ servo-agent-sdk = { path = "sdk", version = "0.4.0" }
 servo-agent-testkit = { path = "testing/testkit", version = "0.4.0" }
 servo-agent-tui = { path = "plugins/tui", version = "0.4.0" }
 servo-agent-fixture-plugin = { path = "testing/fixture-plugin", version = "0.4.0" }
+servo-agent-plugin-context-files = { path = "plugins/context-files", version = "0.4.0" }
 servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.4.0" }
 servo-agent-plugin-sandbox = { path = "plugins/sandbox", version = "0.4.0" }
 
@@ -66,6 +68,10 @@ futures = { version = "0.3", default-features = false, features = ["std"] }
 # guessed from a counter or from the clock is the same as no token: anything in
 # the workspace can connect to the socket.
 getrandom = { version = "0.3", default-features = false }
+# Rule files attach by path pattern (`globs:`, `applyTo:`), the same patterns the
+# editors they come from use. `ignore`'s matcher, so `{a,b}` and `**` behave as
+# users of those tools expect; the `log` feature is dropped, nothing reads it.
+globset = { version = "0.4", default-features = false }
 insta = "1"
 # RFC 3339 timestamps and the prompt's date. Hand-rolling the calendar is the
 # kind of code that is right until it is not; `jiff` is the maintained clock and
@@ -147,6 +153,9 @@ unicode-width = "0.2"
 # and a test cannot quietly stop describing what its name says. This parser is
 # safe Rust: every other YAML crate for serde still carries `unsafe-libyaml`, the
 # archived machine translation of libyaml's C, which `cargo deny` refuses.
+# Which paths a bash command names. Splitting by hand mishandles quotes and
+# escapes, and a path inside quotes is the common case (`cat "my dir/file"`).
+shlex = "2"
 serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
 # The terminal surface is the one thing that only works under a real terminal:
 # testing it means a pty, and a pty needs `openpty`, which needs `unsafe`. The
