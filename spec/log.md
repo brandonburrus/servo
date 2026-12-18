@@ -2,6 +2,28 @@
 
 ## 2026-12-18
 
+- Delivered `F12`, the budgeting plugin (`S31`, `S32`, `S33`, `S373`, `S328`, `S329`,
+  [ADR-0025](adr/0025-publish-the-budgeting-plugin.md)), closing the `M15` exit-gate item
+  that enforces a budget plugin. Config reads explicit `pricing` (USD per million input
+  and output tokens, both required, user-only) under a provider and under a model, the
+  model's winning; the host hands the table to plugins as `HostContext::pricing()` and
+  the model in use as `SessionCtx::model()`. `servo-agent-plugin-budgeting`, the
+  eleventh published crate, counts `turns`, `requests`, `tokens`, and `cost` over the
+  whole session under `budgeting.limits`, rebuilding the totals from the session's own
+  `events.jsonl` so a resume cannot reset a cap, and stops a turn or request from a
+  hook. With `budgeting.predictive_stopping` (default on) a request whose estimated
+  input would cross `tokens` or `cost` is refused before it is sent; output is
+  unknowable, so a reply can still overshoot. A cost limit on a model with no price
+  warns and leaves the other limits enforced, and a log the plugin cannot read stops
+  the turn rather than lapsing the cap. A turn the plugin stops exits `4` from `servo run`
+  and the headless frontend (`TurnOutcome` gained `stopped_by` and became
+  `#[non_exhaustive]`), with the reason and how to resume on stderr. A trusted project
+  may tighten a budget but not loosen it, as with `sandbox`. `budgeting.reminder`
+  appends `[budget left: ...]` to a tool result every N requests, and `servo usage`
+  reports stored sessions by UTC day and model. Retargeted `S290` (`--max-turns`) to
+  `budgeting.limits.requests`, since a headless run is one Servo turn; it stays open
+  with `S74` and `S330`.
+
 - Delivered `F7`, durable user forks. `SessionStore::fork` copies a session's log up
   to a finished turn (any reason; the cut keeps what was committed after the turn
   until the next question) into a new depth-0 session in the same directory, with
