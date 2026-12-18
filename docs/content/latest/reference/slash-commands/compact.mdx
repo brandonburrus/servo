@@ -17,6 +17,14 @@ plugin, `/compact` is an unknown command.
 It takes no arguments. Given any, it prints that `/compact` takes none and does
 nothing.
 
+## Cancelling it
+
+While the summarizer is working the surface keeps drawing, and `Esc` or `Ctrl+C`
+cancels the command. It says `` `/compact` was cancelled; nothing was changed``: the
+summarizer is stopped, no `context.edit` is recorded, and the session carries on, so
+the next turn still sends every message and a later `/compact` works. Other keys
+typed while it runs are ignored, so they neither cancel it nor end up in the prompt.
+
 ## What it replaces
 
 `/compact` reads everything before the last turn that is not pinned and not

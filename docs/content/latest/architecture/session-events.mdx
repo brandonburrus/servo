@@ -61,7 +61,7 @@ The default view maps each event to at most one message:
 |---|---|
 | `session.created`, latest `session.reloaded`, latest `session.resumed` | The system message, pointing at the stored system prompt blob. |
 | `reasoning.changed` | No message. It updates the session's stored reasoning-effort override; an absent `reasoning_effort` clears it. |
-| `user.message` | A user message with its content parts. |
+| `user.message` | A user message with its content parts. A message steered into a running turn is the same message at the position it was committed. |
 | `model.response` | An assistant message with text, reasoning when present, and any tool calls. |
 | `tool.finished`, `tool.vetoed` | A tool result keyed by call ID. A vetoed call reads `denied by <plugin>: <reason>`. |
 | `approval.requested`, `approval.resolved` | No message. These record a request to rerun a refused command; the call's result tells the model what happened. |
@@ -113,6 +113,12 @@ A normal turn follows a fixed event sequence:
    `error`, or `stopped`.
 
 </Steps>
+
+A frontend can steer input into a turn that is running with
+`SessionHandle::steer`. Between rounds, after the results of the reply's calls,
+the loop commits it as a `user.message` with `steered: true` inside the same turn,
+and the next `model.request` carries it. The turn does not start over, and a
+resume rebuilds the same conversation from the log.
 
 Command invocations within the loop record `command.invoked` and
 `command.finished` with their own invocation IDs. They describe calls into

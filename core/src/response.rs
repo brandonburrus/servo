@@ -455,6 +455,7 @@ mod tests {
         seeded.emitter.commit(EventPayload::UserMessage {
             msg_id: MsgId::from("msg_user"),
             content: Vec::new(),
+            steered: false,
         });
 
         let error = super::response(&seeded.store, &seeded.id, seq).unwrap_err();

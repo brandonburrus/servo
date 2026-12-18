@@ -335,6 +335,11 @@ pub enum EventPayload {
     UserMessage {
         msg_id: MsgId,
         content: Vec<ContentPart>,
+        /// Delivered into a turn that was already running, rather than opening
+        /// one. Absent for the message that starts a turn, so a log written before
+        /// steering existed reads as it always did.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        steered: bool,
     },
     #[serde(rename = "turn.started")]
     TurnStarted { turn_id: TurnId },
@@ -637,12 +642,42 @@ mod tests {
             content: vec![ContentPart::Text {
                 text: "hello".to_owned(),
             }],
+            steered: false,
         };
         let line = serde_json::to_string(&Event::committed(1, "2026-12-09T10:00:00.000Z", payload))
             .unwrap();
         assert_eq!(
             line,
             r#"{"seq":1,"ts":"2026-12-09T10:00:00.000Z","type":"user.message","msg_id":"msg_1","content":[{"type":"text","text":"hello"}]}"#
+        );
+    }
+
+    /// A message that opened its turn writes exactly the line it always did, so
+    /// a log from before steering reads back unchanged.
+    #[test]
+    fn a_user_message_that_opened_its_turn_is_not_steered() {
+        let line = r#"{"type":"user.message","msg_id":"msg_1","content":[{"type":"text","text":"hello"}]}"#;
+        let EventPayload::UserMessage { steered, .. } = serde_json::from_str(line).unwrap() else {
+            panic!("a user message");
+        };
+        assert!(!steered, "an absent flag is a message that opened a turn");
+    }
+
+    /// The flag is written only when set, and survives a round trip.
+    #[test]
+    fn a_steered_user_message_says_so_and_round_trips() {
+        let payload = EventPayload::UserMessage {
+            msg_id: MsgId::from("msg_2"),
+            content: vec![ContentPart::Text {
+                text: "use the v2 api".to_owned(),
+            }],
+            steered: true,
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(json["steered"], true);
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            payload
         );
     }
 

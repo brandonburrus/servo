@@ -382,6 +382,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bstr"
+version = "1.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a680398c10c7bc0488067c4612226ea905a85f607134b69f3068d505d58c4214"
+dependencies = [
+ "memchr",
+ "serde_core",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1162,6 +1172,18 @@ dependencies = [
  "r-efi 7.2.0",
  "rand_core 0.10.1",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "globset"
+version = "0.4.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "71217a07f20b48b4938c14203b77b610f8a7fa6762c3f75394a10c5f31e5aee0"
+dependencies = [
+ "aho-corasick",
+ "bstr",
+ "regex-automata",
+ "regex-syntax",
 ]
 
 [[package]]
@@ -2789,7 +2811,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2801,6 +2823,7 @@ dependencies = [
  "servo-agent-core",
  "servo-agent-plugin-compaction",
  "servo-agent-plugin-context",
+ "servo-agent-plugin-context-files",
  "servo-agent-plugin-sandbox",
  "servo-agent-plugin-secrets",
  "servo-agent-sdk",
@@ -2812,7 +2835,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-core"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2841,7 +2864,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-e2e"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "axum",
  "insta",
@@ -2863,7 +2886,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-fixture-plugin"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "servo-agent-sdk",
@@ -2872,7 +2895,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-compaction"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "serde",
@@ -2883,7 +2906,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-context"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "serde_json",
@@ -2892,15 +2915,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "servo-agent-plugin-context-files"
+version = "0.5.0"
+dependencies = [
+ "async-trait",
+ "globset",
+ "serde",
+ "serde_json",
+ "servo-agent-sdk",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "servo-agent-plugin-jobs"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "servo-agent-sdk",
 ]
 
 [[package]]
 name = "servo-agent-plugin-sandbox"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2913,7 +2949,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-plugin-secrets"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "apple-native-keyring-store",
  "async-trait",
@@ -2930,7 +2966,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-sdk"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -2944,7 +2980,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-testkit"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -2958,7 +2994,7 @@ dependencies = [
 
 [[package]]
 name = "servo-agent-tui"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "crossterm",

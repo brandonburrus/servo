@@ -381,6 +381,7 @@ mod tests {
             content: vec![ContentPart::Text {
                 text: "run it".to_owned(),
             }],
+            steered: false,
         }
     }
 

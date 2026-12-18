@@ -288,6 +288,7 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     // and that is the wrong project whenever one is resumed from another.
     start.commands = app::commands_at_policy(cwd, policy);
     start.transcript = app::transcript_at_policy(cwd, policy);
+    start.submit_while_running = app::submit_at_policy(cwd, policy);
     let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),

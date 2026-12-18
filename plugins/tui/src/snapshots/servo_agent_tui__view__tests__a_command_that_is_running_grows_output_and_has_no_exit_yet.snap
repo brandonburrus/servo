@@ -10,7 +10,7 @@ expression: "drawn(&view(&blocks, &Status::Executing), 12)"
 
  ◜ Executing
 ╭──────────────────────────────────────────────────────────────╮
-│ run the tests                                        queue → │
+│ run the tests                                        Steer → │
 ╰──────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5                  Ctrl+O expand  Ctrl+Enter queue
+claude-sonnet-5                  Ctrl+O Expand  Ctrl+Enter Queue

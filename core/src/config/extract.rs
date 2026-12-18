@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    CommandLevel, HostPort, NetworkMode, NetworkPolicy, ReasoningEffort, TranscriptVerbosity,
+    CommandLevel, HostPort, NetworkMode, NetworkPolicy, ReasoningEffort, SubmitWhileRunning,
+    TranscriptVerbosity,
 };
 
 use super::error::ConfigError;
@@ -501,6 +502,30 @@ fn extract_tui(merged: &Value, origins: &Origins) -> Result<TuiConfig, ConfigErr
                     TranscriptVerbosity::ALL
                         .iter()
                         .map(|level| level.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            )
+        })?;
+    }
+    if let Some(block) = merged.get("tui")
+        && let Some(mode) = string_field(
+            block,
+            "submit_while_running",
+            origins,
+            &key("tui.submit_while_running"),
+        )?
+    {
+        tui.submit_while_running = SubmitWhileRunning::parse(&mode).ok_or_else(|| {
+            located(
+                origins,
+                &key("tui.submit_while_running"),
+                format!("tui.submit_while_running is `{mode}`, which is not a submit mode"),
+                format!(
+                    "use one of: {}",
+                    SubmitWhileRunning::ALL
+                        .iter()
+                        .map(|mode| mode.as_str())
                         .collect::<Vec<_>>()
                         .join(", ")
                 ),

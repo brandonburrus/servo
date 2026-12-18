@@ -154,7 +154,12 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                     session.api = api;
                 }
             }
-            EventPayload::UserMessage { msg_id, content } => {
+            // `steered` is deliberately not read: where a message sits in the log
+            // is already where the model reads it, so a steered one folds exactly
+            // like the message that opened its turn.
+            EventPayload::UserMessage {
+                msg_id, content, ..
+            } => {
                 snapshot.last_message_id = Some(msg_id.clone());
                 snapshot.ids.push(Some(msg_id));
                 snapshot.messages.push(Message::User { content });
@@ -395,6 +400,7 @@ mod tests {
             content: vec![ContentPart::Text {
                 text: text.to_owned(),
             }],
+            steered: false,
         }
     }
 

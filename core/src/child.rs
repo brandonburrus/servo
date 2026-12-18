@@ -2756,11 +2756,13 @@ mod tests {
                     id: "msg_1".into(),
                     role: "user",
                     bytes: 12,
+                    steered: false,
                 },
                 servo_agent_sdk::ContextEntry {
                     id: "msg_2".into(),
                     role: "assistant",
                     bytes: 40,
+                    steered: false,
                 },
             ],
             last_input_tokens: Some(900),
