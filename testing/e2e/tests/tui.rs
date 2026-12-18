@@ -546,7 +546,9 @@ fn help_lists_the_commands_this_build_has() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/help\r");
-    surface.wait_for("/model");
+    // A row near the end of the listing: the table is taller than the surface,
+    // so the first rows have scrolled above it by the time it settles.
+    surface.wait_for("/help [command]");
     surface.wait_for("/fixture-thing");
     // The alias suffix is the table's second column, so waiting on it waits for
     // the listing itself rather than for a name the completion list also shows.
@@ -1787,4 +1789,54 @@ fn a_refused_command_is_answered_at_the_surface() {
     );
     resumed.type_at("\u{3}");
     assert_eq!(resumed.wait_for_exit(), 0);
+}
+
+/// `/fork` at an earlier turn switches the surface to a copy that ends there: the
+/// next prompt is asked with the first exchange and without the second, and the
+/// source keeps everything it had and none of what the fork was asked after.
+#[test]
+fn a_fork_switches_to_a_session_that_ends_at_the_turn_it_named() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        says("first answer"),
+        says("second answer"),
+        asserting(
+            "the fork's answer",
+            body("first question", Some("second question")),
+        ),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "first question", "first answer");
+    turn(&mut surface, "second question", "second answer");
+    let source = only_session(scratch.path());
+
+    surface.type_at("/fork 1\r");
+    surface.wait_for("at turn 1 into");
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "another way", "the fork's answer");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    let root = scratch.path().join(".servo/sessions");
+    let source_log =
+        std::fs::read_to_string(root.join(&source).join("events.jsonl")).expect("the source");
+    assert!(source_log.contains("second question"), "{source_log}");
+    assert!(!source_log.contains("another way"), "{source_log}");
+    let forks: Vec<String> = std::fs::read_dir(&root)
+        .expect("the store")
+        .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path().join("events.jsonl")).ok())
+        .filter(|log| log.contains(r#""forked_from""#))
+        .collect();
+    assert_eq!(forks.len(), 1, "one fork");
+    assert!(forks[0].contains("another way"), "{}", forks[0]);
+    assert!(!forks[0].contains("second question"), "{}", forks[0]);
+    assert!(
+        forks[0].contains(&format!(
+            r#""forked_from":{{"session_id":"{source}","turn":1"#
+        )),
+        "{}",
+        forks[0]
+    );
 }

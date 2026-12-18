@@ -13,6 +13,7 @@ Lines that start with `/` are handled by the terminal interface and are not sent
 | `/help [command]` | List commands, or explain one by name or alias |
 | `/new` | Start a new session in the current directory and switch to it |
 | `/resume [session-id]` | Pick a previous session from this directory, or resume one by ID prefix |
+| `/fork [turn]` | Copy this session up to a finished turn into a new session and switch to it |
 | `/model [provider/model]` | Show the current model, or switch it between turns |
 | `/sandbox` | Show what confines this session's commands, including network policy and protected paths |
 | `/permissions [ls]` | Show who answers for a refused command, the headless policy, and what this session was granted |
@@ -32,7 +33,7 @@ With no argument, `/help` lists every command registered in the current build, a
 
 `/reload` is explicit and idle-only. It rebuilds the plugin set from the current config and re-renders the system prompt, then swaps hooks, commands, provider, executor, context policy, and slash commands for subsequent turns. A turn or plugin command still running is refused rather than interrupted. A failed reload reports the error and leaves the previous wiring in place; a successful one commits `session.reloaded`.
 
-`/new` and `/resume` route to the slash commands of the plugins the session they
+`/new`, `/resume`, and `/fork` route to the slash commands of the plugins the session they
 open loaded, so a plugin turned off or on since the previous session was opened
 is off or on there.
 
@@ -42,6 +43,7 @@ is off or on there.
 
 - [`/new`](/reference/slash-commands/new/)
 - [`/resume`](/reference/slash-commands/resume/)
+- [`/fork`](/reference/slash-commands/fork/)
 - [`/model`](/reference/slash-commands/model/)
 - [`/sandbox`](/reference/slash-commands/sandbox/)
 - [`/permissions`](/reference/slash-commands/permissions/)
