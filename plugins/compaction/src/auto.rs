@@ -81,7 +81,12 @@ impl Hook for AutoCompact {
         };
         match compact(&*session).await {
             Ok(Outcome::Nothing) => {}
-            Ok(compacted) => ctx.warn(&compacted.describe()),
+            Ok(compacted) => {
+                // The count described the context before it was replaced; the next
+                // reply measures the new one.
+                ctx.with_state(|reading: &mut Reading| reading.input_tokens = None);
+                ctx.warn(&compacted.describe());
+            }
             Err(reason) => ctx.warn(&format!(
                 "automatic compaction failed and changed nothing: {reason}"
             )),
@@ -182,6 +187,57 @@ mod tests {
         assert!(
             warnings[0].starts_with("compaction: compacted 4 messages"),
             "{warnings:?}"
+        );
+    }
+
+    /// The reading described a context that no longer exists. Until a reply measures
+    /// the compacted one, a later turn start has nothing to act on, even if that reply
+    /// reports no usage and the old figure would still read as over the threshold.
+    #[tokio::test]
+    async fn after_a_compaction_the_old_reading_is_forgotten_until_a_reply_measures_again() {
+        let rig = rig(
+            Some(8000),
+            Summarizer::Answers("the work so far".to_owned()),
+        );
+        replied(&rig.ctx, 7900).await;
+        turn_starts(&rig, 80).await;
+        assert!(compacted(&rig));
+
+        let reading = rig
+            .ctx
+            .with_state(|reading: &mut Reading| reading.input_tokens);
+        assert_eq!(reading, None, "the pre-compaction count is gone");
+
+        replied(&rig.ctx, 0).await;
+        assert_eq!(
+            rig.ctx
+                .with_state(|reading: &mut Reading| reading.input_tokens),
+            None,
+            "a reply that reports nothing does not bring it back"
+        );
+
+        replied(&rig.ctx, 3000).await;
+        assert_eq!(
+            rig.ctx
+                .with_state(|reading: &mut Reading| reading.input_tokens),
+            Some(3000),
+            "a fresh measurement does"
+        );
+    }
+
+    /// A compaction that failed changed nothing, so the reading is still the best
+    /// description of the context.
+    #[tokio::test]
+    async fn a_failed_compaction_keeps_the_reading() {
+        let rig = rig(Some(8000), Summarizer::Fails("no route".to_owned()));
+        replied(&rig.ctx, 7900).await;
+
+        turn_starts(&rig, 80).await;
+
+        assert_eq!(
+            rig.ctx
+                .with_state(|reading: &mut Reading| reading.input_tokens),
+            Some(7900)
         );
     }
 
