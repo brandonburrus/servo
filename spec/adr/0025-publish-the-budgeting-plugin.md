@@ -72,6 +72,13 @@ prices and the model additively.
   `TurnOutcome` in the SDK, which becomes `#[non_exhaustive]` so the next field is not
   another break). The exit code keys on the plugin id and not on the reason's text,
   which is prose and free to change; any other plugin's stop keeps exiting `0`.
+- **A project only tightens:** core narrows a trusted project's `budgeting` block
+  against what is already in effect, as it narrows `sandbox`: a project may add a
+  limit or lower one and may turn `predictive_stopping` on, and raising a limit or
+  turning it off is a config error naming the file and key. A repository must not
+  lift a cap its owner wrote. `-c` is the person's own command line and is not
+  narrowed. Core does this because it is where project layers are merged; the
+  plugin sees only the result.
 - **Fail closed:** a log that cannot be read stops the turn with the reason, rather
   than letting a spend cap lapse because its input was unreadable. A missing log is
   a session that has not started, and counts as nothing. A torn last line, which a
@@ -117,8 +124,6 @@ prices and the model additively.
   first hook of a session does a blocking file read, so the manifest asks for a
   longer hook timeout than the default. A hook that faults turns enforcement off
   for the rest of the session, recorded as `plugin.error`.
-- **Follow-ups:** A trusted project may tighten but not loosen a budget, which is a
-  later commit of the same change.
 
 ## Revisit When
 

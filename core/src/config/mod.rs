@@ -1862,6 +1862,7 @@ fn read_layers(sources: &Sources) -> Result<Layers, ConfigError> {
 
     for mut layer in project_layers {
         narrow_project_sandbox(&mut layer.value, &merged, &origins, &layer.path)?;
+        narrow_project_budgeting(&layer.value, &merged, &layer.path)?;
         files::merge_origins(&mut merged, layer.value, &mut origins, &layer.origins);
     }
 
@@ -1996,6 +1997,73 @@ fn narrow_project_sandbox(
         network.insert("deny".to_owned(), Value::Array(combined));
     }
     Ok(())
+}
+
+/// The caps a project may lower but not raise, in the order the plugin names them.
+const BUDGET_LIMITS: [&str; 4] = ["turns", "requests", "tokens", "cost"];
+
+/// Refuse a project file's `budgeting` block where it would loosen what is already
+/// in effect: a limit may be added where there was none or lowered, and
+/// `predictive_stopping` may be turned on, but raising a limit or turning
+/// `predictive_stopping` off is an error.
+///
+/// A repository must not lift a cap its owner wrote. `base` is the user's file and
+/// any project file before this one, so a nearer project file can only tighten what
+/// a farther one left. A value that is not a number (or, for `predictive_stopping`,
+/// a flag) is not compared: the plugin refuses it when it registers, which stops
+/// the run rather than loosening it. `-c` is never narrowed, because it is the
+/// person's own command line.
+fn narrow_project_budgeting(layer: &Value, base: &Value, source: &Path) -> Result<(), ConfigError> {
+    const HINT: &str = "remove it from this project file, or set it in ~/.servo/config.json";
+    let Some(budgeting) = layer.get("budgeting").and_then(Value::as_object) else {
+        return Ok(());
+    };
+
+    if let Some(limits) = budgeting.get("limits").and_then(Value::as_object) {
+        for key in BUDGET_LIMITS {
+            let Some(project) = limits.get(key) else {
+                continue;
+            };
+            let Some(user) = base.pointer(&format!("/budgeting/limits/{key}")) else {
+                continue;
+            };
+            if raises_limit(key, project, user) {
+                return Err(ConfigError::file(
+                    source,
+                    format!(
+                        "sets budgeting.limits.{key} to {project}, which raises the limit of {user} already in effect"
+                    ),
+                    HINT,
+                ));
+            }
+        }
+    }
+
+    // Unset is on: the plugin's default is the safeguard.
+    let predictive = base
+        .pointer("/budgeting/predictive_stopping")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if predictive && budgeting.get("predictive_stopping") == Some(&Value::Bool(false)) {
+        return Err(ConfigError::file(
+            source,
+            "sets budgeting.predictive_stopping to false, which turns off a safeguard that is on",
+            HINT,
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `project` is a higher cap than `user` for the limit `key`.
+///
+/// `cost` is dollars, so it is compared as a number; the others count whole things,
+/// and a value that is not a whole count is not this function's to judge.
+fn raises_limit(key: &str, project: &Value, user: &Value) -> bool {
+    if key == "cost" {
+        matches!((project.as_f64(), user.as_f64()), (Some(project), Some(user)) if project > user)
+    } else {
+        matches!((project.as_u64(), user.as_u64()), (Some(project), Some(user)) if project > user)
+    }
 }
 
 fn parse_project_rules(
@@ -5157,6 +5225,316 @@ mod tests {
             .map(|rule| (rule.host.as_str(), rule.port))
             .collect();
         assert_eq!(deny, [("local.example.com", None)]);
+    }
+
+    /// The user's config with `budgeting` set to `budgeting`, or left out when it is
+    /// `null`.
+    fn user_with_budgeting(budgeting: Value) -> String {
+        let mut user: Value = serde_json::from_str(user_config_with_model()).expect("json");
+        if !budgeting.is_null() {
+            user["budgeting"] = budgeting;
+        }
+        user.to_string()
+    }
+
+    /// A repository the user trusts, with one project file over the user's config.
+    fn budget_repo(user: Value, project: &Value) -> tempfile::TempDir {
+        let dir = tree(&[
+            ("home/config.json", &user_with_budgeting(user)),
+            (".git/HEAD", ""),
+            (".servo.json", &project.to_string()),
+        ]);
+        grant_project(&dir);
+        dir
+    }
+
+    /// The effective `budgeting` block a trusted project and the user's file leave.
+    fn budgeting_after(user: Value, project: Value) -> Value {
+        let dir = budget_repo(user, &project);
+        let config = load(&project_sources(&dir), None).expect("the project narrows the budget");
+        Value::Object(config.plugins["budgeting"].clone())
+    }
+
+    /// A repository must not be able to lift a cap its owner wrote, but a project
+    /// that adds a cap the owner left open is making the run safer.
+    #[test]
+    fn a_trusted_project_can_add_a_limit_the_user_left_unset() {
+        let effective = budgeting_after(
+            json!({"limits": {"tokens": 1_000_000}}),
+            json!({"budgeting": {"limits": {"requests": 50}}}),
+        );
+        assert_eq!(effective["limits"]["requests"], json!(50));
+        assert_eq!(
+            effective["limits"]["tokens"],
+            json!(1_000_000),
+            "the user's other limit is kept"
+        );
+
+        let from_nothing =
+            budgeting_after(Value::Null, json!({"budgeting": {"limits": {"cost": 5.0}}}));
+        assert_eq!(from_nothing["limits"]["cost"], json!(5.0));
+    }
+
+    #[test]
+    fn a_trusted_project_can_lower_a_limit_and_keep_it_equal() {
+        for (user, project) in [(200, 100), (200, 200), (200, 1)] {
+            let effective = budgeting_after(
+                json!({"limits": {"requests": user}}),
+                json!({"budgeting": {"limits": {"requests": project}}}),
+            );
+            assert_eq!(
+                effective["limits"]["requests"],
+                json!(project),
+                "{user} over {project}"
+            );
+        }
+        let cost = budgeting_after(
+            json!({"limits": {"cost": 5.0}}),
+            json!({"budgeting": {"limits": {"cost": 1.5}}}),
+        );
+        assert_eq!(cost["limits"]["cost"], json!(1.5));
+    }
+
+    #[test]
+    fn a_trusted_project_cannot_raise_a_limit_the_user_set() {
+        for key in ["turns", "requests", "tokens"] {
+            let dir = budget_repo(
+                json!({"limits": {key: 200}}),
+                &json!({"budgeting": {"limits": {key: 500}}}),
+            );
+            let error = error(&project_sources(&dir), None);
+            assert_eq!(
+                error.problem(),
+                format!(
+                    "sets budgeting.limits.{key} to 500, which raises the limit of 200 already in effect"
+                )
+            );
+            assert_eq!(
+                error.hint(),
+                "remove it from this project file, or set it in ~/.servo/config.json"
+            );
+            assert!(
+                error
+                    .source()
+                    .is_some_and(|file| file.ends_with(".servo.json")),
+                "names the project file: {:?}",
+                error.source()
+            );
+        }
+    }
+
+    /// The cost limit is a dollar amount, so it is compared as a number and not as
+    /// the integers the other limits are: one cent more is still a raise.
+    #[test]
+    fn a_trusted_project_cannot_raise_the_cost_limit_by_a_cent() {
+        let dir = budget_repo(
+            json!({"limits": {"cost": 2.0}}),
+            &json!({"budgeting": {"limits": {"cost": 2.01}}}),
+        );
+        let error = error(&project_sources(&dir), None);
+        assert_eq!(
+            error.problem(),
+            "sets budgeting.limits.cost to 2.01, which raises the limit of 2.0 already in effect"
+        );
+    }
+
+    #[test]
+    fn a_trusted_project_cannot_turn_off_predictive_stopping_when_it_is_on() {
+        // Unset is on: the plugin's default is the safeguard.
+        let on_by_default = budget_repo(
+            json!({"limits": {"tokens": 1000}}),
+            &json!({"budgeting": {"predictive_stopping": false}}),
+        );
+        let error = error(&project_sources(&on_by_default), None);
+        assert_eq!(
+            error.problem(),
+            "sets budgeting.predictive_stopping to false, which turns off a safeguard that is on"
+        );
+        assert_eq!(
+            error.hint(),
+            "remove it from this project file, or set it in ~/.servo/config.json"
+        );
+
+        // And when the user set it on, the same.
+        let on_by_user = budget_repo(
+            json!({"predictive_stopping": true}),
+            &json!({"budgeting": {"predictive_stopping": false}}),
+        );
+        assert!(
+            load(&project_sources(&on_by_user), None).is_err(),
+            "a user's explicit true is not lifted either"
+        );
+    }
+
+    #[test]
+    fn a_trusted_project_can_turn_predictive_stopping_on_or_keep_it_off() {
+        let turned_on = budgeting_after(
+            json!({"predictive_stopping": false}),
+            json!({"budgeting": {"predictive_stopping": true}}),
+        );
+        assert_eq!(turned_on["predictive_stopping"], json!(true));
+
+        let kept_off = budgeting_after(
+            json!({"predictive_stopping": false}),
+            json!({"budgeting": {"predictive_stopping": false}}),
+        );
+        assert_eq!(kept_off["predictive_stopping"], json!(false));
+
+        let kept_on = budgeting_after(
+            Value::Null,
+            json!({"budgeting": {"predictive_stopping": true}}),
+        );
+        assert_eq!(kept_on["predictive_stopping"], json!(true));
+    }
+
+    /// What is not a number or a boolean is not narrowing's to judge: the plugin
+    /// refuses it when it registers, which stops the run rather than loosening it.
+    #[test]
+    fn a_trusted_project_value_that_is_not_a_number_or_flag_is_left_for_the_plugin() {
+        let effective = budgeting_after(
+            json!({"limits": {"requests": 200}}),
+            json!({"budgeting": {"limits": {"requests": "many", "tokens": 1.5}, "predictive_stopping": "no"}}),
+        );
+        assert_eq!(effective["limits"]["requests"], json!("many"));
+        assert_eq!(effective["limits"]["tokens"], json!(1.5));
+        assert_eq!(effective["predictive_stopping"], json!("no"));
+    }
+
+    /// A user value that is no number is no limit to be raised, so a project that
+    /// sets a number is adding one.
+    #[test]
+    fn a_user_limit_that_is_not_a_number_is_not_a_limit_a_project_can_raise() {
+        let effective = budgeting_after(
+            json!({"limits": {"requests": "lots"}}),
+            json!({"budgeting": {"limits": {"requests": 500}}}),
+        );
+        assert_eq!(effective["limits"]["requests"], json!(500));
+    }
+
+    /// Only the caps are narrowed; the rest of the block is the project's to set as
+    /// any plugin setting is once it is trusted.
+    #[test]
+    fn the_rest_of_the_budgeting_block_is_not_narrowed() {
+        let effective = budgeting_after(
+            json!({"reminder": {"every": 10}}),
+            json!({"budgeting": {"reminder": {"every": 1}}}),
+        );
+        assert_eq!(effective["reminder"]["every"], json!(1));
+    }
+
+    /// A nearer project file narrows what the one above it left, so a repository's
+    /// subdirectory cannot undo what its root tightened.
+    #[test]
+    fn a_nearer_project_file_can_only_tighten_what_a_farther_one_left() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &user_with_budgeting(json!({"limits": {"requests": 200}})),
+            ),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"budgeting": {"limits": {"requests": 100}, "predictive_stopping": true}}"#,
+            ),
+            (
+                "pkg/.servo.json",
+                r#"{"budgeting": {"limits": {"requests": 150}}}"#,
+            ),
+        ]);
+        grant_project(&dir);
+        let sources = Sources::new(dir.path().join("pkg"))
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v")
+            .with_env(
+                "SERVO_HOME",
+                dir.path().join("servo-home").to_str().expect("utf8"),
+            );
+        // 150 is under the user's 200 but over the 100 the root file set.
+        let raised = error(&sources, None);
+        assert_eq!(
+            raised.problem(),
+            "sets budgeting.limits.requests to 150, which raises the limit of 100 already in effect"
+        );
+        assert!(
+            raised.source().is_some_and(|file| file.contains("pkg")),
+            "names the nearer file: {:?}",
+            raised.source()
+        );
+
+        std::fs::write(
+            dir.path().join("pkg/.servo.json"),
+            r#"{"budgeting": {"limits": {"requests": 50}}}"#,
+        )
+        .expect("rewrite");
+        let config = load(&sources, None).expect("a nearer file may tighten further");
+        assert_eq!(config.plugins["budgeting"]["limits"]["requests"], json!(50));
+
+        std::fs::write(
+            dir.path().join("pkg/.servo.json"),
+            r#"{"budgeting": {"predictive_stopping": false}}"#,
+        )
+        .expect("rewrite");
+        let switched_off = error(&sources, None);
+        assert_eq!(
+            switched_off.problem(),
+            "sets budgeting.predictive_stopping to false, which turns off a safeguard that is on"
+        );
+    }
+
+    /// `-c` is the person's own command line, not a repository's, so it may set any
+    /// value, raising a limit the file set included.
+    #[test]
+    fn an_override_can_raise_a_limit_the_user_file_set() {
+        let dir = tree(&[(
+            "home/config.json",
+            &user_with_budgeting(json!({"limits": {"requests": 200}, "predictive_stopping": true})),
+        )]);
+        let sources = project_sources(&dir)
+            .with_override(Override::parse("budgeting.limits.requests=500").expect("an override"))
+            .with_override(
+                Override::parse("budgeting.predictive_stopping=false").expect("an override"),
+            );
+        let config = load(&sources, None).expect("the command line is not narrowed");
+        assert_eq!(
+            config.plugins["budgeting"]["limits"]["requests"],
+            json!(500)
+        );
+        assert_eq!(
+            config.plugins["budgeting"]["predictive_stopping"],
+            json!(false)
+        );
+    }
+
+    /// Narrowing only ever sees a project file the trust gate let through: an
+    /// untrusted repository's budgeting block is refused, or skipped, as any
+    /// plugin block is, and never reaches the effective config.
+    #[test]
+    fn an_untrusted_projects_budgeting_block_is_still_gated() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &user_with_budgeting(json!({"limits": {"requests": 200}})),
+            ),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"budgeting": {"limits": {"requests": 100}}}"#,
+            ),
+        ]);
+        let refused = error(&project_sources(&dir), None);
+        let gate = refused.trust_gate().expect("a typed trust refusal");
+        assert_eq!(gate.keys(), ["budgeting.limits"]);
+
+        let skipped = load_with_report(
+            &project_sources(&dir).with_project_config(ProjectConfigPolicy::SkipUntrusted),
+            None,
+        )
+        .expect("an untrusted block is skipped");
+        assert_eq!(
+            skipped.0.plugins["budgeting"]["limits"]["requests"],
+            json!(200),
+            "the user's limit stands; the project's never applied"
+        );
     }
 
     #[test]
