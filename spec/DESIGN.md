@@ -400,8 +400,11 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   line will do sits before it in `DIM`: `Steer` with a `STEER` blue arrow when the
   line joins the running turn, `Queue` with a `QUEUED` orange arrow when it waits
   behind it, as `tui.submit_while_running` says. `Ctrl+Enter` and `Enter` both
-  submit; the control names `Enter`'s mode and the arrow does not change colour
-  from a keypress.
+  submit. On a terminal that reports a bare modifier key, holding Ctrl or Option
+  turns the word and the arrow to the other mode, `Queue` in `QUEUED` orange where
+  `Enter` steers, and letting go turns them back. A terminal that does not report
+  it gets the arrow in `Enter`'s tone with no word: it could not follow the key,
+  and a word is a claim about one key of two.
 - **The caret is the real terminal cursor**, inside the frame, clear of the `→`,
   and it stays in the field while a turn runs.
 - **Keys:** `Enter` steer or queue, as `tui.submit_while_running` says (steer by

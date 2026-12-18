@@ -5,7 +5,9 @@
 //! is [`crate::view`]'s business and the terminal is [`crate::terminal`]'s, so
 //! everything here can be tested without either.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode, MouseEvent, MouseEventKind,
+};
 use servo_agent_sdk::without_escapes;
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, CallId, ContentPart, Escalation, Event, EventPayload,
@@ -685,6 +687,9 @@ pub(crate) struct App {
     pub(crate) steering: Vec<SteeredLine>,
     /// What `Enter` does with a line sent while a turn runs.
     pub(crate) submit_while_running: SubmitWhileRunning,
+    /// The Ctrl and Alt keys the terminal says are down right now, which only a
+    /// terminal that reports a modifier key on its own ever fills in.
+    pub(crate) held: Vec<ModifierKeyCode>,
     /// How much of each command the transcript shows before it is expanded.
     pub(crate) commands: CommandLevel,
     /// How much of the session's working the transcript folds into a summary.
@@ -792,6 +797,7 @@ impl App {
             queued: Vec::new(),
             steering: Vec::new(),
             submit_while_running: SubmitWhileRunning::default(),
+            held: Vec::new(),
             commands: CommandLevel::default(),
             transcript: TranscriptVerbosity::default(),
             expanded_group: None,
@@ -2179,9 +2185,48 @@ impl App {
 
     /// What a keypress does.
     pub(crate) fn key(&mut self, key: KeyEvent) -> Action {
+        self.track_modifiers(&key);
         // Typing, moving the cursor, and paging change no block, so the transcript
         // the view keeps stays good: only the handlers that change one say so.
         self.handle(key)
+    }
+
+    /// Whether Ctrl or Alt is down: the keys that turn `Enter` into the alternate
+    /// submit, so the send control can show what it would do now.
+    pub(crate) fn alternate_held(&self) -> bool {
+        !self.held.is_empty()
+    }
+
+    /// Follow the Ctrl and Alt keys going down and up.
+    fn track_modifiers(&mut self, key: &KeyEvent) {
+        match key.code {
+            KeyCode::Modifier(
+                code @ (ModifierKeyCode::LeftControl
+                | ModifierKeyCode::RightControl
+                | ModifierKeyCode::LeftAlt
+                | ModifierKeyCode::RightAlt),
+            ) => {
+                // The event says which key moved and the kind says which way: the
+                // modifiers it carries are no help on a release, because they name
+                // the key that was just let go.
+                self.held.retain(|held| *held != code);
+                if key.kind != KeyEventKind::Release {
+                    self.held.push(code);
+                }
+            }
+            KeyCode::Modifier(_) => {}
+            // Any other key says what is down as it is pressed, which corrects a
+            // release the terminal never sent: the window lost focus with a key
+            // held, say, and the control would otherwise stay on the other mode.
+            _ if key.kind != KeyEventKind::Release
+                && !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                self.held.clear();
+            }
+            _ => {}
+        }
     }
 
     fn handle(&mut self, key: KeyEvent) -> Action {
@@ -4172,6 +4217,91 @@ mod tests {
             );
             assert_eq!(app.input.text(), "", "the field is emptied either way");
         }
+    }
+
+    fn modifier(code: ModifierKeyCode, kind: KeyEventKind) -> KeyEvent {
+        KeyEvent::new_with_kind(KeyCode::Modifier(code), KeyModifiers::NONE, kind)
+    }
+
+    /// A terminal that reports a modifier key on its own says when Ctrl or Option goes
+    /// down and when it comes up, and the app follows it: that is what lets the send
+    /// control show the other mode while the key is held.
+    #[test]
+    fn a_held_ctrl_or_alt_is_followed_until_it_is_let_go() {
+        for code in [
+            ModifierKeyCode::LeftControl,
+            ModifierKeyCode::RightControl,
+            ModifierKeyCode::LeftAlt,
+            ModifierKeyCode::RightAlt,
+        ] {
+            let mut app = app();
+            assert!(!app.alternate_held());
+            app.key(modifier(code, KeyEventKind::Press));
+            assert!(app.alternate_held(), "{code:?} is down");
+            app.key(modifier(code, KeyEventKind::Release));
+            assert!(!app.alternate_held(), "{code:?} is up");
+        }
+    }
+
+    #[test]
+    fn the_alternate_stays_held_until_every_key_that_holds_it_is_up() {
+        let mut app = app();
+        app.key(modifier(ModifierKeyCode::LeftAlt, KeyEventKind::Press));
+        app.key(modifier(ModifierKeyCode::LeftControl, KeyEventKind::Press));
+        app.key(modifier(ModifierKeyCode::LeftAlt, KeyEventKind::Release));
+        assert!(app.alternate_held(), "Ctrl is still down");
+        app.key(modifier(
+            ModifierKeyCode::LeftControl,
+            KeyEventKind::Release,
+        ));
+        assert!(!app.alternate_held());
+    }
+
+    /// Shift is the newline key, not the alternate submit, so holding it changes
+    /// nothing about what `Enter` does.
+    #[test]
+    fn shift_is_not_the_alternate() {
+        let mut app = app();
+        app.key(modifier(ModifierKeyCode::LeftShift, KeyEventKind::Press));
+        assert!(!app.alternate_held());
+    }
+
+    /// A key typed while Ctrl is down says so in its own modifiers, and that is not
+    /// a release.
+    #[test]
+    fn a_key_typed_with_the_modifier_down_leaves_it_held() {
+        let mut app = app();
+        app.key(modifier(ModifierKeyCode::LeftControl, KeyEventKind::Press));
+        app.key(KeyEvent::new_with_kind(
+            KeyCode::Char('a'),
+            KeyModifiers::CONTROL,
+            KeyEventKind::Press,
+        ));
+        assert!(app.alternate_held());
+    }
+
+    /// A terminal can lose the release: the window lost focus with the key down. The
+    /// next key typed says no modifier is down, so the control goes back instead of
+    /// staying on the other mode.
+    #[test]
+    fn a_plain_key_corrects_a_release_the_terminal_never_sent() {
+        let mut app = app();
+        app.key(modifier(ModifierKeyCode::LeftAlt, KeyEventKind::Press));
+        app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert!(!app.alternate_held());
+    }
+
+    /// The release of an ordinary key carries no news about the modifiers.
+    #[test]
+    fn the_release_of_an_ordinary_key_does_not_move_the_held_keys() {
+        let mut app = app();
+        app.key(modifier(ModifierKeyCode::LeftAlt, KeyEventKind::Press));
+        app.key(KeyEvent::new_with_kind(
+            KeyCode::Char('a'),
+            KeyModifiers::NONE,
+            KeyEventKind::Release,
+        ));
+        assert!(app.alternate_held());
     }
 
     #[test]

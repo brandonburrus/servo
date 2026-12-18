@@ -95,10 +95,13 @@ pub(crate) struct View<'a> {
     pub(crate) steering: Vec<&'a str>,
     /// What `Enter` does with a line sent while a turn runs.
     pub(crate) submit_while_running: SubmitWhileRunning,
-    /// Whether the terminal can tell `Ctrl+Enter` from `Enter`. Where it cannot,
-    /// the hint names `Alt+Enter` (`Option+Enter` on a Mac), which every terminal
-    /// sends as its own key.
+    /// Whether the terminal reports keys in full: it tells `Ctrl+Enter` from `Enter`
+    /// and says when a modifier is held. Where it does not, the hint names `Alt+Enter`
+    /// (`Option+Enter` on a Mac), which every terminal sends as its own key, and the
+    /// send control draws no word, because it could not follow the key.
     pub(crate) enhanced_keys: bool,
+    /// Whether Ctrl or Alt is held, which makes `Enter` the alternate submit.
+    pub(crate) alternate_held: bool,
     /// How long the turn in flight has run, which is the time the model has been
     /// working on the line the reader is waiting on.
     ///
@@ -165,6 +168,7 @@ impl<'a> From<&'a App> for View<'a> {
             steering: app.steering.iter().map(|line| line.text.as_str()).collect(),
             submit_while_running: app.submit_while_running,
             enhanced_keys: crate::terminal::enhanced_keys(),
+            alternate_held: app.alternate_held(),
             turn_ms: app.turn_ms,
             commands: app.commands,
             menu: app.list(),
@@ -1740,9 +1744,13 @@ struct Arrow {
 }
 
 /// The control reports the future it is offering: dim on an empty field, blue
-/// when `Enter` starts a turn, and while one is running the word for what the line
-/// will do — `Steer` in blue when it joins that turn, `Queue` in orange when it has
-/// to wait behind it.
+/// when `Enter` starts a turn, and while one is running what the line will do —
+/// `Steer` in blue when it joins that turn, `Queue` in orange when it has to wait
+/// behind it. A terminal that reports a held modifier gets the word, and it follows
+/// the key: with Ctrl or Option down the line does the other thing. A terminal that
+/// cannot gets the arrow in `Enter`'s tone and no word, because a word it could not
+/// change when the alternate key is pressed would be a claim about only one of the
+/// two keys.
 fn send(view: &View<'_>) -> Arrow {
     if view.prompt.is_empty() {
         return Arrow {
@@ -1756,15 +1764,17 @@ fn send(view: &View<'_>) -> Arrow {
             word: None,
         };
     }
-    match view.submit_while_running {
-        SubmitWhileRunning::Steer => Arrow {
-            style: view.palette.style(Role::Steer),
-            word: Some("Steer"),
-        },
-        SubmitWhileRunning::Queue => Arrow {
-            style: view.palette.style(Role::Queued),
-            word: Some("Queue"),
-        },
+    let mode = match view.alternate_held {
+        true => view.submit_while_running.inverse(),
+        false => view.submit_while_running,
+    };
+    let (style, word) = match mode {
+        SubmitWhileRunning::Steer => (view.palette.style(Role::Steer), "Steer"),
+        SubmitWhileRunning::Queue => (view.palette.style(Role::Queued), "Queue"),
+    };
+    Arrow {
+        style,
+        word: view.enhanced_keys.then_some(word),
     }
 }
 
@@ -3277,6 +3287,7 @@ mod tests {
             steering: Vec::new(),
             submit_while_running: SubmitWhileRunning::default(),
             enhanced_keys: true,
+            alternate_held: false,
             turn_ms: None,
             commands: CommandLevel::Command,
             menu: None,
@@ -6352,6 +6363,84 @@ mod tests {
         let row = frame.row(11);
         assert!(row.contains(&format!("{ALT}+Enter Queue")), "{row}");
         assert!(!row.contains("Ctrl+Enter"), "{row}");
+    }
+
+    /// On a terminal that reports a held modifier the control follows the key: with
+    /// Ctrl or Option down the line does the other thing, and the word and the tone
+    /// say so, in each setting.
+    #[test]
+    fn the_arrow_shows_the_other_mode_while_the_modifier_is_held() {
+        let blocks = vec![turn("run the tests")];
+        let status = Status::Executing;
+        for (mode, held, word, role) in [
+            (
+                SubmitWhileRunning::Steer,
+                false,
+                "Steer \u{2192}",
+                Role::Steer,
+            ),
+            (
+                SubmitWhileRunning::Steer,
+                true,
+                "Queue \u{2192}",
+                Role::Queued,
+            ),
+            (
+                SubmitWhileRunning::Queue,
+                false,
+                "Queue \u{2192}",
+                Role::Queued,
+            ),
+            (
+                SubmitWhileRunning::Queue,
+                true,
+                "Steer \u{2192}",
+                Role::Steer,
+            ),
+        ] {
+            let view = View {
+                submit_while_running: mode,
+                alternate_held: held,
+                ..view(&blocks, &status)
+            };
+            let frame = probe_at(&view, 64, 12);
+            let row = frame.row(8);
+            let arrow = row.chars().position(|cell| cell == '\u{2192}');
+            assert!(row.contains(word), "{mode} held={held}: {row}");
+            assert_eq!(
+                arrow.map(|x| frame.hue(x, 8)),
+                Some(hue(role)),
+                "{mode} held={held}"
+            );
+        }
+    }
+
+    /// A terminal that does not report keys in full never says a modifier is held,
+    /// so a word on the control could not follow the key: it draws the arrow in
+    /// `Enter`'s tone and nothing else, and the field keeps the room the word
+    /// would have taken.
+    #[test]
+    fn a_terminal_that_cannot_report_a_held_modifier_gets_the_arrow_and_no_word() {
+        let blocks = vec![turn("run the tests")];
+        let status = Status::Executing;
+        for (mode, role) in [
+            (SubmitWhileRunning::Steer, Role::Steer),
+            (SubmitWhileRunning::Queue, Role::Queued),
+        ] {
+            let view = View {
+                submit_while_running: mode,
+                enhanced_keys: false,
+                ..view(&blocks, &status)
+            };
+            let frame = probe_at(&view, 64, 12);
+            let row = frame.row(8);
+            assert!(
+                !row.contains("Steer") && !row.contains("Queue"),
+                "{mode}: {row}"
+            );
+            let arrow = row.chars().position(|cell| cell == '\u{2192}');
+            assert_eq!(arrow.map(|x| frame.hue(x, 8)), Some(hue(role)), "{mode}");
+        }
     }
 
     /// With nothing running the line starts a turn, so the mode has nothing to say:
