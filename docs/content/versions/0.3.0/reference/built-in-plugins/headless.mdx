@@ -1,0 +1,23 @@
+---
+title: Headless
+description: "The headless built-in plugin: the non-interactive frontend used by servo run."
+order: 20
+---
+
+`headless` is the non-interactive frontend behind [`servo run`](/reference/commands/run/). It is required and cannot be disabled. A build that links no terminal frontend still has this plugin, so one-shot tasks and scripts keep working.
+
+## Behavior
+
+- Creates or resumes a session, sends one task, waits for the turn to finish, prints the answer, and exits.
+- Honors `servo run` flags such as the model override, command verbosity, and JSON event output.
+- Reads the same configuration layers as the terminal surface.
+
+## Configuration
+
+`headless` accepts no plugin settings. Setting `headless.disabled` is an error. Display-related settings such as `tui.bash_verbosity` are still read by the shared presentation layer for `servo run`.
+
+## Related
+
+- [Built-in Plugins](/reference/built-in-plugins/)
+- [Core](/reference/built-in-plugins/core/)
+- [servo run](/reference/commands/run/)
