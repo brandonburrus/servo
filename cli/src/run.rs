@@ -831,6 +831,7 @@ mod tests {
                     content: vec![servo_agent_sdk::ContentPart::Text {
                         text: "hello".to_owned(),
                     }],
+                    steered: false,
                 },
             ))
             .expect("publish the index");

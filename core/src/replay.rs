@@ -665,6 +665,7 @@ mod tests {
             self.emitter.commit(EventPayload::UserMessage {
                 msg_id: MsgId::from(msg_id),
                 content,
+                steered: false,
             });
         }
 
@@ -1612,6 +1613,35 @@ mod tests {
         }
     }
 
+    /// A `ModelRequest` hook that does what the task driving a session does when a
+    /// frontend steers: on the first request it leaves one input in the inbox.
+    struct SteersOnce {
+        inbox: Arc<std::sync::OnceLock<crate::steer::Steering>>,
+        left: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl servo_agent_sdk::Hook for SteersOnce {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            servo_agent_sdk::HookPoint::ModelRequest
+        }
+
+        async fn call(
+            &self,
+            _event: &mut servo_agent_sdk::HookEvent<'_>,
+            _ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            if !self.left.swap(true, std::sync::atomic::Ordering::SeqCst)
+                && let Some(steering) = self.inbox.get()
+            {
+                steering
+                    .offer("use the v2 api".to_owned())
+                    .expect("the turn is running, so its inbox is open");
+            }
+            Ok(servo_agent_sdk::HookOutcome::Continue)
+        }
+    }
+
     /// A `ModelRequest` hook that rewrites what the request carries beyond the
     /// prompt: one extra message, and a tool list with nothing in it.
     struct Rewrites;
@@ -1771,6 +1801,56 @@ mod tests {
                 .unwrap_or_else(|error| panic!("seq {seq} replays: {error}"));
             assert!(replayed.verified(), "seq {seq} matched its record");
         }
+    }
+
+    /// A request built after words were steered into the turn cites the steered
+    /// message like any other, so it replays to the bytes that were sent: the flag
+    /// says how the message arrived and changes nothing the encoder reads.
+    #[tokio::test]
+    async fn a_request_citing_a_steered_message_replays_to_the_bytes_that_were_sent() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let inbox = Arc::new(std::sync::OnceLock::new());
+        let hooks = vec![servo_agent_sdk::RegisteredHook::new(
+            "steerer",
+            Arc::new(SteersOnce {
+                inbox: Arc::clone(&inbox),
+                left: std::sync::atomic::AtomicBool::new(false),
+            }),
+        )];
+        let (store, open, mut session) =
+            driven(dir.path(), hooks, vec![prose("first"), prose("second")]);
+        inbox
+            .set(session.steering())
+            .expect("the inbox is seated once");
+        session
+            .send("hello", &tokio_util::sync::CancellationToken::new())
+            .await
+            .expect("a turn");
+
+        let events = store.committed(&open.meta().id).expect("the log");
+        assert!(
+            events.iter().any(|event| matches!(
+                event.payload,
+                EventPayload::UserMessage { steered: true, .. }
+            )),
+            "the turn read the steered words"
+        );
+        let seqs = request_seqs(&store, &open);
+        assert_eq!(seqs.len(), 2, "one round before the words, one after");
+        for seq in seqs {
+            let replayed = replay(&store, &open.meta().id, seq)
+                .unwrap_or_else(|error| panic!("seq {seq} replays: {error}"));
+            assert!(replayed.verified(), "seq {seq} matched its record");
+        }
+        let second = replay(&store, &open.meta().id, request_seqs(&store, &open)[1])
+            .expect("the second request replays");
+        let body: Value = serde_json::from_slice(&second.body).expect("json");
+        let last = body["messages"]
+            .as_array()
+            .and_then(|messages| messages.last())
+            .expect("a last message");
+        assert_eq!(last["role"], "user");
+        assert_eq!(last["content"], "use the v2 api");
     }
 
     /// A shell error carries the path it refused, and that path can hold a control

@@ -56,8 +56,9 @@ Trust also decides whether Servo reads a project's own skills, the `skills` dire
 
 Security-owned keys stay user-only even for a trusted project: `providers`
 (`base_url`, `api_key_env`, `api_key_secret`, `api`, `headers`), `telemetry`,
-`logging`, `experimental`, `trust.*`, `permissions.*`, `bash.env_strip`, `tui.disabled`, and
-`tui.hook_timeout_s`, plus host-owned plugin `disabled`/`hook_timeout_s`.
+`logging`, `experimental`, `trust.*`, `permissions.*`, `bash.env_strip`, `tui.disabled`,
+`tui.hook_timeout_s`, and `tui.submit_while_running`, plus host-owned plugin
+`disabled`/`hook_timeout_s`.
 
 If a project sets a user-only key, Servo refuses to start, names the file and
 key, and suggests moving the value to user config or setting the matching

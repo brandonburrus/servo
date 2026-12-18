@@ -35,8 +35,8 @@ same edits.
 
 A compaction summarizes everything before the last turn, with these exceptions:
 
-- The last turn. The most recent user message and the work that followed it stay
-  as they were, so the model keeps its immediate working state, including the exact
+- The last turn. The most recent user message that started a turn and the work
+  that followed it stay as they were, including anything you steered into it, so the model keeps its immediate working state, including the exact
   output of the command it just ran.
 - Pinned messages. A message the model pinned with the
   `context` command is never replaced.

@@ -79,8 +79,8 @@ impl Outcome {
 
 /// Summarize everything before the last turn that is not pinned, and replace it.
 ///
-/// The last turn is the last user message and what followed it: it stays as it is,
-/// and so do pinned messages. Summaries an earlier compaction left are read in as
+/// The last turn is the last user message that opened a turn and what followed it,
+/// steered messages included: it stays as it is, and so do pinned messages. Summaries an earlier compaction left are read in as
 /// part of the input and replaced by the new one, so a session's older context stays
 /// one summary however often it is compacted. Nothing is committed unless the summarizer answered,
 /// so a failure leaves the session exactly as it was.
@@ -94,7 +94,14 @@ pub(crate) async fn compact(session: &dyn SessionHandle) -> Result<Outcome, Stri
         .context()
         .await
         .map_err(|error| format!("the context could not be read: {error}"))?;
-    let Some(last_turn) = info.entries.iter().rposition(|entry| entry.role == "user") else {
+    // A message steered into a turn sits inside it, so it is not where the last turn
+    // began: stopping at it would summarize the request and the work that came
+    // before it, from the turn this keeps verbatim.
+    let Some(last_turn) = info
+        .entries
+        .iter()
+        .rposition(|entry| entry.role == "user" && !entry.steered)
+    else {
         return Ok(Outcome::Nothing);
     };
     let pinned = pinned_ids(&info.edits);
@@ -238,6 +245,7 @@ pub(crate) mod fake {
             id: id.into(),
             role,
             bytes,
+            steered: false,
         }
     }
 
@@ -350,7 +358,7 @@ pub(crate) mod fake {
 
 #[cfg(test)]
 mod tests {
-    use servo_agent_sdk::ContextEdit;
+    use servo_agent_sdk::{ContextEdit, ContextInfo};
 
     use super::fake::{Fake, Summarizer, conversation, entry};
     use super::*;
@@ -387,6 +395,54 @@ mod tests {
             )],
             "one edit, naming the older messages, never the last turn"
         );
+    }
+
+    /// q1 a1 | q2 a2 q3(steered) a3: the last turn began at `msg_3`, and the message
+    /// steered into it does not move that.
+    fn steered_conversation() -> ContextInfo {
+        let mut info = conversation();
+        info.entries = vec![
+            entry("msg_1", "user", 100),
+            entry("msg_2", "assistant", 900),
+            entry("msg_3", "user", 100),
+            entry("msg_4", "assistant", 800),
+            ContextEntry {
+                steered: true,
+                ..entry("msg_5", "user", 50)
+            },
+            entry("msg_6", "assistant", 60),
+        ];
+        info
+    }
+
+    /// The turn this keeps verbatim begins at the message that opened it. A message
+    /// steered in later is part of it, so the request that opened the turn and the
+    /// work before the steering are not summarized away.
+    #[tokio::test]
+    async fn a_message_steered_into_the_last_turn_does_not_start_it() {
+        let session = Fake::new(steered_conversation(), answers("the build was fixed"));
+
+        compact(&*session).await.expect("compacts");
+
+        assert_eq!(
+            *session.edits.lock().unwrap(),
+            [ContextEdit::summarize(
+                ids(&["msg_1", "msg_2"]),
+                "the build was fixed"
+            )],
+            "the opening request and what came before the steering stay as they were"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_turn_with_only_steered_messages_after_its_opener_has_nothing_older() {
+        let mut info = steered_conversation();
+        info.entries.drain(..2);
+        let session = Fake::new(info, answers("summary"));
+
+        assert_eq!(compact(&*session).await.unwrap(), Outcome::Nothing);
+        assert!(session.specs.lock().unwrap().is_empty());
+        assert!(session.edits.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
