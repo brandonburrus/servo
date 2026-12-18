@@ -387,6 +387,7 @@ impl Interactive {
                         Some(Input::Key(key)) => match pressed(&shared, key) {
                             Action::None => dirty = true,
                             Action::Send(line) => {
+                                shared.app().clear_startup_warnings();
                                 shared.app().sent(line.clone());
                                 session.send(&line).await?;
                                 monitor.watch(Arc::clone(session));
@@ -409,6 +410,7 @@ impl Interactive {
                                 // What the command asked to send goes to the session
                                 // now on screen, the way a typed line would.
                                 for turn in shared.take_submitted() {
+                                    shared.app().clear_startup_warnings();
                                     shared.app().sent_by_command(line.clone());
                                     session.send(&turn).await?;
                                     monitor.watch(Arc::clone(session));

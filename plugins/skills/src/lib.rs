@@ -502,7 +502,7 @@ mod tests {
             "{usage:?}"
         );
         assert!(
-            usage.contains(&("from-home".to_owned(), "[args]".to_owned())),
+            usage.contains(&("from-home".to_owned(), String::new())),
             "{usage:?}"
         );
     }

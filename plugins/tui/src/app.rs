@@ -696,6 +696,11 @@ pub(crate) struct App {
     pub(crate) approval: Option<Approval>,
     /// Which startup choice the reader is on.
     pub(crate) startup_pick: usize,
+    /// Where the warnings the session opened with sit in the transcript.
+    ///
+    /// They are news until the person starts working and clutter after, so the
+    /// first line they send takes them off the screen.
+    startup_warnings: std::ops::Range<usize>,
     /// The turn whose events are the ones arriving.
     turn: Option<TurnId>,
     /// The first block that belongs to the turn in flight.
@@ -778,6 +783,7 @@ impl App {
             startup: None,
             approval: None,
             startup_pick: 0,
+            startup_warnings: 0..0,
             turn: None,
             turn_start: 0,
             quit: false,
@@ -1091,18 +1097,41 @@ impl App {
         for item in items {
             self.apply(item);
         }
+        let first = self.blocks.len();
         for warning in warnings {
             self.push_block(Block::Note {
                 kind: NoteKind::Warning,
                 text: warning.clone(),
             });
         }
+        self.startup_warnings = first..self.blocks.len();
         // A log that ends with nothing in flight is a session at rest, whatever
         // the last event left the status saying.
         if !self.status.busy() || matches!(self.status, Status::Working) {
             self.status = Status::Idle;
         }
         self.mark(0);
+    }
+
+    /// Take the warnings the session opened with off the screen, because the person
+    /// has started working and what was said before they did is no longer news.
+    ///
+    /// Only the blocks the replay put there go, and only while they are still
+    /// warnings: the range is a note of where they were, not a claim about what is
+    /// there now.
+    pub(crate) fn clear_startup_warnings(&mut self) {
+        let range = std::mem::take(&mut self.startup_warnings);
+        for at in range.rev() {
+            if matches!(
+                self.blocks.get(at),
+                Some(Block::Note {
+                    kind: NoteKind::Warning,
+                    ..
+                })
+            ) {
+                self.remove_block(at);
+            }
+        }
     }
 
     /// Fold one stream item in.
@@ -3391,6 +3420,80 @@ mod tests {
             "the tail is a run of whole characters: {} bytes kept, {kept:?} said",
             output.len()
         );
+    }
+
+    fn warnings_in(app: &App) -> Vec<&str> {
+        app.blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Note {
+                    kind: NoteKind::Warning,
+                    text,
+                } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What a session opened with is said above the first line the person sends and
+    /// gone once they send it, leaving what the replay showed and what they did.
+    #[test]
+    fn the_warnings_a_session_opened_with_go_when_the_first_line_is_sent() {
+        let mut app = app();
+        app.replay(
+            [started("c1"), finished("c1", Some(0), "ok")],
+            &[
+                "the session was started by a newer build".to_owned(),
+                "a second".to_owned(),
+            ],
+        );
+        assert_eq!(warnings_in(&app).len(), 2);
+        let before = app.blocks.len();
+        app.dirty = usize::MAX;
+        app.clear_startup_warnings();
+        assert!(warnings_in(&app).is_empty(), "both are gone");
+        assert_eq!(app.blocks.len(), before - 2, "and nothing else with them");
+        assert_eq!(tools(&app).len(), 1, "the replayed command stays");
+        assert_eq!(
+            app.dirty,
+            before - 2,
+            "the view rebuilds from where they were"
+        );
+
+        app.warning("raised mid-session");
+        app.clear_startup_warnings();
+        assert_eq!(
+            warnings_in(&app),
+            ["raised mid-session"],
+            "only once, only theirs"
+        );
+    }
+
+    /// A line printed before the first one is sent stays, and so does a warning the
+    /// session raised after it opened: the surface took note of where the opening
+    /// ones are, not of every warning there is.
+    #[test]
+    fn only_the_opening_warnings_are_cleared() {
+        let mut app = app();
+        app.replay([], &["opening".to_owned()]);
+        app.said("`/help` output");
+        app.warning("raised later");
+        app.clear_startup_warnings();
+        assert_eq!(warnings_in(&app), ["raised later"]);
+        assert!(
+            app.blocks
+                .iter()
+                .any(|block| matches!(block, Block::Output(_)))
+        );
+    }
+
+    #[test]
+    fn a_session_that_opened_clean_has_nothing_to_clear() {
+        let mut app = app();
+        app.replay([], &[]);
+        app.warning("raised later");
+        app.clear_startup_warnings();
+        assert_eq!(warnings_in(&app), ["raised later"]);
     }
 
     /// A provider may use one id twice; the second result belongs to the second

@@ -604,6 +604,11 @@ inferred from the words, and the two never trade places.
   and its summary need no captions, and a header would be a row of chrome above a
   list that explains itself — and an all-empty row is not drawn at all, so the
   table starts at its first command.
+- **One row is one line.** A description that does not fit the terminal gives up
+  its end, ending in `…`, before the row wraps; an alias note is kept until it
+  would leave the description less than a dozen cells, and dropped then (`/help
+  <name>` still names it). A terminal with nothing to cut to leaves the table to
+  wrap, as it does for any table.
 - **`/help` takes a name.** `/help resume` answers for that command alone: the
   spelling it is typed by as a heading, its summary, then the sentences a row has
   no room for — what the arguments do, what it refuses — and the other spellings

@@ -2,6 +2,13 @@
 
 ## 2026-12-18
 
+- Tidied how skills and `/help` read in the terminal (`F49`, `S460`, `S439`, `S461`): a skill's slash command shows only its `argument-hint` (cut to 30
+  characters) and no `[args]`, its description is tagged `[Skill]` and cut at a word,
+  `/help` keeps every row on one line (cutting the description to the terminal's
+  width), `/plugin` is spelled `/plugin [command]`, and the warnings a session
+  opened with clear when the first line is sent to the model. `session inspect
+  --system-prompt` says the budget warning once and no longer repeats plugin load
+  warnings.
 - Added the `argument-hint`, `disable-model-invocation`, and `user-invocable`
   skill frontmatter fields (`F49`, `S459`): the hint is what `/help` shows after
   `/<name>`, a skill held back from the model is left out of the prompt block, the

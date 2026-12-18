@@ -1,4 +1,5 @@
-//! `/<skill-name> [args]`: a person invoking a skill by name.
+//! `/<skill-name> [args]`: a person invoking a skill by name. What it takes after
+//! the name is the skill's `argument-hint`, and nothing when the skill gives none.
 
 use std::sync::Arc;
 
@@ -9,11 +10,15 @@ use crate::catalog::Skill;
 use crate::command;
 use crate::skill::one_line;
 
-/// The longest summary `/help` gets before it is cut.
+/// The longest description a list is given before it is cut at a word.
 const SUMMARY_MAX: usize = 80;
 
-/// What `/help` shows after the name when the skill gives no `argument-hint`.
-const DEFAULT_USAGE: &str = "[args]";
+/// Said before a skill's description, so a list of commands shows which of them
+/// are skills and which are not.
+const TAG: &str = "[Skill]";
+
+/// The longest `argument-hint` `/help` shows after the name.
+const USAGE_MAX: usize = 30;
 
 /// One skill as a slash command.
 ///
@@ -31,16 +36,12 @@ pub(crate) struct SkillSlash {
 impl SkillSlash {
     pub(crate) fn new(skill: Skill) -> Self {
         let details = one_line(&skill.description);
-        let summary = if details.chars().count() > SUMMARY_MAX {
-            let cut: String = details.chars().take(SUMMARY_MAX - 3).collect();
-            format!("{}...", cut.trim_end())
-        } else {
-            details.clone()
-        };
+        let summary = format!("{TAG} {}", cut_at_word(&details, SUMMARY_MAX));
         let usage = skill
             .argument_hint
-            .clone()
-            .unwrap_or_else(|| DEFAULT_USAGE.to_owned());
+            .as_deref()
+            .map(usage_of)
+            .unwrap_or_default();
         Self {
             skill,
             usage,
@@ -48,6 +49,33 @@ impl SkillSlash {
             details,
         }
     }
+}
+
+/// `text` cut to at most `max` characters at the last word that fits, with `…` for
+/// what is left out. A word longer than half of what fits is cut where it is: a
+/// list that keeps one word and drops the rest has said nothing.
+fn cut_at_word(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(max - 1).collect();
+    let on_a_boundary = text.chars().nth(max - 1).is_some_and(char::is_whitespace);
+    let kept = match kept.rfind(' ') {
+        Some(space) if !on_a_boundary && space >= max / 2 => &kept[..space],
+        _ => &kept,
+    };
+    let kept = kept.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':'));
+    format!("{kept}…")
+}
+
+/// An `argument-hint` as `/help` has room for it: whole, or cut with `…` after the
+/// last character that fits.
+fn usage_of(hint: &str) -> String {
+    if hint.chars().count() <= USAGE_MAX {
+        return hint.to_owned();
+    }
+    let kept: String = hint.chars().take(USAGE_MAX - 1).collect();
+    format!("{}…", kept.trim_end())
 }
 
 /// The turn sent for `/<skill> <args>`: what `skill load` prints, then the
@@ -290,36 +318,82 @@ mod tests {
         ));
         assert_eq!(command.name(), "review");
         assert!(command.yields());
-        assert_eq!(command.usage(), "[args]");
-        assert_eq!(command.summary(), "Reviews code.");
+        assert_eq!(command.usage(), "");
+        assert_eq!(command.summary(), "[Skill] Reviews code.");
         assert_eq!(command.details(), "Reviews code.");
         assert!(command.aliases().is_empty());
     }
 
     #[test]
-    fn a_long_description_is_cut_for_the_listing_but_kept_in_full_for_help() {
+    fn a_long_description_is_cut_at_a_word_for_the_listing_but_kept_in_full_for_help() {
         let long = "word ".repeat(40);
         let command = SkillSlash::new(Skill::new("long", long.clone(), Scope::Global, "/x/long"));
-        assert!(command.summary().chars().count() <= SUMMARY_MAX);
-        assert!(command.summary().ends_with("..."));
+        let shown = command.summary().strip_prefix("[Skill] ").expect("tagged");
+        assert!(shown.chars().count() <= SUMMARY_MAX, "{shown}");
+        assert!(
+            shown.ends_with("word…"),
+            "a whole word, then the mark: {shown}"
+        );
         assert_eq!(command.details(), long.trim());
+    }
+
+    #[test]
+    fn a_cut_never_leaves_half_a_word_or_a_dangling_comma() {
+        let text =
+            "Use this when analyzing, aggregating, summarizing, or plotting data in any format";
+        let cut = cut_at_word(text, 40);
+        assert_eq!(cut, "Use this when analyzing, aggregating…");
+        assert_eq!(cut_at_word(text, 33), "Use this when analyzing…");
+    }
+
+    #[test]
+    fn a_single_long_word_is_cut_where_it_is() {
+        let cut = cut_at_word(&"x".repeat(200), 20);
+        assert_eq!(cut, format!("{}…", "x".repeat(19)));
+        let early = cut_at_word(&format!("a {}", "b".repeat(100)), 20);
+        assert_eq!(
+            early,
+            format!("a {}…", "b".repeat(17)),
+            "a short first word is not all that is kept"
+        );
     }
 
     #[test]
     fn a_summary_exactly_at_the_limit_is_not_cut() {
         let text = "x".repeat(SUMMARY_MAX);
         let command = SkillSlash::new(Skill::new("edge", text.clone(), Scope::Global, "/x/edge"));
-        assert_eq!(command.summary(), text);
+        assert_eq!(command.summary(), format!("[Skill] {text}"));
     }
 
     #[test]
-    fn the_argument_hint_is_the_usage_and_args_is_the_default() {
+    fn the_argument_hint_is_all_the_usage_there_is() {
         let hinted = Skill {
             argument_hint: Some("[issue-number]".to_owned()),
             ..Skill::new("fix", "Fixes an issue.", Scope::Project, "/x/fix")
         };
         assert_eq!(SkillSlash::new(hinted).usage(), "[issue-number]");
         let plain = Skill::new("plain", "No hint.", Scope::Project, "/x/plain");
-        assert_eq!(SkillSlash::new(plain).usage(), "[args]");
+        assert_eq!(
+            SkillSlash::new(plain).usage(),
+            "",
+            "no placeholder is made up"
+        );
+    }
+
+    #[test]
+    fn a_long_hint_is_cut_to_the_width_the_usage_column_has() {
+        let hinted = |hint: &str| Skill {
+            argument_hint: Some(hint.to_owned()),
+            ..Skill::new("fix", "Fixes an issue.", Scope::Project, "/x/fix")
+        };
+        let long = SkillSlash::new(hinted("[issue-number] [branch-name] [reviewer-handle]"));
+        assert_eq!(long.usage(), "[issue-number] [branch-name]…");
+        assert!(long.usage().chars().count() <= USAGE_MAX);
+        let exact = "x".repeat(USAGE_MAX);
+        assert_eq!(
+            SkillSlash::new(hinted(&exact)).usage(),
+            exact,
+            "at the limit is whole"
+        );
     }
 }

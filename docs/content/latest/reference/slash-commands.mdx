@@ -19,12 +19,12 @@ Lines that start with `/` are handled by the terminal interface and are not sent
 | `/effort [level]` | Show the current reasoning effort and supported levels, or set it between turns (`/thinking` is an alias) |
 | `/reload` | Re-read config and plugin registrations, re-render the prompt, and rebuild session wiring for later turns |
 | `/compact` | Summarize the older conversation to free the context window (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
-| `/plugin [ls\|enable <name>\|disable <name>]` | List installed plugins, or enable or disable one in user config |
+| `/plugin [command]` | List installed plugins (`ls`, the default), or `enable` or `disable` one by name in user config |
 | `/quit` | Exit the terminal interface (`/exit` and `/q` also work) |
 
 ## `/help` and `/quit`
 
-With no argument, `/help` lists every command registered in the current build, along with the arguments each one takes and any aliases. Pass a command name or alias to read only that command's help, for example `/help q` explains `/quit`.
+With no argument, `/help` lists every command registered in the current build, along with the arguments each one takes and any aliases. Each command is one line: a description that does not fit the terminal is cut with `…`. Pass a command name or alias to read only that command's help, for example `/help q` explains `/quit`.
 
 `/quit` exits the terminal interface and closes the session the same way a finished turn does, so you can resume it later. `/exit` and `/q` are aliases.
 
@@ -52,7 +52,7 @@ is off or on there.
 
 ## Skills
 
-Each [skill](/reference/built-in-plugins/skills/) is a slash command named for it, `/<name> [args]`. It sends the skill's instructions, followed by `ARGUMENTS: <args>` when you typed any, as your next turn, so the model starts with the skill loaded. A skill never replaces a built-in or plugin command of the same name; the other command wins and a warning at startup says so.
+Each [skill](/reference/built-in-plugins/skills/) is a slash command named for it, `/<name>`. It sends the skill's instructions, followed by `ARGUMENTS: <args>` when you typed any, as your next turn, so the model starts with the skill loaded. `/help` shows the skill's `argument-hint` after its name when it has one, and nothing when it does not. In `/help` and in the list that opens as you type `/`, a skill's description starts with `[Skill]`. A skill never replaces a built-in or plugin command of the same name; the other command wins and a warning at startup says so.
 
 ## Plugin commands
 

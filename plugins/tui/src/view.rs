@@ -483,7 +483,7 @@ const FAULT: char = '!';
 /// note's `~`, `?` or `!` all take the same column, so the transcript has one ragged
 /// edge instead of one per block type. A body starts in the cell after the mark,
 /// which is what makes a wrapped row and its first row line up.
-const MARK: usize = 3;
+pub(crate) const MARK: usize = 3;
 
 /// The title row: where the session runs, and what the session has cost.
 ///

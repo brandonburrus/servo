@@ -438,10 +438,21 @@ fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_for(SETTLED);
 
+    // The command list the field opens says which of its rows is a skill.
+    surface.type_at("/de");
+    surface.wait_for("[Skill] Demonstrates a skill.");
+    surface.type_at("\u{7f}\u{7f}\u{7f}");
+    surface.wait_until_gone("[Skill] Demonstrates a skill.");
+
     surface.type_at("/help\r");
-    surface.wait_for("/demo [args]");
+    surface.wait_for("[Skill] Demonstrates a skill.");
     surface.wait_for(SETTLED);
     assert_eq!(mock.received(), 0, "listing skills is not a turn");
+    assert!(
+        !surface.screen.text().contains("[args]"),
+        "a skill with no hint takes no placeholder:\n{}",
+        surface.screen.text()
+    );
 
     surface.type_at("/demo fix the bug\r");
     surface.wait_for("The demo ran.");
@@ -479,7 +490,10 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
         std::fs::create_dir_all(&dir).expect("a skill directory");
         std::fs::write(
             dir.join("SKILL.md"),
-            format!("---\nname: {name}\ndescription: The {name} skill.\n{extra}\n---\n\nBody of {name}.\n"),
+            format!(
+                "---\nname: {name}\ndescription: The {name} skill. It does a great many things \
+                 that no single row of a list could say in full.\n{extra}\n---\n\nBody of {name}.\n"
+            ),
         )
         .expect("a skill file");
     }
@@ -496,8 +510,31 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
 
     surface.type_at("/help\r");
     surface.wait_for("/fix [issue-number]");
-    surface.wait_for("/deploy [args]");
+    surface.wait_for("/deploy");
     surface.wait_for(SETTLED);
+    // Each skill is one row of the list, its description cut where the row ends.
+    let help = surface.screen.text();
+    assert!(
+        !help.contains("[args]"),
+        "no placeholder is made up:\n{help}"
+    );
+    let rows: Vec<&str> = help.lines().collect();
+    for command in ["/deploy", "/fix [issue-number]"] {
+        let at = rows
+            .iter()
+            .position(|row| row.contains(&format!("│ {command} ")))
+            .unwrap_or_else(|| panic!("`{command}` has a row:\n{help}"));
+        assert!(
+            rows[at].contains("[Skill] The ") && rows[at].contains('…'),
+            "{command} is tagged and cut: {}",
+            rows[at]
+        );
+        let next = rows[at + 1].trim_start();
+        assert!(
+            next.starts_with("│ /") || next.starts_with('╰'),
+            "{command} stays on one line, but the next row is {next:?}:\n{help}"
+        );
+    }
     surface.type_at("/quiet\r");
     surface.wait_for("there is no `/quiet`");
     surface.wait_for(SETTLED);
@@ -522,6 +559,56 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
         !sent.contains("The deploy skill."),
         "and not the one held back from it: {sent}"
     );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// What the session says as it opens is news until the person starts working:
+/// the first line they send takes it off the screen.
+#[test]
+fn a_startup_warning_clears_when_the_first_line_is_sent() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    for dir in [".servo/skills/twin", ".agents/skills/twin"] {
+        let dir = scratch.path().join(dir);
+        std::fs::create_dir_all(&dir).expect("a skill directory");
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: twin\ndescription: Two homes, one name.\n---\n\nBody.\n",
+        )
+        .expect("a skill file");
+    }
+    let mock = Mock::start(vec![Reply {
+        assert: Assert::default(),
+        text: Some("Hello back.".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    }]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for("share a name");
+    surface.wait_for(SETTLED);
+
+    // A command is not the first line: the warning is still there to be read
+    // after one, which is what a person looking into it would type. The command
+    // is a short one so the warning stays on a 24-row screen until it is cleared.
+    surface.type_at("/permissions\r");
+    surface.wait_for("A refused command asks");
+    assert!(
+        surface.screen.text().contains("share a name"),
+        "a command does not clear it:\n{}",
+        surface.screen.text()
+    );
+
+    surface.type_at("hello\r");
+    surface.wait_for("Hello back.");
+    assert!(
+        !surface.screen.text().contains("share a name"),
+        "the first line sent took it away:\n{}",
+        surface.screen.text()
+    );
+    surface.wait_for(SETTLED);
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
