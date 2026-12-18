@@ -34,12 +34,20 @@ directory left out of a listing is still named by every surface that shows one, 
 warning a detail of one frontend.
 
 A directory is what ties listing and resuming together: `list` filters by it before its limit,
-so a limit of one asks for the newest session *in that directory*, and `resume(Latest, cwd)` is
-that same session. Both are ordered by the same thing, the last timestamp in each session's own
-log, which is applied before the limit rather than after: a stale `meta.json` sorts its session
-below one it outranks, so ordering by the cache and truncating would name a different session than
-the resume that follows. A resume id whose prefix names more than one session is refused instead of
-resolved to the first match. The manager records the directory it was given in the only spelling
+so a limit of one asks for the newest session *in that directory*. A listing shows every session,
+children included. `resume(Latest, cwd)` takes the newest session *a person started* there: a
+child, any session whose index names a `parent_id` at any depth, is never the latest, so the two
+name the same session unless a child holds the newest log. A servo killed while a plugin's child
+session is running leaves exactly that: the child has the newest log and the parent is the
+conversation left unfinished, so resuming the newest session of any kind would continue the child
+and never settle the parent. A child stays listed and is resumed by its id; a directory that holds
+only children answers `NothingToResume`, and its hint says a child is resumed by its id. A
+directory whose log cannot be read has no parentage to read, so it stays a candidate. Both are
+ordered by the same thing, the last timestamp in each session's own log, which is applied before
+the limit rather than after: a stale `meta.json` sorts its session below one it outranks, so
+ordering by the cache and truncating would name a different session than the resume that follows.
+A resume id whose prefix names more than one session is refused instead of resolved to the first
+match. The manager records the directory it was given in the only spelling
 the store can match: the absolute, UTF-8 form `assemble` writes for `servo run`. A directory that
 cannot be read that way is an error and never a dropped filter, which would list every workspace
 instead of the one asked for.
@@ -98,7 +106,7 @@ How later features map onto the API (validation of "zero loop changes"):
   someone started, and it cannot spawn deeper than it was allowed to.
 - `runtime_dir` is `$XDG_RUNTIME_DIR` when set, otherwise `$TMPDIR`. It falls back to `/tmp` if the socket path would exceed 100 bytes, which is the macOS `sun_path` limit.
 - `meta.json` is a cache rewritten atomically (write temp, rename) on `session.created`, title, status, or model change. It appears when the session gets its identity: a directory whose log holds no `session.created` is not a session, is left out of `session ls`, and is refused by a resume. `open` rebuilds the cache from `events.jsonl` whenever the two differ; a listing reads the cache and never writes it, because it holds no lock. A rebuilt cache reads a last turn that started and never finished as `Active`, so the cache a crash lost says what the cache the log would have produced says. A directory whose log cannot be read at all is left out of the listing with one diagnostic naming it instead of failing the walk, and `servo session ls` prints that diagnostic as a warning on stderr and still exits 0: one corrupt session does not cost the person the others. A log whose size cannot even be read joins that list rather than failing the walk, because a listing that stops at one unreadable directory is a listing the person cannot use to find the others.
-- **A session is dated by its log**, not by the cache: `--resume` alone picks the latest session in the directory by the `ts` of the last event in `events.jsonl`, read from the tail of the file, and falls back to the cache's `updated_at` only when the log holds no record it can read. The cache is written on a title or model change as well as on an event, so ordering by it would let a change that happened during an older session outrank the answer that session never gave.
+- **A session is dated by its log**, not by the cache: `--resume` alone picks the latest session a person started in the directory (a child is never chosen) by the `ts` of the last event in `events.jsonl`, read from the tail of the file, and falls back to the cache's `updated_at` only when the log holds no record it can read. The cache is written on a title or model change as well as on an event, so ordering by it would let a change that happened during an older session outrank the answer that session never gave.
 - **A working directory is the session's key**, so it has to be a string: a cwd that is not valid UTF-8 is refused with a message naming the path, because a key that cannot be printed is a session the person could not be shown, and two directories that differ only in bytes no terminal renders would list as one. It also has to be a directory: `canonicalize` succeeds for a regular file, and a session recorded under one is a session no turn can run in. Two spellings of the same directory are one key, because a session started through a symlink is a session in the directory the caller is standing in: `ls` and `resume` compare the strings first and then the resolved paths, so a removed directory still matches the name it was recorded under.
 - `servo session ls` puts the id last, after the title: a row is read for what the session is — when it was last used, what it is doing, where it runs, what it was about — and a ULID is a fixed 26 cells of noise ahead of all of that. It stays on the row because the id is what a resume takes, and the end of a line is where a handle nobody reads unprompted belongs. A listing never prints a control character from a session:  a title, a cwd or a model that holds one has it spelled `\u{7f}`, and the width a column is padded to is the width of what prints, so an escape cannot misalign the table it is in.
 - **A blob reference is a content address or it names nothing.** A blob file's name is sixty-four lowercase hex digits, so a reader checks the shape before it joins the name to `blobs/`: a reference out of a hand-edited record — a traversal, an absolute path, `/dev/zero`, a FIFO — would otherwise point a read outside the session, where it could hang or copy an unbounded file into memory before any hash was ever compared.

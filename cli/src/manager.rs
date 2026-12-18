@@ -107,10 +107,13 @@ fn holds(opened: &Weak<dyn SessionHandle>, session: &Arc<dyn SessionHandle>) -> 
 /// What a listing hands a frontend.
 ///
 /// Ordered by the log's own activity before the limit is applied, which is the
-/// order `resume(Latest)` chooses in: a limit of one names the session a resume
-/// would continue, not the one the cache happens to sort first. A session that
-/// could not be read is named in the warnings rather than dropped, because the
-/// frontends show those and the manager writes to no terminal of its own.
+/// order `resume(Latest)` chooses in: a limit of one names the newest session
+/// listed, not the one the cache happens to sort first. Every session is listed,
+/// children included, so that newest may be a child; `resume(Latest)` takes the
+/// newest a person started and a child is resumed by its id, which is why the
+/// listing is where a child is found. A session that could not be read is named
+/// in the warnings rather than dropped, because the frontends show those and the
+/// manager writes to no terminal of its own.
 fn listing(store: &SessionStore, listed: servo_agent_core::Listed, limit: usize) -> Listing {
     let mut entries = store.ordered_by_activity(listed.entries);
     entries.truncate(limit);
@@ -784,8 +787,8 @@ mod tests {
         SessionStore::new(tempfile::tempdir().expect("temp dir").keep())
     }
 
-    /// The order a resume with no id picks in, and the limit applied after it: a
-    /// limit of one names the session a resume would continue.
+    /// The order a resume with no id sorts in, and the limit applied after it: a
+    /// limit of one names the newest session listed.
     #[test]
     fn a_listing_is_newest_first_and_stops_at_the_limit() {
         let store = empty_store();
@@ -829,6 +832,32 @@ mod tests {
             2,
             "a limit above the number stored keeps them all"
         );
+    }
+
+    /// A resume of the latest passes over a child, so a listing is the only place
+    /// one is found without its id: it has to show it, and show it newest first
+    /// like any other session, even under a limit of one.
+    #[test]
+    fn a_listing_shows_a_child_that_a_resume_of_the_latest_passes_over() {
+        let store = empty_store();
+        let mut child = meta("01JR0000000000000000000CHILD", "2026-12-09T13:00:00.000Z");
+        child.parent_id = Some(SessionId::from("01JR000000000000000000PARENT".to_owned()));
+        child.depth = 1;
+        let listed = servo_agent_core::Listed {
+            entries: vec![
+                meta("01JR000000000000000000PARENT", "2026-12-09T11:00:00.000Z"),
+                child,
+            ],
+            skipped: Vec::new(),
+        };
+
+        let limited = listing(&store, listed, 1);
+        let named: Vec<&str> = limited
+            .entries
+            .iter()
+            .map(|meta| meta.id.as_str())
+            .collect();
+        assert_eq!(named, vec!["01JR0000000000000000000CHILD"]);
     }
 
     /// `canonicalize` succeeds for a regular file, and a session recorded under

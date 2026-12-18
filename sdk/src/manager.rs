@@ -87,7 +87,8 @@ impl CreateOpts {
 /// Which stored session to bring back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResumeTarget {
-    /// The newest session in the directory asked about.
+    /// The newest session a person started in the directory asked about. A child
+    /// session a plugin started is never chosen; it is resumed by its id.
     Latest,
     /// A session by id, or by a prefix of one long enough to name it alone.
     Id(String),
@@ -282,9 +283,10 @@ pub trait SessionManager: Send + Sync + 'static {
     /// Bring back a stored session, in the options' `cwd` unless the target names
     /// one.
     ///
-    /// `Latest` is the newest session started in `cwd`. An `Id` prefix that names
-    /// more than one session is refused rather than resolved to the first of them:
-    /// a frontend that was given an ambiguous argument is told so.
+    /// `Latest` is the newest session a person started in `cwd`, never a child
+    /// session a plugin started. An `Id` prefix that names more than one session
+    /// is refused rather than resolved to the first of them: a frontend that was
+    /// given an ambiguous argument is told so.
     ///
     /// A session another process holds is refused with
     /// [`Error::Locked`](crate::Error::Locked) naming the process: only one process

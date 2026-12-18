@@ -26,7 +26,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo update [--check]` | Planned: compare the running version with the available release and install only on an explicit request |
 | `servo run [--json] [--no-stream] [--bash-verbosity LEVEL] [--effort LEVEL\|--thinking LEVEL] [-q\|--quiet] [-m\|--model M] [-r\|--resume[=ID]] [--approve never\|always] <task\|->` | Headless run (see Frontends) |
 | `servo session [ls] [--all] [--json]` | List sessions for the current directory (or all of them), newest first; `ls` is the default sub-command |
-| `servo session resume [id]` | Resume the given session, or the latest one in the current directory, in the frontend |
+| `servo session resume [id]` | Resume the given session, or the latest one a person started in the current directory, in the frontend |
 | `servo session fork <id> [--at <turn>]` | Planned: start an independent, resumable session from a completed turn without changing the source log |
 | `servo session inspect --system-prompt [--json]` | Render the system prompt, tool schema, and per-contribution sizes for the current config |
 | `servo session inspect request <session> <seq>` | Re-encode the `model.request` at that `seq` from the recorded inputs, print the wire body and the recorded and recomputed `sha256`/byte counts once they agree, and exit 2 naming the failed check when they do not. Reads the session without its writer lock, so a session another process is running can be inspected. |
@@ -38,7 +38,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo provider [ls\|show\|add\|remove\|test]` | Planned: inspect the resolved providers, and add or remove `providers.<name>`, keeping keys in the keychain |
 | `servo plugin [ls\|enable <name>\|disable <name>] [--json]` | List the plugins this build links, in load order, with whether the settings left each on and every contribution kind (commands, hooks, prompts, slash commands, frontends, secret stores, redactors, executors, providers, context policies, external commands); `ls` is the default sub-command. `enable` removes `<name>.disabled` and `disable` writes `<name>.disabled = true` in the user config with a surgical JSONC edit, report the resulting row/contributions, and name whether the change applies after `/reload` or in the next session. Unknown and required plugins are refused before writing; so is disabling the active frontend, a provider/executor/context policy in use, or the secret store a provider in use reads its key from, naming the cost. `enable` and `disable` are refused under `SERVO_BASH`. Errors are the standard `error:`/`hint:` pair with exit 2. |
 | `servo sandbox [status] [--json]` | Show the configured executor, availability, enforced network policy and allowlist, writable and protected paths, egress broker (`per-session loopback` without starting one), hosted-boundary note, and escalation grants; `status` is the default sub-command and `--json` prints one versioned object (`schema_version: 1`). Read-only, and needs no session |
-| `servo run [-r\|--resume[=ID]] [--effort LEVEL\|--thinking LEVEL] <task\|->` | Continue a stored session headlessly, with `-r`/`--resume` alone meaning the latest one in this directory |
+| `servo run [-r\|--resume[=ID]] [--effort LEVEL\|--thinking LEVEL] <task\|->` | Continue a stored session headlessly, with `-r`/`--resume` alone meaning the latest one a person started in this directory |
 
 Commands group by subject rather than by kind: everything about stored sessions is under
 `session`. A sub-command is only ever named in its parent's page, so the index stays three
@@ -50,8 +50,8 @@ a runtime refusal, and a missing one is never swapped for another.
 Resuming splits by surface, so a frontend and a script never contend for one command:
 `session resume` opens the transcript in the frontend, and `run --resume` continues it without
 one. The id rides on the flag (`--resume=01ABC`, `-r=01ABC`) rather than the next word,
-because the next word is the task; a bare `-r` or `--resume` takes the latest session in the
-current directory. `servo run` also accepts `--effort LEVEL` and its alias `--thinking LEVEL`: both spellings set the same reasoning effort override, which outranks `providers.<name>.models.<id>.default_reasoning_effort`; giving the same value twice is accepted and conflicting values are refused. A new run stores the override, a resume overrides the stored override with it, and a level the resolved model does not declare — including any level when none are declared — is refused before the session is built, naming the model and its supported set or pointing at `capabilities.reasoning.efforts`.
+because the next word is the task; a bare `-r` or `--resume` takes the latest session a person started in the
+current directory, never a child a plugin started (a child resumes by its id). `servo run` also accepts `--effort LEVEL` and its alias `--thinking LEVEL`: both spellings set the same reasoning effort override, which outranks `providers.<name>.models.<id>.default_reasoning_effort`; giving the same value twice is accepted and conflicting values are refused. A new run stores the override, a resume overrides the stored override with it, and a level the resolved model does not declare — including any level when none are declared — is refused before the session is built, naming the model and its supported set or pointing at `capabilities.reasoning.efforts`.
 
 Arguments are parsed with `lexopt`, a single-dependency iterator with no derive macro; the
 help text and the error messages are written out here rather than generated, because both are

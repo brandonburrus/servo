@@ -59,7 +59,7 @@ Servo is a personal tool, so awareness and consideration are replaced by buildin
 - Trigger: the terminal was closed, the machine slept, or Servo crashed.
 - Goal: "Pick up exactly where I left off."
 - Steps:
-  1. Run `servo session resume` (latest session in this directory) or `servo session resume <id>`; `servo session ls` lists recent sessions.
+  1. Run `servo session resume` (the latest session a person started in this directory) or `servo session resume <id>`; `servo session ls` lists recent sessions.
   2. The full conversation reappears; any turn interrupted by the crash is marked as interrupted.
   3. The owner continues typing.
 - Error states: the session is open in another Servo process → the owner is told which process holds it and how to continue there, since only one process may write a session; a damaged final record → the damaged tail is dropped and the owner is told how many events were recovered.

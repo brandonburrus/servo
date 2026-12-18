@@ -194,11 +194,18 @@ fn lock(
 /// A resume that found nothing has to say so, and the frontends phrase that in
 /// their own words; every other refusal -- a lock another process holds, a log
 /// that would not read -- is already the answer, and burying it under "no
-/// session to resume" would point at the wrong problem.
+/// session to resume" would point at the wrong problem. So is a directory that
+/// holds only child sessions: the store's answer says they are there and that
+/// an id resumes one, which "no session to resume" would not.
 fn missing(error: StoreError) -> OpenError {
     let absent = matches!(
         &error,
-        StoreError::NotFound(_) | StoreError::NotInitialized(_) | StoreError::NothingToResume(_)
+        StoreError::NotFound(_)
+            | StoreError::NotInitialized(_)
+            | StoreError::NothingToResume {
+                only_children: false,
+                ..
+            }
     );
     let locked = matches!(&error, StoreError::SessionLocked { .. });
     match (absent, locked) {
@@ -1248,6 +1255,27 @@ pub(crate) mod tests {
         (store, id)
     }
 
+    /// A child of `parent` with a log of its own, committed after whatever was
+    /// stored before it: what a `delegate` leaves in the store.
+    fn stored_child(store: &SessionStore, parent: &SessionId) -> SessionId {
+        let open = Arc::new(
+            store
+                .create_child(parent, 1, new_session("/work"))
+                .expect("a child session"),
+        );
+        let id = open.meta().id.clone();
+        let mut payload = created(&id);
+        if let servo_agent_sdk::EventPayload::SessionCreated {
+            parent_id, depth, ..
+        } = &mut payload
+        {
+            *parent_id = Some(parent.clone());
+            *depth = 1;
+        }
+        servo_agent_core::Emitter::new(open.sink(Arc::new(DiscardEvents))).commit(payload);
+        id
+    }
+
     /// A fresh session gets a stored prompt but no log: a session that has not
     /// said anything yet is not on disk, so nothing lists it and nothing resume
     /// finds it, and the `session.created` its first message commits is what
@@ -1551,6 +1579,68 @@ pub(crate) mod tests {
         );
     }
 
+    /// A servo killed inside `delegate` leaves the child as the newest log in the
+    /// directory. `--resume` with no id continues the parent, which is the one
+    /// left unfinished; the child is still there to resume by its id.
+    #[tokio::test]
+    async fn a_resume_with_no_id_takes_the_parent_over_a_newer_child() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (store, parent) = stored(dir.path()).await;
+        let child = stored_child(&store, &parent);
+        let listed = store.list(Some("/work")).expect("a listing").entries;
+        assert!(
+            listed.iter().any(|meta| meta.id == child),
+            "the child is listed: {listed:?}"
+        );
+
+        let mut skipped = Vec::new();
+        let locked = lock(&store, &Resume::Latest, "/work", &mut skipped)
+            .unwrap_or_else(|error| panic!("a session to resume: {}", error.into_fail().message()));
+        let opened = locked.into_session().expect("the session it locked");
+        assert_eq!(opened.meta().id, parent, "the one a person started");
+        drop(opened);
+
+        let by_id = lock(
+            &store,
+            &Resume::Id(child.as_str().to_owned()),
+            "/work",
+            &mut skipped,
+        )
+        .unwrap_or_else(|error| panic!("a child by its id: {}", error.into_fail().message()));
+        let opened = by_id.into_session().expect("the child it locked");
+        assert_eq!(opened.meta().id, child, "an id still names a child");
+    }
+
+    /// Nothing but children is not an empty directory, and the answer is not the
+    /// one a frontend gives an empty one: it has to say where the children went.
+    #[tokio::test]
+    async fn a_directory_with_only_children_is_refused_with_the_way_to_resume_one() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        stored_child(&store, &id());
+        let refuse = || {
+            lock(&store, &Resume::Latest, "/work", &mut Vec::new())
+                .expect_err("a child is not what latest resumes")
+        };
+
+        let cli = refuse();
+        assert!(
+            !matches!(cli, super::OpenError::Absent(_)),
+            "the phrase for an empty directory would hide the children"
+        );
+        let said = cli.into_fail();
+        assert!(said.to_string().contains("child"), "{said}");
+        assert!(said.message().contains("by its id"), "{}", said.message());
+
+        // A surface built on the manager is told the same, in the one string it
+        // is handed.
+        let manager: Error = refuse().into();
+        assert!(
+            manager.to_string().contains("servo session ls"),
+            "{manager}"
+        );
+    }
+
     /// A resume that names a session the store does not have is an absence, and a
     /// session another process holds is a lock: a frontend says different things
     /// about them, so the two cannot arrive as the same failure.
@@ -1826,7 +1916,10 @@ pub(crate) mod tests {
         let errors = [
             StoreError::NotFound(id()),
             StoreError::NotInitialized(id()),
-            StoreError::NothingToResume("/work".to_owned()),
+            StoreError::NothingToResume {
+                cwd: "/work".to_owned(),
+                only_children: false,
+            },
         ];
         for error in errors {
             let refused: Error = missing(error).into();

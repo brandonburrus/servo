@@ -217,8 +217,10 @@ session directory with its own log, working directory, and depth in the tree.
 cache does not erase the relationship.
 
 Because a child records ordinary events, every surface and inspector reads it
-the same way as any other session. The parent does not receive the child's
-events as a merged transcript.
+the same way as any other session, and it is listed and resumed by its ID like
+one. The one place it differs is a resume with no ID, which takes the latest
+session a person started and never a child. The parent does not receive the
+child's events as a merged transcript.
 
 ## Common assumptions
 

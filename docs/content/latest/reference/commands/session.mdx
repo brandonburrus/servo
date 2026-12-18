@@ -18,8 +18,8 @@ Without a subcommand it lists sessions, newest first.
 
 ## `servo session ls [--all] [--json]`
 
-By default only sessions started in the current directory. `--all` includes
-every directory. `--json` prints one JSON object per line, not an array:
+By default only sessions started in the current directory, including the ones a
+plugin spawned. `--all` includes every directory. `--json` prints one JSON object per line, not an array:
 
 ```json
 {"id":"01J...","cwd":"/work/repo","title":"Fix the failing test","created_at":"2026-12-15T11:58:00.000Z","updated_at":"2026-12-15T12:00:02.000Z","model":"gpt-5","provider":"openai","api":"chat_completions","parent_id":"01H...","depth":1,"status":"idle","servo_version":"0.2.0"}
@@ -37,8 +37,10 @@ every directory. `--json` prints one JSON object per line, not an array:
 ## `servo session resume [id]`
 
 Resumes a session in the terminal, keeping its transcript. Without an id, the
-most recent session in this directory. The terminal surface and configuration
-layers come from the session's stored working directory, not the current one.
+most recent session a person started in this directory; a session a plugin
+spawned (one with a `parent_id`) is never chosen, and resumes by its id. The
+terminal surface and configuration layers come from the session's stored
+working directory, not the current one.
 
 ## `servo session inspect <subject>`
 

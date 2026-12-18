@@ -34,7 +34,7 @@ printf 'summarize this repo' | servo run -
 | `-q`, `--quiet` | Keep the command block, drop its output and progress. |
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
 | `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level it declares. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
-| `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session in this directory. |
+| `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session a person started in this directory, never one a plugin spawned. |
 | `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. |
 
 ## Refused commands

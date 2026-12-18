@@ -98,7 +98,13 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
         StoreError::InvalidId(_) => "session ids come from `servo session ls`",
         StoreError::InvalidBlob(_) => "a blob is named by the sha256 of its own bytes",
         StoreError::NotInitialized(_) => "start a new session instead of resuming this one",
-        StoreError::NothingToResume(_) => "start one without `--resume`",
+        StoreError::NothingToResume {
+            only_children: true,
+            ..
+        } => {
+            "a child session is never the latest; resume one by its id, which `servo session ls` lists"
+        }
+        StoreError::NothingToResume { .. } => "start one without `--resume`",
         StoreError::Ambiguous { .. } => "type more of the id to name one session",
         StoreError::Corrupt { .. } | StoreError::Io { .. } => {
             "check that the session directory is readable"
@@ -230,6 +236,26 @@ mod tests {
         assert!(line.starts_with("warning: skipped "), "{line}");
         assert!(line.contains(skipped.id.as_str()), "{line}");
         assert!(line.contains("expected value at line 1"), "{line}");
+    }
+
+    /// A directory holding only children is not an empty one, and the person is
+    /// told where they went; an empty one keeps the advice to start a session.
+    #[test]
+    fn a_resume_with_only_children_is_pointed_at_their_ids() {
+        let only_children = StoreError::NothingToResume {
+            cwd: "/work".to_owned(),
+            only_children: true,
+        };
+        let hint = hint(&only_children);
+        assert!(hint.contains("child"), "{hint}");
+        assert!(hint.contains("by its id"), "{hint}");
+        assert!(hint.contains("servo session ls"), "{hint}");
+
+        let empty = StoreError::NothingToResume {
+            cwd: "/work".to_owned(),
+            only_children: false,
+        };
+        assert_eq!(super::hint(&empty), "start one without `--resume`");
     }
 
     #[test]

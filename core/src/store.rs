@@ -98,7 +98,13 @@ pub enum StoreError {
     /// and never started, so there is nothing to resume.
     NotInitialized(SessionId),
     /// Nothing in this directory to resume.
-    NothingToResume(String),
+    NothingToResume {
+        cwd: String,
+        /// Sessions are stored here, and every one is a child a plugin started:
+        /// a resume of the latest never takes one, so the directory is not empty
+        /// but is still nothing to resume without an id.
+        only_children: bool,
+    },
     /// A prefix names more than one session, so it names none of them.
     Ambiguous {
         prefix: String,
@@ -145,7 +151,17 @@ impl std::fmt::Display for StoreError {
                     "session {id} was never started: its log has no session.created"
                 )
             }
-            Self::NothingToResume(cwd) => write!(f, "no stored session in {cwd}"),
+            Self::NothingToResume {
+                cwd,
+                only_children: false,
+            } => write!(f, "no stored session in {cwd}"),
+            Self::NothingToResume {
+                cwd,
+                only_children: true,
+            } => write!(
+                f,
+                "no session a person started in {cwd}: only child sessions are stored there"
+            ),
             Self::Ambiguous { prefix, matches } => write!(
                 f,
                 "{prefix} names more than one session: {}",
@@ -414,8 +430,17 @@ impl SessionStore {
         })
     }
 
-    /// The newest session started in `cwd`, which is what `--resume` means, and
-    /// the directories a listing had to leave out while choosing it.
+    /// The newest session a person started in `cwd`, which is what `--resume`
+    /// means, and the directories a listing had to leave out while choosing it.
+    ///
+    /// A child, a session whose index names a `parent_id` at any depth, is never
+    /// the answer: a plugin started it for a conversation that is not its own to
+    /// continue. A servo killed while a plugin's child session runs leaves the
+    /// child with the newest log in the directory and the parent unfinished, so
+    /// resuming the newest session of any kind would continue the child and
+    /// never settle the parent. A child stays in [`SessionStore::list`] and is resumed by its id;
+    /// when children are all a directory holds, [`StoreError::NothingToResume`]
+    /// says so, because "nothing stored" would be false.
     ///
     /// Newest is decided from the logs, not from the cached `updated_at` the
     /// listing sorts by. The index is a cache: a `meta.json` write that did not
@@ -435,18 +460,26 @@ impl SessionStore {
     /// bypassed. When nothing can be read and something could not, that
     /// session's error is the answer: saying there is nothing to resume would
     /// hide a log that needs attention. An unreadable directory has no `cwd` to
-    /// compare, so it counts as a candidate wherever the caller is.
+    /// compare and no parentage to read, so it counts as a candidate wherever the
+    /// caller is, and a directory holding only children and one such directory
+    /// answers with that directory's error rather than with "only children".
     pub fn latest_in(&self, cwd: &str) -> Result<(SessionId, Vec<Skipped>), StoreError> {
         let Listed { entries, skipped } = self.list(Some(cwd))?;
+        let (children, started): (Vec<_>, Vec<_>) = entries
+            .into_iter()
+            .partition(|meta| meta.parent_id.is_some());
         // The listing's order is the cache's, so it is not the answer; only the
         // ordering is redone here, and the entries themselves are already the
         // ones this `cwd` may resume.
-        if let Some(newest) = self.ordered_by_activity(entries).into_iter().next() {
+        if let Some(newest) = self.ordered_by_activity(started).into_iter().next() {
             return Ok((newest.id, skipped));
         }
         match skipped.into_iter().next() {
             Some(skipped) => Err(skipped.error),
-            None => Err(StoreError::NothingToResume(cwd.to_owned())),
+            None => Err(StoreError::NothingToResume {
+                cwd: cwd.to_owned(),
+                only_children: !children.is_empty(),
+            }),
         }
     }
 
@@ -456,9 +489,14 @@ impl SessionStore {
     /// [`SessionStore::list`] sorts by the cached `updated_at`, which is only as
     /// current as the last lock holder left it: a session whose `meta.json` went
     /// stale sorts below one it outranks. A listing and the resume that follows
-    /// it must name the same newest session, so both are ordered here, out of the
-    /// log's own last timestamp, and a listing is ordered before its limit is
+    /// it must agree on how recent a session is, so both are ordered here, out of
+    /// the log's own last timestamp, and a listing is ordered before its limit is
     /// applied rather than after.
+    ///
+    /// The order says nothing about which sessions are listed. A listing shows
+    /// every session, children included, so its first entry is the newest one of
+    /// any kind; [`SessionStore::latest_in`] takes the first of the ones a person
+    /// started, and a child is resumed by its id.
     #[must_use]
     pub fn ordered_by_activity(&self, entries: Vec<SessionMeta>) -> Vec<SessionMeta> {
         let mut ordered: Vec<(String, SessionMeta)> = entries
@@ -1802,9 +1840,13 @@ mod tests {
     }
 
     fn user(seq: u64, text: &str) -> Event {
+        user_at(seq, "2026-12-09T10:00:01.000Z", text)
+    }
+
+    fn user_at(seq: u64, at: &str, text: &str) -> Event {
         Event::committed(
             seq,
-            "2026-12-09T10:00:01.000Z",
+            at,
             EventPayload::UserMessage {
                 msg_id: MsgId::from(format!("msg_{seq}")),
                 content: vec![ContentPart::Text {
@@ -1870,7 +1912,7 @@ mod tests {
         assert!(store.list(None).expect("list").entries.is_empty());
         assert!(matches!(
             store.latest_in("/work"),
-            Err(StoreError::NothingToResume(_))
+            Err(StoreError::NothingToResume { .. })
         ));
 
         // Closing it leaves nothing behind: no directory to list, nothing to
@@ -2702,11 +2744,158 @@ mod tests {
         assert!(skipped.is_empty(), "{skipped:?}");
     }
 
+    /// A session started in `cwd` whose log ends at `last`: a child of the
+    /// session and depth in `parent` when one is named.
+    fn stored_until(
+        store: &SessionStore,
+        cwd: &str,
+        parent: Option<(&SessionId, u8)>,
+        last: &str,
+    ) -> SessionId {
+        let open = match parent {
+            Some((parent, depth)) => store.create_child(parent, depth, new_session(cwd)),
+            None => store.create(new_session(cwd)),
+        };
+        let open = Arc::new(open.expect("create"));
+        let id = open.meta().id.clone();
+        let events = open.sink(Arc::new(DiscardEvents));
+        let (parent_id, depth) = parent.map_or((None, 0), |(parent, depth)| (Some(parent), depth));
+        events
+            .write(spawned(&id, cwd, parent_id, depth))
+            .expect("write");
+        events.write(user_at(2, last, "the work")).expect("write");
+        id
+    }
+
+    /// The crash this guards: servo dies inside `delegate`, so the child holds
+    /// the newest log in the directory while the parent is the conversation a
+    /// person left unfinished. Resuming the child would never settle the parent.
+    #[test]
+    fn a_resume_takes_the_newest_session_a_person_started_not_a_newer_child() {
+        let (_home, store) = store();
+        let parent = stored_until(&store, "/work", None, "2026-12-09T10:30:00.000Z");
+        let child = stored_until(
+            &store,
+            "/work",
+            Some((&parent, 1)),
+            "2026-12-09T11:00:00.000Z",
+        );
+
+        let (latest, skipped) = store.latest_in("/work").expect("latest");
+        assert_eq!(
+            latest, parent,
+            "the child is not a conversation a person began"
+        );
+        assert!(skipped.is_empty(), "{skipped:?}");
+
+        // A listing is where a child is still found: it is listed, newest first,
+        // and a resume by its id still names it.
+        let listed = store.list(Some("/work")).expect("list").entries;
+        let ordered: Vec<SessionId> = store
+            .ordered_by_activity(listed)
+            .into_iter()
+            .map(|meta| meta.id)
+            .collect();
+        assert_eq!(ordered, vec![child.clone(), parent]);
+        assert_eq!(store.resolve(child.as_str()).expect("by id"), child);
+    }
+
+    #[test]
+    fn a_grandchild_is_passed_over_as_a_child_is() {
+        let (_home, store) = store();
+        let parent = stored_until(&store, "/work", None, "2026-12-09T10:30:00.000Z");
+        let child = stored_until(
+            &store,
+            "/work",
+            Some((&parent, 1)),
+            "2026-12-09T11:00:00.000Z",
+        );
+        stored_until(
+            &store,
+            "/work",
+            Some((&child, 2)),
+            "2026-12-09T12:00:00.000Z",
+        );
+
+        assert_eq!(store.latest_in("/work").expect("latest").0, parent);
+    }
+
+    #[test]
+    fn a_session_in_another_directory_does_not_decide_the_latest_here() {
+        let (_home, store) = store();
+        let here = stored_until(&store, "/work", None, "2026-12-09T10:30:00.000Z");
+        stored_until(
+            &store,
+            "/work",
+            Some((&here, 1)),
+            "2026-12-09T11:00:00.000Z",
+        );
+        let there = stored_until(&store, "/other", None, "2026-12-09T12:00:00.000Z");
+
+        assert_eq!(store.latest_in("/work").expect("latest").0, here);
+        assert_eq!(store.latest_in("/other").expect("latest").0, there);
+    }
+
+    /// A directory whose log cannot be read has no parentage to read, so it may
+    /// be the one a person started: it stays a candidate, and with nothing else
+    /// to resume its error is the answer instead of a claim that only children
+    /// are stored.
+    #[test]
+    fn an_unreadable_session_is_still_a_candidate_beside_children() {
+        let (_home, store) = store();
+        let parent = crate::id::new_session_id();
+        stored_until(
+            &store,
+            "/work",
+            Some((&parent, 1)),
+            "2026-12-09T11:00:00.000Z",
+        );
+        let (_broken, dir) = leftover(&store);
+        append(&dir, b"{\"seq\":1,\"type\":\"not.an.event\"}\n");
+
+        match store.latest_in("/work") {
+            Err(StoreError::Corrupt { .. }) => {}
+            other => panic!("expected Corrupt, got {other:?}"),
+        }
+    }
+
+    /// Children are skipped, so a directory that holds nothing else has nothing
+    /// to resume; saying "no stored session" would be false, because `session ls`
+    /// lists them, and a person told so would have nowhere to go.
+    #[test]
+    fn a_directory_holding_only_children_has_nothing_to_resume_and_says_why() {
+        let (_home, store) = store();
+        let parent = crate::id::new_session_id();
+        stored_until(
+            &store,
+            "/work",
+            Some((&parent, 1)),
+            "2026-12-09T11:00:00.000Z",
+        );
+
+        let error = store
+            .latest_in("/work")
+            .expect_err("a child is not what latest resumes");
+        assert!(
+            matches!(error, StoreError::NothingToResume { .. }),
+            "{error:?}"
+        );
+        let said = error.to_string();
+        assert!(said.contains("/work"), "{said}");
+        assert!(
+            said.contains("child"),
+            "it says what was passed over: {said}"
+        );
+    }
+
     #[test]
     fn a_directory_that_was_never_used_has_no_session_to_resume() {
         let (_home, store) = store();
         match store.latest_in("/nowhere") {
-            Err(StoreError::NothingToResume(cwd)) => assert_eq!(cwd, "/nowhere"),
+            Err(StoreError::NothingToResume { cwd, only_children }) => {
+                assert_eq!(cwd, "/nowhere");
+                assert!(!only_children, "nothing is stored, so nothing was skipped");
+            }
             other => panic!("expected NothingToResume, got {other:?}"),
         }
     }
@@ -3258,8 +3447,18 @@ mod tests {
                 "was never started: its log has no session.created",
             ),
             (
-                StoreError::NothingToResume("/work".to_owned()),
+                StoreError::NothingToResume {
+                    cwd: "/work".to_owned(),
+                    only_children: false,
+                },
                 "no stored session in /work",
+            ),
+            (
+                StoreError::NothingToResume {
+                    cwd: "/work".to_owned(),
+                    only_children: true,
+                },
+                "only child sessions are stored there",
             ),
             (
                 StoreError::Ambiguous {

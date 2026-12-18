@@ -26,7 +26,7 @@ that stored path.
 ```sh
 servo session ls            # List sessions from the current directory
 servo session ls --all      # List every session across all directories
-servo session resume        # Resume the latest session
+servo session resume        # Resume the latest session you started
 servo session resume <id>   # Resume a specific session by ID
 ```
 
@@ -40,9 +40,10 @@ servo run --resume "Now run the failing test by itself."
 servo run --resume=<id> "Try the other approach."
 ```
 
-Without an ID, `--resume` picks the latest session in the working directory.
-The new prompt becomes the next turn, and the earlier conversation stays in
-context.
+Without an ID, `--resume` picks the latest session a person started in the
+working directory. A child session, one a plugin spawned, is never picked: it
+stays in `servo session ls` and resumes by its ID. The new prompt becomes the
+next turn, and the earlier conversation stays in context.
 
 Resuming a session by ID uses the working directory stored in the session, not
 the directory where you typed the command. Project configuration and the

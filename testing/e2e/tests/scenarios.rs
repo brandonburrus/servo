@@ -184,6 +184,11 @@ fn a_child_resumed_on_its_own_keeps_the_filter_it_was_spawned_under() {
 }
 
 #[test]
+fn a_resume_with_no_id_continues_the_parent_even_when_its_child_holds_the_newest_log() {
+    common::run("child-latest");
+}
+
+#[test]
 fn the_version_prints_without_a_workspace_or_a_reachable_endpoint() {
     common::run("version");
 }

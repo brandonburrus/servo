@@ -319,7 +319,7 @@ pub struct Listing {
 pub struct CreateOpts { pub cwd: Option<PathBuf>, pub model: Option<String> }
 pub enum ResumeTarget { Latest, Id(String) }   // Id accepts a unique prefix
 /// `cwd` is the directory the target is resolved in: `Latest` is the newest
-/// session started there. `model` is applied before the stored provider is set up,
+/// session a person started there, never a child a plugin started. `model` is applied before the stored provider is set up,
 /// so a session whose provider was removed opens on the model named here instead of
 /// failing.
 pub struct ResumeOpts {
