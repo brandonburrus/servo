@@ -1470,6 +1470,7 @@ mod tests {
                         input_tokens: 0,
                         output_tokens: 0,
                         cached_tokens: None,
+                        cache_write_tokens: None,
                     },
                 }),
             ])

@@ -108,12 +108,20 @@ impl Message {
 }
 
 /// Token counts reported by the provider.
+///
+/// `input_tokens` is the whole prompt, whether or not any of it came from or went
+/// into the provider's prompt cache: `cached_tokens` and `cache_write_tokens` say
+/// how much of it did, and are part of it rather than added to it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// Input tokens the provider read from its prompt cache, when it says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cached_tokens: Option<u64>,
+    /// Input tokens the provider wrote into its prompt cache, when it says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_tokens: Option<u64>,
 }
 
 /// Why the model stopped. Providers report reasons servo does not enumerate, so
@@ -427,6 +435,34 @@ mod tests {
             effort
         );
         assert!(serde_json::from_value::<ReasoningEffort>(serde_json::json!("")).is_err());
+    }
+
+    /// A reply from before the field existed reads back with no write count, and
+    /// one that reports none serializes without the key, so every stored reply and
+    /// its blob hash are exactly what they were.
+    #[test]
+    fn usage_omits_unreported_cache_counts_and_keeps_a_reported_zero() {
+        let silent = Usage {
+            input_tokens: 7,
+            output_tokens: 2,
+            ..Usage::default()
+        };
+        let json = serde_json::to_value(silent).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"input_tokens": 7, "output_tokens": 2})
+        );
+        assert_eq!(serde_json::from_value::<Usage>(json).unwrap(), silent);
+
+        let zeroed = Usage {
+            cached_tokens: Some(0),
+            cache_write_tokens: Some(0),
+            ..silent
+        };
+        let json = serde_json::to_value(zeroed).unwrap();
+        assert_eq!(json["cached_tokens"], 0);
+        assert_eq!(json["cache_write_tokens"], 0);
+        assert_eq!(serde_json::from_value::<Usage>(json).unwrap(), zeroed);
     }
 
     /// A request that asks for no markers serializes exactly as it did before the

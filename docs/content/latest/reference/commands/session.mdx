@@ -47,7 +47,7 @@ layers come from the session's stored working directory, not the current one.
 | `--system-prompt` | The rendered system prompt, its tool schema, and each contribution's size in words. |
 | `--system-prompt --json` | The stable report below. |
 | `request <session> <seq>` | Re-encodes the stored request and checks its stored hash. Human-readable replay; no `--json`. |
-| `response <session> <seq>` | Reads a stored response, verifies its parsed reply hash, and prints the reply and usage. |
+| `response <session> <seq>` | Reads a stored response, verifies its parsed reply hash, and prints the reply and usage, including the tokens the provider read from and wrote to its prompt cache (`-` or `null` when it reported none). |
 | `response <session> <seq> --json` | The verified report below. |
 
 `--system-prompt --json` writes the same budget numbers the verification suite
@@ -86,7 +86,7 @@ reads. `schema_version` is `1`.
     "thought_ms": 900,
     "tool_calls": [{ "call_id": "c1", "name": "bash", "arguments_raw": "{\"command\":\"ls\"}" }],
     "finish_reason": "stop",
-    "usage": { "input_tokens": 800, "output_tokens": 60, "cached_tokens": 120 },
+    "usage": { "input_tokens": 800, "output_tokens": 60, "cached_tokens": 120, "cache_write_tokens": null },
     "latency_ms": 1400,
     "interrupted": false
   }

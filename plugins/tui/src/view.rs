@@ -3183,6 +3183,7 @@ mod tests {
                 input_tokens: 1_240,
                 output_tokens: 340,
                 cached_tokens: None,
+                cache_write_tokens: None,
             }),
             status,
             scroll: 0,

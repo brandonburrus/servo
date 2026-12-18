@@ -1098,6 +1098,13 @@ struct WireError {
     message: Option<String>,
 }
 
+/// The usage object, with the three spellings gateways give a prompt cache.
+///
+/// OpenAI and OpenRouter nest reads and writes under `prompt_tokens_details`,
+/// DeepSeek states reads as `prompt_cache_hit_tokens`, and Anthropic through
+/// LiteLLM states writes as `cache_creation_input_tokens`. The nested form wins
+/// where an endpoint sends both. In every one of them `prompt_tokens` is the
+/// whole prompt, so the counts are carried as they came and never added to it.
 #[derive(Deserialize)]
 struct WireUsage {
     #[serde(default)]
@@ -1106,22 +1113,33 @@ struct WireUsage {
     completion_tokens: u64,
     #[serde(default)]
     prompt_tokens_details: Option<PromptDetails>,
+    #[serde(default)]
+    prompt_cache_hit_tokens: Option<u64>,
+    #[serde(default)]
+    cache_creation_input_tokens: Option<u64>,
 }
 
 #[derive(Deserialize)]
 struct PromptDetails {
     #[serde(default)]
     cached_tokens: Option<u64>,
+    #[serde(default)]
+    cache_write_tokens: Option<u64>,
 }
 
 impl WireUsage {
     fn into_usage(self) -> Usage {
+        let details = self.prompt_tokens_details;
         Usage {
             input_tokens: self.prompt_tokens,
             output_tokens: self.completion_tokens,
-            cached_tokens: self
-                .prompt_tokens_details
-                .and_then(|details| details.cached_tokens),
+            cached_tokens: details
+                .as_ref()
+                .and_then(|details| details.cached_tokens)
+                .or(self.prompt_cache_hit_tokens),
+            cache_write_tokens: details
+                .and_then(|details| details.cache_write_tokens)
+                .or(self.cache_creation_input_tokens),
         }
     }
 }
@@ -1353,6 +1371,7 @@ mod tests {
                     input_tokens: 11,
                     output_tokens: 7,
                     cached_tokens: Some(3),
+                    cache_write_tokens: None,
                 },
             }
         );
@@ -1387,10 +1406,106 @@ mod tests {
                         input_tokens: 5,
                         output_tokens: 2,
                         cached_tokens: None,
+                        cache_write_tokens: None,
                     },
                 },
             ]
         );
+    }
+
+    fn usage_of(usage: &str) -> Usage {
+        serde_json::from_str::<WireUsage>(usage)
+            .expect("the usage object parses")
+            .into_usage()
+    }
+
+    #[test]
+    fn a_gateway_that_nests_reads_and_writes_reports_both() {
+        // OpenRouter and OpenAI: reads and writes under `prompt_tokens_details`.
+        let usage = usage_of(
+            r#"{"prompt_tokens":10339,"completion_tokens":7,
+                "prompt_tokens_details":{"cached_tokens":10318,"cache_write_tokens":21}}"#,
+        );
+        assert_eq!(
+            usage,
+            Usage {
+                input_tokens: 10_339,
+                output_tokens: 7,
+                cached_tokens: Some(10_318),
+                cache_write_tokens: Some(21),
+            }
+        );
+    }
+
+    #[test]
+    fn deepseeks_top_level_hit_count_is_the_cache_read() {
+        let usage = usage_of(
+            r#"{"prompt_tokens":900,"completion_tokens":4,
+                "prompt_cache_hit_tokens":768,"prompt_cache_miss_tokens":132}"#,
+        );
+        assert_eq!(usage.cached_tokens, Some(768));
+        assert_eq!(usage.cache_write_tokens, None);
+        assert_eq!(
+            usage.input_tokens, 900,
+            "the hit count is part of the prompt"
+        );
+    }
+
+    #[test]
+    fn litellms_anthropic_write_count_is_the_cache_write() {
+        let usage = usage_of(
+            r#"{"prompt_tokens":2000,"completion_tokens":9,
+                "prompt_tokens_details":{"cached_tokens":1500},
+                "cache_creation_input_tokens":300}"#,
+        );
+        assert_eq!(usage.cached_tokens, Some(1_500));
+        assert_eq!(usage.cache_write_tokens, Some(300));
+    }
+
+    #[test]
+    fn the_nested_counts_win_where_an_endpoint_sends_both_spellings() {
+        let usage = usage_of(
+            r#"{"prompt_tokens":100,"completion_tokens":1,
+                "prompt_tokens_details":{"cached_tokens":40,"cache_write_tokens":5},
+                "prompt_cache_hit_tokens":99,"cache_creation_input_tokens":98}"#,
+        );
+        assert_eq!(usage.cached_tokens, Some(40));
+        assert_eq!(usage.cache_write_tokens, Some(5));
+    }
+
+    #[test]
+    fn a_zero_is_a_report_and_an_absent_count_is_not() {
+        // A miss is the signal a hit rate needs, so zero stays zero.
+        let zero = usage_of(
+            r#"{"prompt_tokens":10,"completion_tokens":1,
+                "prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":0}}"#,
+        );
+        assert_eq!(zero.cached_tokens, Some(0));
+        assert_eq!(zero.cache_write_tokens, Some(0));
+
+        let silent = usage_of(r#"{"prompt_tokens":10,"completion_tokens":1}"#);
+        assert_eq!(silent.cached_tokens, None);
+        assert_eq!(silent.cache_write_tokens, None);
+
+        let empty_details =
+            usage_of(r#"{"prompt_tokens":10,"completion_tokens":1,"prompt_tokens_details":{}}"#);
+        assert_eq!(empty_details.cached_tokens, None);
+        assert_eq!(empty_details.cache_write_tokens, None);
+    }
+
+    #[test]
+    fn a_whole_replys_finish_carries_the_cache_counts() {
+        let usage = r#""usage":{"prompt_tokens":50,"completion_tokens":2,
+            "prompt_tokens_details":{"cached_tokens":30,"cache_write_tokens":8}}"#;
+        let whole = format!(
+            r#"{{"choices":[{{"message":{{"content":"hi"}},"finish_reason":"stop"}}],{usage}}}"#
+        );
+        let deltas = decode_body(whole.as_bytes()).expect("decodes");
+        let Some(ModelDelta::Finish { usage: whole, .. }) = deltas.last() else {
+            panic!("a reply ends in a finish: {deltas:?}");
+        };
+        assert_eq!(whole.cached_tokens, Some(30));
+        assert_eq!(whole.cache_write_tokens, Some(8));
     }
 
     /// The old shape can omit the arguments of a function that takes none. The

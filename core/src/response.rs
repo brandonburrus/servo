@@ -400,6 +400,7 @@ mod tests {
                     input_tokens: 11,
                     output_tokens: 13,
                     cached_tokens: Some(5),
+                    cache_write_tokens: None,
                 },
                 latency_ms: 42,
                 raw_blob: self.put_blob(&blob),
@@ -416,6 +417,7 @@ mod tests {
             input_tokens: 11,
             output_tokens: 13,
             cached_tokens: Some(5),
+            cache_write_tokens: None,
         };
         let blob = serde_json::to_vec(&json!({
             "text": "the answer",
@@ -535,6 +537,7 @@ mod tests {
                 input_tokens: 11,
                 output_tokens: 13,
                 cached_tokens: Some(5),
+                cache_write_tokens: None,
             },
         }))
         .unwrap();
@@ -570,6 +573,7 @@ mod tests {
             input_tokens: 11,
             output_tokens: 13,
             cached_tokens: Some(5),
+            cache_write_tokens: None,
         }
     }
 
@@ -685,7 +689,7 @@ mod tests {
             "text": "the answer",
             "tool_calls": [],
             "finish_reason": "stop",
-            "usage": Usage { input_tokens: 1, output_tokens: 2, cached_tokens: None },
+            "usage": Usage { input_tokens: 1, output_tokens: 2, cached_tokens: None, cache_write_tokens: None },
         }))
         .unwrap();
         let seq = seeded.response(blob, "the answer", None);

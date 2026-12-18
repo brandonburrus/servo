@@ -193,6 +193,10 @@ fn respond(reply: &Reply, streamed: bool) -> Response {
     } else {
         "tool_calls"
     };
+    let usage = reply
+        .usage
+        .clone()
+        .unwrap_or_else(|| json!({"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}));
     if !streamed {
         let tool_calls: Vec<Value> = reply
             .tool_calls
@@ -219,7 +223,7 @@ fn respond(reply: &Reply, streamed: bool) -> Response {
                 },
                 "finish_reason": finish_reason,
             }],
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            "usage": usage,
         });
         return (
             [(header::CONTENT_TYPE, "application/json")],
@@ -250,7 +254,7 @@ fn respond(reply: &Reply, streamed: bool) -> Response {
     // has to read without a delta in it.
     events.push(json!({
         "choices": [],
-        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        "usage": usage,
     }));
     let mut body = String::new();
     for event in events {

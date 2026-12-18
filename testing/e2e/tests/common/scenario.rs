@@ -63,6 +63,11 @@ pub struct Reply {
     /// Hold the answer back, so an interrupt has something to land in.
     #[serde(default)]
     pub delay_ms: u64,
+    /// The `usage` object the endpoint sends, spelled the way that endpoint spells
+    /// it, in place of the default of one token each way. For a scenario about
+    /// what the client reads out of it.
+    #[serde(default)]
+    pub usage: Option<serde_json::Value>,
 }
 
 /// Assertions on the request a reply answers.

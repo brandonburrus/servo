@@ -67,6 +67,11 @@ fn every_request_extends_the_one_before_it_across_tool_rounds_and_a_resume() {
 }
 
 #[test]
+fn a_replys_cache_counts_reach_the_log_as_reported_in_every_spelling() {
+    common::run("cache-usage");
+}
+
+#[test]
 fn each_cache_mode_sends_what_it_promises_and_no_log_keeps_a_marker() {
     common::run("cache-modes");
 }
