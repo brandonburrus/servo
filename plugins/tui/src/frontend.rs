@@ -98,6 +98,9 @@ impl Frontend for Interactive {
             if let Some(transcript) = answer.transcript {
                 start.transcript = transcript;
             }
+            if let Some(mode) = answer.submit_while_running {
+                start.submit_while_running = mode;
+            }
             refreshed = answer.commands;
         }
         let commands =
@@ -268,6 +271,7 @@ impl Interactive {
         }
         app.commands = start.commands;
         app.transcript = start.transcript;
+        app.submit_while_running = start.submit_while_running;
         let folded = Instant::now();
         app.replay(drain(&mut stream), &warnings);
         app.effort = session.reasoning().effort;
@@ -389,6 +393,16 @@ impl Interactive {
                             Action::Send(line) => {
                                 shared.app().sent(line.clone());
                                 session.send(&line).await?;
+                                monitor.watch(Arc::clone(session));
+                                dirty = true;
+                            }
+                            Action::Steer(line) => {
+                                // Booked after the answer rather than before it, as
+                                // a send is: the answer says which dock the line
+                                // waits in, because a turn that had already decided
+                                // its last reply cannot take it.
+                                let delivery = session.steer(&line).await?;
+                                shared.app().delivered(line, &delivery);
                                 monitor.watch(Arc::clone(session));
                                 dirty = true;
                             }
@@ -745,6 +759,7 @@ fn apply_presentation(app: &mut App, manager: &dyn SessionManager, info: Option<
     });
     app.commands = presentation.commands;
     app.transcript = presentation.transcript;
+    app.submit_while_running = presentation.submit_while_running;
 }
 
 /// The name and the arguments of a `/name args` line.
@@ -1489,6 +1504,7 @@ mod tests {
             .expect("the record is not poisoned") = Some(servo_agent_sdk::Presentation {
             commands: servo_agent_sdk::CommandLevel::Output,
             transcript: servo_agent_sdk::TranscriptVerbosity::Full,
+            submit_while_running: servo_agent_sdk::SubmitWhileRunning::Queue,
         });
         let info = Finished::on("a/model").info.expect("the session has info");
         let mut app = App::new(String::new(), History::at(None));
@@ -1497,6 +1513,11 @@ mod tests {
         apply_presentation(&mut app, &manager, Some(&info));
         assert_eq!(app.commands, servo_agent_sdk::CommandLevel::Output);
         assert_eq!(app.transcript, servo_agent_sdk::TranscriptVerbosity::Full);
+        assert_eq!(
+            app.submit_while_running,
+            servo_agent_sdk::SubmitWhileRunning::Queue,
+            "what Enter does is the destination workspace's too"
+        );
     }
 
     /// A manager that only writes down what it was asked to open, so the request a

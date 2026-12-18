@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::admin::{PluginListing, PluginToggle};
-use crate::frontend::{CommandLevel, SlashCommand, TranscriptVerbosity};
+use crate::frontend::{CommandLevel, SlashCommand, SubmitWhileRunning, TranscriptVerbosity};
 use crate::protocol::SessionMeta;
 use crate::session::SessionHandle;
 use crate::{EndReason, Error, Result};
@@ -184,6 +184,8 @@ pub struct Presentation {
     pub commands: CommandLevel,
     /// How much working the transcript folds into a summary.
     pub transcript: TranscriptVerbosity,
+    /// What a line sent while a turn runs does by default.
+    pub submit_while_running: SubmitWhileRunning,
 }
 
 /// A question the manager needs a frontend to ask before it can open a session.
@@ -230,6 +232,8 @@ pub struct StartupAnswer {
     pub command_level: Option<CommandLevel>,
     /// The transcript verbosity the surface should show, when it changed.
     pub transcript: Option<TranscriptVerbosity>,
+    /// What a line sent while a turn runs should do, when it changed.
+    pub submit_while_running: Option<SubmitWhileRunning>,
 }
 
 impl fmt::Debug for StartupAnswer {
@@ -240,6 +244,7 @@ impl fmt::Debug for StartupAnswer {
             .field("commands", &self.commands.as_ref().map(Vec::len))
             .field("command_level", &self.command_level)
             .field("transcript", &self.transcript)
+            .field("submit_while_running", &self.submit_while_running)
             .finish()
     }
 }
@@ -254,6 +259,7 @@ impl StartupAnswer {
             commands: None,
             command_level: None,
             transcript: None,
+            submit_while_running: None,
         }
     }
 
@@ -266,6 +272,7 @@ impl StartupAnswer {
             commands: None,
             command_level: None,
             transcript: None,
+            submit_while_running: None,
         }
     }
 }

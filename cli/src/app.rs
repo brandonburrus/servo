@@ -21,7 +21,7 @@ use servo_agent_sdk::{
     AuditSink, Error as SdkError, EventPayload, NetworkDenial, PromptEnv, SecretStore, SecretValue,
     SessionId, TextRedactor,
 };
-use servo_agent_sdk::{CommandLevel, TranscriptVerbosity};
+use servo_agent_sdk::{CommandLevel, SubmitWhileRunning, TranscriptVerbosity};
 
 /// Everything a surface needs before it makes a session.
 pub(crate) struct Prepared {
@@ -341,6 +341,30 @@ fn transcript_verbosity(sources: &Sources) -> TranscriptVerbosity {
     load_tui_config(sources).map_or_else(
         |_| TranscriptVerbosity::default(),
         |tui| tui.transcript_verbosity,
+    )
+}
+
+/// What a line sent while a turn runs does, read from a session's own workspace.
+///
+/// The setting is user-only, so the workspace decides nothing but which user
+/// config layers apply to it; `cwd` and the fallback are [`transcript_at_policy`]'s
+/// for the same reasons.
+pub(crate) fn submit_at_policy(
+    cwd: Option<&Path>,
+    policy: ProjectConfigPolicy,
+) -> SubmitWhileRunning {
+    Sources::from_process().map_or_else(
+        |_| SubmitWhileRunning::default(),
+        |sources| submit_while_running(&with_cwd(sources, cwd).with_project_config(policy)),
+    )
+}
+
+/// The submit mode one set of layers names, or the one a config that will not
+/// load leaves the surface on.
+fn submit_while_running(sources: &Sources) -> SubmitWhileRunning {
+    load_tui_config(sources).map_or_else(
+        |_| SubmitWhileRunning::default(),
+        |tui| tui.submit_while_running,
     )
 }
 
@@ -866,6 +890,35 @@ mod tests {
         assert_eq!(
             transcript_verbosity(&Sources::new(broken.path())),
             TranscriptVerbosity::Condensed
+        );
+    }
+
+    #[test]
+    fn the_submit_mode_comes_from_the_user_config_and_a_bad_one_leaves_the_default() {
+        let queueing = tree(&[(
+            "home/config.json",
+            r#"{"tui": {"submit_while_running": "queue"}}"#,
+        )]);
+        let sources = Sources::new(queueing.path())
+            .with_user_config(queueing.path().join("home/config.json"));
+        assert_eq!(submit_while_running(&sources), SubmitWhileRunning::Queue);
+
+        let quiet = tree(&[]);
+        assert_eq!(
+            submit_while_running(&Sources::new(quiet.path())),
+            SubmitWhileRunning::Steer,
+            "a workspace with no setting of its own steers"
+        );
+        let broken = tree(&[(
+            "home/config.json",
+            r#"{"tui": {"submit_while_running": "nope"}}"#,
+        )]);
+        let sources =
+            Sources::new(broken.path()).with_user_config(broken.path().join("home/config.json"));
+        assert_eq!(
+            submit_while_running(&sources),
+            SubmitWhileRunning::Steer,
+            "a config that will not load is a display setting's failure, not a refusal to open"
         );
     }
 

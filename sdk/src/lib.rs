@@ -57,7 +57,7 @@ pub use executor::{
 };
 pub use frontend::{
     CommandDoc, CommandLevel, Frontend, FrontendServices, FrontendStart, PickItem, SlashCommand,
-    TranscriptVerbosity,
+    SubmitWhileRunning, TranscriptVerbosity,
 };
 pub use hooks::{
     BashCall, BashOutput, EndReason, Hook, HookEvent, HookOutcome, RegisteredHook, SessionCtx,

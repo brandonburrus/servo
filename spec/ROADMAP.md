@@ -84,7 +84,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   **Exit gate:**
   - [ ] Demonstrate a running job.
   - [ ] Demonstrate a checkpoint undo.
-  - [ ] Demonstrate turn steering and delivery control.
+  - [x] Demonstrate turn steering and delivery control. ([E2E](../testing/e2e/tests/tui.rs), `a_line_typed_over_a_running_turn_steers_it_by_default` and `a_line_typed_over_a_running_turn_queues_when_the_config_says_to`)
   - [ ] Demonstrate an ask-user round trip.
   - [ ] Demonstrate clean nested cancellation.
 - [ ] **M7 — Delegation and fork isolation (proposed).** Delegate to cancelable subagents, ask tool-free side questions, and fork durable isolated workspaces. **Requires:** `F7`, `F8`, `F54`, `F55`, `F101`.
@@ -386,9 +386,9 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [x] **S446** — `tui.transcript_verbosity` is `full` (per-block rendering) or `condensed` (default). Condensed coalesces contiguous pure thoughts and working or succeeded commands into one summary row (`Thought for <total> and ran <N> commands`, naming only the halves present). The current action shows normally until the next arrives, a closed thought on answering prose folds into the preceding group's summary, and `Ctrl+O` expands one group at a time. Prose, notes, failures, slash output, and user turns stay visible and split groups; closed turns and idle groups fold whole.
   - [ ] **F29 — Ask User Questions (proposed)** (M6) (P2) (after `F37`)
     - [ ] **S81** — Let the model ask the owner an open-ended question and return the answer without treating it as approval.
-  - [ ] **F92 — Turn delivery control** (M6) (P2) (after `F88`)
-    - [ ] **S297** — Configure `tui.submit_while_running` (user-only session behavior, not a rendering preference) to steer the running turn or queue the next one; the TUI shows which will happen before submit.
-    - [ ] **S298** — `Ctrl+Enter` submits with the inverse of the configured mode and reports which mode it used; `Shift+Enter` keeps inserting a newline (`S67`), and neither binding changes the other's contract.
+  - [x] **F92 — Turn delivery control** (M6) (P2) (after `F88`) ([setting](../core/src/config/extract.rs), [keys and docks](../plugins/tui/src/app.rs), [send control](../plugins/tui/src/view.rs), [E2E](../testing/e2e/tests/tui.rs))
+    - [x] **S297** — Configure `tui.submit_while_running` (user-only session behavior, not a rendering preference) to steer the running turn or queue the next one; the TUI shows which will happen before submit. The values are `steer` (the default) and `queue`, read from the user's config when a session opens. While a turn runs, the send control names what `Enter` will do (`Steer →` in the steer tone, `Queue →` in the queued tone), and a steered line waits under a `Steering Messages` dock above `Queued Messages` until the turn commits it.
+    - [x] **S298** — `Ctrl+Enter` submits with the inverse of the configured mode and reports which mode it used; `Shift+Enter` keeps inserting a newline (`S67`), and neither binding changes the other's contract. The report is where the line lands, in the steering dock or the queued dock, and the status row names the verb `Ctrl+Enter` will do before it is pressed. With no turn running both keys start a turn, and a terminal that cannot tell `Ctrl+Enter` from `Enter` reaches only the configured mode.
   - [ ] **F112 — Chat Completions field coverage (proposed)** (M8) (P3) (`core/src/provider/chat_completions.rs`, `sdk/src/protocol/message.rs`; after `F2`, `F110`)
     - The rest of the base `/v1/chat/completions` surface that the encoder and decoders drop. Every slice is additive and defaulted like `S394`: an endpoint that does not send a field behaves as it does today.
     - [ ] **S417** — Decode `usage.completion_tokens_details.reasoning_tokens` into `Usage` and `model.response`, so the status line and the thought line report tokens spent thinking beside the duration. A reply that carries no details leaves the field absent rather than zero.

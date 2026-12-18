@@ -22,7 +22,7 @@ expression: "drawn_at(&view, 80, 24)"
 
  ◜ Executing
 ╭──────────────────────────────────────────────────────────────────────────────╮
-│ and check the retry budget                                           queue → │
+│ and check the retry budget                                           Steer → │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
 claude-sonnet-5             Shift+Enter newline  Ctrl+O expand  Ctrl+Enter queue

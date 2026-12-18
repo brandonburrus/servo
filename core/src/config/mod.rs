@@ -30,8 +30,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    CommandLevel, HostPort, NetworkMode, NetworkPolicy, ReasoningEffort, TranscriptVerbosity,
-    redacted_url,
+    CommandLevel, HostPort, NetworkMode, NetworkPolicy, ReasoningEffort, SubmitWhileRunning,
+    TranscriptVerbosity, redacted_url,
 };
 
 use crate::trust::{ProjectRoot, ProjectTrust, TrustError, TrustStore};
@@ -305,6 +305,9 @@ pub struct TuiConfig {
     pub bash_verbosity: CommandLevel,
     /// `full` or `condensed`.
     pub transcript_verbosity: TranscriptVerbosity,
+    /// `steer` or `queue`. User-only: it decides what a typed line does to a turn
+    /// that is running, which a repository has no business choosing.
+    pub submit_while_running: SubmitWhileRunning,
 }
 
 /// Timeouts and truncation for the `bash` tool.
@@ -3103,6 +3106,85 @@ mod tests {
             error.hint().contains("full, condensed"),
             "the hint lists the levels there are: {}",
             error.hint()
+        );
+    }
+
+    #[test]
+    fn a_line_typed_over_a_running_turn_steers_it_unless_the_config_says_to_queue() {
+        let dir = tree(&[("home/config.json", "{}")]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        assert_eq!(
+            load_tui_config(&sources)
+                .expect("no tui table is the default")
+                .submit_while_running,
+            SubmitWhileRunning::Steer
+        );
+
+        for (value, mode) in [
+            ("steer", SubmitWhileRunning::Steer),
+            ("queue", SubmitWhileRunning::Queue),
+        ] {
+            let dir = tree(&[(
+                "home/config.json",
+                &format!(r#"{{"tui": {{"submit_while_running": "{value}"}}}}"#),
+            )]);
+            let sources =
+                Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+            assert_eq!(
+                load_tui_config(&sources)
+                    .expect("a surface needs no model")
+                    .submit_while_running,
+                mode,
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_submit_mode_that_does_not_exist_names_both_the_value_and_the_modes() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"tui": {"submit_while_running": "interrupt"}}"#,
+        )]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let error = load_tui_config(&sources).expect_err("no such mode");
+        assert!(
+            error
+                .problem()
+                .contains("tui.submit_while_running is `interrupt`, which is not a submit mode"),
+            "{}",
+            error.problem()
+        );
+        assert!(
+            error.hint().contains("steer, queue"),
+            "the hint lists the modes there are: {}",
+            error.hint()
+        );
+    }
+
+    /// The setting decides what a typed line does to a running turn, so a
+    /// repository cannot choose it: only the user's own config is read for it.
+    #[test]
+    fn a_project_file_cannot_choose_what_a_typed_line_does() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"tui": {"submit_while_running": "queue"}}"#,
+            ),
+            (
+                ".servo.json",
+                r#"{"tui": {"submit_while_running": "steer"}}"#,
+            ),
+        ]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let error = load_tui_config(&sources).expect_err("a project may not set it");
+        assert!(
+            error.problem().contains("tui.submit_while_running"),
+            "{}",
+            error.problem()
         );
     }
 

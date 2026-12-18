@@ -391,6 +391,136 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
 }
 
+/// A reply that asks for one command.
+fn running(command: &str) -> Reply {
+    Reply {
+        assert: Assert::default(),
+        text: None,
+        tool_calls: vec![common::scenario::ToolCall {
+            name: "bash".to_owned(),
+            arguments: serde_json::json!({
+                "command": command,
+                "description": "Wait for the build",
+            }),
+        }],
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    }
+}
+
+/// A reply that says something and stops.
+fn saying(text: &str) -> Reply {
+    Reply {
+        assert: Assert::default(),
+        text: Some(text.to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    }
+}
+
+/// The role and the words of the last message a request carried.
+fn last_message(request: &serde_json::Value) -> (String, String) {
+    let last = request["messages"]
+        .as_array()
+        .and_then(|messages| messages.last())
+        .expect("a request carries messages");
+    (
+        last["role"].as_str().unwrap_or("?").to_owned(),
+        last["content"].as_str().unwrap_or_default().to_owned(),
+    )
+}
+
+/// The whole steering journey, against the real binary and a scripted model: a
+/// line typed while a command runs says on the field what `Enter` will do, waits
+/// in its own dock once sent, and reaches the model on its next request inside the
+/// same turn, after the command's result.
+#[test]
+fn a_line_typed_over_a_running_turn_steers_it_by_default() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![running("sleep 3"), saying("the v2 api is in")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("start the build\r");
+    surface.wait_for("Executing");
+    surface.type_at("use the v2 api");
+    surface.wait_for("Steer \u{2192}");
+    surface.type_at("\r");
+    surface.wait_for("Steering Messages");
+
+    surface.wait_for("the v2 api is in");
+    surface.wait_until_gone("Steering Messages");
+    surface.wait_for("\u{25c6} use the v2 api");
+    surface.wait_for(SETTLED);
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2, "one turn, two rounds");
+    let before = &requests[1]["messages"].as_array().expect("messages");
+    assert_eq!(
+        before[before.len() - 2]["role"],
+        "tool",
+        "the steered words follow the command's result"
+    );
+    assert_eq!(
+        last_message(&requests[1]),
+        ("user".to_owned(), "use the v2 api".to_owned())
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// The same line, with the setting asking for the queue: the field says `Queue`,
+/// the line waits under the queue's heading and runs as a turn of its own, and the
+/// running turn's next request never carries it.
+#[test]
+fn a_line_typed_over_a_running_turn_queues_when_the_config_says_to() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    std::fs::create_dir_all(scratch.path().join(".servo")).expect("a config directory");
+    std::fs::write(
+        scratch.path().join(".servo/config.json"),
+        r#"{"tui": {"submit_while_running": "queue"}}"#,
+    )
+    .expect("a user config");
+    let mock = Mock::start(vec![
+        running("sleep 3"),
+        saying("first answer"),
+        saying("second answer"),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("start the build\r");
+    surface.wait_for("Executing");
+    surface.type_at("then update the docs");
+    surface.wait_for("Queue \u{2192}");
+    surface.type_at("\r");
+    surface.wait_for("Queued Messages");
+
+    surface.wait_for("second answer");
+    surface.wait_for(SETTLED);
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 3, "two turns, the first with two rounds");
+    assert_eq!(
+        last_message(&requests[1]).0,
+        "tool",
+        "the running turn did not read the queued line"
+    );
+    assert_eq!(
+        last_message(&requests[2]),
+        ("user".to_owned(), "then update the docs".to_owned())
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// A line that opens with `/` belongs to the surface: the command the build
 /// registered runs there, and the session never hears about it.
 #[test]

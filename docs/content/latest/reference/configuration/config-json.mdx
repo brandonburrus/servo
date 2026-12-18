@@ -48,7 +48,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 | `budgets` | No | object | `system_prompt_warn_limit: 4000` |
 | `sandbox` | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
 | `bash` | `env_strip` is user-only | object | see below |
-| `tui` | `disabled` and `hook_timeout_s` are user-only | object | see below |
+| `tui` | `disabled`, `hook_timeout_s`, and `submit_while_running` are user-only | object | see below |
 | `telemetry` | Yes | object | disabled |
 | `logging` | Yes | object | `level: "info"`, `include_content: false` |
 | `experimental` | Yes | object | reserved |
@@ -269,11 +269,12 @@ The `tui` block is shared by the terminal surface and the `servo run` stream.
 |---|---|---|---|---|
 | `bash_verbosity` | No | `description` \| `command` \| `output` | `"command"` | How much of a command block is shown by default. A failed command shows its output at every level. `servo run --bash-verbosity LEVEL` overrides it for one run. |
 | `transcript_verbosity` | No | `full` \| `condensed` | `"condensed"` | How the interactive transcript groups work. In `condensed`, contiguous pure thoughts and working or succeeded commands fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible. |
+| `submit_while_running` | Yes | `steer` \| `queue` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, which reads it at its next step; `queue` holds it for the next turn. `Ctrl+Enter` does the other one. Read when a session opens. |
 | `disabled` | Yes (requires TUI plugin linked) | boolean | `false` | Turns off the `tui` plugin. Host-owned key stripped before the plugin reads its settings. |
 | `hook_timeout_s` | Yes (requires TUI plugin linked) | integer | `5` | Seconds a hook may run before it is disabled for the session. |
 
-`bash_verbosity` and `transcript_verbosity` are presentation config read by
-core, accepted even in a build without the TUI plugin linked. `disabled` and
+`bash_verbosity`, `transcript_verbosity`, and `submit_while_running` are `tui`
+config read by core, accepted even in a build without the TUI plugin linked. `disabled` and
 `hook_timeout_s` are host-owned plugin keys and require the TUI plugin. An
 invalid verbosity names its accepted values. Unknown `tui` keys are errors
 naming the key.

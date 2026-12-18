@@ -34,6 +34,7 @@ use crate::palette_style::PaletteStyle;
 use crate::picker::Picker;
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::StartupQuestion;
+use servo_agent_sdk::SubmitWhileRunning;
 use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::Usage;
 use servo_agent_sdk::palette::{Palette, Role};
@@ -89,6 +90,11 @@ pub(crate) struct View<'a> {
     pub(crate) preview: Option<Cow<'a, str>>,
     /// The turns sent that have not started, oldest first.
     pub(crate) queued: &'a [String],
+    /// The lines steered into the running turn that it has not committed yet,
+    /// oldest first.
+    pub(crate) steering: &'a [String],
+    /// What `Enter` does with a line sent while a turn runs.
+    pub(crate) submit_while_running: SubmitWhileRunning,
     /// How long the turn in flight has run, which is the time the model has been
     /// working on the line the reader is waiting on.
     ///
@@ -152,6 +158,8 @@ impl<'a> From<&'a App> for View<'a> {
             follow: app.follow,
             preview: app.preview(),
             queued: &app.queued,
+            steering: &app.steering,
+            submit_while_running: app.submit_while_running,
             turn_ms: app.turn_ms,
             commands: app.commands,
             menu: app.list(),
@@ -274,7 +282,7 @@ impl Snapshot {
 
 pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let area = frame.area();
-    let queues = send(view).queues;
+    let worded = send(view).word.is_some();
     let asking = view.startup.is_some();
     // The completion list takes its rows before the field asks for any: it stands
     // over the transcript, never over the field the reader is typing into.
@@ -283,7 +291,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     } else {
         view.menu.as_ref().map_or(0, |menu| menu.height() + 1)
     };
-    let dock = dock_rows(view.queued) as usize;
+    let dock = dock_rows(view.steering, view.queued) as usize;
     // A startup question is the only thing to answer, so it may take the room
     // the transcript would keep: a short terminal still has to show the
     // question and its choices.
@@ -297,7 +305,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let rows = if asking {
         startup_rows(view, area.width as usize, most)
     } else {
-        prompt_rows(view.prompt, area.width as usize, queues, most)
+        prompt_rows(view.prompt, area.width as usize, worded, most)
     };
     // The title and status rows are always there, so the transcript gives way
     // first: a surface without its chrome would not say where it is or what the
@@ -305,7 +313,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let layout = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(if asking { 0 } else { TRANSCRIPT_FLOOR as u16 }),
-        Constraint::Length(dock_rows(view.queued)),
+        Constraint::Length(dock_rows(view.steering, view.queued)),
         Constraint::Length(1),
         Constraint::Length(menu as u16),
         Constraint::Length((rows + 2) as u16),
@@ -600,7 +608,8 @@ struct Hint {
 /// `j`/`k` to move and `Enter`/`Esc` to choose or decline, and the field — the focus
 /// nearly all of the time — takes `Shift+Enter` for a new line and `Ctrl+O` for a
 /// command's output. `Ctrl+Enter` joins them only while a turn is running, because
-/// that is the one time it changes what the next line does.
+/// that is the one time it changes what the next line does, and it names the one
+/// thing `Enter` does not.
 ///
 /// Order is read left to right and shed from the front, so each list ends on the
 /// key that leaves: `Esc` out of a list, and the field's own last word.
@@ -678,9 +687,13 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         },
     ];
     if view.status.busy() {
+        // The alternate submit teaches what it does that `Enter` does not.
         hints.push(Hint {
             keys: &["Ctrl", "Enter"],
-            verb: "queue",
+            verb: match view.submit_while_running.inverse() {
+                SubmitWhileRunning::Steer => "steer",
+                SubmitWhileRunning::Queue => "queue",
+            },
         });
     }
     hints
@@ -1457,47 +1470,80 @@ pub(crate) const THOUGHT_FLOOR: Duration = Duration::from_millis(100);
 /// beginning of a thought the reader has already gone past is not worth the wrap.
 const THOUGHT_ROWS: usize = 8;
 
-/// The rows the dock takes: nothing when no turn is waiting.
-fn dock_rows(queued: &[String]) -> u16 {
-    if queued.is_empty() {
+/// The rows the dock takes: nothing when no line is waiting.
+fn dock_rows(steering: &[String], queued: &[String]) -> u16 {
+    section_rows(steering) + section_rows(queued)
+}
+
+/// The rows one section of the dock takes: its heading, the lines it shows, and
+/// the count of the rest.
+fn section_rows(lines: &[String]) -> u16 {
+    if lines.is_empty() {
         return 0;
     }
-    let shown = queued.len().min(DOCK_SHOWN);
-    let more = usize::from(queued.len() > DOCK_SHOWN);
+    let shown = lines.len().min(DOCK_SHOWN);
+    let more = usize::from(lines.len() > DOCK_SHOWN);
     (1 + shown + more) as u16
 }
 
-/// The turns that are waiting, pinned to the field they were typed into.
+/// The lines that are waiting, pinned to the field they were typed into.
 ///
-/// A queued turn is the same object as a sent one — the mark, the band, the words
-/// — moved to the other edge of the surface, because it is waiting rather than
-/// answered. The heading is what says so in words, which is why the mark takes the
-/// queued tone as well: a green turn docked here would read as already sent.
+/// Two sections, in the order the session reads them: what was steered into the
+/// running turn, which is read at its next boundary, and under it what is queued
+/// for the turns after. A waiting line is the same object as a sent one — the
+/// mark, the band, the words — moved to the other edge of the surface, because it
+/// is waiting rather than answered. The heading is what says so in words, which
+/// is why the mark takes the section's tone as well: a green turn docked here would
+/// read as already sent.
 fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    if view.queued.is_empty() {
-        return;
+    let mut drawn = Vec::with_capacity(dock_rows(view.steering, view.queued) as usize);
+    drawn.extend(dock_section(
+        "Steering Messages",
+        Role::Steer,
+        view.steering,
+        area.width as usize,
+        view.palette,
+    ));
+    drawn.extend(dock_section(
+        "Queued Messages",
+        Role::Queued,
+        view.queued,
+        area.width as usize,
+        view.palette,
+    ));
+    frame.render_widget(Paragraph::new(drawn), area);
+}
+
+/// One section of the dock, or nothing when it has no line to show.
+fn dock_section(
+    heading: &str,
+    role: Role,
+    lines: &[String],
+    width: usize,
+    palette: &Palette,
+) -> Vec<Line<'static>> {
+    if lines.is_empty() {
+        return Vec::new();
     }
-    let palette = view.palette;
-    let width = area.width as usize;
-    let mut drawn = Vec::with_capacity(dock_rows(view.queued) as usize);
+    let mut drawn = Vec::with_capacity(section_rows(lines) as usize);
     drawn.push(Line::from(Span::styled(
-        "Queued Messages".to_owned(),
-        palette.style(Role::Queued),
+        heading.to_owned(),
+        palette.style(role),
     )));
-    // The two shown are the two that run next, in the order they were sent, so
-    // the dock reads top to bottom the way the transcript does; what the count
+    // The two shown are the two that are read next, in the order they were sent,
+    // so the dock reads top to bottom the way the transcript does; what the count
     // under them stands for is what is further away in time.
-    let shown = view.queued.len().min(DOCK_SHOWN);
-    for text in &view.queued[..shown] {
+    let shown = lines.len().min(DOCK_SHOWN);
+    for text in &lines[..shown] {
         drawn.push(turned(
             Some("◆"),
             &clip(text, width.saturating_sub(2)),
             width,
             Ink::new(palette),
-            palette.style(Role::Queued),
+            palette.style(role),
         ));
     }
-    if let Some(more) = view.queued.len().checked_sub(DOCK_SHOWN)
+    if let Some(more) = lines.len().checked_sub(DOCK_SHOWN)
         && more > 0
     {
         drawn.push(Line::from(Span::styled(
@@ -1505,7 +1551,7 @@ fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             palette.style(Role::Dim),
         )));
     }
-    frame.render_widget(Paragraph::new(drawn), area);
+    drawn
 }
 
 /// How much the field's frame takes from each side: a border cell and a space.
@@ -1588,13 +1634,14 @@ fn draw_startup(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize)
 fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, cursor: bool) {
     let width = area.width as usize;
     let arrow = send(view);
+    let worded = arrow.word.is_some();
     // The control shares the field's last row, and its cells are not the line's
     // on any row: the text is wrapped at what the control leaves, sized by it,
     // and the caret is placed in the room that is left. Reserving it only where
     // the control is drawn clipped the end of a line that was still submitted,
     // and put the caret under the control.
-    let tailed = field_tail(arrow.queues);
-    let room = field_room(width, arrow.queues);
+    let tailed = field_tail(worded);
+    let room = field_room(width, worded);
     let lines = prompt_lines(view.prompt, room);
     let (row, column) = prompt_cursor(view.prompt, view.cursor, room);
     // The field scrolls rather than growing past what the layout lent it, so the
@@ -1615,8 +1662,11 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
         if last {
             // The control keeps the end of the field's last row, so the way out
             // of the field is in the same place whatever the line says.
-            if arrow.queues {
-                tail.push(Span::styled("queue ", view.palette.style(Role::Dim)));
+            if let Some(word) = arrow.word {
+                tail.push(Span::styled(
+                    format!("{word} "),
+                    view.palette.style(Role::Dim),
+                ));
             }
             tail.push(Span::styled("→", arrow.style));
             tail.push(Span::raw(" "));
@@ -1667,27 +1717,36 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
 /// What the send control would do with the line as it stands.
 struct Arrow {
     style: Style,
-    queues: bool,
+    /// The word before the arrow, six cells with its space, when a turn is
+    /// running and there is a line to send.
+    word: Option<&'static str>,
 }
 
 /// The control reports the future it is offering: dim on an empty field, blue
-/// when `Enter` starts a turn, orange when the line it would send has to wait
-/// behind the one already running.
+/// when `Enter` starts a turn, and while one is running the word for what the line
+/// will do — `Steer` in blue when it joins that turn, `Queue` in orange when it has
+/// to wait behind it.
 fn send(view: &View<'_>) -> Arrow {
     if view.prompt.is_empty() {
         return Arrow {
             style: view.palette.style(Role::Dim),
-            queues: false,
+            word: None,
         };
     }
-    match view.status.busy() {
-        true => Arrow {
-            style: view.palette.style(Role::Queued),
-            queues: true,
-        },
-        false => Arrow {
+    if !view.status.busy() {
+        return Arrow {
             style: view.palette.style(Role::Steer),
-            queues: false,
+            word: None,
+        };
+    }
+    match view.submit_while_running {
+        SubmitWhileRunning::Steer => Arrow {
+            style: view.palette.style(Role::Steer),
+            word: Some("Steer"),
+        },
+        SubmitWhileRunning::Queue => Arrow {
+            style: view.palette.style(Role::Queued),
+            word: Some("Queue"),
         },
     }
 }
@@ -2970,8 +3029,8 @@ fn cells(line: &str) -> usize {
 }
 
 /// How many rows the prompt needs, capped at what the layout gives it.
-fn prompt_rows(prompt: &str, width: usize, queues: bool, most: usize) -> usize {
-    let room = field_room(width, queues);
+fn prompt_rows(prompt: &str, width: usize, worded: bool, most: usize) -> usize {
+    let room = field_room(width, worded);
     let lines = prompt_lines(prompt, room).len();
     lines.clamp(1, most.max(1))
 }
@@ -2983,14 +3042,15 @@ fn prompt_rows(prompt: &str, width: usize, queues: bool, most: usize) -> usize {
 /// wrap, so a draft that wraps onto a second row is drawn on a second row: counting
 /// the edges and not the control put the last word of a long line under the arrow,
 /// or off the row it was laid out for.
-fn field_room(width: usize, queues: bool) -> usize {
+fn field_room(width: usize, worded: bool) -> usize {
     let inner = width.saturating_sub(FIELD_INSET * 2).max(1);
-    inner.saturating_sub(field_tail(queues)).max(1)
+    inner.saturating_sub(field_tail(worded)).max(1)
 }
 
-/// The cells the send control takes at the end of the field's last row.
-fn field_tail(queues: bool) -> usize {
-    match queues {
+/// The cells the send control takes at the end of the field's last row: the arrow
+/// and its space, and a six-cell word before them while one is shown.
+fn field_tail(worded: bool) -> usize {
+    match worded {
         true => 8,
         false => 2,
     }
@@ -3197,6 +3257,8 @@ mod tests {
             turn_start: 0,
             preview: None,
             queued,
+            steering: &[],
+            submit_while_running: SubmitWhileRunning::default(),
             turn_ms: None,
             commands: CommandLevel::Command,
             menu: None,
@@ -4054,7 +4116,90 @@ mod tests {
         let status = Status::Executing;
         let view = queued_view(&blocks, &status, &queued);
         insta::assert_snapshot!(drawn_at(&view, 80, 24));
-        assert_eq!(dock_rows(&queued), 4, "a heading, two turns and the count");
+        assert_eq!(
+            dock_rows(&[], &queued),
+            4,
+            "a heading, two turns and the count"
+        );
+    }
+
+    /// A line steered into the running turn waits in a dock of its own above the
+    /// queue's, because the session reads it first: at the turn's next boundary
+    /// rather than after the turn is over.
+    #[test]
+    fn steered_lines_dock_above_the_queue_under_their_own_heading() {
+        let blocks = vec![
+            turn("run the tests"),
+            Block::Tool({
+                let mut tool = finished("compiling servo-agent-core\n");
+                tool.state = ToolState::Running;
+                tool
+            }),
+        ];
+        let steering = vec!["use the v2 api".to_owned()];
+        let queued = vec!["then update the docs".to_owned()];
+        let status = Status::Executing;
+        let view = View {
+            steering: &steering,
+            ..queued_view(&blocks, &status, &queued)
+        };
+        insta::assert_snapshot!(drawn_at(&view, 80, 24));
+        assert_eq!(
+            dock_rows(&steering, &queued),
+            4,
+            "two headings and a line under each"
+        );
+    }
+
+    /// Each section is the dock's own: it shows two lines and counts the rest, so a
+    /// long queue does not push the lines about to be read out of sight.
+    #[test]
+    fn each_section_of_the_dock_counts_its_own_overflow() {
+        let lines = |count: usize| -> Vec<String> { (0..count).map(|n| n.to_string()).collect() };
+        assert_eq!(dock_rows(&[], &[]), 0, "nothing waiting, no rows");
+        assert_eq!(dock_rows(&lines(1), &[]), 2, "a heading and one line");
+        assert_eq!(dock_rows(&[], &lines(1)), 2, "the queue alone is as it was");
+        assert_eq!(
+            dock_rows(&lines(3), &[]),
+            4,
+            "a heading, two lines and the count"
+        );
+        assert_eq!(dock_rows(&lines(3), &lines(5)), 8);
+    }
+
+    /// The heading and the diamonds carry the section's tone, so the two docks read
+    /// as two things and a steered line is never mistaken for one that is waiting
+    /// for a turn.
+    #[test]
+    fn the_steering_dock_is_blue_and_the_queue_is_orange() {
+        let blocks = vec![turn("run the tests")];
+        let steering = vec!["use the v2 api".to_owned()];
+        let queued = vec!["then update the docs".to_owned()];
+        let status = Status::Executing;
+        let view = View {
+            steering: &steering,
+            ..queued_view(&blocks, &status, &queued)
+        };
+        let frame = probe_at(&view, 64, 16);
+        let heading = |text: &str| {
+            (0..16)
+                .find(|&y| frame.row(y).starts_with(text))
+                .unwrap_or_else(|| panic!("no row starts with {text:?}"))
+        };
+        let steered = heading("Steering Messages");
+        let waiting = heading("Queued Messages");
+        assert!(steered < waiting, "the steered lines are read first");
+        assert_eq!(frame.hue(0, steered), hue(Role::Steer));
+        assert_eq!(frame.hue(0, waiting), hue(Role::Queued));
+        let mark = |y: usize| {
+            frame
+                .row(y + 1)
+                .chars()
+                .position(|cell| cell == '◆')
+                .map(|x| frame.hue(x, y + 1))
+        };
+        assert_eq!(mark(steered), Some(hue(Role::Steer)));
+        assert_eq!(mark(waiting), Some(hue(Role::Queued)));
     }
 
     /// The list the field opens on a slash is part of the field: its own top edge
@@ -4350,7 +4495,7 @@ mod tests {
     fn the_field_is_as_tall_as_the_line_the_control_leaves() {
         let wide = "x".repeat(75);
         assert_eq!(field_room(80, false), 74, "eighty columns, no control word");
-        assert_eq!(field_room(80, true), 68, "eighty columns, queueing");
+        assert_eq!(field_room(80, true), 68, "eighty columns, with the word");
         assert_eq!(
             prompt_rows(&wide, 80, false, usize::MAX),
             2,
@@ -4359,7 +4504,7 @@ mod tests {
         assert_eq!(
             prompt_rows(&wide, 80, true, usize::MAX),
             2,
-            "and wrap while queueing"
+            "and wrap with the word before the arrow"
         );
         assert_eq!(prompt_rows("run the tests", 80, false, usize::MAX), 1);
         // A field is never laid out with nothing to draw on: the narrowest window
@@ -6131,18 +6276,56 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_in_flight_offers_a_queue_arrow() {
+    fn a_turn_in_flight_offers_a_steer_arrow_when_enter_steers() {
         let blocks = vec![turn("run the tests")];
         let status = Status::Executing;
         let view = view(&blocks, &status);
+        let frame = probe_at(&view, 64, 12);
+        // A line sent now joins the running turn, and the control says so in blue.
+        let row = frame.row(8);
+        let arrow = row.chars().position(|cell| cell == '→');
+        assert_eq!(arrow.map(|x| frame.hue(x, 8)), Some(hue(Role::Steer)));
+        assert!(row.contains("Steer →"), "{row}");
+        // The other key only shows on the status row while it means something, and
+        // it names what `Enter` does not.
+        assert!(frame.row(11).contains("Ctrl+Enter queue"));
+    }
+
+    #[test]
+    fn a_turn_in_flight_offers_a_queue_arrow_when_enter_queues() {
+        let blocks = vec![turn("run the tests")];
+        let status = Status::Executing;
+        let view = View {
+            submit_while_running: SubmitWhileRunning::Queue,
+            ..view(&blocks, &status)
+        };
         let frame = probe_at(&view, 64, 12);
         // A line sent now waits its turn, and the control says so in orange.
         let row = frame.row(8);
         let arrow = row.chars().position(|cell| cell == '→');
         assert_eq!(arrow.map(|x| frame.hue(x, 8)), Some(hue(Role::Queued)));
-        assert!(row.contains("queue →"), "{row}");
-        // The queue key only shows on the status row while it means something.
-        assert!(frame.row(11).contains("Ctrl+Enter queue"));
+        assert!(row.contains("Queue →"), "{row}");
+        assert!(frame.row(11).contains("Ctrl+Enter steer"));
+    }
+
+    /// With nothing running the line starts a turn, so the mode has nothing to say:
+    /// the arrow is a plain blue one and the status row has no alternate key.
+    #[test]
+    fn an_idle_surface_has_no_word_for_what_enter_will_do() {
+        for mode in SubmitWhileRunning::ALL {
+            let blocks = vec![turn("run the tests")];
+            let status = Status::Idle;
+            let view = View {
+                submit_while_running: mode,
+                ..view(&blocks, &status)
+            };
+            let frame = probe_at(&view, 64, 12);
+            let row = frame.row(8);
+            let arrow = row.chars().position(|cell| cell == '→');
+            assert_eq!(arrow.map(|x| frame.hue(x, 8)), Some(hue(Role::Steer)));
+            assert!(!row.contains("Steer") && !row.contains("Queue"), "{row}");
+            assert!(!frame.row(11).contains("Ctrl+Enter"), "{mode}");
+        }
     }
 
     /// A surface at work says so on its own reserved row directly above the

@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/view.rs
+expression: "drawn_at(&view, 80, 24)"
+---
+~/src/servo ⤷ agents/tui-visual-design                         1.2k in · 340 out
+
+ ◆ run the tests
+
+ $ run the tests                                                          ◜ 1.4s
+ ↳ cargo test
+
+
+
+
+
+
+
+
+Steering Messages
+ ◆ use the v2 api
+Queued Messages
+ ◆ then update the docs
+ ◜ Executing
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ run the tests                                                        Steer → │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+claude-sonnet-5             Shift+Enter newline  Ctrl+O expand  Ctrl+Enter queue
