@@ -58,8 +58,22 @@ messages:
   msg_4  assistant  40 bytes  out of view
 ```
 
-Each row is the message's id, its role, its size in bytes, and `pinned` or
-`out of view` when an edit applies to it. A session with no messages prints
+Each row is the message's id, its role, its size in bytes, and `pinned`, `out of view`,
+or both (`pinned, out of view`: a message dropped or summarized before it was pinned
+is still out of view, because a pin restores nothing). After the rows come the
+committed edits, numbered in the order they were made, with the text of each summary
+indented under it, so the summary a compaction wrote can be read here:
+
+```text
+edits:
+  1. pin msg_6
+  2. summarize msg_2 msg_4
+     the build was fixed
+     and the tests pass
+```
+
+The listing is bounded: the last 20 edits, the first 8 ids of each, and the first 600
+characters of a summary, with a note of what was cut. A session with no messages prints
 `messages: none`. The first line depends on what is known:
 
 | State | First line |
@@ -69,7 +83,8 @@ Each row is the message's id, its role, its size in bytes, and `pinned` or
 | No reply yet | `context: window 8000 tokens; no reply has reported its usage yet` |
 | Neither known | `context: usage unknown: no reply has reported it and the model's window is not set` |
 
-A resumed session reports no usage until its first reply lands. A tool result has no
+A resumed session reports no usage until its first reply lands. A reply that reports
+no usage leaves the last reading in place. A tool result has no
 id of its own: it is addressed through the assistant message that made the call, and
 that message's size includes its results.
 
@@ -83,7 +98,7 @@ that message's size includes its results.
   required, as `--text <summary>` or `--text=<summary>`, and a blank summary is
   refused. The model sees the summary as a user message that starts
   `[summary of earlier context]`. A later summary over the same messages supersedes
-  an earlier one.
+  an earlier one. The summary text is redacted for secrets before it is recorded.
 - `context pin <id>...` protects messages from a later `drop` or `summarize`, and
   `context unpin <id>...` withdraws the pin. Edits apply in the order they were made,
   so a pin does not bring back a message an earlier `drop` or `summarize` already
@@ -129,7 +144,9 @@ command:
 - The warning follows the same steps: once at 90%, and once more at 100%. Over the
   window it reads above 100%.
 - While the window size is unknown there is no percentage, so the meter stays
-  silent.
+  silent. A percentage worked out against a window the session no longer has, for
+  example after `/model` or `/reload` leaves the window unknown, is dropped, and a
+  window that comes back is announced afresh.
 - A resumed session shows no meter until its first reply, and results that are not
   text are left alone.
 

@@ -43,21 +43,30 @@ A compaction summarizes everything before the last turn, with these exceptions:
 - The system prompt. It is not part of the conversation, so compaction leaves it
   alone.
 
-A message that an earlier edit already removed from the view is not summarized
-again. A second compaction therefore summarizes only what came after the first,
-and the first summary stays in the view ahead of it. A very long session carries
-one summary per compaction.
+A message the model dropped is not summarized, and a message an earlier compaction
+already summarized is not read again: the summary stands for it. A second
+compaction hands the summarizer the first summary together with what came after it,
+and the new summary replaces the old one, so a long session carries one summary of
+everything before the last turn however often it is compacted. A pinned message
+that was summarized before it was pinned keeps the summary it was under; the new
+one covers the rest.
 
 ## How the summary is written
 
 Servo starts a short-lived child session to write the summary, the same way any
-plugin starts one. The child has no commands to run, and its system prompt asks for
-a faithful plain-text summary of what it is shown. It runs on the `summarizer`
+plugin starts one. The child is offered no tool at all, because it reads text from
+the conversation that it must never act on, so a command that appears in that text
+cannot be run through it. Its system prompt asks for a faithful plain-text summary
+of what it is shown. It runs on the `summarizer`
 model role in your config, or on the default model when you have not set one, so
 you can point it at a cheaper model than the one doing the work.
 
-If the summarizer fails or answers with nothing, nothing changes. Servo does not
-discard turns to make room: the conversation stays as it was and you are told why.
+If the summarizer fails, answers with nothing, is interrupted, or is cut off at its
+output limit, nothing changes. Servo does not discard turns to make room, and a
+half-written summary never replaces anything: the conversation stays as it was and
+you are told why. The summary is redacted for secrets before it is recorded, like
+anything else the log holds. If you interrupt the turn or a hook runs out of time
+while the summarizer is working, the summarizer is stopped too.
 
 A summary is lossy. It keeps what the summarizer judged worth keeping, and a detail
 it left out is no longer in front of the model, although it is still in the log. If
@@ -100,6 +109,10 @@ It needs two numbers and skips the turn if either is missing:
 - The model's context window, which [Servo does not guess](#setting-the-context-window).
   When the window is unknown, the plugin warns once and does not compact.
 
+After a compaction the reading is forgotten until a reply measures the compacted
+context again, so a reply that reports no usage cannot trigger another compaction on
+the old figure.
+
 If the summarizer fails or runs out of time, the turn still runs on the context it
 had, and the session reports what happened. Automatic compaction does not run
 inside a child session, and a headless `servo run` is a single turn, so in practice
@@ -132,8 +145,10 @@ The `context` plugin gives the model two ways to see how full the window is.
   climbs back. A new session shows no meter until its first reply, and neither
   does the first turn after a resume.
 - `context usage`. The `context` command prints the
-  exact tokens used against the window, then one row per message: its id, role, size in bytes, and whether
-  an edit has pinned it or taken it out of view.
+  exact tokens used against the window, then one row per message: its id, role, size
+  in bytes, and whether an edit has pinned it or taken it out of view (a message can
+  be both), then the committed edits, with the text of each summary. After a
+  compaction this is where you read the summary that replaced the older messages.
 
 ### Setting the context window
 

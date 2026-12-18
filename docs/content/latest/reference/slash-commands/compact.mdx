@@ -31,8 +31,11 @@ summary replaces those messages from the next request on.
   one `context.edit` record in it, so a resumed session sends the model the same
   summarized view. See [Servo Events](/reference/servo-events/).
 
-The summarizer is a child session with no commands. It runs on `model.summarizer`
-from your config, or on the default model when you have not set one.
+The summarizer is a child session offered no tool. It runs on `model.summarizer`
+from your config, or on the default model when you have not set one, on that
+provider's own endpoint and key. When the session has been compacted before, the
+summarizer is given the earlier summary with the new messages, and the new summary
+replaces the old one.
 
 ## What it reports
 
@@ -57,7 +60,8 @@ there, and later requests are cached again.
 
 - Nothing older to replace. It prints `nothing to compact` and asks no model. This
   happens in the first turn of a session and right after a compaction.
-- The summarizer fails or answers with nothing. It prints
+- The summarizer fails, answers with nothing, is interrupted, or is cut off at its
+  output limit. It prints
   `compaction failed and changed nothing` with the reason. No message is discarded
   to make room, so you can retry or switch `model.summarizer`.
 - A very long history. Each message is cut to 4000 characters when the summarizer
