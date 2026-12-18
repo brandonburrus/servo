@@ -53,14 +53,16 @@ Both phases require a clean checkout synced from `main`.
 
      ```sh
      for crate in servo-agent-sdk servo-agent-core servo-agent-tui servo-agent-plugin-secrets servo-agent-plugin-sandbox servo-agent-plugin-context servo-agent-plugin-compaction servo-agent-plugin-context-files servo-agent; do
-       path="${crate:0:2}/${crate:2:2}/$crate"
-       if curl -fsSL "https://index.crates.io/$path" | grep -Fq "\"vers\":\"$VERSION\""; then
+       index_path="${crate:0:2}/${crate:2:2}/$crate"
+       if curl -fsSL "https://index.crates.io/$index_path" | grep -Fq "\"vers\":\"$VERSION\""; then
          echo "published: $crate $VERSION"
        else
          echo "missing: $crate $VERSION"
        fi
      done
      ```
+
+     Never name a shell variable `path`: zsh ties it to `PATH`, so the loop silently stops finding `curl` and every crate reads as `missing`. A 404 for a crate means it has never been published (expected for a crate's first release), not a fetch error.
 
      If any crate already has `$VERSION`, stop and tell the owner to choose an explicit new version. Never overwrite or reuse a published version.
 
