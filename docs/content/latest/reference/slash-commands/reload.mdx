@@ -35,12 +35,15 @@ It also lists warnings, none of which stops the reload:
   its budget, a command that shadows one on your `PATH`, and an ignored
   `extra_body.reasoning_effort`;
 - the reasoning effort you chose with `/effort` being cleared;
+- the provider's prompt cache being invalidated in full, because the system
+  prompt changed or the cache markers were turned on or off (never said when the
+  model's `caching.mode` is `none`);
 - the sandbox executor or network policy differing from what the session was
   running, with the old and new values.
 
 The prompt hash changes only when the rendered prompt does: a reload that
-changes it starts a new cached prefix on the next request, and one that does not
-leaves the prefix as it was. A plugin that owns a frontend takes effect only in
+changes it starts a new cached prefix on the next request and says so, and one
+that does not leaves the prefix as it was and says nothing. A plugin that owns a frontend takes effect only in
 the next session; use `/plugin` to change enablement and see when each change
 applies.
 

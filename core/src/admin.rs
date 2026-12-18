@@ -1221,6 +1221,7 @@ mod tests {
                     tools: servo_agent_sdk::ToolDefinition::bash(),
                     params: serde_json::Map::new(),
                     reasoning_effort: None,
+                    cache_markers: false,
                 })
                 .is_ok()
         );

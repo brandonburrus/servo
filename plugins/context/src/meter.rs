@@ -167,6 +167,7 @@ mod tests {
                 input_tokens,
                 output_tokens: 1,
                 cached_tokens: None,
+                cache_write_tokens: None,
             },
         };
         let outcome = RecordUsage

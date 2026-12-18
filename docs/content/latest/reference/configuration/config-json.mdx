@@ -133,7 +133,8 @@ and `decision` roles stay where they are.
 | `extra_body` | No | object | Merged into every request body for the endpoint. A canonical `reasoning_effort` the session asks for overrides this object and request `params` for that key; when no effort is in force, any configured `reasoning_effort` is removed from the body. A `reasoning_effort` set here is therefore never sent, and Servo warns about it at startup. Other keys pass through untouched. |
 | `headers` | Yes | object | Extra request headers sent on every request. Names are case-insensitive and stored lowercased. Setting an encoder-owned header is an error. |
 | `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`: the reasoning levels this provider's models accept (see below). |
-| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, and `capabilities.reasoning.efforts` (see below). |
+| `caching` | Yes | object | `caching.mode` says how the endpoint's prompt cache is fed (see [Prompt caching](#prompt-caching)). |
+| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `caching.mode`, and `capabilities.reasoning.efforts` (see below). |
 
 Encoder-owned headers that config may not replace: `authorization`,
 `content-type`, `accept`, `host`, `content-length`, `connection`, and
@@ -150,7 +151,34 @@ plugins can register more `api` factories.
 - A model's `capabilities.reasoning.efforts` overrides the provider's even when the list is empty, so an empty model list disables reasoning for that model. A model `reasoning` object without `efforts` inherits the provider's levels. With neither declared, the model supports no levels and every effort is refused.
 - `models.<id>.default_reasoning_effort` is the default for new sessions using that model. It must be one of the model's effective declared levels or config load fails with a message naming the provider, model, and supported levels. It applies only when the session has no override; `--effort`/`--thinking`, `/effort`, and a resumed session's stored override take precedence.
 - Levels are authoritative and never sniffed. There is no top-level `reasoning` root.
-- Provider `capabilities`, provider `models`, and model `capabilities`/`default_reasoning_effort`/`context_window` are user-only and rejected in project files.
+- Provider `capabilities`, provider `caching`, provider `models`, and model `capabilities`/`default_reasoning_effort`/`context_window`/`caching` are user-only and rejected in project files.
+
+### Prompt caching
+
+`caching.mode` on a provider, and on a model under `models.<id>`, says how the endpoint's prompt cache is fed. A model's mode overrides its provider's, and the default is `prefix`.
+
+| Mode | What Servo sends |
+|---|---|
+| `prefix` | Nothing extra. For providers that cache the longest shared prefix by themselves, which is most of them. |
+| `markers` | The same request with `cache_control` breakpoints on the system message, the end of the previous request, and the last message. For providers that cache only where they are told to, such as Claude behind OpenRouter or LiteLLM. |
+| `none` | The same bytes as `prefix`, and none of the notices Servo prints when something invalidates the cache. For endpoints with no cache worth hearing about. |
+
+```jsonc
+{
+  "providers": {
+    "openrouter": {
+      "caching": { "mode": "markers" },
+      "models": {
+        "openai/gpt-5": { "caching": { "mode": "prefix" } }
+      }
+    }
+  }
+}
+```
+
+A provider ignores a breakpoint on a prefix shorter than its minimum cacheable length, which the gateways document as between 512 and 4096 tokens depending on the model, so a short session caches nothing in `markers` mode either.
+
+Markers live on the wire only. The session log records that a request was marked, never the markers, and `servo session inspect request` builds them again. Gateways differ in what they accept: the ones this was written against document markers on system and user text, and do not say whether a tool result can carry one, so `markers` is opt-in. LiteLLM notes that a marker on a Gemini request takes that prefix out of Gemini's own implicit cache, so leave those endpoints on `prefix`. A mode other than the three is an error naming the key. `caching.read_per_mtok` and `caching.write_per_mtok` are rejected until pricing ships.
 
 ### Context window
 

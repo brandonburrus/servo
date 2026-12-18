@@ -10,7 +10,7 @@
 //! process or a year from now — produces identical bytes, which is what lets a
 //! stored `body_sha256` be re-verified.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
 
@@ -762,28 +762,95 @@ fn excerpt(body: &[u8]) -> String {
     format!("{}…", &text[..end])
 }
 
+/// The most breakpoints a request may carry: Anthropic's documented limit. The
+/// placement below uses at most three, one under it.
+const MAX_CACHE_MARKERS: usize = 4;
+
+/// Where a marked request carries its cache breakpoints, as indexes into the wire
+/// messages (the system message is 0, `req.messages[i]` is `i + 1`).
+///
+/// A request is the previous one with more after it, so the previous request ended
+/// at the message just before the newest assistant message, and that is where its
+/// own last breakpoint sat: marking it again is what lets the provider find the
+/// entry it wrote last time. The system message keeps the prefix that never moves,
+/// and the last message is where the next request will read from. Assistant
+/// messages are never marked, so a request whose neighbour is one (after a drop)
+/// carries one breakpoint fewer rather than a wrong one.
+fn cache_breakpoints(req: &ModelRequest) -> BTreeSet<usize> {
+    let mut at = BTreeSet::from([0, req.messages.len()]);
+    if let Some(newest) = req
+        .messages
+        .iter()
+        .rposition(|message| matches!(message, Message::Assistant { .. }))
+    {
+        at.insert(newest);
+    }
+    at.retain(|&index| index == 0 || !matches!(req.messages[index - 1], Message::Assistant { .. }));
+    debug_assert!(at.len() <= MAX_CACHE_MARKERS);
+    at
+}
+
+/// The `cache_control` value a breakpoint carries.
+fn cache_control() -> Value {
+    json!({ "type": "ephemeral" })
+}
+
+/// One text part, marked as a breakpoint when asked. An empty part is never
+/// marked: a provider refuses a breakpoint with nothing to cache.
+fn text_part(text: &str, marked: bool) -> Value {
+    let mut part = Map::from_iter([
+        ("type".to_owned(), json!("text")),
+        ("text".to_owned(), json!(text)),
+    ]);
+    if marked && !text.is_empty() {
+        part.insert("cache_control".to_owned(), cache_control());
+    }
+    Value::Object(part)
+}
+
 fn wire_messages(req: &ModelRequest) -> Result<Vec<Value>> {
+    let breakpoints = req.cache_markers.then(|| cache_breakpoints(req));
+    // `None` is the plain encoding. `Some` is the marked one, where every
+    // system, user, and tool message is a list of text parts, whether or not it
+    // carries a breakpoint, so a breakpoint that moves on changes one key and
+    // not the shape of the message.
+    let marking = |index: usize| {
+        breakpoints
+            .as_ref()
+            .map(|breakpoints| breakpoints.contains(&index))
+    };
     let mut messages = Vec::with_capacity(req.messages.len() + 1);
-    messages.push(json!({ "role": "system", "content": req.system_prompt }));
-    for message in &req.messages {
-        messages.push(wire_message(message)?);
+    messages.push(match marking(0) {
+        None => json!({ "role": "system", "content": req.system_prompt }),
+        Some(marked) => {
+            json!({ "role": "system", "content": [text_part(&req.system_prompt, marked)] })
+        }
+    });
+    for (index, message) in req.messages.iter().enumerate() {
+        messages.push(wire_message(message, marking(index + 1))?);
     }
     Ok(messages)
 }
 
-fn wire_message(message: &Message) -> Result<Value> {
+fn wire_message(message: &Message, marking: Option<bool>) -> Result<Value> {
     Ok(match message {
         // A one-part text message goes over as the plain string, the form every
         // implementation of this dialect accepts.
-        Message::User { content } => match content.as_slice() {
-            [ContentPart::Text { text }] => json!({ "role": "user", "content": text }),
-            parts => Value::Object(Map::from_iter([
-                ("role".to_owned(), json!("user")),
-                (
-                    "content".to_owned(),
-                    Value::Array(parts.iter().map(wire_part).collect::<Result<Vec<_>>>()?),
-                ),
-            ])),
+        Message::User { content } => match (content.as_slice(), marking) {
+            ([ContentPart::Text { text }], None) => json!({ "role": "user", "content": text }),
+            (parts, marking) => {
+                let mut parts = parts.iter().map(wire_part).collect::<Result<Vec<_>>>()?;
+                if marking == Some(true)
+                    && let Some(Value::Object(last)) = parts.last_mut()
+                    && last
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .is_some_and(|text| !text.is_empty())
+                {
+                    last.insert("cache_control".to_owned(), cache_control());
+                }
+                json!({ "role": "user", "content": parts })
+            }
         },
         Message::Assistant {
             content,
@@ -822,7 +889,10 @@ fn wire_message(message: &Message) -> Result<Value> {
         } => json!({
             "role": "tool",
             "tool_call_id": &tool_call_id,
-            "content": content,
+            "content": match marking {
+                None => json!(content),
+                Some(marked) => json!([text_part(content, marked)]),
+            },
         }),
     })
 }
@@ -1028,6 +1098,13 @@ struct WireError {
     message: Option<String>,
 }
 
+/// The usage object, with the three spellings gateways give a prompt cache.
+///
+/// OpenAI and OpenRouter nest reads and writes under `prompt_tokens_details`,
+/// DeepSeek states reads as `prompt_cache_hit_tokens`, and Anthropic through
+/// LiteLLM states writes as `cache_creation_input_tokens`. The nested form wins
+/// where an endpoint sends both. In every one of them `prompt_tokens` is the
+/// whole prompt, so the counts are carried as they came and never added to it.
 #[derive(Deserialize)]
 struct WireUsage {
     #[serde(default)]
@@ -1036,22 +1113,33 @@ struct WireUsage {
     completion_tokens: u64,
     #[serde(default)]
     prompt_tokens_details: Option<PromptDetails>,
+    #[serde(default)]
+    prompt_cache_hit_tokens: Option<u64>,
+    #[serde(default)]
+    cache_creation_input_tokens: Option<u64>,
 }
 
 #[derive(Deserialize)]
 struct PromptDetails {
     #[serde(default)]
     cached_tokens: Option<u64>,
+    #[serde(default)]
+    cache_write_tokens: Option<u64>,
 }
 
 impl WireUsage {
     fn into_usage(self) -> Usage {
+        let details = self.prompt_tokens_details;
         Usage {
             input_tokens: self.prompt_tokens,
             output_tokens: self.completion_tokens,
-            cached_tokens: self
-                .prompt_tokens_details
-                .and_then(|details| details.cached_tokens),
+            cached_tokens: details
+                .as_ref()
+                .and_then(|details| details.cached_tokens)
+                .or(self.prompt_cache_hit_tokens),
+            cache_write_tokens: details
+                .and_then(|details| details.cache_write_tokens)
+                .or(self.cache_creation_input_tokens),
         }
     }
 }
@@ -1094,6 +1182,7 @@ mod tests {
             tools: ToolDefinition::bash(),
             params: Map::new(),
             reasoning_effort: None,
+            cache_markers: false,
         }
     }
 
@@ -1282,6 +1371,7 @@ mod tests {
                     input_tokens: 11,
                     output_tokens: 7,
                     cached_tokens: Some(3),
+                    cache_write_tokens: None,
                 },
             }
         );
@@ -1316,10 +1406,106 @@ mod tests {
                         input_tokens: 5,
                         output_tokens: 2,
                         cached_tokens: None,
+                        cache_write_tokens: None,
                     },
                 },
             ]
         );
+    }
+
+    fn usage_of(usage: &str) -> Usage {
+        serde_json::from_str::<WireUsage>(usage)
+            .expect("the usage object parses")
+            .into_usage()
+    }
+
+    #[test]
+    fn a_gateway_that_nests_reads_and_writes_reports_both() {
+        // OpenRouter and OpenAI: reads and writes under `prompt_tokens_details`.
+        let usage = usage_of(
+            r#"{"prompt_tokens":10339,"completion_tokens":7,
+                "prompt_tokens_details":{"cached_tokens":10318,"cache_write_tokens":21}}"#,
+        );
+        assert_eq!(
+            usage,
+            Usage {
+                input_tokens: 10_339,
+                output_tokens: 7,
+                cached_tokens: Some(10_318),
+                cache_write_tokens: Some(21),
+            }
+        );
+    }
+
+    #[test]
+    fn deepseeks_top_level_hit_count_is_the_cache_read() {
+        let usage = usage_of(
+            r#"{"prompt_tokens":900,"completion_tokens":4,
+                "prompt_cache_hit_tokens":768,"prompt_cache_miss_tokens":132}"#,
+        );
+        assert_eq!(usage.cached_tokens, Some(768));
+        assert_eq!(usage.cache_write_tokens, None);
+        assert_eq!(
+            usage.input_tokens, 900,
+            "the hit count is part of the prompt"
+        );
+    }
+
+    #[test]
+    fn litellms_anthropic_write_count_is_the_cache_write() {
+        let usage = usage_of(
+            r#"{"prompt_tokens":2000,"completion_tokens":9,
+                "prompt_tokens_details":{"cached_tokens":1500},
+                "cache_creation_input_tokens":300}"#,
+        );
+        assert_eq!(usage.cached_tokens, Some(1_500));
+        assert_eq!(usage.cache_write_tokens, Some(300));
+    }
+
+    #[test]
+    fn the_nested_counts_win_where_an_endpoint_sends_both_spellings() {
+        let usage = usage_of(
+            r#"{"prompt_tokens":100,"completion_tokens":1,
+                "prompt_tokens_details":{"cached_tokens":40,"cache_write_tokens":5},
+                "prompt_cache_hit_tokens":99,"cache_creation_input_tokens":98}"#,
+        );
+        assert_eq!(usage.cached_tokens, Some(40));
+        assert_eq!(usage.cache_write_tokens, Some(5));
+    }
+
+    #[test]
+    fn a_zero_is_a_report_and_an_absent_count_is_not() {
+        // A miss is the signal a hit rate needs, so zero stays zero.
+        let zero = usage_of(
+            r#"{"prompt_tokens":10,"completion_tokens":1,
+                "prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":0}}"#,
+        );
+        assert_eq!(zero.cached_tokens, Some(0));
+        assert_eq!(zero.cache_write_tokens, Some(0));
+
+        let silent = usage_of(r#"{"prompt_tokens":10,"completion_tokens":1}"#);
+        assert_eq!(silent.cached_tokens, None);
+        assert_eq!(silent.cache_write_tokens, None);
+
+        let empty_details =
+            usage_of(r#"{"prompt_tokens":10,"completion_tokens":1,"prompt_tokens_details":{}}"#);
+        assert_eq!(empty_details.cached_tokens, None);
+        assert_eq!(empty_details.cache_write_tokens, None);
+    }
+
+    #[test]
+    fn a_whole_replys_finish_carries_the_cache_counts() {
+        let usage = r#""usage":{"prompt_tokens":50,"completion_tokens":2,
+            "prompt_tokens_details":{"cached_tokens":30,"cache_write_tokens":8}}"#;
+        let whole = format!(
+            r#"{{"choices":[{{"message":{{"content":"hi"}},"finish_reason":"stop"}}],{usage}}}"#
+        );
+        let deltas = decode_body(whole.as_bytes()).expect("decodes");
+        let Some(ModelDelta::Finish { usage: whole, .. }) = deltas.last() else {
+            panic!("a reply ends in a finish: {deltas:?}");
+        };
+        assert_eq!(whole.cached_tokens, Some(30));
+        assert_eq!(whole.cache_write_tokens, Some(8));
     }
 
     /// The old shape can omit the arguments of a function that takes none. The
@@ -2642,6 +2828,232 @@ mod tests {
         let quoted = format!("{error}");
         assert!(!quoted.contains("sk-"), "{quoted}");
         assert!(quoted.contains("[red"), "{quoted}");
+    }
+
+    /// A tool call with one result, the shape every tool round has.
+    fn call(id: &str) -> Message {
+        Message::Assistant {
+            content: String::new(),
+            reasoning: None,
+            tool_calls: vec![ToolCall {
+                call_id: CallId::new(id),
+                name: "bash".to_owned(),
+                arguments_raw: r#"{"command":"true","description":"Run"}"#.to_owned(),
+            }],
+        }
+    }
+
+    fn result(id: &str, text: &str) -> Message {
+        Message::Tool {
+            tool_call_id: CallId::new(id),
+            content: text.to_owned(),
+        }
+    }
+
+    fn marked(messages: Vec<Message>) -> ModelRequest {
+        ModelRequest {
+            messages,
+            cache_markers: true,
+            ..request()
+        }
+    }
+
+    /// The wire indexes that carry a `cache_control` key, whatever the content form.
+    fn breakpoints_in(body: &Value) -> Vec<usize> {
+        let carries = |message: &Value| {
+            message["content"]
+                .as_array()
+                .is_some_and(|parts| parts.iter().any(|part| part.get("cache_control").is_some()))
+        };
+        body["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .enumerate()
+            .filter(|(_, message)| carries(message))
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    #[test]
+    fn a_request_without_markers_has_no_cache_control_and_keeps_plain_strings() {
+        let mut request = request();
+        request.messages.push(call("c1"));
+        request.messages.push(result("c1", "exit=0\n"));
+        let wire = String::from_utf8(subject(Map::new()).encode(&request).unwrap().body).unwrap();
+        assert!(!wire.contains("cache_control"), "{wire}");
+        let body = body(&request);
+        assert_eq!(body["messages"][0]["content"], "You are servo.");
+        assert_eq!(body["messages"][1]["content"], "make notes.txt");
+        assert_eq!(body["messages"][3]["content"], "exit=0\n");
+    }
+
+    #[test]
+    fn a_first_request_marks_the_system_prompt_and_the_task() {
+        let body = body(&marked(vec![Message::user("make notes.txt")]));
+        assert_eq!(breakpoints_in(&body), [0, 1]);
+        assert_eq!(
+            body["messages"][0]["content"],
+            json!([{"cache_control": {"type": "ephemeral"}, "text": "You are servo.", "type": "text"}])
+        );
+        assert_eq!(body["messages"][1]["content"][0]["text"], "make notes.txt");
+    }
+
+    #[test]
+    fn a_tool_round_marks_where_the_last_request_ended_and_where_this_one_does() {
+        let body = body(&marked(vec![
+            Message::user("task"),
+            call("c1"),
+            result("c1", "first"),
+            call("c2"),
+            result("c2", "second"),
+        ]));
+        // Wire: 0 system, 1 task, 2 call, 3 first, 4 call, 5 second. The last
+        // request ended at `first`, the newest result before this call.
+        assert_eq!(breakpoints_in(&body), [0, 3, 5]);
+        // Every system, user, and tool message is parts, marked or not.
+        for index in [0, 1, 3, 5] {
+            assert!(body["messages"][index]["content"].is_array(), "{index}");
+        }
+        assert!(
+            body["messages"][2]["content"].is_null(),
+            "assistant stays plain"
+        );
+    }
+
+    #[test]
+    fn several_results_after_one_call_mark_the_task_and_the_last_result_only() {
+        let mut two_calls = call("c1");
+        if let Message::Assistant { tool_calls, .. } = &mut two_calls {
+            tool_calls.push(tool_calls[0].clone());
+        }
+        let body = body(&marked(vec![
+            Message::user("task"),
+            two_calls,
+            result("c1", "a"),
+            result("c1", "b"),
+        ]));
+        assert_eq!(breakpoints_in(&body), [0, 1, 4]);
+    }
+
+    #[test]
+    fn a_new_turn_marks_the_end_of_the_turn_before() {
+        let body = body(&marked(vec![
+            Message::user("one"),
+            Message::assistant("done"),
+            Message::user("two"),
+        ]));
+        assert_eq!(breakpoints_in(&body), [0, 1, 3]);
+    }
+
+    #[test]
+    fn an_assistant_is_never_marked_so_adjacent_ones_cost_a_breakpoint() {
+        // A drop can leave two assistant messages side by side. The slot before
+        // the newest one is then an assistant, which cannot carry a breakpoint.
+        let body = body(&marked(vec![
+            Message::user("one"),
+            Message::assistant("a"),
+            Message::assistant("b"),
+            Message::user("two"),
+        ]));
+        assert_eq!(breakpoints_in(&body), [0, 4]);
+    }
+
+    #[test]
+    fn a_transcript_that_opens_with_an_assistant_marks_the_system_prompt_once() {
+        let body = body(&marked(vec![
+            Message::assistant("a summary"),
+            Message::user("two"),
+        ]));
+        assert_eq!(breakpoints_in(&body), [0, 2]);
+    }
+
+    #[test]
+    fn a_request_with_no_messages_marks_only_the_system_prompt() {
+        assert_eq!(breakpoints_in(&body(&marked(Vec::new()))), [0]);
+    }
+
+    #[test]
+    fn no_shape_carries_more_breakpoints_than_the_provider_allows() {
+        for rounds in 0..12 {
+            let mut messages = vec![Message::user("task")];
+            for round in 0..rounds {
+                messages.push(call("c"));
+                messages.push(result("c", &format!("result {round}")));
+                if round % 3 == 2 {
+                    messages.push(Message::assistant("answer"));
+                    messages.push(Message::user("next"));
+                }
+            }
+            let count = breakpoints_in(&body(&marked(messages))).len();
+            assert!(count <= MAX_CACHE_MARKERS, "{rounds} rounds: {count}");
+        }
+    }
+
+    #[test]
+    fn an_empty_text_is_never_marked() {
+        let body = body(&marked(vec![
+            Message::user("task"),
+            call("c1"),
+            result("c1", ""),
+            Message::user(""),
+        ]));
+        // The empty result and the empty last message are parts without a marker.
+        assert_eq!(breakpoints_in(&body), [0, 1]);
+        assert_eq!(body["messages"][3]["content"][0]["text"], "");
+        assert_eq!(body["messages"][4]["content"][0]["text"], "");
+    }
+
+    #[test]
+    fn a_marker_lands_on_the_last_part_of_a_multi_part_message() {
+        let request = marked(vec![Message::User {
+            content: vec![
+                ContentPart::Text {
+                    text: "first".to_owned(),
+                },
+                ContentPart::Text {
+                    text: "second".to_owned(),
+                },
+            ],
+        }]);
+        let body = body(&request);
+        let parts = body["messages"][1]["content"].as_array().unwrap();
+        assert!(parts[0].get("cache_control").is_none());
+        assert_eq!(parts[1]["cache_control"], json!({"type": "ephemeral"}));
+    }
+
+    #[test]
+    fn the_same_marked_request_always_encodes_to_the_same_bytes() {
+        let request = marked(vec![Message::user("one"), call("c1"), result("c1", "x")]);
+        let first = subject(Map::new()).encode(&request).expect("encodes");
+        let second = subject(Map::new()).encode(&request).expect("encodes");
+        assert_eq!(first.body, second.body);
+    }
+
+    #[test]
+    fn a_marker_that_moves_on_changes_that_key_and_nothing_else() {
+        // Request 2 is request 1 plus a reply and a result. What request 1 marked
+        // at its end is still marked, and every earlier message is otherwise the
+        // same bytes, so the provider finds the entry it wrote.
+        let first = marked(vec![Message::user("task")]);
+        let mut second = first.clone();
+        second.messages.push(call("c1"));
+        second.messages.push(result("c1", "out"));
+        let (before, after) = (body(&first), body(&second));
+        assert_eq!(before["messages"][0], after["messages"][0]);
+        assert_eq!(before["messages"][1], after["messages"][1]);
+        assert_eq!(before["tools"], after["tools"]);
+    }
+
+    #[test]
+    fn markers_do_not_change_a_request_that_asked_for_none() {
+        let plain = request();
+        let mut flagged = request();
+        flagged.cache_markers = false;
+        assert_eq!(
+            subject(Map::new()).encode(&plain).unwrap().body,
+            subject(Map::new()).encode(&flagged).unwrap().body
+        );
     }
 
     /// A failure body quoted back to the caller is cut at the limit on a character

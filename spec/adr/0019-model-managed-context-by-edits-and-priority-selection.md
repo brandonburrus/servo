@@ -108,5 +108,6 @@ changes what the meter measures against.
 - A policy that rewrites the view makes `model.request` carry `messages_blob`, so
   a replay of a request reproduces the bytes that were sent.
 - An edit rewrites the prefix a provider caches from the first message it
-  changes. Stating that consequence belongs to prompt caching (`S351`, `F102`),
-  which is not built yet.
+  changes. Prompt caching (`S351`, `F102`) states that consequence: `context drop`
+  and `context summarize` name the earliest message they touch, and compaction says
+  the same in its report, unless the model's `caching.mode` is `none`.

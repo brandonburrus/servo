@@ -126,7 +126,11 @@ never edited after archiving.
 `task build:musl` needs `zig` (`brew install zig`) and a rustup-managed
 toolchain with the musl targets installed; Homebrew `rust` has no cross-target
 std, so a failure here usually means `~/.cargo/bin` is not first on `PATH`; that
-shell needs `PATH="$HOME/.cargo/bin:$PATH" task build:musl`.
+shell needs `PATH="$HOME/.cargo/bin:$PATH" task build:musl`. `task coverage` has
+the same shadowing problem (it needs rustup's `llvm-tools-preview` and stops at a
+precondition otherwise), so run it as `PATH="$HOME/.cargo/bin:$PATH" task coverage`.
+`task docs:check` needs `npm ci` in `docs/` once per checkout; `node_modules` is
+gitignored.
 
 ## Conventions
 

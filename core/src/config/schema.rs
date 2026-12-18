@@ -84,6 +84,7 @@ static PROVIDER: Node = Node::Object(&[
         "capabilities",
         Node::Object(&[("reasoning", Node::Object(&[("efforts", Node::Strings)]))]),
     ),
+    ("caching", Node::Object(&[("mode", Node::String)])),
     (
         "models",
         Node::Map(&Node::Object(&[
@@ -93,6 +94,7 @@ static PROVIDER: Node = Node::Object(&[
             ),
             ("default_reasoning_effort", Node::String),
             ("context_window", Node::Integer),
+            ("caching", Node::Object(&[("mode", Node::String)])),
         ])),
     ),
 ]);
@@ -399,6 +401,7 @@ fn check_project_security(
                             "api",
                             "headers",
                             "capabilities",
+                            "caching",
                         ] {
                             if provider.contains_key(key) {
                                 return Err(user_only_error(
@@ -415,6 +418,7 @@ fn check_project_security(
                                         "capabilities",
                                         "default_reasoning_effort",
                                         "context_window",
+                                        "caching",
                                     ] {
                                         if profile.contains_key(key) {
                                             return Err(user_only_error(
@@ -799,22 +803,22 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              api_key_secret for now",
         ),
         "providers" if last == "pricing" => Some(
-            "explicit pricing and model profiles are planned for F12 / S31; models.dev price \
-             inference and caching is planned for F118 / S447",
+            "explicit pricing is planned for F12 / S31; models.dev price inference is planned \
+             for F118 / S447",
         ),
-        "providers" if last == "caching" => Some(
-            "caching configuration is planned for F102 / S348; model profiles are planned for \
-             F12 / F102",
+        "providers" if matches!(last, "read_per_mtok" | "write_per_mtok") => Some(
+            "cache rates are planned for F12 / S31 beside explicit pricing, and override \
+             models.dev inference (F118 / S447); `caching` reads only `mode` today",
         ),
         "providers" if segments.contains(&"models") => Some(
-            "per-model profiles are planned for F12 / F102, with \
-             default_reasoning_effort owned by F87 / S277 / S278 / S301; explicit pricing for \
-             F12 / S31 and cache pricing for F102 / S349 override models.dev inference \
+            "a model profile reads `default_reasoning_effort` (F87), `context_window` (F10), \
+             `capabilities.reasoning.efforts` (F87), and `caching.mode` (F102); explicit \
+             pricing is planned for F12 / S31 and overrides models.dev inference \
              (F118 / S447)",
         ),
         _ if last == "pricing" => Some(
-            "explicit pricing is planned for F12 / S31; cache pricing for F102 / S349; \
-             models.dev inference and caching for F118 / S447",
+            "explicit pricing, with cache rates, is planned for F12 / S31; models.dev \
+             inference is planned for F118 / S447",
         ),
         _ if last == "api_key" => Some(
             "the key is read from a variable or the keychain; use `api_key_env` or \

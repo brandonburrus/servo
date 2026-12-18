@@ -1,0 +1,45 @@
+# What a reply says about the provider's prompt cache reaches the log as it was
+# reported, whichever way the endpoint spells it: reads and writes nested under
+# `prompt_tokens_details` (OpenRouter, OpenAI), a top-level hit count (DeepSeek),
+# and a top-level creation count (Anthropic through LiteLLM). `input_tokens`
+# stays the whole prompt in all of them, and an endpoint that reports nothing
+# leaves the fields out rather than reporting zero.
+reply:
+  - text: "nested"
+    usage:
+      prompt_tokens: 100
+      completion_tokens: 3
+      prompt_tokens_details: { cached_tokens: 64, cache_write_tokens: 8 }
+  - text: "deepseek"
+    usage:
+      prompt_tokens: 200
+      completion_tokens: 4
+      prompt_cache_hit_tokens: 128
+      prompt_cache_miss_tokens: 72
+  - text: "litellm"
+    usage:
+      prompt_tokens: 300
+      completion_tokens: 5
+      prompt_tokens_details: { cached_tokens: 0 }
+      cache_creation_input_tokens: 40
+  - text: "silent"
+actions:
+  - run: ["run", "--json", "ask nested"]
+  - run: ["run", "--json", "ask deepseek"]
+  - run: ["run", "--json", "ask litellm"]
+  - run: ["run", "--json", "ask silent"]
+expect:
+  requests: 4
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"input_tokens":100,"output_tokens":3,"cached_tokens":64,"cache_write_tokens":8'
+    - exit: 0
+      stdout_contains:
+        - '"input_tokens":200,"output_tokens":4,"cached_tokens":128}'
+    - exit: 0
+      stdout_contains:
+        - '"input_tokens":300,"output_tokens":5,"cached_tokens":0,"cache_write_tokens":40'
+    - exit: 0
+      stdout_contains:
+        - '"input_tokens":1,"output_tokens":1}'
