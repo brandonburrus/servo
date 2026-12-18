@@ -405,16 +405,25 @@ left out below except where shown for the host-owned keys they still accept.
 
 ```jsonc title="~/.servo/config.json"
 {
-  // Required after environment and flag precedence; no default.
-  "model": { "default": "<provider>/<model-id>" },
+  "model": {
+    // Required after environment and flag precedence; no default.
+    "default": "<provider>/<model-id>"
+  },
 
   "providers": {},
 
-  "budgets": { "system_prompt_warn_limit": 4000 },
+  "budgets": {
+    "system_prompt_warn_limit": 4000
+  },
 
   "sandbox": {
-    "mode": "macos", // "none" on a platform other than macOS
-    "network": { "mode": "off", "allow": [], "deny": [] }
+    // "none" on a platform other than macOS
+    "mode": "macos",
+    "network": {
+      "mode": "off",
+      "allow": [],
+      "deny": []
+    }
   },
 
   "bash": {
@@ -432,19 +441,32 @@ left out below except where shown for the host-owned keys they still accept.
     "hook_timeout_s": 5
   },
 
-  "telemetry": {}, // no otlp block: tracing exports nothing
+  // No otlp block: tracing exports nothing.
+  "telemetry": {},
 
-  "logging": { "level": "info", "include_content": false },
+  "logging": {
+    "level": "info",
+    "include_content": false
+  },
 
   "experimental": {},
 
-  "trust": { "deny_behavior": "quit" },
+  "trust": {
+    "deny_behavior": "quit"
+  },
 
-  "permissions": { "approval": { "headless": "never" } },
+  "permissions": {
+    "approval": {
+      "headless": "never"
+    }
+  },
 
   // `compaction` and `worktree` are the only default-build plugins with
   // settings of their own; see their own sections above.
-  "compaction": { "auto": false, "auto_threshold_percent": 80 },
+  "compaction": {
+    "auto": false,
+    "auto_threshold_percent": 80
+  },
   "worktree": {
     "root": "<SERVO_HOME>/worktrees",
     "auto": false,
