@@ -95,6 +95,9 @@ pub(crate) struct View<'a> {
     pub(crate) steering: Vec<&'a str>,
     /// What `Enter` does with a line sent while a turn runs.
     pub(crate) submit_while_running: SubmitWhileRunning,
+    /// Whether the terminal can tell `Ctrl+Enter` from `Enter`. Where it cannot,
+    /// the hint names `Alt+Enter`, which every terminal sends as its own key.
+    pub(crate) enhanced_keys: bool,
     /// How long the turn in flight has run, which is the time the model has been
     /// working on the line the reader is waiting on.
     ///
@@ -160,6 +163,7 @@ impl<'a> From<&'a App> for View<'a> {
             queued: &app.queued,
             steering: app.steering.iter().map(|line| line.text.as_str()).collect(),
             submit_while_running: app.submit_while_running,
+            enhanced_keys: crate::terminal::enhanced_keys(),
             turn_ms: app.turn_ms,
             commands: app.commands,
             menu: app.list(),
@@ -690,7 +694,10 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     if view.status.busy() {
         // The alternate submit teaches what it does that `Enter` does not.
         hints.push(Hint {
-            keys: &["Ctrl", "Enter"],
+            keys: match view.enhanced_keys {
+                true => &["Ctrl", "Enter"],
+                false => &["Alt", "Enter"],
+            },
             verb: match view.submit_while_running.inverse() {
                 SubmitWhileRunning::Steer => "Steer",
                 SubmitWhileRunning::Queue => "Queue",
@@ -3260,6 +3267,7 @@ mod tests {
             queued,
             steering: Vec::new(),
             submit_while_running: SubmitWhileRunning::default(),
+            enhanced_keys: true,
             turn_ms: None,
             commands: CommandLevel::Command,
             menu: None,
@@ -6318,6 +6326,22 @@ mod tests {
         assert_eq!(arrow.map(|x| frame.hue(x, 8)), Some(hue(Role::Queued)));
         assert!(row.contains("Queue →"), "{row}");
         assert!(frame.row(11).contains("Ctrl+Enter Steer"));
+    }
+
+    /// A terminal that cannot tell Ctrl+Enter from Enter never delivers it, so the
+    /// hint names the key it can: Alt+Enter, which is sent as an escape and an Enter.
+    #[test]
+    fn the_alternate_key_hint_names_alt_enter_where_ctrl_enter_cannot_be_sent() {
+        let blocks = vec![turn("run the tests")];
+        let status = Status::Executing;
+        let view = View {
+            enhanced_keys: false,
+            ..view(&blocks, &status)
+        };
+        let frame = probe_at(&view, 64, 12);
+        let row = frame.row(11);
+        assert!(row.contains("Alt+Enter Queue"), "{row}");
+        assert!(!row.contains("Ctrl+Enter"), "{row}");
     }
 
     /// With nothing running the line starts a turn, so the mode has nothing to say:

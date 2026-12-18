@@ -405,9 +405,11 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 - **The caret is the real terminal cursor**, inside the frame, clear of the `→`,
   and it stays in the field while a turn runs.
 - **Keys:** `Enter` steer or queue, as `tui.submit_while_running` says (steer by
-  default) · `Ctrl+Enter` the other · `Shift+Enter` newline · `Ctrl+C` stop.
-  With nothing running, `Enter` and `Ctrl+Enter` both start a turn. The newline is the shift-enter alone; `Alt+Enter` and `Ctrl+J`
-  answer nothing. What the status row advertises is the
+  default) · `Ctrl+Enter` or `Alt+Enter` the other · `Shift+Enter` newline ·
+  `Ctrl+C` stop. `Alt+Enter` is the alternate submit on a terminal that cannot
+  send `Ctrl+Enter`, which it delivers as a plain Enter or a bare newline.
+  With nothing running, every one of them starts a turn. The newline is the
+  shift-enter alone; `Ctrl+J` answers nothing. What the status row advertises is the
   `control_hints` component's business, not this one's; the field only answers
   the keys.
 
@@ -819,7 +821,8 @@ inferred from the words, and the two never trade places.
   answering: a picker or a menu open teaches the keys that move and close it
   (`↑/↓ Move`, `Tab Complete`, `Esc Close`); a bare field teaches the ones that
   are not obvious (`Shift+Enter Newline`, `Ctrl+O Expand`) and adds `Ctrl+Enter`
-  with the verb `Enter` does not (`Queue` or `Steer`) only while a turn runs,
+  (`Alt+Enter` on a terminal that cannot send it) with the verb `Enter` does not
+  (`Queue` or `Steer`) only while a turn runs,
   because that is the only time it changes anything. `Ctrl+C Stop` is
   deliberately not among them: a hint is for a key you
   would not find, and a stop key is one you reach for in a hurry, not read. The

@@ -375,14 +375,15 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     // The turn is drawn as a sent turn while the reply is still being written,
     // which is what says it is in flight: the surface has no idle word for it.
     surface.wait_for("\u{25c6} ask something slow");
-    // The queue key is the status row's word for a turn still running. Waiting on
+    // The alternate-submit key is the status row's word for a turn still running (the
+    // harness terminal cannot tell Ctrl+Enter from Enter, so it names Alt+Enter). Waiting on
     // a key hint that is up either way — `Ctrl+O Expand` is — returns before the
     // turn has even started, which measures typing a key and not stopping one.
-    surface.wait_for("Ctrl+Enter");
+    surface.wait_for("Alt+Enter");
 
     let asked = Instant::now();
     surface.type_at("\u{3}");
-    surface.wait_until_gone("Ctrl+Enter");
+    surface.wait_until_gone("Alt+Enter");
     assert!(
         asked.elapsed() < Duration::from_secs(2),
         "the turn took {:?} to stop",
@@ -501,6 +502,48 @@ fn a_line_typed_over_a_running_turn_queues_when_the_config_says_to() {
     surface.type_at("then update the docs");
     surface.wait_for("Queue \u{2192}");
     surface.type_at("\r");
+    surface.wait_for("Queued Messages");
+
+    surface.wait_for("second answer");
+    surface.wait_for(SETTLED);
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 3, "two turns, the first with two rounds");
+    assert_eq!(
+        last_message(&requests[1]).0,
+        "tool",
+        "the running turn did not read the queued line"
+    );
+    assert_eq!(
+        last_message(&requests[2]),
+        ("user".to_owned(), "then update the docs".to_owned())
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A terminal that cannot send Ctrl+Enter still reaches the alternate submit:
+/// Alt+Enter is an escape and an Enter. With `Enter` steering, it queues the line
+/// instead, and the status row names it before it is pressed.
+#[test]
+fn alt_enter_queues_a_line_when_enter_steers() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        running("sleep 3"),
+        saying("first answer"),
+        saying("second answer"),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("start the build\r");
+    surface.wait_for("Executing");
+    surface.type_at("then update the docs");
+    surface.wait_for("Steer \u{2192}");
+    surface.wait_for("Alt+Enter Queue");
+    surface.type_at("\u{1b}\r");
     surface.wait_for("Queued Messages");
 
     surface.wait_for("second answer");
@@ -1118,12 +1161,12 @@ fn changing_the_reasoning_level_is_refused_during_a_turn() {
     surface.wait_for(SETTLED);
 
     surface.type_at("ask something slow\r");
-    surface.wait_for("Ctrl+Enter");
+    surface.wait_for("Alt+Enter");
     surface.type_at("/effort low\r");
     surface.wait_for("This session is running a turn");
 
     surface.type_at("\u{3}");
-    surface.wait_until_gone("Ctrl+Enter");
+    surface.wait_until_gone("Alt+Enter");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 3);
 }

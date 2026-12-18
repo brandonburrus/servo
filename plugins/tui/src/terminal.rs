@@ -25,6 +25,15 @@ use crossterm::terminal::{
 /// them. The hook outlives the screen it was installed for.
 static ENHANCED: AtomicBool = AtomicBool::new(false);
 
+/// Whether the terminal told Ctrl+Enter from Enter when it was asked: it answered
+/// the keyboard-enhancement query and the flags were pushed.
+///
+/// A terminal that did not keeps sending Ctrl+Enter as a plain Enter or a bare
+/// newline, so a hint that names it would name a key the reader cannot press.
+pub(crate) fn enhanced_keys() -> bool {
+    ENHANCED.load(Ordering::Relaxed)
+}
+
 /// How many times the panic hook has given the terminal back.
 ///
 /// A hook runs for every panic, and not every panic is the end of the process: one

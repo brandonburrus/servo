@@ -47,7 +47,7 @@ As Servo works, completed commands and their output appear in the transcript acc
 
 ## While a turn runs
 
-You can keep typing while a turn runs. Pressing `Enter` steers your message into the running turn instead of interrupting it: the message waits under `Steering Messages` above the input, and the model reads it at the turn's next step, after the command or reply in progress. The send arrow says `Steer` before you press the key. Press `Ctrl+Enter` to queue the message instead, under `Queued Messages`, where it waits until the turn ends and then runs as a turn of its own. Set `tui.submit_while_running` to `"queue"` to swap the two keys.
+You can keep typing while a turn runs. Pressing `Enter` steers your message into the running turn instead of interrupting it: the message waits under `Steering Messages` above the input, and the model reads it at the turn's next step, after the command or reply in progress. The send arrow says `Steer` before you press the key. Press `Ctrl+Enter` (or `Alt+Enter`, `Option+Enter` on macOS, in a terminal that cannot send `Ctrl+Enter`) to queue the message instead, under `Queued Messages`, where it waits until the turn ends and then runs as a turn of its own. Set `tui.submit_while_running` to `"queue"` to swap the two keys.
 
 While the transcript follows the newest output, a streaming block that grows lifts the transcript and leaves the rows above it in place when it folds, so the screen does not bounce. Scroll up to freeze earlier output; scrolling back to the bottom or pressing `Ctrl+End` follows the newest output again.
 

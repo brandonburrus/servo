@@ -388,7 +388,7 @@ owning roadmap item; they are not accepted early.
 
     // USER-ONLY (F92/S297): what Enter does with a line typed while a turn runs.
     // steer joins the running turn at its next round boundary; queue waits for the
-    // next turn. Ctrl+Enter does the other one.
+    // next turn. Ctrl+Enter (or Alt+Enter) does the other one.
     "submit_while_running": "steer",
 
     // PLANNED F114/S393/S430/S433 — each segment is an array.

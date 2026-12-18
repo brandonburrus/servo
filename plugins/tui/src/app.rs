@@ -2363,19 +2363,21 @@ impl App {
                 self.input.insert(&ch.to_string());
                 Action::None
             }
-            // One key starts a new line: the shift-enter. `Alt+Enter` and `Ctrl+J`
-            // were newlines too and are not any more, and `Alt+Enter` reaches no
-            // arm at all rather than reaching the send below, so a mistyped
-            // modifier cannot hand a half-written line to the model.
+            // One key starts a new line: the shift-enter. `Ctrl+J` was a newline too
+            // and is not any more: it reaches no arm, so a mistyped key cannot hand
+            // a half-written line to the model.
             KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => {
                 self.input.insert("\n");
                 Action::None
             }
             // The alternate submit: with a turn running, the other of steering and
             // queueing than the setting chose. `ctrl` is only distinguishable on a
-            // terminal that reports the modifier, and where it does not, `Enter`
-            // does what the setting says and nothing is lost.
-            KeyCode::Enter if ctrl => self.submit(true),
+            // terminal that reports the modifier, which is why `alt` does it too: it
+            // reaches the surface as an escape and an Enter on terminals that cannot
+            // tell Ctrl+Enter from Enter, and a terminal that can still sends it.
+            KeyCode::Enter if ctrl || key.modifiers.contains(KeyModifiers::ALT) => {
+                self.submit(true)
+            }
             KeyCode::Enter if key.modifiers.is_empty() => self.submit(false),
             KeyCode::Backspace => {
                 self.input.backspace();
@@ -4132,24 +4134,62 @@ mod tests {
         assert_eq!(app.input.text(), "first\n");
     }
 
-    /// The newline is the shift-enter and nothing else: the alt-enter that used
-    /// to start one reaches no arm and so neither opens a line nor sends the one
-    /// being written, and the ctrl-j that did the same is unbound.
+    /// The newline is the shift-enter and nothing else: the ctrl-j that used to
+    /// start one reaches no arm and so neither opens a line nor sends the one
+    /// being written.
     #[test]
-    fn neither_alt_enter_nor_ctrl_j_starts_a_new_line() {
+    fn ctrl_j_does_not_start_a_new_line() {
         let mut app = app();
         app.input.insert("first");
-        let keys = [
-            KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT),
-            KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL),
-        ];
-        for key in keys {
-            assert!(
-                app.key(key) == Action::None,
-                "a removed newline key neither sends nor does anything else"
+        assert!(
+            app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL)) == Action::None,
+            "a removed newline key neither sends nor does anything else"
+        );
+        assert_eq!(app.input.text(), "first", "the line is left as it was");
+    }
+
+    /// The terminals that cannot tell Ctrl+Enter from Enter send Alt+Enter as an
+    /// escape and an Enter, so that is the alternate submit they can reach: it does
+    /// what Ctrl+Enter does under each setting, and is never a newline.
+    #[test]
+    fn alt_enter_is_the_alternate_submit_where_ctrl_enter_cannot_be_sent() {
+        for (mode, steers) in [
+            (SubmitWhileRunning::Steer, false),
+            (SubmitWhileRunning::Queue, true),
+        ] {
+            let mut app = app();
+            app.submit_while_running = mode;
+            app.status = Status::Working;
+            app.input.insert("and then the docs");
+            let expected = match steers {
+                true => Action::Steer("and then the docs".to_owned()),
+                false => Action::Send("and then the docs".to_owned()),
+            };
+            assert_eq!(
+                app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+                expected,
+                "{mode}"
             );
-            assert_eq!(app.input.text(), "first", "the line is left as it was");
+            assert_eq!(app.input.text(), "", "the field is emptied either way");
         }
+    }
+
+    #[test]
+    fn alt_enter_with_nothing_running_starts_a_turn() {
+        let mut app = app();
+        app.input.insert("hello");
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+            Action::Send("hello".to_owned())
+        );
+    }
+
+    #[test]
+    fn alt_enter_on_an_empty_field_asks_for_nothing_and_adds_no_line() {
+        let mut app = app();
+        app.status = Status::Working;
+        assert!(app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)) == Action::None);
+        assert_eq!(app.input.text(), "");
     }
 
     #[test]
