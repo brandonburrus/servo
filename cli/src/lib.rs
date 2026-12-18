@@ -19,6 +19,7 @@ mod secrets;
 mod sessions;
 mod shim;
 mod sink;
+mod skills;
 mod style;
 mod table;
 mod telemetry;
@@ -115,6 +116,10 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             Err(fail) => usage(fail),
         },
         Command::Sandbox(SandboxArgs::Status { json }) => match sandbox::status(json) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Skill(skill_args) => match skills::run(skill_args) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },

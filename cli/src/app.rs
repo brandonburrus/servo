@@ -13,13 +13,13 @@ use crate::hint;
 use crate::plugins;
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfiguredProviders, DEFAULT_SANDBOX_MODE, Emitter, IndexEntry,
-    KeySource, LocalExecutor, PluginError, PluginSet, ProjectConfigPolicy, Prompt, Shell,
-    ShellSettings, Sources, load_prompt_config, load_tui_config, load_with, render, render_with,
-    resolve_key, today,
+    KeySource, LocalExecutor, PluginError, PluginSet, ProjectConfigPolicy, ProjectRoot, Prompt,
+    Shell, ShellSettings, Sources, TrustStore, load_prompt_config, load_tui_config, load_with,
+    render, render_with, resolve_key, today,
 };
 use servo_agent_sdk::{
-    AuditSink, Error as SdkError, EventPayload, NetworkDenial, PromptEnv, SecretStore, SecretValue,
-    SessionId, TextRedactor,
+    AuditSink, Error as SdkError, EventPayload, HostContext, NetworkDenial, PromptEnv, SecretStore,
+    SecretValue, SessionId, TextRedactor,
 };
 use servo_agent_sdk::{CommandLevel, TranscriptVerbosity};
 
@@ -161,6 +161,35 @@ fn account_home() -> Option<PathBuf> {
     None
 }
 
+/// Where the plugin set built from `sources` is being built: the session's
+/// workspace and the homes and trust that decide what a plugin may read there.
+///
+/// The user's home is the `HOME` the session was started with and nothing else. The
+/// sandbox falls back to the account's home so `~/.ssh` stays protected in a cleared
+/// environment, but a plugin that loads files from a home it was never told about
+/// would read the wrong user's, so here an unset `HOME` is no home. Trust is read
+/// from the store, and anything that stops it being read is not trust.
+pub(crate) fn host_context(sources: &Sources) -> HostContext {
+    let mut host = HostContext::new().with_cwd(&sources.cwd);
+    if let Some(home) = sources.env.get("HOME").filter(|home| !home.is_empty()) {
+        let home = PathBuf::from(home);
+        host = host.with_home(crate::sessions::absolute_home(&home).unwrap_or(home));
+    }
+    if let Some(servo_home) = sources
+        .servo_home()
+        .and_then(|home| crate::sessions::absolute_home(&home).ok())
+    {
+        host = host.with_servo_home(servo_home);
+    }
+    if let Ok(root) = ProjectRoot::resolve(&sources.cwd) {
+        let trusted = TrustStore::for_env(&sources.env)
+            .and_then(|store| store.status(&root))
+            .unwrap_or(false);
+        host = host.with_project(root.as_path(), trusted);
+    }
+    host
+}
+
 fn prepare_from(
     sources: Sources,
     model: Option<&str>,
@@ -172,11 +201,12 @@ fn prepare_from(
         .map(|model| (model, "--model"))
         .or(inherited.map(|inherited| (inherited, "the parent session's model")));
     let config = load_with(&sources, selected).map_err(fail_from)?;
-    let plugins = PluginSet::load(
+    let plugins = PluginSet::load_in(
         &plugins::builtins(),
         &config.plugins,
         plugins::REQUIRED,
         plugins::program(),
+        &host_context(&sources),
     )
     .map_err(fail_plugin)?;
     plugins.validate_config(&config).map_err(fail_plugin)?;
@@ -254,11 +284,12 @@ async fn render_prompt_from(
     builtins: Vec<Arc<dyn servo_agent_sdk::Plugin>>,
 ) -> Result<Rendered, Fail> {
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
-    let plugins = PluginSet::load(
+    let plugins = PluginSet::load_in(
         &builtins,
         &setup.plugins,
         plugins::REQUIRED,
         plugins::program(),
+        &host_context(&sources),
     )
     .map_err(fail_plugin)?;
     plugins
@@ -305,11 +336,12 @@ pub(crate) fn load_plugins_at_policy(
 ) -> Result<PluginSet, Fail> {
     let sources = sources_at(cwd, policy)?;
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
-    PluginSet::load(
+    PluginSet::load_in(
         &plugins::builtins(),
         &setup.plugins,
         plugins::REQUIRED,
         plugins::program(),
+        &host_context(&sources),
     )
     .map_err(fail_plugin)
 }
@@ -320,8 +352,9 @@ pub(crate) fn load_plugins_to_list(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
 ) -> Result<PluginSet, Fail> {
-    let setup = load_prompt_config(&sources_at(cwd, policy)?).map_err(fail_from)?;
-    plugins::load_unvalidated(&setup).map_err(fail_plugin)
+    let sources = sources_at(cwd, policy)?;
+    let setup = load_prompt_config(&sources).map_err(fail_from)?;
+    plugins::load_unvalidated(&setup, &sources).map_err(fail_plugin)
 }
 
 /// The command level a surface starts on, read from a session's own workspace.

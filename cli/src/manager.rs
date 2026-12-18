@@ -345,7 +345,7 @@ impl Sessions {
         let sources = app::sources_at(cwd.as_deref(), policy).map_err(failed)?;
         let setup = servo_agent_core::load_prompt_config(&sources)
             .map_err(|error| failed(app::fail_from(error)))?;
-        let set = plugins::load_unvalidated(&setup)
+        let set = plugins::load_unvalidated(&setup, &sources)
             .map_err(|error| failed(Fail::new(error.problem(), error.hint())))?;
         let selected_model = session.map(|handle| handle.model());
         let selected_model = selected_model

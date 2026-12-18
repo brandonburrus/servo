@@ -89,6 +89,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
     plugins.extend(tui());
     plugins.push(servo_agent_plugin_sandbox::sandbox_plugin());
     plugins.push(servo_agent_plugin_context_files::plugin());
+    plugins.push(servo_agent_plugin_skills::plugin());
     let shipped = plugins.len();
     if let Some(extra) = EXTRA.get() {
         for plugin in extra {
@@ -304,7 +305,7 @@ pub(crate) fn set(name: &str, enabled: bool, json: bool) -> Result<u8, Fail> {
         .map_err(crate::app::fail_from)?
         .with_project_config(servo_agent_core::ProjectConfigPolicy::RequireTrust);
     let setup = servo_agent_core::load_prompt_config(&sources).map_err(crate::app::fail_from)?;
-    let set = load_unvalidated(&setup).map_err(crate::app::fail_plugin)?;
+    let set = load_unvalidated(&setup, &sources).map_err(crate::app::fail_plugin)?;
     let runtime = admin::runtime_view_parts(
         setup.runtime.default_provider_api().as_deref(),
         Some(setup.runtime.sandbox_mode()),
@@ -345,16 +346,24 @@ pub(crate) fn set(name: &str, enabled: bool, json: bool) -> Result<u8, Fail> {
 /// repair the config. Validation happens on the candidate and after the write.
 pub(crate) fn load_unvalidated(
     setup: &servo_agent_core::PromptSetup,
+    sources: &Sources,
 ) -> Result<PluginSet, PluginError> {
-    PluginSet::load_for_administration(&builtins(), &setup.plugins, REQUIRED, program())
+    PluginSet::load_for_administration_in(
+        &builtins(),
+        &setup.plugins,
+        REQUIRED,
+        program(),
+        &crate::app::host_context(sources),
+    )
 }
 
 /// Load and validate the plugin set for a config read without a model.
 pub(crate) fn load_set(
     setup: &servo_agent_core::PromptSetup,
+    sources: &Sources,
     enabling: bool,
 ) -> Result<PluginSet, PluginError> {
-    load_settings(&setup.plugins, &setup.runtime, enabling)
+    load_settings(&setup.plugins, &setup.runtime, sources, enabling)
 }
 
 /// The set a toggle produces, validated. Turning a plugin off has to work while
@@ -363,14 +372,16 @@ pub(crate) fn load_set(
 fn load_settings(
     settings: &servo_agent_core::PluginSettings,
     runtime: &servo_agent_core::RuntimeSelection,
+    sources: &Sources,
     enabling: bool,
 ) -> Result<PluginSet, PluginError> {
     let load = if enabling {
-        PluginSet::load
+        PluginSet::load_in
     } else {
-        PluginSet::load_for_administration
+        PluginSet::load_for_administration_in
     };
-    let set = load(&builtins(), settings, REQUIRED, program())?;
+    let host = crate::app::host_context(sources);
+    let set = load(&builtins(), settings, REQUIRED, program(), &host)?;
     set.validate_runtime(runtime)?;
     Ok(set)
 }
@@ -383,7 +394,7 @@ pub(crate) fn load_validated(
 ) -> Result<(servo_agent_core::PromptSetup, PluginSet), PluginError> {
     let setup = servo_agent_core::load_prompt_config(sources)
         .map_err(|error| PluginError::new(error.problem(), error.hint()))?;
-    let set = load_set(&setup, enabling)?;
+    let set = load_set(&setup, sources, enabling)?;
     Ok((setup, set))
 }
 
@@ -409,7 +420,7 @@ pub(crate) fn validate_candidate(
             .or_default()
             .insert("disabled".to_owned(), serde_json::Value::Bool(true));
     }
-    load_settings(&settings, &setup.runtime, enabled).map(|_| ())
+    load_settings(&settings, &setup.runtime, sources, enabled).map(|_| ())
 }
 
 fn toggle_json(toggle: &PluginToggle) -> String {
@@ -1064,13 +1075,13 @@ mod tests {
         let sources = Sources::new(dir.path()).with_user_config(&path);
         let setup =
             servo_agent_core::load_prompt_config(&sources).expect("structural config loads");
-        let set = load_unvalidated(&setup).expect("listing needs no runtime validation");
+        let set = load_unvalidated(&setup, &sources).expect("listing needs no runtime validation");
         assert!(
             admin::listing(&set, REQUIRED)
                 .iter()
                 .any(|row| row.id == "core")
         );
-        let error = load_set(&setup, true).expect_err("unknown provider api is rejected");
+        let error = load_set(&setup, &sources, true).expect_err("unknown provider api is rejected");
         assert!(error.problem().contains("unknown_api"), "{error}");
         let error =
             validate_candidate(&sources, "tui", false).expect_err("candidate is invalid too");
@@ -1082,7 +1093,7 @@ mod tests {
         )
         .expect("write");
         let setup = servo_agent_core::load_prompt_config(&sources).expect("loads");
-        load_set(&setup, true).expect("registered ids validate");
+        load_set(&setup, &sources, true).expect("registered ids validate");
         validate_candidate(&sources, "tui", false).expect("disabling tui keeps the build valid");
         validate_candidate(&sources, "tui", true).expect("enabling tui is valid");
     }

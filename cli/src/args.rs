@@ -25,6 +25,7 @@ pub(crate) enum Command {
     Trust(TrustArgs),
     Plugin(PluginArgs),
     Sandbox(SandboxArgs),
+    Skill(SkillArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
     Help(HelpTopic),
     /// `-V`, `--version`: where this build came from.
@@ -154,6 +155,13 @@ pub(crate) enum PluginArgs {
     Disable { name: String, json: bool },
 }
 
+/// `servo skill`: the skills a session in this directory could load.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SkillArgs {
+    Ls { json: bool },
+    Load { name: String },
+}
+
 /// `servo sandbox`: what so far confines a session.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SandboxArgs {
@@ -191,6 +199,9 @@ pub(crate) enum HelpTopic {
     PluginDisable,
     Sandbox,
     SandboxStatus,
+    Skill,
+    SkillLs,
+    SkillLoad,
 }
 
 impl HelpTopic {
@@ -358,6 +369,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
         "trust" => trust_args(&mut parser),
         "plugin" => plugin_args(&mut parser),
         "sandbox" => sandbox_args(&mut parser),
+        "skill" => skill_args(&mut parser),
         "help" => help_args(&mut parser),
         other => Err(Fail::new(
             format!("`{other}` is not a command"),
@@ -687,6 +699,73 @@ fn sandbox_status_args(parser: &mut lexopt::Parser, mut json: bool) -> Result<Co
     Ok(Command::Sandbox(SandboxArgs::Status { json }))
 }
 
+/// `servo skill <cmd>`: listing is the default; `load` prints one skill.
+fn skill_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let Some(arg) = parser.next()? else {
+        return Ok(Command::Skill(SkillArgs::Ls { json: false }));
+    };
+    match arg {
+        Short('h') | Long("help") => Ok(Command::Help(HelpTopic::Skill)),
+        Long("json") => skill_ls_args(parser, true),
+        Value(value) => {
+            let sub = value.into_string().map_err(|_| {
+                Fail::new("a sub-command has to be text", "see `servo skill --help`")
+            })?;
+            match sub.as_str() {
+                "ls" => skill_ls_args(parser, false),
+                "load" => skill_load_args(parser),
+                other => Err(Fail::new(
+                    format!("`skill {other}` is not a sub-command"),
+                    "the sub-commands are `ls` and `load`",
+                )),
+            }
+        }
+        other => Err(Fail::new(
+            other.unexpected().to_string(),
+            "options belong to a sub-command; see `servo skill --help`",
+        )),
+    }
+}
+
+fn skill_ls_args(parser: &mut lexopt::Parser, mut json: bool) -> Result<Command, Fail> {
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SkillLs)),
+            Long("json") => json = true,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Skill(SkillArgs::Ls { json }))
+}
+
+fn skill_load_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut name = None;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SkillLoad)),
+            Value(value) => {
+                let text = value.into_string().map_err(|_| {
+                    Fail::new("a skill name has to be text", "see `servo skill --help`")
+                })?;
+                if name.replace(text).is_some() {
+                    return Err(Fail::new(
+                        "only one skill name is accepted",
+                        "pass one name from `servo skill ls`",
+                    ));
+                }
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let Some(name) = name else {
+        return Err(Fail::new(
+            "`skill load` needs a skill name",
+            "pass a name from `servo skill ls`",
+        ));
+    };
+    Ok(Command::Skill(SkillArgs::Load { name }))
+}
+
 /// `servo trust <cmd>`: status is the default.
 fn trust_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
@@ -938,6 +1017,9 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
         HelpTopic::PluginDisable => PLUGIN_DISABLE_HELP,
         HelpTopic::Sandbox => SANDBOX_HELP,
         HelpTopic::SandboxStatus => SANDBOX_STATUS_HELP,
+        HelpTopic::Skill => SKILL_HELP,
+        HelpTopic::SkillLs => SKILL_LS_HELP,
+        HelpTopic::SkillLoad => SKILL_LOAD_HELP,
     };
     match access {
         Access::Human => text.to_owned(),
@@ -980,6 +1062,7 @@ Commands:
   trust <cmd>            Show, grant, or revoke trust for this project root
   plugin <cmd>           List, enable, or disable plugins
   sandbox <cmd>          Show how commands would be confined
+  skill <cmd>            List the skills a session here can load, or print one
   help [command]         Show this text, or one command's
 
 Options:
@@ -1160,6 +1243,40 @@ Options:
   --json    Print one versioned JSON object (schema_version 1)
 ";
 
+const SKILL_HELP: &str = "\
+Usage: servo skill <cmd>
+
+The skills a session in this directory could load. Without a command, list them.
+A skill is a directory holding a `SKILL.md`, found in the user's and the
+project's skill directories (see the `skills` config entry). Project skills load
+only once the project is trusted.
+
+Sub-commands:
+  ls [options]       List the skills, and what was left out
+  load <name>        Print a skill's instructions and the files it carries
+";
+
+const SKILL_LS_HELP: &str = "\
+Usage: servo skill ls [options]
+
+List every skill a session here can load, with where it came from, then the
+skills that share a name with an earlier one, the ones skipped as invalid and
+why, and any project skills withheld because the project is not trusted.
+
+Options:
+  --json    Print one versioned JSON object (schema_version 1)
+";
+
+const SKILL_LOAD_HELP: &str = "\
+Usage: servo skill load <name>
+
+Print what the model gets from `skill load <name>`: the skill's instructions (the
+first 200 lines), the path to its directory, and the other files it carries.
+
+Arguments:
+  <name>    A skill name from `servo skill ls`
+";
+
 const TRUST_HELP: &str = "\
 Usage: servo trust <cmd>
 
@@ -1277,6 +1394,8 @@ fn help_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             (HelpTopic::Plugin, "enable") => HelpTopic::PluginEnable,
             (HelpTopic::Plugin, "disable") => HelpTopic::PluginDisable,
             (HelpTopic::Sandbox, "status") => HelpTopic::SandboxStatus,
+            (HelpTopic::Skill, "ls") => HelpTopic::SkillLs,
+            (HelpTopic::Skill, "load") => HelpTopic::SkillLoad,
             (_, other) => {
                 return Err(Fail::new(
                     format!("`{other}` is not a subject of the command before it"),
@@ -1296,6 +1415,7 @@ fn root_topic(name: &str) -> Option<HelpTopic> {
         "trust" => HelpTopic::Trust,
         "plugin" => HelpTopic::Plugin,
         "sandbox" => HelpTopic::Sandbox,
+        "skill" => HelpTopic::Skill,
         "help" => HelpTopic::Root,
         _ => return None,
     })
@@ -1351,6 +1471,8 @@ mod tests {
             &["session", "ls"][..],
             &["session", "inspect", "--system-prompt"][..],
             &["plugin"][..],
+            &["skill"][..],
+            &["skill", "load", "review"][..],
             &["--version"][..],
             &["--help"][..],
         ] {
@@ -1618,6 +1740,80 @@ mod tests {
         );
         assert!(parse_args(&["trust", "grant", "--json"]).is_err());
         assert!(parse_args(&["trust", "bogus"]).is_err());
+    }
+
+    #[test]
+    fn skill_lists_by_default_and_ls_takes_json() {
+        for (argv, json) in [
+            (&["skill"][..], false),
+            (&["skill", "ls"][..], false),
+            (&["skill", "--json"][..], true),
+            (&["skill", "ls", "--json"][..], true),
+        ] {
+            assert_eq!(
+                parse_args(argv).unwrap(),
+                Command::Skill(SkillArgs::Ls { json }),
+                "{argv:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn skill_load_takes_one_name() {
+        assert_eq!(
+            parse_args(&["skill", "load", "review"]).unwrap(),
+            Command::Skill(SkillArgs::Load {
+                name: "review".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn a_bad_skill_command_is_a_usage_error() {
+        for argv in [
+            &["skill", "load"][..],
+            &["skill", "load", "a", "b"][..],
+            &["skill", "load", "--json", "a"][..],
+            &["skill", "bogus"][..],
+            &["skill", "ls", "--bogus"][..],
+            &["skill", "ls", "extra"][..],
+            &["skill", "--bogus"][..],
+        ] {
+            assert!(parse_args(argv).is_err(), "{argv:?} should be refused");
+        }
+        let missing = parse_args(&["skill", "load"]).unwrap_err();
+        assert!(
+            missing.to_string().contains("needs a skill name"),
+            "{missing}"
+        );
+        let unknown = parse_args(&["skill", "bogus"]).unwrap_err();
+        assert!(
+            unknown
+                .to_string()
+                .contains("`skill bogus` is not a sub-command"),
+            "{unknown}"
+        );
+    }
+
+    #[test]
+    fn every_skill_help_topic_is_reachable() {
+        for (argv, topic) in [
+            (&["skill", "--help"][..], HelpTopic::Skill),
+            (&["skill", "ls", "--help"][..], HelpTopic::SkillLs),
+            (&["skill", "load", "-h"][..], HelpTopic::SkillLoad),
+            (&["help", "skill"][..], HelpTopic::Skill),
+            (&["help", "skill", "ls"][..], HelpTopic::SkillLs),
+            (&["help", "skill", "load"][..], HelpTopic::SkillLoad),
+        ] {
+            assert_eq!(parse_args(argv).unwrap(), Command::Help(topic), "{argv:?}");
+        }
+        assert!(help(HelpTopic::Root, Access::Human).contains("skill <cmd>"));
+        assert!(
+            help(HelpTopic::Root, Access::AgentBash).contains("skill <cmd>"),
+            "an agent may ask for skills"
+        );
+        assert!(help(HelpTopic::SkillLs, Access::Human).contains("--json"));
+        assert!(help(HelpTopic::SkillLoad, Access::Human).contains("first 200 lines"));
     }
 
     #[test]

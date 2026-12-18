@@ -2826,6 +2826,7 @@ dependencies = [
  "servo-agent-plugin-context-files",
  "servo-agent-plugin-sandbox",
  "servo-agent-plugin-secrets",
+ "servo-agent-plugin-skills",
  "servo-agent-sdk",
  "servo-agent-tui",
  "tempfile",
