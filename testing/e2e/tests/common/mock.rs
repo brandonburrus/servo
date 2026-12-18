@@ -194,6 +194,7 @@ async fn handle(
                 status: None,
                 retry_after_s: None,
                 delay_ms: 0,
+                usage: None,
             };
             drop(state);
             return respond(&title, streamed);
@@ -267,7 +268,7 @@ fn respond(reply: &Reply, streamed: bool) -> Response {
                 },
                 "finish_reason": finish_reason,
             }],
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            "usage": usage(reply),
         });
         return (
             [(header::CONTENT_TYPE, "application/json")],
@@ -298,7 +299,7 @@ fn respond(reply: &Reply, streamed: bool) -> Response {
     // has to read without a delta in it.
     events.push(json!({
         "choices": [],
-        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        "usage": usage(reply),
     }));
     let mut body = String::new();
     for event in events {
@@ -308,6 +309,16 @@ fn respond(reply: &Reply, streamed: bool) -> Response {
     }
     body.push_str("data: [DONE]\n\n");
     ([(header::CONTENT_TYPE, "text/event-stream")], body).into_response()
+}
+
+/// The `usage` object a reply carries: what the scenario says, or a token each way.
+fn usage(reply: &Reply) -> Value {
+    let used = reply.usage.unwrap_or_default();
+    json!({
+        "prompt_tokens": used.prompt_tokens,
+        "completion_tokens": used.completion_tokens,
+        "total_tokens": used.prompt_tokens + used.completion_tokens,
+    })
 }
 
 /// A reply's text cut into pieces, so reassembling it is part of what is proven.

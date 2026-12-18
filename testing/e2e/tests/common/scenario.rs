@@ -63,6 +63,30 @@ pub struct Reply {
     /// Hold the answer back, so an interrupt has something to land in.
     #[serde(default)]
     pub delay_ms: u64,
+    /// The tokens the endpoint says this reply used, in place of one in and one
+    /// out. For a scenario whose point is what a spend adds up to.
+    #[serde(default)]
+    pub usage: Option<Usage>,
+}
+
+/// The token counts a reply reports, as the Chat Completions wire names them.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Usage {
+    /// Tokens in the request.
+    pub prompt_tokens: u64,
+    /// Tokens in the reply.
+    pub completion_tokens: u64,
+}
+
+impl Default for Usage {
+    /// What a reply reports when a scenario says nothing: a token each way.
+    fn default() -> Self {
+        Self {
+            prompt_tokens: 1,
+            completion_tokens: 1,
+        }
+    }
 }
 
 /// Assertions on the request a reply answers.

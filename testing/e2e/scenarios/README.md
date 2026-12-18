@@ -25,6 +25,9 @@ reply:
     status: 500                   # ...or a failure, with an optional
     retry_after_s: 0              # `Retry-After` in seconds
     delay_ms: 2000                # hold the reply, so a signal has a target
+    usage:                        # the tokens the endpoint reports for the
+      prompt_tokens: 190000       # reply, for a scenario about what a spend
+      completion_tokens: 1000     # adds up to; a token each way when absent
 
 # actions: what the frontend does, one process each.
 actions:
