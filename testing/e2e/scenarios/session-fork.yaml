@@ -30,7 +30,7 @@ expect:
     - exit: 0
       stdout_contains:
         - "first question"
-        - "at turn 1)"
+        - "first question (forked)"
     - exit: 0
       stdout_contains:
         - '"forked_from":{"session_id":'

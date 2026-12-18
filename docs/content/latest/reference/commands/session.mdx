@@ -36,9 +36,9 @@ every directory. `--json` prints one JSON object per line, not an array:
 | `forked_from` | Present for a fork: the `session_id` it was copied from, the `turn` it ends on (counted from 1), and the `seq` of the last record it copied. |
 | `status` | `active`, `idle`, `interrupted`, or `error`. |
 
-The table shows a fork's lineage after its title, as
-`(fork of <first 12 characters of the source id> at turn <n>)`, because a fork
-starts with its source's first message.
+The table marks a fork with `(forked)` after its title, because a fork starts
+with its source's first message. `--json` has `forked_from` for where it came
+from.
 
 ## `servo session resume [id]`
 

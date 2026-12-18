@@ -195,16 +195,13 @@ fn ended(reason: TurnReason) -> &'static str {
     }
 }
 
-/// What a listing says about where a fork came from, after its title.
+/// What a listing says about a fork, after its title.
 ///
 /// A fork starts with its source's first message, so without this the two rows
-/// would read the same. Twelve characters of the source id are enough to type
-/// back as a prefix: the first ten are its creation time to the millisecond.
+/// would read the same. Where it came from is `forked_from` in `--json`, not a
+/// row's width.
 pub(crate) fn lineage(meta: &SessionMeta) -> Option<String> {
-    meta.forked_from.as_ref().map(|from| {
-        let id: String = from.session_id.as_str().chars().take(12).collect();
-        format!("(fork of {id} at turn {})", from.turn)
-    })
+    meta.forked_from.as_ref().map(|_| "(forked)".to_owned())
 }
 
 /// The listing as a table, header included: an empty one still says what the
@@ -325,7 +322,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fork_is_listed_with_where_it_came_from() {
+    fn a_fork_is_listed_as_forked() {
         let source = meta(
             "01ARZ3NDEKTSV4RRFFQ69G5FAV",
             Some("write the store"),
@@ -346,10 +343,10 @@ mod tests {
         untitled.title = None;
         assert_eq!(
             table(&[source, fork, untitled], false),
-            "LAST-ACTIVITY     STATUS  TITLE                                             ID\n\
-             2026-01-02 03:04  idle    write the store                                   01ARZ3NDEKTSV4RRFFQ69G5FAV\n\
-             2026-01-01 00:00  idle    write the store (fork of 01ARZ3NDEKTS at turn 2)  01ARZ3NDEKTSV4RRFFQ69G5FAW\n\
-             2026-01-01 00:00  idle    (fork of 01ARZ3NDEKTS at turn 2)                  c\n"
+            "LAST-ACTIVITY     STATUS  TITLE                     ID\n\
+             2026-01-02 03:04  idle    write the store           01ARZ3NDEKTSV4RRFFQ69G5FAV\n\
+             2026-01-01 00:00  idle    write the store (forked)  01ARZ3NDEKTSV4RRFFQ69G5FAW\n\
+             2026-01-01 00:00  idle    (forked)                  c\n"
         );
     }
 

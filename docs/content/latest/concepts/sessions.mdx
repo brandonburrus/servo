@@ -79,8 +79,7 @@ servo session fork <id> --at 2     # Up to the end of the second turn
 Turns are counted from 1 in the order they ran. The fork keeps the earlier
 conversation, the model and reasoning effort it was on, and any context edits,
 and leaves out the turns after the one you named. It is listed in the same
-directory with `(fork of <id> at turn <n>)` after its title, and resumes like any
-other session. The original session is not changed, and can keep running while
+directory with `(forked)` after its title, and resumes like any other session. The original session is not changed, and can keep running while
 you fork it.
 
 Only a session you started can be forked; a session a plugin started for its own

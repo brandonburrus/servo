@@ -198,6 +198,7 @@ a resume resolves one.
   that is not a content address are the store's ordinary errors. A copy that fails
   after the directory is made takes the directory with it.
 - **Lineage** is `forked_from` on the fork's `session.created` and in its `meta.json`,
-  where a rebuild of the cache finds it the way it finds `parent_id`. It is shown to
-  a person and followed by nothing: a fork has no `parent_id` and a `depth` of 0, and
+  where a rebuild of the cache finds it the way it finds `parent_id`. A listing marks
+  the fork `(forked)` after its title and leaves where it came from to `forked_from`
+  in `--json`. The record is shown to a person and followed by nothing: a fork has no `parent_id` and a `depth` of 0, and
   a resume reads only the fork's own log.

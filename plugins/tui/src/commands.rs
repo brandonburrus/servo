@@ -361,13 +361,10 @@ fn ended(reason: TurnReason) -> &'static str {
     }
 }
 
-/// Where a fork came from, after its title in a list of sessions: a fork starts
+/// What a list of sessions says about a fork, after its title: a fork starts
 /// with its source's first message, so without this the two rows read the same.
 fn lineage(meta: &SessionMeta) -> Option<String> {
-    meta.forked_from.as_ref().map(|from| {
-        let id: String = from.session_id.as_str().chars().take(12).collect();
-        format!("(fork of {id} at turn {})", from.turn)
-    })
+    meta.forked_from.as_ref().map(|_| "(forked)".to_owned())
 }
 
 /// `/permissions`: who answers for a refused command, and what has been granted.
@@ -2531,17 +2528,14 @@ mod tests {
     }
 
     #[test]
-    fn a_fork_is_listed_with_where_it_came_from() {
+    fn a_fork_is_listed_as_forked() {
         let mut fork = meta("01ARZ3NDEKTSV4RRFFQ69G5FAW", Some("a title"));
         fork.forked_from = Some(servo_agent_sdk::ForkedFrom {
             session_id: SessionId::new("01ARZ3NDEKTSV4RRFFQ69G5FAV"),
             turn: 4,
             seq: 30,
         });
-        assert_eq!(
-            lineage(&fork).as_deref(),
-            Some("(fork of 01ARZ3NDEKTS at turn 4)")
-        );
+        assert_eq!(lineage(&fork).as_deref(), Some("(forked)"));
         assert_eq!(lineage(&meta("a", None)), None);
         assert_eq!(ended(TurnReason::Error), " (ended in an error)");
         assert_eq!(ended(TurnReason::Stopped), " (stopped by a plugin)");
