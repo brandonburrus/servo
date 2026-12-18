@@ -105,14 +105,15 @@ The archive is immutable once written. The `release` skill at
 `.agents/skills/release/SKILL.md` runs this flow as part of its release PR, then
 publishes the crates and creates the GitHub Release after the PR merges. New
 releases follow the two-step flow documented in `docs/README.md`:
-`task docs:archive -- <outgoing>` copies the
-current `content/latest/` tree into `content/versions/<outgoing>/` and marks the
-release archived; `task docs:release -- <new> [--date ...] [--crates-published]`
+`task docs:archive -- <outgoing>` writes
+`content/latest/` as it was at the `v<outgoing>` tag, not the working tree, into
+`content/versions/<outgoing>/` and marks the release archived; `task docs:release -- <new> [--date ...] [--crates-published]`
 advances `current` after verifying the previous release is archived and a
 changelog entry exists. After `docs:archive`, the manifest remains valid and the
 current docs stay in place; the snapshot starts routing under `/v/<outgoing>/`
 only once `docs:release` names the successor. `task docs:archive` refuses to
-overwrite an existing archive or to archive a version other than `current`, and
+overwrite an existing archive, to archive a version other than `current`, or to
+archive without that tag's docs, and
 `task docs:release` refuses to reuse a version or to advance while the previous
 release lacks archived pages.
 

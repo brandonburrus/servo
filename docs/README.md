@@ -73,14 +73,17 @@ deploys the docs. The manual commands below remain valid for recovery.
 
 When starting the next release cycle:
 
-1. Freeze the outgoing docs from `content/latest/` into
-   `content/versions/<outgoing>/` and mark that release archived:
+1. Freeze the outgoing docs into `content/versions/<outgoing>/` and mark that
+   release archived. The pages come from `content/latest/` as it was at the
+   `v<outgoing>` tag, not from the working tree, which by now documents the next
+   release:
 
    ```sh
    task docs:archive -- <outgoing-version>
    ```
 
-   The command refuses to overwrite an existing archive. Archiving the current
+   The command needs the `v<outgoing>` tag in the local clone and refuses to
+   overwrite an existing archive. Archiving the current
    release is a valid, shippable state: until the next step names its successor,
    the current docs stay at `/docs/` and the snapshot is not yet routed.
 
