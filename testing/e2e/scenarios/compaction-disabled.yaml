@@ -1,0 +1,25 @@
+# The compaction plugin is removable and its policy is not held: turning it off is
+# not refused even though a session selects its policy, and a run on the rest of
+# the build works without it.
+reply:
+  - text: "done without compaction"
+actions:
+  - run: ["plugin", "disable", "compaction", "--json"]
+  - run: ["plugin", "ls", "--json"]
+  - run: ["run", "say something"]
+expect:
+  requests: 1
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"id":"compaction"'
+        - '"enabled":false'
+        - '"changed":true'
+    - exit: 0
+      stdout_contains:
+        - '"id":"compaction"'
+        - '"enabled":false'
+        - '"context_policies":[]'
+    - exit: 0
+      stdout_contains:
+        - done without compaction

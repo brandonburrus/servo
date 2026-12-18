@@ -4,7 +4,7 @@ description: "The plugins compiled into the default Servo binary, their load ord
 order: 70
 ---
 
-Servo ships its core behavior as plugins. The default build links five: `core`, `headless`, `secrets`, `tui`, and `sandbox`. A build can leave out the terminal interface, and another surface can link its own frontend in its place.
+Servo ships its core behavior as plugins. The default build links seven: `core`, `headless`, `secrets`, `context`, `compaction`, `tui`, and `sandbox`. A build can leave out the terminal interface, and another surface can link its own frontend in its place.
 
 ## Load order
 
@@ -13,8 +13,10 @@ Plugins register in this fixed order, so contributions that do not set an explic
 1. `core`
 2. `headless`
 3. `secrets`
-4. `tui` (when the `tui` feature is enabled; default builds enable it)
-5. `sandbox` (linked in every build; its `macos` executor is available only on macOS)
+4. `context`
+5. `compaction`
+6. `tui` (when the `tui` feature is enabled; default builds enable it)
+7. `sandbox` (linked in every build; its `macos` executor is available only on macOS)
 
 Test builds can also link the `fixtures` plugin. It is not part of a released binary.
 
@@ -24,13 +26,17 @@ Test builds can also link the `fixtures` plugin. It is not part of a released bi
 
 `secrets` is optional as a setting: setting `secrets.disabled` to `true` removes keychain storage and lookup, `servo secret` operations, and redaction. Providers that need a keychain key then fail at startup with an error naming the plugin.
 
+`context` is optional: setting `context.disabled` to `true` removes the `context` command, the tool-result meter, and the `core.edits` policy, and the model is sent the whole transcript.
+
+`compaction` is optional: setting `compaction.disabled` to `true` removes `/compact` and automatic compaction, and the session never compacts.
+
 `tui` is optional. A build compiled without the `tui` feature still starts and still runs `servo run`; it has no interactive terminal surface. When `tui` is linked, setting `tui.disabled` to `true` turns off the terminal frontend and its slash commands. `servo run` continues to work because `headless` is a separate plugin.
 
 `sandbox` is optional too, and is linked on every platform. Its `macos` executor is available only on macOS with `/usr/bin/sandbox-exec`. On macOS `sandbox.mode` defaults to `macos`, so disabling the plugin while leaving that default makes startup fail with no executor for that mode; set `sandbox.mode` to `none` to opt out.
 
 ## Configuration blocks
 
-Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` are shared blocks: the host owns their domain settings, and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `headless`, and `secrets` reject unknown keys. See [Configuration](/reference/configuration/) for host-owned keys.
+Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` are shared blocks: the host owns their domain settings, and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `headless`, `secrets`, `context`, and `compaction` reject unknown keys. See [Configuration](/reference/configuration/) for host-owned keys.
 
 ```jsonc
 {
@@ -45,6 +51,8 @@ Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` 
 | [Core](/reference/built-in-plugins/core/) | Agent loop, built-in `bash` tool, `chat_completions` provider factory, `none` executor factory, `identity` context policy, prompt blocks |
 | [Headless](/reference/built-in-plugins/headless/) | Non-interactive frontend behind `servo run` |
 | [Secrets](/reference/built-in-plugins/secrets/) | Keychain secret store, provider key resolution, and redaction |
+| [Context](/reference/built-in-plugins/context/) | `context` command, `core.edits` context policy, and the tool-result meter |
+| [Compaction](/reference/built-in-plugins/compaction/) | `/compact`, the `compaction` context policy, and optional automatic summarizing of older turns |
 | [TUI](/reference/built-in-plugins/tui/) | Interactive terminal frontend, slash commands, display settings |
 | [Sandbox](/reference/built-in-plugins/sandbox/) | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection and one-run grants, `/sandbox` |
 

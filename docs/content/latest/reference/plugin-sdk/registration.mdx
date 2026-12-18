@@ -103,9 +103,15 @@ pub trait ContextPolicy: Send + Sync {
 ```
 
 Context policies are selected by the host, not by config: there is no
-`context.policy` key. `core` registers `identity`; the host prefers that
-registration, otherwise the first enabled one, and falls back to the built-in
-identity view. The loop itself is never swapped.
+`context.policy` key. The host selects the policy of the enabled plugin with the
+highest manifest `priority`, keeps the first registration on a tie, and uses
+`identity` (which `core` registers) only when no other policy is registered. That
+is the opposite order of hooks and prompt blocks, so a policy that wraps another
+can outrank it. The loop itself is never swapped.
+
+The SDK ships `EditContextPolicy` (id `core.edits`), which applies the session's
+`context.edit` records to the view; a policy that compacts a transcript can wrap it
+by calling its `view`.
 
 An external command registers an absolute executable path with a `CommandSpec`;
 the host validates the command name, env allowlist, collisions, and that the

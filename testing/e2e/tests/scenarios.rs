@@ -57,6 +57,36 @@ fn the_output_level_puts_what_came_back_under_the_command() {
 }
 
 #[test]
+fn the_model_drops_and_pins_its_own_context_and_a_resume_shows_the_same_view() {
+    common::run("context");
+}
+
+#[test]
+fn the_meter_speaks_once_when_the_window_reaches_half_full() {
+    common::run("context-meter");
+}
+
+#[test]
+fn the_meter_becomes_a_warning_naming_the_command_when_the_window_is_nearly_full() {
+    common::run("context-warning");
+}
+
+#[test]
+fn a_build_without_the_context_plugin_has_no_context_command_or_meter() {
+    common::run("context-disabled");
+}
+
+#[test]
+fn the_compaction_plugin_lists_what_it_installs_and_checks_its_settings() {
+    common::run("compaction");
+}
+
+#[test]
+fn the_compaction_plugin_can_be_turned_off_and_the_build_still_runs() {
+    common::run("compaction-disabled");
+}
+
+#[test]
 fn a_session_killed_mid_command_resumes_where_it_stopped() {
     common::run("resume");
 }

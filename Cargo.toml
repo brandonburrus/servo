@@ -3,6 +3,8 @@ resolver = "3"
 members = [
   "cli",
   "core",
+  "plugins/compaction",
+  "plugins/context",
   "plugins/jobs",
   "plugins/sandbox",
   "plugins/secrets",
@@ -30,6 +32,8 @@ servo-agent-sdk = { path = "sdk", version = "0.4.1" }
 servo-agent-testkit = { path = "testing/testkit", version = "0.4.1" }
 servo-agent-tui = { path = "plugins/tui", version = "0.4.1" }
 servo-agent-fixture-plugin = { path = "testing/fixture-plugin", version = "0.4.1" }
+servo-agent-plugin-compaction = { path = "plugins/compaction", version = "0.4.1" }
+servo-agent-plugin-context = { path = "plugins/context", version = "0.4.1" }
 servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.4.1" }
 servo-agent-plugin-sandbox = { path = "plugins/sandbox", version = "0.4.1" }
 

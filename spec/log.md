@@ -2,6 +2,17 @@
 
 ## 2026-12-17
 
+- Fixed review findings on model-managed context and compaction: a summary is redacted
+  before it is committed; a child role on another provider keeps that provider's own
+  endpoint and key; `ChildSpec::without_tools` offers the summarizer no tool and
+  `Spawned::end` says whether its reply was cut off or interrupted, both of which now
+  refuse a compaction; abandoning a `spawn` interrupts the child; a second compaction
+  folds the earlier summary into the new one (`servo_agent_sdk::summaries`); `context
+  usage` shows `pinned, out of view` and lists the edits with their summary text; the
+  meter and the compaction reading are dropped when they no longer describe the context;
+  the last usage reading survives a reply that reports none; and the models.dev fetch
+  streams under its size limit, records each attempt so an unreachable catalog is tried
+  once a day, saves through a unique temp file, and refreshes a stale cached window.
 - Closed `M3`: the last two exit-gate items, the approval-gated escalation and
   plugin enable/disable with reload, are checked against the real-binary TUI
   E2E tests, and the milestone drops its `proposed` marker.
@@ -20,6 +31,33 @@
   `sandbox.network.mode = "open"` now resolves host names. Updated the
   executors, protocols, plugin, sessions, agent loop, config, surfaces, quality,
   and extensions specs, the PRD, architecture, and roadmap.
+- Implemented model-managed context (`F10`, [ADR-0019](adr/0019-model-managed-context-by-edits-and-priority-selection.md)):
+  `context.edit` is a committed event folded onto `SessionSnapshot.edits`; the SDK's
+  `core.edits` policy applies it live and after a resume; the removable
+  `servo-agent-plugin-context` plugin adds `context usage|drop|summarize|pin|unpin`
+  and a `[context <percent>%]` meter on tool results (first reached at 50%, then every 10%); `SessionHandle::context` and
+  `edit_context` let a command read and edit the context; and
+  `providers.<name>.models.<id>.context_window` states the model's window. Host
+  context-policy selection now takes the highest manifest priority instead of
+  preferring `identity`, so disabling the plugin that supplies the policy in use is
+  no longer refused. Recorded in the protocols, plugin-system, config, sessions,
+  architecture, and quality specs.
+- Implemented compaction (`F11`): the removable `servo-agent-plugin-compaction`
+  plugin adds `/compact`, a `compaction` policy that wraps `core.edits`, and optional
+  automatic compaction (`compaction.auto`, `compaction.auto_threshold_percent`) that a
+  `TurnStart` hook starts when the last reply came within the threshold of the model's
+  window. A summarizer child on the new `ChildSpec::model_role` summarizer role writes the
+  summary; a failure commits nothing. Supporting contracts: `SessionCtx::session()` and
+  `warn()` give a hook the session's handle and a warning channel, `Manifest::hook_timeout_s`
+  lets a plugin declare a longer default hook timeout, and `SessionHandle::context_text`
+  reads messages as text. A model's context window now falls back to a cached models.dev
+  catalog (`S456`, moved forward from `F118`/`S447`) when `context_window` is unset.
+- Made `servo-agent-plugin-context` and `servo-agent-plugin-compaction` the seventh and eighth published crates
+  ([ADR-0020](adr/0020-publish-the-context-and-compaction-plugins.md)): the CLI links
+  them unconditionally, so they set `publish = true`, ship their own `LICENSE.md`, and
+  join `scripts/publish-crates.sh` and the `release` skill between
+  `servo-agent-plugin-sandbox` and `servo-agent`. Updated the published-set records and the
+  architecture, quality, and roadmap specs.
 - Tightened the roadmap's wording without changing any ID, status, or
   dependency: the preamble became a short reading guide, and the long delivered
   slices keep their contract and drop rationale that `DESIGN.md` and the

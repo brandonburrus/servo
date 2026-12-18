@@ -28,6 +28,10 @@ pub struct Manifest {
     /// plugin's contributions against other plugins' and never reorders the static
     /// list the host loads.
     pub priority: i32,
+    /// How many seconds this plugin's hooks get before the host gives up on them,
+    /// when the plugin needs more than the host's default (a hook that waits on a
+    /// child session is one). `<id>.hook_timeout_s` in config still overrides it.
+    pub hook_timeout_s: Option<u64>,
 }
 
 impl Manifest {
@@ -43,7 +47,16 @@ impl Manifest {
             api_version: API_VERSION,
             description,
             priority: 0,
+            hook_timeout_s: None,
         }
+    }
+
+    /// The same manifest, with hooks that get `seconds` before the host gives up
+    /// on them instead of the host's default.
+    #[must_use]
+    pub fn with_hook_timeout_s(mut self, seconds: u64) -> Self {
+        self.hook_timeout_s = Some(seconds);
+        self
     }
 
     /// Whether `id` is a shape a manifest may use: `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`,
@@ -85,6 +98,16 @@ mod tests {
         let manifest = Manifest::new("jobs", "0.0.0", "background jobs");
         assert_eq!(manifest.api_version, API_VERSION);
         assert_eq!(manifest.priority, 0, "the default orders nothing");
+    }
+
+    #[test]
+    fn a_manifest_declares_no_hook_timeout_unless_asked_to() {
+        let plain = Manifest::new("jobs", "0.0.0", "background jobs");
+        assert_eq!(plain.hook_timeout_s, None, "the host default applies");
+
+        let slow = plain.with_hook_timeout_s(120);
+        assert_eq!(slow.hook_timeout_s, Some(120));
+        assert_eq!(slow.id, "jobs", "the rest is untouched");
     }
 
     #[test]

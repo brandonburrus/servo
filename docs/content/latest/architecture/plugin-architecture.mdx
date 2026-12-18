@@ -40,9 +40,9 @@ a plugin can depend on the contract without pulling in the host.
   </Block>
 </Blocks>
 
-Only six crates set `publish = true`: `servo-agent-sdk` (MIT), `servo-agent-core`,
+Only eight crates set `publish = true`: `servo-agent-sdk` (MIT), `servo-agent-core`,
 `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`,
-and `servo-agent` (FSL-1.1-MIT).
+`servo-agent-plugin-context`, `servo-agent-plugin-compaction`, and `servo-agent` (FSL-1.1-MIT).
 The fixture plugin, testkit, and E2E crates stay `publish = false`.
 
 ## Directions of dependency
@@ -106,7 +106,7 @@ contributions are never registered per turn.
     A factory for one `providers.*.api` encoding dialect, selected by config.
   </Block>
   <Block title="Context policy" icon="book-open">
-    A transcript view selected internally by the host; no config key.
+    A transcript view selected internally by the host, by plugin priority; no config key.
   </Block>
   <Block title="External command" icon="terminal" wide>
     An absolute executable registered on the command path, run directly through

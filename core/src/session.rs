@@ -13,9 +13,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use servo_agent_sdk::{
-    ApprovalReport, BashCall, BashOutput, ContextPolicy, EndReason, Error, HookEvent,
-    IdentityContextPolicy, NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook,
-    ReloadReport, Result, SandboxPosture, SlashCommand,
+    ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy, EndReason,
+    Error, HookEvent, IdentityContextPolicy, NetworkPolicy, Provider, Reaped, RegisteredCommand,
+    RegisteredHook, ReloadReport, Result, SandboxPosture, SlashCommand,
 };
 use servo_agent_sdk::{
     BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint,
@@ -29,7 +29,7 @@ mod escalation;
 
 pub(crate) use escalation::Approvals;
 
-use crate::child::{ModelSelector, ReasoningSelector};
+use crate::child::{ModelSelector, ReasoningSelector, SharedContext};
 use crate::config::ReasoningProfile;
 use crate::dispatch::{CallScope, Dispatcher};
 use crate::events::{Emitter, SinkError};
@@ -517,6 +517,17 @@ pub struct Session {
     just_announcing: bool,
     /// The host-selected context policy shaping the messages each round sends.
     context_policy: Arc<dyn ContextPolicy>,
+    /// Where this session publishes its context for the handle a command runs
+    /// with, when the host shared one.
+    context_share: Option<SharedContext>,
+    /// The input tokens the last reply reported for its request. Not read back
+    /// from the log on a resume: it is unknown until the first reply lands.
+    last_input_tokens: Option<u64>,
+    /// Whether the model is offered no tool. See [`Session::disable_tools`].
+    tools_disabled: bool,
+    /// Whether the last reply ended at the output token limit, which a caller
+    /// waiting for the whole answer needs to know.
+    last_reply_truncated: bool,
     /// The host's explicit reload entry point, when one was installed.
     refresher: Option<Arc<dyn SessionRefresher>>,
 }
@@ -573,6 +584,10 @@ impl Session {
             announcing: None,
             just_announcing: false,
             context_policy: Arc::new(IdentityContextPolicy),
+            context_share: None,
+            last_input_tokens: None,
+            tools_disabled: false,
+            last_reply_truncated: false,
             refresher: None,
         }
     }
@@ -729,6 +744,10 @@ impl Session {
             announcing: None,
             just_announcing: false,
             context_policy: Arc::new(IdentityContextPolicy),
+            context_share: None,
+            last_input_tokens: None,
+            tools_disabled: false,
+            last_reply_truncated: false,
             refresher: None,
         };
         for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
@@ -912,6 +931,98 @@ impl Session {
         if let Some(selector) = &self.reasoning_selector {
             selector.set(self.reasoning_info());
         }
+        // The window is the same per-model profile as the levels, so every change
+        // that moves one moves the other: a switch, a reload, and a resume.
+        self.sync_context();
+    }
+
+    /// Offer the model no tool from here on, and refuse any call it makes anyway.
+    ///
+    /// For a session that reads text it must not act on. The loop is unchanged: the
+    /// request simply carries no tool, and a call that arrives is answered with a
+    /// refusal so the conversation stays valid.
+    pub fn disable_tools(&mut self) {
+        self.tools_disabled = true;
+    }
+
+    /// Whether the last turn's final reply stopped at the output token limit.
+    #[must_use]
+    pub fn last_reply_truncated(&self) -> bool {
+        self.last_reply_truncated
+    }
+
+    /// Hand the hooks the handle a command running in this session is given, so a
+    /// hook can start a child or edit the context as a command can.
+    pub fn set_session_handle(&mut self, handle: Arc<dyn servo_agent_sdk::SessionHandle>) {
+        self.hooks.set_session_handle(handle);
+    }
+
+    /// Hand the session the cell a command's handle reads its context from.
+    pub fn share_context(&mut self, shared: &SharedContext) {
+        self.context_share = Some(shared.clone());
+        self.sync_context();
+    }
+
+    /// Tell the hooks the model's window and publish the context a command can
+    /// read, as the transcript stands now.
+    fn sync_context(&self) {
+        self.hooks
+            .set_context_window(self.settings.reasoning.context_window);
+        if let Some(shared) = &self.context_share {
+            shared.sync_transcript(&self.transcript);
+            shared.set(ContextInfo {
+                entries: self.context_entries(),
+                last_input_tokens: self.last_input_tokens,
+                limit: self.settings.reasoning.context_window,
+                edits: Vec::new(),
+            });
+        }
+    }
+
+    /// The messages an edit can name. A tool result has no id of its own, so its
+    /// size is counted into the assistant message that made the call.
+    fn context_entries(&self) -> Vec<ContextEntry> {
+        let mut entries: Vec<ContextEntry> = Vec::new();
+        let mut owners: BTreeMap<&CallId, usize> = BTreeMap::new();
+        let mut logged = 0;
+        for (id, message) in &self.transcript {
+            if let Message::Tool {
+                tool_call_id,
+                content,
+            } = message
+            {
+                if let Some(owner) = owners.get(tool_call_id) {
+                    entries[*owner].bytes += content.len();
+                }
+                continue;
+            }
+            if self.logged.get(logged) != Some(id) {
+                continue;
+            }
+            logged += 1;
+            let (role, bytes) = match message {
+                Message::User { .. } => ("user", message.text().len()),
+                Message::Assistant {
+                    content,
+                    tool_calls,
+                    ..
+                } => {
+                    for call in tool_calls {
+                        owners.insert(&call.call_id, entries.len());
+                    }
+                    let arguments: usize =
+                        tool_calls.iter().map(|call| call.arguments_raw.len()).sum();
+                    ("assistant", content.len() + arguments)
+                }
+                Message::Tool { .. } => continue,
+            };
+            entries.push(ContextEntry {
+                id: id.clone(),
+                role,
+                bytes,
+            });
+        }
+        entries
     }
 
     /// Hand the session the selector a surface reads the reasoning effort from.
@@ -1549,6 +1660,9 @@ impl Session {
             reason,
             stopped_by,
         });
+        // What a surface asks of an idle session is read from here, so it has to
+        // include the turn that just ended.
+        self.sync_context();
     }
 
     /// Finish the turn a panic left open, so the log says how it ended.
@@ -1621,6 +1735,7 @@ impl Session {
         input: &str,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
+        self.last_reply_truncated = false;
         // A turn can be stopped before it begins. Stopping it before its input is
         // committed is what keeps the log a valid conversation: an input with no
         // reply is one the next request would have to explain, and a plugin that
@@ -1746,6 +1861,7 @@ impl Session {
 
             if calls.is_empty() {
                 if finish.is_length() {
+                    self.last_reply_truncated = true;
                     self.emitter.commit(EventPayload::Warning {
                         code: "truncated".to_owned(),
                         message: "the reply hit the output token limit".to_owned(),
@@ -1780,7 +1896,11 @@ impl Session {
         let mut request = ModelRequest {
             system_prompt: self.prompt.text().to_owned(),
             messages: self.context_policy.view(&snapshot),
-            tools: ToolDefinition::bash(),
+            tools: if self.tools_disabled {
+                Vec::new()
+            } else {
+                ToolDefinition::bash()
+            },
             params: self.settings.params.clone(),
             reasoning_effort: self.effective_effort().cloned(),
         };
@@ -2108,6 +2228,11 @@ impl Session {
             raw_blob: blob,
             interrupted,
         });
+        // A reply that reports no usage (zero, or an interrupted one) says nothing
+        // about the context's size, so the last reading stands.
+        if reply.usage.input_tokens > 0 {
+            self.last_input_tokens = Some(reply.usage.input_tokens);
+        }
         self.transcript.push((
             msg_id,
             Message::Assistant {
@@ -2181,9 +2306,18 @@ impl Session {
     /// Run one `bash` call and commit its record. A call whose arguments will not
     /// parse still gets exactly one result: the parse failure, verbatim.
     async fn run_call(&mut self, call: &ToolCall, cancel: &CancellationToken) {
-        let parsed = serde_json::from_str::<BashArgs>(&call.arguments_raw)
-            .map_err(|error| format!("invalid arguments: {error}"))
-            .and_then(described);
+        // A command this call runs reads the context from here, and the reply that
+        // made the call is in the transcript by now.
+        self.sync_context();
+        // A session that was offered no tool answers a call it makes anyway with a
+        // refusal, the way it answers one it cannot parse: nothing runs.
+        let parsed = if self.tools_disabled {
+            Err("tools are disabled in this session; reply in text".to_owned())
+        } else {
+            serde_json::from_str::<BashArgs>(&call.arguments_raw)
+                .map_err(|error| format!("invalid arguments: {error}"))
+                .and_then(described)
+        };
         let args = match parsed {
             Ok(args) => args,
             Err(note) => {
@@ -2672,13 +2806,15 @@ fn described(args: BashArgs) -> std::result::Result<BashArgs, String> {
 /// The chain is built once, before the first hook can run, so a point that is never
 /// reached costs nothing and the per-plugin state a hook keeps is the session's own.
 fn chain_for(settings: &SessionSettings, emitter: Emitter) -> HookChain {
-    HookChain::new(
+    let chain = HookChain::new(
         &settings.hooks,
         &settings.hook_timeouts,
         settings.session_id.clone(),
         PathBuf::from(&settings.cwd),
         emitter,
-    )
+    );
+    chain.set_context_window(settings.reasoning.context_window);
+    chain
 }
 
 /// How a finished command reaches the `ToolAfter` hooks, before any of them has
@@ -3623,6 +3759,7 @@ mod tests {
                 .map(|level| servo_agent_sdk::ReasoningEffort::parse(*level).unwrap())
                 .collect(),
             default: default.map(|level| servo_agent_sdk::ReasoningEffort::parse(level).unwrap()),
+            ..Default::default()
         }
     }
 
@@ -9290,6 +9427,11 @@ mod tests {
             outcome: servo_agent_sdk::ReapOutcome::Stopped,
             reason: None,
         });
+        emitter.commit(servo_agent_sdk::EventPayload::ContextEdit {
+            op: servo_agent_sdk::ContextOp::Pin,
+            msg_ids: vec![servo_agent_sdk::MsgId::from("msg_past")],
+            text: None,
+        });
         emitter.commit(servo_agent_sdk::EventPayload::TurnFinished {
             turn_id: turn,
             reason: servo_agent_sdk::TurnReason::Error,
@@ -9308,6 +9450,8 @@ mod tests {
         assert_eq!(seen.model_errors, folded.model_errors);
         assert_eq!(seen.retries, folded.retries);
         assert_eq!(seen.reaped, folded.reaped);
+        assert!(!folded.edits.is_empty(), "the edit is part of the history");
+        assert_eq!(seen.edits, folded.edits);
     }
 
     #[tokio::test]
@@ -9389,5 +9533,331 @@ mod tests {
         assert!(seen.warnings.is_empty(), "{:?}", seen.warnings);
         // What landed before the failure is still there.
         assert_eq!(seen.model_errors, ["connect: no route"]);
+    }
+
+    /// What an edit of a message removes is what it counts: an assistant message
+    /// that made a call is sized with the call's arguments and its result, and the
+    /// result has no entry of its own.
+    #[tokio::test]
+    async fn a_message_that_made_a_call_is_sized_with_its_result_and_the_result_has_no_entry() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            running("printf 'from the command'"),
+            saying("done", FinishReason::STOP),
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        session
+            .send("run it", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let entries = session.context_entries();
+
+        let roles: Vec<&str> = entries.iter().map(|entry| entry.role).collect();
+        assert_eq!(roles, ["user", "assistant", "assistant"]);
+        let transcript = session.messages();
+        let (arguments, result) = match (&transcript[1], &transcript[2]) {
+            (Message::Assistant { tool_calls, .. }, Message::Tool { content, .. }) => {
+                (tool_calls[0].arguments_raw.len(), content.len())
+            }
+            other => panic!("a call and its result: {other:?}"),
+        };
+        assert_eq!(entries[0].bytes, "run it".len());
+        assert_eq!(
+            entries[1].bytes,
+            arguments + result,
+            "the call and its result"
+        );
+        assert_eq!(entries[2].bytes, "done".len());
+    }
+
+    /// A reply that says `text` and reports `input_tokens` for its request.
+    fn saying_with_usage(text: &str, input_tokens: u64) -> Vec<super::Result<ModelDelta>> {
+        vec![
+            Ok(ModelDelta::Text {
+                text: text.to_owned(),
+            }),
+            Ok(ModelDelta::Finish {
+                finish_reason: FinishReason::new(FinishReason::STOP),
+                usage: Usage {
+                    input_tokens,
+                    output_tokens: 1,
+                    cached_tokens: None,
+                },
+            }),
+        ]
+    }
+
+    /// A reply that reports no usage says nothing about the size of the context, so
+    /// the last reading stands: `context usage` does not claim that no reply ever
+    /// reported one.
+    #[tokio::test]
+    async fn a_reply_that_reports_no_usage_leaves_the_last_reading_in_place() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying_with_usage("one", 500), saying_with_usage("two", 0)]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        let shared = crate::child::SharedContext::default();
+        session.share_context(&shared);
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("turn");
+        assert_eq!(shared.get().last_input_tokens, Some(500));
+
+        session
+            .send("second", &CancellationToken::new())
+            .await
+            .expect("turn");
+        assert_eq!(
+            shared.get().last_input_tokens,
+            Some(500),
+            "a reply with no usage does not erase the one before it"
+        );
+    }
+
+    /// What the session publishes is readable as text by the handle a plugin holds:
+    /// the user's words, the reply, the call it made and what it returned.
+    #[tokio::test]
+    async fn the_published_context_can_be_read_back_as_text() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            running("printf 'from the command'"),
+            saying("done", FinishReason::STOP),
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        let shared = crate::child::SharedContext::default();
+        session.share_context(&shared);
+        session
+            .send("run it", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let ids: Vec<MsgId> = shared.get().entries.into_iter().map(|e| e.id).collect();
+        let text = shared.read(&ids).expect("every published id is readable");
+
+        assert!(text.contains("run it"), "{text}");
+        assert!(text.contains("called bash:"), "{text}");
+        assert!(text.contains("from the command"), "{text}");
+        assert!(text.contains("done"), "{text}");
+    }
+
+    /// A session started without tools offers the model none, and a call it makes
+    /// anyway is answered with a refusal and never run: not offering a tool is not
+    /// what keeps a command from running.
+    #[tokio::test]
+    async fn a_session_without_tools_offers_none_and_refuses_a_call_that_comes_anyway() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            running("printf 'it ran'"),
+            saying("done", FinishReason::STOP),
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider.clone());
+        session.disable_tools();
+
+        let turn = session
+            .send("read this", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        let asked = provider.asked();
+        assert!(
+            asked.iter().all(|request| request.tools.is_empty()),
+            "{asked:?}"
+        );
+        assert!(
+            committed_of(&keeps, |payload: &servo_agent_sdk::EventPayload| matches!(
+                payload,
+                servo_agent_sdk::EventPayload::ToolStarted { .. }
+            ))
+            .is_empty(),
+            "the command never started"
+        );
+        let results = committed_of(&keeps, on_result);
+        let [servo_agent_sdk::EventPayload::ToolFinished { output_inline, .. }] = &results[..]
+        else {
+            panic!("the call is answered once: {results:?}");
+        };
+        assert!(
+            output_inline.contains("tools are disabled"),
+            "{output_inline}"
+        );
+        assert!(!output_inline.contains("it ran"));
+    }
+
+    /// Reads the window a hook's context carries and writes it down.
+    struct WindowProbe(Arc<Mutex<Vec<Option<u64>>>>);
+
+    #[async_trait]
+    impl servo_agent_sdk::Hook for WindowProbe {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            servo_agent_sdk::HookPoint::UserMessage
+        }
+
+        async fn call(
+            &self,
+            _event: &mut servo_agent_sdk::HookEvent<'_>,
+            ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            self.0.lock().unwrap().push(ctx.context_window());
+            Ok(servo_agent_sdk::HookOutcome::Continue)
+        }
+    }
+
+    /// Resolves any model to one with a window of 300 tokens, served by `Plays`.
+    #[derive(Debug)]
+    struct WindowModels(Arc<Plays>);
+
+    impl super::Providers for WindowModels {
+        fn resolve(&self, spec: &str) -> super::Result<super::ResolvedProvider> {
+            let (provider, model) = spec.split_once('/').expect("provider/model");
+            Ok((
+                Arc::clone(&self.0) as Arc<dyn Provider>,
+                super::ModelChoice {
+                    provider: provider.to_owned(),
+                    model: model.to_owned(),
+                    api: "chat_completions".to_owned(),
+                },
+                crate::config::ReasoningProfile {
+                    context_window: Some(300),
+                    ..Default::default()
+                },
+            ))
+        }
+    }
+
+    /// A hook reads the window of the model the session asks now: the one it
+    /// started on, then the one it switched to, and nothing when none is stated.
+    #[tokio::test]
+    async fn a_hook_reads_the_window_of_the_model_the_session_asks_now() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let provider = Plays::new([saying("one", FinishReason::STOP)]);
+        let switched = Plays::new([saying("two", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+            "probe",
+            Arc::new(WindowProbe(Arc::clone(&seen))),
+        )];
+        set.reasoning.context_window = Some(100);
+        set.providers = Some(Arc::new(WindowModels(switched)));
+        let mut session = session_with_settings(&cwd, &keeps, set, provider);
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("turn");
+        session.set_model("beta/b").expect("a switch");
+        session
+            .send("second", &CancellationToken::new())
+            .await
+            .expect("turn");
+
+        assert_eq!(*seen.lock().unwrap(), [Some(100), Some(300)]);
+    }
+
+    /// A session that states no window reports none, rather than a default a
+    /// hook would then divide by.
+    #[tokio::test]
+    async fn a_hook_is_told_when_the_model_has_no_stated_window() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let provider = Plays::new([saying("one", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+            "probe",
+            Arc::new(WindowProbe(Arc::clone(&seen))),
+        )];
+        let mut session = session_with_settings(&cwd, &keeps, set, provider);
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("turn");
+
+        assert_eq!(*seen.lock().unwrap(), [None]);
+    }
+
+    /// Reads the handle and the warning channel a hook's context carries.
+    struct HandleProbe(Arc<Mutex<Vec<Option<String>>>>);
+
+    #[async_trait]
+    impl servo_agent_sdk::Hook for HandleProbe {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            servo_agent_sdk::HookPoint::UserMessage
+        }
+
+        async fn call(
+            &self,
+            _event: &mut servo_agent_sdk::HookEvent<'_>,
+            ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(ctx.session().map(|session| session.id().to_string()));
+            ctx.warn("the window is unknown");
+            Ok(servo_agent_sdk::HookOutcome::Continue)
+        }
+    }
+
+    struct NoChildren;
+
+    #[async_trait]
+    impl crate::child::ChildHost for NoChildren {
+        async fn build(
+            self: Arc<Self>,
+            _request: crate::child::ChildRequest<'_>,
+        ) -> servo_agent_sdk::Result<Session> {
+            Err(servo_agent_sdk::Error::Other("no child here".to_owned()))
+        }
+    }
+
+    /// A hook is handed the session's own handle once the host installs one, and
+    /// what it warns about reaches the log as a warning tagged with its plugin.
+    #[tokio::test]
+    async fn a_hook_is_handed_the_session_handle_and_can_warn_through_the_log() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let provider = Plays::new([
+            saying("one", FinishReason::STOP),
+            saying("two", FinishReason::STOP),
+        ]);
+        let mut set = settings(&cwd);
+        set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+            "probe",
+            Arc::new(HandleProbe(Arc::clone(&seen))),
+        )];
+        let mut session = session_with_settings(&cwd, &keeps, set, provider);
+
+        session
+            .send("before", &CancellationToken::new())
+            .await
+            .expect("turn");
+        session.set_session_handle(crate::child::CurrentSession::handle(
+            crate::child::Hosting::new("sess_1".into(), 0, &cwd),
+            Arc::new(NoChildren),
+            session.emitter().clone(),
+            crate::child::Children::new(),
+        ));
+        session
+            .send("after", &CancellationToken::new())
+            .await
+            .expect("turn");
+
+        assert_eq!(*seen.lock().unwrap(), [None, Some("sess_1".to_owned())]);
+        let warnings: Vec<_> = committed_of(
+            &keeps,
+            |payload: &servo_agent_sdk::EventPayload| matches!(payload, servo_agent_sdk::EventPayload::Warning { code, .. } if code == "probe"),
+        );
+        assert_eq!(warnings.len(), 2, "one per call: {warnings:?}");
     }
 }
