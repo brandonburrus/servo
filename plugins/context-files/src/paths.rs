@@ -3,58 +3,354 @@
 //! This is a guess made from the command line, not from what the command did: the
 //! plugin sits in a hook, and a hook sees a string. The guess only decides which
 //! context files to attach, so a wrong answer costs a missing or extra attachment
-//! and never a wrong command.
+//! and never a wrong command. It reads the command the way a shell would, as far
+//! as that changes which paths are meant: quoting, `cd` and subshells, `-C dir`
+//! flags, redirections, heredocs, globs, and `$PWD`. It does not run anything, so
+//! variables, command substitution, and aliases are out of reach.
 
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use globset::GlobBuilder;
 use servo_agent_sdk::resolve_dir;
 
 /// More paths than this in one command is a generated list, not something a
 /// person pointed at.
 const MAX_PATHS: usize = 64;
-
-/// Characters a shell reads as separators or redirections, which `shlex` leaves
-/// glued to the neighbouring word (`cat a.rs>out`, `ls;pwd`).
-const SHELL_PUNCTUATION: [char; 6] = [';', '|', '&', '<', '>', '('];
+/// Matches one glob word may add, and entries a glob walk reads before it stops.
+const MAX_GLOB_MATCHES: usize = 32;
+const GLOB_WALK_LIMIT: usize = 2_000;
+const SKIPPED_DIRS: [&str; 3] = [".git", "target", "node_modules"];
+/// Flags whose value is the directory the rest of the command runs against.
+const DIRECTORY_FLAGS: [&str; 7] = [
+    "-C",
+    "--directory",
+    "--work-tree",
+    "--cwd",
+    "--workdir",
+    "--chdir",
+    "--prefix",
+];
 
 /// The workspace paths `command` names, absolute and lexically normalized.
 ///
-/// Relative words are resolved against `dir` (the call's own directory, which is
-/// relative to `root`) and then `root`. A word counts when it has a `/` or an
-/// extension, or already exists, so `cat src/lib.rs` and `touch new.rs` count and
-/// `ls` and `-la` do not. Anything that resolves outside `root` is dropped: a
-/// context file from outside the workspace is not this repository's.
+/// Relative words resolve against the call's `dir` (relative to `root`) and then
+/// against wherever a `cd` earlier in the command has moved to. A path counts
+/// when it exists, or when it could be created: its parent exists and it looks
+/// like a file or a nested path. Anything that resolves outside `root` is dropped:
+/// a context file from outside the workspace is not this repository's.
 pub(crate) fn touched(command: &str, dir: Option<&str>, root: &Path) -> Vec<PathBuf> {
-    let base = normalize(&resolve_dir(root, dir, None));
-    if !base.starts_with(root) {
+    let roots = Roots::new(root);
+    let Some(start) = roots.inside(&normalize(&resolve_dir(root, dir, None))) else {
         return Vec::new();
+    };
+    let mut scan = Scan {
+        roots,
+        found: Vec::new(),
+    };
+    let mut cwd = start;
+    let mut saved: Vec<PathBuf> = Vec::new();
+    let mut words: Vec<Word> = Vec::new();
+    let mut targets: Vec<Word> = Vec::new();
+    let mut redirect = false;
+    let mut skip = false;
+    for token in lex(command) {
+        match token {
+            Token::Word(word) if skip => {
+                skip = false;
+                drop(word);
+            }
+            Token::Word(word) if redirect => {
+                redirect = false;
+                targets.push(word);
+            }
+            Token::Word(word) => words.push(word),
+            Token::Redirect => redirect = true,
+            Token::Skip => skip = true,
+            Token::Separator | Token::Open | Token::Close => {
+                scan.segment(&mut words, &mut targets, &mut cwd);
+                redirect = false;
+                skip = false;
+                match token {
+                    Token::Open => saved.push(cwd.clone()),
+                    Token::Close => {
+                        if let Some(outer) = saved.pop() {
+                            cwd = outer;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if scan.found.len() >= MAX_PATHS {
+            break;
+        }
     }
-    let words = shlex::split(command)
-        .unwrap_or_else(|| command.split_whitespace().map(str::to_owned).collect());
-    let mut found: Vec<PathBuf> = Vec::new();
-    for word in words {
-        for piece in word.split(SHELL_PUNCTUATION) {
-            // `--out=path` and `VAR=path`: the path is what follows the first `=`.
-            let piece = piece.split_once('=').map_or(piece, |(_, value)| value);
-            if piece.is_empty() || piece.starts_with('-') || piece.contains("://") {
+    scan.segment(&mut words, &mut targets, &mut cwd);
+    scan.found.truncate(MAX_PATHS);
+    scan.found
+}
+
+/// The workspace root as the caller spelled it and as the filesystem does, so an
+/// absolute path that went through a symlink (`/var` and `/private/var` on macOS)
+/// still lands inside it.
+struct Roots {
+    root: PathBuf,
+    canonical: Option<PathBuf>,
+}
+
+impl Roots {
+    fn new(root: &Path) -> Self {
+        let canonical = fs::canonicalize(root).ok().filter(|real| real != root);
+        Self {
+            root: root.to_path_buf(),
+            canonical,
+        }
+    }
+
+    /// `path` spelled under the caller's root, or `None` when it is outside.
+    fn inside(&self, path: &Path) -> Option<PathBuf> {
+        if path.starts_with(&self.root) {
+            return Some(path.to_path_buf());
+        }
+        let real = self.canonical.as_ref()?;
+        let rest = path.strip_prefix(real).ok()?;
+        Some(self.root.join(rest))
+    }
+}
+
+struct Scan {
+    roots: Roots,
+    found: Vec<PathBuf>,
+}
+
+impl Scan {
+    fn add(&mut self, path: PathBuf) {
+        // The workspace root itself says nothing about where in it the model is working.
+        if path != self.roots.root && self.found.len() < MAX_PATHS && !self.found.contains(&path) {
+            self.found.push(path);
+        }
+    }
+
+    /// One simple command: the words and the redirection targets between two
+    /// separators. A `cd` moves `cwd` for everything after it.
+    fn segment(&mut self, words: &mut Vec<Word>, targets: &mut Vec<Word>, cwd: &mut PathBuf) {
+        let words = std::mem::take(words);
+        let targets = std::mem::take(targets);
+        let first = words
+            .iter()
+            .position(|word| word.quoted || !is_assignment(&word.text))
+            .unwrap_or(words.len());
+        let mut base = cwd.clone();
+
+        let name = words
+            .get(first)
+            .filter(|w| !w.quoted)
+            .map(|w| w.text.as_str());
+        if matches!(name, Some("cd" | "pushd")) {
+            let argument = words[first + 1..].iter().find(|w| !w.text.starts_with('-'));
+            if let Some(dir) = argument.and_then(|w| self.resolve(&w.text, &base))
+                && dir.is_dir()
+            {
+                self.add(dir.clone());
+                *cwd = dir;
+            }
+            return;
+        }
+
+        let mut index = 0;
+        while index < words.len() {
+            let word = &words[index];
+            index += 1;
+            if index - 1 == first && !word.text.contains('/') {
                 continue;
             }
-            let candidate = base.join(piece);
-            let looks_like_path =
-                piece.contains('/') || Path::new(piece).extension().is_some() || candidate.exists();
-            if !looks_like_path {
+            let (flag, inline) = match word.text.split_once('=') {
+                Some((flag, value)) if !word.quoted => (flag, Some(value)),
+                _ => (word.text.as_str(), None),
+            };
+            if DIRECTORY_FLAGS.contains(&flag) {
+                let value = match inline {
+                    Some(value) => Some(value),
+                    None => {
+                        let next = words.get(index).map(|next| next.text.as_str());
+                        if next.is_some() {
+                            index += 1;
+                        }
+                        next
+                    }
+                };
+                if let Some(dir) = value.and_then(|value| self.resolve(value, &base))
+                    && dir.is_dir()
+                {
+                    self.add(dir.clone());
+                    base = dir;
+                }
                 continue;
             }
-            let path = normalize(&candidate);
-            if path.starts_with(root) && !found.contains(&path) {
-                found.push(path);
-                if found.len() == MAX_PATHS {
-                    return found;
+            self.consider(&word.text, word.quoted, &base);
+        }
+        for target in &targets {
+            self.consider(&target.text, target.quoted, &base);
+        }
+    }
+
+    /// `word` as an absolute path inside the workspace, without checking it exists.
+    fn resolve(&self, word: &str, base: &Path) -> Option<PathBuf> {
+        let word = expand_pwd(word, base);
+        if word.is_empty() || word.contains(['$', '`', '~']) {
+            return None;
+        }
+        self.roots.inside(&normalize(&base.join(word)))
+    }
+
+    /// Decide whether one word is a path, and note what it names.
+    fn consider(&mut self, word: &str, quoted: bool, base: &Path) {
+        let mut word = word;
+        if word.starts_with('-') {
+            // `--out=path`: the path is what follows the `=`, a bare flag is not one.
+            match word.split_once('=') {
+                Some((_, value)) => word = value,
+                None => return,
+            }
+        } else if let Some((name, value)) = word.split_once('=')
+            && is_identifier(name)
+        {
+            word = value;
+        }
+        if word.is_empty() || word.contains("://") || looks_like_scp(word) {
+            return;
+        }
+        let word = expand_pwd(word, base);
+        let word = word.as_str();
+        if word.contains(['$', '`']) || word.starts_with('~') {
+            return;
+        }
+        if !quoted && word.contains(['*', '?', '[', '{']) {
+            self.glob(word, base);
+            return;
+        }
+        if word.chars().any(char::is_whitespace) && !self.exists(word, base) {
+            // A commit message or a search phrase, not a file name.
+            return;
+        }
+        let Some(path) = self.resolve(word, base) else {
+            return;
+        };
+        // A quoted pattern (`find -name '*.rs'`) is for the command, not a file name;
+        // only a file that really has such a name (`app/[id]/page.tsx`) is one.
+        let pattern = quoted && word.contains(['*', '?', '[', '{']);
+        let creatable =
+            !pattern && looks_creatable(word) && path.parent().is_some_and(Path::is_dir);
+        if path.exists() || creatable {
+            self.add(path);
+        }
+    }
+
+    fn exists(&self, word: &str, base: &Path) -> bool {
+        self.resolve(word, base).is_some_and(|path| path.exists())
+    }
+
+    /// Expand a glob word against the filesystem, as the shell would have.
+    ///
+    /// The directory the pattern starts from counts as touched even when nothing
+    /// matches, because naming it is what a person did.
+    fn glob(&mut self, word: &str, base: &Path) {
+        let mut literal: Vec<&str> = Vec::new();
+        let mut rest: Vec<&str> = Vec::new();
+        for part in word.split('/') {
+            if rest.is_empty() && !part.contains(['*', '?', '[', '{']) {
+                literal.push(part);
+            } else {
+                rest.push(part);
+            }
+        }
+        let prefix = literal.join("/");
+        let Some(dir) = self.resolve(if prefix.is_empty() { "." } else { &prefix }, base) else {
+            return;
+        };
+        if !dir.is_dir() {
+            return;
+        }
+        self.add(dir.clone());
+        let pattern = rest.join("/");
+        let Ok(glob) = GlobBuilder::new(&pattern).literal_separator(true).build() else {
+            return;
+        };
+        let matcher = glob.compile_matcher();
+        let recursive = pattern.contains('/');
+        let mut stack = vec![dir.clone()];
+        let (mut seen, mut matched) = (0, 0);
+        while let Some(here) = stack.pop() {
+            let Ok(entries) = fs::read_dir(&here) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                seen += 1;
+                if seen > GLOB_WALK_LIMIT || matched >= MAX_GLOB_MATCHES {
+                    return;
+                }
+                let path = entry.path();
+                let Ok(relative) = path.strip_prefix(&dir) else {
+                    continue;
+                };
+                if matcher.is_match(relative) {
+                    matched += 1;
+                    self.add(path.clone());
+                }
+                let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+                let skipped = SKIPPED_DIRS.contains(&entry.file_name().to_string_lossy().as_ref());
+                if recursive && is_dir && !skipped {
+                    stack.push(path);
                 }
             }
         }
     }
-    found
+}
+
+/// `$PWD` and `${PWD}` are the one variable whose value is known.
+fn expand_pwd(word: &str, base: &Path) -> String {
+    let here = base.to_string_lossy();
+    word.replace("${PWD}", &here).replace("$PWD", &here)
+}
+
+/// `VAR=value` before a command, which sets a variable for that command.
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=')
+        .is_some_and(|(name, _)| is_identifier(name))
+}
+
+fn is_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+/// `git@host:org/repo.git`: a remote, not a path.
+fn looks_like_scp(word: &str) -> bool {
+    word.split_once('@').is_some_and(|(_, rest)| {
+        rest.split('/')
+            .next()
+            .is_some_and(|host| host.contains(':'))
+    })
+}
+
+/// A word that does not exist yet is still a path when it reads like one: it has
+/// a `/`, or an extension of the shape `rs`, `md`, `tsx` (and not `1.5`).
+fn looks_creatable(word: &str) -> bool {
+    if word.contains('/') {
+        return true;
+    }
+    Path::new(word)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            (1..=8).contains(&ext.len())
+                && ext.chars().all(|ch| ch.is_ascii_alphanumeric())
+                && !ext.chars().all(|ch| ch.is_ascii_digit())
+        })
 }
 
 /// Resolve `.` and `..` without touching the filesystem, so a path that does not
@@ -73,85 +369,506 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
+struct Word {
+    text: String,
+    /// Whether any part was quoted: a quoted word is never a glob.
+    quoted: bool,
+}
+
+enum Token {
+    Word(Word),
+    /// `&&`, `||`, `;`, `|`, `&`, a newline, or a backtick: where one command ends.
+    Separator,
+    Open,
+    Close,
+    /// `>`, `>>`, `<`, `&>`: the next word is a file.
+    Redirect,
+    /// `<<<`: the next word is data, not a path.
+    Skip,
+}
+
+/// Read a command line into words and operators.
+///
+/// Not a shell: it knows quotes, escapes, the operators above, and heredocs (whose
+/// bodies are text, not arguments), and nothing about expansion.
+fn lex(source: &str) -> Vec<Token> {
+    let mut lexer = Lexer {
+        chars: source.chars().collect(),
+        at: 0,
+        tokens: Vec::new(),
+        word: String::new(),
+        started: false,
+        quoted: false,
+        heredoc_next: None,
+        heredocs: Vec::new(),
+    };
+    lexer.run();
+    lexer.tokens
+}
+
+struct Lexer {
+    chars: Vec<char>,
+    at: usize,
+    tokens: Vec<Token>,
+    word: String,
+    started: bool,
+    quoted: bool,
+    /// After `<<`: whether the delimiter word that follows strips leading tabs.
+    heredoc_next: Option<bool>,
+    /// Delimiters whose bodies start after the next newline.
+    heredocs: Vec<(String, bool)>,
+}
+
+impl Lexer {
+    fn peek(&self, offset: usize) -> Option<char> {
+        self.chars.get(self.at + offset).copied()
+    }
+
+    fn flush(&mut self) {
+        if !self.started {
+            return;
+        }
+        let text = std::mem::take(&mut self.word);
+        let quoted = std::mem::take(&mut self.quoted);
+        self.started = false;
+        match self.heredoc_next.take() {
+            Some(strip) => self.heredocs.push((text, strip)),
+            None => self.tokens.push(Token::Word(Word { text, quoted })),
+        }
+    }
+
+    fn push(&mut self, ch: char) {
+        self.started = true;
+        self.word.push(ch);
+    }
+
+    fn run(&mut self) {
+        while let Some(ch) = self.peek(0) {
+            self.at += 1;
+            match ch {
+                '\'' => self.single_quoted(),
+                '"' => self.double_quoted(),
+                '\\' => match self.peek(0) {
+                    Some('\n') => self.at += 1,
+                    Some(next) => {
+                        self.at += 1;
+                        self.push(next);
+                    }
+                    None => {}
+                },
+                ' ' | '\t' => self.flush(),
+                '\n' => {
+                    self.flush();
+                    self.tokens.push(Token::Separator);
+                    self.skip_heredoc_bodies();
+                }
+                ';' | '`' | '|' => {
+                    self.flush();
+                    self.tokens.push(Token::Separator);
+                }
+                '&' => {
+                    self.flush();
+                    if self.peek(0) == Some('>') {
+                        self.at += 1;
+                        if self.peek(0) == Some('>') {
+                            self.at += 1;
+                        }
+                        self.tokens.push(Token::Redirect);
+                    } else {
+                        self.tokens.push(Token::Separator);
+                    }
+                }
+                '(' => {
+                    self.flush();
+                    self.tokens.push(Token::Open);
+                }
+                ')' => {
+                    self.flush();
+                    self.tokens.push(Token::Close);
+                }
+                '>' | '<' => self.redirection(ch),
+                other => self.push(other),
+            }
+        }
+        self.flush();
+    }
+
+    fn single_quoted(&mut self) {
+        self.started = true;
+        self.quoted = true;
+        while let Some(ch) = self.peek(0) {
+            self.at += 1;
+            if ch == '\'' {
+                return;
+            }
+            self.word.push(ch);
+        }
+    }
+
+    fn double_quoted(&mut self) {
+        self.started = true;
+        self.quoted = true;
+        while let Some(ch) = self.peek(0) {
+            self.at += 1;
+            match ch {
+                '"' => return,
+                '\\' if matches!(self.peek(0), Some('"' | '\\' | '$' | '`')) => {
+                    if let Some(next) = self.peek(0) {
+                        self.at += 1;
+                        self.word.push(next);
+                    }
+                }
+                other => self.word.push(other),
+            }
+        }
+    }
+
+    /// `>`, `>>`, `2>`, `>&2`, `<`, `<<EOF`, `<<-EOF`, `<<<`, `<(...)`.
+    fn redirection(&mut self, ch: char) {
+        // A number straight before the operator is a file descriptor, not a word.
+        if self.started && !self.quoted && self.word.chars().all(|c| c.is_ascii_digit()) {
+            self.word.clear();
+            self.started = false;
+        } else {
+            self.flush();
+        }
+        if ch == '<' && self.peek(0) == Some('<') {
+            self.at += 1;
+            if self.peek(0) == Some('<') {
+                self.at += 1;
+                self.tokens.push(Token::Skip);
+            } else {
+                let strip = self.peek(0) == Some('-');
+                if strip {
+                    self.at += 1;
+                }
+                self.heredoc_next = Some(strip);
+            }
+            return;
+        }
+        if ch == '>' && matches!(self.peek(0), Some('>' | '|')) {
+            self.at += 1;
+        }
+        match self.peek(0) {
+            // `>&2`, `2>&1`, `<&3`: a descriptor, nothing to read.
+            Some('&') => {
+                self.at += 1;
+                while matches!(self.peek(0), Some(c) if c.is_ascii_digit() || c == '-') {
+                    self.at += 1;
+                }
+            }
+            // `<(cmd)` and `>(cmd)`: a command, not a file.
+            Some('(') => {}
+            _ => self.tokens.push(Token::Redirect),
+        }
+    }
+
+    /// Consume the heredoc bodies that begin on the line after this newline.
+    fn skip_heredoc_bodies(&mut self) {
+        for (delimiter, strip) in std::mem::take(&mut self.heredocs) {
+            while self.at < self.chars.len() {
+                let end = self.chars[self.at..]
+                    .iter()
+                    .position(|&c| c == '\n')
+                    .map_or(self.chars.len(), |offset| self.at + offset);
+                let line: String = self.chars[self.at..end].iter().collect();
+                self.at = (end + 1).min(self.chars.len());
+                let line = if strip {
+                    line.trim_start_matches('\t')
+                } else {
+                    &line
+                };
+                if line == delimiter {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
-    fn touched_in(command: &str, dir: Option<&str>) -> Vec<String> {
-        let root = Path::new("/work");
-        touched(command, dir, root)
-            .iter()
-            .map(|path| {
-                path.strip_prefix(root)
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect()
+    /// A scratch workspace with a few real files, and the paths a command touched
+    /// there as workspace-relative strings.
+    struct Workspace {
+        _dir: tempfile::TempDir,
+        root: PathBuf,
+    }
+
+    impl Workspace {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let root = fs::canonicalize(dir.path()).unwrap();
+            for file in [
+                "README.md",
+                "src/lib.rs",
+                "src/main.rs",
+                "src/deep/mod.rs",
+                "crates/x/lib.rs",
+                "crates/y/lib.rs",
+                "my dir/a b.txt",
+            ] {
+                let path = root.join(file);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, "x").unwrap();
+            }
+            Self { _dir: dir, root }
+        }
+
+        fn touched(&self, command: &str) -> Vec<String> {
+            self.touched_in(command, None)
+        }
+
+        fn touched_in(&self, command: &str, dir: Option<&str>) -> Vec<String> {
+            touched(command, dir, &self.root)
+                .iter()
+                .map(|path| {
+                    path.strip_prefix(&self.root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect()
+        }
     }
 
     #[test]
-    fn plain_arguments_with_a_slash_or_extension_are_paths() {
+    fn plain_arguments_that_exist_are_paths_and_flags_are_not() {
+        let ws = Workspace::new();
         assert_eq!(
-            touched_in("cat src/lib.rs README.md", None),
+            ws.touched("cat src/lib.rs README.md"),
             ["src/lib.rs", "README.md"]
         );
-        assert_eq!(touched_in("ls -la", None), Vec::<String>::new());
-        assert_eq!(touched_in("cargo test -p core", None), Vec::<String>::new());
+        assert!(ws.touched("ls -la").is_empty());
+        assert!(ws.touched("cargo test -p core").is_empty());
+        assert_eq!(ws.touched("./src/main.rs --flag"), ["src/main.rs"]);
     }
 
     #[test]
-    fn quotes_redirections_and_equals_forms_are_understood() {
-        assert_eq!(
-            touched_in("cat \"my dir/a b.txt\"", None),
-            ["my dir/a b.txt"]
+    fn a_new_file_counts_only_when_its_parent_exists() {
+        let ws = Workspace::new();
+        assert_eq!(ws.touched("touch src/new.rs"), ["src/new.rs"]);
+        assert_eq!(ws.touched("echo hi > src/out.txt"), ["src/out.txt"]);
+        assert!(
+            ws.touched("cat nowhere/at/all.rs").is_empty(),
+            "no such parent"
         );
-        assert_eq!(touched_in("echo hi>out/log.txt", None), ["out/log.txt"]);
-        assert_eq!(
-            touched_in("rustc --out-dir=build/x main.rs", None),
-            ["build/x", "main.rs"]
-        );
-        assert_eq!(
-            touched_in("a.rs;b.rs&&c.rs|d.rs", None),
-            ["a.rs", "b.rs", "c.rs", "d.rs"]
+        assert!(ws.touched("echo 1.5 v2 example").is_empty());
+    }
+
+    #[test]
+    fn quotes_escapes_and_whitespace_in_names() {
+        let ws = Workspace::new();
+        assert_eq!(ws.touched("cat \"my dir/a b.txt\""), ["my dir/a b.txt"]);
+        assert_eq!(ws.touched("cat my\\ dir/a\\ b.txt"), ["my dir/a b.txt"]);
+        assert!(
+            ws.touched("git commit -m \"fix src/new thing.rs\"")
+                .is_empty()
         );
     }
 
     #[test]
-    fn the_calls_directory_is_the_base_for_relative_words() {
+    fn redirections_equals_forms_and_descriptors() {
+        let ws = Workspace::new();
+        assert_eq!(ws.touched("echo hi>src/out.txt"), ["src/out.txt"]);
+        assert_eq!(ws.touched("cargo run 2>src/err.log 1>&2"), ["src/err.log"]);
         assert_eq!(
-            touched_in("cat lib.rs", Some("crates/x")),
+            ws.touched("rustc --out-dir=src/deep src/main.rs"),
+            ["src/deep", "src/main.rs"]
+        );
+        assert_eq!(ws.touched("cat < src/lib.rs"), ["src/lib.rs"]);
+        assert_eq!(
+            ws.touched("RUST_LOG=debug cargo run --manifest-path=crates/x/lib.rs"),
+            ["crates/x/lib.rs"]
+        );
+    }
+
+    #[test]
+    fn separators_pipes_and_background_jobs_split_commands() {
+        let ws = Workspace::new();
+        assert_eq!(
+            ws.touched("cat README.md; cat src/lib.rs&&cat src/main.rs|wc -l||true &"),
+            ["README.md", "src/lib.rs", "src/main.rs"]
+        );
+    }
+
+    #[test]
+    fn cd_moves_what_the_following_words_mean() {
+        let ws = Workspace::new();
+        assert_eq!(
+            ws.touched("cd crates/x && cat lib.rs"),
+            ["crates/x", "crates/x/lib.rs"]
+        );
+        assert_eq!(
+            ws.touched("cd src; cd deep; cat mod.rs"),
+            ["src", "src/deep", "src/deep/mod.rs"]
+        );
+        assert_eq!(
+            ws.touched("cd src && cd .. && cat README.md"),
+            ["src", "README.md"]
+        );
+    }
+
+    #[test]
+    fn a_subshell_keeps_its_cd_to_itself() {
+        let ws = Workspace::new();
+        assert_eq!(
+            ws.touched("(cd crates/x && cat lib.rs) && cat README.md"),
+            ["crates/x", "crates/x/lib.rs", "README.md"]
+        );
+    }
+
+    #[test]
+    fn directory_flags_set_the_base_for_that_command() {
+        let ws = Workspace::new();
+        assert_eq!(
+            ws.touched("git -C crates/y diff lib.rs"),
+            ["crates/y", "crates/y/lib.rs"]
+        );
+        assert_eq!(
+            ws.touched("make --directory=crates/x lib.rs"),
+            ["crates/x", "crates/x/lib.rs"]
+        );
+        assert_eq!(
+            ws.touched("tar -C crates/x -xf a.tar"),
+            ["crates/x", "crates/x/a.tar"]
+        );
+        // The next command is back where it started.
+        assert_eq!(
+            ws.touched("git -C crates/y status && cat README.md"),
+            ["crates/y", "README.md"]
+        );
+    }
+
+    #[test]
+    fn the_calls_directory_is_where_the_command_starts() {
+        let ws = Workspace::new();
+        assert_eq!(
+            ws.touched_in("cat lib.rs", Some("crates/x")),
             ["crates/x/lib.rs"]
         );
         assert_eq!(
-            touched_in("cat ../y/lib.rs", Some("crates/x")),
+            ws.touched_in("cat ../y/lib.rs", Some("crates/x")),
             ["crates/y/lib.rs"]
+        );
+        assert!(ws.touched_in("cat lib.rs", Some("../elsewhere")).is_empty());
+    }
+
+    #[test]
+    fn globs_expand_against_the_filesystem() {
+        let ws = Workspace::new();
+        let mut shallow = ws.touched("cat src/*.rs");
+        shallow.sort();
+        assert_eq!(shallow, ["src", "src/lib.rs", "src/main.rs"]);
+        let deep = ws.touched("ls src/**/*.rs");
+        assert!(deep.contains(&"src/deep/mod.rs".to_owned()), "{deep:?}");
+        assert!(
+            ws.touched("ls crates/*/lib.rs")
+                .contains(&"crates/y/lib.rs".to_owned())
+        );
+        assert_eq!(ws.touched("ls nothing/*.rs"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_quoted_pattern_is_not_expanded() {
+        let ws = Workspace::new();
+        assert_eq!(ws.touched("find src -name '*.rs'"), ["src"]);
+        assert_eq!(ws.touched("grep -r \"fn *\" src"), ["src"]);
+    }
+
+    #[test]
+    fn heredoc_bodies_and_here_strings_are_text() {
+        let ws = Workspace::new();
+        assert_eq!(
+            ws.touched(
+                "cat > src/new.rs <<'EOF'\nsee src/lib.rs and README.md\nEOF\ncat src/main.rs"
+            ),
+            ["src/new.rs", "src/main.rs"]
+        );
+        assert_eq!(
+            ws.touched("cat <<-END\n\tsrc/lib.rs\n\tEND\n"),
+            Vec::<String>::new()
+        );
+        assert_eq!(ws.touched("grep x <<< src/lib.rs"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn pwd_is_the_one_variable_that_is_known() {
+        let ws = Workspace::new();
+        assert_eq!(ws.touched("cat $PWD/src/lib.rs"), ["src/lib.rs"]);
+        assert_eq!(ws.touched("cat ${PWD}/src/lib.rs"), ["src/lib.rs"]);
+        assert!(
+            ws.touched("cat $HOME/src/lib.rs $(pwd)/src/lib.rs ~/src/lib.rs")
+                .is_empty()
         );
     }
 
     #[test]
-    fn paths_outside_the_workspace_and_urls_are_dropped() {
-        assert!(touched_in("cat ../../etc/passwd /etc/hosts", None).is_empty());
-        assert!(touched_in("cat a.rs", Some("../elsewhere")).is_empty());
-        assert!(touched_in("curl https://example.com/a.json", None).is_empty());
+    fn urls_remotes_and_paths_outside_the_workspace_are_dropped() {
+        let ws = Workspace::new();
+        assert!(ws.touched("curl https://example.com/a.json").is_empty());
+        assert!(
+            ws.touched("git clone git@github.com:org/repo.git")
+                .is_empty()
+        );
+        assert!(ws.touched("cat ../../etc/passwd /etc/hosts").is_empty());
     }
 
     #[test]
     fn an_absolute_path_inside_the_workspace_counts_once() {
-        assert_eq!(touched_in("cat /work/a.rs a.rs ./a.rs", None), ["a.rs"]);
+        let ws = Workspace::new();
+        let abs = ws.root.join("src/lib.rs");
+        assert_eq!(
+            ws.touched(&format!("cat {} src/lib.rs ./src/lib.rs", abs.display())),
+            ["src/lib.rs"]
+        );
     }
 
     #[test]
-    fn an_unbalanced_quote_falls_back_to_whitespace_words() {
-        assert_eq!(touched_in("echo 'oops src/a.rs", None), ["src/a.rs"]);
+    fn a_workspace_reached_through_a_symlinked_root_still_matches() {
+        let ws = Workspace::new();
+        let holder = tempfile::tempdir().unwrap();
+        let link = holder.path().join("ctx-link");
+        std::os::unix::fs::symlink(&ws.root, &link).unwrap();
+        let found = touched(
+            &format!("cat {}/src/lib.rs", ws.root.display()),
+            None,
+            &link,
+        );
+        assert_eq!(found, [link.join("src/lib.rs")]);
+    }
+
+    #[test]
+    fn an_unbalanced_quote_still_yields_what_was_before_it() {
+        let ws = Workspace::new();
+        assert_eq!(ws.touched("cat src/lib.rs 'oops README.md"), ["src/lib.rs"]);
+    }
+
+    #[test]
+    fn everyday_commands_name_the_paths_a_person_would_point_at() {
+        let ws = Workspace::new();
+        assert!(
+            ws.touched("cargo test -p servo-agent-core --lib prompt::tests -- --nocapture")
+                .is_empty()
+        );
+        assert_eq!(ws.touched("grep -rn \"TODO\" src | head -20"), ["src"]);
+        assert_eq!(ws.touched("git diff HEAD~1 -- src/lib.rs"), ["src/lib.rs"]);
+        assert_eq!(ws.touched("sed -i '' 's/a/b/' src/lib.rs"), ["src/lib.rs"]);
+        let mut looped = ws.touched("for f in src/*.rs; do wc -l $f; done");
+        looped.sort();
+        assert_eq!(looped, ["src", "src/lib.rs", "src/main.rs"]);
     }
 
     #[test]
     fn a_generated_list_is_bounded() {
+        let ws = Workspace::new();
         let command = (0..200)
-            .map(|n| format!("f{n}.txt"))
+            .map(|n| format!("src/f{n}.txt"))
             .collect::<Vec<_>>()
             .join(" ");
-        assert_eq!(touched_in(&command, None).len(), MAX_PATHS);
+        assert_eq!(ws.touched(&command).len(), MAX_PATHS);
     }
 }

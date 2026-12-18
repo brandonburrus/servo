@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::protocol::{CallId, HookPoint};
+use servo_agent_sdk::protocol::{CallId, HookPoint, Message};
 use servo_agent_sdk::{Hook, HookEvent, HookOutcome, Result, SessionCtx};
 
 use crate::files;
@@ -32,6 +32,61 @@ struct Seen {
     pending: HashMap<CallId, Vec<PathBuf>>,
     attached: HashSet<PathBuf>,
     rules: Option<Arc<Vec<Rule>>>,
+}
+
+/// Rebuilds what has been attached from the transcript at the start of every turn.
+///
+/// The transcript, not this process's memory, is the record of what the model has
+/// been shown: a resumed session starts with an empty `Seen` and a full transcript,
+/// and a tool output that was later dropped from the context is no longer in front
+/// of the model, so its files are attached again the next time they are touched.
+#[derive(Debug)]
+pub(crate) struct Resync;
+
+#[async_trait]
+impl Hook for Resync {
+    fn point(&self) -> HookPoint {
+        HookPoint::TurnStart
+    }
+
+    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
+        if let HookEvent::TurnStart { messages, .. } = event {
+            let shown = attached_in(messages, ctx.cwd());
+            ctx.with_state(|seen: &mut Seen| seen.attached = shown);
+        }
+        Ok(HookOutcome::Continue)
+    }
+}
+
+/// The files an attachment block in `messages` already showed, by absolute path.
+///
+/// An attachment is `[label]` on its own line after a blank line (or the block's
+/// opening tag), so a label is only believed when it names a file that exists:
+/// a file whose own text happens to contain such a line cannot hide a real one.
+fn attached_in(messages: &[Message], root: &Path) -> HashSet<PathBuf> {
+    let mut shown = HashSet::new();
+    for message in messages {
+        let Message::Tool { content, .. } = message else {
+            continue;
+        };
+        for block in content.split("<context_files>\n").skip(1) {
+            let block = block.split("</context_files>").next().unwrap_or(block);
+            let mut after_break = true;
+            for line in block.lines() {
+                if after_break
+                    && let Some(label) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']'))
+                    && !label.starts_with("truncated:")
+                {
+                    let path = root.join(label);
+                    if path.is_file() {
+                        shown.insert(path);
+                    }
+                }
+                after_break = line.is_empty();
+            }
+        }
+    }
+    shown
 }
 
 #[derive(Debug)]
@@ -136,7 +191,7 @@ impl Attach {
         if self.0.read_nested {
             for path in touched {
                 for nested in files::nested_for(root, path, &self.0.nested_names) {
-                    let body = files::excerpt(&nested);
+                    let body = files::excerpt(&nested, self.0.limits);
                     push(nested, body);
                 }
             }
@@ -147,7 +202,10 @@ impl Attach {
             };
             let relative = relative.to_string_lossy().replace('\\', "/");
             for rule in rules.iter().filter(|rule| rule.matches(&relative)) {
-                push(root.join(&rule.path), Some(files::cap(&rule.body)));
+                push(
+                    root.join(&rule.path),
+                    Some(files::cap(&rule.body, self.0.limits)),
+                );
             }
         }
         found
@@ -169,7 +227,7 @@ fn label(root: &Path, path: &Path) -> String {
 mod tests {
     use super::*;
     use crate::Settings;
-    use servo_agent_sdk::protocol::{BashArgs, SessionId};
+    use servo_agent_sdk::protocol::{BashArgs, SessionId, TurnId};
     use servo_agent_sdk::{BashCall, BashOutput, SessionState};
     use std::fs;
 
@@ -187,6 +245,7 @@ mod tests {
             let root = fs::canonicalize(dir.path()).unwrap();
             fs::write(root.join("AGENTS.md"), "root").unwrap();
             fs::create_dir_all(root.join("sub/deep")).unwrap();
+            fs::create_dir_all(root.join("src")).unwrap();
             fs::write(root.join("sub/AGENTS.md"), "sub rules").unwrap();
             fs::create_dir_all(root.join(".cursor/rules")).unwrap();
             fs::write(
@@ -205,6 +264,26 @@ mod tests {
                 attach: Attach(config),
                 next: 0,
             }
+        }
+
+        /// A new process over the same workspace: nothing remembered.
+        fn restart(&mut self) {
+            let root = self.ctx.cwd().to_path_buf();
+            self.ctx = SessionState::new().ctx(&SessionId::from("sess_1"), &root, "context_files");
+        }
+
+        async fn turn_start(&self, messages: &[Message]) {
+            let turn = TurnId::from("turn_1");
+            Resync
+                .call(
+                    &mut HookEvent::TurnStart {
+                        turn: &turn,
+                        messages,
+                    },
+                    &self.ctx,
+                )
+                .await
+                .unwrap();
         }
 
         /// Run one bash call through both hooks and return what the model reads.
@@ -297,6 +376,58 @@ mod tests {
         let outside = fixture.dir.path().parent().unwrap().join("other/AGENTS.md");
         let command = format!("cat {}", outside.display());
         assert_eq!(fixture.run(&command, "x").await, "x");
+    }
+
+    #[tokio::test]
+    async fn a_resumed_session_does_not_attach_what_the_transcript_already_shows() {
+        let mut fixture = Fixture::new(serde_json::json!({}));
+        let first = fixture.run("ls sub/deep", "out").await;
+        assert!(first.contains("[sub/AGENTS.md]"));
+        let transcript = [
+            Message::user("go"),
+            Message::Tool {
+                tool_call_id: CallId::new("call_1"),
+                content: first,
+            },
+        ];
+
+        // A new process: empty per-session state, the same transcript.
+        fixture.restart();
+        fixture.turn_start(&transcript).await;
+        assert_eq!(fixture.run("ls sub/deep", "out").await, "out");
+    }
+
+    #[tokio::test]
+    async fn a_file_no_longer_in_the_transcript_is_attached_again() {
+        let mut fixture = Fixture::new(serde_json::json!({}));
+        assert!(
+            fixture
+                .run("ls sub/deep", "out")
+                .await
+                .contains("[sub/AGENTS.md]")
+        );
+        // The output that carried it was dropped from the context.
+        fixture.turn_start(&[Message::user("go")]).await;
+        assert!(
+            fixture
+                .run("ls sub/deep", "out")
+                .await
+                .contains("[sub/AGENTS.md]")
+        );
+    }
+
+    #[test]
+    fn only_labels_naming_real_files_after_a_break_count_as_attached() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.md"), "a").unwrap();
+        let content = "out\n\n<context_files>\n[a.md]\nbody\n[missing.md]\n\n[a.md]\n[truncated: shown 1 of 2 bytes; read a.md for the rest]\n\n</context_files>\n[a.md]\n";
+        let messages = [Message::Tool {
+            tool_call_id: CallId::new("c"),
+            content: content.to_owned(),
+        }];
+        let shown = attached_in(&messages, dir.path());
+        assert_eq!(shown, HashSet::from([dir.path().join("a.md")]));
+        assert!(attached_in(&[Message::user("[a.md]")], dir.path()).is_empty());
     }
 
     #[tokio::test]

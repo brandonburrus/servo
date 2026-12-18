@@ -13,6 +13,8 @@ mod prompt;
 mod rules;
 
 use std::path::{Component, Path};
+
+use crate::files::Limits;
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -28,6 +30,10 @@ const DEFAULT_FILES: [&str; 5] = [
     "CONTEXT.md",
     ".github/copilot-instructions.md",
 ];
+/// One file's share of the prompt, in the spec's `bytes / 4` tokens.
+pub(crate) const DEFAULT_MAX_TOKENS: usize = 1500;
+/// A second bound for files of very short lines, which few tokens can still make long.
+pub(crate) const DEFAULT_MAX_LINES: usize = 500;
 const DEFAULT_RULE_DIRECTORY: &str = ".cursor/rules";
 const DEFAULT_INSTRUCTION_DIRECTORY: &str = ".github/instructions";
 
@@ -56,6 +62,7 @@ impl Plugin for ContextFiles {
             registry.prompt(Arc::new(prompt::Rules(Arc::clone(&config))));
         }
         if config.read_nested || config.has_rules() {
+            registry.hook(Arc::new(hooks::Resync));
             registry.hook(Arc::new(hooks::Track));
             registry.hook(Arc::new(hooks::Attach(config)));
         }
@@ -69,6 +76,8 @@ impl Plugin for ContextFiles {
 struct Settings {
     files: Option<Vec<String>>,
     read_nested: Option<bool>,
+    max_context_read_tokens: Option<usize>,
+    max_context_read_lines: Option<usize>,
     rule_files: Directories,
     instruction_files: Directories,
 }
@@ -112,6 +121,8 @@ pub(crate) struct Config {
     /// The entries of `files` with no `/`: the names that can also sit in a subdirectory.
     pub(crate) nested_names: Vec<String>,
     pub(crate) read_nested: bool,
+    /// How much of any one file is read into the prompt or an attachment.
+    pub(crate) limits: Limits,
     pub(crate) rule_directories: Vec<String>,
     pub(crate) instruction_directories: Vec<String>,
 }
@@ -132,10 +143,21 @@ impl Config {
             .filter(|file| !file.contains('/'))
             .cloned()
             .collect();
+        let tokens = at_least_one(
+            "max_context_read_tokens",
+            settings
+                .max_context_read_tokens
+                .unwrap_or(DEFAULT_MAX_TOKENS),
+        )?;
+        let lines = at_least_one(
+            "max_context_read_lines",
+            settings.max_context_read_lines.unwrap_or(DEFAULT_MAX_LINES),
+        )?;
         Ok(Self {
             files,
             nested_names,
             read_nested: settings.read_nested.unwrap_or(true),
+            limits: Limits::new(tokens, lines),
             rule_directories: settings
                 .rule_files
                 .resolve("rule_files", DEFAULT_RULE_DIRECTORY)?,
@@ -148,6 +170,16 @@ impl Config {
     pub(crate) fn has_rules(&self) -> bool {
         !self.rule_directories.is_empty() || !self.instruction_directories.is_empty()
     }
+}
+
+/// A limit of zero would show the model nothing and say nothing about why.
+fn at_least_one(key: &str, value: usize) -> Result<usize> {
+    if value == 0 {
+        return Err(Error::Invalid(format!(
+            "plugin settings: `{key}` must be at least 1"
+        )));
+    }
+    Ok(value)
 }
 
 /// A configured path must stay inside the workspace: it names a file the model is
@@ -201,6 +233,8 @@ mod tests {
             ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md"]
         );
         assert!(resolved.read_nested);
+        assert_eq!(resolved.limits, Limits::new(1500, 500));
+        assert_eq!(resolved.limits.bytes, 6000);
         assert_eq!(resolved.rule_directories, [".cursor/rules"]);
         assert_eq!(resolved.instruction_directories, [".github/instructions"]);
     }
@@ -214,7 +248,7 @@ mod tests {
             .map(|prompt| prompt.contribution().id())
             .collect();
         assert_eq!(ids, ["files", "rules"]);
-        assert_eq!(contributions.hooks().len(), 2);
+        assert_eq!(contributions.hooks().len(), 3);
     }
 
     #[test]
@@ -255,6 +289,36 @@ mod tests {
             let error = registered(bad).unwrap_err().to_string();
             assert!(error.contains("plugin settings"), "{error}");
         }
+    }
+
+    #[test]
+    fn the_read_limits_are_configurable_and_must_be_positive() {
+        let resolved = Config::resolve(
+            serde_json::from_value(json!({
+                "max_context_read_tokens": 100,
+                "max_context_read_lines": 10,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            resolved.limits,
+            Limits {
+                bytes: 400,
+                lines: 10
+            }
+        );
+        for bad in [
+            json!({ "max_context_read_tokens": 0 }),
+            json!({ "max_context_read_lines": 0 }),
+        ] {
+            let error = registered(bad).unwrap_err().to_string();
+            assert!(error.contains("must be at least 1"), "{error}");
+        }
+        let error = registered(json!({ "max_context_read_tokens": -5 }))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("plugin settings"), "{error}");
     }
 
     #[test]

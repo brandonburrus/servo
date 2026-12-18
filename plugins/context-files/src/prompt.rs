@@ -30,7 +30,7 @@ impl PromptContribution for RootFiles {
 
     fn render(&self, env: &PromptEnv) -> Option<String> {
         let root = Path::new(&env.workspace_root);
-        let found = files::root_files(root, &self.0.files);
+        let found = files::root_files(root, &self.0.files, self.0.limits);
         let nested = files::has_nested(root, &self.0.nested_names);
         if found.is_empty() && !nested {
             return None;
@@ -77,7 +77,7 @@ impl PromptContribution for Rules {
             .iter()
             .filter(|rule| matches!(rule.mode, Mode::Always))
         {
-            out.push_str(&section(&rule.path, &files::cap(&rule.body)));
+            out.push_str(&section(&rule.path, &files::cap(&rule.body, self.0.limits)));
         }
         let listed: Vec<String> = rules
             .iter()

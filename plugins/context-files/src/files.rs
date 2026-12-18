@@ -6,9 +6,31 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// 1500 tokens at the spec's `bytes / 4` estimate, so one file cannot crowd the
-/// system prompt out of the context window.
-pub(crate) const MAX_FILE_BYTES: usize = 6000;
+/// How much of one file the model is shown: the spec's `bytes / 4` token
+/// estimate, and a line count, whichever is hit first.
+///
+/// One file cannot crowd the system prompt out of the context window, and a file
+/// of very short lines cannot either.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Limits {
+    pub(crate) bytes: usize,
+    pub(crate) lines: usize,
+}
+
+impl Limits {
+    pub(crate) fn new(tokens: usize, lines: usize) -> Self {
+        Self {
+            bytes: tokens.saturating_mul(4),
+            lines,
+        }
+    }
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self::new(crate::DEFAULT_MAX_TOKENS, crate::DEFAULT_MAX_LINES)
+    }
+}
 
 /// Directory entries the startup scan reads before it gives up. A bound rather than
 /// a depth limit: a shallow monorepo and a deep one both stay cheap. Past it the
@@ -17,7 +39,7 @@ const SCAN_LIMIT: usize = 20_000;
 
 const SKIPPED_DIRS: [&str; 2] = ["target", "node_modules"];
 
-/// Up to [`MAX_FILE_BYTES`] of a text, and how long the whole of it is.
+/// The start of a text within [`Limits`], and how long the whole of it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Excerpt {
     pub(crate) text: String,
@@ -39,23 +61,33 @@ impl Excerpt {
     }
 }
 
-/// Cap a text already in memory, cutting on a character boundary.
-pub(crate) fn cap(text: &str) -> Excerpt {
-    let mut end = text.len().min(MAX_FILE_BYTES);
+/// Cap a text already in memory, cutting on a line and a character boundary.
+pub(crate) fn cap(text: &str, limits: Limits) -> Excerpt {
+    Excerpt {
+        text: clip(text, limits),
+        total: text.len() as u64,
+    }
+}
+
+/// The first `limits.lines` lines of `text`, then at most `limits.bytes` bytes of
+/// those, cut on a character boundary.
+fn clip(text: &str, limits: Limits) -> String {
+    let mut end = 0;
+    for line in text.split_inclusive('\n').take(limits.lines) {
+        end += line.len();
+    }
+    end = end.min(limits.bytes);
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    Excerpt {
-        text: text[..end].to_owned(),
-        total: text.len() as u64,
-    }
+    text[..end].to_owned()
 }
 
 /// The start of a file, or `None` when it is missing, not a file, or not text.
 ///
 /// Only the capped prefix is read, so a multi-gigabyte `AGENTS.md` costs what a
 /// small one does.
-pub(crate) fn excerpt(path: &Path) -> Option<Excerpt> {
+pub(crate) fn excerpt(path: &Path, limits: Limits) -> Option<Excerpt> {
     let file = File::open(path).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() {
@@ -64,25 +96,29 @@ pub(crate) fn excerpt(path: &Path) -> Option<Excerpt> {
     let total = meta.len();
     // Four spare bytes so a character straddling the cap decodes whole or is cut.
     let mut bytes = Vec::new();
-    file.take(MAX_FILE_BYTES as u64 + 4)
+    file.take(limits.bytes as u64 + 4)
         .read_to_end(&mut bytes)
         .ok()?;
     if bytes.contains(&0) {
         return None;
     }
-    if total <= MAX_FILE_BYTES as u64 {
+    if total <= limits.bytes as u64 {
         let text = String::from_utf8(bytes).ok()?;
-        return Some(Excerpt { text, total });
+        return Some(Excerpt {
+            text: clip(&text, limits),
+            total,
+        });
     }
-    bytes.truncate(MAX_FILE_BYTES);
+    bytes.truncate(limits.bytes);
     let valid = match std::str::from_utf8(&bytes) {
         Ok(_) => bytes.len(),
         Err(error) if error.error_len().is_none() => error.valid_up_to(),
         Err(_) => return None,
     };
     bytes.truncate(valid);
+    let text = String::from_utf8(bytes).ok()?;
     Some(Excerpt {
-        text: String::from_utf8(bytes).ok()?,
+        text: clip(&text, limits),
         total,
     })
 }
@@ -92,7 +128,7 @@ pub(crate) fn excerpt(path: &Path) -> Option<Excerpt> {
 /// A file reached twice is shown once: a `CLAUDE.md` that is a symlink to
 /// `AGENTS.md` is one file, and two different files with the same text are one
 /// instruction, not two.
-pub(crate) fn root_files(root: &Path, names: &[String]) -> Vec<(String, Excerpt)> {
+pub(crate) fn root_files(root: &Path, names: &[String], limits: Limits) -> Vec<(String, Excerpt)> {
     let mut paths = HashSet::new();
     let mut texts = HashSet::new();
     let mut found = Vec::new();
@@ -104,7 +140,7 @@ pub(crate) fn root_files(root: &Path, names: &[String]) -> Vec<(String, Excerpt)
         if !paths.insert(canonical) {
             continue;
         }
-        let Some(excerpt) = excerpt(&path) else {
+        let Some(excerpt) = excerpt(&path, limits) else {
             continue;
         };
         if excerpt.text.trim().is_empty() || !texts.insert(excerpt.text.clone()) {
@@ -196,7 +232,7 @@ mod tests {
     fn a_short_file_is_read_whole() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("AGENTS.md"), "be brief\n").unwrap();
-        let excerpt = excerpt(&dir.path().join("AGENTS.md")).unwrap();
+        let excerpt = excerpt(&dir.path().join("AGENTS.md"), Limits::default()).unwrap();
         assert_eq!(excerpt.total, 9);
         assert_eq!(excerpt.render("AGENTS.md"), "be brief");
     }
@@ -205,8 +241,8 @@ mod tests {
     fn a_long_file_is_cut_with_a_footer_naming_it() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("AGENTS.md"), "x".repeat(7000)).unwrap();
-        let excerpt = excerpt(&dir.path().join("AGENTS.md")).unwrap();
-        assert_eq!(excerpt.text.len(), MAX_FILE_BYTES);
+        let excerpt = excerpt(&dir.path().join("AGENTS.md"), Limits::default()).unwrap();
+        assert_eq!(excerpt.text.len(), Limits::default().bytes);
         let shown = excerpt.render("AGENTS.md");
         assert!(
             shown.ends_with("[truncated: shown 6000 of 7000 bytes; read AGENTS.md for the rest]")
@@ -219,20 +255,75 @@ mod tests {
         // 'é' is two bytes, so a cap at an odd offset lands inside one.
         let text = format!("a{}", "é".repeat(4000));
         fs::write(dir.path().join("AGENTS.md"), &text).unwrap();
-        let excerpt = excerpt(&dir.path().join("AGENTS.md")).unwrap();
-        assert!(excerpt.text.len() <= MAX_FILE_BYTES);
+        let excerpt = excerpt(&dir.path().join("AGENTS.md"), Limits::default()).unwrap();
+        assert!(excerpt.text.len() <= Limits::default().bytes);
         assert!(excerpt.text.ends_with('é'));
-        let capped = cap(&text);
+        let capped = cap(&text, Limits::default());
         assert_eq!(capped, excerpt);
+    }
+
+    #[test]
+    fn the_token_limit_sets_the_byte_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("AGENTS.md"), "z".repeat(1000)).unwrap();
+        let limits = Limits::new(50, 500);
+        let excerpt = excerpt(&dir.path().join("AGENTS.md"), limits).unwrap();
+        assert_eq!(excerpt.text.len(), 200);
+        assert!(
+            excerpt
+                .render("AGENTS.md")
+                .contains("shown 200 of 1000 bytes")
+        );
+    }
+
+    #[test]
+    fn the_line_limit_cuts_a_file_of_short_lines_before_the_token_limit_does() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("AGENTS.md"), "a\n".repeat(100)).unwrap();
+        let excerpt = excerpt(&dir.path().join("AGENTS.md"), Limits::new(1500, 10)).unwrap();
+        assert_eq!(excerpt.text.lines().count(), 10);
+        assert_eq!(excerpt.total, 200);
+        assert!(
+            excerpt
+                .render("AGENTS.md")
+                .contains("[truncated: shown 20 of 200 bytes")
+        );
+        let capped = cap(&"b\n".repeat(100), Limits::new(1500, 3));
+        assert_eq!(capped.text, "b\nb\nb\n");
+    }
+
+    #[test]
+    fn a_file_within_both_limits_is_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("AGENTS.md"), "one\ntwo\n").unwrap();
+        let excerpt = excerpt(&dir.path().join("AGENTS.md"), Limits::new(1, 2)).unwrap();
+        assert_eq!(excerpt.text, "one\n");
+        let whole = excerpt_of("one\ntwo\n", Limits::new(100, 2));
+        assert_eq!(whole.text, "one\ntwo\n");
+        assert_eq!(whole.render("x"), "one\ntwo");
+    }
+
+    fn excerpt_of(text: &str, limits: Limits) -> Excerpt {
+        cap(text, limits)
     }
 
     #[test]
     fn binary_and_missing_files_are_not_context() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("AGENTS.md"), [0xff, 0xfe, 0x00, 0x01]).unwrap();
-        assert_eq!(excerpt(&dir.path().join("AGENTS.md")), None);
-        assert_eq!(excerpt(&dir.path().join("CLAUDE.md")), None);
-        assert_eq!(excerpt(dir.path()), None, "a directory is not a file");
+        assert_eq!(
+            excerpt(&dir.path().join("AGENTS.md"), Limits::default()),
+            None
+        );
+        assert_eq!(
+            excerpt(&dir.path().join("CLAUDE.md"), Limits::default()),
+            None
+        );
+        assert_eq!(
+            excerpt(dir.path(), Limits::default()),
+            None,
+            "a directory is not a file"
+        );
     }
 
     #[test]
@@ -251,6 +342,7 @@ mod tests {
                 "CONTEXT.md",
                 "MISSING.md",
             ]),
+            Limits::default(),
         );
         let labels: Vec<&str> = found.iter().map(|(label, _)| label.as_str()).collect();
         assert_eq!(labels, ["AGENTS.md", "CONTEXT.md"]);
@@ -260,7 +352,7 @@ mod tests {
     fn an_empty_file_contributes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("AGENTS.md"), "  \n").unwrap();
-        assert!(root_files(dir.path(), &names(&["AGENTS.md"])).is_empty());
+        assert!(root_files(dir.path(), &names(&["AGENTS.md"]), Limits::default()).is_empty());
     }
 
     #[test]

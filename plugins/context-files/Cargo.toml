@@ -14,7 +14,6 @@ async-trait.workspace = true
 globset.workspace = true
 serde.workspace = true
 servo-agent-sdk.workspace = true
-shlex.workspace = true
 
 [lints]
 workspace = true
