@@ -206,10 +206,9 @@ fn inspect_prompt(json: bool) -> ExitCode {
             ),
         }
     } else {
+        // The report already ends with the budget warning, so saying it here too
+        // would print it twice on a terminal.
         print!("{}", inspect::human(&prompt, &tools));
-        if let Some(warning) = app::budget_warning(&prompt) {
-            eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
-        }
         ExitCode::SUCCESS
     }
 }
