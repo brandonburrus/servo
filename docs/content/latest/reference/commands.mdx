@@ -31,6 +31,14 @@ through the interactive terminal session surface.
 | [`servo config`](/reference/commands/config/) | List, read, set, unset, or edit keys in the user config file |
 | [`servo help`](/reference/help/) | Show root help, or the help for one command |
 
+## Aliases
+
+Wherever a command lists, `list` works as well as `ls`: `servo session list`,
+`servo skill list`, `servo plugin list`, `servo secret list`, and `servo config list`.
+`servo secret rm` also answers to `remove` and `delete`. Each command's help names its
+aliases, and `servo help <command> <alias>` opens the page of the spelling it stands
+for. The slash commands that list take `list` too.
+
 ## Related
 
 - [Installation](/docs/install/)
