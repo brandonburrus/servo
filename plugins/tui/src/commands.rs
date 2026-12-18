@@ -9,10 +9,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, CommandDoc, CreateOpts, Error,
-    FrontendServices, ListFilter, NetworkGrant, PickItem, PluginApply, PluginContributionsListing,
-    PluginListing, PluginToggle, ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget,
-    SessionHandle, SlashCommand,
+    ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, CommandDoc, ConfigApply,
+    ConfigChange, ConfigEntry, CreateOpts, Error, FrontendServices, ListFilter, NetworkGrant,
+    PickItem, PluginApply, PluginContributionsListing, PluginListing, PluginToggle, ReasoningInfo,
+    ReloadReport, Result, ResumeOpts, ResumeTarget, SessionHandle, SlashCommand,
 };
 
 use crate::frontend::here;
@@ -29,6 +29,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(Effort),
         Arc::new(Reload),
         Arc::new(Plugin),
+        Arc::new(Config),
         Arc::new(Quit),
     ]
 }
@@ -78,7 +79,7 @@ impl SlashCommand for Help {
 /// reads or changes it, then the way out. A command a plugin registers is none of
 /// these, so it keeps its registered place after them rather than being sorted
 /// among them by a name this file does not own.
-const LISTED: [&str; 10] = [
+const LISTED: [&str; 11] = [
     "new",
     "resume",
     "model",
@@ -87,6 +88,7 @@ const LISTED: [&str; 10] = [
     "effort",
     "reload",
     "plugin",
+    "config",
     "help",
     "quit",
 ];
@@ -1042,6 +1044,131 @@ fn toggle_markdown(toggle: &PluginToggle) -> String {
     text
 }
 
+/// `/config`: read and write keys of the user config file.
+struct Config;
+
+#[async_trait]
+impl SlashCommand for Config {
+    fn name(&self) -> &str {
+        "config"
+    }
+
+    fn usage(&self) -> &str {
+        "[ls | get <key> | set <key> <value> | unset <key>]"
+    }
+
+    fn summary(&self) -> &str {
+        "List the user config, or read, set, or unset one key"
+    }
+
+    fn details(&self) -> &str {
+        "It reads and writes the user config file only (`~/.servo/config.json`, or \
+         `$SERVO_CONFIG`), never a project `.servo.json`. With no argument, `ls`, or \
+         `list` it lists every key that file sets. `get` prints one key's value. `set` \
+         takes the rest of the line after the key as the value, read as JSON when it \
+         parses and as text otherwise; `unset` removes the key. A write is validated \
+         first and refused without touching the file. It says when the change applies \
+         (after `/reload`, in the next session, or after a restart) and never applies \
+         it to the running session. A key is one word: a quoted key segment holding a \
+         space is split at the space."
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let manager = services.manager();
+        let (verb, rest) = first_word(args);
+        let (key, value) = first_word(rest);
+        match (verb, key, value) {
+            ("" | "ls" | "list", "", "") => {
+                let entries = manager.config_list()?;
+                services.print(&config_markdown(&entries));
+            }
+            ("get", key, "") if !key.is_empty() => {
+                // A string reads as the text it is; anything else as the JSON
+                // `set` would take back.
+                services.print(&match manager.config_get(key)? {
+                    Some(serde_json::Value::String(text)) => format!("`{key}` is set to `{text}`"),
+                    Some(value) => format!("`{key}` is set to `{value}`"),
+                    None => format!("The user config does not set `{key}`"),
+                });
+            }
+            ("set", key, value) if !value.is_empty() => {
+                let change = manager.config_set(key, value)?;
+                services.print(&change_markdown(&change, "Set", "already holds that value"));
+            }
+            ("unset", key, "") if !key.is_empty() => {
+                let change = manager.config_unset(key)?;
+                services.print(&change_markdown(&change, "Removed", "was not set"));
+            }
+            _ => {
+                return Err(Error::Invalid(
+                    "usage: `/config`, `/config ls`, `/config get <key>`, \
+                     `/config set <key> <value>`, or `/config unset <key>`"
+                        .to_owned(),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The user config's leaves as `/config ls` reads them.
+fn config_markdown(entries: &[ConfigEntry]) -> String {
+    if entries.is_empty() {
+        return "The user config sets nothing".to_owned();
+    }
+    let mut text = String::from("| Key | Value |\n| - | - |\n");
+    for entry in entries {
+        let _ = writeln!(
+            text,
+            "| `{}` | `{}` |",
+            cell(&entry.key),
+            cell(&entry.value.to_string())
+        );
+    }
+    text
+}
+
+/// What `/config set` or `/config unset` wrote and when it applies, in the
+/// words `servo config` uses. A write that changed nothing is one line: there is
+/// nothing to apply.
+fn change_markdown(change: &ConfigChange, verb: &str, unchanged: &str) -> String {
+    if !change.changed {
+        return format!("`{}` {unchanged}", change.key);
+    }
+    let mut text = format!("**{verb} `{}`**\n\n", change.key);
+    match &change.config_path {
+        Some(path) => {
+            let _ = writeln!(text, "- Config: wrote `{path}`");
+        }
+        None => text.push_str("- Config: no path was reported\n"),
+    }
+    let _ = writeln!(text, "- Applies: {}", change.apply.as_str());
+    match change.apply {
+        ConfigApply::Reload => {
+            text.push_str("\nRun `/reload` to pick it up in this session.");
+        }
+        ConfigApply::NextSession => {
+            text.push_str("\nIt applies to the next session (`/new` or `/resume`).");
+        }
+        ConfigApply::Restart => {
+            text.push_str("\nRestart servo for it to take effect.");
+        }
+    }
+    text
+}
+
+/// The first whitespace-separated word of `text` and the rest of it, trimmed.
+fn first_word(text: &str) -> (&str, &str) {
+    let text = text.trim();
+    text.split_once(char::is_whitespace)
+        .map_or((text, ""), |(word, rest)| (word, rest.trim()))
+}
+
 /// `/quit`: leave, closing the session the way a finished turn does.
 struct Quit;
 
@@ -1835,6 +1962,7 @@ mod tests {
                 "/effort",
                 "/reload",
                 "/plugin",
+                "/config",
                 "/help",
                 "/quit"
             ]
@@ -2792,6 +2920,740 @@ mod tests {
         let said = surface.said();
         assert!(said[2].contains("enabled"), "{}", said[2]);
         assert!(said[2].contains("Run `/reload`"), "{}", said[2]);
+    }
+
+    /// A manager over a user config: it lists `entries`, answers a `get` with
+    /// `value`, answers every write with `change` under the key it was given, or
+    /// refuses every config call with `refusal`; either way it remembers the call.
+    struct ConfigManager {
+        entries: Vec<ConfigEntry>,
+        value: Option<serde_json::Value>,
+        change: ConfigChange,
+        refusal: Option<String>,
+        calls: Mutex<Vec<ConfigCall>>,
+    }
+
+    /// One config call a manager was asked to make, with what it was handed.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum ConfigCall {
+        List,
+        Get(String),
+        Set(String, String),
+        Unset(String),
+    }
+
+    impl ConfigManager {
+        /// A user config that sets nothing, where a write changes the file and
+        /// applies after `/reload`.
+        fn new() -> Self {
+            Self {
+                entries: Vec::new(),
+                value: None,
+                change: written(ConfigApply::Reload),
+                refusal: None,
+                calls: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn calls(&self) -> Vec<ConfigCall> {
+            self.calls
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        /// Remember `call`, then refuse it when this manager refuses everything.
+        fn record(&self, call: ConfigCall) -> Result<()> {
+            self.calls
+                .lock()
+                .expect("the record is not poisoned")
+                .push(call);
+            match &self.refusal {
+                Some(refusal) => Err(Error::Invalid(refusal.clone())),
+                None => Ok(()),
+            }
+        }
+
+        fn changed(&self, key: &str) -> ConfigChange {
+            ConfigChange {
+                key: key.to_owned(),
+                ..self.change.clone()
+            }
+        }
+    }
+
+    #[async_trait]
+    impl SessionManager for ConfigManager {
+        async fn create(&self, _: CreateOpts) -> Result<servo_agent_sdk::Opened> {
+            Err(Error::Other("this manager opens nothing".into()))
+        }
+
+        async fn resume(&self, _: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+            Err(Error::Other("this manager resumes nothing".into()))
+        }
+
+        async fn list(&self, _: ListFilter) -> Result<servo_agent_sdk::Listing> {
+            Ok(servo_agent_sdk::Listing::default())
+        }
+
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
+            Ok(())
+        }
+
+        fn config_list(&self) -> Result<Vec<ConfigEntry>> {
+            self.record(ConfigCall::List)?;
+            Ok(self.entries.clone())
+        }
+
+        fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>> {
+            self.record(ConfigCall::Get(key.to_owned()))?;
+            Ok(self.value.clone())
+        }
+
+        fn config_set(&self, key: &str, value: &str) -> Result<ConfigChange> {
+            self.record(ConfigCall::Set(key.to_owned(), value.to_owned()))?;
+            Ok(self.changed(key))
+        }
+
+        fn config_unset(&self, key: &str) -> Result<ConfigChange> {
+            self.record(ConfigCall::Unset(key.to_owned()))?;
+            Ok(self.changed(key))
+        }
+    }
+
+    /// A write that changed the user config at its usual path.
+    fn written(apply: ConfigApply) -> ConfigChange {
+        ConfigChange {
+            key: String::new(),
+            config_path: Some("/home/me/.servo/config.json".to_owned()),
+            changed: true,
+            apply,
+        }
+    }
+
+    fn entry(key: &str, value: serde_json::Value) -> ConfigEntry {
+        ConfigEntry {
+            key: key.to_owned(),
+            value,
+        }
+    }
+
+    /// `/help config` says how the command is typed, that it touches the user
+    /// config file and no other, that a refused write leaves the file alone, and
+    /// that it says when a change applies instead of applying it.
+    #[test]
+    fn help_for_config_names_the_one_file_it_writes_and_when_a_change_applies() {
+        let docs = crate::surface::listed(&builtins());
+        let said = explained(&docs, "config");
+        assert!(
+            said.starts_with("**`/config [ls | get <key> | set <key> <value> | unset <key>]`**"),
+            "{said}"
+        );
+        for promised in [
+            "`~/.servo/config.json`",
+            "`$SERVO_CONFIG`",
+            "never a project `.servo.json`",
+            "validated first and refused without touching the file",
+            "never applies it to the running session",
+            "a quoted key segment holding a space is split",
+        ] {
+            assert!(said.contains(promised), "{promised}: {said}");
+        }
+    }
+
+    /// `/config` with nothing after it lists every leaf the user config file
+    /// sets: the key as it is typed and the value as compact JSON, both as code.
+    #[tokio::test]
+    async fn config_lists_each_key_the_user_config_sets_with_its_value() {
+        let manager = Arc::new(ConfigManager {
+            entries: vec![
+                entry("model.default", serde_json::json!("a/b")),
+                entry("bash.env_strip", serde_json::json!(["A", "B"])),
+                entry(
+                    r#"providers.o.models."gpt-4.1".context_window"#,
+                    serde_json::json!(1000),
+                ),
+            ],
+            ..ConfigManager::new()
+        });
+        let surface = Said::over(manager.clone());
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        config
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("the listing runs");
+
+        assert_eq!(
+            surface.said(),
+            vec![
+                "| Key | Value |\n| - | - |\n\
+                 | `model.default` | `\"a/b\"` |\n\
+                 | `bash.env_strip` | `[\"A\",\"B\"]` |\n\
+                 | `providers.o.models.\"gpt-4.1\".context_window` | `1000` |\n"
+                    .to_owned()
+            ]
+        );
+        assert_eq!(manager.calls(), vec![ConfigCall::List]);
+    }
+
+    /// `ls` and `list` are other ways to ask for the same listing.
+    #[tokio::test]
+    async fn config_ls_and_list_list_the_same_keys_as_a_bare_config() {
+        let manager = Arc::new(ConfigManager {
+            entries: vec![entry("model.default", serde_json::json!("a/b"))],
+            ..ConfigManager::new()
+        });
+        let surface = Said::over(manager.clone());
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        for args in ["", "ls", "  list  "] {
+            config
+                .run(args, &surface, Fake::ready())
+                .await
+                .unwrap_or_else(|error| panic!("`/config {args}` lists: {error}"));
+        }
+
+        let said = surface.said();
+        assert_eq!(said.len(), 3, "{said:?}");
+        assert_eq!(said[1], said[0], "`ls` is the bare listing");
+        assert_eq!(said[2], said[0], "`list` is the bare listing");
+        assert_eq!(
+            manager.calls(),
+            vec![ConfigCall::List, ConfigCall::List, ConfigCall::List]
+        );
+    }
+
+    /// A user config that cannot be read is the command's failure, said in the
+    /// manager's words, and no listing is drawn in its place.
+    #[tokio::test]
+    async fn config_list_surfaces_a_user_config_that_cannot_be_read() {
+        let surface = Said::over(Arc::new(ConfigManager {
+            refusal: Some("the user config is not valid JSON".to_owned()),
+            ..ConfigManager::new()
+        }));
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        let error = config
+            .run("ls", &surface, Fake::ready())
+            .await
+            .expect_err("an unreadable config is an error");
+
+        assert!(
+            error
+                .to_string()
+                .contains("the user config is not valid JSON"),
+            "{error}"
+        );
+        assert!(surface.said().is_empty(), "{:?}", surface.said());
+    }
+
+    /// A user config that sets nothing is said in a sentence rather than drawn
+    /// as a table with no rows. No path is known from a listing, so none is named.
+    #[tokio::test]
+    async fn config_list_of_a_user_config_that_sets_nothing_says_so() {
+        let surface = Said::over(Arc::new(ConfigManager::new()));
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        config
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("an empty listing is not an error");
+
+        assert_eq!(
+            surface.said(),
+            vec!["The user config sets nothing".to_owned()]
+        );
+    }
+
+    /// A `|` in a value is part of its cell, not the border after it, so a value
+    /// that holds one does not split the row into a third column.
+    #[tokio::test]
+    async fn config_list_keeps_a_pipe_in_a_value_inside_its_cell() {
+        let surface = Said::over(Arc::new(ConfigManager {
+            entries: vec![entry("tui.separator", serde_json::json!("a|b"))],
+            ..ConfigManager::new()
+        }));
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        config
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("the listing runs");
+
+        let palette = servo_agent_sdk::palette::Palette::new(true, false, false);
+        let said = surface.said();
+        let lines = crate::markdown::render(&said[0], 160, crate::markdown::Chrome::new(&palette));
+        let rows: Vec<String> = lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
+        let row = rows
+            .iter()
+            .find(|row| row.contains("tui.separator"))
+            .expect("a row for the key");
+        assert!(
+            row.contains("\"a|b\""),
+            "the value stays whole in its cell: {rows:#?}"
+        );
+    }
+
+    /// `get` says the value the user config holds at a key, a string as the text
+    /// it is rather than with JSON's quotes around it.
+    #[tokio::test]
+    async fn config_get_says_a_string_value_without_its_quotes() {
+        let manager = Arc::new(ConfigManager {
+            value: Some(serde_json::json!("a/b")),
+            ..ConfigManager::new()
+        });
+        let surface = Said::over(manager.clone());
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        config
+            .run("get model.default", &surface, Fake::ready())
+            .await
+            .expect("reading a key is not an error");
+
+        assert_eq!(
+            surface.said(),
+            vec!["`model.default` is set to `a/b`".to_owned()]
+        );
+        assert_eq!(
+            manager.calls(),
+            vec![ConfigCall::Get("model.default".to_owned())]
+        );
+    }
+
+    /// Any value that is not a string is said as compact JSON, so a list or a
+    /// number reads the way it would be typed back to `set`.
+    #[tokio::test]
+    async fn config_get_says_any_other_value_as_compact_json() {
+        let surface = Said::over(Arc::new(ConfigManager {
+            value: Some(serde_json::json!({"strip": ["A", "B"], "on": true})),
+            ..ConfigManager::new()
+        }));
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        config
+            .run("get bash", &surface, Fake::ready())
+            .await
+            .expect("reading a key is not an error");
+
+        assert_eq!(
+            surface.said(),
+            vec!["`bash` is set to `{\"on\":true,\"strip\":[\"A\",\"B\"]}`".to_owned()]
+        );
+    }
+
+    /// A key the user config file does not set is said to be unset there rather
+    /// than shown as `null`: the merged config may still give it a value.
+    #[tokio::test]
+    async fn config_get_of_a_key_the_user_config_does_not_set_says_so() {
+        let surface = Said::over(Arc::new(ConfigManager::new()));
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        config
+            .run("get model.default", &surface, Fake::ready())
+            .await
+            .expect("an unset key is not an error");
+
+        assert_eq!(
+            surface.said(),
+            vec!["The user config does not set `model.default`".to_owned()]
+        );
+    }
+
+    /// A key the manager refuses to read, such as one this build does not
+    /// know, is the command's failure in the manager's words.
+    #[tokio::test]
+    async fn config_get_surfaces_the_managers_refusal() {
+        let surface = Said::over(Arc::new(ConfigManager {
+            refusal: Some("`nope.key` is not a config key this build reads".to_owned()),
+            ..ConfigManager::new()
+        }));
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        let error = config
+            .run("get nope.key", &surface, Fake::ready())
+            .await
+            .expect_err("an unknown key is refused");
+
+        assert!(
+            error
+                .to_string()
+                .contains("`nope.key` is not a config key this build reads"),
+            "{error}"
+        );
+        assert!(surface.said().is_empty(), "{:?}", surface.said());
+    }
+
+    /// `set` takes the key as the first word after it and the value as the rest
+    /// of the line, so JSON with spaces in it reaches the manager whole.
+    #[tokio::test]
+    async fn config_set_hands_the_manager_the_key_and_the_rest_of_the_line() {
+        let manager = Arc::new(ConfigManager::new());
+        let surface = Said::over(manager.clone());
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        config
+            .run(r#"set bash.env_strip ["A", "B"]"#, &surface, Fake::ready())
+            .await
+            .expect("setting a key is not an error");
+
+        assert_eq!(
+            manager.calls(),
+            vec![ConfigCall::Set(
+                "bash.env_strip".to_owned(),
+                r#"["A", "B"]"#.to_owned()
+            )]
+        );
+    }
+
+    /// The spaces around the key and the value are the line's, not the value's,
+    /// while the spaces inside the value are kept as they were typed.
+    #[tokio::test]
+    async fn config_set_trims_the_value_but_keeps_the_spaces_inside_it() {
+        let manager = Arc::new(ConfigManager::new());
+        let surface = Said::over(manager.clone());
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        config
+            .run(
+                "  set   model.default    a   spaced  value   ",
+                &surface,
+                Fake::ready(),
+            )
+            .await
+            .expect("setting a key is not an error");
+
+        assert_eq!(
+            manager.calls(),
+            vec![ConfigCall::Set(
+                "model.default".to_owned(),
+                "a   spaced  value".to_owned()
+            )]
+        );
+    }
+
+    /// A write says which file it wrote and when the change applies, and a
+    /// change a running session picks up on `/reload` says to run it: the
+    /// command itself never reloads the session.
+    #[tokio::test]
+    async fn a_set_that_applies_after_reload_says_to_run_reload() {
+        let surface = Said::over(Arc::new(ConfigManager::new()));
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        config
+            .run("set model.default a/b", &surface, Fake::ready())
+            .await
+            .expect("setting a key is not an error");
+
+        assert_eq!(
+            surface.said(),
+            vec![
+                "**Set `model.default`**\n\n\
+                 - Config: wrote `/home/me/.servo/config.json`\n\
+                 - Applies: after /reload\n\
+                 \nRun `/reload` to pick it up in this session."
+                    .to_owned()
+            ]
+        );
+        assert!(surface.replaced().is_none(), "the session was not reloaded");
+    }
+
+    /// A change only a new session reads says so and names the commands that
+    /// open one, rather than offering a `/reload` that would not pick it up.
+    #[tokio::test]
+    async fn a_set_that_applies_to_the_next_session_says_how_to_open_one() {
+        let surface = Said::over(Arc::new(ConfigManager {
+            change: written(ConfigApply::NextSession),
+            ..ConfigManager::new()
+        }));
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        config
+            .run("set tui.bash_verbosity output", &surface, Fake::ready())
+            .await
+            .expect("setting a key is not an error");
+
+        assert_eq!(
+            surface.said(),
+            vec![
+                "**Set `tui.bash_verbosity`**\n\n\
+                 - Config: wrote `/home/me/.servo/config.json`\n\
+                 - Applies: next session\n\
+                 \nIt applies to the next session (`/new` or `/resume`)."
+                    .to_owned()
+            ]
+        );
+    }
+
+    /// A change read once per process says that only a restart picks it up.
+    #[tokio::test]
+    async fn a_set_that_applies_after_a_restart_says_to_restart() {
+        let surface = Said::over(Arc::new(ConfigManager {
+            change: written(ConfigApply::Restart),
+            ..ConfigManager::new()
+        }));
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        config
+            .run("set telemetry.enabled false", &surface, Fake::ready())
+            .await
+            .expect("setting a key is not an error");
+
+        assert_eq!(
+            surface.said(),
+            vec![
+                "**Set `telemetry.enabled`**\n\n\
+                 - Config: wrote `/home/me/.servo/config.json`\n\
+                 - Applies: restart\n\
+                 \nRestart servo for it to take effect."
+                    .to_owned()
+            ]
+        );
+    }
+
+    /// A key that already held the value leaves the file as it was, says so,
+    /// and offers no step to pick up a change that did not happen.
+    #[tokio::test]
+    async fn a_set_that_changed_nothing_says_the_file_was_already_up_to_date() {
+        let surface = Said::over(Arc::new(ConfigManager {
+            change: ConfigChange {
+                changed: false,
+                ..written(ConfigApply::Reload)
+            },
+            ..ConfigManager::new()
+        }));
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        config
+            .run("set model.default a/b", &surface, Fake::ready())
+            .await
+            .expect("setting a key to what it holds is not an error");
+
+        assert_eq!(
+            surface.said(),
+            vec!["`model.default` already holds that value".to_owned()]
+        );
+    }
+
+    /// A manager that wrote without reporting where says that no path was
+    /// reported rather than naming one it does not have.
+    #[tokio::test]
+    async fn a_set_with_no_reported_path_says_none_was_reported() {
+        let surface = Said::over(Arc::new(ConfigManager {
+            change: ConfigChange {
+                config_path: None,
+                ..written(ConfigApply::Reload)
+            },
+            ..ConfigManager::new()
+        }));
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        config
+            .run("set model.default a/b", &surface, Fake::ready())
+            .await
+            .expect("setting a key is not an error");
+
+        let said = surface.said();
+        assert!(
+            said[0].contains("\n- Config: no path was reported\n"),
+            "{said:?}"
+        );
+    }
+
+    /// A value the user config would not validate with is refused in the
+    /// manager's words, and nothing is reported as written.
+    #[tokio::test]
+    async fn config_set_surfaces_a_value_the_manager_refuses() {
+        let surface = Said::over(Arc::new(ConfigManager {
+            refusal: Some("`sandbox.mode` must be a string; the file was not changed".to_owned()),
+            ..ConfigManager::new()
+        }));
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        let error = config
+            .run("set sandbox.mode 42", &surface, Fake::ready())
+            .await
+            .expect_err("an invalid value is refused");
+
+        assert!(
+            error
+                .to_string()
+                .contains("`sandbox.mode` must be a string; the file was not changed"),
+            "{error}"
+        );
+        assert!(surface.said().is_empty(), "{:?}", surface.said());
+    }
+
+    /// `unset` removes the key from the user config and reports the write the
+    /// way `set` does.
+    #[tokio::test]
+    async fn config_unset_removes_the_key_and_says_when_that_applies() {
+        let manager = Arc::new(ConfigManager::new());
+        let surface = Said::over(manager.clone());
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        config
+            .run("unset model.default", &surface, Fake::ready())
+            .await
+            .expect("removing a key is not an error");
+
+        assert_eq!(
+            manager.calls(),
+            vec![ConfigCall::Unset("model.default".to_owned())]
+        );
+        assert_eq!(
+            surface.said(),
+            vec![
+                "**Removed `model.default`**\n\n\
+                 - Config: wrote `/home/me/.servo/config.json`\n\
+                 - Applies: after /reload\n\
+                 \nRun `/reload` to pick it up in this session."
+                    .to_owned()
+            ]
+        );
+    }
+
+    /// Removing a key the user config did not set changes nothing, and the
+    /// report says the key was not set rather than offering a step to apply it.
+    #[tokio::test]
+    async fn config_unset_of_a_key_that_was_not_set_says_so() {
+        let surface = Said::over(Arc::new(ConfigManager {
+            change: ConfigChange {
+                changed: false,
+                ..written(ConfigApply::NextSession)
+            },
+            ..ConfigManager::new()
+        }));
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        config
+            .run("unset tui.bash_verbosity", &surface, Fake::ready())
+            .await
+            .expect("removing an unset key is not an error");
+
+        assert_eq!(
+            surface.said(),
+            vec!["`tui.bash_verbosity` was not set".to_owned()]
+        );
+    }
+
+    /// A removal the user config would not validate without is refused in the
+    /// manager's words, and nothing is reported as written.
+    #[tokio::test]
+    async fn config_unset_surfaces_a_removal_the_manager_refuses() {
+        let surface = Said::over(Arc::new(ConfigManager {
+            refusal: Some("`nope.key` is not a config key this build reads".to_owned()),
+            ..ConfigManager::new()
+        }));
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        let error = config
+            .run("unset nope.key", &surface, Fake::ready())
+            .await
+            .expect_err("an unknown key is refused");
+
+        assert!(
+            error
+                .to_string()
+                .contains("`nope.key` is not a config key this build reads"),
+            "{error}"
+        );
+        assert!(surface.said().is_empty(), "{:?}", surface.said());
+    }
+
+    /// A write only touches the file and says when it applies, so it is not
+    /// held back by a turn in flight the way `/model` is.
+    #[tokio::test]
+    async fn config_set_writes_while_a_turn_is_running() {
+        let manager = Arc::new(ConfigManager::new());
+        let surface = Said::over(manager.clone());
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        config
+            .run("set model.default a/b", &surface, Fake::mid_turn())
+            .await
+            .expect("a running turn does not refuse a write");
+
+        assert_eq!(
+            manager.calls(),
+            vec![ConfigCall::Set(
+                "model.default".to_owned(),
+                "a/b".to_owned()
+            )]
+        );
+        assert!(
+            surface.said()[0].starts_with("**Set `model.default`**"),
+            "{:?}",
+            surface.said()
+        );
+    }
+
+    /// A line the command cannot read is refused with the ways it can be said,
+    /// before the user config is read or written.
+    #[tokio::test]
+    async fn config_refuses_a_line_it_cannot_read_with_its_usage() {
+        let manager = Arc::new(ConfigManager::new());
+        let surface = Said::over(manager.clone());
+        let commands = builtins();
+        let config = named(&commands, "config").expect("`/config` is a command");
+
+        for args in [
+            "frob",
+            "get",
+            "get a b",
+            "set",
+            "set k",
+            "set k   ",
+            "unset",
+            "unset a b",
+            "ls extra",
+        ] {
+            let error = config
+                .run(args, &surface, Fake::ready())
+                .await
+                .expect_err("a line the command cannot read is refused");
+            assert!(
+                error
+                    .to_string()
+                    .contains("usage: `/config`, `/config ls`, `/config get <key>`"),
+                "`/config {args}`: {error}"
+            );
+        }
+        assert_eq!(manager.calls(), Vec::new(), "the user config was not asked");
+        assert!(surface.said().is_empty(), "{:?}", surface.said());
     }
 
     #[tokio::test]
