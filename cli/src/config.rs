@@ -653,6 +653,33 @@ mod tests {
     }
 
     #[test]
+    fn a_write_that_disables_the_secret_store_a_provider_reads_its_key_from_is_refused() {
+        // `mock` names no key variable, so its key is the keychain secret.
+        let (_dir, sources, path) = home(Some(
+            r#"{"model": {"default": "mock/m"}, "providers": {"mock": {"base_url": "http://x"}}}"#,
+        ));
+        let before = fs::read_to_string(&path).unwrap();
+        let fail = set(&sources, "secrets", r#"{"disabled": true}"#, no_toggle).unwrap_err();
+        assert!(
+            fail.message()
+                .contains("provider `mock` reads its key from"),
+            "{}",
+            fail.message()
+        );
+        assert!(
+            fail.message().contains("nothing was written"),
+            "{}",
+            fail.message()
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        // With the key in a variable, nothing depends on the store.
+        let (_dir, sources, _) = home(Some(
+            r#"{"model": {"default": "mock/m"}, "providers": {"mock": {"base_url": "http://x", "api_key_env": "K"}}}"#,
+        ));
+        set(&sources, "secrets", r#"{"disabled": true}"#, no_toggle).unwrap();
+    }
+
+    #[test]
     fn unset_removes_a_key_and_leaves_an_absent_one_alone() {
         let (_dir, sources, path) = home(Some(
             "{ \"tui\": { \"bash_verbosity\": \"output\" } } // end\n",

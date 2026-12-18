@@ -244,8 +244,10 @@ servo -c model.default=openai/gpt-5-mini
   Hint: use one of: description, command, output
   ```
 
-- `servo -c ... config ...` is refused with `-c does not apply to servo config`:
-  `servo config` reads and writes only the file.
+- `servo -c ... config ...` and `servo -c ... plugin enable|disable` are refused with
+  `-c does not apply to servo config or servo plugin enable|disable`: they read and
+  write only the file, and a write is checked against what the next plain `servo`
+  would load, which an override would change.
 
 ## Exit codes
 

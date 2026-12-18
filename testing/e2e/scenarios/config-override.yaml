@@ -27,6 +27,7 @@ actions:
   - run: ["-c", "tui.bash_verbosity=output", "run", "never sent"]
     env: { SERVO_BASH: "1" }
   - run: ["-c", "tui.bash_verbosity=output", "config", "list"]
+  - run: ["-c", "sandbox.mode=none", "plugin", "disable", "tui"]
 expect:
   requests: 3
   processes:
@@ -41,4 +42,6 @@ expect:
     - exit: 2
       stderr_contains: ["Error: -c is not available from a bash tool call"]
     - exit: 2
-      stderr_contains: ["Error: -c does not apply to servo config"]
+      stderr_contains: ["Error: -c does not apply to servo config or servo plugin enable|disable"]
+    - exit: 2
+      stderr_contains: ["Error: -c does not apply to servo config or servo plugin enable|disable"]

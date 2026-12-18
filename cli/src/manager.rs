@@ -422,6 +422,20 @@ impl Sessions {
     fn config_sources(&self) -> std::result::Result<servo_agent_core::Sources, Fail> {
         Ok(servo_agent_core::Sources::from_process()?)
     }
+
+    /// One config write, with `<id>.disabled` toggled for `session` when there is
+    /// one: what that session is using is what a disable is refused for.
+    fn write_config(
+        &self,
+        session: Option<&Arc<dyn SessionHandle>>,
+        write: impl FnOnce(
+            &servo_agent_core::Sources,
+            &dyn Fn(&str, bool) -> std::result::Result<servo_agent_sdk::PluginToggle, Fail>,
+        ) -> std::result::Result<servo_agent_sdk::ConfigChange, Fail>,
+    ) -> Result<servo_agent_sdk::ConfigChange> {
+        let sources = self.config_sources().map_err(failed)?;
+        write(&sources, &|id, enabled| self.toggle(session, id, enabled)).map_err(failed)
+    }
 }
 
 #[async_trait]
@@ -569,16 +583,34 @@ impl SessionManager for Sessions {
     }
 
     fn config_set(&self, key: &str, value: &str) -> Result<servo_agent_sdk::ConfigChange> {
-        let sources = self.config_sources().map_err(failed)?;
-        config::set(&sources, key, value, |id, enabled| {
-            self.toggle(None, id, enabled)
+        self.write_config(None, |sources, toggle| {
+            config::set(sources, key, value, toggle)
         })
-        .map_err(failed)
     }
 
     fn config_unset(&self, key: &str) -> Result<servo_agent_sdk::ConfigChange> {
-        let sources = self.config_sources().map_err(failed)?;
-        config::unset(&sources, key, |id, enabled| self.toggle(None, id, enabled)).map_err(failed)
+        self.write_config(None, |sources, toggle| config::unset(sources, key, toggle))
+    }
+
+    fn config_set_for_session(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        key: &str,
+        value: &str,
+    ) -> Result<servo_agent_sdk::ConfigChange> {
+        self.write_config(Some(session), |sources, toggle| {
+            config::set(sources, key, value, toggle)
+        })
+    }
+
+    fn config_unset_for_session(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        key: &str,
+    ) -> Result<servo_agent_sdk::ConfigChange> {
+        self.write_config(Some(session), |sources, toggle| {
+            config::unset(sources, key, toggle)
+        })
     }
 
     fn slash_commands(

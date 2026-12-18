@@ -368,11 +368,29 @@ pub(crate) fn load_set(
 ///
 /// An external program that cannot run is not refused here, as for a disable:
 /// an edit that leaves such a plugin alone must still be writable.
+///
+/// A provider that reads its key from the secret store needs an enabled store,
+/// whichever key the edit touched: `secrets: { "disabled": true }` is as much a
+/// disable as `servo plugin disable secrets`, and gets the same refusal.
 pub(crate) fn check_settings(
     settings: &servo_agent_core::PluginSettings,
     runtime: &servo_agent_core::RuntimeSelection,
 ) -> Result<(), PluginError> {
-    load_settings(settings, runtime, false).map(|_| ())
+    let set = load_settings(settings, runtime, false)?;
+    match runtime.stored_key(None) {
+        Some(key) if set.contributions().secret_stores().is_empty() => Err(PluginError::new(
+            format!(
+                "no plugin provides a secret store, which provider `{}` reads its key from",
+                key.provider
+            ),
+            format!(
+                "replace the secret `{}` with providers.{}.api_key_env, or keep the plugin that \
+                 provides the store enabled",
+                key.secret, key.provider
+            ),
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// The set a toggle produces, validated. Turning a plugin off has to work while

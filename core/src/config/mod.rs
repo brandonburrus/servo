@@ -600,6 +600,10 @@ pub struct Config {
     pub permissions: PermissionsConfig,
     /// The key paths a `-c` override set, which the `SERVO_*` variables yield to.
     pub overridden: BTreeSet<Vec<String>>,
+    /// The variable `SERVO_API_KEY_ENV` names, kept even when a `-c` of the key
+    /// source made the endpoint ignore it: it still holds a key, and commands
+    /// must not see it.
+    pub key_env_named: Option<String>,
 }
 
 impl Config {
@@ -713,6 +717,7 @@ impl Config {
         if let Some(name) = self.endpoint.key.env_var() {
             names.push(name.to_owned());
         }
+        names.extend(self.key_env_named.clone());
         names.sort();
         names.dedup();
         names
@@ -1351,6 +1356,11 @@ pub fn load_with_report(
                 .unwrap_or_default(),
             permissions: settings.permissions,
             overridden,
+            key_env_named: sources
+                .env
+                .get("SERVO_API_KEY_ENV")
+                .filter(|name| !name.is_empty())
+                .cloned(),
         },
         layers.skipped,
     ))
@@ -3596,6 +3606,22 @@ mod tests {
         );
         let setup = load_prompt_config(&sources).unwrap();
         assert_eq!(setup.runtime.default_provider.as_deref(), Some("openai"));
+    }
+
+    #[test]
+    fn a_key_variable_an_override_made_unused_is_still_withheld_from_commands() {
+        let (_dir, sources) = ready();
+        let sources = sources
+            .with_env("SERVO_API_KEY_ENV", "WORK_KEY")
+            .with_env("WORK_KEY", "sk-work")
+            .with_env("OTHER_KEY", "sk-other");
+        let plain = load(&sources, None).unwrap();
+        assert_eq!(plain.secret_env_names(), ["OPENAI_API_KEY", "WORK_KEY"]);
+        let sources = overriding(sources, &["providers.openai.api_key_env=OTHER_KEY"]);
+        let config = load(&sources, None).unwrap();
+        // The endpoint reads `OTHER_KEY` now, and `WORK_KEY` still holds a key.
+        assert_eq!(config.endpoint.key, KeySource::Env("OTHER_KEY".to_owned()));
+        assert_eq!(config.secret_env_names(), ["OTHER_KEY", "WORK_KEY"]);
     }
 
     #[test]

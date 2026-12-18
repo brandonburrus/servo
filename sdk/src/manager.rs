@@ -411,6 +411,31 @@ pub trait SessionManager: Send + Sync + 'static {
         ))
     }
 
+    /// [`SessionManager::config_set`] for a running session, so that turning a
+    /// plugin off through `<id>.disabled` is refused for what this session is
+    /// using, as [`SessionManager::set_plugin_enabled_for_session`] refuses it.
+    /// Any other key is the plain write.
+    fn config_set_for_session(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        key: &str,
+        value: &str,
+    ) -> Result<ConfigChange> {
+        let _ = session;
+        self.config_set(key, value)
+    }
+
+    /// [`SessionManager::config_unset`] for a running session; see
+    /// [`SessionManager::config_set_for_session`].
+    fn config_unset_for_session(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        key: &str,
+    ) -> Result<ConfigChange> {
+        let _ = session;
+        self.config_unset(key)
+    }
+
     /// End a session and stop driving it.
     ///
     /// The handle stays valid for reading, but it sends nothing more. A frontend

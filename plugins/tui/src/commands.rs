@@ -1077,7 +1077,7 @@ impl SlashCommand for Config {
         &self,
         args: &str,
         services: &dyn FrontendServices,
-        _session: Arc<dyn SessionHandle>,
+        session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         let manager = services.manager();
         let (verb, rest) = first_word(args);
@@ -1097,11 +1097,13 @@ impl SlashCommand for Config {
                 });
             }
             ("set", key, value) if !value.is_empty() => {
-                let change = manager.config_set(key, value)?;
+                // For this session, so `<plugin>.disabled` is refused for what
+                // the session is using, as `/plugin` refuses it.
+                let change = manager.config_set_for_session(&session, key, value)?;
                 services.print(&change_markdown(&change, "Set", "already holds that value"));
             }
             ("unset", key, "") if !key.is_empty() => {
-                let change = manager.config_unset(key)?;
+                let change = manager.config_unset_for_session(&session, key)?;
                 services.print(&change_markdown(&change, "Removed", "was not set"));
             }
             _ => {
@@ -2938,8 +2940,13 @@ mod tests {
     enum ConfigCall {
         List,
         Get(String),
+        /// A write made for the running session, which is what `/config` must make:
+        /// `<plugin>.disabled` is refused for what that session is using.
         Set(String, String),
         Unset(String),
+        /// A write that names no session, which the surface must never make.
+        PlainSet(String, String),
+        PlainUnset(String),
     }
 
     impl ConfigManager {
@@ -3015,11 +3022,30 @@ mod tests {
         }
 
         fn config_set(&self, key: &str, value: &str) -> Result<ConfigChange> {
-            self.record(ConfigCall::Set(key.to_owned(), value.to_owned()))?;
+            self.record(ConfigCall::PlainSet(key.to_owned(), value.to_owned()))?;
             Ok(self.changed(key))
         }
 
         fn config_unset(&self, key: &str) -> Result<ConfigChange> {
+            self.record(ConfigCall::PlainUnset(key.to_owned()))?;
+            Ok(self.changed(key))
+        }
+
+        fn config_set_for_session(
+            &self,
+            _: &Arc<dyn SessionHandle>,
+            key: &str,
+            value: &str,
+        ) -> Result<ConfigChange> {
+            self.record(ConfigCall::Set(key.to_owned(), value.to_owned()))?;
+            Ok(self.changed(key))
+        }
+
+        fn config_unset_for_session(
+            &self,
+            _: &Arc<dyn SessionHandle>,
+            key: &str,
+        ) -> Result<ConfigChange> {
             self.record(ConfigCall::Unset(key.to_owned()))?;
             Ok(self.changed(key))
         }

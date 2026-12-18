@@ -68,10 +68,18 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
     {
         return usage(fail);
     }
-    if matches!(command, Command::Config(_)) && !overrides.is_empty() {
+    // These write the user file, and what they check a write against would
+    // include the override: `-c sandbox.mode=none plugin disable sandbox` would
+    // pass a check the next plain `servo` fails.
+    let writes_config = matches!(
+        command,
+        Command::Config(_)
+            | Command::Plugin(PluginArgs::Enable { .. } | PluginArgs::Disable { .. })
+    );
+    if writes_config && !overrides.is_empty() {
         return usage(Fail::new(
-            "`-c` does not apply to `servo config`",
-            "`-c` changes one run; `servo config` reads and writes the user config file",
+            "`-c` does not apply to `servo config` or `servo plugin enable|disable`",
+            "`-c` changes one run; these read and write the user config file",
         ));
     }
     servo_agent_core::set_config_overrides(overrides);
