@@ -381,6 +381,7 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         params: params.clone(),
         reasoning_effort: reasoning_effort.clone(),
         cache_markers: *cache_markers,
+        media: servo_agent_sdk::Media::default(),
     };
     // The one input the recipe does not carry: the endpoint's `extra_body` is
     // merged by the encoder, and the record names the request's own `params` only.
@@ -735,6 +736,7 @@ mod tests {
                 params: recipe.params.clone(),
                 reasoning_effort: recipe.reasoning_effort.clone(),
                 cache_markers: recipe.cache_markers,
+                media: servo_agent_sdk::Media::default(),
             };
             let wire = encoder().encode(&request).expect("the request encodes");
             let messages_blob = recipe
@@ -837,6 +839,7 @@ mod tests {
                 params: Map::new(),
                 reasoning_effort: None,
                 cache_markers: false,
+                media: servo_agent_sdk::Media::default(),
             })
             .expect("encodes");
         assert_eq!(replayed.body, expected.body);
@@ -900,6 +903,7 @@ mod tests {
                 params: Map::new(),
                 reasoning_effort: None,
                 cache_markers: true,
+                media: servo_agent_sdk::Media::default(),
             })
             .expect("encodes");
         let seq = seeded.record(Recipe {
@@ -1484,7 +1488,8 @@ mod tests {
             "msg_1",
             vec![ContentPart::Image {
                 media_type: "image/png".to_owned(),
-                blob: "sha256:img".to_owned(),
+                blob: servo_agent_sdk::BlobRef::new("sha256:img"),
+                name: None,
             }],
         );
         // The record is written without encoding first: the point is what happens

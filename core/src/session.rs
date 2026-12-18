@@ -2116,6 +2116,7 @@ impl Session {
             params: self.settings.params.clone(),
             reasoning_effort: self.effective_effort().cloned(),
             cache_markers: self.settings.reasoning.caching == CacheMode::Markers,
+            media: servo_agent_sdk::Media::default(),
         };
         // The ids the request cites are the session's, not the request's: they name
         // the transcript the round was built from, so a hook that changes what is

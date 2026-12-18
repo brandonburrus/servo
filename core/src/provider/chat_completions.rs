@@ -905,6 +905,9 @@ fn wire_part(part: &ContentPart) -> Result<Value> {
         ContentPart::Image { media_type, .. } => Err(Error::Invalid(format!(
             "{media_type} image input is not supported by this encoder yet"
         ))),
+        _ => Err(Error::Invalid(
+            "this content part is not supported by this encoder yet".to_owned(),
+        )),
     }
 }
 
@@ -1183,6 +1186,7 @@ mod tests {
             params: Map::new(),
             reasoning_effort: None,
             cache_markers: false,
+            media: servo_agent_sdk::Media::default(),
         }
     }
 
@@ -1331,7 +1335,8 @@ mod tests {
         request.messages = vec![Message::User {
             content: vec![ContentPart::Image {
                 media_type: "image/png".to_owned(),
-                blob: "sha256:abc".to_owned(),
+                blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+                name: None,
             }],
         }];
         assert!(matches!(

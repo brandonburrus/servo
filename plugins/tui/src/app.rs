@@ -1316,7 +1316,7 @@ impl App {
                     .iter()
                     .filter_map(|part| match part {
                         ContentPart::Text { text } => Some(text.as_str()),
-                        ContentPart::Image { .. } => None,
+                        _ => None,
                     })
                     .collect::<Vec<_>>()
                     .join(" ");

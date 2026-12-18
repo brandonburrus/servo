@@ -64,6 +64,7 @@ async fn generate_within(
         // A title is one small request with its own prompt, so there is no prefix
         // to keep warm.
         cache_markers: false,
+        media: servo_agent_sdk::Media::default(),
     };
     let wire = provider
         .encode(&request)
