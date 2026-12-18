@@ -21,13 +21,49 @@ pub trait Command: Send + Sync {
 and one line. `--help` and `-h` are answered by the host from the spec; the
 plugin never sees them.
 
+`CommandSpec` also carries `env_allowlist`; build it with
+`CommandSpec::new(...).with_env_allowlist(["MY_VAR"])`. The host forwards
+`SERVO_*` variables plus only the names in that allowlist. Allowlist entries must
+match `^[A-Za-z_][A-Za-z0-9_]*$`, be unique, and never start with `SERVO_`. A
+list that breaks this stops startup, for in-process and external commands alike.
+Shim env values are filtered on the host, so the model cannot grant itself an
+unlisted variable. `SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_SESSION_ID`, and
+`SERVO_BASH=1` always come from the host, never from the caller, so in-process
+and external commands see the same session wiring as `bash`.
+
 `Invocation` carries `argv`, `cwd`, `env`, `stdin: Option<Vec<u8>>`, and
-`session: Option<Arc<dyn SessionHandle>>`. `CommandIo::stdout()` and
-`stderr()` are async writers. Return the exit code; the shim forwards it.
+`session: Option<Arc<dyn SessionHandle>>`. `env` is the filtered environment.
+`CommandIo::stdout()` and `stderr()` are async writers. Return the exit code; the
+shim forwards it.
 
 Hosted commands run through the session's dispatcher socket, so they write to
 the shim's stdout and stderr as they go and record `command.invoked` and
 `command.finished` in the event log.
+
+## External executable commands
+
+A plugin can register an external executable on the same command path:
+
+```rust
+registry.external_command(
+    CommandSpec::new("mycmd", "Run the helper command.", "usage: mycmd [args]")
+        .with_env_allowlist(["MY_HELPER_VAR"]),
+    PathBuf::from("/opt/my-plugin/bin/mycmd"),
+);
+```
+
+The path must be absolute and point to an existing executable file; the host
+validates this when the plugin set freezes. A session does not start without it,
+but `servo plugin ls` and `servo plugin disable` still work, so the plugin can be
+turned off. Collisions with commands, other
+external commands, reserved names (`servo`, `bash`, and the binary's own name),
+and invalid allowlists are rejected naming both plugins. On invocation the host
+runs the executable directly through the session's selected executor — no shell,
+exact `SERVO_*` + allowlist environment, caller cwd, stdin, merged streamed
+stdout/stderr, exit status or signal, process-group guard, and cancellation
+cleanup. `--help` and `-h` are still answered by the host from the spec. A
+missing or non-executable executable reports a clear command error naming the
+command and path.
 
 ## Related
 

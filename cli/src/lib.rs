@@ -122,6 +122,18 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Plugin(PluginArgs::Enable { name, json }) => {
+            match plugins::set(&name, true, json) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
+        Command::Plugin(PluginArgs::Disable { name, json }) => {
+            match plugins::set(&name, false, json) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
         Command::Session(SessionArgs::Ls { all, json }) => match sessions::ls(all, json) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
@@ -287,6 +299,7 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
         at.as_ref().map(std::path::PathBuf::from),
         policy,
         question,
+        Some(chosen.id.clone()),
     ));
     match runtime.block_on(chosen.frontend.run(manager, start)) {
         Ok(code) => ExitCode::from(code),

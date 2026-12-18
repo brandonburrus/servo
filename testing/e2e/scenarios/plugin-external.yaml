@@ -1,0 +1,39 @@
+# A plugin-contributed external executable on the session command path: the
+# shim forwards the caller environment, the dispatcher grants only the spec's
+# allowlist (plus SERVO_*), and the executable runs directly through the executor.
+reply:
+  - assert:
+      messages: 2
+      tools: true
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "FIXTURE_ALLOWED=yes fixture-ext"
+          description: "Run the fixture external command"
+  - assert:
+      messages: 4
+      last_tool_result: "(?s)FIXTURE_ALLOWED=yes"
+    text: "the external command ran"
+actions:
+  - bin: servo-fixture
+    run: ["run", "--json", "run the fixture external command"]
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"type":"command.invoked"'
+        - '"name":"fixture-ext"'
+        - '"type":"command.finished"'
+      stdout_absent:
+        - "scenario-key"
+        - "HOME="
+  events:
+    - type: session.created
+    - type: turn.started
+    - type: tool.started
+    - type: command.invoked
+    - type: command.finished
+    - type: tool.finished
+    - type: turn.finished
+      reason: completed

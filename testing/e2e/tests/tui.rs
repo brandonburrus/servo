@@ -59,6 +59,18 @@ impl Surface {
     }
 
     fn start_with(binary: &str, cwd: &Path, home: &Path, args: &[&str], mock: &Mock) -> Self {
+        Self::start_env(binary, cwd, home, args, mock, |_| {})
+    }
+
+    /// [`Surface::start_with`], with the environment adjusted before the spawn.
+    fn start_env(
+        binary: &str,
+        cwd: &Path,
+        home: &Path,
+        args: &[&str],
+        mock: &Mock,
+        env: impl FnOnce(&mut CommandBuilder),
+    ) -> Self {
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: 24,
@@ -78,6 +90,7 @@ impl Surface {
         command.env("SERVO_BASE_URL", mock.base_url());
         command.env("SERVO_API_KEY_ENV", "MOCK_API_KEY");
         command.env("MOCK_API_KEY", "scenario-key");
+        env(&mut command);
         for arg in args {
             command.arg(*arg);
         }
@@ -400,6 +413,127 @@ fn a_slash_command_runs_in_the_surface_and_is_not_a_turn() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// `/reload` rebuilds the session's prompt and slash commands, and `/plugin`
+/// lists contributions, writes the user config, and points at `/reload`.
+#[test]
+fn reload_and_plugin_work_from_the_surface() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start_fixture(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for("The system prompt was re-rendered");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/plugin ls\r");
+    surface.wait_for("fixture_api");
+    surface.wait_for("fixture-ext");
+    surface.wait_for(SETTLED);
+
+    let config = scratch.path().join(".servo/config.json");
+    let written = || std::fs::read_to_string(&config).expect("the user config");
+
+    // Each step waits for text no earlier step printed, so a step cannot pass on
+    // what is already on the screen. Slash commands run one at a time, so the one
+    // typed after `/reload` sees the reloaded table.
+    surface.type_at("/plugin disable hello\r");
+    surface.wait_for("— disabled");
+    surface.wait_for(SETTLED);
+    assert!(written().contains("\"disabled\""), "{}", written());
+
+    surface.type_at("/reload\r");
+    surface.type_at("/fixture-thing gone\r");
+    surface.wait_for("there is no `/fixture-thing`");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/plugin enable hello\r");
+    surface.wait_for("— enabled");
+    surface.wait_for(SETTLED);
+    assert!(!written().contains("\"disabled\""), "{}", written());
+
+    surface.type_at("/reload\r");
+    surface.type_at("/fixture-thing back\r");
+    surface.wait_for("the fixture slash command ran: back");
+    surface.wait_for(SETTLED);
+
+    // A reload says what a start would have warned about, and what it changed
+    // about how commands are confined, without refusing either.
+    std::fs::write(
+        &config,
+        r#"{"sandbox": {"mode": "fixture_mode"},
+            "providers": {"mock": {"extra_body": {"reasoning_effort": "high"}}}}"#,
+    )
+    .expect("a changed user config");
+    surface.type_at("/reload\r");
+    surface.wait_for("extra_body.reasoning_effort is ignored");
+    surface.wait_for("sandbox executor changed from");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert_eq!(mock.received(), 0, "reload and plugin are surface commands");
+}
+
+/// `/plugin` refuses the same disable the CLI does: the session's provider key is
+/// in the store the secrets plugin supplies.
+#[test]
+fn the_surface_refuses_to_disable_the_store_holding_the_provider_key() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let config = scratch.path().join(".servo/config.json");
+    std::fs::create_dir_all(config.parent().expect("a parent")).expect("a servo home");
+    std::fs::write(
+        &config,
+        format!(
+            r#"{{"providers":{{"mock":{{"api":"chat_completions","base_url":"{}"}}}}}}"#,
+            mock.base_url()
+        ),
+    )
+    .expect("a config");
+    let backend = scratch.path().join("secrets-backend.json");
+    let mut set = harness::command_for("servo-fixture", scratch.path(), &mock.base_url())
+        .args(["secret", "set", "provider/mock"])
+        .env("SERVO_SECRETS_TEST_BACKEND", &backend)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("servo starts");
+    set.stdin
+        .take()
+        .expect("a pipe")
+        .write_all(b"sk-surface-e2e\n")
+        .expect("the secret is written");
+    assert!(set.wait().expect("it exits").success());
+
+    let mut surface = Surface::start_env(
+        "servo-fixture",
+        scratch.path(),
+        scratch.path(),
+        &[],
+        &mock,
+        |command| {
+            command.env("SERVO_SECRETS_TEST_BACKEND", &backend);
+            command.env_remove("SERVO_API_KEY_ENV");
+        },
+    );
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/plugin disable secrets\r");
+    surface.wait_for("reads its key from");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert!(
+        !std::fs::read_to_string(&config)
+            .expect("the config")
+            .contains("disabled"),
+        "a refused toggle leaves the config alone"
+    );
+}
+
 /// `/help` is answered from the registry, so what it lists is what can be typed —
 /// including the commands other plugins contributed.
 #[test]
@@ -478,12 +612,9 @@ fn a_tui_prompt_can_grant_trust_for_an_untrusted_project() {
 
     let mut surface = Surface::start_in(&project, &home, &[], &mock);
     surface.wait_for("Trust this project and load its config?");
-    surface.wait_for("Enter choose");
-    assert!(
-        surface.screen.text().contains("Esc decline"),
-        "the question box replaces the prompt inbox hints: {}",
-        surface.screen.text()
-    );
+    // The question box's hints replace the prompt's. One row of them can arrive
+    // in several reads, so wait for its last words before reading the screen.
+    surface.wait_for("Esc decline");
     assert!(
         !surface.screen.text().contains(SETTLED) && !surface.screen.text().contains("→"),
         "the prompt inbox is replaced, not shown beside the question: {}",
@@ -784,6 +915,68 @@ fn a_reasoning_level_chosen_at_the_surface_is_sent_and_remembered() {
     assert_eq!(resumed.wait_for_exit(), 0);
 }
 
+/// A level chosen with `/effort` outlives a `/reload` while the config still
+/// declares it, and gives way to the model's default once it does not.
+#[test]
+fn a_reasoning_level_outlives_a_reload_until_the_config_drops_it() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    std::fs::create_dir_all(scratch.path().join(".servo")).expect("a config directory");
+    let declare = |efforts: &str| {
+        std::fs::write(
+            scratch.path().join(".servo/config.json"),
+            format!(
+                r#"{{"providers": {{"mock": {{
+                    "capabilities": {{ "reasoning": {{ "efforts": [{efforts}] }} }},
+                    "models": {{ "scenario": {{ "default_reasoning_effort": "medium" }} }}
+                }}}}}}"#
+            ),
+        )
+        .expect("a user config");
+    };
+    let at = |level: &str, text: &str| Reply {
+        assert: Assert {
+            body: Some(format!(r#""reasoning_effort":\s*"{level}""#)),
+            ..Assert::default()
+        },
+        text: Some(text.to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    };
+    let mock = Mock::start(vec![
+        at("high", "first reply"),
+        at("medium", "second reply"),
+    ]);
+
+    declare(r#""medium", "high""#);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("/effort high\r");
+    surface.wait_for("effort is now high");
+
+    declare(r#""low", "medium", "high""#);
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.type_at("/effort\r");
+    surface.wait_for("currently set to high");
+    surface.type_at("say hello\r");
+    surface.wait_for("first reply");
+    surface.wait_for(SETTLED);
+
+    declare(r#""low", "medium""#);
+    surface.type_at("/reload\r");
+    surface.wait_for(SETTLED);
+    surface.type_at("/effort\r");
+    surface.wait_for("currently set to medium");
+    surface.type_at("again\r");
+    surface.wait_for("second reply");
+    surface.wait_for(SETTLED);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// A level cannot change under a turn that is already running.
 #[test]
 fn changing_the_reasoning_level_is_refused_during_a_turn() {
@@ -801,6 +994,343 @@ fn changing_the_reasoning_level_is_refused_during_a_turn() {
     surface.wait_until_gone("Ctrl+Enter");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 3);
+}
+
+/// Disabling `secrets` and reloading does not take away the protection the
+/// session already gave: the provider key stays out of the request, the log, and
+/// the log of a child spawned afterwards.
+#[test]
+fn a_reload_without_the_redactor_keeps_the_key_out_of_the_session_and_its_children() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    std::fs::write(scratch.path().join("key.txt"), "scenario-key").expect("a key file");
+    let scrubbed = || Assert {
+        body_not: Some("scenario-key".to_owned()),
+        ..Assert::default()
+    };
+    let reply = |text: &str, tool_calls| Reply {
+        assert: scrubbed(),
+        text: Some(text.to_owned()),
+        tool_calls,
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    };
+    let delegate = common::scenario::ToolCall {
+        name: "bash".to_owned(),
+        arguments: serde_json::json!({
+            "command": "delegate \"$(cat key.txt)\"",
+            "description": "Ask a child session",
+        }),
+    };
+    let mock = Mock::start(vec![
+        reply("", vec![delegate]),
+        reply("the child looked", Vec::new()),
+        reply("the parent answered", Vec::new()),
+    ]);
+
+    let mut surface = Surface::start_fixture(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("/plugin disable secrets\r");
+    surface.wait_for("— disabled");
+    surface.wait_for(SETTLED);
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for(SETTLED);
+    surface.type_at("remember scenario-key\r");
+    surface.wait_for("the parent answered");
+    surface.wait_for(SETTLED);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let sessions = scratch.path().join(".servo/sessions");
+    let logs: Vec<String> = std::fs::read_dir(&sessions)
+        .expect("the session store")
+        .map(|entry| entry.expect("an entry").path().join("events.jsonl"))
+        .filter(|path| path.is_file())
+        .map(|path| std::fs::read_to_string(path).expect("a log"))
+        .collect();
+    assert_eq!(logs.len(), 2, "the parent and its child");
+    for log in &logs {
+        assert!(!log.contains("scenario-key"), "{log}");
+    }
+}
+
+/// Run `servo-fixture` headlessly with `home` as the user's home, against the
+/// config file there rather than the harness's model and key variables.
+fn headless(cwd: &Path, home: &Path, mock: &Mock, args: &[&str], stdin: &str) {
+    let mut command = harness::command_for("servo-fixture", cwd, &mock.base_url());
+    command
+        .args(args)
+        .env("HOME", home)
+        .env(
+            "SERVO_SECRETS_TEST_BACKEND",
+            home.join("secrets-backend.json"),
+        )
+        .env_remove("SERVO_MODEL")
+        .env_remove("SERVO_API_KEY_ENV")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = command.spawn().expect("servo starts");
+    child
+        .stdin
+        .take()
+        .expect("a pipe")
+        .write_all(stdin.as_bytes())
+        .expect("the input is written");
+    let done = child.wait_with_output().expect("it exits");
+    assert!(done.status.success(), "{args:?}: {done:?}");
+}
+
+/// The interactive fixture in `cwd`, reading the same config [`headless`] does.
+fn configured_surface(cwd: &Path, home: &Path, mock: &Mock) -> Surface {
+    let backend = home.join("secrets-backend.json");
+    Surface::start_env("servo-fixture", cwd, home, &[], mock, |command| {
+        command.env("SERVO_SECRETS_TEST_BACKEND", &backend);
+        command.env_remove("SERVO_MODEL");
+        command.env_remove("SERVO_API_KEY_ENV");
+    })
+}
+
+/// A user config whose default provider takes its key from the environment, and
+/// a second one, `kept`, whose key is in the secret store.
+fn two_providers(home: &Path, mock: &Mock) {
+    std::fs::create_dir_all(home.join(".servo")).expect("a servo home");
+    std::fs::write(
+        home.join(".servo/config.json"),
+        format!(
+            r#"{{"model": {{"default": "mock/scenario"}}, "providers": {{
+                "mock": {{"base_url": "{url}", "api_key_env": "MOCK_API_KEY"}},
+                "kept": {{"base_url": "{url}"}}
+            }}}}"#,
+            url = mock.base_url()
+        ),
+    )
+    .expect("a user config");
+}
+
+/// `/plugin` judges a change against the workspace of the session it was typed
+/// in: what another project's config needs does not hold this one back.
+#[test]
+fn a_plugin_toggle_is_checked_against_the_sessions_own_workspace() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path();
+    let mock = Mock::start(vec![Reply {
+        assert: Assert::default(),
+        text: Some("done".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    }]);
+    two_providers(home, &mock);
+    let (needy, plain) = (home.join("needy"), home.join("plain"));
+    std::fs::create_dir_all(&needy).expect("a project");
+    std::fs::create_dir_all(&plain).expect("another project");
+    // Only this project summarizes on the provider whose key is stored.
+    std::fs::write(
+        needy.join(".servo.json"),
+        r#"{"model": {"summarizer": "kept/x"}}"#,
+    )
+    .expect("a project config");
+    headless(
+        home,
+        home,
+        &mock,
+        &["secret", "set", "provider/kept"],
+        "sk-kept-e2e\n",
+    );
+    headless(&plain, home, &mock, &["run", "--no-stream", "hello"], "");
+    let id = only_session(home);
+    headless(&needy, home, &mock, &["trust", "grant"], "");
+
+    let mut surface = configured_surface(&needy, home, &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("/plugin disable secrets\r");
+    surface.wait_for("reads its key from");
+    surface.wait_for(SETTLED);
+
+    surface.type_at(&format!("/resume {id}\r"));
+    surface.wait_for("done");
+    surface.wait_for(SETTLED);
+    surface.type_at("/plugin disable secrets\r");
+    surface.wait_for("— disabled");
+    surface.wait_for(SETTLED);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Editing the config moves nothing until `/reload`, so `/plugin` goes on
+/// refusing what the running session still uses, and allows it afterwards.
+#[test]
+fn a_provider_the_session_runs_on_is_held_until_a_reload_moves_off_it() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path();
+    let mock = Mock::start(Vec::new());
+    let config = home.join(".servo/config.json");
+    std::fs::create_dir_all(config.parent().expect("a parent")).expect("a servo home");
+    let served_by = |api: &str| {
+        std::fs::write(
+            &config,
+            format!(r#"{{"providers": {{"mock": {{"api": "{api}"}}}}}}"#),
+        )
+        .expect("a user config");
+    };
+
+    served_by("fixture_api");
+    let mut surface = Surface::start_fixture(home, &mock);
+    surface.wait_for(SETTLED);
+    served_by("chat_completions");
+    surface.type_at("/plugin disable hello\r");
+    surface.wait_for("provides the provider api `fixture_api`");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for(SETTLED);
+    surface.type_at("/plugin disable hello\r");
+    surface.wait_for("— disabled");
+    surface.wait_for(SETTLED);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// The same for where the key came from: the session read it from the store, so
+/// the store stays until a reload reads it from somewhere else.
+#[test]
+fn a_secret_store_the_session_read_its_key_from_is_held_until_a_reload() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path();
+    let mock = Mock::start(Vec::new());
+    two_providers(home, &mock);
+    let config = home.join(".servo/config.json");
+    let keyed = |source: &str| {
+        std::fs::write(
+            &config,
+            format!(
+                r#"{{"model": {{"default": "mock/scenario"}},
+                    "providers": {{"mock": {{"base_url": "{}"{source}}}}}}}"#,
+                mock.base_url()
+            ),
+        )
+        .expect("a user config");
+    };
+
+    keyed("");
+    headless(
+        home,
+        home,
+        &mock,
+        &["secret", "set", "provider/mock"],
+        "sk-held-e2e\n",
+    );
+    let mut surface = configured_surface(home, home, &mock);
+    surface.wait_for(SETTLED);
+    keyed(r#", "api_key_env": "MOCK_API_KEY""#);
+    surface.type_at("/plugin disable secrets\r");
+    surface.wait_for("reads its key from");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for(SETTLED);
+    surface.type_at("/plugin disable secrets\r");
+    surface.wait_for("— disabled");
+    surface.wait_for(SETTLED);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A switch puts up the destination session's slash commands, so a plugin turned
+/// off or on since the last session was opened is off or on in the next one.
+#[test]
+fn a_switched_session_offers_the_commands_of_the_plugins_it_loaded() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start_fixture(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/plugin disable hello\r");
+    surface.wait_for("— disabled");
+    surface.wait_for(SETTLED);
+    surface.type_at("/new\r");
+    surface.type_at("/fixture-thing gone\r");
+    surface.wait_for("there is no `/fixture-thing`");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/plugin enable hello\r");
+    surface.wait_for("— enabled");
+    surface.wait_for(SETTLED);
+    surface.type_at("/new\r");
+    surface.type_at("/fixture-thing back\r");
+    surface.wait_for("the fixture slash command ran: back");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Naming a different key variable and reloading does not hand the old one to
+/// the model: it is still in the process's environment, so the session and the
+/// children it spawns afterwards go on withholding it.
+#[test]
+fn a_reload_to_another_key_variable_keeps_withholding_the_old_one() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path();
+    let probe = r#"echo "old=${OLD_KEY-withheld} new=${NEW_KEY-withheld}""#;
+    let call = |command: &str| {
+        vec![common::scenario::ToolCall {
+            name: "bash".to_owned(),
+            arguments: serde_json::json!({"command": command, "description": "Probe"}),
+        }]
+    };
+    let reply = |result: Option<&str>, text: &str, tool_calls| Reply {
+        assert: Assert {
+            last_tool_result: result.map(str::to_owned),
+            ..Assert::default()
+        },
+        text: Some(text.to_owned()),
+        tool_calls,
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    };
+    let withheld = Some("old=withheld new=withheld");
+    let mock = Mock::start(vec![
+        reply(None, "", call(probe)),
+        reply(withheld, "", call("delegate look")),
+        reply(None, "", call(probe)),
+        reply(withheld, "the child looked", Vec::new()),
+        reply(None, "the parent answered", Vec::new()),
+    ]);
+    let config = home.join(".servo/config.json");
+    std::fs::create_dir_all(config.parent().expect("a parent")).expect("a servo home");
+    let keyed_by = |variable: &str| {
+        std::fs::write(
+            &config,
+            format!(r#"{{"providers": {{"mock": {{"api_key_env": "{variable}"}}}}}}"#),
+        )
+        .expect("a user config");
+    };
+
+    keyed_by("OLD_KEY");
+    let mut surface = Surface::start_env("servo-fixture", home, home, &[], &mock, |command| {
+        command.env_remove("SERVO_API_KEY_ENV");
+        command.env("OLD_KEY", "sk-old-e2e");
+        command.env("NEW_KEY", "sk-new-e2e");
+    });
+    surface.wait_for(SETTLED);
+    keyed_by("NEW_KEY");
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for(SETTLED);
+    surface.type_at("look around\r");
+    surface.wait_for("the parent answered");
+    surface.wait_for(SETTLED);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 
 /// The whole approval journey under the real sandbox: the box appears, each of

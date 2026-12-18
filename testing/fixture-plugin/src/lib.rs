@@ -16,8 +16,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::PromptEnv;
 use servo_agent_sdk::{
-    ChildSpec, Command, CommandIo, CommandSpec, FrontendServices, Invocation, Manifest, Plugin,
-    PluginConfig, PromptContribution, Registry, Result, SessionHandle, SlashCommand,
+    ChildSpec, Command, CommandIo, CommandSpec, ContextPolicy, Error, Executor, ExecutorContext,
+    ExecutorFactory, ExecutorInfo, FrontendServices, Invocation, Manifest, ModelDelta,
+    ModelRequest, Plugin, PluginConfig, PromptContribution, Provider, ProviderEndpoint,
+    ProviderFactory, Registry, Result, SessionHandle, SessionSnapshot, SlashCommand, WireRequest,
 };
 use tokio::io::AsyncWriteExt;
 
@@ -50,6 +52,21 @@ belongs to a session whose conversation should not clutter this one.";
 /// looks for to prove a plugin's slash command reached the surface.
 pub const SLASH_MARKER: &str = "the fixture slash command ran";
 
+/// The provider api this fixture registers.
+pub const PROVIDER_API: &str = "fixture_api";
+
+/// The executor id this fixture registers as a `sandbox.mode`.
+pub const EXECUTOR_ID: &str = "fixture_mode";
+
+/// The context policy id this fixture registers.
+pub const POLICY_ID: &str = "fixture_policy";
+
+/// The external command this fixture hosts, when an executable exists.
+pub const EXTERNAL_NAME: &str = "fixture-ext";
+
+/// The external command's index line.
+pub const EXTERNAL_SUMMARY: &str = "Echo arguments through the fixture external command.";
+
 /// The block this plugin puts in the system prompt.
 pub const RULES: &str = "The `hello` command greets someone and `delegate` asks a child session \
                           a question. Both exist to prove plugin commands work end to end.";
@@ -81,7 +98,116 @@ impl Plugin for Fixture {
         registry.command(Arc::new(Delegate));
         registry.slash_command(Arc::new(Thing));
         registry.prompt(Arc::new(Rules));
+        registry.provider(Arc::new(FixtureProviderFactory));
+        registry.executor(Arc::new(FixtureExecutorFactory));
+        registry.context_policy(Arc::new(FixturePolicy));
+        if let Some(program) = external_program() {
+            registry.external_command(
+                CommandSpec::new(EXTERNAL_NAME, EXTERNAL_SUMMARY, "usage: fixture-ext <args>")
+                    .with_env_allowlist(["FIXTURE_ALLOWED"]),
+                program,
+            );
+        }
         Ok(())
+    }
+}
+
+/// Names another program for the external command, so a test can register one
+/// that cannot run.
+pub const EXTERNAL_PROGRAM_ENV: &str = "FIXTURE_EXTERNAL_PROGRAM";
+
+/// An absolute environment-printing executable, when this platform has one.
+fn external_program() -> Option<std::path::PathBuf> {
+    if let Some(program) = std::env::var_os(EXTERNAL_PROGRAM_ENV) {
+        return Some(program.into());
+    }
+    ["/usr/bin/env", "/bin/env"]
+        .into_iter()
+        .map(std::path::PathBuf::from)
+        .find(|path| path.is_file())
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct FixtureProviderFactory;
+
+impl ProviderFactory for FixtureProviderFactory {
+    fn api(&self) -> &str {
+        PROVIDER_API
+    }
+
+    fn create(&self, _: &ProviderEndpoint, _: &str) -> Result<Arc<dyn Provider>> {
+        Ok(Arc::new(FixtureProvider))
+    }
+}
+
+struct FixtureProvider;
+
+#[async_trait]
+impl Provider for FixtureProvider {
+    fn id(&self) -> &str {
+        PROVIDER_API
+    }
+
+    fn encode(&self, _: &ModelRequest) -> Result<WireRequest> {
+        Ok(WireRequest {
+            body: b"{}".to_vec(),
+        })
+    }
+
+    fn encoder_version(&self) -> u32 {
+        1
+    }
+
+    async fn send(
+        &self,
+        _: WireRequest,
+        _: servo_agent_sdk::CancellationToken,
+    ) -> Result<servo_agent_sdk::BoxStream<'static, Result<ModelDelta>>> {
+        Err(Error::Other(
+            "the fixture provider only proves registration".to_owned(),
+        ))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct FixtureExecutorFactory;
+
+impl ExecutorFactory for FixtureExecutorFactory {
+    fn id(&self) -> &str {
+        EXECUTOR_ID
+    }
+
+    fn availability(&self) -> std::result::Result<(), String> {
+        Ok(())
+    }
+
+    fn create(&self, _: &ExecutorContext) -> Result<Arc<dyn Executor>> {
+        #[cfg(unix)]
+        {
+            Ok(Arc::new(servo_agent_sdk::ProcessExecutor::new(
+                EXECUTOR_ID,
+                ExecutorInfo::new(false, "fixture executor"),
+            )))
+        }
+        #[cfg(not(unix))]
+        {
+            Err(Error::Invalid(
+                "the fixture executor is unavailable on this platform".to_owned(),
+            ))
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct FixturePolicy;
+
+impl ContextPolicy for FixturePolicy {
+    fn id(&self) -> &str {
+        POLICY_ID
+    }
+
+    fn view(&self, snapshot: &SessionSnapshot) -> Vec<servo_agent_sdk::Message> {
+        snapshot.messages.clone()
     }
 }
 
@@ -163,11 +289,12 @@ impl Command for Delegate {
             return Ok(2);
         }
         let task = invocation.argv.join(" ");
-        // Narrowed on purpose: the child keeps `delegate` and nothing else, so the
-        // resume scenario has a filter to come back to and a command it must not
-        // have afterwards.
+        // Narrowed on purpose: the child keeps `delegate` and the external
+        // command and nothing else, so the resume scenario has a filter to come
+        // back to and a command it must not have afterwards.
         let spec = ChildSpec::new(task).with_commands(servo_agent_sdk::CommandFilter::Only(vec![
             "delegate".to_owned(),
+            EXTERNAL_NAME.to_owned(),
         ]));
         let spawned = session.spawn(spec).await?;
         write(io.stdout(), format!("{}\n", spawned.reply).as_bytes()).await?;

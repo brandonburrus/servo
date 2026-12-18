@@ -7,6 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
+### Added
+
+- Reasoning effort control: declare the levels a model accepts under
+  `providers.<name>.capabilities.reasoning.efforts` or
+  `providers.<name>.models.<id>.capabilities.reasoning.efforts`, and set a
+  default with `providers.<name>.models.<id>.default_reasoning_effort`. These
+  keys are user-only.
+- Choose a level with `servo run --effort LEVEL` (alias `--thinking`) or the
+  `/effort [level]` slash command (alias `/thinking`). An undeclared level is
+  refused with the supported ones named. Explicit choices are remembered per
+  provider and model across `/model` switches and resumes, and the TUI status
+  row shows the level in force.
+- `/reload` rebuilds the running session from the current config between turns:
+  plugins, system prompt, hooks, commands, provider, executor, and slash
+  commands. The transcript and session ID are kept, a failed reload leaves the
+  previous setup in place, and a change to sandbox confinement is reported.
+  Logging and telemetry changes still wait for the next session.
+- `servo plugin enable|disable <name>` and `/plugin [ls|enable|disable]` turn
+  optional plugins on or off in your user config, preserving comments and
+  formatting. A change applies after `/reload` or in the next session. Required
+  plugins and plugins the session depends on are refused, and model-started
+  commands cannot enable or disable plugins.
+- Plugins can supply model providers (`providers.<name>.api`), command
+  executors (`sandbox.mode`), context policies, and external executable
+  commands.
+
+### Changed
+
+- **Breaking:** `reasoning_effort` set in a provider's `extra_body` is no longer
+  sent, and Servo warns about it at startup. Declare
+  `capabilities.reasoning.efforts` and `default_reasoning_effort` instead.
+- **Breaking:** `servo session inspect request` can no longer verify requests
+  recorded by earlier versions.
+- **Breaking:** plugins and applications built against `servo-agent-sdk` 0.3
+  need source updates for 0.4.
+- `servo plugin ls` shows each plugin's state and every kind of contribution,
+  and `--json` includes the matching new fields.
+- An unknown `providers.<name>.api` or `sandbox.mode` value is reported after
+  plugins load, naming the key and the registered ids.
+- Session event logs can now contain `session.reloaded` and `reasoning.changed`
+  events and `reasoning_effort` fields.
+
 ## [0.3.0] - 2026-12-17
 
 ### Added
@@ -182,7 +226,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/brandonburrus/servo/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/brandonburrus/servo/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/brandonburrus/servo/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/brandonburrus/servo/compare/v0.1.0...v0.2.0

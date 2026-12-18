@@ -1,0 +1,39 @@
+# A spawned child hosts a plugin's external executable when its parent does and
+# its filter names it: the child's prompt indexes it, its shim answers, and it
+# runs through the child's own executor with only the allowed environment.
+reply:
+  - assert:
+      messages: 2
+      tools: true
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "delegate run the external command"
+          description: "Ask a child session"
+  # The child's first turn: the external command is in its index.
+  - assert:
+      body: "- fixture-ext: "
+      body_not: "- hello: "
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "FIXTURE_ALLOWED=child-yes fixture-ext"
+          description: "Run the fixture external command"
+  - assert:
+      last_tool_result: "(?s)FIXTURE_ALLOWED=child-yes"
+    text: "the child ran it"
+  - assert:
+      messages: 4
+      last_tool_result: "(?s)the child ran it"
+    text: "the child answered"
+actions:
+  - bin: servo-fixture
+    run: ["run", "--json", "delegate the work"]
+expect:
+  requests: 4
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"type":"child.spawned"'
+        - '"fixture-ext"'
+        - "the child answered"

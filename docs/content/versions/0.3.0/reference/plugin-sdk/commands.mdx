@@ -1,0 +1,69 @@
+---
+title: Commands
+description: "The Command trait, CommandSpec, Invocation, and CommandIo."
+order: 20
+---
+
+A plugin adds a command by implementing the `Command` trait and registering it with `Registry::command`.
+
+## Commands
+
+```rust
+#[async_trait]
+pub trait Command: Send + Sync {
+    fn spec(&self) -> CommandSpec;
+    async fn invoke(&self, invocation: Invocation, io: CommandIo) -> Result<i32>;
+}
+```
+
+`CommandSpec::new(name, summary, help)` requires a name matching
+`^[a-z][a-z0-9-]{1,31}$` (2 to 32 characters). The summary is at most 60 words
+and one line. `--help` and `-h` are answered by the host from the spec; the
+plugin never sees them.
+
+`Invocation` carries `argv`, `cwd`, `env`, `stdin: Option<Vec<u8>>`, and
+`session: Option<Arc<dyn SessionHandle>>`. `CommandIo::stdout()` and
+`stderr()` are async writers. Return the exit code; the shim forwards it.
+
+Hosted commands run through the session's dispatcher socket, so they write to
+the shim's stdout and stderr as they go and record `command.invoked` and
+`command.finished` in the event log.
+
+## Related
+
+- [Plugin SDK](/reference/plugin-sdk/)
+- [Registration](/reference/plugin-sdk/registration/)
+- [Servo Protocol](/reference/servo-protocol/)
+- [Errors](/reference/plugin-sdk/errors/)
+
+## Example
+
+A command that counts its arguments and writes to stdout:
+
+```rust
+use async_trait::async_trait;
+use servo_agent_sdk::{Command, CommandIo, CommandSpec, Invocation, Result};
+use tokio::io::AsyncWriteExt;
+
+struct Count;
+
+#[async_trait]
+impl Command for Count {
+    fn spec(&self) -> CommandSpec {
+        CommandSpec::new(
+            "count",
+            "Count arguments; use to inspect the argument list.",
+            "usage: count [words...]",
+        )
+    }
+
+    async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
+        let line = format!("{} argument(s)\n", invocation.argv.len());
+        io.stdout()
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|error| servo_agent_sdk::Error::Other(error.to_string()))?;
+        Ok(0)
+    }
+}
+```

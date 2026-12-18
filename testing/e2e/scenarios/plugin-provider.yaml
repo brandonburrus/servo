@@ -1,0 +1,17 @@
+# A provider a plugin registers is the one `providers.<name>.api` selects. The
+# fixture provider refuses to send, so its own message in the failure shows it
+# was asked and the built-in encoder was not.
+reply: []
+actions:
+  - bin: servo-fixture
+    run: ["run", "--json", "use the fixture provider"]
+    write:
+      .servo/config.json: |
+        { "providers": { "mock": { "api": "fixture_api" } } }
+expect:
+  requests: 0
+  processes:
+    - exit: 1
+      stdout_contains:
+        - '"api":"fixture_api"'
+        - "the fixture provider only proves registration"

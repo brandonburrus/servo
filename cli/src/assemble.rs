@@ -9,21 +9,24 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
 
 use servo_agent_core::{
-    BlobStore, ChildHost, Children, CurrentSession, Dispatcher, Emitter, FANOUT_CAPACITY, Fanout,
-    Hosting, Identity, LockedDir, ModelSelector, OpenSession, ProviderConfig,
-    REASONING_CAPABILITIES_HINT, ReasoningSelector, Session, SessionSettings, SessionStore,
-    StoreError,
+    BlobStore, ChildHost, Children, Config, CurrentSession, Dispatcher, Emitter, Endpoint,
+    FANOUT_CAPACITY, Fanout, Hosting, Identity, KeySource, LockedDir, ModelSelector, OpenSession,
+    ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningSelector, Session, SessionRefresh,
+    SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
-use servo_agent_sdk::{ApprovalPolicy, ApprovalReport};
-use servo_agent_sdk::{Provider, ReasoningEffort, ReasoningInfo, SessionId};
-use servo_agent_sdk::{Reaped, RegisteredCommand, SessionHandle};
+use servo_agent_sdk::{
+    ApprovalPolicy, ApprovalReport, Error, ReasoningEffort, ReasoningInfo, SessionId,
+};
+use servo_agent_sdk::{
+    Reaped, RegisteredCommand, Result as PluginResult, SessionHandle, SlashCommand,
+};
 
 use crate::app;
 use crate::args::{Fail, Resume};
@@ -298,6 +301,70 @@ pub(crate) struct Request {
     pub(crate) telemetry: TelemetryCell,
     /// The process's one local diagnostic log, resolved lazily from the first config.
     pub(crate) logging: LoggingCell,
+    /// How this session's project config was gated at startup.
+    pub(crate) policy: ProjectConfigPolicy,
+}
+
+/// The wiring an open session runs on, as of its build or its last reload.
+///
+/// An edit to the config moves nothing until a reload, so what `/plugin` refuses
+/// to take away is read from here and not from the file.
+pub(crate) struct Installed {
+    config: Config,
+    env: BTreeMap<String, String>,
+    pub(crate) context_policy: String,
+    pub(crate) slash_commands: Vec<Arc<dyn SlashCommand>>,
+}
+
+impl Installed {
+    fn of(prepared: &app::Prepared) -> Self {
+        Self {
+            config: prepared.config.clone(),
+            env: prepared.env.clone(),
+            context_policy: prepared.plugins.context_policy().id().to_owned(),
+            slash_commands: crate::plugins::commands(&prepared.plugins),
+        }
+    }
+
+    /// The provider api serving `model`, which is the one the session asks now.
+    pub(crate) fn provider_api(&self, model: &str) -> String {
+        self.endpoint(model).api
+    }
+
+    /// The secret the session read a key in use from: `model`'s own, or one a
+    /// secondary role had resolved at startup.
+    pub(crate) fn stored_key(&self, model: &str) -> Option<StoredKey> {
+        let config = &self.config;
+        let selected = config
+            .resolve_again(model, &self.env, "the session's model")
+            .map_or_else(
+                |_| config.model.provider.clone(),
+                |(model, _)| model.provider,
+            );
+        let roles = [&config.model_roles.summarizer, &config.model_roles.decision]
+            .into_iter()
+            .filter_map(|role| {
+                let endpoint = if role.provider == config.model.provider {
+                    config.endpoint.clone()
+                } else {
+                    config.endpoint_for_role(role, &self.env).ok()?
+                };
+                Some((role.provider.clone(), endpoint))
+            });
+        std::iter::once((selected, self.endpoint(model)))
+            .chain(roles)
+            .find_map(|(provider, endpoint)| match endpoint.key {
+                KeySource::Secret(secret) => Some(StoredKey { provider, secret }),
+                KeySource::Env(_) => None,
+            })
+    }
+
+    fn endpoint(&self, model: &str) -> Endpoint {
+        // A session that cannot say what it asks is on the model it started on.
+        self.config
+            .resolve_again(model, &self.env, "the session's model")
+            .map_or_else(|_| self.config.endpoint.clone(), |(_, endpoint)| endpoint)
+    }
 }
 
 /// A session, built and ready to be driven by whichever frontend asked for it.
@@ -309,6 +376,8 @@ pub(crate) struct Built {
     /// The same session as a command running inside it sees it: it can start
     /// children, and it cannot drive.
     pub(crate) hosted: Arc<dyn SessionHandle>,
+    /// What the session is wired with, kept current across reloads.
+    pub(crate) installed: Arc<Mutex<Installed>>,
     /// What the frontend should report about the session it just opened.
     pub(crate) warnings: Vec<String>,
     /// A command hidden behind another binary of the same name: worth knowing
@@ -337,6 +406,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         logging: logging_cell,
         asks,
         approve,
+        policy,
     } = request;
     let approval = ApprovalReport {
         asks,
@@ -360,13 +430,19 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // would hand the child every command the config hosts -- the commands its
     // parent deliberately left out among them.
     let resumed = child::resumed_child(&store, &open.meta(), &prepared.plugins)?;
-    let commands: Vec<RegisteredCommand> = match &resumed {
-        Some(resumed) => resumed.commands.clone(),
-        None => prepared.plugins.commands().to_vec(),
+    let prompt_mode = match &resumed {
+        Some(resumed) => PromptMode::Child(resumed.base.clone()),
+        None => PromptMode::Top,
     };
-    let hosted: Vec<String> = commands
-        .iter()
-        .map(|registered| registered.spec().name.clone())
+    let allowed = resumed.as_ref().map(|resumed| resumed.allowed.clone());
+    let hosted: Vec<String> = prepared
+        .command_names()
+        .into_iter()
+        .filter(|name| {
+            allowed
+                .as_ref()
+                .is_none_or(|allowed| allowed.contains(name))
+        })
         .collect();
     // A spawned session describes the commands it hosts and not the ones it does
     // not, and keeps the base its spawn put in place: the index in its prompt is
@@ -414,7 +490,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         store.clone(),
         children.clone(),
         params.clone(),
-        telemetry_cell,
+        telemetry_cell.clone(),
         logging_cell.clone(),
         prepared.policy,
         approval.headless,
@@ -442,21 +518,40 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // before the session's first turn writes the session's identity through this
     // rather than committing a link that comes before the record it belongs to.
     let identity = Identity::pending();
-    let posture = Arc::new(std::sync::OnceLock::new());
+    let posture = Arc::new(Mutex::new(None));
+    let hosting = Hosting::new(open.meta().id.clone(), open.meta().depth, &workspace)
+        // What this session hosts and the model it asks: every child of it
+        // inherits both, and the child's filter can only narrow the first.
+        .with_commands(hosted)
+        .with_model(selector.clone())
+        .with_reasoning(reasoning_selector.clone())
+        .with_identity(identity.clone())
+        .with_redaction(redaction.clone())
+        .with_posture(Arc::clone(&posture));
     let hosted_handle: Arc<dyn SessionHandle> = CurrentSession::handle(
-        Hosting::new(open.meta().id.clone(), open.meta().depth, &workspace)
-            // What this session hosts and the model it asks: every child of it
-            // inherits both, and the child's filter can only narrow the first.
-            .with_commands(hosted)
-            .with_model(selector.clone())
-            .with_reasoning(reasoning_selector.clone())
-            .with_identity(identity.clone())
-            .with_redaction(redaction.clone())
-            .with_posture(Arc::clone(&posture)),
-        host,
+        hosting.clone(),
+        host.clone(),
         emitter.clone(),
         children.clone(),
     );
+    // One executor serves the shell and every external command: they share its
+    // process-group semantics and the session's guard directory, so a killed
+    // servo finds both the same way.
+    let executor = prepared.create_executor_with_redaction(
+        Path::new(&workspace),
+        Some(open.as_ref()),
+        Some(&emitter),
+        &redaction,
+    )?;
+    let commands: Vec<RegisteredCommand> = prepared
+        .hosted_commands(executor.clone(), Some(&open.run_dir()))
+        .into_iter()
+        .filter(|registered| {
+            allowed
+                .as_ref()
+                .is_none_or(|allowed| allowed.contains(&registered.spec().name))
+        })
+        .collect();
     let dispatcher = start_dispatcher(
         Some(open.meta().id.clone()),
         Some(open.bin_dir()),
@@ -475,14 +570,13 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // The shell a session runs in, which is the one the config shapes: a timeout,
     // an output limit, and the session's own `outputs/` directory. What a killed
     // servo left running was already settled by `opening`.
-    let shell = prepared.shell_with_redaction(
+    let shell = prepared.shell_over(
+        executor,
         Path::new(&workspace),
         Some(open.as_ref()),
         &extra_env,
-        Some(&emitter),
-        &redaction,
-    )?;
-    let _ = posture.set(shell.posture());
+    );
+    hosting.set_posture(shell.posture());
 
     // The prompt is stored as well as hashed, so the one this session ran with
     // can be read back. A record pointing at a blob that was never written
@@ -503,6 +597,8 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     }
 
     let blobs: Arc<dyn BlobStore> = open.clone();
+    let workspace_for_reload = workspace.clone();
+    let refresh_emitter = emitter.clone();
     let settings = SessionSettings {
         session_id: open.meta().id.clone(),
         // Only `spawn` reaches this path with a parent, and it does not come
@@ -530,7 +626,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         Session::resume(
             settings,
             prompt,
-            Arc::new(provider),
+            provider,
             shell,
             emitter,
             &open.log(),
@@ -538,13 +634,27 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             unsettled,
         )
     } else {
-        Session::start(settings, prompt, Arc::new(provider), shell, emitter)
+        Session::start(settings, prompt, provider, shell, emitter)
     };
     session.set_redaction(redaction);
     session.set_approvals(approval);
     session.share_model(&selector);
     session.share_reasoning(&reasoning_selector);
     session.share_identity(&identity);
+    session.set_context_policy(prepared.plugins.context_policy());
+    let installed = Arc::new(Mutex::new(Installed::of(&prepared)));
+    session.set_refresher(Arc::new(CliRefresher {
+        installed: Arc::clone(&installed),
+        policy,
+        open: Arc::clone(&open),
+        workspace: workspace_for_reload,
+        host,
+        children: children.clone(),
+        hosting,
+        emitter: refresh_emitter,
+        allowed,
+        prompt_mode,
+    }));
     // `Session::resume` is where the interrupted results and `command.reaped`
     // are committed. A log failure there means the outcomes are still not
     // recorded, so the file stays for the next resume to apply; a commit that
@@ -560,9 +670,144 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         fanout,
         children,
         hosted: hosted_handle,
+        installed,
         warnings,
         shadowed,
     })
+}
+
+/// Which prompt shape a session gets when its config is reloaded.
+enum PromptMode {
+    Top,
+    Child(Option<String>),
+}
+
+/// Re-reads config and plugin registrations for one live session.
+struct CliRefresher {
+    installed: Arc<Mutex<Installed>>,
+    policy: ProjectConfigPolicy,
+    open: Arc<OpenSession>,
+    workspace: String,
+    host: Arc<dyn ChildHost>,
+    children: Children,
+    hosting: Hosting,
+    emitter: Emitter,
+    allowed: Option<Vec<String>>,
+    prompt_mode: PromptMode,
+}
+
+impl SessionRefresher for CliRefresher {
+    fn refresh(&self, settings: &SessionSettings) -> PluginResult<SessionRefresh> {
+        let spec = format!("{}/{}", settings.provider, settings.model);
+        let prepared = app::prepare_with_policy(
+            Some(&spec),
+            None,
+            Some(Path::new(&self.workspace)),
+            self.policy,
+        )
+        .map_err(|fail| Error::Other(fail.message()))?;
+        let allows = |name: &str| {
+            self.allowed
+                .as_ref()
+                .is_none_or(|allowed| allowed.contains(&name.to_owned()))
+        };
+        let hosted_names: Vec<String> = prepared
+            .command_names()
+            .into_iter()
+            .filter(|name| allows(name))
+            .collect();
+        let prompt = match &self.prompt_mode {
+            PromptMode::Top => prepared.prompt_for(&self.workspace),
+            PromptMode::Child(base) => {
+                prepared.child_prompt(&self.workspace, &hosted_names, base.as_deref())
+            }
+        };
+        let redaction = prepared.redaction();
+        let prompt = redaction.redact_prompt(&prompt);
+        // Everything a start on this config would have said; the session adds
+        // what only it can see.
+        let mut warnings = prepared.plugins.warnings().to_vec();
+        warnings.extend(app::budget_warning(&prompt));
+        warnings.extend(ignored_effort_warnings(&prepared.config.providers));
+        let provider = prepared
+            .provider()
+            .map_err(|fail| Error::Other(fail.message()))?;
+        let executor = prepared
+            .create_executor_with_redaction(
+                Path::new(&self.workspace),
+                Some(self.open.as_ref()),
+                Some(&self.emitter),
+                &redaction,
+            )
+            .map_err(|fail| Error::Other(fail.message()))?;
+        let commands: Vec<RegisteredCommand> = prepared
+            .hosted_commands(executor.clone(), Some(&self.open.run_dir()))
+            .into_iter()
+            .filter(|registered| allows(&registered.spec().name))
+            .collect();
+        let dispatcher = if settings.dispatcher.is_none() && !commands.is_empty() {
+            let handle: Arc<dyn SessionHandle> = CurrentSession::handle(
+                self.hosting.clone(),
+                Arc::clone(&self.host),
+                self.emitter.clone(),
+                self.children.clone(),
+            );
+            Dispatcher::prepare(
+                Some(settings.session_id.clone()),
+                Some(self.open.bin_dir()),
+                &commands,
+                self.emitter.clone(),
+                Some(handle),
+            )
+            .map(|dispatcher| Some(Arc::new(dispatcher)))
+            .map_err(|error| Error::Other(error.to_string()))?
+        } else {
+            None
+        };
+        let extra_env = settings
+            .dispatcher
+            .as_ref()
+            .or(dispatcher.as_ref())
+            .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
+        let shell = prepared.shell_over(
+            executor,
+            Path::new(&self.workspace),
+            Some(self.open.as_ref()),
+            &extra_env,
+        );
+        let refreshed_posture = shell.posture();
+        let refresh_redaction = redaction.clone();
+        let hosting = self.hosting.clone();
+        let installed = Arc::clone(&self.installed);
+        let refreshed = Installed::of(&prepared);
+        let on_commit = Box::new(move || {
+            *installed
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = refreshed;
+            hosting.set_commands(hosted_names);
+            hosting.set_redaction(refresh_redaction);
+            hosting.set_posture(refreshed_posture);
+        });
+        Ok(SessionRefresh {
+            prompt,
+            provider,
+            reasoning: prepared.config.reasoning_profile(&prepared.config.model),
+            shell,
+            hooks: prepared.plugins.hooks().to_vec(),
+            hook_timeouts: hook_timeouts(&prepared.config.plugins),
+            plugins: prepared.plugins.refs(),
+            context_policy: prepared.plugins.context_policy(),
+            providers: Some(Arc::new(prepared.providers())),
+            redaction,
+            api: prepared.config.endpoint.api.clone(),
+            executor: prepared.config.sandbox.mode.clone(),
+            commands,
+            dispatcher,
+            slash_commands: crate::plugins::commands(&prepared.plugins),
+            warnings,
+            on_commit: Some(on_commit),
+        })
+    }
 }
 
 /// The encoder sends `reasoning_effort` only from the session's level, so one a
@@ -784,6 +1029,7 @@ pub(crate) mod tests {
             approve: None,
             telemetry: crate::telemetry::TelemetryCell::new(),
             logging: crate::logging::LoggingCell::new(),
+            policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
         }
     }
 

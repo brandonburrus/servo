@@ -269,6 +269,30 @@ pub enum EventPayload {
         /// encoders, and the transcript is servo's own, so it re-encodes.
         api: String,
     },
+    /// An explicit reload rebuilt the session's prompt and contributions.
+    #[serde(rename = "session.reloaded")]
+    SessionReloaded {
+        /// The new rendered prompt's sha256.
+        system_prompt_sha256: Sha256Hex,
+        /// The new rendered prompt's blob.
+        system_prompt_blob: BlobRef,
+        /// The enabled plugins after the reload.
+        plugins: Vec<PluginRef>,
+        /// The encoder serving the session's provider from here on. A reload
+        /// keeps the provider and model names, and the config behind them may
+        /// have changed. Absent leaves the recorded one in place.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        api: Option<String>,
+        /// The executor commands run under from here on, on the same terms.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        executor: Option<String>,
+        /// The reload also withdrew the effort override, because the reloaded
+        /// model does not declare it. Part of this record rather than a
+        /// `reasoning.changed` after it, so a log never holds the reload
+        /// without the withdrawal.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reasoning_effort_cleared: bool,
+    },
     /// The effort the session asks its model for changed mid-run.
     #[serde(rename = "reasoning.changed")]
     ReasoningChanged {

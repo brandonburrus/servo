@@ -121,6 +121,26 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                     session.reasoning_effort = reasoning_effort;
                 }
             }
+            EventPayload::SessionReloaded {
+                system_prompt_sha256,
+                api,
+                executor,
+                reasoning_effort_cleared,
+                ..
+            } => {
+                if let Some(session) = snapshot.session.as_mut() {
+                    session.system_prompt_sha256 = system_prompt_sha256;
+                    if reasoning_effort_cleared {
+                        session.reasoning_effort = None;
+                    }
+                    if let Some(api) = api {
+                        session.api = api;
+                    }
+                    if let Some(executor) = executor {
+                        session.executor = executor;
+                    }
+                }
+            }
             EventPayload::ModelChanged {
                 provider,
                 model,
@@ -197,77 +217,102 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                     content: format!("denied by {plugin}: {reason}"),
                 });
             }
-            EventPayload::TurnStarted { turn_id } => snapshot.turns.push(TurnRecord {
-                turn_id,
-                reason: None,
-            }),
-            EventPayload::TurnFinished {
-                turn_id, reason, ..
-            } => {
-                if let Some(turn) = snapshot
-                    .turns
-                    .iter_mut()
-                    .rev()
-                    .find(|turn| turn.turn_id == turn_id)
-                {
-                    turn.reason = Some(reason);
-                }
-            }
-            EventPayload::CommandReaped {
-                pid,
-                outcome,
-                reason,
-            } => snapshot.reaped.push(ReapedRecord {
-                pid,
-                outcome,
-                reason,
-            }),
-            EventPayload::Warning { message, .. } => snapshot.warnings.push(message),
-            EventPayload::ApprovalRequested {
-                approval_id,
-                call_id,
-                detail,
-                ..
-            } => snapshot.approvals.push(ApprovalRecord {
-                approval_id,
-                call_id,
-                detail,
-                resolution: None,
-            }),
-            EventPayload::ApprovalResolved {
-                approval_id,
-                decision,
-                by,
-            } => {
-                if let Some(record) = snapshot
-                    .approvals
-                    .iter_mut()
-                    .rev()
-                    .find(|record| record.approval_id == approval_id)
-                {
-                    record.resolution = Some((decision, by));
-                }
-            }
-            EventPayload::ModelError {
-                error_kind: kind,
-                message,
-                ..
-            } => {
-                snapshot
-                    .model_errors
-                    .push(format!("{}: {message}", kind.as_str()));
-            }
-            EventPayload::ModelRetry {
-                error_kind: kind,
-                attempt,
-                ..
-            } => snapshot
-                .retries
-                .push(format!("{} after attempt {attempt}", kind.as_str())),
-            _ => {}
+            payload => record(&mut snapshot, payload),
         }
     }
     snapshot
+}
+
+/// Whether [`record`] keeps anything from `payload`, so a caller that has to
+/// clone one first can skip the rest.
+pub(crate) fn is_history(payload: &EventPayload) -> bool {
+    matches!(
+        payload,
+        EventPayload::TurnStarted { .. }
+            | EventPayload::TurnFinished { .. }
+            | EventPayload::CommandReaped { .. }
+            | EventPayload::Warning { .. }
+            | EventPayload::ModelError { .. }
+            | EventPayload::ModelRetry { .. }
+    )
+}
+
+/// Add what `payload` says about the session's history, which is everything a
+/// snapshot holds besides the session's identity and transcript.
+///
+/// Shared by [`fold`] and the live session, so a context policy sees the history
+/// a reader of the log would.
+pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: EventPayload) {
+    match payload {
+        EventPayload::TurnStarted { turn_id } => snapshot.turns.push(TurnRecord {
+            turn_id,
+            reason: None,
+        }),
+        EventPayload::TurnFinished {
+            turn_id, reason, ..
+        } => {
+            if let Some(turn) = snapshot
+                .turns
+                .iter_mut()
+                .rev()
+                .find(|turn| turn.turn_id == turn_id)
+            {
+                turn.reason = Some(reason);
+            }
+        }
+        EventPayload::CommandReaped {
+            pid,
+            outcome,
+            reason,
+        } => snapshot.reaped.push(ReapedRecord {
+            pid,
+            outcome,
+            reason,
+        }),
+        EventPayload::Warning { message, .. } => snapshot.warnings.push(message),
+        EventPayload::ApprovalRequested {
+            approval_id,
+            call_id,
+            detail,
+            ..
+        } => snapshot.approvals.push(ApprovalRecord {
+            approval_id,
+            call_id,
+            detail,
+            resolution: None,
+        }),
+        EventPayload::ApprovalResolved {
+            approval_id,
+            decision,
+            by,
+        } => {
+            if let Some(record) = snapshot
+                .approvals
+                .iter_mut()
+                .rev()
+                .find(|record| record.approval_id == approval_id)
+            {
+                record.resolution = Some((decision, by));
+            }
+        }
+        EventPayload::ModelError {
+            error_kind: kind,
+            message,
+            ..
+        } => {
+            snapshot
+                .model_errors
+                .push(format!("{}: {message}", kind.as_str()));
+        }
+        EventPayload::ModelRetry {
+            error_kind: kind,
+            attempt,
+            ..
+        } => snapshot
+            .retries
+            .push(format!("{} after attempt {attempt}", kind.as_str())),
+        _ => {}
+    }
 }
 
 #[cfg(test)]

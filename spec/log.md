@@ -17,6 +17,19 @@
   `sandbox.network.mode = "open"` now resolves host names. Updated the
   executors, protocols, plugin, sessions, agent loop, config, surfaces, quality,
   and extensions specs, the PRD, architecture, and roadmap.
+- Tightened the roadmap's wording without changing any ID, status, or
+  dependency: the preamble became a short reading guide, and the long delivered
+  slices keep their contract and drop rationale that `DESIGN.md` and the
+  surfaces spec already carry.
+- Split two slices that held delivered or near-term features open behind later
+  work: `S100` now covers only the command path and is checked, closing `F35`,
+  with the job path verified by new `S455` under `F33` and persistent shells by
+  `S97`; `S202` (native Windows packaging) moved from `F75` to new `F120`, an
+  optional feature beside `F41`.
+- Corrected roadmap drift: `S213` and `F81` are checked because all six crates
+  are on crates.io as of `0.3.0`, the trust and secret-redaction exit-gate items
+  cite their end-to-end evidence, `S372` no longer pins `0.1.0`, the Deferred
+  note places `F12` in `M15`, and closed features no longer carry a priority.
 - Added end-to-end coverage of reasoning effort (`F87`) to the quality spec and
   corrected `S277`, which named a thinking budget no encoder sends.
 - Made `servo-agent-plugin-sandbox` the sixth published crate

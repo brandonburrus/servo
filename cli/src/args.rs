@@ -103,9 +103,22 @@ impl Access {
                 "`servo trust` is not available from a bash tool call",
                 "ask a person to trust or revoke a project",
             )),
+            Command::Plugin(PluginArgs::Enable { .. } | PluginArgs::Disable { .. }) => {
+                Some(plugin_toggle_denied())
+            }
+            Command::Help(topic) if topic.is_plugin_toggle() => Some(plugin_toggle_denied()),
             _ => None,
         }
     }
+}
+
+/// The refusal for changing which plugins load: an agent that could disable one
+/// could turn off the redaction or the sandbox its own session depends on.
+fn plugin_toggle_denied() -> Fail {
+    Fail::new(
+        "`servo plugin enable|disable` is not available from a bash tool call",
+        "ask a person to change plugins; `servo plugin ls` shows what is on",
+    )
 }
 
 /// `servo session`: what to do with stored sessions.
@@ -137,6 +150,8 @@ pub(crate) enum TrustArgs {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PluginArgs {
     Ls { json: bool },
+    Enable { name: String, json: bool },
+    Disable { name: String, json: bool },
 }
 
 /// `servo sandbox`: what so far confines a session.
@@ -172,6 +187,8 @@ pub(crate) enum HelpTopic {
     TrustRevoke,
     Plugin,
     PluginLs,
+    PluginEnable,
+    PluginDisable,
     Sandbox,
     SandboxStatus,
 }
@@ -193,6 +210,12 @@ impl HelpTopic {
             self,
             Self::Trust | Self::TrustStatus | Self::TrustGrant | Self::TrustRevoke
         )
+    }
+
+    /// Whether this page documents a command that changes which plugins load,
+    /// which an agent must not invoke or read about.
+    fn is_plugin_toggle(self) -> bool {
+        matches!(self, Self::PluginEnable | Self::PluginDisable)
     }
 }
 
@@ -718,7 +741,7 @@ fn trust_leaf_args(
     Ok(Command::Trust(command))
 }
 
-/// `servo plugin <cmd>`: listing is the only one, and the default.
+/// `servo plugin <cmd>`: listing is the default; `enable` and `disable` edit user config.
 fn plugin_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
         return Ok(Command::Plugin(PluginArgs::Ls { json: false }));
@@ -732,9 +755,11 @@ fn plugin_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             })?;
             match sub.as_str() {
                 "ls" => plugin_ls_args(parser, false),
+                "enable" => plugin_set_args(parser, true),
+                "disable" => plugin_set_args(parser, false),
                 other => Err(Fail::new(
                     format!("`plugin {other}` is not a sub-command"),
-                    "the sub-command is `ls`",
+                    "the sub-commands are `ls`, `enable`, and `disable`",
                 )),
             }
         }
@@ -754,6 +779,46 @@ fn plugin_ls_args(parser: &mut lexopt::Parser, mut json: bool) -> Result<Command
         }
     }
     Ok(Command::Plugin(PluginArgs::Ls { json }))
+}
+
+fn plugin_set_args(parser: &mut lexopt::Parser, enabled: bool) -> Result<Command, Fail> {
+    let topic = if enabled {
+        HelpTopic::PluginEnable
+    } else {
+        HelpTopic::PluginDisable
+    };
+    let mut name = None;
+    let mut json = false;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(topic)),
+            Long("json") => json = true,
+            Value(value) => {
+                let text = value.into_string().map_err(|_| {
+                    Fail::new("a plugin name has to be text", "see `servo plugin --help`")
+                })?;
+                if name.replace(text).is_some() {
+                    return Err(Fail::new(
+                        "only one plugin name is accepted",
+                        "pass one plugin id from `servo plugin ls`",
+                    ));
+                }
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let Some(name) = name else {
+        let verb = if enabled { "enable" } else { "disable" };
+        return Err(Fail::new(
+            format!("`plugin {verb}` needs a plugin name"),
+            "pass a plugin id from `servo plugin ls`",
+        ));
+    };
+    Ok(Command::Plugin(if enabled {
+        PluginArgs::Enable { name, json }
+    } else {
+        PluginArgs::Disable { name, json }
+    }))
 }
 
 fn inspect_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
@@ -869,6 +934,8 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
         HelpTopic::TrustRevoke => TRUST_REVOKE_HELP,
         HelpTopic::Plugin => PLUGIN_HELP,
         HelpTopic::PluginLs => PLUGIN_LS_HELP,
+        HelpTopic::PluginEnable => PLUGIN_ENABLE_HELP,
+        HelpTopic::PluginDisable => PLUGIN_DISABLE_HELP,
         HelpTopic::Sandbox => SANDBOX_HELP,
         HelpTopic::SandboxStatus => SANDBOX_STATUS_HELP,
     };
@@ -876,8 +943,10 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
         Access::Human => text.to_owned(),
         Access::AgentBash => match topic {
             // The index stays a list of what this caller can actually invoke.
-            HelpTopic::Root => without_lines(text, &["(none)", "secret <cmd>", "trust <cmd>"]),
+            HelpTopic::Root => without_lines(text, &["(none)", "secret <cmd>", "trust <cmd>"])
+                .replace("List, enable, or disable plugins", "List plugins"),
             HelpTopic::Session => without_lines(text, &["resume [id]"]),
+            HelpTopic::Plugin => without_lines(text, &["enable <name>", "disable <name>"]),
             _ => text.to_owned(),
         },
     }
@@ -909,7 +978,7 @@ Commands:
   session <cmd>          List, resume, or inspect a session
   secret <cmd>           Store, list, and remove secrets from the OS keychain
   trust <cmd>            Show, grant, or revoke trust for this project root
-  plugin <cmd>           Show the plugins this build installs
+  plugin <cmd>           List, enable, or disable plugins
   sandbox <cmd>          Show how commands would be confined
   help [command]         Show this text, or one command's
 
@@ -1133,18 +1202,46 @@ Usage: servo plugin <cmd>
 What this build installs. Without a command, list the plugins.
 
 Sub-commands:
-  ls [options]       List every plugin, whether it is on, and what it adds
+  ls [options]             List every plugin, whether it is on, and what it adds
+  enable <name> [options]  Turn a plugin on in the user config
+  disable <name> [options] Turn a plugin off in the user config
 ";
 
 const PLUGIN_LS_HELP: &str = "\
 Usage: servo plugin ls [options]
 
 List every plugin this build links, in load order, with whether the settings left
-it on and what it contributes: its commands, its hook points, and its prompt
-blocks. A plugin that is off is still listed, because it is still in the build.
+it on and what it contributes: its commands, hooks, prompt blocks, slash commands,
+frontends, providers, executors, context policies, external commands, secret
+stores, and redactors. A plugin that is off is still listed, because it is still
+in the build.
 
 Options:
   --json    Print one JSON object per plugin
+";
+
+const PLUGIN_ENABLE_HELP: &str = "\
+Usage: servo plugin enable <name> [options]
+
+Remove `<name>.disabled` from the user config, then report the rebuilt
+contributions and when they take effect. Refused for a plugin this build or the
+running session cannot run without.
+
+Options:
+  --json    Print one JSON object for the resulting plugin
+";
+
+const PLUGIN_DISABLE_HELP: &str = "\
+Usage: servo plugin disable <name> [options]
+
+Write `<name>.disabled = true` in the user config, preserving comments and
+formatting, then report the rebuilt contributions and when they take effect.
+Refused for a required plugin, the active frontend, a provider, executor, or
+context policy the session is using, or the secret store a provider key in use
+is read from.
+
+Options:
+  --json    Print one JSON object for the resulting plugin
 ";
 
 /// `help [command]`, where the command names a [`HelpTopic`].
@@ -1177,6 +1274,8 @@ fn help_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             (HelpTopic::Trust, "grant") => HelpTopic::TrustGrant,
             (HelpTopic::Trust, "revoke") => HelpTopic::TrustRevoke,
             (HelpTopic::Plugin, "ls") => HelpTopic::PluginLs,
+            (HelpTopic::Plugin, "enable") => HelpTopic::PluginEnable,
+            (HelpTopic::Plugin, "disable") => HelpTopic::PluginDisable,
             (HelpTopic::Sandbox, "status") => HelpTopic::SandboxStatus,
             (_, other) => {
                 return Err(Fail::new(
@@ -1281,6 +1380,69 @@ mod tests {
 
         let human = help(HelpTopic::Session, Access::Human);
         assert!(human.contains("resume [id]"), "{human}");
+    }
+
+    #[test]
+    fn an_agent_bash_call_can_list_plugins() {
+        for argv in [
+            &["plugin"][..],
+            &["plugin", "ls"][..],
+            &["plugin", "ls", "--json"][..],
+            &["plugin", "--help"][..],
+            &["help", "plugin", "ls"][..],
+        ] {
+            let command = parse_args(argv).expect("a parsed command");
+            assert!(
+                Access::AgentBash.denied(&command).is_none(),
+                "{argv:?} is still available"
+            );
+        }
+    }
+
+    #[test]
+    fn an_agent_bash_call_cannot_toggle_or_read_about_toggling_plugins() {
+        for argv in [
+            &["plugin", "enable", "secrets"][..],
+            &["plugin", "disable", "secrets"][..],
+            &["plugin", "disable", "secrets", "--json"][..],
+            &["plugin", "enable", "--help"][..],
+            &["plugin", "disable", "--help"][..],
+            &["help", "plugin", "enable"][..],
+            &["help", "plugin", "disable"][..],
+        ] {
+            let command = parse_args(argv).expect("a parsed command");
+            let fail = Access::AgentBash
+                .denied(&command)
+                .unwrap_or_else(|| panic!("{argv:?} should be refused"));
+            assert!(
+                fail.to_string()
+                    .contains("not available from a bash tool call"),
+                "{argv:?}: {fail}"
+            );
+            assert!(
+                Access::Human.denied(&command).is_none(),
+                "a person may run {argv:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_agent_bash_call_does_not_see_plugin_toggles_in_help() {
+        let root = help(HelpTopic::Root, Access::AgentBash);
+        assert!(root.contains("plugin <cmd>"), "{root}");
+        assert!(!root.contains("enable, or disable plugins"), "{root}");
+
+        let plugin = help(HelpTopic::Plugin, Access::AgentBash);
+        assert!(plugin.contains("ls [options]"), "{plugin}");
+        assert!(!plugin.contains("enable"), "{plugin}");
+        assert!(!plugin.contains("disable"), "{plugin}");
+
+        let human = help(HelpTopic::Plugin, Access::Human);
+        assert!(human.contains("disable <name>"), "{human}");
+        assert!(
+            help(HelpTopic::Root, Access::Human).contains("enable, or disable plugins"),
+            "a person still reads the whole index"
+        );
     }
 
     #[test]
@@ -1763,7 +1925,10 @@ mod tests {
     fn a_plugin_sub_command_that_is_not_a_listing_is_refused() {
         let error = parse_args(&["plugin", "install"]).unwrap_err();
         assert_eq!(error.problem, "`plugin install` is not a sub-command");
-        assert_eq!(error.hint, "the sub-command is `ls`");
+        assert_eq!(
+            error.hint,
+            "the sub-commands are `ls`, `enable`, and `disable`"
+        );
         assert!(parse_args(&["plugin", "ls", "--all"]).is_err());
     }
 

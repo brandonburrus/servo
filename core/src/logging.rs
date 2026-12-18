@@ -525,6 +525,20 @@ impl LocalLogHandle {
                         reasoning_effort.as_ref().map(|effort| effort.as_str()),
                     ),
             ),
+            EventPayload::SessionReloaded {
+                system_prompt_sha256,
+                plugins,
+                reasoning_effort_cleared,
+                ..
+            } => {
+                let mut fields = fields()
+                    .string("system_prompt_sha256", system_prompt_sha256.as_str())
+                    .uint("plugins", plugins.len() as u64);
+                if *reasoning_effort_cleared {
+                    fields = fields.bool("reasoning_effort_cleared", true);
+                }
+                (LogLevel::Info, "session.reloaded", fields)
+            }
             EventPayload::ModelChanged {
                 provider,
                 model,
@@ -1631,6 +1645,24 @@ mod tests {
             2,
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_reload_that_withdraws_the_effort_says_so_in_the_log() {
+        let (dir, _clock, _log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
+        handle.observe(
+            &session(),
+            &EventPayload::SessionReloaded {
+                system_prompt_sha256: Sha256Hex::new("a".repeat(64)),
+                system_prompt_blob: BlobRef::new("sha256:abc"),
+                plugins: Vec::new(),
+                api: None,
+                executor: None,
+                reasoning_effort_cleared: true,
+            },
+        );
+        let text = read_log(&dir);
+        assert!(text.contains("reasoning_effort_cleared=true"), "{text}");
     }
 
     #[test]

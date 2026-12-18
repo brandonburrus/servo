@@ -6,15 +6,16 @@
 //! the provider, or the frontend, and nothing runs a loop of its own.
 
 use std::collections::BTreeMap;
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use servo_agent_sdk::{
-    ApprovalReport, BashCall, BashOutput, EndReason, Error, HookEvent, Provider, Reaped,
-    RegisteredHook, Result,
+    ApprovalReport, BashCall, BashOutput, ContextPolicy, EndReason, Error, HookEvent,
+    IdentityContextPolicy, NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook,
+    ReloadReport, Result, SandboxPosture, SlashCommand,
 };
 use servo_agent_sdk::{
     BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint,
@@ -114,6 +115,89 @@ pub trait Providers: Send + Sync + fmt::Debug {
         let values = self.redaction_values(spec);
         Ok((provider, choice, reasoning, values))
     }
+}
+
+/// Everything a refresh rebuilt, ready for the session to install.
+///
+/// The host owns config, plugins, and executor construction; the session owns
+/// the decision to accept the whole bundle or none of it.
+pub struct SessionRefresh {
+    pub prompt: Prompt,
+    pub provider: Arc<dyn Provider>,
+    /// The reasoning capability the reloaded config declares for the model.
+    pub reasoning: ReasoningProfile,
+    pub shell: Shell,
+    pub hooks: Vec<RegisteredHook>,
+    pub hook_timeouts: BTreeMap<String, Duration>,
+    pub plugins: Vec<PluginRef>,
+    pub context_policy: Arc<dyn ContextPolicy>,
+    pub providers: Option<Arc<dyn Providers>>,
+    pub redaction: RedactionBoundary,
+    /// The encoder serving the refreshed provider endpoint.
+    pub api: String,
+    /// The executor id the refreshed shell and commands were built for.
+    pub executor: String,
+    /// The commands for an existing dispatcher to install.
+    pub commands: Vec<RegisteredCommand>,
+    /// A dispatcher to adopt when the session had none and now hosts commands.
+    pub dispatcher: Option<Arc<Dispatcher>>,
+    /// Rebuilt slash commands for the active surface.
+    pub slash_commands: Vec<Arc<dyn SlashCommand>>,
+    /// What the host would have warned about had it started a session on what it
+    /// rebuilt.
+    pub warnings: Vec<String>,
+    /// Runs after `session.reloaded` is committed, before the caller is answered.
+    pub on_commit: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl fmt::Debug for SessionRefresh {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SessionRefresh")
+            .field("api", &self.api)
+            .field("executor", &self.executor)
+            .field("plugins", &self.plugins)
+            .field("hooks", &self.hooks)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a reload changed about how commands are confined, which a config edit
+/// can do without the person at the session having asked for it.
+fn confinement_changes(before: &SandboxPosture, after: &SandboxPosture) -> Vec<String> {
+    let mut changes = Vec::new();
+    if before.executor != after.executor {
+        changes.push(format!(
+            "the sandbox executor changed from `{}` to `{}`",
+            before.executor, after.executor
+        ));
+    }
+    if before.network != after.network {
+        changes.push(format!(
+            "the sandbox network policy changed from `{}` to `{}`",
+            policy_line(&before.network),
+            policy_line(&after.network)
+        ));
+    }
+    changes
+}
+
+fn policy_line(network: &NetworkPolicy) -> String {
+    let mut text = network.mode.to_string();
+    for (label, hosts) in [("allow", &network.allow), ("deny", &network.deny)] {
+        if !hosts.is_empty() {
+            let _ = write!(text, ", {label}");
+            for host in hosts {
+                let _ = write!(text, " {host}");
+            }
+        }
+    }
+    text
+}
+
+/// Rebuilds the host-owned parts of a session for an explicit reload.
+pub trait SessionRefresher: Send + Sync {
+    /// Re-read config and environment and build everything `settings` still names.
+    fn refresh(&self, settings: &SessionSettings) -> Result<SessionRefresh>;
 }
 
 /// What a session is configured with once, when it is created.
@@ -428,6 +512,10 @@ pub struct Session {
     /// reused call id would find the old result and count it, leaving a call the
     /// log announces with no result at all.
     just_announcing: bool,
+    /// The host-selected context policy shaping the messages each round sends.
+    context_policy: Arc<dyn ContextPolicy>,
+    /// The host's explicit reload entry point, when one was installed.
+    refresher: Option<Arc<dyn SessionRefresher>>,
 }
 
 impl fmt::Debug for Session {
@@ -481,6 +569,8 @@ impl Session {
             open: None,
             announcing: None,
             just_announcing: false,
+            context_policy: Arc::new(IdentityContextPolicy),
+            refresher: None,
         }
     }
 
@@ -520,6 +610,7 @@ impl Session {
             crate::recover::recovery_with(&log.events, leftover_of(&left_behind, unsettled));
         let dropped_bytes = log.dropped_bytes;
         emitter.adopt_seq(recovery.last_seq);
+        emitter.adopt_history(&log.events);
         for payload in recovery.repair.iter().cloned() {
             emitter.commit(payload);
         }
@@ -634,6 +725,8 @@ impl Session {
             open: None,
             announcing: None,
             just_announcing: false,
+            context_policy: Arc::new(IdentityContextPolicy),
+            refresher: None,
         };
         for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
             match id {
@@ -679,11 +772,11 @@ impl Session {
     /// The commands a command of this session can start, which are the ones its
     /// dispatcher installed a shim for. A child's filter narrows this set.
     #[must_use]
-    pub fn commands(&self) -> &[String] {
+    pub fn commands(&self) -> Vec<String> {
         self.settings
             .dispatcher
             .as_ref()
-            .map_or(&[], |dispatcher| dispatcher.commands())
+            .map_or_else(Vec::new, |dispatcher| dispatcher.commands())
     }
 
     /// The model this session asks, as `provider/model`.
@@ -977,6 +1070,7 @@ impl Session {
         if let Some(dispatcher) = self.settings.dispatcher.as_ref() {
             dispatcher.set_redaction(redaction.clone());
         }
+        self.shell.withhold(redaction.withheld());
         self.redaction = redaction;
     }
 
@@ -998,6 +1092,204 @@ impl Session {
             .iter()
             .map(|(_, message)| message.clone())
             .collect()
+    }
+
+    /// Install the host-selected context policy.
+    pub fn set_context_policy(&mut self, policy: Arc<dyn ContextPolicy>) {
+        self.context_policy = policy;
+    }
+
+    /// Install the host's explicit reload entry point.
+    pub fn set_refresher(&mut self, refresher: Arc<dyn SessionRefresher>) {
+        self.refresher = Some(refresher);
+    }
+
+    /// Builder form of [`set_context_policy`](Self::set_context_policy).
+    #[must_use]
+    pub fn with_context_policy(mut self, policy: Arc<dyn ContextPolicy>) -> Self {
+        self.set_context_policy(policy);
+        self
+    }
+
+    /// Builder form of [`set_refresher`](Self::set_refresher).
+    #[must_use]
+    pub fn with_refresher(mut self, refresher: Arc<dyn SessionRefresher>) -> Self {
+        self.set_refresher(refresher);
+        self
+    }
+
+    /// The snapshot a context policy sees for the current transcript.
+    fn context_snapshot(&self) -> servo_agent_sdk::SessionSnapshot {
+        let mut ids = Vec::with_capacity(self.transcript.len());
+        let mut logged = 0;
+        for (id, _) in &self.transcript {
+            if self.logged.get(logged) == Some(id) {
+                ids.push(Some(id.clone()));
+                logged += 1;
+            } else {
+                ids.push(None);
+            }
+        }
+        servo_agent_sdk::SessionSnapshot {
+            session: Some(self.info()),
+            messages: self.messages(),
+            ids,
+            last_message_id: self.logged.last().cloned(),
+            ..self.emitter.history()
+        }
+    }
+
+    /// Explicitly reload config, plugins, the prompt, and session wiring.
+    ///
+    /// The host refresher builds everything first; nothing on the session
+    /// changes until the prompt blob is stored, the replacement shims are
+    /// installed, and (for a started session) `session.reloaded` is committed.
+    /// A failure at any step leaves the previous state in place.
+    ///
+    /// The level chosen with `/effort` is kept while the reloaded model still
+    /// declares it, and withdrawn otherwise, as a switch and a resume do. A
+    /// level the reloaded provider cannot carry refuses the reload.
+    pub async fn reload(&mut self) -> Result<ReloadReport> {
+        let refresher = self.refresher.clone().ok_or_else(|| {
+            Error::Other("this session has no reload wiring installed".to_owned())
+        })?;
+        let mut refresh = refresher.refresh(&self.settings)?;
+        // A key resolved for a model since switched away from is still in the
+        // transcript, so the new boundary has to know it before it redacts
+        // anything, the rebuilt prompt included. It keeps this session's
+        // redactor when the reloaded set brought none.
+        refresh.redaction.inherit_from(&self.redaction);
+        refresh.shell.withhold(refresh.redaction.withheld());
+        refresh.prompt = refresh.redaction.redact_prompt(&refresh.prompt);
+        let prompt_sha256 = sha256_hex(refresh.prompt.text().as_bytes());
+        let stored = match &self.settings.blobs {
+            Some(store) => Some(store.write(refresh.prompt.text().as_bytes())?),
+            None => None,
+        };
+        let prompt_blob = stored.unwrap_or_else(|| blob_ref(&prompt_sha256));
+
+        let chosen = self.settings.reasoning_effort.clone();
+        let retained = chosen
+            .clone()
+            .filter(|effort| refresh.reasoning.supports(effort));
+        if let Some(effort) = retained.as_ref().or(refresh.reasoning.default.as_ref()) {
+            refresh
+                .provider
+                .accepts_reasoning_effort(effort)
+                .map_err(|error| Error::Invalid(error.to_string()))?;
+        }
+        let withdrawn = chosen.is_some() && retained.is_none();
+
+        let existing = self.settings.dispatcher.clone();
+        let prepared = if let Some(dispatcher) = &existing {
+            Some(
+                dispatcher
+                    .prepare_commands(&refresh.commands)
+                    .map_err(|error| Error::Other(error.to_string()))?,
+            )
+        } else {
+            None
+        };
+
+        let identity = self.identity.clone();
+        let settling = identity.settling();
+        if self.identity.written() {
+            self.emitter.commit(EventPayload::SessionReloaded {
+                system_prompt_sha256: prompt_sha256.clone(),
+                system_prompt_blob: prompt_blob.clone(),
+                plugins: refresh.plugins.clone(),
+                api: Some(refresh.api.clone()),
+                executor: Some(refresh.executor.clone()),
+                reasoning_effort_cleared: withdrawn,
+            });
+            if let Some(error) = self.emitter.failure() {
+                if let (Some(dispatcher), Some(prepared)) = (&existing, prepared) {
+                    dispatcher.abort_commands(prepared);
+                }
+                return Err(store_error(error));
+            }
+        }
+
+        let mut report = ReloadReport {
+            system_prompt_sha256: prompt_sha256.clone(),
+            system_prompt_blob: prompt_blob.clone(),
+            plugins: refresh.plugins.clone(),
+            slash_commands: refresh.slash_commands.clone(),
+            warnings: std::mem::take(&mut refresh.warnings),
+        };
+        let confinement = confinement_changes(&self.shell.posture(), &refresh.shell.posture());
+        // A prepared first dispatcher is bound and shimmed, but not yet
+        // accepting; a failed commit above drops it and removes its socket.
+        let fresh = refresh
+            .dispatcher
+            .take()
+            .filter(|_| self.settings.dispatcher.is_none());
+        if fresh.is_some() {
+            self.settings.dispatcher.clone_from(&fresh);
+        }
+        let before = self.info();
+        self.prompt = refresh.prompt;
+        self.prompt_sha256 = prompt_sha256;
+        self.provider = refresh.provider;
+        self.shell = refresh.shell;
+        let (removed, added) = self.hooks.replace(&refresh.hooks, &refresh.hook_timeouts);
+        self.redaction = refresh.redaction;
+        if let Some(dispatcher) = self.settings.dispatcher.as_ref() {
+            dispatcher.set_redaction(self.redaction.clone());
+        }
+        self.context_policy = refresh.context_policy;
+        self.settings.plugins = refresh.plugins;
+        self.settings.providers = refresh.providers;
+        self.settings.hooks = refresh.hooks;
+        self.settings.hook_timeouts = refresh.hook_timeouts;
+        self.settings.api = refresh.api;
+        self.settings.executor = refresh.executor;
+        if withdrawn {
+            self.remember_reasoning(&None);
+        }
+        self.settings.reasoning = refresh.reasoning;
+        self.settings.reasoning_effort = retained;
+        self.identity.seal(self.identity_records());
+        self.sync_reasoning();
+        if let Some(on_commit) = refresh.on_commit {
+            on_commit();
+        }
+        // Commands are admitted again only now: one let in earlier would run
+        // against the old redaction boundary or hand a child the old wiring.
+        if let (Some(dispatcher), Some(prepared)) = (&existing, prepared) {
+            dispatcher.apply_commands(prepared);
+        } else if let Some(dispatcher) = &fresh {
+            dispatcher.activate();
+        }
+        if let Some(dispatcher) = &self.settings.dispatcher {
+            report.warnings.extend(dispatcher.warnings());
+        }
+        if let Some(effort) = chosen.filter(|_| withdrawn) {
+            report.warnings.push(format!(
+                "the reasoning effort `{effort}` was cleared: the reloaded model does not \
+                 declare it, so the model's configured default applies"
+            ));
+        }
+        report.warnings.extend(confinement);
+        drop(settling);
+        // Last, with the new wiring all in place. A session that has not started
+        // owes nobody an end, and announces whatever it holds when it does.
+        if self.announced && !self.ended {
+            removed
+                .run(
+                    HookEvent::SessionEnd {
+                        session: &before,
+                        reason: EndReason::Completed,
+                    },
+                    None,
+                )
+                .await;
+            let info = self.info();
+            added
+                .run(HookEvent::SessionStart { session: &info }, None)
+                .await;
+        }
+        Ok(report)
     }
 
     /// The system prompt, as the model reads it.
@@ -1478,9 +1770,10 @@ impl Session {
     /// One model round: encode, send with retries, and fold the stream back into
     /// a reply. The events it commits are the whole record of the attempt.
     async fn round(&self, turn_id: &TurnId, cancel: &CancellationToken) -> Round {
+        let snapshot = self.context_snapshot();
         let mut request = ModelRequest {
             system_prompt: self.prompt.text().to_owned(),
-            messages: self.messages(),
+            messages: self.context_policy.view(&snapshot),
             tools: ToolDefinition::bash(),
             params: self.settings.params.clone(),
             reasoning_effort: self.effective_effort().cloned(),
@@ -2293,6 +2586,14 @@ fn reasoning_memory(events: &[servo_agent_sdk::Event]) -> BTreeMap<ModelKey, Rea
                 provider, model, ..
             } => {
                 current = Some((provider.clone(), model.clone()));
+            }
+            EventPayload::SessionReloaded {
+                reasoning_effort_cleared: true,
+                ..
+            } => {
+                if let Some(key) = &current {
+                    memory.remove(key);
+                }
             }
             EventPayload::ReasoningChanged { reasoning_effort } => {
                 if let Some(key) = current.clone() {
@@ -5999,6 +6300,138 @@ mod tests {
         servo_agent_sdk::RegisteredHook::new(plugin, Arc::new(Hooked { point, act }))
     }
 
+    /// A hook that writes down who was asked what, and how many times the
+    /// session has asked that plugin, which it can only count if its state is kept.
+    struct Lifecycle {
+        point: servo_agent_sdk::HookPoint,
+        raises: bool,
+        heard: Arc<Mutex<Vec<String>>>,
+    }
+
+    #[async_trait]
+    impl servo_agent_sdk::Hook for Lifecycle {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            self.point
+        }
+
+        async fn call(
+            &self,
+            _: &mut servo_agent_sdk::HookEvent<'_>,
+            ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            let asked = ctx.with_state(|asked: &mut u32| {
+                *asked += 1;
+                *asked
+            });
+            self.heard
+                .lock()
+                .unwrap()
+                .push(format!("{} {} {asked}", ctx.plugin(), self.point));
+            if self.raises {
+                return Err(servo_agent_sdk::Error::Other("on purpose".to_owned()));
+            }
+            Ok(servo_agent_sdk::HookOutcome::Continue)
+        }
+    }
+
+    /// Both ends of the session for each of `plugins`; one named `bad` raises.
+    fn lifecycle(
+        plugins: &[&str],
+        heard: &Arc<Mutex<Vec<String>>>,
+    ) -> Vec<servo_agent_sdk::RegisteredHook> {
+        use servo_agent_sdk::HookPoint::{SessionEnd, SessionStart};
+        plugins
+            .iter()
+            .flat_map(|plugin| {
+                [SessionStart, SessionEnd].map(|point| {
+                    servo_agent_sdk::RegisteredHook::new(
+                        *plugin,
+                        Arc::new(Lifecycle {
+                            point,
+                            raises: *plugin == "bad",
+                            heard: Arc::clone(heard),
+                        }),
+                    )
+                })
+            })
+            .collect()
+    }
+
+    /// A session hooked by `plugins`, whose reloads enable each of `reloads` in
+    /// turn, with what its hooks heard.
+    fn hooked_session(
+        cwd: &Path,
+        plugins: &[&str],
+        reloads: &[&[&str]],
+    ) -> (Session, Arc<Mutex<Vec<String>>>) {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let mut set = settings(cwd);
+        set.hooks = lifecycle(plugins, &heard);
+        let mut session =
+            session_with_settings(cwd, &Keeps::default(), set, Arc::new(UnusedProvider));
+        let next = Mutex::new(
+            reloads
+                .iter()
+                .map(|plugins| lifecycle(plugins, &heard))
+                .collect::<std::collections::VecDeque<_>>(),
+        );
+        let cwd = cwd.to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&cwd, reload_prompt("after"));
+            fresh.hooks = next.lock().unwrap().pop_front().expect("another reload");
+            Ok(fresh)
+        })));
+        (session, heard)
+    }
+
+    fn said(heard: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
+        std::mem::take(&mut *heard.lock().unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_reload_keeps_hook_state_and_pairs_each_plugins_start_with_an_end() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let (mut session, heard) =
+            hooked_session(cwd.path(), &["kept", "gone"], &[&["kept", "new"]]);
+        session.announce_start().await;
+        assert_eq!(
+            said(&heard),
+            ["gone session_start 1", "kept session_start 1"]
+        );
+
+        session.reload().await.expect("the reload succeeds");
+        assert_eq!(said(&heard), ["gone session_end 2", "new session_start 1"]);
+
+        session.end(EndReason::Completed).await.expect("ends");
+        assert_eq!(said(&heard), ["kept session_end 2", "new session_end 2"]);
+    }
+
+    #[tokio::test]
+    async fn a_reload_before_the_session_starts_announces_nothing() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let (mut session, heard) = hooked_session(cwd.path(), &["gone"], &[&["new"]]);
+
+        session.reload().await.expect("the reload succeeds");
+        assert!(said(&heard).is_empty());
+
+        session.announce_start().await;
+        assert_eq!(said(&heard), ["new session_start 1"]);
+    }
+
+    #[tokio::test]
+    async fn a_faulted_plugin_stays_off_across_reloads() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let (mut session, heard) = hooked_session(cwd.path(), &["bad"], &[&["bad"], &[], &["bad"]]);
+        session.announce_start().await;
+        assert_eq!(said(&heard), ["bad session_start 1"]);
+
+        for _ in 0..3 {
+            session.reload().await.expect("the reload succeeds");
+        }
+        session.end(EndReason::Completed).await.expect("ends");
+        assert!(said(&heard).is_empty());
+    }
+
     fn session_watched(
         cwd: &Path,
         keeps: &Keeps,
@@ -7777,5 +8210,1136 @@ mod tests {
         .expect("the transcript serializes");
         assert!(!transcript.contains("session-secret"), "{transcript}");
         assert!(transcript.contains("[redacted]"), "{transcript}");
+    }
+
+    struct ReversePolicy;
+
+    impl servo_agent_sdk::ContextPolicy for ReversePolicy {
+        fn id(&self) -> &str {
+            "reverse"
+        }
+
+        fn view(&self, snapshot: &servo_agent_sdk::SessionSnapshot) -> Vec<Message> {
+            let mut messages = snapshot.messages.clone();
+            messages.reverse();
+            messages
+        }
+    }
+
+    struct ClosureRefresher<F>(F);
+
+    impl<F> super::SessionRefresher for ClosureRefresher<F>
+    where
+        F: Fn(&SessionSettings) -> super::Result<super::SessionRefresh> + Send + Sync,
+    {
+        fn refresh(&self, settings: &SessionSettings) -> super::Result<super::SessionRefresh> {
+            (self.0)(settings)
+        }
+    }
+
+    fn reload_prompt(text: &str) -> crate::prompt::Prompt {
+        crate::prompt::render(
+            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &servo_agent_sdk::Contributions::default(),
+            &[],
+            SYSTEM_PROMPT_WARN_LIMIT,
+        )
+        .with_text(text)
+    }
+
+    fn refresh(cwd: &Path, prompt: crate::prompt::Prompt) -> super::SessionRefresh {
+        super::SessionRefresh {
+            prompt,
+            provider: Arc::new(UnusedProvider),
+            reasoning: crate::config::ReasoningProfile::default(),
+            shell: Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
+            hooks: Vec::new(),
+            hook_timeouts: super::BTreeMap::new(),
+            plugins: vec![servo_agent_sdk::PluginRef {
+                id: "core".to_owned(),
+                version: "2.0.0".to_owned(),
+            }],
+            context_policy: Arc::new(ReversePolicy),
+            providers: None,
+            redaction: crate::plugins::RedactionBoundary::default(),
+            api: "chat_completions".to_owned(),
+            executor: "none".to_owned(),
+            commands: Vec::new(),
+            dispatcher: None,
+            slash_commands: Vec::new(),
+            warnings: Vec::new(),
+            on_commit: None,
+        }
+    }
+
+    struct ReloadNew;
+
+    #[async_trait]
+    impl servo_agent_sdk::Command for ReloadNew {
+        fn spec(&self) -> servo_agent_sdk::CommandSpec {
+            servo_agent_sdk::CommandSpec::new("reload-new", "a reloaded command", "help")
+        }
+
+        async fn invoke(
+            &self,
+            _: servo_agent_sdk::Invocation,
+            _: servo_agent_sdk::CommandIo,
+        ) -> super::Result<i32> {
+            Ok(0)
+        }
+    }
+
+    fn reload_new_command() -> Vec<servo_agent_sdk::RegisteredCommand> {
+        vec![servo_agent_sdk::RegisteredCommand::from_command(
+            "test",
+            0,
+            servo_agent_sdk::CommandSpec::new("reload-new", "a reloaded command", "help"),
+            Arc::new(ReloadNew),
+        )]
+    }
+
+    /// A session that already knows `resolved-key`, the way one that switched
+    /// model and back does, with a refresher handing out a boundary that does not.
+    fn knowing_a_key(cwd: &Path, prompt: &'static str) -> (Session, Keeps) {
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(cwd),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        session.set_redaction(test_redaction().with_seeds(["resolved-key"]));
+        let cwd = cwd.to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&cwd, reload_prompt(prompt));
+            fresh.redaction = test_redaction().with_seeds(["configured-key"]);
+            fresh.commands = reload_new_command();
+            Ok(fresh)
+        })));
+        (session, keeps)
+    }
+
+    #[tokio::test]
+    async fn a_reload_keeps_the_secret_values_the_session_already_knew() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let (mut session, _) = knowing_a_key(cwd.path(), "after");
+        let fanout = crate::events::Fanout::new(
+            Arc::new(DiscardEvents),
+            Arc::new(DiscardEvents),
+            8,
+            Vec::new(),
+        );
+        let dispatcher = Arc::new(
+            crate::dispatch::Dispatcher::start(
+                None,
+                None,
+                &reload_new_command(),
+                Emitter::new(Arc::clone(&fanout) as Arc<dyn crate::EventSink>),
+                None,
+            )
+            .expect("a dispatcher starts"),
+        );
+        session.settings.dispatcher = Some(Arc::clone(&dispatcher));
+
+        session.reload().await.expect("the reload succeeds");
+
+        assert_eq!(
+            session.redaction.redact_text("resolved-key configured-key"),
+            "[redacted] [redacted]"
+        );
+        crate::dispatch::tests::call(
+            &dispatcher,
+            "reload-new",
+            &["resolved-key"],
+            dispatcher.token(),
+        )
+        .await;
+        let recorded = serde_json::to_string(&fanout.committed()).expect("events serialize");
+        assert!(recorded.contains("[redacted]"), "{recorded}");
+        assert!(!recorded.contains("resolved-key"), "{recorded}");
+    }
+
+    #[tokio::test]
+    async fn a_reloaded_prompt_is_redacted_with_the_values_already_known() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let (mut session, _) = knowing_a_key(cwd.path(), "use resolved-key");
+
+        let report = session.reload().await.expect("the reload succeeds");
+
+        assert_eq!(session.prompt().text(), "use [redacted]");
+        assert_eq!(
+            report.system_prompt_sha256,
+            crate::hash::sha256_hex(b"use [redacted]")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reload_to_a_set_with_no_redactor_keeps_redacting_what_the_session_knew() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let (mut session, _) = knowing_a_key(cwd.path(), "unused");
+        // What the host builds its executor and child hosting from, before the
+        // session ever sees the refresh.
+        let handed = Arc::new(Mutex::new(crate::plugins::RedactionBoundary::default()));
+        let kept = Arc::clone(&handed);
+        let cwd_path = cwd.path().to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&cwd_path, reload_prompt("use resolved-key"));
+            // The redactor's plugin was disabled, so nothing came with one.
+            fresh.redaction =
+                crate::plugins::RedactionBoundary::default().with_seeds(["configured-key"]);
+            *kept.lock().expect("the lock") = fresh.redaction.clone();
+            Ok(fresh)
+        })));
+
+        session.reload().await.expect("the reload succeeds");
+
+        assert_eq!(session.prompt().text(), "use [redacted]");
+        for boundary in [&session.redaction, &*handed.lock().expect("the lock")] {
+            assert_eq!(
+                boundary.redact_text("resolved-key configured-key"),
+                "[redacted] [redacted]"
+            );
+        }
+    }
+
+    /// A session on `low` and `high`, defaulting to `high`, whose reload
+    /// resolves to `reloaded` served by `provider`.
+    fn reloading_to(
+        cwd: &Path,
+        keeps: &Keeps,
+        reloaded: crate::config::ReasoningProfile,
+        provider: Arc<dyn Provider>,
+    ) -> Session {
+        let mut set = settings(cwd);
+        set.reasoning = reasoning_profile(Some("high"), &["low", "high"]);
+        let mut session = session_with_settings(cwd, keeps, set, Arc::new(UnusedProvider));
+        let cwd = cwd.to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&cwd, reload_prompt("after"));
+            fresh.reasoning = reloaded.clone();
+            fresh.provider = Arc::clone(&provider);
+            Ok(fresh)
+        })));
+        session
+    }
+
+    fn reasoning_changes(keeps: &Keeps) -> Vec<Option<String>> {
+        committed(keeps)
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_agent_sdk::EventPayload::ReasoningChanged { reasoning_effort } => {
+                    Some(reasoning_effort.map(|effort| effort.to_string()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// An executor that only reports the confinement it was given.
+    struct Posed(&'static str, servo_agent_sdk::NetworkPolicy);
+
+    impl servo_agent_sdk::Executor for Posed {
+        fn id(&self) -> &str {
+            self.0
+        }
+
+        fn info(&self) -> servo_agent_sdk::ExecutorInfo {
+            servo_agent_sdk::ExecutorInfo::new(true, "posed")
+        }
+
+        fn posture(&self) -> servo_agent_sdk::SandboxPosture {
+            let mut posture = LocalExecutor::new().posture();
+            posture.executor = self.0.to_owned();
+            posture.network = self.1.clone();
+            posture
+        }
+
+        fn spawn(
+            &self,
+            _: servo_agent_sdk::SpawnSpec,
+        ) -> super::Result<Box<dyn servo_agent_sdk::ExecChild>> {
+            unreachable!("no command runs")
+        }
+    }
+
+    fn policy(
+        mode: servo_agent_sdk::NetworkMode,
+        allow: &[&str],
+        deny: &[&str],
+    ) -> servo_agent_sdk::NetworkPolicy {
+        let hosts = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| servo_agent_sdk::HostPort::parse(name).expect("a host"))
+                .collect()
+        };
+        servo_agent_sdk::NetworkPolicy {
+            mode,
+            allow: hosts(allow),
+            deny: hosts(deny),
+        }
+    }
+
+    /// The warnings of a reload that moves a session confined as `before` to
+    /// `after`, with the host warning about `host`.
+    async fn reload_warnings(before: Posed, after: Posed, host: &[&str]) -> Vec<String> {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let shell =
+            |executor: Posed, cwd: &Path| Shell::new(Arc::new(executor), ShellSettings::new(cwd));
+        let mut session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            shell(before, cwd.path()),
+            Emitter::new(Arc::new(DiscardEvents)),
+        );
+        let path = cwd.path().to_path_buf();
+        let host: Vec<String> = host.iter().map(|line| (*line).to_owned()).collect();
+        let (name, network) = (after.0, after.1);
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&path, reload_prompt("after"));
+            fresh.shell = shell(Posed(name, network.clone()), &path);
+            fresh.warnings.clone_from(&host);
+            Ok(fresh)
+        })));
+        session
+            .reload()
+            .await
+            .expect("a warning never stops it")
+            .warnings
+    }
+
+    #[tokio::test]
+    async fn a_reload_reports_the_hosts_warnings_and_a_changed_confinement() {
+        use servo_agent_sdk::NetworkMode::{Allowlist, Off};
+        let warnings = reload_warnings(
+            Posed("tight", policy(Off, &[], &[])),
+            Posed(
+                "loose",
+                policy(Allowlist, &["a.test:443", "b.test"], &["c.test"]),
+            ),
+            &["a plugin warned"],
+        )
+        .await;
+        assert_eq!(
+            warnings,
+            [
+                "a plugin warned",
+                "the sandbox executor changed from `tight` to `loose`",
+                "the sandbox network policy changed from `off` to \
+                 `allowlist, allow a.test:443 b.test, deny c.test`",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reload_that_keeps_the_confinement_warns_about_nothing() {
+        let same = || Posed("tight", policy(servo_agent_sdk::NetworkMode::Off, &[], &[]));
+        assert_eq!(
+            reload_warnings(same(), same(), &[]).await,
+            Vec::<String>::new()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reload_reports_a_command_its_shims_shadow() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let mut session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(DiscardEvents)),
+        );
+        let dispatcher = crate::dispatch::Dispatcher::start(
+            None,
+            Some(cwd.path().join("bin")),
+            &[],
+            Emitter::new(Arc::new(DiscardEvents)),
+            None,
+        )
+        .expect("a dispatcher starts");
+        session.settings.dispatcher = Some(Arc::new(dispatcher));
+        let path = cwd.path().to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&path, reload_prompt("after"));
+            fresh.commands = vec![servo_agent_sdk::RegisteredCommand::from_command(
+                "test",
+                0,
+                servo_agent_sdk::CommandSpec::new("env", "shadows env", "help"),
+                Arc::new(ReloadNew),
+            )];
+            Ok(fresh)
+        })));
+
+        let warnings = session
+            .reload()
+            .await
+            .expect("the reload succeeds")
+            .warnings;
+
+        assert!(
+            warnings
+                .iter()
+                .any(|line| line.starts_with("The `env` command shadows `")),
+            "{warnings:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reload_keeps_the_chosen_effort_and_takes_the_new_levels() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let reloaded = reasoning_profile(Some("medium"), &["low", "medium"]);
+        let mut session = reloading_to(cwd.path(), &keeps, reloaded, Arc::new(UnusedProvider));
+        let selector = session.shared_reasoning();
+        session.share_reasoning(&selector);
+        assert!(session.identity().ensure_created(session.emitter()));
+        session
+            .set_reasoning(Some("low"))
+            .expect("a declared level");
+
+        session.reload().await.expect("the reload succeeds");
+
+        let info = session.reasoning_info();
+        assert_eq!(info.effort.as_deref(), Some("low"));
+        assert_eq!(info.supported, ["low", "medium"]);
+        assert_eq!(selector.get(), info);
+        assert_eq!(reasoning_changes(&keeps), [Some("low".to_owned())]);
+    }
+
+    #[tokio::test]
+    async fn a_reload_withdraws_an_effort_the_model_no_longer_declares() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let reloaded = reasoning_profile(Some("high"), &["high"]);
+        let mut session = reloading_to(cwd.path(), &keeps, reloaded, Arc::new(UnusedProvider));
+        assert!(session.identity().ensure_created(session.emitter()));
+        session
+            .set_reasoning(Some("low"))
+            .expect("a declared level");
+
+        let report = session.reload().await.expect("the reload succeeds");
+        assert_eq!(
+            report.warnings,
+            [
+                "the reasoning effort `low` was cleared: the reloaded model does not declare it, \
+                 so the model's configured default applies"
+            ]
+        );
+
+        assert_eq!(session.reasoning_info().effort.as_deref(), Some("high"));
+        // The only `reasoning.changed` is the one `set_reasoning` wrote: the
+        // withdrawal is part of the reload's own record.
+        assert_eq!(reasoning_changes(&keeps), [Some("low".to_owned())]);
+        assert!(session.reasoning_by_model.is_empty());
+        let events = committed(&keeps);
+        assert!(super::reasoning_memory(&events).is_empty());
+        let folded = crate::fold::fold(events).session.expect("session info");
+        assert_eq!(folded.reasoning_effort, None);
+    }
+
+    /// A sink that takes a record unless `refused` says otherwise.
+    struct Refusing {
+        keeps: Keeps,
+        refused: fn(&servo_agent_sdk::EventPayload) -> bool,
+    }
+
+    impl crate::EventSink for Refusing {
+        fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
+            if (self.refused)(&event.payload) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::StorageFull,
+                    "the record could not be written",
+                ));
+            }
+            crate::EventSink::write(&self.keeps, event)
+        }
+    }
+
+    /// Reload a session on `low` to a model that only declares `high`, writing
+    /// to a log that refuses what `refused` names.
+    async fn reload_withdrawing(
+        refused: fn(&servo_agent_sdk::EventPayload) -> bool,
+    ) -> (super::Result<super::ReloadReport>, Session, Keeps) {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let mut set = settings(cwd.path());
+        set.reasoning = reasoning_profile(Some("high"), &["low", "high"]);
+        set.reasoning_effort = Some("low".parse().expect("a level"));
+        let mut session = Session::start(
+            set,
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(Refusing {
+                keeps: keeps.clone(),
+                refused,
+            })),
+        );
+        assert!(session.identity().ensure_created(session.emitter()));
+        let cwd_path = cwd.path().to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&cwd_path, reload_prompt("after"));
+            fresh.reasoning = reasoning_profile(Some("high"), &["high"]);
+            Ok(fresh)
+        })));
+        (session.reload().await, session, keeps)
+    }
+
+    #[tokio::test]
+    async fn a_reload_that_withdraws_the_effort_depends_on_one_write() {
+        let (reload, session, keeps) = reload_withdrawing(|payload| {
+            matches!(
+                payload,
+                servo_agent_sdk::EventPayload::ReasoningChanged { .. }
+            )
+        })
+        .await;
+
+        reload.expect("there is no second record to fail");
+        assert_eq!(session.prompt().text(), "after");
+        let folded = crate::fold::fold(committed(&keeps))
+            .session
+            .expect("session info");
+        assert_eq!(folded.reasoning_effort, None);
+    }
+
+    #[tokio::test]
+    async fn a_reload_that_cannot_record_the_withdrawal_changes_nothing() {
+        let (reload, session, keeps) = reload_withdrawing(|payload| {
+            matches!(
+                payload,
+                servo_agent_sdk::EventPayload::SessionReloaded { .. }
+            )
+        })
+        .await;
+
+        reload.expect_err("the one record fails");
+        assert_eq!(session.prompt().text(), "before");
+        assert_eq!(session.reasoning_info().effort.as_deref(), Some("low"));
+        let folded = crate::fold::fold(committed(&keeps))
+            .session
+            .expect("session info");
+        assert_eq!(
+            folded.reasoning_effort,
+            Some("low".parse().expect("a level"))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reload_to_a_provider_that_cannot_carry_the_effort_is_refused() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let reloaded = reasoning_profile(Some("high"), &["low", "high"]);
+        let mut session = reloading_to(
+            cwd.path(),
+            &keeps,
+            reloaded,
+            Arc::new(RefusingEffortProvider),
+        );
+        assert!(session.identity().ensure_created(session.emitter()));
+        session
+            .set_reasoning(Some("low"))
+            .expect("a declared level");
+
+        let error = session
+            .reload()
+            .await
+            .expect_err("the encoder refuses the level");
+
+        assert!(error.to_string().contains("cannot carry"), "{error}");
+        assert_ne!(session.prompt().text(), "after");
+        assert_eq!(session.reasoning_info().effort.as_deref(), Some("low"));
+        assert!(
+            committed_of(&keeps, |payload| matches!(
+                payload,
+                servo_agent_sdk::EventPayload::SessionReloaded { .. }
+            ))
+            .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn an_effort_chosen_before_the_first_message_survives_a_reload_into_the_record() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let reloaded = reasoning_profile(None, &["low"]);
+        let mut session = reloading_to(cwd.path(), &keeps, reloaded, Arc::new(UnusedProvider));
+        session
+            .set_reasoning(Some("low"))
+            .expect("a declared level");
+
+        session.reload().await.expect("the reload succeeds");
+        assert!(session.identity().ensure_created(session.emitter()));
+
+        let created = committed(&keeps);
+        assert!(matches!(
+            &created[..],
+            [event] if matches!(
+                &event.payload,
+                servo_agent_sdk::EventPayload::SessionCreated {
+                    reasoning_effort: Some(effort),
+                    ..
+                } if effort.as_str() == "low"
+            )
+        ));
+    }
+
+    struct FailsReloaded {
+        keeps: Keeps,
+    }
+
+    impl crate::EventSink for FailsReloaded {
+        fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
+            if matches!(
+                event.payload,
+                servo_agent_sdk::EventPayload::SessionReloaded { .. }
+            ) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::StorageFull,
+                    "the reload event could not be recorded",
+                ));
+            }
+            crate::EventSink::write(&self.keeps, event)
+        }
+    }
+
+    #[tokio::test]
+    async fn reload_without_a_refresher_is_refused() {
+        let cwd = std::env::temp_dir();
+        let mut session = session(&cwd);
+        let error = session.reload().await.expect_err("there is no refresher");
+        assert!(error.to_string().contains("no reload wiring"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_reload_swaps_state_and_commits_session_reloaded() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        assert!(session.identity().ensure_created(session.emitter()));
+        let marked = Arc::new(Mutex::new(false));
+        let committed_marker = Arc::clone(&marked);
+        let cwd_path = cwd.path().to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&cwd_path, reload_prompt("after"));
+            let marker = Arc::clone(&committed_marker);
+            fresh.on_commit = Some(Box::new(move || {
+                *marker.lock().unwrap() = true;
+            }));
+            Ok(fresh)
+        })));
+        let report = session.reload().await.expect("the reload succeeds");
+        assert_eq!(session.prompt().text(), "after");
+        assert_eq!(session.settings.api, "chat_completions");
+        assert_eq!(session.settings.executor, "none");
+        assert_eq!(session.context_policy.id(), "reverse");
+        assert_eq!(session.settings.plugins.len(), 1);
+        assert_eq!(session.settings.plugins[0].id, "core");
+        assert_eq!(report.plugins[0].version, "2.0.0");
+        assert_eq!(
+            report.system_prompt_sha256,
+            crate::hash::sha256_hex(b"after")
+        );
+        assert!(*marked.lock().unwrap(), "on_commit ran");
+        let reloaded = committed_of(&keeps, |payload| {
+            matches!(
+                payload,
+                servo_agent_sdk::EventPayload::SessionReloaded { .. }
+            )
+        });
+        assert_eq!(reloaded.len(), 1);
+        let servo_agent_sdk::EventPayload::SessionReloaded {
+            system_prompt_sha256,
+            plugins,
+            ..
+        } = &reloaded[0]
+        else {
+            unreachable!()
+        };
+        assert_eq!(system_prompt_sha256, &report.system_prompt_sha256);
+        assert_eq!(plugins, &report.plugins);
+        let folded = crate::fold::fold(committed(&keeps));
+        assert_eq!(
+            folded.session.expect("session info").system_prompt_sha256,
+            report.system_prompt_sha256
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reload_before_the_first_turn_does_not_commit_an_event() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        let cwd_path = cwd.path().to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            Ok(refresh(&cwd_path, reload_prompt("after")))
+        })));
+        session.reload().await.expect("the reload succeeds");
+        assert_eq!(session.prompt().text(), "after");
+        assert!(committed(&keeps).is_empty(), "no session was started");
+    }
+
+    #[tokio::test]
+    async fn a_refresh_failure_keeps_the_old_session_state() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        assert!(session.identity().ensure_created(session.emitter()));
+        session.set_refresher(Arc::new(ClosureRefresher(|_: &SessionSettings| {
+            Err(super::Error::Other("the config is broken".to_owned()))
+        })));
+        let error = session.reload().await.expect_err("the refresh fails");
+        assert!(
+            error.to_string().contains("the config is broken"),
+            "{error}"
+        );
+        assert_eq!(session.prompt().text(), "before");
+        assert_eq!(session.settings.plugins.len(), 0);
+        assert!(
+            committed_of(&keeps, |payload| {
+                matches!(
+                    payload,
+                    servo_agent_sdk::EventPayload::SessionReloaded { .. }
+                )
+            })
+            .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_commit_failure_aborts_a_prepared_existing_dispatcher() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        #[cfg(unix)]
+        std::fs::set_permissions(
+            cwd.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .expect("the runtime directory is private");
+        let bin = cwd.path().join("bin");
+        let old_commands = vec![servo_agent_sdk::RegisteredCommand::from_command(
+            "test",
+            0,
+            servo_agent_sdk::CommandSpec::new("old-command", "old", "help"),
+            Arc::new(ReloadNew),
+        )];
+        let dispatcher = crate::dispatch::Dispatcher::start_at(
+            cwd.path().join("dispatch.sock"),
+            None,
+            Some(bin.clone()),
+            &old_commands,
+            Emitter::new(Arc::new(DiscardEvents)),
+            None,
+        )
+        .expect("a dispatcher starts");
+        let mut set = settings(cwd.path());
+        set.dispatcher = Some(Arc::new(dispatcher));
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            set,
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(FailsReloaded {
+                keeps: keeps.clone(),
+            })),
+        );
+        assert!(session.identity().ensure_created(session.emitter()));
+        let new_commands = reload_new_command();
+        let cwd_path = cwd.path().to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&cwd_path, reload_prompt("after"));
+            fresh.commands = new_commands.clone();
+            Ok(fresh)
+        })));
+        let error = session.reload().await.expect_err("the commit fails");
+        assert!(
+            error.to_string().contains("could not be recorded"),
+            "{error}"
+        );
+        assert_eq!(session.prompt().text(), "before");
+        assert!(bin.join("old-command").symlink_metadata().is_ok());
+        assert!(bin.join("reload-new").symlink_metadata().is_err());
+        assert_eq!(
+            session
+                .settings
+                .dispatcher
+                .as_ref()
+                .expect("the old dispatcher stays")
+                .commands(),
+            ["old-command"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_fresh_dispatcher_is_activated_only_after_commit() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let bin = cwd.path().join("bin");
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        assert!(session.identity().ensure_created(session.emitter()));
+        let commands = reload_new_command();
+        let bin_path = bin.clone();
+        let socket = Arc::new(Mutex::new(None::<std::path::PathBuf>));
+        let socket_cell = Arc::clone(&socket);
+        session.set_refresher(Arc::new(ClosureRefresher(
+            move |settings: &SessionSettings| {
+                let dispatcher = crate::dispatch::Dispatcher::prepare(
+                    Some(settings.session_id.clone()),
+                    Some(bin_path.clone()),
+                    &commands,
+                    Emitter::new(Arc::new(DiscardEvents)),
+                    None,
+                )
+                .expect("a dispatcher prepares");
+                *socket_cell.lock().unwrap() = Some(dispatcher.socket().to_path_buf());
+                let mut fresh = refresh(&bin_path, reload_prompt("after"));
+                fresh.dispatcher = Some(Arc::new(dispatcher));
+                Ok(fresh)
+            },
+        )));
+        session.reload().await.expect("the reload succeeds");
+        assert!(session.settings.dispatcher.is_some());
+        let socket = socket.lock().unwrap().clone().expect("socket recorded");
+        assert!(socket.exists(), "the fresh socket is bound");
+        assert!(bin.join("reload-new").symlink_metadata().is_ok());
+        let refreshed = session.settings.dispatcher.as_ref().unwrap();
+        assert_eq!(refreshed.commands(), ["reload-new"]);
+        session.end(EndReason::Completed).await.expect("ends");
+        drop(session);
+        assert!(!socket.exists());
+        assert!(bin.join("reload-new").symlink_metadata().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_fresh_dispatcher_rolls_back_when_commit_fails() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let bin = cwd.path().join("bin");
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(FailsReloaded {
+                keeps: keeps.clone(),
+            })),
+        );
+        assert!(session.identity().ensure_created(session.emitter()));
+        let commands = reload_new_command();
+        let bin_path = bin.clone();
+        let socket = Arc::new(Mutex::new(None::<std::path::PathBuf>));
+        let socket_cell = Arc::clone(&socket);
+        session.set_refresher(Arc::new(ClosureRefresher(
+            move |settings: &SessionSettings| {
+                let dispatcher = crate::dispatch::Dispatcher::prepare(
+                    Some(settings.session_id.clone()),
+                    Some(bin_path.clone()),
+                    &commands,
+                    Emitter::new(Arc::new(DiscardEvents)),
+                    None,
+                )
+                .expect("a dispatcher prepares");
+                *socket_cell.lock().unwrap() = Some(dispatcher.socket().to_path_buf());
+                let mut fresh = refresh(&bin_path, reload_prompt("after"));
+                fresh.dispatcher = Some(Arc::new(dispatcher));
+                Ok(fresh)
+            },
+        )));
+        let error = session.reload().await.expect_err("the commit fails");
+        assert!(
+            error.to_string().contains("could not be recorded"),
+            "{error}"
+        );
+        assert_eq!(session.prompt().text(), "before");
+        assert!(session.settings.dispatcher.is_none());
+        let socket = socket.lock().unwrap().clone().expect("socket recorded");
+        assert!(!socket.exists(), "{}", socket.display());
+        assert!(bin.join("reload-new").symlink_metadata().is_err());
+    }
+
+    /// A shim that connects while the reload's last pieces are being installed
+    /// must not run a command: the redaction boundary and what the host hands its
+    /// children may still be the old ones.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_reload_admits_no_command_until_everything_is_installed() {
+        for first_dispatcher in [false, true] {
+            let cwd = tempfile::tempdir().expect("temp dir");
+            let bin = cwd.path().join("bin");
+            let start = |prepare: bool| {
+                let commands = reload_new_command();
+                let emitter = Emitter::new(Arc::new(DiscardEvents));
+                let bin = Some(bin.clone());
+                Arc::new(
+                    if prepare {
+                        crate::dispatch::Dispatcher::prepare(None, bin, &commands, emitter, None)
+                    } else {
+                        crate::dispatch::Dispatcher::start(None, bin, &commands, emitter, None)
+                    }
+                    .expect("a dispatcher"),
+                )
+            };
+            let mut set = settings(cwd.path());
+            let existing = (!first_dispatcher).then(|| start(false));
+            set.dispatcher = existing.clone();
+            let fresh_dispatcher = first_dispatcher.then(|| start(true));
+            let dispatcher = existing.or_else(|| fresh_dispatcher.clone()).expect("one");
+            let mut session = Session::start(
+                set,
+                reload_prompt("before"),
+                Arc::new(UnusedProvider),
+                Shell::new(
+                    Arc::new(LocalExecutor::new()),
+                    ShellSettings::new(cwd.path()),
+                ),
+                Emitter::new(Arc::new(DiscardEvents)),
+            );
+            let during = Arc::new(Mutex::new(None));
+            let heard = Arc::clone(&during);
+            let socket = dispatcher.socket().to_path_buf();
+            let token = dispatcher.token().to_owned();
+            let cwd_path = cwd.path().to_path_buf();
+            session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+                let mut fresh = refresh(&cwd_path, reload_prompt("after"));
+                fresh.commands = reload_new_command();
+                fresh.dispatcher = fresh_dispatcher.clone();
+                let (socket, token, heard) = (socket.clone(), token.clone(), Arc::clone(&heard));
+                fresh.on_commit = Some(Box::new(move || {
+                    *heard.lock().expect("the lock") = crate::dispatch::tests::call_blocking(
+                        &socket,
+                        "reload-new",
+                        &token,
+                        std::time::Duration::from_millis(500),
+                    );
+                }));
+                Ok(fresh)
+            })));
+
+            session.reload().await.expect("the reload succeeds");
+
+            let during = during.lock().expect("the lock").take();
+            match during {
+                // A first dispatcher is not accepting yet, so nothing answers.
+                None => assert!(first_dispatcher, "a live dispatcher always answers"),
+                Some(reply) => assert!(reply.contains("reloading"), "{reply}"),
+            }
+            let after =
+                crate::dispatch::tests::call(&dispatcher, "reload-new", &[], dispatcher.token())
+                    .await;
+            assert!(
+                after.iter().any(|frame| frame["result"]["exit_code"] == 0),
+                "{after:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reload_records_the_api_and_executor_the_session_moved_to() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let mut session = session_with_settings(
+            cwd.path(),
+            &keeps,
+            settings(cwd.path()),
+            Arc::new(UnusedProvider),
+        );
+        assert!(session.identity().ensure_created(session.emitter()));
+        let cwd_path = cwd.path().to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&cwd_path, reload_prompt("after"));
+            fresh.api = "other_api".to_owned();
+            fresh.executor = "other_executor".to_owned();
+            Ok(fresh)
+        })));
+
+        session.reload().await.expect("the reload succeeds");
+
+        let folded = crate::fold::fold(committed(&keeps))
+            .session
+            .expect("session info");
+        assert_eq!(folded.api, "other_api");
+        assert_eq!(folded.executor, "other_executor");
+    }
+
+    /// One of everything a snapshot keeps besides the transcript, as the loop,
+    /// the dispatcher, and a resume commit it.
+    fn commit_history(emitter: &Emitter) {
+        let turn = servo_agent_sdk::TurnId::from("turn_past");
+        let req = servo_agent_sdk::ReqId::from("req_past");
+        let kind = servo_agent_sdk::ErrorKind::new(servo_agent_sdk::ErrorKind::CONNECT);
+        emitter.commit(servo_agent_sdk::EventPayload::TurnStarted {
+            turn_id: turn.clone(),
+        });
+        emitter.commit(servo_agent_sdk::EventPayload::ModelRetry {
+            req_id: req.clone(),
+            attempt: 1,
+            error_kind: kind.clone(),
+            status: None,
+            retry_in_ms: 1,
+        });
+        emitter.commit(servo_agent_sdk::EventPayload::ModelError {
+            req_id: req,
+            error_kind: kind,
+            status: None,
+            message: "no route".to_owned(),
+        });
+        emitter.commit(servo_agent_sdk::EventPayload::Warning {
+            code: "test".to_owned(),
+            message: "something to know".to_owned(),
+        });
+        emitter.commit(servo_agent_sdk::EventPayload::CommandReaped {
+            pid: 7,
+            outcome: servo_agent_sdk::ReapOutcome::Stopped,
+            reason: None,
+        });
+        emitter.commit(servo_agent_sdk::EventPayload::TurnFinished {
+            turn_id: turn,
+            reason: servo_agent_sdk::TurnReason::Error,
+            stopped_by: None,
+        });
+    }
+
+    fn assert_history_matches(
+        seen: &servo_agent_sdk::SessionSnapshot,
+        events: Vec<servo_agent_sdk::Event>,
+    ) {
+        let folded = crate::fold::fold(events);
+        assert!(!folded.turns.is_empty());
+        assert_eq!(seen.turns, folded.turns);
+        assert_eq!(seen.warnings, folded.warnings);
+        assert_eq!(seen.model_errors, folded.model_errors);
+        assert_eq!(seen.retries, folded.retries);
+        assert_eq!(seen.reaped, folded.reaped);
+    }
+
+    #[tokio::test]
+    async fn a_context_policy_sees_the_history_the_log_folds_to() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let session = session_with_settings(
+            cwd.path(),
+            &keeps,
+            settings(cwd.path()),
+            Arc::new(UnusedProvider),
+        );
+        assert!(session.identity().ensure_created(session.emitter()));
+        commit_history(session.emitter());
+
+        let seen = session.context_snapshot();
+
+        assert_history_matches(&seen, committed(&keeps));
+        assert_eq!(seen.messages, session.messages());
+        assert_eq!(seen.ids.len(), seen.messages.len());
+    }
+
+    #[tokio::test]
+    async fn a_resumed_session_shows_its_context_policy_the_earlier_history() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let first = session_with_settings(
+            cwd.path(),
+            &keeps,
+            settings(cwd.path()),
+            Arc::new(UnusedProvider),
+        );
+        assert!(first.identity().ensure_created(first.emitter()));
+        commit_history(first.emitter());
+        let earlier = committed(&keeps);
+        drop(first);
+
+        let resumed_log = Keeps::default();
+        let resumed = Session::resume(
+            settings(cwd.path()),
+            reload_prompt("resumed"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(resumed_log.clone())),
+            &crate::recover::StoredLog::new(earlier.clone()),
+            Vec::new(),
+            false,
+        );
+        commit_history(resumed.emitter());
+
+        let all = earlier.into_iter().chain(committed(&resumed_log)).collect();
+        assert_history_matches(&resumed.context_snapshot(), all);
+    }
+
+    #[tokio::test]
+    async fn history_the_log_refused_is_not_shown_to_a_context_policy() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(Refusing {
+                keeps: keeps.clone(),
+                refused: |payload| matches!(payload, servo_agent_sdk::EventPayload::Warning { .. }),
+            })),
+        );
+
+        commit_history(session.emitter());
+
+        let seen = session.context_snapshot();
+        assert!(seen.warnings.is_empty(), "{:?}", seen.warnings);
+        // What landed before the failure is still there.
+        assert_eq!(seen.model_errors, ["connect: no route"]);
     }
 }

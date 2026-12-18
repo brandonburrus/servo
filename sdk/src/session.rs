@@ -266,6 +266,45 @@ pub trait SessionHandle: Send + Sync {
     /// config the session started with. A name that does not resolve leaves the
     /// session on the model it was using.
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
+
+    /// Explicitly reload config, plugins, the prompt, and session wiring for
+    /// later turns.
+    ///
+    /// Refused while a turn is running. On success the session commits
+    /// `session.reloaded`; on failure its previous state is untouched.
+    async fn reload(&self) -> Result<ReloadReport> {
+        Err(crate::Error::Other(
+            "this session cannot be reloaded from this handle".to_owned(),
+        ))
+    }
+}
+
+/// What an explicit session reload refreshed.
+pub struct ReloadReport {
+    /// The new rendered prompt hash.
+    pub system_prompt_sha256: crate::Sha256Hex,
+    /// The new rendered prompt blob reference.
+    pub system_prompt_blob: crate::BlobRef,
+    /// The enabled plugins after reload.
+    pub plugins: Vec<crate::PluginRef>,
+    /// The rebuilt slash-command list for the active surface.
+    pub slash_commands: Vec<std::sync::Arc<dyn crate::SlashCommand>>,
+    /// What a person should be told about the reloaded session, one line each:
+    /// what startup would have warned about, and what the reload changed under
+    /// them. A warning never stops a reload.
+    pub warnings: Vec<String>,
+}
+
+impl std::fmt::Debug for ReloadReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReloadReport")
+            .field("system_prompt_sha256", &self.system_prompt_sha256)
+            .field("system_prompt_blob", &self.system_prompt_blob)
+            .field("plugins", &self.plugins)
+            .field("slash_commands", &self.slash_commands.len())
+            .field("warnings", &self.warnings)
+            .finish()
+    }
 }
 
 /// One item from a [`SessionHandle`]'s event stream.

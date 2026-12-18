@@ -22,8 +22,8 @@ plugin id.
 
 | Point | Wire name | Fires |
 |---|---|---|
-| `SessionStart` | `session_start` | A session opens. |
-| `SessionEnd` | `session_end` | A session ends. |
+| `SessionStart` | `session_start` | Before a session's first turn, or when `/reload` adds the plugin to a started session. |
+| `SessionEnd` | `session_end` | A started session ends, or `/reload` removes the plugin from it. |
 | `TurnStart` | `turn_start` | A user turn begins. |
 | `UserMessage` | `user_message` | The user's message is recorded. |
 | `ModelRequest` | `model_request` | Before a request is encoded; can edit messages, tools, prompt, params, or reasoning effort. |
@@ -42,6 +42,12 @@ and type. The closure is synchronous; do not await inside it.
 An error, panic, or timeout in a hook disables all hooks owned by that plugin
 for the rest of the session, records `plugin.error`, and lets the turn continue
 as `Continue`. The timeout is `<plugin-id>.hook_timeout_s`, default 5 seconds.
+
+A `/reload` keeps both: plugin state and disabled hooks belong to the session,
+not to the reloaded plugin set, and a plugin removed and added back finds the
+state it left. In a session that has started, a plugin the reload adds gets
+`session_start`, and one it removes gets `session_end` with reason `completed`,
+so each plugin sees a matching pair.
 
 A `ModelRequest` hook receives the canonical request and may set or clear
 `reasoning_effort` alongside editing messages, tools, the prompt, and params.

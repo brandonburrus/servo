@@ -96,7 +96,7 @@ pub enum ReplayError {
     NoSuchEvent { session: SessionId, seq: u64 },
     /// The event at that `seq` is something else, and there is no body to rebuild.
     NotARequest { seq: u64, kind: String },
-    /// No encoder in this build implements the `api` the event names.
+    /// Replay covers only the built-in encoder, and the event names another `api`.
     NoEncoder { seq: u64, api: String },
     /// The encoder that wrote the bytes has since changed what it writes, so this
     /// build's bytes are not comparable with the recorded fingerprint.
@@ -171,7 +171,7 @@ impl ReplayError {
             }
             Self::NotARequest { .. } => "it is the `seq` of a `model.request` event",
             Self::NoEncoder { .. } => {
-                "this build encodes with the apis it lists; replay needs the one that wrote the bytes"
+                "a request a plugin's provider encoded cannot be rebuilt or verified"
             }
             Self::EncoderVersion { .. } => {
                 "the bytes changed with the encoder; only a build that writes the recorded version can verify them"
@@ -212,7 +212,7 @@ impl fmt::Display for ReplayError {
             }
             Self::NoEncoder { seq, api } => write!(
                 f,
-                "the request at seq {seq} was encoded by `{api}`, which no encoder in this build implements"
+                "the request at seq {seq} was encoded by `{api}`, and replay covers only the built-in `chat_completions` encoder"
             ),
             Self::EncoderVersion {
                 seq,
@@ -1281,7 +1281,7 @@ mod tests {
         );
     }
 
-    /// An `api` no encoder in this build implements has no bytes to reproduce.
+    /// Replay has no bytes to reproduce for any `api` but the built-in one.
     #[test]
     fn a_request_an_encoder_this_build_lacks_is_refused() {
         let seeded = Seeded::new();
@@ -1299,6 +1299,14 @@ mod tests {
             "{error:?}"
         );
         assert!(error.to_string().contains("`responses`"), "{error}");
+        // A plugin's provider may well have sent it, so the refusal must not
+        // claim the build cannot encode that api.
+        assert!(
+            error
+                .to_string()
+                .contains("replay covers only the built-in `chat_completions` encoder"),
+            "{error}"
+        );
     }
 
     /// A `seq` that names some other event: there is no body to rebuild, and the

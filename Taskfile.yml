@@ -235,7 +235,7 @@ tasks:
       - npm run check
 
   docs:archive:
-    desc: 'Freeze current docs as an archive (task docs:archive -- <version>)'
+    desc: 'Freeze the docs at tag v<version> as an archive (task docs:archive -- <version>)'
     dir: docs
     cmds:
       - npm run archive -- {{.CLI_ARGS}}

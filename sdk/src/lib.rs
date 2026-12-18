@@ -21,7 +21,9 @@
 //! through a [`SessionManager`], drives it through its [`SessionHandle`], and routes
 //! the `/name` lines typed at it to the [`SlashCommand`]s the build registered.
 
+mod admin;
 mod command;
+mod context;
 mod error;
 mod executor;
 mod frontend;
@@ -40,7 +42,15 @@ mod session;
 pub mod palette;
 pub mod protocol;
 
+pub use futures::stream::BoxStream;
+pub use tokio_util::sync::CancellationToken;
+
+pub use admin::{
+    HookListing, PluginApply, PluginContributionsListing, PluginListing, PluginPromptListing,
+    PluginRuntimeView, PluginToggle,
+};
 pub use command::{Command, CommandIo, CommandSpec, Invocation};
+pub use context::{ContextPolicy, IDENTITY_CONTEXT_POLICY_ID, IdentityContextPolicy};
 pub use error::{Error, Result};
 pub use executor::{
     ExecChild, Executor, ExecutorInfo, ExitStatus, Reaped, Signal, SpawnSpec, Stdin,
@@ -60,14 +70,16 @@ pub use manager::{
 pub use manifest::{API_VERSION, Manifest};
 pub use palette::{Paint, Palette, Role, Tone};
 pub use plugin::{
-    Contributions, Plugin, PluginConfig, RegisteredCommand, RegisteredExecutor, RegisteredFrontend,
-    RegisteredPrompt, RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand, Registry,
+    Contributions, ExternalCommand, Plugin, PluginConfig, RegisteredCommand,
+    RegisteredContextPolicy, RegisteredExecutor, RegisteredExternalCommand, RegisteredFrontend,
+    RegisteredPrompt, RegisteredProvider, RegisteredRedactor, RegisteredSecretStore,
+    RegisteredSlashCommand, Registry,
 };
 #[cfg(unix)]
 pub use process::ProcessExecutor;
 pub use prompt::PromptContribution;
 pub use protocol::*;
-pub use provider::Provider;
+pub use provider::{Provider, ProviderEndpoint, ProviderFactory, redacted_url};
 pub use sandbox::{
     AuditSink, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial, NetworkMode,
     NetworkPolicy, SandboxPosture, TextRedactor,
@@ -75,5 +87,5 @@ pub use sandbox::{
 pub use secrets::{Redaction, Redactor, SecretEntry, SecretStore, SecretValue, StreamRedaction};
 pub use session::{
     ApprovalReport, ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, EventStream, ModelInfo,
-    ReasoningInfo, SessionHandle, Spawned, StreamItem, TurnOutcome,
+    ReasoningInfo, ReloadReport, SessionHandle, Spawned, StreamItem, TurnOutcome,
 };

@@ -1119,6 +1119,13 @@ impl App {
                 self.effort = reasoning_effort.map(|effort| effort.to_string());
                 true
             }
+            EventPayload::SessionReloaded {
+                reasoning_effort_cleared: true,
+                ..
+            } => {
+                self.effort = None;
+                true
+            }
             EventPayload::UserMessage { content, .. } => {
                 let text = content
                     .iter()
@@ -3414,6 +3421,31 @@ mod tests {
             app.effort, None,
             "the last change before now is what counts"
         );
+    }
+
+    #[test]
+    fn a_reload_that_cleared_the_override_leaves_no_level_shown() {
+        let mut app = app();
+        let high = "high".parse().expect("a valid level");
+        let reloaded = |cleared| {
+            event(EventPayload::SessionReloaded {
+                system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
+                system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+                plugins: Vec::new(),
+                api: None,
+                executor: None,
+                reasoning_effort_cleared: cleared,
+            })
+        };
+        app.apply(event(EventPayload::ReasoningChanged {
+            reasoning_effort: Some(high),
+        }));
+
+        app.apply(reloaded(false));
+        assert_eq!(app.effort.as_deref(), Some("high"), "a kept level stays");
+
+        app.apply(reloaded(true));
+        assert_eq!(app.effort, None);
     }
 
     #[test]

@@ -1,0 +1,28 @@
+# An executor a plugin registers is the one `sandbox.mode` selects, and the
+# session's `bash` calls run through it.
+reply:
+  - assert:
+      messages: 2
+      tools: true
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo ran-through-the-executor"
+          description: "Run under the fixture executor"
+  - assert:
+      messages: 4
+      last_tool_result: "ran-through-the-executor"
+    text: "the fixture executor ran it"
+actions:
+  - bin: servo-fixture
+    run: ["run", "--json", "run a command"]
+    write:
+      .servo/config.json: |
+        { "sandbox": { "mode": "fixture_mode" } }
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"executor":"fixture_mode"'
+        - "the fixture executor ran it"

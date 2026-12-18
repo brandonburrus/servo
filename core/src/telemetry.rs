@@ -1018,6 +1018,27 @@ impl SessionTrace {
                 }
                 self.start_session_label(session_id, attrs);
             }
+            EventPayload::SessionReloaded {
+                plugins,
+                reasoning_effort_cleared,
+                ..
+            } => {
+                let session_id = self.session_label();
+                if let Some(session) = &self.session {
+                    session.span.add_event(
+                        "session.reloaded",
+                        vec![
+                            KeyValue::new("session.id", session_id),
+                            KeyValue::new("servo.plugins", plugins.len() as i64),
+                        ],
+                    );
+                    // The withdrawal has no event of its own here: traced as
+                    // the change it is, like one made any other way.
+                    if *reasoning_effort_cleared {
+                        session.span.add_event("reasoning.changed", Vec::new());
+                    }
+                }
+            }
             EventPayload::UserMessage { content: parts, .. } => {
                 if content {
                     let text: Vec<&str> = parts
@@ -1987,6 +2008,35 @@ mod tests {
             _ => panic!("not an event with reasoning effort"),
         }
         payload
+    }
+
+    #[tokio::test]
+    async fn a_reload_that_withdraws_the_effort_is_traced_as_a_reasoning_change() {
+        let collector = Collector::default();
+        let session_telemetry = telemetry(collector.clone(), false);
+        let trace = session_telemetry.session(SessionId::from("sess-reload"));
+        {
+            let mut trace = trace.lock().unwrap();
+            trace.observe(&session_created("sess-reload"));
+            trace.observe(&EventPayload::SessionReloaded {
+                system_prompt_sha256: sha(),
+                system_prompt_blob: blob(),
+                plugins: Vec::new(),
+                api: None,
+                executor: None,
+                reasoning_effort_cleared: true,
+            });
+            trace.finish("completed", false);
+        }
+        session_telemetry.flush().await;
+        let spans = collector.spans();
+        let session = find(&spans, "servo.session");
+        let change = session
+            .events
+            .iter()
+            .find(|event| event.name == "reasoning.changed")
+            .expect("the withdrawal is traced");
+        assert_eq!(attr_event(change, "servo.reasoning_effort"), None);
     }
 
     #[tokio::test]

@@ -5,8 +5,9 @@ order: 20
 ---
 
 Servo does not include a model. It sends each session to a provider you
-configure in your own settings. The built-in encoder speaks OpenAI-compatible
-Chat Completions only.
+configure in your own settings. The built-in `core` plugin registers the
+`chat_completions` provider factory, which speaks OpenAI-compatible Chat
+Completions; plugins can register other `api` factories through `Registry::provider`.
 
 ## Provider entries
 
@@ -43,7 +44,7 @@ fields control the request:
 
 - `base_url` is the endpoint root, including its API prefix. Servo appends the Chat Completions path to it.
 - `api_key_env` names the environment variable that holds the key; `api_key_secret` names a logical secret stored through `servo secret`, defaulting to `provider/<name>` when neither key source is set. Setting both is an error, and never put the key itself in config.
-- `api` is optional and defaults to `chat_completions`, the only value this version accepts.
+- `api` is optional and defaults to `chat_completions`. After plugins load, every configured provider's `api` must match an enabled provider factory; an unknown id fails with a hint naming the registered ids.
 - `headers` and `extra_body` add fields to every request for gateways and proxies. Setting an encoder header such as `authorization` or `content-type` is an error. A canonical reasoning effort overrides `extra_body.reasoning_effort` and request params; when no effort is set, any configured `reasoning_effort` is removed from the body.
 - `capabilities.reasoning.efforts` declares the reasoning levels the endpoint accepts, and `models.<id>` sets a per-model `default_reasoning_effort` or overrides the declared levels. These keys are user-only.
 
@@ -61,8 +62,8 @@ When neither `api_key_env` nor `api_key_secret` is set, Servo uses the secret
 stored entries.
 
 Every explicit model role is validated at startup, including its provider,
-endpoint, and credential source. The `api` value of every configured provider
-is checked eagerly, even one you do not select. `SERVO_BASE_URL` and
+endpoint, and credential source. Every configured provider's `api` is validated
+against the enabled plugin registrations, even one you do not select. `SERVO_BASE_URL` and
 `SERVO_API_KEY_ENV` override the resolved provider's `base_url` and key source
 for a run; `SERVO_API_KEY_ENV` always names an environment variable. The
 [config.json reference](/reference/configuration/config-json/) lists every

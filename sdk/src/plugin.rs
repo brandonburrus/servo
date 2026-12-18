@@ -1,26 +1,29 @@
 //! The plugin contract: what a plugin is, and the registry it registers into.
 
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use crate::command::{Command, CommandSpec};
+use crate::context::ContextPolicy;
 use crate::frontend::{Frontend, SlashCommand};
 use crate::hooks::{Hook, RegisteredHook};
 use crate::manifest::Manifest;
 use crate::prompt::PromptContribution;
+use crate::provider::ProviderFactory;
 use crate::sandbox::ExecutorFactory;
 use crate::secrets::{Redactor, SecretStore};
 use crate::{Error, Result};
 
 /// One compiled-in plugin.
 ///
-/// The host calls [`register`](Plugin::register) once per process, before any
-/// session exists, and never again: what a plugin contributes is fixed for the
-/// life of the process (see [`Registry`]). A plugin that needs per-session state
-/// keeps it in a session context keyed by its id, not by registering later.
+/// The host calls [`register`](Plugin::register) once for each plugin set it
+/// builds: at process startup and again on an explicit reload. Registration must
+/// therefore be repeatable and must not keep mutable process-global state. What a
+/// plugin contributes is frozen into that set (see [`Registry`]).
 pub trait Plugin: Send + Sync + 'static {
     /// Identity, version, and contribution priority.
     fn manifest(&self) -> Manifest;
@@ -135,6 +138,18 @@ impl Registry {
         for command in &mut self.contributions.slash_commands {
             command.priority = priority;
         }
+        for provider in &mut self.contributions.providers {
+            provider.priority = priority;
+        }
+        for executor in &mut self.contributions.executors {
+            executor.priority = priority;
+        }
+        for policy in &mut self.contributions.context_policies {
+            policy.priority = priority;
+        }
+        for command in &mut self.contributions.external_commands {
+            command.priority = priority;
+        }
         self
     }
 
@@ -246,6 +261,41 @@ impl Registry {
         });
     }
 
+    /// Install a command hosted by an external executable.
+    ///
+    /// The executable runs directly through the session's selected executor,
+    /// without a shell. `program` must be an absolute path to an executable file;
+    /// the host validates it when the set is frozen.
+    pub fn external_command(&mut self, spec: CommandSpec, program: PathBuf) {
+        self.contributions
+            .external_commands
+            .push(RegisteredExternalCommand {
+                plugin: self.plugin.clone(),
+                priority: self.priority,
+                command: ExternalCommand { spec, program },
+            });
+    }
+
+    /// Install a provider factory selected by `providers.*.api`.
+    pub fn provider(&mut self, factory: Arc<dyn ProviderFactory>) {
+        self.contributions.providers.push(RegisteredProvider {
+            plugin: self.plugin.clone(),
+            priority: self.priority,
+            factory,
+        });
+    }
+
+    /// Install a context policy.
+    pub fn context_policy(&mut self, policy: Arc<dyn ContextPolicy>) {
+        self.contributions
+            .context_policies
+            .push(RegisteredContextPolicy {
+                plugin: self.plugin.clone(),
+                priority: self.priority,
+                policy,
+            });
+    }
+
     /// What was registered, for the host to freeze.
     #[must_use]
     pub fn into_contributions(self) -> Contributions {
@@ -268,6 +318,9 @@ pub struct Contributions {
     secret_stores: Vec<RegisteredSecretStore>,
     redactors: Vec<RegisteredRedactor>,
     executors: Vec<RegisteredExecutor>,
+    providers: Vec<RegisteredProvider>,
+    context_policies: Vec<RegisteredContextPolicy>,
+    external_commands: Vec<RegisteredExternalCommand>,
 }
 
 impl Contributions {
@@ -282,6 +335,9 @@ impl Contributions {
             secret_stores,
             redactors,
             executors,
+            providers,
+            context_policies,
+            external_commands,
         } = registry.contributions;
         self.commands.extend(commands);
         self.prompts.extend(prompts);
@@ -291,6 +347,9 @@ impl Contributions {
         self.secret_stores.extend(secret_stores);
         self.redactors.extend(redactors);
         self.executors.extend(executors);
+        self.providers.extend(providers);
+        self.context_policies.extend(context_policies);
+        self.external_commands.extend(external_commands);
     }
 
     /// Every command, in the order the plugins registered them.
@@ -342,6 +401,86 @@ impl Contributions {
     pub fn executors(&self) -> &[RegisteredExecutor] {
         &self.executors
     }
+
+    /// Every provider factory a plugin registered.
+    #[must_use]
+    pub fn providers(&self) -> &[RegisteredProvider] {
+        &self.providers
+    }
+
+    /// Every context policy a plugin registered.
+    #[must_use]
+    pub fn context_policies(&self) -> &[RegisteredContextPolicy] {
+        &self.context_policies
+    }
+
+    /// Every external executable command a plugin registered.
+    #[must_use]
+    pub fn external_commands(&self) -> &[RegisteredExternalCommand] {
+        &self.external_commands
+    }
+}
+
+/// An external executable command's declaration, independent of the host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExternalCommand {
+    /// Name, summary, help, and environment allowlist.
+    pub spec: CommandSpec,
+    /// Absolute path to the executable.
+    pub program: PathBuf,
+}
+
+/// An external command and the plugin that registered it.
+#[derive(Clone, Debug)]
+pub struct RegisteredExternalCommand {
+    /// The registering plugin's id.
+    pub plugin: String,
+    /// Registration priority.
+    pub priority: i32,
+    /// The declaration and executable path.
+    pub command: ExternalCommand,
+}
+
+/// A provider factory and the plugin that registered it.
+#[derive(Clone)]
+pub struct RegisteredProvider {
+    /// The registering plugin's id.
+    pub plugin: String,
+    /// Registration priority.
+    pub priority: i32,
+    /// The factory itself.
+    pub factory: Arc<dyn ProviderFactory>,
+}
+
+impl fmt::Debug for RegisteredProvider {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegisteredProvider")
+            .field("plugin", &self.plugin)
+            .field("priority", &self.priority)
+            .field("api", &self.factory.api())
+            .finish()
+    }
+}
+
+/// A context policy and the plugin that registered it.
+#[derive(Clone)]
+pub struct RegisteredContextPolicy {
+    /// The registering plugin's id.
+    pub plugin: String,
+    /// Registration priority.
+    pub priority: i32,
+    /// The policy itself.
+    pub policy: Arc<dyn ContextPolicy>,
+}
+
+impl fmt::Debug for RegisteredContextPolicy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegisteredContextPolicy")
+            .field("plugin", &self.plugin)
+            .field("priority", &self.priority)
+            .field("id", &self.policy.id())
+            .finish()
+    }
 }
 
 /// An executor factory and the plugin that registered it.
@@ -377,6 +516,24 @@ pub struct RegisteredCommand {
 }
 
 impl RegisteredCommand {
+    /// Wrap a host-built command (for example an external executable) under a
+    /// plugin's attribution, so the dispatcher and prompt treat it like any other
+    /// contributed command.
+    #[must_use]
+    pub fn from_command(
+        plugin: impl Into<String>,
+        priority: i32,
+        spec: CommandSpec,
+        command: Arc<dyn Command>,
+    ) -> Self {
+        Self {
+            plugin: plugin.into(),
+            priority,
+            spec,
+            command,
+        }
+    }
+
     /// The id of the plugin that installed this command.
     #[must_use]
     pub fn plugin(&self) -> &str {

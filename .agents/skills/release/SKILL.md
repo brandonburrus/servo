@@ -96,7 +96,7 @@ Both phases require a clean checkout synced from `main`.
      level-two category headings (`## Added`, `## Changed`, and so on).
 
 4. **Advance the docs and manifests.**
-   - Read the outgoing version from `docs/versions.json` (`current`). If that release is not archived, run `task docs:archive -- "$OUTGOING"`. If it is already archived, skip; never edit frozen archives.
+   - Read the outgoing version from `docs/versions.json` (`current`). If that release is not archived, run `task docs:archive -- "$OUTGOING"`. It snapshots `docs/content/latest` from the `v$OUTGOING` tag, not the working tree, which already documents the new release; if the tag is missing locally, fetch it, and never copy the pages by hand. If the release is already archived, skip; never edit frozen archives.
    - Advance the manifest and mark crates published in the same release PR because the GitHub Release that deploys docs is created only after publishing:
 
      ```sh

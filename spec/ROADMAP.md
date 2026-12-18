@@ -10,49 +10,41 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
 # Servo roadmap
 
 This is the delivery checklist. The [PRD](PRD.md) owns outcomes and scope, the
-[architecture](ARCHITECTURE.md) and topic specs under [`tech/`](tech/index.md)
-own contracts, the [feature requirements](product/requirements.md) own
-acceptance criteria, and the [ADRs](adr/index.md) record the decisions behind
-them.
+[architecture](ARCHITECTURE.md) and [topic specs](tech/index.md) own contracts,
+the [feature requirements](product/requirements.md) own acceptance criteria, and
+the [ADRs](adr/index.md) record decisions.
 
-Milestones bundle features across components. A milestone closes when all of
-its required features are complete **and** every item in its exit-gate checklist
-has evidence.
-Deliverables are organized as **Epic → Feature → Slice**. A checked slice has
-evidence in the checkout; a feature or epic is checked when all its required
-children are checked. An unchecked item is not necessarily planned for the
-next milestone. An open feature carries its owner priority `(P1)`–`(P5)`: 1 is
-the immediate next work and 5 is nice-to-have; dependencies still gate order.
-Deferred items carry no priority. **Proposed** means its scope or design is not
-committed.
+## How to read this
 
-`M`, `E`, `F`, and `S` IDs are unique within their type, not per parent. Keep
-an ID when an item moves; do not recycle retired IDs. `S345` is retired, folded
-into `S331`; the number is left unused rather than reused. Dependencies use these
-IDs. Milestone numbers inside historical ADRs refer to the plan as it stood when
-they were written, not to a live placement; [`adr/index.md`](adr/index.md) records
-how they were mapped onto this plan.
-[Deferred](#deferred) records owner decisions not to build something yet; it is
-not a backlog.
-
-Whether an operation ships as a CLI verb, a slash command, or both is a surface
-contract: see [the command structure section](tech/surfaces.md#command-structure).
-
-Slices name the command, key, protocol method, event, or visible action
-being delivered, with the arguments that change behavior and the exit or
-refusal conditions. Proposed work describes the operation without committing to
-a command spelling or wire format that has not been agreed.
+- **Structure.** Deliverables are **Epic → Feature → Slice**. A slice is checked
+  when the checkout holds its evidence; a feature or epic is checked when all
+  its required children are.
+- **Milestones** bundle features across epics. One closes when every feature
+  under **Requires** is complete **and** every exit-gate item has evidence. The
+  milestone after a feature's name is its primary home; a feature not named
+  under **Requires** can land whenever its dependencies are ready.
+- **Priority.** An open feature carries `(P1)` to `(P5)`: 1 is the immediate
+  next work, 5 is nice-to-have. Dependencies (`after ...`) still set exact order
+  and can pull a lower-priority enabler forward. Deferred items carry none.
+- **Proposed** means scope or design is not committed. An unchecked item is not
+  necessarily planned for the next milestone.
+- **IDs.** `M`, `E`, `F`, and `S` IDs are unique within their type, not per
+  parent. An item keeps its ID when it moves, and retired IDs are never reused:
+  `S345` (folded into `S331`), `M11`, and `M12`. Milestone numbers in historical
+  ADRs refer to the plan as it stood then; [`adr/index.md`](adr/index.md) maps
+  them onto this one.
+- **Slices** name the command, key, protocol method, event, or visible action
+  delivered, with the arguments that change behavior and the exit or refusal
+  conditions. Proposed work describes the operation without committing to a
+  spelling or wire format. Whether an operation ships as a CLI verb, a slash
+  command, or both is a [surface contract](tech/surfaces.md#command-structure).
+- [Deferred](#deferred) records owner decisions not to build something yet; it
+  is not a backlog.
 
 ## Milestones
 
-M1 and M2 are delivered. M1 remains the agreed MVP boundary; the proposed work
-is split into smaller outcome groups ordered by owner priority, `M3`–`M10` and
-`M13`–`M17`, and grouped by outcome rather than numeric ID. Dependencies set
-exact order and can pull a lower-priority enabler forward. The milestone ID
-after each feature shows its primary home; only features named under
-**Requires** are gate requirements. Other features can land independently when
-their dependencies are ready. `M11` and `M12` are retired and left unused; new
-milestones continue at `M13`.
+M1 and M2 are delivered, and M1 remains the agreed MVP boundary. `M3` to `M10`
+and `M13` to `M17` are proposed outcome groups ordered by owner priority.
 
 - [x] **M1 — Terminal MVP.** Run a real coding task through the minimal harness. **Requires:** `F1`, `F2`, `F3`, `F4`, `F17`, `F18`, `F19`, `F21`, `F24`, `F25`, `F31`, `F32`, `F42`, `F43`, `F44`, `F45`, `F46`, `F60`, `F79`.
   Execution is local and unsandboxed at this gate. Jobs, request replay, and the benchmark baseline are not MVP requirements.
@@ -66,14 +58,14 @@ milestones continue at `M13`.
   The Harbor harness and fixed 10-task subset (`F62`) are in place for a future run; recording the first live baseline (`S173`) and FreeHand parity (`F63`) are deferred.
   **Exit gate:**
   - [x] Replay a stored request byte-for-byte with a matching hash.
-- [ ] **M3 — Trusted core (proposed).** Run routine macOS coding tasks with containment, trust decisions, secrets, dynamic registration, and per-turn reasoning, and publish the 0.1.0 crates. **Requires:** `F13`, `F35`, `F36`, `F37`, `F47`, `F81`, `F87`.
+- [ ] **M3 — Trusted core (proposed).** Run routine macOS coding tasks with containment, trust decisions, secrets, dynamic registration, and per-turn reasoning, and publish the crates. **Requires:** `F13`, `F35`, `F36`, `F37`, `F47`, `F81`, `F87`.
   **Exit gate:**
   - [ ] Demonstrate a workspace task under the default sandbox with an escalation that waits for approval.
-  - [ ] Demonstrate a project trust decision.
-  - [ ] Demonstrate secret redaction.
+  - [x] Demonstrate a project trust decision. ([E2E](../testing/e2e/tests/trust.rs))
+  - [x] Demonstrate secret redaction. ([E2E](../testing/e2e/scenarios/secrets-redaction.yaml))
   - [ ] Demonstrate plugin enable/disable and prompt reload.
   - [x] Demonstrate reasoning-effort switching.
-  - [ ] Publish `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent`, in that order, at `0.1.0`.
+  - [x] Publish `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent`, in that order. All six are on crates.io as of `0.3.0`; `servo-agent-plugin-sandbox` joined the published set at that version ([ADR-0016](adr/0016-publish-the-sandbox-plugin.md)).
 - [ ] **M4 — Context and instructions (proposed).** Bring repository instructions, skills, MCP, managed context, compaction, and caching. **Requires:** `F10`, `F11`, `F48`, `F49`, `F50`, `F99`, `F102`.
   `F99` is pulled forward because project bootstrap depends on repo instructions.
   **Exit gate:**
@@ -139,7 +131,7 @@ milestones continue at `M13`.
   - [ ] Write a local diagnostic log.
   - [ ] Keep acceptance and transport coverage current, including the session RPC contract.
 - [ ] **M16 — Portability and language SDKs (proposed).** Run with supported Linux and container executors and distribute the language SDKs. **Requires:** `F39`, `F40`, `F80`, `F82`, `F83`.
-  Version compatibility (`F80`) is pulled forward because the SDKs depend on it; Native Windows runtime (`F41`) is assigned here as an optional platform and does not gate.
+  Version compatibility (`F80`) is pulled forward because the SDKs depend on it; Native Windows runtime (`F41`) and its distribution (`F120`) are assigned here as an optional platform and do not gate.
   **Exit gate:**
   - [ ] On Linux and container backends, demonstrate workspace containment, interrupt, and resume.
   - [ ] Publish the Python SDK under the version-compatibility policy.
@@ -167,10 +159,7 @@ milestones continue at `M13`.
     - [x] **S7** — Use `lock` to enforce one writer and rebuild the atomic `meta.json` cache from `events.jsonl` when it is stale or missing.
     - [x] **S8** — Repair and report a torn tail, reject complete corrupt records without truncating them, and retain all completed messages.
     - [x] **S9** — Restore tool-call/result pairing on interruption or resume; stop with an error if the event log cannot be written.
-    - [x] **S411** — Create a session's directory and identity at its first message rather than at `open`, and remove the
-      directory on a clean close if nothing was recorded: a surface that was opened and left, a `/new` that was
-      abandoned, and a headless run that said nothing all leave no session behind, while a run killed before it says
-      anything leaves one the next `open` removes.
+    - [x] **S411** — Create a session's directory and identity at its first message, not at `open`, and remove the directory on a clean close if nothing was recorded. A surface opened and left, an abandoned `/new`, and a silent headless run leave no session; a run killed before it says anything leaves one the next `open` removes.
   - [x] **F4 — Session control** (M1) ([actor](../core/src/actor.rs), [handle tests](../testing/testkit/tests/actor.rs))
     - [x] **S10** — Expose `SessionHandle::send`, `interrupt`, `wait_idle`, `snapshot`, and `subscribe`; queue turns, replay committed events after the requested sequence, and report dropped transient items.
     - [x] **S11** — Stop queued work on close, release subscribers, and report failed turns without treating partial output as success.
@@ -183,18 +172,18 @@ milestones continue at `M13`.
     - [x] **S39** — Export `servo.session`, `servo.turn`, `gen_ai.chat`, `servo.tool.bash`, `servo.command`, and `servo.hook` spans to `telemetry.otlp.endpoint`.
     - [x] **S40** — Export nothing without a configured collector; omit message content unless `telemetry.otlp.include_content` is enabled, and exclude credentials even then.
     - [x] **S41** — Continue the session with a bounded warning if the exporter fails.
-  - [x] **F13 — Secrets plugin** (M3) (P1) ([plugin](../plugins/secrets/src/lib.rs), [store](../plugins/secrets/src/store.rs), [redaction](../plugins/secrets/src/redact.rs), [CLI](../cli/src/secrets.rs))
+  - [x] **F13 — Secrets plugin** (M3) ([plugin](../plugins/secrets/src/lib.rs), [store](../plugins/secrets/src/store.rs), [redaction](../plugins/secrets/src/redact.rs), [CLI](../cli/src/secrets.rs))
     - [x] **S34** — Resolve provider credentials from the OS keychain without exposing secrets to commands or diagnostics. ([key resolution](../core/src/provider/mod.rs), [E2E](../testing/e2e/scenarios/secrets-provider.yaml))
     - [x] **S273** — Store and retrieve named secrets, including provider API keys and MCP OAuth tokens, in the OS keychain; never write a secret value to config, a session log, or diagnostics. ([CLI](../cli/src/secrets.rs), [store](../plugins/secrets/src/store.rs))
     - [x] **S274** — Detect common secret formats in command output, tool results, and attached content and redact them before the model sees them, reporting that a redaction happened without printing the value. ([redaction](../plugins/secrets/src/redact.rs), [E2E](../testing/e2e/scenarios/secrets-redaction.yaml))
     - [x] **S275** — Keep storage and redaction in a removable plugin and document what is not covered when it is disabled. ([plugin](../plugins/secrets/src/lib.rs), [disabled E2E](../testing/e2e/scenarios/secrets-disabled.yaml), [README](../README.md), [quality](tech/quality.md))
     - [x] **S454** — Mark commands the bash tool spawns with `SERVO_BASH=1`; when set, the CLI hides and refuses interactive commands such as bare `servo` and `servo session resume` before reading config or starting a surface. ([shell](../core/src/shell.rs), [CLI access](../cli/src/args.rs))
-  - [x] **F87 — Reasoning effort control** (M3) (P1) (after `F2`, `S12`) ([config](../core/src/config/mod.rs), [session](../core/src/session.rs), [encoder](../core/src/provider/chat_completions.rs), [TUI](../plugins/tui/src/commands.rs))
+  - [x] **F87 — Reasoning effort control** (M3) (after `F2`, `S12`) ([config](../core/src/config/mod.rs), [session](../core/src/session.rs), [encoder](../core/src/provider/chat_completions.rs), [TUI](../plugins/tui/src/commands.rs))
     - [x] **S277** — Keep one reasoning level per turn in the canonical transcript and encode it in the provider's own field (`reasoning_effort` for `chat_completions`, the only encoder), omitting it when the model has no such control. Selecting a level never changes the transcript.
     - [x] **S278** — Use `servo run --effort <level>` and `servo run --thinking <level>` for a new or resumed run; both spellings set the same stored level, overriding `providers.<name>.models.<id>.default_reasoning_effort`, and a level the resolved model does not support is refused with the supported set.
     - [x] **S279** — Carry the level across resume, apply a mid-session change only between turns, and commit it after the encoder accepts it.
     - [x] **S280** — `/effort [level]` and `/thinking [level]` show or change the session level from the TUI, remember the chosen level per provider/model across model switches and resume, refuse during an active turn, and report the effective level in the status line.
-    - [x] **S391** — Carry reasoning as its own event rather than as text, so a surface can say the model is thinking instead of inferring it from silence; the decoder reads the provider's reasoning field (`S394`), so a stream that carries one surfaces it and a provider that sends none emits none, and the encoder proves the kind is not folded into `model.delta`. The surface fills its thought line separately (`S396`).
+    - [x] **S391** — Carry reasoning as its own event rather than as text, so a surface can show the model thinking instead of inferring it from silence. The decoder reads the provider's reasoning field (`S394`); a provider that sends none emits none, and the encoder proves the kind is not folded into `model.delta`. The surface fills its thought line separately (`S396`).
   - [ ] **F11 — Compaction plugin** (M4) (P2) (after `F10`)
     - [ ] **S29** — Wrap the edit-applying policy with a summarizing child session inside a removable plugin; `compaction.auto` defaults to `false` and a build without the plugin never compacts. Context-policy selection stays internal with no `context.policy` config key.
     - [ ] **S366** — `/compact` summarizes the current session on demand through the same policy as `S29`, reports what it replaced and roughly what it saved, and refuses instead of discarding turns when the summarizer fails. Automatic compaction is configured by `compaction.auto` and `compaction.auto_threshold_percent` (proposed integer 1–100, default `80`, percentage of the resolved model's context window, used only when `auto` is true).
@@ -271,7 +260,7 @@ milestones continue at `M13`.
     - [x] **S48** — Use `servo run [-r|--resume[=ID]] <task|->` to continue an explicit or latest workspace session; preserve the stored model unless overridden.
     - [x] **S49** — Run without invoking a TUI frontend, even when that plugin is disabled.
     - [x] **S218** — Use `servo run --no-stream <task|->` to request a complete response instead of SSE deltas.
-    - [x] **S397** — Draw the reply as it arrives: each `model.delta` reaches the answer stream as text, so a live run shows the answer growing while the turn is still going, and a round's end closes the line it left open so a two-round turn reads as two. `--no-stream` draws the same text once, when the turn ends. The reply carries no markdown or syntax chrome in either mode, because a line already on the terminal cannot be restyled (`S387` tints the block around it, not the answer). `--json` records the same deltas and the same final reply whichever mode is asked for, and a reply that already streamed is not drawn a second time when the turn's answer lands.
+    - [x] **S397** — Draw the reply as it arrives: each `model.delta` reaches the answer stream as text, and a round's end closes its line so a two-round turn reads as two. `--no-stream` draws the same text once, when the turn ends. The reply carries no markdown or syntax chrome in either mode (`S387` tints the block around it). `--json` records the same deltas and final reply in both modes, and a streamed reply is not drawn again when the turn's answer lands.
     - [x] **S219** — Use `servo run -q <task|->` or `servo run --quiet <task|->` to suppress progress without suppressing failures.
     - [x] **S220** — Use `servo run -m <model> <task|->` or `servo run --model <model> <task|->` to select a configured model for a new or resumed task.
   - [x] **F19 — Session discovery and interactive entry points** (M1) ([sessions](../cli/src/sessions.rs), [manager](../cli/src/manager.rs))
@@ -310,7 +299,7 @@ milestones continue at `M13`.
     - [ ] **S288** — `servo doctor [--json]` checks the install, resolved config and its sources, credential presence (never values), workspace trust, terminal capability, and Git, and returns a nonzero status when a check fails.
     - [ ] **S289** — Print a bounded, credential-free diagnostic bundle suitable for pasting into a bug report.
     - [ ] **S326** — `/changelog` shows the changelog for the running version and reports when the installed changelog is missing rather than showing an empty view.
-    - [x] **S372** — `servo --version` (and `-V`) prints `0.1.0 (aarch64-apple-darwin)`: the version first, so a script can compare it, then the build target, without resolving config or credentials. It exists without a subcommand so scripts can probe an install. `/changelog` and `servo doctor` report the same version string.
+    - [x] **S372** — `servo --version` (and `-V`) prints the version and build target, for example `0.3.0 (aarch64-apple-darwin)`: the version first, so a script can compare it, then the build target, without resolving config or credentials. It exists without a subcommand so scripts can probe an install. `/changelog` and `servo doctor` report the same version string.
   - [ ] **F23 — Session library** (M10) (P3) (after `F19`, `F37`)
     - [ ] **S60** — `servo session export <id> [--out FILE]` writes a read-only transcript without changing its source session, and `servo session search <query>` searches within a workspace; both ship as `/session export [--out FILE]` and `/session search <query>` in the TUI.
     - [ ] **S61** — `servo session rename <name>` and `servo session archive|unarchive` ship with `/rename` and `/session archive|unarchive`; archived sessions stay on disk and are hidden from default listings, and both surfaces report where the session went and how to bring it back.
@@ -333,70 +322,40 @@ milestones continue at `M13`.
   - [x] **F24 — Interactive terminal baseline** (M1) ([TUI](../plugins/tui/src), [PTY tests](../testing/e2e/tests/tui.rs))
     - [x] **S62** — Start a removable ratatui frontend that renders streamed Markdown and highlighted code.
     - [x] **S63** — Persist input history in `~/.servo/history` (or `SERVO_HOME`); Up/Down recall it at the prompt's first/last line and move within multiline input otherwise.
-    - [x] **S64** — Show tool description, command, live output preview, exit status, and duration. Ctrl-O expands captured output, including output spilled to a file. How much of a block is drawn is `tui.bash_verbosity` (`S384`), and the summary carries a nonzero exit code and the duration. A finished command and its output fold to one clipped row each with a dim `(+ N lines)` count, and live blocks clamp to a height cap (`S433`). The capture's path stopped being drawn (`S406`): a keyboard route to the whole output (`S406`) costs the summary nothing, a path in the middle of a row costs it the cells the summary is for.
-    - [x] **S65** — Display the model on the status row and the working directory and branch on the title row (`S380`); keep scroll position and reflow on resize, freezing the rows on screen and counting new rows below while scrolled off the bottom (`S433`). The keys that move the view are the wheel, PageUp and PageDown, Shift+Arrow and Ctrl+Shift+Arrow (`S405`), and the mouse is captured because the alternate screen has no scrollback behind it. The session ID moved to the exit hint (`S66`), and usage has no home on a row until the protocol carries a context window.
+    - [x] **S64** — Show tool description, command, live output preview, exit status, and duration; the summary carries a nonzero exit code. `tui.bash_verbosity` sets how much of a block is drawn (`S384`). A finished command and its output fold to one clipped row each and live blocks clamp to a height cap (`S433`). `Ctrl+O` expands captured output, including output spilled to a file; the capture's path is not drawn (`S406`).
+    - [x] **S65** — Show the model on the status row and the working directory and branch on the title row (`S380`); keep scroll position and reflow on resize, freezing rows while scrolled off the bottom (`S433`). The scroll keys are `S405`. The session ID is in the exit hint (`S66`), and usage has no row until the protocol carries a context window.
     - [x] **S66** — Restore the terminal and print a resume hint on exit.
   - [x] **F106 — Surface visual system** (M1) (`sdk/src/palette.rs`, `plugins/tui/src/palette_style.rs`, `view.rs`, `neonchalk.rs`; `spec/DESIGN.md`)
     - [x] **S379** — Draw every terminal surface from one role table: thirteen roles with a dark and a light set, a 16-colour floor, and detection from `COLORTERM`, `SERVO_THEME` and `NO_COLOR`, so the prompt, the transcript, the code blocks and `servo run` agree on what a tone means. Choosing among palettes stays `S75`.
     - [x] **S380** — Fill the title row with the working directory (`$HOME` folded to `~`) and the branch behind a `⤷`, both in the metadata tone so the row carries no accent of its own, and the status row with the model on the left and the keys on the right; a row that does not fit drops a whole group from the front rather than clipping mid-word.
-    - [x] **S381** — Draw a turn as the submitted words behind a `◆` in the user's tone on a band that is its own words and no row of pad — one blank page row above and below it, like every other block, with a cell of band between the edge and the mark — so a turn reads as a block rather than as another line; the band is a grouping hint (`#26222d` on dark) rather than a surface, and stays distinguishable from the page and from the selected fill.
+    - [x] **S381** — Draw a turn as the submitted words behind a `◆` in the user's tone on a band (`#26222d` on dark) that covers only its own words: one blank page row above and below, like every other block, and one cell of band before the mark. The band stays distinguishable from the page and from the selected fill.
     - [x] **S382** — Dock turns sent while another runs above the field under a `Queued Messages` heading: the two that run next behind an orange `◆` on the same band, then `+ N more`.
     - [x] **S383** — Draw the composer as a rounded frame in the dim tone, with a `→` on its last row reporting what Enter will do: dim when empty, the steer tone when it starts a turn, the queued tone with `queue` before it while a turn runs.
-    - [x] **S384** — Draw a command block at `description`, `command` (the default) or `output`, set by `tui.bash_verbosity` and overridden per run by `--bash-verbosity LEVEL`, because the transcript is for reading rather than for keeping every line of output. A finished block still folds to the compact rows `S433` describes, and `Ctrl+O` recovers the whole command and output.
+    - [x] **S384** — Draw a command block at `description`, `command` (the default), or `output`, set by `tui.bash_verbosity` and overridden per run by `--bash-verbosity LEVEL`. A finished block still folds (`S433`), and `Ctrl+O` recovers the whole command and output.
     - [x] **S385** — Open the command-name list as part of the field: the field's own top edge becomes the seam, the rows are one tone, the typed part is bold rather than tinted, and the picked row takes a filled background and a marked left edge.
     - [x] **S386** — Highlight a fenced block in the author's editor scheme: thirteen groups with keyword italic and `storage.type` under keyword, regex left at the scheme's violet, and no hues at all on a frame with no colour.
     - [x] **S387** — Draw `servo run`'s block in the same roles, resolved per stream so a redirected or `NO_COLOR` stream carries no escape, and tint the run's command, failure and hint lines with the tone each already had a word for.
     - [x] **S388** — Show a running command with a four-frame wedge (`◜◝◞◟`) stepping every other 60ms tick in the accent tone, settling in place to `✓` in the mark's green, `✗` in the alert tone or `■`, so the only motion on the surface is what is actually moving. A failed call carries its code in parentheses after the mark (`✗ (exit 101)`).
-    - [x] **S392** — Space every block the same way from one place: exactly one blank page row between any two blocks — a turn, a reply, a command and its result all get the same single row — so the transcript can be skimmed rather than read, and a per-block tweak cannot drift from the rule. The band is the turn's words and contributes none of that row.
-    - [x] **S393** — Open a reply on the column the turn's `◆` sits in with a wedge that settles to a filled `●` when the turn ends, and put the turn's thought above the body as one dim italic line naming its measured duration (`Thought for 1.5s`) once it is over. The line's body is filled from the reasoning event (`S396`), and a provider that sends none leaves it duration-only, so the slot is never drawn with words that did not arrive. The body collapses to the heading alone as soon as the thought window closes and comes back on `Ctrl+O` (`S433`).
-    - [x] **S398** — Draw no mark for a reply that said nothing: the mark precedes words, so a turn with an empty body draws no row of its own rather than a lone ring that reads as a reply that failed to draw, and a block that drew nothing takes no blank row either. The check is on the reply's text rather than on whether a turn happened, so a turn that only ran commands keeps its command blocks.
-    - [x] **S403** — Give every note the mark that names it and keep amber for warnings: `~` is a remark about the machine's own working — a child session started, a leftover command stopped — in the metadata tone, `?` is the surface waiting on an answer in the accent because it blocks the turn, and `!` in the warn tone is a problem the surface carried on past, so one mark reports the problem and the tone reports how bad. All three are ASCII and one cell, which the East Asian Ambiguous `·` they replace was not, and a turn a plugin stopped is a failure block naming the plugin and its reason rather than a debug rendering of the stop.
-    - [x] **S402** — Mark the command in a line that names what to type: the parting `Resume with: servo session resume <id>` puts the command and the id in one accent span and leaves the words around it plain, because the one thing a reader has to copy should not be the least marked thing on the line. The shape is the rule rather than the sentence — the thing you type is the accent, wherever the surface says it — and it is drawn by one function on each side (`plugins/tui/src/notice.rs`, `cli/src/style.rs`) from the no-colour decision those two already take, so a pipe, `NO_COLOR`, a `dumb` terminal or a test binary still gets the plain sentence and nothing wraps or splits the id.
-    - [x] **S401** — Colour the marks that name the workspace one tone: the title row's `⤷`, a command's `$` and the settled reply's `●` take the accent, so the tone a reader learns from the `$` is the tone the branch and a finished turn wear. The spinner's wedge settles into the same ink it turned in, and the branch's glyph stays the only saturated cell in a row whose path, name and counts are metadata.
-    - [x] **S400** — Say a failure the way the run says it: `!` in the alert tone in the mark column, `Error:` and what failed beside it, and `Hint:` with the next step under it in the metadata tone at the body's column, so one reading of the two words serves both surfaces. A note is not a failure. The turn whose line did not run takes the alert tone on its `◆`, set on the turn's own block by the call that prints the failure rather than read from the block beneath it.
-    - [x] **S399** — Put every mark on the surface in one column: `$` and `↳` sit in the cell the turn's `◆` and the reply's `●` sit in, with their bodies in the cell after it, so no block hangs off the left edge and the transcript has one edge rather than one per block type. `↳` replaces `>` as the command's continuation mark, because a line that comes down and turns away is the title row's `⤷` one step in, and the column is one constant every block derives its inset from so a further block type cannot drift.
-    - [x] **S404** — Say what the surface is doing on a fixed readout row directly above the prompt and keep saying it: the
-      four-frame spinner at the accent tone with one word beside it at the metadata tone — `stopping` and `retrying,
-      attempt N` in the warn tone — reserved even while idle as a blank row so the transcript never shifts, and sticky
-      above the relative completion list so it is there whatever row the reader has scrolled or frozen to (`S433`). A
-      word alone is a label that happens to be there; a word that is also turning is a surface at work, and a transcript
-      scrolled away from a reply otherwise looks like a surface doing nothing. Which words those are, and what they say,
-      is `S415`.
-    - [x] **S409** — Lead the status row with the model and make its right side one `control_hints` component: up to three
-      key-and-verb pairs chosen from what the surface is currently answering — a picker or a menu open teaches the keys that
-      move and close it, a bare field teaches `Shift+Enter newline` and `Ctrl+O expand` and adds `Ctrl+Enter queue` only
-      while a turn runs — so the row stops advertising `Enter steer` and `Ctrl+C stop` and instead teaches the keys a reader
-      would not otherwise find. The set is a function of focus, not of a keystroke, so a hint cannot describe a surface that
-      is no longer on screen, and a narrowing row sheds whole hints from the front rather than dropping the model
-    - [x] **S410** — Settle a reply's mark as a filled `●` (U+25CF) rather than a hollow `∘`: the same solid block as the
-      turn's `◆`, so the gutter's two marks read as the two ends of one exchange instead of a big mark for you and a small
-      one for the model, and a hollow mark no longer reads as an outline of a state a settled reply is not in. A command's
-      output starts in the body's column, so what a command printed and what a command was are one block with one left edge
-    - [x] **S439** — Say a command's output the way the conversation is written: capitalised and without a full stop (*Model
-      is currently set to `provider/model`*), the shared labels capitalised in both surfaces (`Error:`, `Hint:`, `Resume
-      with:`), a bare `/model` naming the model the session is set to instead of opening the picker, `/q` as a second
-      `/quit` alias, and `/help` drawn as a table with no header row — an empty header is not drawn at all — whose alias sits
-      at the end of its summary so the name column stays a clean list of what can be typed
-    - [x] **S405** — Move the transcript with the wheel (two rows), PageUp and PageDown (a screen), Shift+Arrow (a half) and
-      Ctrl+Shift+Arrow (a row), freezing the rows on screen while scrolled up and counting new rows below (`S433`), and
-      restoring the follow when the view reaches the bottom again or `Ctrl+End` is pressed, and capture the mouse on the
-      alternate screen and give it back with the screen on every exit including the panic hook: there is no scrollback to
-      reach behind the screen, so a wheel the surface does not take moves nothing
-    - [x] **S406** — Expand the block the eye is on: `Ctrl+O` toggles the newest expandable block the transcript is showing
-      — a command block or a finished reply thought, the newest one at the latest rows and an older one it has been
-      scrolled back to — keeping one block expanded at a time, and Esc collapses it. While frozen, expansion refreshes the
-      snapshot without moving the scroll position or the unseen count (`S433`). No block draws its capture's path: a path
-      in the middle of a row spends the summary's cells on the file's name rather than on being the file, and the TUI
-      keeps the path only so an expanded block can read it back
-    - [x] **S407** — Grow the field upward and keep five transcript rows: every row a wrapped line needs comes out of the
-      transcript down to that floor and out of the field past it, so a long prompt is written where it can be read and the
-      context above it never disappears entirely
-    - [x] **S408** — Set the title row's `⤷` one cell off the path instead of two: two cells is the gap between two groups,
-      and a path and the branch it is on are one answer to one question
+    - [x] **S392** — Space every block from one place: exactly one blank page row between any two blocks. The band contributes none of that row.
+    - [x] **S393** — Open a reply in the turn's `◆` column with a wedge that settles to a filled `●` when the turn ends, and put the turn's thought above the body as one dim italic line with its measured duration (`Thought for 1.5s`). The body fills from the reasoning event (`S396`); a provider that sends none leaves it duration-only. It collapses to the heading when the thought closes and returns on `Ctrl+O` (`S433`).
+    - [x] **S398** — Draw no mark and no blank row for a reply with an empty body. The check is on the reply's text, so a turn that only ran commands keeps its command blocks.
+    - [x] **S403** — Give each note its own one-cell ASCII mark: `~` in the metadata tone for a remark about the machine's own working, `?` in the accent for a question that blocks the turn, and `!` in the warn tone for a problem the surface carried on past. A turn a plugin stopped is a failure block naming the plugin and its reason.
+    - [x] **S402** — Mark the command in any line that names what to type: `Resume with: servo session resume <id>` puts the command and ID in one accent span and leaves the rest plain. One function per side draws it (`plugins/tui/src/notice.rs`, `cli/src/style.rs`), so a pipe, `NO_COLOR`, a `dumb` terminal, or a test binary gets the plain sentence, and the ID is never wrapped or split.
+    - [x] **S401** — Colour the marks that name the workspace in the accent: the title row's `⤷`, a command's `$`, and the settled reply's `●`. The spinner's wedge settles into the ink it turned in, and `⤷` stays the only saturated cell on the title row.
+    - [x] **S400** — Draw a failure the way `servo run` does: `!` in the alert tone in the mark column with `Error:` and what failed beside it, then `Hint:` and the next step beneath in the metadata tone at the body's column. A note is not a failure. The turn whose line did not run takes the alert tone on its `◆`.
+    - [x] **S399** — Put every mark in one column: `$` and `↳` sit in the cell of the turn's `◆` and the reply's `●`, with bodies in the cell after it. `↳` replaces `>` as the command's continuation mark, and every block derives its inset from one constant.
+    - [x] **S404** — Show what the surface is doing on a fixed readout row directly above the prompt: the four-frame spinner in the accent tone and one word in the metadata tone (`stopping` and `retrying, attempt N` in the warn tone). The row is reserved blank while idle so the transcript never shifts, and stays above the completion list (`S433`). The words are `S415`.
+    - [x] **S409** — Lead the status row with the model and fill its right side from one `control_hints` component: up to three key-and-verb pairs chosen by focus. An open picker or menu shows the keys that move and close it; a bare field shows `Shift+Enter newline` and `Ctrl+O expand`, plus `Ctrl+Enter queue` while a turn runs. A narrowing row sheds whole hints from the front and keeps the model.
+    - [x] **S410** — Settle a reply's mark as a filled `●` (U+25CF) rather than a hollow `∘`, matching the weight of the turn's `◆`. A command's output starts in the body's column, so a command and what it printed share one left edge.
+    - [x] **S439** — Write command output the way the conversation is written: capitalised with no full stop (*Model is currently set to `provider/model`*), with the shared labels capitalised on both surfaces (`Error:`, `Hint:`, `Resume with:`). A bare `/model` names the session's model instead of opening the picker, `/q` is a second `/quit` alias, and `/help` is a table with no header row and each alias at the end of its summary.
+    - [x] **S405** — Scroll the transcript with the wheel (two rows), PageUp and PageDown (a screen), Shift+Arrow (a half), and Ctrl+Shift+Arrow (a row). Scrolling up freezes the view and counts new rows (`S433`); reaching the bottom or `Ctrl+End` resumes following. Capture the mouse on the alternate screen, which has no scrollback, and release it on every exit including the panic hook.
+    - [x] **S406** — `Ctrl+O` toggles the newest expandable block in view (a command block or a finished reply thought), one at a time, and Esc collapses it. While frozen, expansion refreshes the snapshot without moving the scroll position or the unseen count (`S433`). No block draws its capture's path; the TUI keeps it only so an expanded block can read it back.
+    - [x] **S407** — Grow the field upward and keep five transcript rows: wrapped lines take rows from the transcript down to that floor, then from the field.
+    - [x] **S408** — Set the title row's `⤷` one cell off the path instead of two, so the path and its branch read as one group.
   - [x] **F25 — Interactive controls** (M1) ([slash commands](../plugins/tui/src/commands.rs), [frontend](../plugins/tui/src/frontend.rs))
     - [x] **S67** — Enter sends input; Shift-Enter, Alt-Enter, and Ctrl-J insert a newline, and Ctrl-Enter is the alternate submit (`S298`). A line beginning with `/` routes to a frontend command instead of the model.
-    - [x] **S390** — Mark whether a turn is running on the turn itself rather than on a row of its own: the reply's first line carries the wedge and it settles to a filled disc (`S410`), so the surface reports the turn without spending a row and nothing shifts when a turn ends. The line the dock used to sit beside is gone (`S393`).
-    - [x] **S389** — Ask a command's choice with one box the surface draws and moves, sized to the transcript it covers and drawn over it rather than beside it: the title carries the keys, each row is one line with its label left and a dim trailing column middle-truncated against the right edge and capped at a third of the row, the `date · model` detail sits beside the label and drops rather than dangling when it has no room, at most ten rows show with a `1–10 of 24` marker on the bottom edge, and the selection is one row behind a single bright left bar. `j`/`k` and Down/Up move, `Enter` and Space take, Esc dismisses. `/resume` puts the session id in the trailing column and `/model` is the same box, sharing its row with the completion list. A session with no title of its own reads `untitled session`, because the store has no summary to prefer.
+    - [x] **S390** — Mark a running turn on the turn itself: the reply's first line carries the wedge, which settles to a filled disc (`S410`), so no row is spent and nothing shifts when the turn ends.
+    - [x] **S389** — Ask a command's choice in one box drawn over the transcript: keys in the title, one line per row with the label left and a dim trailing column middle-truncated and capped at a third of the row, a `date · model` detail that drops when it does not fit, at most ten rows with a `1–10 of 24` marker, and the selection behind one bright left bar. `j`/`k` and Down/Up move, `Enter` and Space take, Esc dismisses. `/resume` puts the session ID in the trailing column, `/model` uses the same box, and a session with no title reads `untitled session`.
     - [x] **S68** — `/help` lists the slash commands the frontend can actually route, including those installed by enabled plugins; help is not a model turn.
     - [x] **S69** — `/resume [id]` opens a stored session. With no ID, show the workspace session picker; on cancel or a locked session, keep the current session and report the lock inline.
     - [x] **S70** — `/model [provider/model]` chooses a model from a picker or accepts a configured model name. Refuse during an active turn, and keep the current model on resolution failure.
@@ -408,33 +367,30 @@ milestones continue at `M13`.
     - [x] **S271** — Page Up/Down scroll the transcript; Ctrl-Home moves to the start and Ctrl-End returns to following new output.
     - [x] **S272** — Home/Ctrl-A and End/Ctrl-E move to line edges; Backspace/Delete and arrows edit or navigate; Ctrl-W deletes a word and Ctrl-U clears the prompt.
   - [x] **F110 — Reasoning stream** (M3) (`sdk/src/protocol/event.rs`, `core/src/provider/chat_completions.rs`, `plugins/tui/src/view.rs`; after `F87`)
-    - This was a data gap rather than a design decision, and it was on this side of the wire: chat_completions streams reasoning beside the answer (`reasoning_content` or the provider's equivalent), and the decoder read only `content` and `tool_calls`, so the tokens were parsed past before any event existed. The decoder, the protocol, and the surface now each carry it (`S394`, `S395`, `S391`, `S396`), so a stream that reasons is drawn reasoning and a stream that does not is drawn a duration and nothing else. The reasoning is echoed back on the next request rather than only drawn, because a thinking-mode endpoint sent tools rejects a request that drops it.
+    - Reasoning is echoed back on the next request, not only drawn, because a thinking-mode endpoint sent tools rejects a request that drops it.
     - [x] **S394** — Decode `reasoning_content` (or the provider's equivalent field) out of the chat_completions chunk, additively and defaulted, so a provider that sends none is unchanged and no text is invented where the stream is silent.
     - [x] **S395** — Carry the decoded reasoning as its own delta kind and its own event (`S391`), so a reader can tell a thought from an answer without inspecting the text, and the encoder round-trips a turn with no reasoning to the bytes it had.
-    - [x] **S396** — Fill the thought line's body from the reasoning event: dim italic while it streams, collapsing to the one dim italic line with its measured duration when it ends (`S433` makes the collapse immediate and the body expandable on `Ctrl+O`). A provider that sends no reasoning keeps the duration-only form, and nothing is drawn that was not received.
+    - [x] **S396** — Fill the thought line's body from the reasoning event: dim italic while it streams, collapsing to one dim italic line with its measured duration when it ends (`S433`). A provider that sends no reasoning keeps the duration-only form.
   - [x] **F111 — A surface that shows it is working** (M3) (`plugins/tui/src/app.rs`, `plugins/tui/src/compose.rs`, `plugins/tui/src/view.rs`; after `F110`, `S404`)
-    - A long turn looked frozen: a model that was thinking, and a model whose command was out, drew the same still frame, because the surface only spoke once something had arrived. Nothing here needed a new event — a tool call already streamed as deltas and the tick loop already redrew every 60 ms — so the fix is what the surface draws from what it already had. It also settles what the words mean, since a readout that said `thinking` over a command a shell was running answered the wrong question.
-    - [x] **S413** — Draw a tool call while the model is still writing it: its name the moment it arrives, its arguments as they land, the command parsed out of a half-written JSON string once the value is whole, and no word or output row, because a call that has not arrived may still change. The call the model then starts takes over the row it was written on rather than opening a second one, so a command appears where the reader is already looking.
-    - [x] **S414** — Clock the wait instead of asserting that there is one: the phase's measured duration beside the readout's word, and the turn's total beside the model on the status row, both redrawn by the tick the surface already runs and both absent when the surface is idle. A number that advances is what tells a person watching a model that has emitted nothing that nothing is wrong.
-    - [x] **S415** — Say what the model is doing rather than who is waiting: `thinking` while reasoning streams, `working` while an answer is written, `executing` while a command runs, with `writing` and `running` retired from the readout — a readout that said `thinking` over a command a shell was executing named the wrong participant. A command block keeps its own `running`, because that is one call reporting on itself.
+    - [x] **S413** — Draw a tool call while the model is still writing it: its name the moment it arrives, its arguments as they land, and the command once its half-written JSON string is whole, with no status word or output row. The started call takes over the same row rather than opening a second.
+    - [x] **S414** — Clock the wait: the phase's measured duration beside the readout's word and the turn's total beside the model, both redrawn on the existing tick and absent while idle. `S428` moved both.
+    - [x] **S415** — Name what the model is doing: `thinking` while reasoning streams, `working` while an answer is written, and `executing` while a command runs; `writing` and `running` are retired from the readout. A command block keeps its own `running`.
   - [x] **F113 — The clock, the mark and the case** (M3) (`plugins/tui/src/app.rs`, `plugins/tui/src/view.rs`, `core/src/session.rs`; after `F111`)
-    - `F111` put a clock on the surface and then put it in the wrong two places: a phase clock beside the readout's word, which restarted every time the work changed, and the turn's total in the corner of the status row, where nobody looks while waiting — so a turn four minutes in showed `12s`, the number naming the current step rather than the wait. It also drew a still `·` on the row of a call the model was still writing, which is the row on screen for the longest silence in a turn, and `Thought for 1.5s` above thought rows that were still arriving. The thought's own number was measured from the submit to the first output rather than across the reasoning, so it named the wait before the work instead of the work.
-    - [x] **S427** — Capitalise every word the surface writes about itself — `Thinking`, `Working`, `Executing`, `Stopping`, `Retrying, attempt N`, a command's `Running`, and a reply's `Thinking…` — as a general rule rather than per label, while what was copied rather than written (the model's prose, a command's output, a path, a branch, a key cap) keeps its own case. The rule lives in `spec/DESIGN.md` under Typography, because the next label will not be added by whoever wrote this one.
-    - [x] **S428** — Put the clock where the wait is: the turn's total against the right end of the readout row, the running command's own elapsed time against the right end of its own row, and nothing at all on the status row. A running command's number is the same field a settled one reports, so the row reads one number before the answer comes and after it.
-    - [x] **S429** — Turn the mark on the row of a call that is still being written, and drop the still `·` from it: the row is on screen for the whole wait, and a mark that stood still through the longest silence in a turn said nothing was happening in it. The started call takes the mark over unchanged, so the row does not change shape when the call arrives.
-    - [x] **S430** — Show `Thinking…` with a live clock while the thought streams and `Thought for` only once it has settled, and measure the settled number across the reasoning itself (first reasoning delta to last) rather than from the submit to the first output. A turn whose reasoning produced no other output falls back to the thought's own elapsed time, and a provider that sends none is unchanged. The heading is the surface's own promise: it may not say a thought has finished while its rows are still arriving.
+    - [x] **S427** — Capitalise every label the surface writes about itself (`Thinking`, `Working`, `Executing`, `Stopping`, `Retrying, attempt N`, a command's `Running`, a reply's `Thinking…`). Copied text (model prose, command output, paths, branches, key caps) keeps its own case. The rule lives in `spec/DESIGN.md` under Typography.
+    - [x] **S428** — Put the clock where the wait is: the turn's total at the right end of the readout row, a running command's elapsed time at the right end of its own row, and nothing on the status row. A running command's number is the same field a settled one reports.
+    - [x] **S429** — Turn the mark on the row of a call still being written, replacing the still `·`. The started call takes the mark over unchanged, so the row keeps its shape.
+    - [x] **S430** — Show `Thinking…` with a live clock while the thought streams and `Thought for` only once it settles, measured from the first reasoning delta to the last. A turn whose reasoning produced no other output falls back to the thought's own elapsed time, and a provider that sends none is unchanged.
   - [x] **F114 — A transcript that holds still** (M3) (`plugins/tui/src/app.rs`, `plugins/tui/src/view.rs`, `plugins/tui/src/surface.rs`; after `F113`)
-    - A fast stream reflows the transcript every time a block arrives: live thoughts and command output grow without bound, finished blocks keep rows they are not being read for, and the viewport follows the live end so the sentence a reader is on moves out from under them. The features stay; what changes is how much of it is on screen at once and when the view moves.
-    - [x] **S433** — Make a fast-streaming transcript readable: scrolling off the bottom freezes the rendered rows and counts new rows in a bottom-edge `↓ N new rows · Ctrl+End to follow` overlay that never shifts the view, returning to bottom or `Ctrl+End` resumes following, and a resize rebuilds the frozen snapshot at the new width. Live thoughts, commands and command output clamp to `max(8, floor(terminal height / 2))` rows including the `…` omission row, keeping the newest rows. A finished thought folds immediately to its heading and `Ctrl+O` expands the whole reasoning; a finished command and its output each fold to one clipped row with a dim, right-aligned `(+ N lines)` count, keeping ANSI colour in the preview and painting a failed command's output in dim `ALERT` red. `Ctrl+O` targets the newest expandable block the visible window holds — command or reply thought — one at a time, `Esc` closes it, and the hint reads `Ctrl+O expand`. The readout and turn clock move from the transcript's last row to a fixed sticky row directly above the completion list and prompt, reserved blank while idle so transcript height stays constant (`S404`, `S405`, `S406`).
-  - [x] **F117 — Compact transcript mode** (M3) (P2)
-    - [x] **S446** — `tui.transcript_verbosity`: `full` (per-block rendering) or `condensed` (default). In condensed mode, contiguous pure thoughts and working or succeeded commands coalesce into one summary row (`Thought for <total> and ran <N> commands`, naming only the halves present), with the current action shown normally until the next action arrives, settled trailing pure thoughts folding immediately, and a closed thought on answering prose folding into the preceding group's summary without a duplicate row, and `Ctrl+O` expanding one group at a time. Prose, notes, failures, slash output, and user turns stay visible and split groups; closed turns and idle groups fold whole. Grouping and streaming behavior is settled here without reopening `F114`.
+    - [x] **S433** — Hold the transcript still under a fast stream. Scrolling off the bottom freezes the rendered rows and counts arrivals in a bottom-edge `↓ N new rows · Ctrl+End to follow` overlay; returning to the bottom or `Ctrl+End` resumes following, and a resize rebuilds the snapshot at the new width. Live thoughts, commands, and output clamp to `max(8, floor(terminal height / 2))` rows including the `…` omission row, newest kept. A finished thought folds to its heading; a finished command and its output fold to one clipped row each with a dim, right-aligned `(+ N lines)` count, keeping ANSI colour and painting failed output in dim `ALERT`. `Ctrl+O` expands the newest expandable block in view, one at a time, and `Esc` closes it. The readout and turn clock sit on a fixed row above the completion list and prompt, blank while idle (`S404`, `S405`, `S406`).
+  - [x] **F117 — Compact transcript mode** (M3)
+    - [x] **S446** — `tui.transcript_verbosity` is `full` (per-block rendering) or `condensed` (default). Condensed coalesces contiguous pure thoughts and working or succeeded commands into one summary row (`Thought for <total> and ran <N> commands`, naming only the halves present). The current action shows normally until the next arrives, a closed thought on answering prose folds into the preceding group's summary, and `Ctrl+O` expands one group at a time. Prose, notes, failures, slash output, and user turns stay visible and split groups; closed turns and idle groups fold whole.
   - [ ] **F29 — Ask User Questions (proposed)** (M6) (P2) (after `F37`)
     - [ ] **S81** — Let the model ask the owner an open-ended question and return the answer without treating it as approval.
   - [ ] **F92 — Turn delivery control** (M6) (P2) (after `F88`)
     - [ ] **S297** — Configure `tui.submit_while_running` (user-only session behavior, not a rendering preference) to steer the running turn or queue the next one; the TUI shows which will happen before submit.
     - [ ] **S298** — `Ctrl+Enter` submits with the inverse of the configured mode and reports which mode it used; `Shift+Enter` keeps inserting a newline (`S67`), and neither binding changes the other's contract.
   - [ ] **F112 — Chat Completions field coverage (proposed)** (M8) (P3) (`core/src/provider/chat_completions.rs`, `sdk/src/protocol/message.rs`; after `F2`, `F110`)
-    - The rest of the base `/v1/chat/completions` surface that the encoder and decoders drop or parse past. Every slice is additive and defaulted the way `S394` is: an endpoint that does not send a field encodes and decodes exactly as it does today. Response identity (`S420`) serves `M2` measurement; the rest corrects what a real endpoint returns.
+    - The rest of the base `/v1/chat/completions` surface that the encoder and decoders drop. Every slice is additive and defaulted like `S394`: an endpoint that does not send a field behaves as it does today.
     - [ ] **S417** — Decode `usage.completion_tokens_details.reasoning_tokens` into `Usage` and `model.response`, so the status line and the thought line report tokens spent thinking beside the duration. A reply that carries no details leaves the field absent rather than zero.
     - [ ] **S418** — Decode `message.refusal` and `delta.refusal` as their own reply outcome: a refusal ends the turn with the refusal text the endpoint gave, never as an empty reply that stopped.
     - [ ] **S419** — Keep the error envelope's `type`, `code`, and `param` on `Error::Status`; stop retrying a 429 that is permanent (`insufficient_quota`), and surface `context_length_exceeded` as the over-limit signal `S26` reads. Retry stays kind-based; a permanent status gets its own kind.
@@ -453,7 +409,7 @@ milestones continue at `M13`.
     - [ ] **S72** — Show background job state in the surface (after `F33`).
     - [x] **S73** — Show the action and accept or cancel a scoped approval (after `F36`).
     - [ ] **S74** — Expose session cost and limits with `/cost` (after `F12`).
-    - [ ] **S228** — `/reload` rerenders the prompt for this session on demand and reports a refresh failure (after `S131`).
+    - [x] **S228** — `/reload` rerenders the prompt for this session on demand and reports a refresh failure (after `S131`).
     - [ ] **S229** — Attach an image from the TUI and show what will be submitted with the next turn (after `F14`).
     - [ ] **S330** — `/usage` shows the current session's totals and toggles to the aggregate (`S328`), naming the scope in view (after `F12`).
     - [ ] **S331** — `/inspect` opens a session view listing every committed message at a glance with its role, token size, source event, and the commands it ran. Any message drills down to its raw stored JSON, verbatim and untruncated, and a missing record is reported rather than rendered empty (after `F22`).
@@ -490,32 +446,28 @@ milestones continue at `M13`.
     - [x] **S85** — Clamp timeouts, stop the process group on timeout or interrupt, and report the outcome.
     - [x] **S86** — Stream bounded output; preserve head and tail or a binary marker, name the saved output, and report a capture failure.
     - [x] **S87** — Strip configured secrets from the command environment and identify the unsandboxed executor honestly.
-    - [x] **S437** — Name a spilled output `bash-<n>.txt` in the session's `outputs/` directory, numbered from one and
-      continuing after the highest number on disk, so a resume adds files instead of overwriting them and the name the
-      model reads is short enough to act on rather than an identifier it never uses
-    - [x] **S438** — Export `SESSION` as the session's directory for every command, and name a truncated result's spill
-      through it (`$SESSION/outputs/bash-1.txt`): the variable is both the shortest true name for the file and already
-      the argument that reads it back, and it is injected after the strip list so `bash.env_strip` cannot remove it
-    - [x] **S431** — Require the call to say what it does. `command` and `description` are both required by the schema, and serde refuses a call that omits either; a `description` of blanks is refused the same way, before the call runs, so a command block is never headlined with nothing. The refusal is a tool result rather than a started call: the model is asked again, and the transcript shows no row for a command that never ran. A surface draws a call still being written with the model's own sentence from the first fragment that carries it, and never with the tool's name, because `bash` names the plumbing rather than the work.
-    - [x] **S432** — Read a command's output as text rather than as terminal input. The model is shown the words a command wrote and none of the sequences it wrote them with: `ESC [ … m` colours, `ESC ] …` strings, cursor moves, and the control characters that stand in for drawing one are stripped from the inline result, while `output_bytes` and `output_lines` keep describing what the command wrote and a spilled file keeps the bytes it received. The surface is the terminal those sequences were written for and draws the colour: a command's own emphasis inside the block's `DIM`, rather than the six glyphs of its own spelling on a row that meant `ok`.
+    - [x] **S437** — Name a spilled output `bash-<n>.txt` in the session's `outputs/` directory, numbered from one and continuing after the highest number on disk, so a resume adds files instead of overwriting them.
+    - [x] **S438** — Export `SESSION` as the session's directory for every command and name a truncated result's spill through it (`$SESSION/outputs/bash-1.txt`). It is injected after the strip list, so `bash.env_strip` cannot remove it.
+    - [x] **S431** — Require `command` and `description` in the schema. A call that omits either, or sends a blank `description`, is refused as a tool result before it runs, so the model is asked again and the transcript shows no row. A call still being written is headlined with the model's own description, never the tool's name.
+    - [x] **S432** — Give the model a command's output as text: `ESC [ … m` colours, `ESC ] …` strings, cursor moves, and control characters are stripped from the inline result, while `output_bytes`, `output_lines`, and a spilled file keep what the command wrote. The surface still draws the command's own colour inside the block's `DIM`.
   - [x] **F32 — Orphaned process recovery** (M1) ([ADR-0008](adr/0008-reconcile-an-orphaned-command.md), [ADR-0009](adr/0009-record-a-reaped-command-in-the-log.md), [crash scenarios](../testing/e2e/tests/scenarios.rs))
     - [x] **S88** — Guard the process group on spawn and reconcile it on resume before reading config, task input, or history.
     - [x] **S89** — Stop verified groups, report uncertain outcomes instead of signalling unverified processes, and carry verdicts through a later interrupted resume.
     - [x] **S90** — Record `command.reaped` and tell the resumed model whether the interrupted call should be checked before repeating it.
-  - [ ] **F35 — macOS containment** (M3) (P1) (after `S129`) ([ADR-0015](adr/0015-macos-containment-policy-and-egress.md), [executor](../plugins/sandbox/src/lib.rs))
+  - [x] **F35 — macOS containment** (M3) (after `S129`) ([ADR-0015](adr/0015-macos-containment-policy-and-egress.md), [executor](../plugins/sandbox/src/lib.rs))
     - [x] **S98** — Default to a pluggable macOS executor with workspace, temp, and session writes and network off.
     - [x] **S99** — Enforce protected paths and the documented dispatcher socket boundary.
-    - [ ] **S100** — Verify command, job, and persistent-shell paths use the selected executor as each ships. The command path uses the selected executor; job and persistent shells are not shipped yet.
+    - [x] **S100** — Verify the command path uses the selected executor. The job path is verified by `S455` and named persistent shells by `S97`, each when its feature ships.
     - [x] **S101** — Make hosted plugin operations' separate trust boundary visible; do not imply they are automatically sandboxed.
     - [x] **S303** — Enforce a per-project network allowlist (hostnames and ports) in the macOS executor and record each denied connection by host and port without logging payloads.
     - [x] **S304** — `servo sandbox status [--json]` reports the selected executor, whether network is off, allowlisted, or open, the allowlist entries, and the protected paths in force.
     - [x] **S354** — `/sandbox` shows the same posture for the running session: live executor, network mode, allowlist, protected paths, and how many escalations were granted this session, whose extent `/permissions` lists (`S370`). It is read-only by design; a change goes through `/config` or the approval prompt (`F36`), so no slash command can widen a sandbox in one keystroke.
-  - [x] **F36 — Sandbox escalation and approvals** (M3) (P1) (after `F35`) ([ADR-0018](adr/0018-sandbox-escalation-in-the-tool-path.md), [tool path](../core/src/session/escalation.rs), [executor](../plugins/sandbox/src/grant.rs))
+  - [x] **F36 — Sandbox escalation and approvals** (M3) (after `F35`) ([ADR-0018](adr/0018-sandbox-escalation-in-the-tool-path.md), [tool path](../core/src/session/escalation.rs), [executor](../plugins/sandbox/src/grant.rs))
     - [x] **S102** — Request a one-command escalation after a detected denial. Record `approval.requested` followed by `approval.resolved` with `allow_once`, `allow_unsandboxed`, or `deny`; refusal and cancellation do not run the command again.
     - [x] **S103** — `servo run --approve never|always` overrides the user-only `permissions.approval.headless` policy for the run. Default to `never`; don't wait on a prompt in a headless run.
     - [x] **S104** — Prove an approved rerun does not change the default executor or authorize subsequent commands.
     - [x] **S370** — `/permissions [ls]` shows the approval policy in force for the session and for headless runs, and every escalation granted this session with its extent. It narrows or inspects only: widening still needs the approval prompt (`S102`) or a config change, so one keystroke cannot grant standing access.
-  - [x] **F37 — Project trust** (M3) (P1) (after `F17`)
+  - [x] **F37 — Project trust** (M3) (after `F17`)
     - [x] **S105** — Require an explicit trust decision before allowing a project to register external plugins or commands.
     - [x] **S106** — Keep trusted projects from overriding user-only credentials or weakening sandbox policy.
   - [ ] **F33 — Background jobs** (M6) (P2) (after `F31`, `F42`, `F45`)
@@ -527,6 +479,7 @@ milestones continue at `M13`.
     - [ ] **S371** — `/jobs [list|logs <id>|kill <id>]` gives the owner the same window the model has, so a running job can be seen and stopped without asking the model; it reads the same records as `S92`/`S232` and never starts a job of its own.
     - [ ] **S234** — The session-end hook stops any still-running session-owned jobs before closing the session.
     - [ ] **S94** — Define and verify what resume does with orphaned jobs using the executor's guard/reconcile contract.
+    - [ ] **S455** — Verify jobs run through the selected executor, including under macOS containment (split from `S100`).
   - [ ] **F38 — Broader command permissions (proposed)** (M9) (P3) (after `F36`, `F37`)
     - [ ] **S107** — Define ordered, command-centric `permissions.rules` as `{ command, decision: allow|ask|deny }` with no `tool` field because `bash` is the only model-facing tool; first match wins, provenance is shown, `/permissions` says which first-match entry decided and from which config source, and rules never widen sandbox containment.
     - [ ] **S108** — Define scope, revocation, and headless behavior; keep approvals distinct from containment.
@@ -567,12 +520,12 @@ milestones continue at `M13`.
     - [x] **S127** — Register frontends and slash commands without linking the TUI into core.
     - [x] **S128** — Validate frontend IDs, slash names, and aliases and route contributions to the enabled surface.
     - [x] **S237** — Fixture-only `/fixture-thing [args]` prints a marker and any arguments in the TUI, with no model turn, only in the unpublished E2E `servo-fixture` binary.
-  - [ ] **F47 — Additional registration and reload** (M3) (P1)
-    - [ ] **S129** — Implement `Registry::provider`, `Registry::executor`, and `Registry::context_policy`; select the registered provider and executor by configuration and define context-policy selection without making the loop swappable. Context-policy selection stays internal with no `context.policy` config key. Executor factory registration and `sandbox.mode` selection landed with `F35`; provider and context-policy registration remain.
-    - [ ] **S130** — Register an external executable on the command path and pass additional environment only through its allowlist.
-    - [ ] **S131** — Provide the explicit prompt refresh used by `/reload`, rebuilding contributions for the session without rebuilding on every turn.
-    - [ ] **S355** — `servo plugin enable <name>` and `servo plugin disable <name>` write `<id>.disabled` in user config, change enablement, and report the resulting contributions, refusing a name this build does not have. Without them `servo plugin ls` can report a state nothing can change.
-    - [ ] **S356** — `/plugin [ls|enable|disable]` performs the same operations in the surface, names whether the change applies now, after `/reload`, or to the next session, and refuses to disable a plugin the running session depends on without saying what that costs.
+  - [x] **F47 — Additional registration and reload** (M3) (P1)
+    - [x] **S129** — Implement `Registry::provider`, `Registry::executor`, and `Registry::context_policy`; select the registered provider and executor by configuration and define context-policy selection without making the loop swappable. Context-policy selection stays internal with no `context.policy` config key. Executor factory registration and `sandbox.mode` selection landed with `F35`; provider and context-policy registration, post-load validation, and reload selection landed here.
+    - [x] **S130** — Register an external executable on the command path and pass additional environment only through its allowlist.
+    - [x] **S131** — Provide the explicit prompt refresh used by `/reload`, rebuilding contributions for the session without rebuilding on every turn.
+    - [x] **S355** — `servo plugin enable <name>` and `servo plugin disable <name>` write `<id>.disabled` in user config, change enablement, and report the resulting contributions, refusing a name this build does not have. Without them `servo plugin ls` can report a state nothing can change.
+    - [x] **S356** — `/plugin [ls|enable|disable]` performs the same operations in the surface, names whether the change applies now, after `/reload`, or to the next session, and refuses to disable a plugin the running session depends on without saying what that costs.
   - [ ] **F48 — Repository instructions** (M4) (P2)
     - [ ] **S132** — Provide a removable `agent-files` plugin (top-level `agent-files` config entry) that loads root instruction files — `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, and `GEMINI.md` by default, configured by `agent-files.files` — and indicates that nested instruction files exist without preloading them.
     - [ ] **S441** — When `agent-files.nested` is enabled, load matching instruction files from subdirectories only as the bash tool reads or accesses those directories, never at startup.
@@ -738,13 +691,12 @@ milestones continue at `M13`.
   - [x] **F78 — Hosted verification** (M2) ([CI workflow](../.github/workflows/ci.yml), [gate policy](tech/quality.md))
     - [x] **S206** — The offline gate runs on every PR without live provider credentials: the `Format`, `Lint`, `Dependency audit`, `Test`, and `End-to-end` jobs, with the `Verification gate` job requiring all of them. No job reads a provider key, so a fork PR runs the same checks as a branch.
   - [x] **F107 — Coverage reporting and per-crate floors** (M2) ([CI workflow](../.github/workflows/ci.yml), [checker](../scripts/check-coverage.py), [gate policy](tech/quality.md))
-    - [x] **S445** — Measure line coverage with `cargo llvm-cov nextest` over the suite `task test:unit` runs, excluding `servo-agent-e2e` by package (`--exclude servo-agent-e2e`) so the e2e crate's `servo-fixture` binary is neither built nor reported uncovered and the percentage describes the suite the gate already runs; the end-to-end suite builds a different binary with a different feature set and is excluded rather than measured at second hand.
-    - [x] **S434** — Gate each crate instead of the workspace total, because one number across the repository lets a crate lose half its tests behind another's growth: `servo-agent-core` holds 95% and every other crate 85%, compared as integers so 84.995% fails an 85% floor, and a crate with no executable lines is skipped rather than divided by zero. `servo-agent-fixture-plugin` is reported without a floor: it is a test-only crate, so a floor on it grades the fakes its own tests must declare, and its real behaviour is the end-to-end suite's.
-    - [x] **S435** — Keep the numbers in the repository: the job appends the per-crate table to the run summary and uploads the lcov and HTML report as an artifact, so no third party sees the code and no token has to be held; a crate under its floor fails with the covered lines it still needs.
+    - [x] **S445** — Measure line coverage with `cargo llvm-cov nextest` over the suite `task test:unit` runs, excluding `servo-agent-e2e` by package (`--exclude servo-agent-e2e`) so its `servo-fixture` binary is neither built nor reported uncovered.
+    - [x] **S434** — Gate each crate, not the workspace total: `servo-agent-core` holds 95% and every other crate 85%, compared as integers so 84.995% fails an 85% floor, and a crate with no executable lines is skipped. `servo-agent-fixture-plugin` is reported without a floor because it is test-only.
+    - [x] **S435** — Keep the numbers in the repository: the job appends the per-crate table to the run summary and uploads the lcov and HTML report as an artifact. A crate under its floor fails with the covered lines it still needs.
     - [x] **S436** — Reproduce the gate locally with `task coverage`, which runs `task coverage:collect` and then the checker, and needs the `cargo-llvm-cov` pin and the `llvm-tools-preview` component that `task setup` installs.
   - [ ] **F75 — Distribution and first run** (M5) (P2)
     - [ ] **S201** — Produce and verify macOS and Linux musl release artifacts and the documented install paths.
-    - [ ] **S202** — Package and smoke-test native Windows after `F41`; a build recipe is not a published artifact.
   - [x] **F119 — Public documentation site** (M5) ([docs](../docs), [tech spec](tech/docs-site.md))
     - [x] **S448** — Build an Astro site at `getservo.dev` covering concepts, tutorials/cookbook guides, and manual reference for the CLI, configuration, session protocol, and plugin SDK, with Pagefind search and a reading-first visual system.
     - [x] **S449** — Serve the current release at `/docs/...` and frozen older editions at `/v/<version>/...`, driven by `versions.json`, with version-aware link rewriting, a slug-preserving version switcher, and archive/release tooling that refuses unsafe transitions.
@@ -753,16 +705,18 @@ milestones continue at `M13`.
   - [ ] **F76 — Self-update** (M10) (P3)
     - [ ] **S203** — Define and verify a source and integrity check for updates; retain a working installation on failure.
     - [ ] **S367** — `servo update [--check]` reports the running version against the latest available and installs only on an explicit request; `--check` changes nothing and returns a documented status when an update exists.
+  - [ ] **F120 — Native Windows distribution** (M16) (P5) (after `F41`, `F75`)
+    - [ ] **S202** — Package and smoke-test native Windows; a build recipe is not a published artifact.
 - [ ] **E11 — Plugin SDK**
   - [x] **F79 — Public Rust API and wire crates** (M1) ([SDK](../sdk), [crate names](adr/0010-publishable-crates.md), [license decision](adr/0006-licensing.md))
     - [x] **S207** — Put plugin contracts and serializable wire types in one MIT crate, `servo-agent-sdk`, with the protocol modules under `servo_agent_sdk::protocol` and re-exported at the root so a plugin author needs one import path.
     - [x] **S208** — Keep plugins independent of `servo-agent-core`; enforce the dependency direction in verification.
     - [x] **S209** — Round-trip representative event, message, and prompt types independently of a transport.
-  - [ ] **F81 — Rust SDK distribution** (M3) (P1)
-    - [x] **S440** — Choose the crates.io prefix and rename every crate for it, publishing nothing: `servo` belongs to Mozilla, so the CLI crate is `servo-agent` with its `[[bin]]` still named `servo`, the harness is `servo-agent-core`, the frontend is `servo-agent-tui`, and the MIT crate is `servo-agent-sdk`. The TUI becomes a default-on feature of the CLI so `cargo install servo-agent` installs the whole thing while a build without it compiles no ratatui. Versions move to `0.1.0`; `S452` flips the published set to `publish = true`. See [ADR-0010](adr/0010-publishable-crates.md).
+  - [x] **F81 — Rust SDK distribution** (M3)
+    - [x] **S440** — Choose the crates.io prefix and rename every crate, publishing nothing: `servo` belongs to Mozilla, so the CLI crate is `servo-agent` (its `[[bin]]` still `servo`), the harness `servo-agent-core`, the frontend `servo-agent-tui`, and the MIT crate `servo-agent-sdk`. The TUI is a default-on feature of the CLI, so `cargo install servo-agent` installs everything while a build without it compiles no ratatui. `S452` sets the published crates to `publish = true`. See [ADR-0010](adr/0010-publishable-crates.md).
     - [x] **S452** — Prepare the six published crates for the registry: only `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent` set `publish = true`; `servo-agent` becomes a library plus thin binary with no test-only dependencies; and the fixture-enabled `servo-fixture` binary moves to the unpublished `servo-agent-e2e` crate. See [ADR-0013](adr/0013-publish-the-secrets-plugin.md) and [ADR-0016](adr/0016-publish-the-sandbox-plugin.md).
     - [x] **S453** — Release through the repository `release` skill: prepare one `chore: release v<version>` PR from clean synced `main` with the changelog, archived docs, and workspace/lockfile version bump, then after merge publish the six crates locally with cargo credentials, push the release tag, and create the GitHub Release that deploys the docs. See [ADR-0014](adr/0014-local-releases-with-the-release-skill.md).
-    - [ ] **S213** — Publish `servo-agent-sdk`, then `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent`, in that order using the release skill's post-merge step.
+    - [x] **S213** — Publish `servo-agent-sdk`, then `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent`, in that order using the release skill's post-merge step.
   - [ ] **F80 — Version compatibility** (M16) (P5)
     - [ ] **S210** — Verify version negotiation and explicit refusal of incompatible external clients (after `F53`).
     - [ ] **S211** — Preserve additive public API and protocol changes within the supported major version.
@@ -788,7 +742,7 @@ decision before it becomes a feature.
 
 - **First Harbor benchmark baseline and FreeHand parity.** Recording the first live baseline (`S173`) and reaching FreeHand parity (`F63`) are deferred until a frontier-model run is scheduled; the harness and fixed task subset (`F62`) are in place, and the closed M2 gate does not wait on the run.
 - **Spend limits and automatic compaction.** Deferred out of the daily-driver gate
-  into the `budgeting` and compaction plugins (`F12` in `M8`, `F11` in `M4`). Core
+  into the `budgeting` and compaction plugins (`F12` in `M15`, `F11` in `M4`). Core
   keeps no default cap and never compacts on its own; re-propose only as a plugin
   change.
 - **Plan and execute mode.** A no-write planning phase before execution is not

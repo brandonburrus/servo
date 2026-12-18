@@ -104,6 +104,31 @@ fn a_build_lists_its_plugins_and_what_they_contribute() {
 /// Disabling the terminal frontend leaves the headless run working, and the
 /// surface that is off says so instead of starting something else.
 #[test]
+fn a_plugin_can_be_enabled_disabled_and_listed_from_the_cli() {
+    common::run("plugin-admin");
+}
+
+#[test]
+fn a_plugin_external_command_runs_with_only_the_allowed_environment() {
+    common::run("plugin-external");
+}
+
+#[test]
+fn a_configured_api_selects_a_provider_a_plugin_registers() {
+    common::run("plugin-provider");
+}
+
+#[test]
+fn a_configured_sandbox_mode_runs_commands_through_a_plugin_executor() {
+    common::run("plugin-executor");
+}
+
+#[test]
+fn a_plugin_whose_program_is_missing_can_still_be_listed_and_disabled() {
+    common::run("plugin-missing-program");
+}
+
+#[test]
 fn a_headless_run_works_with_the_tui_plugin_disabled() {
     common::run("tui-disabled");
 }
@@ -111,6 +136,16 @@ fn a_headless_run_works_with_the_tui_plugin_disabled() {
 #[test]
 fn a_plugin_command_starts_a_child_session_and_reads_its_answer() {
     common::run("child-session");
+}
+
+#[test]
+fn a_child_session_runs_under_the_plugin_sets_context_policy() {
+    common::run("child-context-policy");
+}
+
+#[test]
+fn a_child_session_runs_a_plugin_external_command() {
+    common::run("child-external");
 }
 
 #[test]
@@ -148,6 +183,11 @@ fn a_secret_in_command_output_is_redacted_and_agent_access_is_refused() {
 #[test]
 fn disabling_the_secrets_plugin_removes_its_store_and_says_so() {
     common::run("secrets-disabled");
+}
+
+#[test]
+fn disabling_the_secrets_plugin_is_refused_while_a_provider_key_is_stored_in_it() {
+    common::run("secrets-in-use-disable");
 }
 
 #[test]

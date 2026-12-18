@@ -5,7 +5,101 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use tokio_util::sync::CancellationToken;
 
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
+
 use crate::Result;
+
+/// One endpoint a provider factory is asked to serve.
+///
+/// The host resolves keys and config into this type so a plugin never depends on
+/// the host's configuration types.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProviderEndpoint {
+    /// The configured `api` dialect id this endpoint speaks.
+    pub api: String,
+    /// The base URL, without the client's trailing path.
+    pub base_url: Option<String>,
+    /// The resolved API key, when the endpoint requires one.
+    pub api_key: Option<String>,
+    /// Provider-specific knobs passed through to the wire body.
+    pub extra_body: Map<String, Value>,
+    /// Additional request headers.
+    pub headers: BTreeMap<String, String>,
+}
+
+impl ProviderEndpoint {
+    /// An endpoint speaking `api` with defaults for the rest.
+    #[must_use]
+    pub fn new(api: impl Into<String>) -> Self {
+        Self {
+            api: api.into(),
+            base_url: None,
+            api_key: None,
+            extra_body: Map::new(),
+            headers: BTreeMap::new(),
+        }
+    }
+}
+
+const REDACTED: &str = "[redacted]";
+
+/// `url` as it may be printed: its userinfo, query, and fragment can each hold a
+/// credential, so only the scheme, host, and path survive.
+#[doc(hidden)]
+#[must_use]
+pub fn redacted_url(url: &str) -> String {
+    let (scheme, rest) = url.split_at(url.find("://").map_or(0, |at| at + 3));
+    let (authority, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let authority = match authority.rsplit_once('@') {
+        Some((_, host)) => format!("{REDACTED}@{host}"),
+        None => authority.to_owned(),
+    };
+    let path = match path.find(['?', '#']) {
+        Some(at) => format!("{}{REDACTED}", &path[..=at]),
+        None => path.to_owned(),
+    };
+    format!("{scheme}{authority}{path}")
+}
+
+/// The key, the base URL, header values, and body values can all carry
+/// credentials, so a plugin that logs an endpoint shows only what names them.
+impl fmt::Debug for ProviderEndpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProviderEndpoint")
+            .field("api", &self.api)
+            .field("base_url", &self.base_url.as_deref().map(redacted_url))
+            .field("api_key", &self.api_key.as_ref().map(|_| REDACTED))
+            .field(
+                "extra_body",
+                &self
+                    .extra_body
+                    .keys()
+                    .map(|name| (name, REDACTED))
+                    .collect::<BTreeMap<_, _>>(),
+            )
+            .field(
+                "headers",
+                &self
+                    .headers
+                    .keys()
+                    .map(|name| (name, REDACTED))
+                    .collect::<BTreeMap<_, _>>(),
+            )
+            .finish()
+    }
+}
+
+/// A plugin-supplied encoder implementation selected by `providers.*.api`.
+pub trait ProviderFactory: Send + Sync {
+    /// The `api` value this factory implements.
+    fn api(&self) -> &str;
+
+    /// Build a provider serving one configured endpoint and model.
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>>;
+}
 
 /// One endpoint dialect, encoding the canonical transcript for the wire.
 ///
@@ -58,6 +152,72 @@ pub trait Provider: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_endpoint_debugs_without_its_key_header_values_or_body_values() {
+        let mut endpoint = ProviderEndpoint::new("chat_completions");
+        endpoint.base_url = Some("https://api.example.test/v1".to_owned());
+        endpoint.api_key = Some("sk-do-not-print".to_owned());
+        endpoint
+            .headers
+            .insert("x-team".to_owned(), "header-do-not-print".to_owned());
+        endpoint.extra_body.insert(
+            "user".to_owned(),
+            serde_json::json!({ "token": "body-do-not-print" }),
+        );
+        let printed = format!("{endpoint:?}");
+        assert!(!printed.contains("do-not-print"), "{printed}");
+        for shown in [
+            "chat_completions",
+            "https://api.example.test/v1",
+            "x-team",
+            "user",
+            "[redacted]",
+        ] {
+            assert!(printed.contains(shown), "{shown}: {printed}");
+        }
+    }
+
+    #[test]
+    fn an_endpoint_with_nothing_secret_debugs_as_empty_rather_than_redacted() {
+        let printed = format!("{:?}", ProviderEndpoint::new("chat_completions"));
+        assert!(printed.contains("api_key: None"), "{printed}");
+        assert!(!printed.contains("[redacted]"), "{printed}");
+    }
+
+    #[test]
+    fn an_endpoint_debugs_its_base_url_without_userinfo_or_query() {
+        let printed = |base_url: &str| {
+            let mut endpoint = ProviderEndpoint::new("chat_completions");
+            endpoint.base_url = Some(base_url.to_owned());
+            format!("{endpoint:?}")
+        };
+        for (base_url, shown) in [
+            (
+                "https://user:do-not-print@host.test:8443/v1",
+                "https://[redacted]@host.test:8443/v1",
+            ),
+            (
+                "https://host.test/v1?key=do-not-print",
+                "https://host.test/v1?[redacted]",
+            ),
+            (
+                "https://host.test/v1#do-not-print",
+                "https://host.test/v1#[redacted]",
+            ),
+            (
+                "do-not-print@do-not-print@host.test/v1",
+                "[redacted]@host.test/v1",
+            ),
+            (
+                "https://host.test/teams/a@b/v1",
+                "https://host.test/teams/a@b/v1",
+            ),
+        ] {
+            let text = printed(base_url);
+            assert!(text.contains(&format!("{shown:?}")), "{shown}: {text}");
+        }
+    }
 
     /// Providers are handed out behind a trait object, so both the borrowed and
     /// the owned form have to compile.
