@@ -1141,7 +1141,7 @@ mod tests {
     fn the_host_reads_the_tags_it_adds() {
         let mut first = Registry::new("core");
         first.prompt(block(0, "base"));
-        let mut second = Registry::new("agents-md");
+        let mut second = Registry::new("agents_md");
         second.prompt(block(150, "agents"));
         second.prompt(block(200, "skills"));
 
@@ -1154,7 +1154,7 @@ mod tests {
             .iter()
             .map(RegisteredPrompt::plugin)
             .collect();
-        assert_eq!(tags, ["core", "agents-md", "agents-md"]);
+        assert_eq!(tags, ["core", "agents_md", "agents_md"]);
         let orders: Vec<i32> = contributions
             .prompts()
             .iter()

@@ -7,7 +7,7 @@
 //! Dropping the handle ends the child, which is what fires its `session.end` hooks;
 //! so does the process ending, which is why `Children` outlives every handle.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,11 +15,12 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    ChildKind, EventPayload, Message, SessionId, SessionSnapshot, TurnId, TurnReason,
+    ChildKind, ContextEdit, ContextInfo, EventPayload, Message, MsgId, SessionId, SessionSnapshot,
+    TurnId, TurnReason,
 };
 use servo_agent_sdk::{
-    ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo, ReasoningInfo, Result,
-    SessionHandle, Spawned, TurnOutcome,
+    ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo, ReasoningInfo, ReplyEnd,
+    Result, SessionHandle, Spawned, TurnOutcome,
 };
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -320,6 +321,154 @@ impl ReasoningSelector {
     }
 }
 
+/// What a session says about its context, for the handle a command runs with.
+///
+/// The session that owns the transcript is blocked on the command while it runs,
+/// so the command cannot ask it: the session publishes into this cell instead,
+/// the way it does for the model and the reasoning effort. The edits are not
+/// here. The log holds them, and a handle reads them from its emitter.
+#[derive(Clone, Debug, Default)]
+pub struct SharedContext(Arc<Published>);
+
+#[derive(Debug, Default)]
+struct Published {
+    info: Mutex<ContextInfo>,
+    /// A copy of the session's transcript, kept so a plugin can read the messages
+    /// it is about to summarize. It only ever grows by what the session appended.
+    transcript: Mutex<Vec<(MsgId, Message)>>,
+}
+
+/// The most characters of one message's text, call arguments, or result a reader of
+/// the context is given. A summarizer's window is finite and one noisy command
+/// would otherwise fill it alone.
+const READ_LIMIT: usize = 4_000;
+
+impl SharedContext {
+    /// What the session last published.
+    #[must_use]
+    pub fn get(&self) -> ContextInfo {
+        self.0
+            .info
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Publish the context as it stands now.
+    pub fn set(&self, info: ContextInfo) {
+        *self
+            .0
+            .info
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = info;
+    }
+
+    /// Bring the published transcript up to `transcript`: append what is new, or
+    /// start over when `transcript` does not extend what was published.
+    pub fn sync_transcript(&self, transcript: &[(MsgId, Message)]) {
+        let mut held = self
+            .0
+            .transcript
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let extends = match held.last() {
+            None => true,
+            Some((last, _)) => {
+                held.len() <= transcript.len() && transcript[held.len() - 1].0 == *last
+            }
+        };
+        if !extends {
+            held.clear();
+        }
+        let from = held.len();
+        held.extend(transcript[from..].iter().cloned());
+    }
+
+    /// How many messages are published, for a test that proves the sync is
+    /// incremental.
+    #[cfg(test)]
+    fn transcript_len(&self) -> usize {
+        self.0
+            .transcript
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+
+    /// The messages `ids` name as text, in transcript order. An assistant message
+    /// is followed by the calls it made and their results.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] naming the first id the transcript does not hold.
+    pub fn read(&self, ids: &[MsgId]) -> Result<String> {
+        let held = self
+            .0
+            .transcript
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(unknown) = ids
+            .iter()
+            .find(|id| !held.iter().any(|(held, _)| held == *id))
+        {
+            return Err(Error::Invalid(format!(
+                "`{unknown}` is not a message in this session"
+            )));
+        }
+        let mut text = String::new();
+        let mut reading = false;
+        for (id, message) in held.iter() {
+            match message {
+                Message::Tool { content, .. } => {
+                    if reading {
+                        let _ = writeln!(text, "result: {}", shortened(content));
+                    }
+                }
+                Message::User { .. } | Message::Assistant { .. } => {
+                    reading = ids.contains(id);
+                    if !reading {
+                        continue;
+                    }
+                    if !text.is_empty() {
+                        text.push('\n');
+                    }
+                    match message {
+                        Message::User { .. } => {
+                            let _ = writeln!(text, "[{id} user]\n{}", shortened(&message.text()));
+                        }
+                        Message::Assistant {
+                            content,
+                            tool_calls,
+                            ..
+                        } => {
+                            let _ = writeln!(text, "[{id} assistant]\n{}", shortened(content));
+                            for call in tool_calls {
+                                let _ = writeln!(
+                                    text,
+                                    "called {}: {}",
+                                    call.name,
+                                    shortened(&call.arguments_raw)
+                                );
+                            }
+                        }
+                        Message::Tool { .. } => {}
+                    }
+                }
+            }
+        }
+        Ok(text)
+    }
+}
+
+/// `text`, cut to [`READ_LIMIT`] characters with a note of how much went.
+fn shortened(text: &str) -> String {
+    if text.chars().count() <= READ_LIMIT {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(READ_LIMIT).collect();
+    format!("{kept}[... {} more bytes]", text.len() - kept.len())
+}
+
 /// What a session is, where it runs, and what it can hand on to a child.
 #[derive(Clone, Debug)]
 pub struct Hosting {
@@ -336,6 +485,9 @@ pub struct Hosting {
     /// The reasoning effort the session uses now, shared with the session so a
     /// change is visible through the handle a surface drives.
     reasoning: ReasoningSelector,
+    /// What the session published about its context, shared with the session so a
+    /// command can read it and check an edit against it.
+    context: SharedContext,
     /// The record that names this session, shared with the session itself so a
     /// child spawned before the first turn writes it rather than leaving a log
     /// whose first record is `child.spawned`.
@@ -428,6 +580,7 @@ impl Hosting {
             commands: Arc::new(Mutex::new(Vec::new())),
             model: ModelSelector::new(""),
             reasoning: ReasoningSelector::new(ReasoningInfo::default()),
+            context: SharedContext::default(),
             identity: Identity::pending(),
             redaction: Arc::new(Mutex::new(RedactionBoundary::default())),
             posture: None,
@@ -506,6 +659,16 @@ impl Hosting {
     #[must_use]
     pub fn with_reasoning(mut self, reasoning: ReasoningSelector) -> Self {
         self.reasoning = reasoning;
+        self
+    }
+
+    /// The same session, reporting the context published to `context`.
+    ///
+    /// The session that owns it installs the same cell with
+    /// `Session::share_context`.
+    #[must_use]
+    pub fn with_context(mut self, context: SharedContext) -> Self {
+        self.context = context;
         self
     }
 
@@ -596,6 +759,46 @@ impl SessionHandle for CurrentSession {
             "session {} is running the command that asked",
             self.lineage.hosting.id
         )))
+    }
+
+    // Reading and editing the context are not driving the session: a command
+    // reads what the session published and commits an edit to the log, and the
+    // next request is the one that carries it. Neither waits for the turn.
+    async fn context(&self) -> Result<ContextInfo> {
+        let mut info = self.lineage.hosting.context.get();
+        info.edits = self.lineage.emitter.history().edits;
+        Ok(info)
+    }
+
+    async fn context_text(&self, ids: &[MsgId]) -> Result<String> {
+        self.lineage.hosting.context.read(ids)
+    }
+
+    async fn edit_context(&self, edit: ContextEdit) -> Result<()> {
+        let known: Vec<MsgId> = self
+            .lineage
+            .hosting
+            .context
+            .get()
+            .entries
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        edit.check(&known)?;
+        // The summary is text somebody wrote: it crosses the session's redaction
+        // boundary like a user message does, before the log and the stream see it.
+        let redaction = self.lineage.hosting.redaction();
+        self.lineage.emitter.commit(EventPayload::ContextEdit {
+            op: edit.op,
+            msg_ids: edit.msg_ids,
+            text: edit.text.map(|text| redaction.redact_text(&text)),
+        });
+        match self.lineage.emitter.failure() {
+            Some(error) => Err(Error::Other(format!(
+                "the session log could not be written: {error}"
+            ))),
+            None => Ok(()),
+        }
     }
 
     // Driving is for the surface that owns the session. A command runs inside the
@@ -746,6 +949,23 @@ impl ChildSession {
     }
 }
 
+/// Cancels a token when it is dropped before being disarmed.
+struct CancelOnDrop(Option<CancellationToken>);
+
+impl CancelOnDrop {
+    fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if let Some(token) = self.0.take() {
+            token.cancel();
+        }
+    }
+}
+
 /// Build the child, log that it exists, and run the task it was started with.
 async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // A process on its way out does not start children: `Children::shutdown` ends
@@ -836,7 +1056,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // child is serialized by the task that owns it. Its outcome comes back
     // through its own channel: `spawn` reports it, no `ask` does.
     let (asks, rx) = mpsc::unbounded_channel();
-    let (opening, started) = oneshot::channel();
+    let (opening, started) = oneshot::channel::<Result<(String, ReplyEnd)>>();
     // A shutdown cancels this, so the turn the child is running -- the opening one
     // included -- is interrupted rather than waited for.
     let interrupt = CancellationToken::new();
@@ -848,13 +1068,20 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         lineage.children.clone(),
         interrupt.clone(),
     ));
+    // A caller that stops waiting (its hook timed out, its own turn was interrupted)
+    // drops this future; the child's opening turn is then interrupted rather than
+    // run to the end for an answer nobody will read.
+    let stop_if_abandoned = CancelOnDrop(Some(interrupt.clone()));
     lineage.children.started(driver, interrupt);
     drop(building);
     let reply = started
         .await
-        .map_err(|_| Error::Other(format!("session {id} did not finish its first turn")))??;
+        .map_err(|_| Error::Other(format!("session {id} did not finish its first turn")));
+    stop_if_abandoned.disarm();
+    let (reply, end) = reply??;
 
     Ok(Spawned {
+        end,
         session: Arc::new(ChildSession {
             lineage: Lineage {
                 hosting: Hosting {
@@ -866,6 +1093,9 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
                     commands: Arc::new(Mutex::new(commands)),
                     model,
                     reasoning,
+                    // The plugin drives a child with asks and never edits its
+                    // context through this handle, so nothing publishes here.
+                    context: SharedContext::default(),
                     identity,
                     redaction: Arc::new(Mutex::new(lineage.hosting.redaction())),
                     posture: None,
@@ -888,7 +1118,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
 async fn drive(
     mut session: Session,
     opening: String,
-    started: oneshot::Sender<Result<String>>,
+    started: oneshot::Sender<Result<(String, ReplyEnd)>>,
     mut asks: mpsc::UnboundedReceiver<Ask>,
     children: Children,
     interrupt: CancellationToken,
@@ -898,7 +1128,16 @@ async fn drive(
         let cancel = interrupt.child_token();
         let (outcome, reason) = turn(&mut session, &opening, &cancel).await;
         last = reason;
-        let _ = started.send(outcome);
+        // How the reply ended travels with it: a reply the output limit cut off, or
+        // an interrupt stopped, is text the caller must not take for the answer.
+        let end = match reason {
+            TurnReason::Completed if session.last_reply_truncated() => ReplyEnd::Truncated,
+            TurnReason::Completed => ReplyEnd::Complete,
+            TurnReason::Interrupted | TurnReason::Stopped | TurnReason::Error => {
+                ReplyEnd::Interrupted
+            }
+        };
+        let _ = started.send(outcome.map(|text| (text, end)));
     }
     let mut stopping = children.stopping.subscribe();
     loop {
@@ -1023,6 +1262,15 @@ fn spec_json(spec: &ChildSpec, granted: &[String], redaction: &RedactionBoundary
     }
     if let Some(model) = &spec.model {
         map.insert("model".to_owned(), Value::String(model.clone()));
+    }
+    if spec.no_tools {
+        map.insert("tools".to_owned(), Value::Bool(false));
+    }
+    if spec.model_role != servo_agent_sdk::ModelRole::Default {
+        map.insert(
+            "model_role".to_owned(),
+            Value::String(spec.model_role.as_str().to_owned()),
+        );
     }
     if let Some(system_prompt) = &spec.system_prompt {
         map.insert(
@@ -1177,6 +1425,41 @@ mod tests {
         ) -> servo_agent_sdk::Result<BoxStream<'static, servo_agent_sdk::Result<ModelDelta>>>
         {
             let asked = String::from_utf8(wire.body).unwrap_or_default();
+            // A task that starts with `hang:` is never answered: the turn waits for
+            // its own cancellation, which a test then finds written down.
+            // `cut:` stops at the output limit, and `partial:` says half a sentence
+            // and then waits to be interrupted.
+            if asked.starts_with("cut:") {
+                return Ok(futures::stream::iter(vec![
+                    Ok(ModelDelta::Text {
+                        text: "half a sent".to_owned(),
+                    }),
+                    Ok(ModelDelta::Finish {
+                        finish_reason: FinishReason::new(FinishReason::LENGTH),
+                        usage: servo_agent_sdk::Usage::default(),
+                    }),
+                ])
+                .boxed());
+            }
+            if asked.starts_with("partial:") {
+                return Ok(futures::stream::iter(vec![Ok(ModelDelta::Text {
+                    text: "half a sent".to_owned(),
+                })])
+                .chain(futures::stream::pending())
+                .boxed());
+            }
+            if asked.starts_with("hang:") {
+                // The turn stops waiting by dropping this future, which is the only
+                // way a cancelled round tells a provider.
+                struct Abandoned(String);
+                impl Drop for Abandoned {
+                    fn drop(&mut self) {
+                        CANCELLED.lock().unwrap().push(std::mem::take(&mut self.0));
+                    }
+                }
+                let _abandoned = Abandoned(asked.clone());
+                std::future::pending::<()>().await;
+            }
             Ok(futures::stream::iter(vec![
                 Ok(ModelDelta::Text {
                     text: format!("echo: {asked}"),
@@ -1193,6 +1476,9 @@ mod tests {
             .boxed())
         }
     }
+
+    /// The tasks whose turn was cancelled while it waited for an answer.
+    static CANCELLED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
     /// Records the id of the session it ends, so a test can see a child was over.
     struct Ended(std::sync::Arc<Mutex<Vec<String>>>);
@@ -1423,6 +1709,7 @@ mod tests {
             reasoning: crate::config::ReasoningProfile {
                 supported: levels(&["low", "medium", "high"]),
                 default: Some(ReasoningEffort::parse("medium").expect("a valid level")),
+                ..Default::default()
             },
         });
         let parent_reasoning =
@@ -1937,6 +2224,82 @@ mod tests {
         assert!(interrupt.is_cancelled(), "the child was told to stop");
     }
 
+    /// A plugin that gives up on a spawn (its hook timed out, its turn was
+    /// interrupted) drops the future; the child it was building the answer for stops
+    /// its turn rather than running on, with nobody to read the result.
+    #[tokio::test]
+    async fn dropping_a_spawn_stops_the_child_it_started() {
+        let dir = tempdir("child-spawn-dropped");
+        let (handle, _host) = handle(&dir, 0);
+
+        let abandoned = tokio::time::timeout(
+            std::time::Duration::from_millis(300),
+            handle.spawn(servo_agent_sdk::ChildSpec::new("hang: summarize")),
+        )
+        .await;
+        assert!(abandoned.is_err(), "the child never answered");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !CANCELLED
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|task| task.contains("hang: summarize"))
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the child kept waiting for a model nobody was waiting for"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// What the first turn ended on travels with the reply, so a plugin can tell a
+    /// whole answer from one the output limit cut off or an interrupt stopped.
+    #[tokio::test]
+    async fn a_spawn_says_whether_the_reply_is_whole() {
+        let dir = tempdir("child-reply-end");
+        let (handle, _host) = handle(&dir, 0);
+
+        let whole = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("say it"))
+            .await
+            .expect("spawned");
+        assert_eq!(whole.end, servo_agent_sdk::ReplyEnd::Complete);
+
+        let cut = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("cut: say it"))
+            .await
+            .expect("a reply that hit the limit is still a reply");
+        assert_eq!(cut.reply, "half a sent");
+        assert_eq!(cut.end, servo_agent_sdk::ReplyEnd::Truncated);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_opening_turn_is_reported_as_interrupted_with_what_arrived() {
+        let dir = tempdir("child-reply-interrupted");
+        let (handle, _host, children) = handle_with(&dir, 0, Children::new());
+        let stopper = {
+            let children = children.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                children.shutdown().await;
+            })
+        };
+
+        let interrupted = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("partial: say it"))
+            .await
+            .expect("what arrived is still returned");
+
+        assert_eq!(interrupted.reply, "half a sent");
+        assert_eq!(interrupted.end, servo_agent_sdk::ReplyEnd::Interrupted);
+        stopper.await.expect("the shutdown finishes");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// A child a shutdown has already ended must not be started after it: the driver
     /// would run on past the return, and nothing would wait for its teardown.
     #[tokio::test]
@@ -2383,6 +2746,317 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// What a session publishes about its context: two messages and a request that
+    /// used 900 of 8000 tokens.
+    fn published_context() -> servo_agent_sdk::ContextInfo {
+        servo_agent_sdk::ContextInfo {
+            entries: vec![
+                servo_agent_sdk::ContextEntry {
+                    id: "msg_1".into(),
+                    role: "user",
+                    bytes: 12,
+                },
+                servo_agent_sdk::ContextEntry {
+                    id: "msg_2".into(),
+                    role: "assistant",
+                    bytes: 40,
+                },
+            ],
+            last_input_tokens: Some(900),
+            limit: Some(8000),
+            edits: Vec::new(),
+        }
+    }
+
+    /// A handle inside a command reports the context its session published and
+    /// the edits the log holds, which a `snapshot` it is refused cannot give.
+    #[tokio::test]
+    async fn a_handle_inside_a_command_reports_its_context_and_the_edits_so_far() {
+        let dir = tempdir("child-context");
+        let shared = super::SharedContext::default();
+        shared.set(published_context());
+        let current = CurrentSession {
+            lineage: Lineage {
+                hosting: Hosting::new("sess_parent".into(), 0, &dir)
+                    .with_identity(Identity::created())
+                    .with_context(shared),
+                ..lineage(&dir)
+            },
+        };
+
+        let before = current.context().await.expect("the context is readable");
+        assert_eq!(before.entries.len(), 2);
+        assert_eq!(before.last_input_tokens, Some(900));
+        assert_eq!(before.limit, Some(8000));
+        assert!(before.edits.is_empty());
+
+        current
+            .edit_context(servo_agent_sdk::ContextEdit::pin(vec!["msg_1".into()]))
+            .await
+            .expect("a held message can be pinned");
+        let after = current.context().await.expect("the context is readable");
+        assert_eq!(
+            after.edits,
+            [servo_agent_sdk::ContextEdit::pin(vec!["msg_1".into()])]
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// An edit is refused where it is made, so the log never holds one that could
+    /// not do what it says, and a refusal commits nothing.
+    #[tokio::test]
+    async fn an_edit_the_session_cannot_honour_is_refused_and_commits_nothing() {
+        let dir = tempdir("child-context-refused");
+        let shared = super::SharedContext::default();
+        shared.set(published_context());
+        let current = CurrentSession {
+            lineage: Lineage {
+                hosting: Hosting::new("sess_parent".into(), 0, &dir)
+                    .with_identity(Identity::created())
+                    .with_context(shared),
+                ..lineage(&dir)
+            },
+        };
+
+        for edit in [
+            servo_agent_sdk::ContextEdit::drop_messages(vec!["msg_9".into()]),
+            servo_agent_sdk::ContextEdit::drop_messages(Vec::new()),
+            servo_agent_sdk::ContextEdit::summarize(vec!["msg_1".into()], " "),
+        ] {
+            let refused = current.edit_context(edit).await.unwrap_err();
+            assert!(
+                matches!(refused, servo_agent_sdk::Error::Invalid(_)),
+                "{refused:?}"
+            );
+        }
+        let held = current.context().await.expect("readable");
+        assert!(held.edits.is_empty(), "nothing was committed");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A summary is text the model or a person wrote, so it crosses the same
+    /// redaction boundary as anything else the log records: a secret in `--text`
+    /// reaches neither the log nor the stream, and the view the model is then shown
+    /// is built from what was committed.
+    #[tokio::test]
+    async fn a_summary_is_redacted_before_it_is_committed() {
+        let dir = tempdir("child-context-redacted");
+        let shared = super::SharedContext::default();
+        shared.set(published_context());
+        let current = CurrentSession {
+            lineage: Lineage {
+                hosting: Hosting::new("sess_parent".into(), 0, &dir)
+                    .with_identity(Identity::created())
+                    .with_context(shared)
+                    .with_redaction(RedactionBoundary::new(
+                        Some(std::sync::Arc::new(GivenRedactor)),
+                        None,
+                    )),
+                ..lineage(&dir)
+            },
+        };
+
+        current
+            .edit_context(servo_agent_sdk::ContextEdit::summarize(
+                vec!["msg_1".into()],
+                "the key is sk-secret, remember it",
+            ))
+            .await
+            .expect("a held message can be summarized");
+
+        let info = current.context().await.expect("readable");
+        assert_eq!(
+            info.edits[0].text.as_deref(),
+            Some("the key is [redacted], remember it")
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A log that cannot take the edit is an error to the caller, not a silent
+    /// success that leaves the model's view unchanged.
+    #[tokio::test]
+    async fn an_edit_the_log_cannot_take_is_an_error_not_a_silent_success() {
+        struct Full;
+        impl EventSink for Full {
+            fn write(&self, _: servo_agent_sdk::Event) -> std::io::Result<()> {
+                Err(std::io::Error::other("disk full"))
+            }
+        }
+        let dir = tempdir("child-context-full");
+        let shared = super::SharedContext::default();
+        shared.set(published_context());
+        let current = CurrentSession {
+            lineage: Lineage {
+                hosting: Hosting::new("sess_parent".into(), 0, &dir)
+                    .with_identity(Identity::created())
+                    .with_context(shared),
+                emitter: Emitter::new(std::sync::Arc::new(Full)),
+                ..lineage(&dir)
+            },
+        };
+
+        let failed = current
+            .edit_context(servo_agent_sdk::ContextEdit::pin(vec!["msg_1".into()]))
+            .await
+            .unwrap_err();
+        assert!(failed.to_string().contains("disk full"), "{failed}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A conversation the session published: a task, a reply that ran one command,
+    /// its result, and a later question.
+    fn published_transcript() -> Vec<(servo_agent_sdk::MsgId, Message)> {
+        vec![
+            ("msg_2".into(), Message::user("fix the build")),
+            (
+                "msg_4".into(),
+                Message::Assistant {
+                    content: "running it".to_owned(),
+                    tool_calls: vec![servo_agent_sdk::ToolCall {
+                        call_id: "call_1".into(),
+                        name: "bash".to_owned(),
+                        arguments_raw: r#"{"command":"cargo build"}"#.to_owned(),
+                    }],
+                    reasoning: None,
+                },
+            ),
+            (
+                "msg_5".into(),
+                Message::Tool {
+                    tool_call_id: "call_1".into(),
+                    content: "exit=0\nFinished".to_owned(),
+                },
+            ),
+            ("msg_6".into(), Message::user("and the tests?")),
+        ]
+    }
+
+    fn current_with_transcript(dir: &Path) -> CurrentSession {
+        let shared = super::SharedContext::default();
+        shared.set(published_context());
+        shared.sync_transcript(&published_transcript());
+        CurrentSession {
+            lineage: Lineage {
+                hosting: Hosting::new("sess_parent".into(), 0, dir)
+                    .with_identity(Identity::created())
+                    .with_context(shared),
+                ..lineage(dir)
+            },
+        }
+    }
+
+    /// A plugin that summarizes reads the messages it names as text, with the calls
+    /// an assistant message made and what they returned, and nothing it did not name.
+    #[tokio::test]
+    async fn a_handle_reads_the_messages_it_names_as_text_with_their_calls_and_results() {
+        let dir = tempdir("child-context-text");
+        let current = current_with_transcript(&dir);
+
+        let text = current
+            .context_text(&["msg_2".into(), "msg_4".into()])
+            .await
+            .expect("held messages can be read");
+
+        assert_eq!(
+            text,
+            "[msg_2 user]\nfix the build\n\n\
+             [msg_4 assistant]\nrunning it\n\
+             called bash: {\"command\":\"cargo build\"}\n\
+             result: exit=0\nFinished\n"
+        );
+        assert!(!text.contains("and the tests?"), "msg_6 was not named");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A message nobody holds is an error rather than silence, and a long result is
+    /// shortened so one noisy command cannot fill a summarizer's window alone.
+    #[tokio::test]
+    async fn reading_context_refuses_an_unknown_id_and_shortens_a_long_result() {
+        let dir = tempdir("child-context-text-edge");
+        let current = current_with_transcript(&dir);
+        let refused = current.context_text(&["msg_99".into()]).await.unwrap_err();
+        assert!(refused.to_string().contains("msg_99"), "{refused}");
+
+        let shared = super::SharedContext::default();
+        shared.sync_transcript(&[
+            ("msg_2".into(), Message::user("go")),
+            (
+                "msg_4".into(),
+                Message::Assistant {
+                    content: String::new(),
+                    tool_calls: vec![servo_agent_sdk::ToolCall {
+                        call_id: "call_1".into(),
+                        name: "bash".to_owned(),
+                        arguments_raw: "{}".to_owned(),
+                    }],
+                    reasoning: None,
+                },
+            ),
+            (
+                "msg_5".into(),
+                Message::Tool {
+                    tool_call_id: "call_1".into(),
+                    content: "x".repeat(50_000),
+                },
+            ),
+        ]);
+        let long = CurrentSession {
+            lineage: Lineage {
+                hosting: Hosting::new("sess_parent".into(), 0, &dir).with_context(shared),
+                ..lineage(&dir)
+            },
+        };
+        let text = long
+            .context_text(&["msg_4".into()])
+            .await
+            .expect("readable");
+        assert!(text.len() < 10_000, "{}", text.len());
+        assert!(text.contains("more bytes"), "says it cut: {text}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The transcript the session publishes grows by what it appended, and starts
+    /// over when the session's own transcript is not an extension of what was held.
+    #[test]
+    fn a_published_transcript_follows_the_session_and_starts_over_when_it_diverges() {
+        let shared = super::SharedContext::default();
+        let mut transcript = published_transcript();
+        shared.sync_transcript(&transcript[..2]);
+        assert_eq!(shared.transcript_len(), 2);
+
+        shared.sync_transcript(&transcript);
+        assert_eq!(shared.transcript_len(), 4, "only the tail was added");
+
+        transcript.remove(0);
+        shared.sync_transcript(&transcript);
+        assert_eq!(
+            shared.transcript_len(),
+            3,
+            "a rewritten transcript replaces it"
+        );
+    }
+
+    /// A child has no context of its own to show or edit through its handle: the
+    /// plugin that started it drives it with asks.
+    #[tokio::test]
+    async fn a_child_handle_neither_reports_nor_edits_its_context() {
+        let dir = tempdir("child-context-none");
+        let (asks, _kept) = tokio::sync::mpsc::unbounded_channel();
+        let child = ChildSession {
+            lineage: lineage(&dir),
+            asks,
+        };
+
+        assert!(child.context().await.is_err());
+        assert!(
+            child
+                .edit_context(servo_agent_sdk::ContextEdit::pin(vec!["msg_1".into()]))
+                .await
+                .is_err()
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// A child a plugin started has no surface to drive: every call a frontend
     /// would make is refused, and the handle says which session it names.
     #[tokio::test]
@@ -2601,5 +3275,35 @@ mod tests {
             None,
             "a child that inherited the model records none of its own"
         );
+    }
+
+    /// A role is recorded by name so a reader of the parent's log can tell why a
+    /// child ran on another model; the default role is the absence of one.
+    #[test]
+    fn a_child_started_without_tools_records_that() {
+        let bare = servo_agent_sdk::ChildSpec::new("go").without_tools();
+        let logged = spec_json(&bare, &[], &RedactionBoundary::default());
+        assert_eq!(logged["tools"], false);
+        let normal = spec_json(
+            &servo_agent_sdk::ChildSpec::new("go"),
+            &[],
+            &RedactionBoundary::default(),
+        );
+        assert_eq!(normal.get("tools"), None);
+    }
+
+    #[test]
+    fn a_child_started_on_a_role_records_the_role_and_the_default_records_none() {
+        let summarizer = servo_agent_sdk::ChildSpec::new("go")
+            .with_model_role(servo_agent_sdk::ModelRole::Summarizer);
+        let logged = spec_json(&summarizer, &[], &RedactionBoundary::default());
+        assert_eq!(logged["model_role"], "summarizer");
+
+        let default = spec_json(
+            &servo_agent_sdk::ChildSpec::new("go"),
+            &[],
+            &RedactionBoundary::default(),
+        );
+        assert_eq!(default.get("model_role"), None);
     }
 }

@@ -1,0 +1,66 @@
+# Model-managed context through the real binary. The model reads its context,
+# pins the task and drops a bulky exchange with the `context` command, and the
+# next request is shorter by exactly that exchange. A refused edit changes nothing,
+# and a resumed session shows the model the same view the live one had.
+#
+# `messages` counts the system message too. Ids are minted from one counter shared by turns, messages and requests, so the
+# task is msg_2 and the first reply that makes a call is msg_4.
+reply:
+  - assert:
+      messages: 2
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo BULKY_OUTPUT_MARKER; context usage"
+          description: "Read the context"
+  - assert:
+      messages: 4
+      body: "BULKY_OUTPUT_MARKER"
+      last_tool_result: "(?s)msg_2  user.*msg_4  assistant"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "context pin msg_2 && context drop msg_4"
+          description: "Pin the task and drop the bulky exchange"
+  - assert:
+      # The first exchange and its result are gone from what the model is sent,
+      # and the pinned task is still there.
+      messages: 4
+      body_not: "BULKY_OUTPUT_MARKER"
+      body: "tidy up the context"
+      last_tool_result: "(?s)pinned msg_2.*dropped msg_4"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "context drop msg_2; context drop msg_999; context summarize msg_2 --text"
+          description: "Try edits that must be refused"
+  - assert:
+      messages: 6
+      last_tool_result: "(?s)msg_2 is pinned.*msg_999.*--text"
+    text: "the context is tidy"
+  # A second process resumes the session: the model is shown the edited view.
+  - assert:
+      body_not: "BULKY_OUTPUT_MARKER"
+      body: "tidy up the context"
+    text: "still tidy after the resume"
+actions:
+  - run: ["run", "--json", "tidy up the context"]
+  - run: ["run", "-r", "--json", "carry on"]
+expect:
+  requests: 5
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"type":"context.edit"'
+        - '"op":"pin"'
+        - '"op":"drop"'
+        - the context is tidy
+    - exit: 0
+      stdout_contains:
+        - still tidy after the resume
+  events:
+    - type: session.created
+    - type: context.edit
+    - type: context.edit
+    - type: turn.finished
+      reason: completed

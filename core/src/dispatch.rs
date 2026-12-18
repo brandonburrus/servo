@@ -1992,7 +1992,7 @@ pub(crate) mod tests {
     }
 
     fn registered(commands: Vec<Arc<dyn Command>>) -> Vec<RegisteredCommand> {
-        let mut registry = Registry::new("test-plugin");
+        let mut registry = Registry::new("test_plugin");
         for command in commands {
             registry.command(command);
         }

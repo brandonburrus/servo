@@ -20,14 +20,15 @@ impl Manifest {
 
 | Field | Rule |
 |---|---|
-| `id` | `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, 2 to 32 characters. |
+| `id` | `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`, 2 to 32 characters: lower-case words joined by underscores, because the id is also the plugin's top-level config key. |
 | `version` | The plugin's own version string; use `env!("CARGO_PKG_VERSION")`. |
 | `description` | One sentence naming what the plugin adds. |
 | `api_version` | `API_VERSION` (`1`). |
 
 A plugin id that collides with an installed plugin or a built-in fails at
 startup rather than replacing it. Plugin manifest ids are also config block
-names.
+names. Command names, slash command names, and frontend ids are a separate shape
+and stay hyphenated.
 
 ## Plugin contract
 
@@ -130,9 +131,15 @@ pub trait ContextPolicy: Send + Sync {
 ```
 
 Context policies are selected by the host, not by config: there is no
-`context.policy` key. `core` registers `identity`; the host prefers that
-registration, otherwise the first enabled one, and falls back to the built-in
-identity view. The loop itself is never swapped.
+`context.policy` key. The host selects the policy of the enabled plugin with the
+highest manifest `priority`, keeps the first registration on a tie, and uses
+`identity` (which `core` registers) only when no other policy is registered. That
+is the opposite order of hooks and prompt blocks, so a policy that wraps another
+can outrank it. The loop itself is never swapped.
+
+The SDK ships `EditContextPolicy` (id `core.edits`), which applies the session's
+`context.edit` records to the view; a policy that compacts a transcript can wrap it
+by calling its `view`.
 
 An external command registers an absolute executable path with a `CommandSpec`;
 the host validates the command name, env allowlist, collisions, and that the

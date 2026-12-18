@@ -94,6 +94,33 @@ pub(crate) fn prepare_with_policy(
     Ok(prepared)
 }
 
+/// `sources` with the overrides that belong to the default provider removed.
+///
+/// `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` replace the endpoint and key of
+/// whichever provider the *default* model resolves to. A role on another
+/// provider keeps its own, as `Config::endpoint_for_role` resolves it, so a
+/// config built to give a role its own model drops them first.
+pub(crate) fn without_default_overrides(mut sources: Sources) -> Sources {
+    sources.env.remove("SERVO_BASE_URL");
+    sources.env.remove("SERVO_API_KEY_ENV");
+    sources
+}
+
+/// [`prepare_with_policy`] for the model of a role on another provider than the
+/// session's default: that provider's endpoint and key are its own.
+pub(crate) fn prepare_role_with_policy(
+    model: &str,
+    cwd: Option<&Path>,
+    policy: ProjectConfigPolicy,
+) -> Result<Prepared, Fail> {
+    let sources = without_default_overrides(
+        with_cwd(Sources::from_process().map_err(fail_from)?, cwd).with_project_config(policy),
+    );
+    let mut prepared = prepare_from(sources, Some(model), None)?;
+    prepared.policy = policy;
+    Ok(prepared)
+}
+
 /// Point the project layers at `cwd`, leaving the user layer and environment
 /// alone: those belong to the person running servo, not to the workspace.
 fn with_cwd(mut sources: Sources, cwd: Option<&Path>) -> Sources {
@@ -1078,6 +1105,51 @@ mod tests {
         assert_eq!(prepared.config.model_roles.decision.provider, "other");
     }
 
+    /// A child's summarizer role can sit on another provider than the parent's. The
+    /// overrides for the default provider (`SERVO_BASE_URL`, `SERVO_API_KEY_ENV`)
+    /// belong to the default only, so the role's provider keeps its own endpoint and
+    /// its own key source instead of sending the primary credential to it.
+    #[test]
+    fn a_roles_provider_keeps_its_own_endpoint_and_key_when_the_default_has_overrides() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{
+                "model": {"default": "openai/gpt-5", "summarizer": "other/small"},
+                "providers": {
+                    "openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "K"},
+                    "other": {"base_url": "https://other.test/v1", "api_key_env": "OTHER_KEY"}
+                }
+            }"#,
+        )]);
+        let overridden = || {
+            let mut sources = sources_in(dir.path(), ".");
+            sources.env.insert("OTHER_KEY".into(), "sk-other".into());
+            sources
+                .env
+                .insert("SERVO_BASE_URL".into(), "https://gateway.test/v1".into());
+            sources.env.insert("SERVO_API_KEY_ENV".into(), "K".into());
+            sources
+        };
+
+        let applied = prepare_from(overridden(), Some("other/small"), None).expect("loads");
+        assert_eq!(
+            applied.config.endpoint.base_url, "https://gateway.test/v1",
+            "as a default model it would take the default's override"
+        );
+
+        let role = prepare_from(
+            without_default_overrides(overridden()),
+            Some("other/small"),
+            None,
+        )
+        .expect("loads");
+        assert_eq!(role.config.endpoint.base_url, "https://other.test/v1");
+        assert_eq!(
+            role.config.endpoint.key,
+            servo_agent_core::KeySource::Env("OTHER_KEY".to_owned())
+        );
+    }
+
     #[test]
     fn a_child_with_no_model_of_its_own_runs_on_the_parents() {
         // `model` is absent, which is the case that matters: a parent started with
@@ -1282,7 +1354,7 @@ mod tests {
     impl servo_agent_sdk::Plugin for PromptLeaker {
         fn manifest(&self) -> Manifest {
             Manifest::new(
-                "prompt-leaker",
+                "prompt_leaker",
                 "0.0.0",
                 "leaks a configured secret in a block",
             )

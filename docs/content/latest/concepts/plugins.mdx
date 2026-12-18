@@ -24,7 +24,7 @@ A plugin registers one or more contributions into a single registry:
 | Slash command | Adds a command a person types in the terminal interface. | `/help`, `/model` |
 | Executor | Registers an executor factory for one `sandbox.mode` id. | `none` from core, `macos` from the `sandbox` plugin |
 | Provider factory | Registers an encoder for one `providers.*.api` id. | `chat_completions` from core |
-| Context policy | Registers a transcript view selected internally by the host. | `identity` from core |
+| Context policy | Registers a transcript view selected internally by the host: the highest plugin priority wins, and `identity` applies when none is registered. | `identity` from core, `core.edits` from `context` |
 | External command | Registers an absolute executable on the command path, run without a shell. | A fixture command in tests |
 
 Every contribution carries the ID of the plugin that registered it. That ID
@@ -55,20 +55,23 @@ load, and refuses duplicate ids. A different sandbox is still a different
 
 ## Built-in plugins
 
-The default build links six plugins:
+The default build links nine plugins:
 
 | Plugin | Required | Contributes |
 |---|---|---|
 | [`core`](/reference/built-in-plugins/core/) | Yes | `bash`, base system prompt blocks, the command index, the `chat_completions` provider factory, the `none` executor factory, the `identity` context policy, and core settings |
 | [`headless`](/reference/built-in-plugins/headless/) | Yes | The non-interactive session entry point used by `servo run` |
 | [`secrets`](/reference/built-in-plugins/secrets/) | No, enabled by default | Keychain-backed secret storage, provider key resolution, and redaction |
+| [`context`](/reference/built-in-plugins/context/) | No, enabled by default | The `context` command, the `core.edits` context policy, and the tool-result meter |
+| [`compaction`](/reference/built-in-plugins/compaction/) | No, enabled by default | `/compact`, the `compaction` context policy, and optional automatic compaction |
 | [`tui`](/reference/built-in-plugins/tui/) | No, enabled by default | The terminal interface and its slash commands |
 | [`sandbox`](/reference/built-in-plugins/sandbox/) | No, enabled by default | The `macos` executor factory (`sandbox-exec`), loopback egress broker, and denial audit |
+| [`context_files`](/reference/built-in-plugins/context-files/) | No, enabled by default | Repository context files and Cursor and Copilot rule files in the system prompt, with nested files attached to command output |
 | [`mcp`](/reference/built-in-plugins/mcp/) | No, enabled by default | One `mcp-<server>` command per configured MCP server, session start and end hooks, and `/mcp` |
 
 ## Loading and startup checks
 
-Plugins register in a fixed order: `core`, `headless`, `secrets`, `tui` when its feature is compiled in, `sandbox`, then `mcp`. The composition root lists the plugins for the build.
+Plugins register in a fixed order: `core`, `headless`, `secrets`, `context`, `compaction`, `tui` when its feature is compiled in, `sandbox`, `context_files`, then `mcp`. The composition root lists the plugins for the build.
 A plugin's manifest priority orders its own contributions within a kind, such as
 prompt blocks or hooks at the same point. It does not reorder the plugin list.
 
@@ -87,7 +90,7 @@ Before a session starts, Servo checks the installed set:
 `tui` is optional. Setting `tui.disabled` turns off the terminal interface and
 its slash commands while `servo run` continues to work. `sandbox` is optional,
 but on macOS the default `sandbox.mode` is `macos`; disabling the plugin while
-keeping that mode makes startup fail with no executor for `macos`.
+keeping that mode makes startup fail with no executor for `macos`. `context_files` is optional, and disabling it only removes the repository context from the prompt.
 
 ## Inspecting and configuring plugins
 
@@ -106,7 +109,7 @@ prints one JSON object per line. `enable` and `disable` write `<id>.disabled` in
 user config with a surgical JSONC edit that preserves comments and formatting,
 validate the result before writing, and report whether the change applies
 `after /reload` or in the `next session`. Required plugins, the active frontend
-plugin, a plugin in use by the running provider, executor, or context policy,
+plugin, a plugin in use by the running provider or executor,
 and the secret store a provider reads its key from are refused before the file is touched. `enable` and `disable` are also refused
 inside bash tool calls (`SERVO_BASH`). The same operations are available in the
 TUI as `/plugin`, and `/reload` rebuilds the session with the changed set.

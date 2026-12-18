@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0019: MCP through rmcp, with host-run servers and configuration as the trust boundary"
+title: "ADR-0023: MCP through rmcp, with host-run servers and configuration as the trust boundary"
 description: The mcp plugin speaks MCP through rmcp over the workspace HTTP client, runs servers on the host outside the sandbox, gates them by config scope and project trust, and may write trusted project config.
 tags: [spec, adr, mcp]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-17T00:00:00Z" }
 ---
 
-# ADR-0019: MCP through rmcp, with host-run servers and configuration as the trust boundary
+# ADR-0023: MCP through rmcp, with host-run servers and configuration as the trust boundary
 
 **Status**: Proposed
 **Date**: 2026-12-17
@@ -140,8 +140,8 @@ untrusted project is never written.
 - **Harder:** A trusted project's servers run with the user's full rights; a
   compromised server is not contained. The plugin maintains two HTTP client trait
   implementations and a legacy transport against rmcp's API.
-- **Follow-ups:** `F50` (`S134`-`S136`, `S241`, `S306`-`S308`, `S357`, `S456`-`S458`);
-  [ADR-0020](0020-publish-the-mcp-plugin.md) publishes the plugin.
+- **Follow-ups:** `F50` (`S134`-`S136`, `S241`, `S306`-`S308`, `S357`, `S457`-`S459`);
+  [ADR-0024](0024-publish-the-mcp-plugin.md) publishes the plugin.
 
 ## Revisit When
 
@@ -156,4 +156,4 @@ untrusted project is never written.
 
 ## Related
 
-[ADR-0001](0001-single-bash-tool-progressive-disclosure.md) · [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0015](0015-macos-containment-policy-and-egress.md) · [ADR-0017](0017-project-trust-store.md) · [ADR-0020](0020-publish-the-mcp-plugin.md) · [Tech spec: MCP client](../tech/mcp.md)
+[ADR-0001](0001-single-bash-tool-progressive-disclosure.md) · [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0015](0015-macos-containment-policy-and-egress.md) · [ADR-0017](0017-project-trust-store.md) · [ADR-0024](0024-publish-the-mcp-plugin.md) · [Tech spec: MCP client](../tech/mcp.md)

@@ -1,0 +1,35 @@
+# What the compaction plugin installs and how it is configured, through the real
+# binary. Compacting itself needs a session with more than one turn, which only
+# the interactive surface has; those scenarios are in `tests/tui.rs`.
+reply: []
+actions:
+  # By default: the `compaction` policy and `/compact`, and no hook on any turn.
+  - run: ["plugin", "ls", "--json"]
+  # With `auto` on it watches replies and turn starts.
+  - run: ["plugin", "ls", "--json"]
+    write:
+      .servo/config.json: |
+        { "compaction": { "auto": true, "auto_threshold_percent": 60 } }
+  # A threshold that is not a percentage stops the build naming the key.
+  - run: ["plugin", "ls"]
+    write:
+      .servo/config.json: |
+        { "compaction": { "auto": true, "auto_threshold_percent": 101 } }
+expect:
+  requests: 0
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"id":"compaction"'
+        - '"context_policies":["compaction"]'
+        - '"slash_commands":["compact"]'
+        - '"hooks":[]'
+    - exit: 0
+      stdout_contains:
+        - '"id":"compaction"'
+        - '"point":"model_response"'
+        - '"point":"turn_start"'
+    - exit: 2
+      stderr_contains:
+        - "auto_threshold_percent"
+        - "1 to 100"

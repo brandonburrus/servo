@@ -49,6 +49,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 | `sandbox` | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
 | `bash` | `env_strip` is user-only | object | see below |
 | `tui` | `disabled` and `hook_timeout_s` are user-only | object | see below |
+| `context_files` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | see below |
 | `telemetry` | Yes | object | disabled |
 | `logging` | Yes | object | `level: "info"`, `include_content: false` |
 | `experimental` | Yes | object | reserved |
@@ -58,7 +59,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
-`headless`, `secrets`, `tui`, `sandbox`, and `mcp`.
+`headless`, `secrets`, `tui`, `sandbox`, `context_files`, and `mcp`.
 
 ## `model`
 
@@ -125,7 +126,7 @@ and `decision` roles stay where they are.
 | `extra_body` | No | object | Merged into every request body for the endpoint. A canonical `reasoning_effort` the session asks for overrides this object and request `params` for that key; when no effort is in force, any configured `reasoning_effort` is removed from the body. A `reasoning_effort` set here is therefore never sent, and Servo warns about it at startup. Other keys pass through untouched. |
 | `headers` | Yes | object | Extra request headers sent on every request. Names are case-insensitive and stored lowercased. Setting an encoder-owned header is an error. |
 | `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`: the reasoning levels this provider's models accept (see below). |
-| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort` and `capabilities.reasoning.efforts` (see below). |
+| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, and `capabilities.reasoning.efforts` (see below). |
 
 Encoder-owned headers that config may not replace: `authorization`,
 `content-type`, `accept`, `host`, `content-length`, `connection`, and
@@ -142,7 +143,13 @@ plugins can register more `api` factories.
 - A model's `capabilities.reasoning.efforts` overrides the provider's even when the list is empty, so an empty model list disables reasoning for that model. A model `reasoning` object without `efforts` inherits the provider's levels. With neither declared, the model supports no levels and every effort is refused.
 - `models.<id>.default_reasoning_effort` is the default for new sessions using that model. It must be one of the model's effective declared levels or config load fails with a message naming the provider, model, and supported levels. It applies only when the session has no override; `--effort`/`--thinking`, `/effort`, and a resumed session's stored override take precedence.
 - Levels are authoritative and never sniffed. There is no top-level `reasoning` root.
-- Provider `capabilities`, provider `models`, and model `capabilities`/`default_reasoning_effort` are user-only and rejected in project files.
+- Provider `capabilities`, provider `models`, and model `capabilities`/`default_reasoning_effort`/`context_window` are user-only and rejected in project files.
+
+### Context window
+
+`models.<id>.context_window` is the model's context window as a positive whole number of tokens, for example `200000`. The `context` plugin's `context usage` and the percentage meter on tool results measure the session against it. When it is unset the window is unknown and Servo says so rather than guessing; zero, a negative or fractional number, and a non-number are refused at load. It follows the model: a `/model` switch or a `/reload` measures against the new model's value.
+
+When it is unset, Servo uses the model's window from the [models.dev](https://models.dev) catalog if it has one cached. A background task refreshes the cache at most once a day into `<servo home>/cache/models-dev.json`, including a window the cache already supplies once it goes stale; a catalog that cannot be reached is also tried once a day and not by every session. It never delays or fails a turn, and what it fetches is read by the next session. A response is read as it arrives and refused past 16 MiB. Offline, the last cache is used, and a model the cache does not list has an unknown window. Set `SERVO_MODELS_DEV_URL` to another catalog URL, or empty to turn the fetch off. A `context_window` in config always wins.
 
 Unknown keys on a provider or model entry are errors naming the key.
 
@@ -326,6 +333,7 @@ parses its own settings.
 {
   "tui": { "disabled": true },
   "secrets": { "disabled": true },
+  "context_files": { "disabled": true },
   "example_plugin": { "disabled": false }
 }
 ```
@@ -343,7 +351,8 @@ or in use by the running session, and validate the resulting plugin set before
 writing. Plugin registration, reload, enable/disable, and context-policy
 selection add no new config keys; there is no `context.policy` key. A plugin with no settings rejects keys it does
 not declare (`config.expect_no_settings()`); `core`, `headless`, and `secrets`
-accept no plugin-owned settings. `sandbox` is a shared block: the host owns
+accept no plugin-owned settings. `context_files` declares its own settings
+(below) and rejects any other key. `sandbox` is a shared block: the host owns
 `mode` and `network`, the plugin reads `disabled` and `hook_timeout_s`, and the
 plugin declares no settings of its own. The same split applies to `tui`, where
 the host owns rendering keys. `mcp` owns one setting, `servers`, described below.
@@ -394,6 +403,41 @@ whole, a project file beats the user file, and the definitions that lose are
 reported as `shadowed`. Project entries need the project to be trusted. Each
 file's block is validated on its own, and an error names the file and key path,
 such as `mcp.servers.github.command`.
+
+## `context_files`
+
+Settings of the [`context_files`](/reference/built-in-plugins/context-files/)
+plugin. Every key is optional, unknown keys are refused at every level, and a
+project `.servo.json` may set the block only after the project root is trusted.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `files` | array of strings | `["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"]` | Root context files shown in the system prompt. Replaces the default list. |
+| `read_nested` | boolean | `true` | Attach context files from subdirectories to the output of the first command that touches them. |
+| `max_context_read_tokens` | integer | `1500` | The most of any one file shown in the prompt or an attachment, in tokens. At least 1. |
+| `max_context_read_lines` | integer | `300` | The most lines of any one file shown. At least 1. Whichever of the two limits is reached first applies. |
+| `rule_files.enabled` | boolean | `true` | Read Cursor `*.mdc` rule files. |
+| `rule_files.directories` | array of strings | `[".cursor/rules"]` | Directories scanned recursively for `*.mdc`. Replaces the default list. |
+| `instruction_files.enabled` | boolean | `true` | Read Copilot `*.instructions.md` files. |
+| `instruction_files.directories` | array of strings | `[".github/instructions"]` | Directories scanned recursively for `*.instructions.md`. Replaces the default list. |
+
+Every entry in `files` and `directories` must be a relative path inside the
+workspace; an empty string, an absolute path, or a `..` segment is refused at
+startup. Files over the read limits are truncated with a footer naming the file.
+Context files load regardless of project trust.
+
+```jsonc
+{
+  "context_files": {
+    "files": ["AGENTS.md", "docs/RULES.md"],
+    "read_nested": false,
+    "max_context_read_tokens": 800,
+    "max_context_read_lines": 200,
+    "rule_files": { "directories": [".cursor/rules", "rules"] },
+    "instruction_files": { "enabled": false }
+  }
+}
+```
 
 ## Refused keys and errors
 

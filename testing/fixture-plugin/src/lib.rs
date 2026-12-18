@@ -52,6 +52,10 @@ belongs to a session whose conversation should not clutter this one.";
 /// looks for to prove a plugin's slash command reached the surface.
 pub const SLASH_MARKER: &str = "the fixture slash command ran";
 
+/// What the surface shows when `/fixture-slow` is done, which the end-to-end suite
+/// waits for.
+pub const SLOW_MARKER: &str = "the slow fixture command finished";
+
 /// The provider api this fixture registers.
 pub const PROVIDER_API: &str = "fixture_api";
 
@@ -97,6 +101,7 @@ impl Plugin for Fixture {
         registry.command(Arc::new(Hello));
         registry.command(Arc::new(Delegate));
         registry.slash_command(Arc::new(Thing));
+        registry.slash_command(Arc::new(Slow));
         registry.prompt(Arc::new(Rules));
         registry.provider(Arc::new(FixtureProviderFactory));
         registry.executor(Arc::new(FixtureExecutorFactory));
@@ -261,6 +266,33 @@ impl SlashCommand for Thing {
             args => format!("{SLASH_MARKER}: {args}"),
         };
         services.print(&said);
+        Ok(())
+    }
+}
+
+/// `fixture-slow`: a slash command that takes a while and does not say it can be
+/// cancelled, so the surface must run it to the end whatever is typed meanwhile.
+#[derive(Clone, Copy, Debug, Default)]
+struct Slow;
+
+#[async_trait]
+impl SlashCommand for Slow {
+    fn name(&self) -> &str {
+        "fixture-slow"
+    }
+
+    fn summary(&self) -> &str {
+        "Prove a slash command that cannot be cancelled runs to the end"
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        services.print(SLOW_MARKER);
         Ok(())
     }
 }
@@ -488,6 +520,7 @@ mod tests {
                 *asked = Some(spec);
             }
             Ok(Spawned {
+                end: servo_agent_sdk::ReplyEnd::Complete,
                 session: Arc::new(Stub(Shared::default())),
                 reply,
             })

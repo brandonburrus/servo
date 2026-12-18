@@ -17,8 +17,8 @@ use serde_json::{Map, Value};
 use servo_agent_core::{
     BlobStore, ChildHost, ChildRequest, Children, CurrentSession, DiscardEvents, Dispatcher,
     Emitter, Hosting, Identity, ModelSelector, NewSession, PluginSet, ProjectConfigPolicy,
-    ReasoningSelector, RetryPolicy, Session, SessionSettings, SessionStore, commands_from,
-    granted_from,
+    ReasoningSelector, RetryPolicy, Session, SessionSettings, SessionStore, SharedContext,
+    commands_from, granted_from,
 };
 use servo_agent_sdk::{ApprovalPolicy, ApprovalReport};
 use servo_agent_sdk::{
@@ -29,7 +29,7 @@ use servo_agent_sdk::{Event, EventPayload, SessionId, SessionMeta};
 
 use crate::app;
 use crate::args::Fail;
-use crate::assemble::{hook_timeouts, store_prompt};
+use crate::assemble::{effective_hook_timeouts, store_prompt};
 use crate::logging::LoggingCell;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
@@ -141,12 +141,30 @@ impl ChildSessions {
         // The child's own config layers: its directory is its workspace, and a
         // model override is resolved the way `run -m` resolves one. A child that
         // names no model asks the one its parent asked.
-        let prepared = app::prepare_with_policy(
+        let mut prepared = app::prepare_with_policy(
             spec.model.as_deref(),
             Some(request.parent_model),
             Some(&dir),
             self.policy,
         )?;
+        // A spec that names a role and no model asks that role's model, read from
+        // the child's own config. A role that resolves to the model it already
+        // has needs no second load.
+        if spec.model.is_none() {
+            let role = prepared.config.role_selector(spec.model_role);
+            if role != prepared.config.model_selector() {
+                // On the provider the child already runs on, the endpoint is the
+                // one the parent's overrides gave it. On another provider the
+                // overrides are not its own, and neither is the parent's key.
+                let same_provider = role.split_once('/').map(|(provider, _)| provider)
+                    == Some(prepared.config.model.provider.as_str());
+                prepared = if same_provider {
+                    app::prepare_with_policy(Some(&role), None, Some(&dir), self.policy)?
+                } else {
+                    app::prepare_role_with_policy(&role, Some(&dir), self.policy)?
+                };
+            }
+        }
         for warning in prepared.plugins.warnings() {
             eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
         }
@@ -251,6 +269,7 @@ impl ChildSessions {
         // Made before the session is, and installed on it below: a child this
         // child starts before its first turn ends writes its identity first.
         let identity = Identity::pending();
+        let context = SharedContext::default();
         let dispatcher = if commands.is_empty() {
             None
         } else {
@@ -262,6 +281,7 @@ impl ChildSessions {
                     .with_model(selector.clone())
                     .with_reasoning(reasoning_selector.clone())
                     .with_identity(identity.clone())
+                    .with_context(context.clone())
                     .with_redaction(redaction.clone()),
                 host,
                 emitter.clone(),
@@ -304,9 +324,12 @@ impl ChildSessions {
             blobs: Some(blobs),
             dispatcher,
             hooks: prepared.plugins.hooks().to_vec(),
-            hook_timeouts: hook_timeouts(&prepared.config.plugins),
+            hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
         };
         let mut session = Session::start(settings, prompt, provider, shell, emitter);
+        if spec.no_tools {
+            session.disable_tools();
+        }
         session.set_redaction(redaction);
         session.set_approvals(ApprovalReport {
             asks: false,
@@ -317,6 +340,7 @@ impl ChildSessions {
         });
         session.share_model(&selector);
         session.share_reasoning(&reasoning_selector);
+        session.share_context(&context);
         session.share_identity(&identity);
         session.set_context_policy(prepared.plugins.context_policy());
         Ok(session)
@@ -353,6 +377,8 @@ pub(crate) struct Resumed {
     pub(crate) allowed: Vec<String>,
     /// The base prompt its spawn put in place of `core.base`, when it put one.
     pub(crate) base: Option<String>,
+    /// Whether its spawn offered it no tool.
+    pub(crate) no_tools: bool,
 }
 
 /// What a resumed session was spawned with, when a plugin spawned it.
@@ -388,6 +414,7 @@ pub(crate) fn resumed_child(
 ) -> Result<Option<Resumed>, Fail> {
     let mut claims: Vec<Claim> = Vec::new();
     let mut base = None;
+    let mut no_tools = false;
     let mut child = meta.id.clone();
     let mut parent = meta.parent_id.clone();
     while let Some(parent_id) = parent {
@@ -427,6 +454,7 @@ pub(crate) fn resumed_child(
                 .get("system_prompt")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned);
+            no_tools = spec.get("tools").and_then(serde_json::Value::as_bool) == Some(false);
         }
         claims.push(claim);
         child = parent_id.clone();
@@ -451,7 +479,11 @@ pub(crate) fn resumed_child(
     let allowed = names
         .filter(|name| claims.iter().rev().all(|claim| claim.allows(name)))
         .collect();
-    Ok(Some(Resumed { allowed, base }))
+    Ok(Some(Resumed {
+        allowed,
+        base,
+        no_tools,
+    }))
 }
 
 /// One spawn's hold on what the session below it may run.
@@ -916,6 +948,27 @@ mod tests {
             Some("be brief"),
             "the role the child was started with is not replaced by `core.base`"
         );
+    }
+
+    /// A child spawned without tools is resumed without them: the resume reads the
+    /// spec back, so it cannot widen what the spawn withheld.
+    #[test]
+    fn a_resumed_child_spawned_without_tools_comes_back_without_them() {
+        let (_root, store, child) = spawned(Some(serde_json::json!({
+            "task": "go",
+            "commands": {"only": []},
+            "tools": false,
+        })));
+        let resumed = resumed_child(&store, &child, &hosting())
+            .expect("the parent's log records the spawn")
+            .expect("a spawned session was narrowed");
+        assert!(resumed.no_tools);
+
+        let (_root, store, child) = spawned(Some(
+            serde_json::json!({"task": "go", "commands": {"only": ["delegate"]}}),
+        ));
+        let resumed = resumed_child(&store, &child, &hosting()).unwrap().unwrap();
+        assert!(!resumed.no_tools, "tools stay on unless the spawn said no");
     }
 
     #[test]

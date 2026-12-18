@@ -1,0 +1,33 @@
+# The 90% warning through the real binary. The mock reports one prompt token per
+# request, so a window of one token is 100% full after the first reply: the first
+# tool result that follows carries the warning in place of a percentage, and the
+# next one, still in the same step, carries nothing.
+reply:
+  - assert:
+      messages: 2
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo first"
+          description: "Print the first line"
+  - assert:
+      last_tool_result: "(?s)first\\n\\[context is at 100%, use the `context` command to drop or summarize old messages; try `context --help`\\]\\s*$"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo second"
+          description: "Print the second line"
+  - assert:
+      last_tool_result: "(?s)second\\s*$"
+    text: "the warning spoke once"
+actions:
+  - run: ["run", "--json", "watch the window"]
+    write:
+      .servo/config.json: |
+        { "providers": { "mock": { "models": { "scenario": { "context_window": 1 } } } } }
+expect:
+  requests: 3
+  processes:
+    - exit: 0
+      stdout_contains:
+        - the warning spoke once
