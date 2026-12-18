@@ -22,6 +22,18 @@ use async_trait::async_trait;
 use crate::Result;
 use crate::session::SessionHandle;
 
+/// The provider and model a session is asking, as the config names them.
+///
+/// The pair is what a price table is keyed by, so a plugin that prices a request
+/// looks the table up with exactly these two strings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelRef {
+    /// The provider id, as `providers.<id>` in the config.
+    pub provider: String,
+    /// The model id the provider is asked for.
+    pub model: String,
+}
+
 /// One plugin's answer to one point of the loop.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum HookOutcome {
@@ -165,6 +177,14 @@ impl SessionState {
             .store(tokens.unwrap_or(0), Ordering::Relaxed);
     }
 
+    /// Record the model the session asks now, or that it is not known yet.
+    ///
+    /// The host sets it at start and again when a model switch changes it, so a
+    /// hook reads the model the next request goes to.
+    pub fn set_model(&self, model: Option<ModelRef>) {
+        *lock(&self.cells.model) = model;
+    }
+
     /// The context `plugin` is handed for this session.
     ///
     /// The host calls this before every hook, so a plugin that is handed a context
@@ -207,6 +227,12 @@ impl SessionCtx {
     #[must_use]
     pub fn context_window(&self) -> Option<u64> {
         Some(self.state.context_window.load(Ordering::Relaxed)).filter(|tokens| *tokens > 0)
+    }
+
+    /// The provider and model the session asks, when the host has said.
+    #[must_use]
+    pub fn model(&self) -> Option<ModelRef> {
+        lock(&self.state.model).clone()
     }
 
     /// The session the hooks run in, as a command running there would hold it.
@@ -295,6 +321,8 @@ struct StateMap {
     /// The model's context window, shared by every plugin because it is the
     /// session's fact and not any plugin's. Zero is unknown.
     context_window: AtomicU64,
+    /// The model the session asks, shared for the same reason as the window.
+    model: Mutex<Option<ModelRef>>,
     /// The handle a hook may use on its own session, when the host gave one.
     session: Mutex<Option<Arc<dyn SessionHandle>>>,
     /// Where a plugin's warnings go.
@@ -503,6 +531,35 @@ mod tests {
             None,
             "a switch to an unknown window"
         );
+    }
+
+    /// The model belongs to the session too: absent until the host says, replaced
+    /// by a switch, and the same for every plugin's context.
+    #[test]
+    fn every_context_reads_the_model_the_host_last_set() {
+        let state = SessionState::new();
+        let id = SessionId::from("sess_1");
+        let first = state.ctx(&id, "/work".as_ref(), "budgeting");
+        let second = state.ctx(&id, "/work".as_ref(), "context");
+        assert_eq!(first.model(), None, "unknown until the host says");
+
+        let sonnet = ModelRef {
+            provider: "anthropic".to_owned(),
+            model: "sonnet".to_owned(),
+        };
+        state.set_model(Some(sonnet.clone()));
+        assert_eq!(first.model(), Some(sonnet));
+        assert_eq!(second.model().map(|m| m.model), Some("sonnet".to_owned()));
+
+        let local = ModelRef {
+            provider: "local".to_owned(),
+            model: "qwen".to_owned(),
+        };
+        state.set_model(Some(local.clone()));
+        assert_eq!(first.model(), Some(local), "a switch replaces it");
+
+        state.set_model(None);
+        assert_eq!(second.model(), None, "a switch to no known model");
     }
 
     /// A hook has no handle on a session that did not give it one, and a warning

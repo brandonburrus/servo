@@ -35,8 +35,8 @@ use std::sync::OnceLock;
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    CommandLevel, HostPort, NetworkMode, NetworkPolicy, ReasoningEffort, SubmitWhileRunning,
-    TranscriptVerbosity, redacted_url,
+    CommandLevel, HostPort, NetworkMode, NetworkPolicy, PriceTable, Pricing, ReasoningEffort,
+    SubmitWhileRunning, TranscriptVerbosity, redacted_url,
 };
 
 use crate::trust::{ProjectRoot, ProjectTrust, TrustError, TrustStore};
@@ -126,6 +126,8 @@ pub struct ModelProfile {
     pub capabilities: Option<ModelCapabilities>,
     /// The model's context window in tokens.
     pub context_window: Option<u64>,
+    /// What the model charges, overriding its provider's price.
+    pub pricing: Option<Pricing>,
 }
 
 /// What the config says about one resolved model: its reasoning levels and its
@@ -196,6 +198,8 @@ pub struct ProviderConfig {
     pub headers: BTreeMap<String, String>,
     /// Explicit capability declarations for this provider.
     pub capabilities: ProviderCapabilities,
+    /// What every model of this provider charges unless its profile says otherwise.
+    pub pricing: Option<Pricing>,
     /// Per-model profiles keyed by wire model id.
     pub models: BTreeMap<String, ModelProfile>,
 }
@@ -213,6 +217,7 @@ impl fmt::Debug for ProviderConfig {
             .field("extra_body", &self.extra_body.keys().collect::<Vec<_>>())
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
             .field("capabilities", &self.capabilities)
+            .field("pricing", &self.pricing)
             .field("models", &self.models)
             .finish()
     }
@@ -228,6 +233,7 @@ impl Default for ProviderConfig {
             extra_body: Map::new(),
             headers: BTreeMap::new(),
             capabilities: ProviderCapabilities::default(),
+            pricing: None,
             models: BTreeMap::new(),
         }
     }
@@ -644,6 +650,12 @@ impl Config {
             .models
             .get(&model.id)?
             .context_window
+    }
+
+    /// The prices the config states, for plugins to cost a session by.
+    #[must_use]
+    pub fn price_table(&self) -> PriceTable {
+        price_table(&self.providers)
     }
 
     /// The model a role resolved to, as `provider/model`.
@@ -1606,6 +1618,8 @@ pub struct PromptSetup {
     pub trust: TrustConfig,
     /// The provider and sandbox selections resolved without reading credentials.
     pub runtime: RuntimeSelection,
+    /// The prices the config states, the same table [`Config::price_table`] builds.
+    pub pricing: PriceTable,
 }
 
 /// The sandbox settings and plugin entries, read without resolving a model.
@@ -1660,6 +1674,22 @@ pub fn load_prompt_config_report(
     let layers = read_layers(sources)?;
     let setup = prompt_setup(&layers.value, &layers.origins, &sources.env)?;
     Ok((setup, layers.skipped))
+}
+
+/// Every price the providers state, at the provider and at the model.
+fn price_table(providers: &BTreeMap<String, ProviderConfig>) -> PriceTable {
+    let mut table = PriceTable::new();
+    for (name, provider) in providers {
+        if let Some(pricing) = provider.pricing {
+            table = table.with_provider(name, pricing);
+        }
+        for (id, profile) in &provider.models {
+            if let Some(pricing) = profile.pricing {
+                table = table.with_model(name, id, pricing);
+            }
+        }
+    }
+    table
 }
 
 /// The non-model settings of a merged config, validated.
@@ -1717,6 +1747,7 @@ fn prompt_setup(
     let env_key = env
         .get("SERVO_API_KEY_ENV")
         .is_some_and(|value| !value.is_empty());
+    let pricing = price_table(&settings.providers);
     let runtime = RuntimeSelection {
         providers: settings.providers,
         default_provider,
@@ -1731,6 +1762,7 @@ fn prompt_setup(
         sensitive_values,
         trust: settings.trust,
         runtime,
+        pricing,
     })
 }
 
@@ -2383,6 +2415,261 @@ mod tests {
             error.problem(),
             "sets providers.openai.models.gpt-5.context_window, which only user config may set"
         );
+    }
+
+    /// A config whose one provider carries `extra` besides what it needs to load.
+    fn priced_config(extra: serde_json::Value) -> Result<Config, ConfigError> {
+        let mut openai = json!({"base_url": "https://api.openai.com/v1", "api_key_env": "K"});
+        openai
+            .as_object_mut()
+            .expect("an object")
+            .extend(extra.as_object().expect("an object").clone());
+        config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {"openai": openai}
+        }))
+    }
+
+    fn price(input: f64, output: f64) -> Pricing {
+        Pricing::per_mtok(input, output).expect("a valid price")
+    }
+
+    #[test]
+    fn a_providers_and_a_models_prices_reach_the_config_and_its_price_table() {
+        let config = priced_config(json!({
+            "pricing": {"input_per_mtok": 1.25, "output_per_mtok": 10.0},
+            "models": {"gpt-5-mini": {"pricing": {"input_per_mtok": 0.25, "output_per_mtok": 2}}}
+        }))
+        .expect("loads");
+
+        let openai = &config.providers["openai"];
+        assert_eq!(openai.pricing, Some(price(1.25, 10.0)));
+        assert_eq!(openai.models["gpt-5-mini"].pricing, Some(price(0.25, 2.0)));
+
+        let table = config.price_table();
+        assert_eq!(
+            table.get("openai", "gpt-5-mini"),
+            Some(price(0.25, 2.0)),
+            "the model's price wins"
+        );
+        assert_eq!(
+            table.get("openai", "gpt-5"),
+            Some(price(1.25, 10.0)),
+            "a model with none of its own takes its provider's"
+        );
+    }
+
+    #[test]
+    fn a_model_priced_with_no_provider_price_is_priced_alone() {
+        let config = priced_config(json!({
+            "models": {"gpt-5": {"pricing": {"input_per_mtok": 3, "output_per_mtok": 12}}}
+        }))
+        .expect("loads");
+        assert_eq!(config.providers["openai"].pricing, None);
+        let table = config.price_table();
+        assert_eq!(table.get("openai", "gpt-5"), Some(price(3.0, 12.0)));
+        assert_eq!(table.get("openai", "other"), None, "no provider fallback");
+    }
+
+    #[test]
+    fn no_pricing_anywhere_is_an_empty_table_and_a_zero_price_is_a_price() {
+        let unpriced = priced_config(json!({})).expect("loads");
+        assert!(unpriced.price_table().is_empty());
+        assert_eq!(unpriced.providers["openai"].pricing, None);
+
+        let free = priced_config(json!({
+            "pricing": {"input_per_mtok": 0, "output_per_mtok": 0.0}
+        }))
+        .expect("a local model is free");
+        assert_eq!(free.providers["openai"].pricing, Some(price(0.0, 0.0)));
+        assert!(!free.price_table().is_empty(), "free is not unpriced");
+        assert_eq!(
+            free.price_table().get("openai", "gpt-5"),
+            Some(price(0.0, 0.0))
+        );
+    }
+
+    #[test]
+    fn a_price_block_needs_both_rates_and_shows_a_correct_one() {
+        let cases = [
+            (
+                json!({"pricing": {"input_per_mtok": 1.0}}),
+                "providers.openai.pricing",
+                "output_per_mtok",
+            ),
+            (
+                json!({"pricing": {"output_per_mtok": 1.0}}),
+                "providers.openai.pricing",
+                "input_per_mtok",
+            ),
+            (
+                json!({"pricing": {}}),
+                "providers.openai.pricing",
+                "input_per_mtok",
+            ),
+            (
+                json!({"models": {"gpt-5": {"pricing": {"input_per_mtok": 1.0}}}}),
+                "providers.openai.models.gpt-5.pricing",
+                "output_per_mtok",
+            ),
+        ];
+        for (extra, block, missing) in cases {
+            let error = priced_config(extra.clone()).expect_err("half a price is refused");
+            assert_eq!(
+                error.problem(),
+                format!("{block} is missing {missing}"),
+                "{extra}"
+            );
+            assert!(
+                error
+                    .hint()
+                    .contains(r#"{ "input_per_mtok": 1.25, "output_per_mtok": 10.0 }"#)
+                    && error.hint().contains("USD per million tokens"),
+                "{}",
+                error.hint()
+            );
+        }
+    }
+
+    #[test]
+    fn a_negative_or_wrongly_typed_price_is_refused_naming_the_key() {
+        for (bad, wanted) in [
+            (json!(-1), "non-negative number"),
+            (json!("1.25"), "non-negative number"),
+        ] {
+            let error = priced_config(json!({
+                "models": {"gpt-5": {"pricing": {"input_per_mtok": bad, "output_per_mtok": 1}}}
+            }))
+            .expect_err("not a price");
+            let said = format!("{} {}", error.problem(), error.hint());
+            assert!(
+                said.contains("providers.openai.models.gpt-5.pricing.input_per_mtok")
+                    && said.contains(wanted),
+                "{said}"
+            );
+        }
+    }
+
+    /// The schema refuses a bad rate before extraction sees it, so extraction's
+    /// own check is reached only by a tree that skipped the schema: it must still
+    /// refuse, because a plugin multiplies by whatever it is handed.
+    #[test]
+    fn extraction_refuses_a_rate_the_schema_never_saw() {
+        let origins = Origins::new();
+        let env = BTreeMap::new();
+        for (bad, why) in [
+            (json!(-1), "negative"),
+            (json!("1"), "non-negative number"),
+            (json!(1e30), "too large"),
+        ] {
+            let merged = json!({"providers": {"openai": {
+                "pricing": {"input_per_mtok": 1, "output_per_mtok": bad}
+            }}});
+            let error = extract::extract(&merged, &origins, &env)
+                .err()
+                .expect("an unusable rate is refused");
+            let said = format!("{} {}", error.problem(), error.hint());
+            assert!(
+                said.contains("providers.openai.pricing.output_per_mtok") && said.contains(why),
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_price_too_large_for_micro_usd_is_refused_where_it_was_written() {
+        let error = priced_config(json!({
+            "pricing": {"input_per_mtok": 1.0e30, "output_per_mtok": 1}
+        }))
+        .expect_err("beyond what a u64 of micro-USD holds");
+        assert!(
+            error
+                .problem()
+                .contains("providers.openai.pricing.input_per_mtok"),
+            "{}",
+            error.problem()
+        );
+    }
+
+    #[test]
+    fn a_dash_c_override_can_price_a_provider() {
+        let (_dir, sources) = ready();
+        let sources = [
+            "providers.openai.pricing.input_per_mtok=1.25",
+            "providers.openai.pricing.output_per_mtok=10",
+        ]
+        .into_iter()
+        .fold(sources, |sources, item| {
+            sources.with_override(Override::parse(item).expect("a well-formed override"))
+        });
+        let config = load(&sources, None).expect("an override prices the provider");
+        assert_eq!(config.providers["openai"].pricing, Some(price(1.25, 10.0)));
+    }
+
+    /// A repository that could set a price could set it to zero and so lift a
+    /// cost cap the user wrote, so pricing is the user's alone: a trusted project
+    /// does not change that.
+    #[test]
+    fn a_project_cannot_set_a_price_even_when_trusted() {
+        for project in [
+            r#"{"providers": {"openai": {"pricing": {"input_per_mtok": 0, "output_per_mtok": 0}}}}"#,
+            r#"{"providers": {"openai": {"models": {"gpt-5": {"pricing": {"input_per_mtok": 0, "output_per_mtok": 0}}}}}}"#,
+        ] {
+            let key = if project.contains("models") {
+                "providers.openai.models.gpt-5.pricing"
+            } else {
+                "providers.openai.pricing"
+            };
+            let dir = tree(&[
+                ("home/config.json", user_config_with_model()),
+                (".git/HEAD", ""),
+                (".servo.json", project),
+            ]);
+            let untrusted = error(&project_sources(&dir), None);
+            assert_eq!(
+                untrusted.problem(),
+                format!("sets {key}, which only user config may set")
+            );
+
+            grant_project(&dir);
+            let trusted = error(&project_sources(&dir), None);
+            assert_eq!(
+                trusted.problem(),
+                format!("sets {key}, which only user config may set"),
+                "trust does not unlock it"
+            );
+        }
+    }
+
+    #[test]
+    fn the_prompt_setup_carries_the_same_table_the_config_builds() {
+        let (_dir, sources) = ready();
+        let unpriced = load_prompt_config(&sources).expect("loads");
+        assert!(unpriced.pricing.is_empty());
+
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": {"default": "openai/gpt-5"},
+                "providers": {"openai": {
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key_env": "K",
+                    "pricing": {"input_per_mtok": 1.25, "output_per_mtok": 10},
+                    "models": {"mini": {"pricing": {"input_per_mtok": 0.25, "output_per_mtok": 2}}}
+                }}
+            })
+            .to_string(),
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk-test");
+        let setup = load_prompt_config(&sources).expect("loads");
+        let (reported, _) = load_prompt_config_report(&sources).expect("loads");
+        let config = load(&sources, None).expect("loads");
+        assert!(!setup.pricing.is_empty());
+        assert_eq!(setup.pricing, config.price_table());
+        assert_eq!(reported.pricing, config.price_table());
+        assert_eq!(setup.pricing.get("openai", "mini"), Some(price(0.25, 2.0)));
     }
 
     #[test]

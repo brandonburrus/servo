@@ -61,6 +61,8 @@ pub(super) enum Node {
     String,
     /// A JSON number that is a non-negative integer.
     Integer,
+    /// A JSON number that is finite and not negative, whole or not.
+    Number,
     /// A JSON boolean.
     Bool,
     /// An array of strings.
@@ -73,6 +75,12 @@ pub(super) enum Node {
     Map(&'static Node),
 }
 
+/// What a provider or one of its models charges, in USD per million tokens.
+const PRICING: Node = Node::Object(&[
+    ("input_per_mtok", Node::Number),
+    ("output_per_mtok", Node::Number),
+]);
+
 static PROVIDER: Node = Node::Object(&[
     ("api", Node::String),
     ("base_url", Node::String),
@@ -80,6 +88,7 @@ static PROVIDER: Node = Node::Object(&[
     ("api_key_secret", Node::String),
     ("extra_body", Node::OpenObject(&[])),
     ("headers", Node::Map(&Node::String)),
+    ("pricing", PRICING),
     (
         "capabilities",
         Node::Object(&[("reasoning", Node::Object(&[("efforts", Node::Strings)]))]),
@@ -93,6 +102,7 @@ static PROVIDER: Node = Node::Object(&[
             ),
             ("default_reasoning_effort", Node::String),
             ("context_window", Node::Integer),
+            ("pricing", PRICING),
         ])),
     ),
 ]);
@@ -229,7 +239,7 @@ fn locate_in(
             None => return Ok(()),
         },
         Node::Map(inner) => inner,
-        Node::String | Node::Integer | Node::Bool | Node::Strings => {
+        Node::String | Node::Integer | Node::Number | Node::Bool | Node::Strings => {
             return Err(not_a_key(&key[..=depth], &[]));
         }
     };
@@ -399,6 +409,7 @@ fn check_project_security(
                             "api",
                             "headers",
                             "capabilities",
+                            "pricing",
                         ] {
                             if provider.contains_key(key) {
                                 return Err(user_only_error(
@@ -415,6 +426,7 @@ fn check_project_security(
                                         "capabilities",
                                         "default_reasoning_effort",
                                         "context_window",
+                                        "pricing",
                                     ] {
                                         if profile.contains_key(key) {
                                             return Err(user_only_error(
@@ -595,6 +607,13 @@ fn walk(
         Node::Bool => expect(value, path, source, "true or false", Value::is_boolean),
         Node::Integer => expect(value, path, source, "a whole number", |value| {
             value.as_u64().is_some()
+        }),
+        // JSON has no NaN or infinity, but a number is read through `f64` so the
+        // check is stated rather than assumed.
+        Node::Number => expect(value, path, source, "a non-negative number", |value| {
+            value
+                .as_f64()
+                .is_some_and(|number| number.is_finite() && number >= 0.0)
         }),
         Node::Strings => expect(value, path, source, "an array of strings", |value| {
             value
@@ -798,23 +817,31 @@ fn removed_hint(path: &str) -> Option<&'static str> {
             "credential references are planned for F13 / S362; use api_key_env or \
              api_key_secret for now",
         ),
-        "providers" if last == "pricing" => Some(
-            "explicit pricing and model profiles are planned for F12 / S31; models.dev price \
-             inference and caching is planned for F118 / S447",
-        ),
         "providers" if last == "caching" => Some(
             "caching configuration is planned for F102 / S348; model profiles are planned for \
              F12 / F102",
         ),
+        // A model named `pricing` has a profile below it, not a rate block.
+        "providers"
+            if segments.len() >= 4
+                && segments[segments.len() - 2] == "pricing"
+                && segments[segments.len() - 3] != "models" =>
+        {
+            Some(
+                "a pricing block reads only `input_per_mtok` and `output_per_mtok`, in USD per \
+                 million tokens; cache pricing is planned for F102 / S349, and models.dev price \
+                 inference for F118 / S447",
+            )
+        }
         "providers" if segments.contains(&"models") => Some(
             "per-model profiles are planned for F12 / F102, with \
-             default_reasoning_effort owned by F87 / S277 / S278 / S301; explicit pricing for \
-             F12 / S31 and cache pricing for F102 / S349 override models.dev inference \
-             (F118 / S447)",
+             default_reasoning_effort owned by F87 / S277 / S278 / S301; cache pricing for \
+             F102 / S349 overrides models.dev inference (F118 / S447)",
         ),
         _ if last == "pricing" => Some(
-            "explicit pricing is planned for F12 / S31; cache pricing for F102 / S349; \
-             models.dev inference and caching for F118 / S447",
+            "pricing is set per provider and per model: use `providers.<name>.pricing` or \
+             `providers.<name>.models.<id>.pricing`, each with `input_per_mtok` and \
+             `output_per_mtok` in USD per million tokens",
         ),
         _ if last == "api_key" => Some(
             "the key is read from a variable or the keychain; use `api_key_env` or \
@@ -1056,11 +1083,11 @@ mod tests {
 
     #[test]
     fn keys_the_build_defers_say_so_instead_of_only_being_unknown() {
-        let pricing = user(json!({
-            "providers": { "openai": { "pricing": { "input_per_mtok": 1.0 } } }
+        let caching = user(json!({
+            "providers": { "openai": { "caching": { "mode": "auto" } } }
         }))
-        .expect_err("pricing is not read yet");
-        assert!(pricing.hint().contains("F118") || pricing.hint().contains("models.dev"));
+        .expect_err("caching is not read yet");
+        assert!(caching.hint().contains("F102"), "{}", caching.hint());
 
         let executor = user(json!({ "executor": "local" })).expect_err("renamed");
         assert!(executor.hint().contains("sandbox.mode"));
@@ -1073,6 +1100,144 @@ mod tests {
         }))
         .expect_err("a literal key is never allowed");
         assert!(literal.hint().contains("api_key_env"));
+    }
+
+    #[test]
+    fn pricing_is_read_for_a_provider_and_for_a_model() {
+        user(json!({
+            "providers": {
+                "openai": {
+                    "pricing": { "input_per_mtok": 1.25, "output_per_mtok": 10.0 },
+                    "models": {
+                        "gpt-5": { "pricing": { "input_per_mtok": 0, "output_per_mtok": 0.5 } }
+                    }
+                }
+            }
+        }))
+        .expect("both levels take the two rates, and zero is a rate");
+
+        for key in [
+            "providers.openai.pricing",
+            "providers.openai.pricing.input_per_mtok",
+            r#"providers.openai.models."gpt-5".pricing.output_per_mtok"#,
+        ] {
+            assert_eq!(located(key).unwrap(), KeyOwner::Core, "{key}");
+        }
+    }
+
+    #[test]
+    fn a_price_must_be_a_non_negative_number() {
+        for bad in [
+            json!(-0.5),
+            json!(-1),
+            json!("1.25"),
+            json!("NaN"),
+            json!(true),
+            json!(null),
+            json!([1]),
+            json!({}),
+        ] {
+            for config in [
+                json!({"providers": {"openai": {"pricing": {"input_per_mtok": bad.clone()}}}}),
+                json!({"providers": {"openai": {"models": {"m": {"pricing": {"output_per_mtok": bad.clone()}}}}}}),
+            ] {
+                let error = user(config).expect_err("not a price");
+                assert!(
+                    error.hint().ends_with("as a non-negative number"),
+                    "{bad}: {}",
+                    error.hint()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_rate_is_a_leaf_and_a_pricing_block_takes_only_the_two_rates() {
+        let leaf = located("providers.openai.pricing.input_per_mtok.deeper").unwrap_err();
+        assert_eq!(
+            leaf.problem(),
+            "`providers.openai.pricing.input_per_mtok.deeper` is not a key this build reads"
+        );
+
+        let provider = user(json!({
+            "providers": { "openai": { "pricing": { "cache_read_per_mtok": 0.1 } } }
+        }))
+        .expect_err("cache pricing is not read");
+        assert_eq!(
+            provider.problem(),
+            "sets providers.openai.pricing.cache_read_per_mtok, which this build does not read"
+        );
+        assert!(
+            provider.hint().contains("input_per_mtok")
+                && provider.hint().contains("output_per_mtok"),
+            "{}",
+            provider.hint()
+        );
+
+        let model = user(json!({
+            "providers": { "openai": { "models": { "m": { "pricing": { "cached": 1 } } } } }
+        }))
+        .expect_err("a model's pricing block takes the same two rates");
+        assert!(
+            model.hint().contains("input_per_mtok") && model.hint().contains("output_per_mtok"),
+            "{}",
+            model.hint()
+        );
+    }
+
+    #[test]
+    fn a_model_key_this_build_does_not_read_no_longer_says_pricing_is_planned() {
+        let error = user(json!({
+            "providers": { "openai": { "models": { "m": { "nickname": "x" } } } }
+        }))
+        .expect_err("not a model key");
+        assert!(!error.hint().contains("S31"), "{}", error.hint());
+    }
+
+    /// A model whose id happens to be `pricing` still has a profile, not a rate block.
+    #[test]
+    fn a_model_named_pricing_gets_the_model_hint_not_the_rate_hint() {
+        let error = user(json!({
+            "providers": { "openai": { "models": { "pricing": { "nickname": "x" } } } }
+        }))
+        .expect_err("not a model key");
+        assert!(!error.hint().contains("input_per_mtok"), "{}", error.hint());
+    }
+
+    #[test]
+    fn pricing_outside_a_provider_points_at_where_it_lives() {
+        let error = user(json!({ "model": { "pricing": { "input_per_mtok": 1.0 } } }))
+            .expect_err("pricing is a provider and model key");
+        assert!(
+            error.hint().contains("providers.<name>.pricing")
+                && error
+                    .hint()
+                    .contains("providers.<name>.models.<id>.pricing"),
+            "{}",
+            error.hint()
+        );
+    }
+
+    /// A repository that could set a price could set it to zero and so lift a cost
+    /// cap the user wrote, so pricing is the user's alone, trusted project or not.
+    #[test]
+    fn a_project_file_may_not_set_pricing_at_either_level() {
+        for (config, key) in [
+            (
+                json!({"providers": {"openai": {"pricing": {"input_per_mtok": 0, "output_per_mtok": 0}}}}),
+                "providers.openai.pricing",
+            ),
+            (
+                json!({"providers": {"openai": {"models": {"gpt-5": {"pricing": {"input_per_mtok": 0, "output_per_mtok": 0}}}}}}),
+                "providers.openai.models.gpt-5.pricing",
+            ),
+        ] {
+            let error = check(config).expect_err("project pricing is forbidden");
+            assert_eq!(
+                error.problem(),
+                format!("sets {key}, which only user config may set")
+            );
+        }
     }
 
     #[test]

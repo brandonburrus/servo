@@ -1004,9 +1004,11 @@ impl Session {
         self.sync_context();
     }
 
-    /// Tell the hooks the model's window and publish the context a command can
-    /// read, as the transcript stands now.
+    /// Tell the hooks the model and its window and publish the context a command
+    /// can read, as the transcript stands now.
     fn sync_context(&self) {
+        self.hooks
+            .set_model(&self.settings.provider, &self.settings.model);
         self.hooks
             .set_context_window(self.settings.reasoning.context_window);
         if let Some(shared) = &self.context_share {
@@ -2992,6 +2994,7 @@ fn chain_for(settings: &SessionSettings, emitter: Emitter) -> HookChain {
         PathBuf::from(&settings.cwd),
         emitter,
     );
+    chain.set_model(&settings.provider, &settings.model);
     chain.set_context_window(settings.reasoning.context_window);
     chain
 }
@@ -10475,6 +10478,64 @@ mod tests {
             .expect("turn");
 
         assert_eq!(*seen.lock().unwrap(), [Some(100), Some(300)]);
+    }
+
+    /// Reads the model a hook's context carries and writes it down.
+    struct ModelProbe(Arc<Mutex<Vec<Option<servo_agent_sdk::ModelRef>>>>);
+
+    #[async_trait]
+    impl servo_agent_sdk::Hook for ModelProbe {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            servo_agent_sdk::HookPoint::UserMessage
+        }
+
+        async fn call(
+            &self,
+            _event: &mut servo_agent_sdk::HookEvent<'_>,
+            ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            self.0.lock().unwrap().push(ctx.model());
+            Ok(servo_agent_sdk::HookOutcome::Continue)
+        }
+    }
+
+    /// A hook reads the provider and model the session asks now: the ones it
+    /// started on, then the ones it switched to.
+    #[tokio::test]
+    async fn a_hook_reads_the_provider_and_model_the_session_asks_now() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let provider = Plays::new([saying("one", FinishReason::STOP)]);
+        let switched = Plays::new([saying("two", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+            "probe",
+            Arc::new(ModelProbe(Arc::clone(&seen))),
+        )];
+        set.providers = Some(Arc::new(WindowModels(switched)));
+        let mut session = session_with_settings(&cwd, &keeps, set, provider);
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("turn");
+        session.set_model("beta/b").expect("a switch");
+        session
+            .send("second", &CancellationToken::new())
+            .await
+            .expect("turn");
+
+        let model = |provider: &str, model: &str| {
+            Some(servo_agent_sdk::ModelRef {
+                provider: provider.to_owned(),
+                model: model.to_owned(),
+            })
+        };
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [model("test", "test"), model("beta", "b")]
+        );
     }
 
     /// A host whose summarizer role is one scripted provider.

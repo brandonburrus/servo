@@ -16,8 +16,8 @@ use std::sync::{Arc, OnceLock};
 use serde_json::Map;
 use servo_agent_core::{CorePlugin, PluginError, PluginSet, Sources, admin};
 use servo_agent_sdk::{
-    Frontend, Manifest, Plugin, PluginConfig, PluginListing, PluginToggle, RegisteredSlashCommand,
-    Registry, Result, SlashCommand,
+    Frontend, Manifest, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable,
+    RegisteredSlashCommand, Registry, Result, SlashCommand,
 };
 
 use crate::args::Fail;
@@ -360,7 +360,7 @@ pub(crate) fn load_unvalidated(
         &setup.plugins,
         REQUIRED,
         program(),
-        &crate::app::host_context(sources),
+        &crate::app::host_context(sources).with_pricing(setup.pricing.clone()),
     )
 }
 
@@ -370,7 +370,13 @@ pub(crate) fn load_set(
     sources: &Sources,
     enabling: bool,
 ) -> Result<PluginSet, PluginError> {
-    load_settings(&setup.plugins, &setup.runtime, sources, enabling)
+    load_settings(
+        &setup.plugins,
+        &setup.runtime,
+        &setup.pricing,
+        sources,
+        enabling,
+    )
 }
 
 /// Check plugin settings a config edit would produce: every plugin's own
@@ -385,9 +391,10 @@ pub(crate) fn load_set(
 pub(crate) fn check_settings(
     settings: &servo_agent_core::PluginSettings,
     runtime: &servo_agent_core::RuntimeSelection,
+    pricing: &PriceTable,
     sources: &Sources,
 ) -> Result<(), PluginError> {
-    let set = load_settings(settings, runtime, sources, false)?;
+    let set = load_settings(settings, runtime, pricing, sources, false)?;
     match runtime.stored_key(None) {
         Some(key) if set.contributions().secret_stores().is_empty() => Err(PluginError::new(
             format!(
@@ -410,6 +417,7 @@ pub(crate) fn check_settings(
 fn load_settings(
     settings: &servo_agent_core::PluginSettings,
     runtime: &servo_agent_core::RuntimeSelection,
+    pricing: &PriceTable,
     sources: &Sources,
     enabling: bool,
 ) -> Result<PluginSet, PluginError> {
@@ -418,7 +426,7 @@ fn load_settings(
     } else {
         PluginSet::load_for_administration_in
     };
-    let host = crate::app::host_context(sources);
+    let host = crate::app::host_context(sources).with_pricing(pricing.clone());
     let set = load(&builtins(), settings, REQUIRED, program(), &host)?;
     set.validate_runtime(runtime)?;
     Ok(set)
@@ -458,7 +466,7 @@ pub(crate) fn validate_candidate(
             .or_default()
             .insert("disabled".to_owned(), serde_json::Value::Bool(true));
     }
-    load_settings(&settings, &setup.runtime, sources, enabled).map(|_| ())
+    load_settings(&settings, &setup.runtime, &setup.pricing, sources, enabled).map(|_| ())
 }
 
 fn toggle_json(toggle: &PluginToggle) -> String {

@@ -31,6 +31,7 @@ mod hooks;
 mod manager;
 mod manifest;
 mod plugin;
+mod pricing;
 #[cfg(unix)]
 mod process;
 mod prompt;
@@ -63,8 +64,8 @@ pub use frontend::{
     SubmitWhileRunning, TranscriptVerbosity,
 };
 pub use hooks::{
-    BashCall, BashOutput, EndReason, Hook, HookEvent, HookOutcome, RegisteredHook, SessionCtx,
-    SessionState, WarnFn,
+    BashCall, BashOutput, EndReason, Hook, HookEvent, HookOutcome, ModelRef, RegisteredHook,
+    SessionCtx, SessionState, WarnFn,
 };
 pub use manager::{
     CreateOpts, ForkOpts, Forked, ListFilter, Listing, Opened, Presentation, ResumeOpts,
@@ -78,6 +79,7 @@ pub use plugin::{
     RegisteredFrontend, RegisteredPrompt, RegisteredProvider, RegisteredRedactor,
     RegisteredSecretStore, RegisteredSlashCommand, Registry,
 };
+pub use pricing::{PriceTable, Pricing, PricingError};
 #[cfg(unix)]
 pub use process::ProcessExecutor;
 pub use prompt::PromptContribution;
