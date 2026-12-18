@@ -45,7 +45,7 @@ sequenceDiagram
 
 `servo-agent-core` loads the composition root's static list (`PluginSet::load`); it does not know which plugins a surface links. In order, and stopping at the first failure with an `error:` plus `hint:` pair:
 
-1. **Manifests, before anything registers.** The id matches the rule above, no two plugins share an id, and `api_version` equals `servo_plugin_api::API_VERSION`. This is checked for the whole list first so a broken build reports the problem rather than a registration side effect.
+1. **Manifests, before anything registers.** The id matches the rule above (underscore-joined words, because it is a top-level config key; command names, slash names, and frontend ids stay hyphenated because they are typed, per [ADR-0018](../adr/0018-underscore-config-keys-and-plugin-ids.md)), no two plugins share an id, and `api_version` equals `servo_plugin_api::API_VERSION`. This is checked for the whole list first so a broken build reports the problem rather than a registration side effect.
 2. **Top-level `<id>` names an installed plugin.** A top-level config entry for an id this build does not have is an error, not a no-op: silently ignoring it would make `jobs.disabled` look applied in a build without `jobs`, and the setting would seem to take effect the moment the plugin was linked in. Core roots are not plugin ids and collide rather than shadowing core settings.
 3. **The enabled set.** `<id>.disabled: true` drops the plugin before it is asked to register for a session. The loads that administer a config (`servo plugin ls|disable`, `/plugin ls|disable`) ask a disabled one to register into a registry that is thrown away, only to learn whether it owns a frontend and so takes a new surface to change. Plugin entries in project config require a project trust grant (`F37`, [ADR-0017](../adr/0017-project-trust-store.md)); TUI presentation keys are the exception and extract to the core TUI config rather than the plugin. Host-owned `disabled` and `hook_timeout_s` remain user-only even for a trusted project. Every build marks a required set, and disabling one of those is an error rather than a silent no-op: `servo-agent-core` cannot start a session, and the headless surface is what `servo run` is.
 4. **Registration, in static list order.** An `Err` from `register` names the plugin and its settings key, and startup stops: a plugin that cannot configure itself is a plugin that would misbehave quietly.
@@ -56,7 +56,7 @@ The enabled ids and versions, in load order, are recorded in `session.created` s
 
 ```rust
 pub struct Manifest {
-    pub id: &'static str,              // ^[a-z][a-z0-9]*(-[a-z0-9]+)*$, 2-32 chars, unique
+    pub id: &'static str,              // ^[a-z][a-z0-9]*(_[a-z0-9]+)*$, 2-32 chars, unique
     pub version: &'static str,         // semver of the plugin
     pub api_version: u32,              // servo-agent-sdk major it targets
     pub description: &'static str,
@@ -436,7 +436,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `jobs` | servo-agent-plugin-jobs | `job` command, `SessionEnd` hook (kills jobs) |
 | `secrets` | servo-agent-plugin-secrets | OS keychain `SecretStore`, `Redactor`, `SessionStart`/`UserMessage`/`ModelRequest`/`ToolAfter` redaction hooks |
 | `sandbox` | servo-agent-plugin-sandbox | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker and denial audit (escalation hook planned `F36`) |
-| `agent-files` | servo-plugin-agent-files | Prompt contribution |
+| `context_files` | servo-agent-plugin-context-files | Prompt contributions `context_files.files` and `context_files.rules`; `ToolBefore`/`ToolAfter` hooks attaching nested context files and glob rules |
 | `skills` | servo-plugin-skills | `skill` command, per-skill index lines via a prompt contribution |
 | `mcp` | servo-plugin-mcp | `mcp-<server>` commands |
 | `context` | servo-plugin-context | `context` command, `core.edits` context policy, meter `ToolAfter` hook |

@@ -223,9 +223,18 @@ The setting arrives with background jobs (`F33`).
 
   Both files parse with the same strict JSONC parser as config. Config never points
   outside these fixed user locations.
+- **Config keys and plugin ids use underscores.** Every config key is lower-case
+  words joined by underscores (`api_key_env`, `hook_timeout_s`, `read_nested`), and a
+  plugin id is a top-level config key, so it follows the same rule
+  (`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`, 2-32 characters; `context_files`, never
+  `context-files`). Command names, slash names, and frontend ids stay hyphenated
+  (`mcp-<server>`, `/quit`) because a person types them on a command line rather
+  than configuring them. Crate and directory names stay kebab-case as Cargo
+  requires (`servo-agent-plugin-context-files`). See
+  [ADR-0018](../adr/0018-underscore-config-keys-and-plugin-ids.md).
 - **Plugins and built-ins are top-level entries.** Each entry is keyed by plugin id
   directly at the root: `jobs`, `secrets`, `mcp`, `budgeting`, `context`, `compaction`, `hooks`,
-  `agent-files`, or an external `<id>`. There is no `plugin`/`plugins` wrapper and
+  `context_files`, or an external `<id>`. There is no `plugin`/`plugins` wrapper and
   no `external` marker; an external plugin entry uses host-owned `command` and
   `args` directly once the subprocess host exists (`F53`/`S142`), and until then an
   entry setting either field is rejected with a hint naming that ownership. Core
@@ -383,7 +392,14 @@ owning roadmap item; they are not accepted early.
   "context": {},
   "compaction": { "auto": false, "auto_threshold_percent": 80 },
   "hooks": { "handlers": [] },
-  "agent-files": { "files": [], "nested": true },
+  "context_files": {
+    // Replaces the default list when set; paths are relative to the workspace root.
+    "files": ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"],
+    "read_nested": true,
+    // Cursor-style *.mdc rules (S456) and Copilot-style *.instructions.md (S442).
+    "rule_files": { "enabled": true, "directories": [".cursor/rules"] },
+    "instruction_files": { "enabled": true, "directories": [".github/instructions"] }
+  },
   "mcp": { "servers": [] },
 
   // An external plugin uses host-owned command/args directly; no wrapper.
@@ -414,7 +430,10 @@ Future domains, owned by existing roadmap slices, are:
   means unbounded) and `budgeting.reminder`, `compaction.auto` (default `false`)
   with `compaction.auto_threshold_percent` (integer 1–100, default `80`, percentage
   of the resolved model's context window, used only when `auto` is true),
-  `hooks.handlers`, `agent-files.files` / `agent-files.nested`, MCP servers, and
+  `hooks.handlers`, `context_files.files`, `context_files.read_nested`,
+  `context_files.rule_files`, and `context_files.instruction_files` (`F48`; unknown
+  keys are refused, `directories` replaces its default list, each directory is
+  scanned recursively, and a missing directory is not an error), MCP servers, and
   external plugins declared directly with `command` and `args` (`F53`/`S142`,
   rejected until the subprocess host exists).
 - **TUI** (`F76`/`F114`/`F117`): dedicated `~/.servo/keybinds.json`, theme files in

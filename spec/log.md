@@ -2,6 +2,19 @@
 
 ## 2026-12-17
 
+- Renamed `F48` to "Context files" and specified the `context_files` plugin: the
+  top-level config entry replaces `agent-files`, the default root files gain
+  `CONTEXT.md`, `nested` becomes `read_nested`, `S442` moves under
+  `context_files.instruction_files`, and new `S456` adds Cursor-style `*.mdc`
+  rule files under `context_files.rule_files` in four modes (always, glob,
+  described, manual). Context files load even when project trust is declined.
+- Made config keys and plugin ids underscore-joined
+  ([ADR-0018](adr/0018-underscore-config-keys-and-plugin-ids.md)): the id shape
+  in `Manifest::is_valid_id` is a breaking SDK contract change that affected no
+  shipped id; command, slash, and frontend names stay hyphenated.
+- Made `servo-agent-plugin-context-files` the seventh published crate
+  ([ADR-0019](adr/0019-publish-the-context-files-plugin.md)), between
+  `servo-agent-plugin-sandbox` and `servo-agent` in the publish order.
 - Tightened the roadmap's wording without changing any ID, status, or
   dependency: the preamble became a short reading guide, and the long delivered
   slices keep their contract and drop rationale that `DESIGN.md` and the
