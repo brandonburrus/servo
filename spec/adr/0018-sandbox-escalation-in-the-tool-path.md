@@ -45,8 +45,8 @@ far the stream has to be read. Entries that are not exactly a header line and
 the tag line are dropped, so a file name cannot forge one.
 
 **Two grants are offered.** The narrow one adds the denied path's folder (the
-path itself when the folder is the home directory, holds it, or is `/`) or
-network access for
+path itself when the folder holds the home directory, a protected path, or a
+writable root) or network access for
 that run, and never lifts a protected path, a write-denied path, or a deny rule.
 The other runs the command with no sandbox. The headless `always` policy grants
 only the narrow one.

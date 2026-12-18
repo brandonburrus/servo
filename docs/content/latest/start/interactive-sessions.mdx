@@ -58,10 +58,12 @@ Lines that start with `/` control the terminal interface itself instead of reach
 ## Approve a refused command
 
 When a command fails because the sandbox refused something, a question replaces
-the prompt and lists what was refused. `Deny` is selected. Move with `j` and `k`
-or the arrow keys and choose with `Enter` or `Space`: allow the named access for
-one more run, run the command once without the sandbox, or deny it. The whole
-command runs again. `Esc` denies, and `Ctrl+C` interrupts the turn. See
+the prompt and lists what was refused. `Deny` is selected. Move with the arrow
+keys and choose with `Enter`: allow the named access for one more run, run the
+command once without the sandbox, or deny it. Letters and `Space` do nothing,
+and `Enter` is ignored for the first half second, so typing cannot approve
+anything by accident. The whole command runs again. `Esc` denies, and `Ctrl+C`
+interrupts the turn. See
 [Sandboxing](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command).
 
 ## Resume a session

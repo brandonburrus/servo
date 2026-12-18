@@ -151,7 +151,9 @@ second run was given.
 The narrow choice adds only what the refusals call for:
 
 - A refused write makes the folder holding that path writable. When that folder
-  is your home directory, contains it, or is `/`, only the path itself is added.
+  is your home directory or holds it, a protected path, or a directory the sandbox
+  already allows writes to (such as the workspace or `/private/tmp`), only the
+  path itself is added. A path that holds any of those is never offered.
 - With `network.mode` set to `off`, a refused connection or host name lookup
   opens the network for that run.
 - In `allowlist` mode, the destinations the egress broker refused are added for
