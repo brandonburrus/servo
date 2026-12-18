@@ -51,7 +51,9 @@ pub(crate) struct Opening {
     pub(crate) left_behind: Vec<Reaped>,
     /// Whether this run may rewrite the file those verdicts were written to.
     pub(crate) rewrite: bool,
-    /// Whether the pass left a record it could not settle.
+    /// Whether the pass left a record of its own that it could not settle, or could
+    /// not list the sessions it started, so what they left running was not looked
+    /// for. Each session below says for itself whether it was settled.
     pub(crate) unsettled: bool,
     /// What the reconciliation could not do, one bare message each.
     ///
@@ -68,12 +70,13 @@ pub(crate) struct Opening {
     /// line like this can be seen without wrecking its layout.
     pub(crate) skipped: Vec<String>,
     /// The sessions below the one being resumed, with what they left running
-    /// already stopped, and held until the resume has written what was found.
+    /// already stopped. Those whose log was read are held locked until the resume
+    /// has written what was found; the rest are only reported.
     pub(crate) descendants: Vec<DescendantOpen>,
 }
 
-/// A session below the one being resumed: what it left running is stopped, and its
-/// log is read and locked until the resume has recorded it.
+/// A session below the one being resumed: what it left running is stopped, and when
+/// its log could be read it is locked until the resume has recorded it.
 ///
 /// A session killed inside a command that started a child leaves the child's own
 /// commands running and its turn open, and the child is a directory of its own with
@@ -85,15 +88,17 @@ pub(crate) struct Opening {
 pub(crate) struct DescendantOpen {
     id: SessionId,
     /// The session, read and locked. `None` when it could not be: another process
-    /// holds it, or its log would not read. Either way there is nothing here to
-    /// repair, and what was found is still reported.
+    /// holds it, it could not be opened, or its log would not read (the lock goes
+    /// back with the failed read). Either way there is nothing here to repair, and
+    /// what was found is still reported.
     open: Option<Arc<OpenSession>>,
     /// What became of the process groups this session left running.
     reaped: Vec<Reaped>,
     /// Whether this run may rewrite the file those verdicts were read from.
     rewrite: bool,
-    /// Whether this session left something it could not settle, or could not be
-    /// reached.
+    /// Whether work it left running may still be: a record in its `run/` could not
+    /// be settled, it could not be reached or its log read, or the sessions it
+    /// started could not be listed.
     unsettled: bool,
     /// Whether its last turn was open: it was running when the servo died.
     interrupted: bool,
@@ -155,8 +160,9 @@ impl DescendantOpen {
 /// What stopping and reading the sessions below one found.
 struct Below {
     nodes: Vec<DescendantOpen>,
-    /// The log that names the children could not be read, so what they left
-    /// running is not known.
+    /// The children could not be listed: the log that names them could not be
+    /// read, or they would sit deeper than any session can start. Either way what
+    /// they left running is not known.
     unlisted: bool,
 }
 
@@ -169,8 +175,11 @@ const DEEPEST: usize = 255;
 ///
 /// Each one is locked without waiting, its own `run/` is settled the way the
 /// resumed session's was, and then its log is read for whether its turn was open.
-/// Held, they stay locked until [`settle_descendants`] has closed their logs, so no
-/// other process can open one between the stop and the repair.
+/// A session whose log was read stays locked until [`settle_descendants`] has
+/// closed it, or the resume has given up on closing it, so no other process can
+/// open it between the stop and the repair. One whose log will not read, or that
+/// was never started, gives its lock back as soon as that read fails: there is no
+/// log to close.
 ///
 /// Every refusal has a fixed answer. A session another process holds is that
 /// process's to settle, and so is everything below it: it is not touched, and it
@@ -544,7 +553,8 @@ pub(crate) struct Request {
     pub(crate) left_behind: Vec<Reaped>,
     pub(crate) rewrite: bool,
     pub(crate) unsettled: bool,
-    /// The sessions below the one being resumed, held until it has said what it found.
+    /// The sessions below the one being resumed: those whose log was read are held
+    /// locked until it has said what it found.
     pub(crate) descendants: Vec<DescendantOpen>,
     /// What the request carries besides the prompt, such as a streamed reply.
     pub(crate) params: Map<String, Value>,

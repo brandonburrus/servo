@@ -453,9 +453,10 @@ impl Identity {
 pub struct ResumeFindings {
     /// What became of the process groups this session itself left running.
     pub left_behind: Vec<Reaped>,
-    /// At least one record of its own could not be settled, which leaves the
-    /// turn's command possibly running whatever `left_behind` says about the
-    /// others.
+    /// At least one record of its own could not be settled, or the sessions it
+    /// started could not be listed so what they left running was not looked for.
+    /// Either leaves the turn's command possibly running whatever `left_behind`
+    /// says about the others.
     pub unsettled: bool,
     /// The sessions it started, each with what the opening found of it, which the
     /// resume records against the session it settled them for.

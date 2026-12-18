@@ -389,18 +389,6 @@ impl SessionStore {
         self.lock_only(id)?.into_session()
     }
 
-    /// Take the lock on an existing session and hold nothing but its directory.
-    ///
-    /// One step further back than [`SessionStore::open_locked`]: neither the
-    /// index nor the log is read, so this succeeds for a session whose
-    /// `meta.json` is missing and whose log cannot be parsed. That is what a
-    /// resume needs, because the command a killed servo left running is
-    /// recorded in `run/` and is settled before anything is read: failing the
-    /// resume on an unreadable log first would leave that command's process
-    /// group running against the workspace the new session is about to use.
-    ///
-    /// [`LockedDir::into_session`] is the read that follows, on this same lock,
-    /// and it is the one that can fail on the index or the log.
     /// A session's committed events, read without its lock.
     ///
     /// A reader that must not disturb what it is reading from — a resume of a
@@ -465,6 +453,18 @@ impl SessionStore {
         Ok(children)
     }
 
+    /// Take the lock on an existing session and hold nothing but its directory.
+    ///
+    /// One step further back than [`SessionStore::open_locked`]: neither the
+    /// index nor the log is read, so this succeeds for a session whose
+    /// `meta.json` is missing and whose log cannot be parsed. That is what a
+    /// resume needs, because the command a killed servo left running is
+    /// recorded in `run/` and is settled before anything is read: failing the
+    /// resume on an unreadable log first would leave that command's process
+    /// group running against the workspace the new session is about to use.
+    ///
+    /// [`LockedDir::into_session`] is the read that follows, on this same lock,
+    /// and it is the one that can fail on the index or the log.
     pub fn lock_only(&self, id: &SessionId) -> Result<LockedDir, StoreError> {
         let dir = self.dir(id)?;
         if !dir.is_dir() {

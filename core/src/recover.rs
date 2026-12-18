@@ -97,9 +97,10 @@ pub struct Descendant {
     pub interrupted: bool,
     /// What became of the process groups this session itself left running.
     pub reaped: Vec<Reaped>,
-    /// This session could not be settled: a record in its `run/` could not be, or
-    /// another process holds it, or its log could not be read. Whatever it was
-    /// running may still be.
+    /// This session could not be settled, so work it left running may still be: a
+    /// record in its `run/` could not be settled, another process holds it or it
+    /// could not be opened, its log could not be read, or the sessions it started
+    /// could not be listed.
     pub unsettled: bool,
     /// The sessions it started, each with the same account.
     pub children: Vec<Descendant>,
