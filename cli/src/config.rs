@@ -116,7 +116,7 @@ pub(crate) fn set(
 ) -> Result<ConfigChange, Fail> {
     let path = servo_agent_core::parse_config_key(key)?;
     let value = servo_agent_core::parse_config_value(value);
-    if let Some(id) = plugin_switch(&path)? {
+    if let Some(id) = plugin_switch(&path) {
         let Value::Bool(disabled) = value else {
             return Err(Fail::new(
                 format!("`{id}.disabled` takes `true` or `false`, not {value}"),
@@ -139,7 +139,7 @@ pub(crate) fn unset(
     toggle: impl FnOnce(&str, bool) -> Result<PluginToggle, Fail>,
 ) -> Result<ConfigChange, Fail> {
     let path = servo_agent_core::parse_config_key(key)?;
-    if let Some(id) = plugin_switch(&path)? {
+    if let Some(id) = plugin_switch(&path) {
         return toggle(&id, true).map(|toggled| switched(&path, toggled));
     }
     let user = servo_agent_core::read_user_config(sources)?;
@@ -318,10 +318,10 @@ fn write_draft(draft: &Path, text: &str) -> Result<(), Fail> {
 }
 
 /// The id of the installed plugin whose `disabled` switch `key` names.
-fn plugin_switch(key: &[String]) -> Result<Option<String>, Fail> {
+fn plugin_switch(key: &[String]) -> Option<String> {
     match key {
-        [id, field] if field == "disabled" && installed(id) => Ok(Some(id.clone())),
-        _ => Ok(None),
+        [id, field] if field == "disabled" && installed(id) => Some(id.clone()),
+        _ => None,
     }
 }
 
