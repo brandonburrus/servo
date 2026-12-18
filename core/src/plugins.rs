@@ -348,7 +348,7 @@ impl PluginSet {
                     .collect();
                 let hint = if api == "messages" {
                     "the Anthropic-compatible `messages` encoder is planned with the Anthropic \
-                     provider plugin (F13 / S361); this build implements chat_completions only"
+                     provider plugin (F9 / S23); this build implements chat_completions only"
                         .to_owned()
                 } else if known.is_empty() {
                     "no provider plugins are enabled".to_owned()
@@ -3088,7 +3088,7 @@ mod tests {
         assert!(
             bad_api.problem().contains("`x`")
                 && bad_api.problem().contains("`messages`")
-                && bad_api.hint().contains("F13"),
+                && bad_api.hint().contains("F9 / S23"),
             "{bad_api}"
         );
         let bad_executor = set
