@@ -642,6 +642,7 @@ mod tests {
                 system_prompt_sha256: prompt_hash.clone(),
                 system_prompt_blob: BlobRef::new(format!("sha256:{prompt_hash}")),
                 reasoning_effort: None,
+                forked_from: None,
             });
             open.write_blob(PROMPT.as_bytes()).expect("the prompt");
             Self {

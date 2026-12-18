@@ -560,6 +560,20 @@ impl Default for LoggingConfig {
     }
 }
 
+/// Session behavior settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionConfig {
+    /// Whether a new session is titled from its first message by the summarizer
+    /// role. On unless `session.auto_title` says otherwise.
+    pub auto_title: bool,
+}
+
+impl Default for SessionConfig {
+    fn default() -> Self {
+        Self { auto_title: true }
+    }
+}
+
 /// What the TUI does after the user declines to trust a project.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TrustDenyBehavior {
@@ -633,6 +647,8 @@ pub struct Config {
     pub telemetry: TelemetryConfig,
     /// Local diagnostic log settings.
     pub logging: LoggingConfig,
+    /// How a session behaves: whether it is titled from its first message.
+    pub session: SessionConfig,
     /// User-only project-trust preferences.
     pub trust: TrustConfig,
     /// The context windows the models.dev cache knows, read from the servo home.
@@ -693,6 +709,29 @@ impl Config {
             .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()));
         let model = model::resolve(spec, &providers, env_provides, source)?;
         let endpoint = extract::endpoint_for(&model.provider, &mut providers, env, true)?;
+        Ok((model, endpoint))
+    }
+
+    /// The model a role resolved to and the endpoint it is served from.
+    ///
+    /// A role that lands on the provider the session's own model uses is served
+    /// from the same endpoint, overrides included. One on another provider keeps
+    /// its provider's endpoint and key source: `SERVO_BASE_URL` and
+    /// `SERVO_API_KEY_ENV` describe the default role, and sending another
+    /// provider's request to that address with that key would be a leak.
+    pub fn resolve_role(
+        &self,
+        role: servo_agent_sdk::ModelRole,
+        env: &BTreeMap<String, String>,
+    ) -> Result<(ResolvedModel, Endpoint), ConfigError> {
+        let model = match role {
+            servo_agent_sdk::ModelRole::Default => &self.model_roles.default,
+            servo_agent_sdk::ModelRole::Summarizer => &self.model_roles.summarizer,
+        }
+        .clone();
+        let overrides = model.provider == self.model.provider;
+        let mut providers = self.providers.clone();
+        let endpoint = extract::endpoint_for(&model.provider, &mut providers, env, overrides)?;
         Ok((model, endpoint))
     }
 
@@ -1112,6 +1151,7 @@ pub fn load_with_report(
             plugins: settings.plugins,
             telemetry: settings.telemetry,
             logging: settings.logging,
+            session: settings.session,
             trust: settings.trust,
             context_windows: sources
                 .servo_home()
@@ -1776,6 +1816,17 @@ mod tests {
         load(&sources, None)
     }
 
+    /// [`config_from`], with every variable a provider's key names set.
+    fn config_with_keys(value: serde_json::Value, names: &[&str]) -> Result<Config, ConfigError> {
+        let dir = tree(&[("home/config.json", &value.to_string())]);
+        let mut sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        for name in names {
+            sources = sources.with_env(name, "sk-test");
+        }
+        load(&sources, None)
+    }
+
     #[test]
     fn reasoning_profile_inherits_provider_levels_and_model_default() {
         let config = config_from(json!({
@@ -1833,6 +1884,83 @@ mod tests {
         assert_eq!(
             unset.role_selector(servo_agent_sdk::ModelRole::Summarizer),
             "openai/gpt-5",
+            "an unset summarizer is the default model"
+        );
+    }
+
+    /// The summarizer on the provider the default model uses is served from the
+    /// endpoint the overrides gave that provider; on another provider it keeps its
+    /// own, because `SERVO_BASE_URL` describes the default role and a request for
+    /// another provider's model sent there would carry the wrong key.
+    #[test]
+    fn a_role_on_another_provider_does_not_take_the_default_overrides() {
+        let providers = json!({
+            "openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "K"},
+            "local": {"base_url": "http://localhost:1234/v1", "api_key_env": "L"}
+        });
+        let env = BTreeMap::from([
+            ("K".to_owned(), "sk-test".to_owned()),
+            ("L".to_owned(), "sk-local".to_owned()),
+            (
+                "SERVO_BASE_URL".to_owned(),
+                "https://override.test/v1".to_owned(),
+            ),
+        ]);
+
+        let same = config_with_keys(
+            json!({
+                "model": {"default": "openai/gpt-5", "summarizer": "openai/gpt-5-mini"},
+                "providers": providers
+            }),
+            &["K", "L"],
+        )
+        .expect("loads");
+        let (model, endpoint) = same
+            .resolve_role(servo_agent_sdk::ModelRole::Summarizer, &env)
+            .expect("resolves");
+        assert_eq!(
+            (model.provider.as_str(), model.id.as_str()),
+            ("openai", "gpt-5-mini")
+        );
+        assert_eq!(
+            endpoint.base_url, "https://override.test/v1",
+            "the same provider"
+        );
+
+        let other = config_with_keys(
+            json!({
+                "model": {"default": "openai/gpt-5", "summarizer": "local/small"},
+                "providers": providers
+            }),
+            &["K", "L"],
+        )
+        .expect("loads");
+        let (model, endpoint) = other
+            .resolve_role(servo_agent_sdk::ModelRole::Summarizer, &env)
+            .expect("resolves");
+        assert_eq!(model.provider, "local");
+        assert_eq!(
+            endpoint.base_url, "http://localhost:1234/v1",
+            "its own endpoint"
+        );
+        let (_, default) = other
+            .resolve_role(servo_agent_sdk::ModelRole::Default, &env)
+            .expect("resolves");
+        assert_eq!(default.base_url, "https://override.test/v1");
+
+        let unset = config_with_keys(
+            json!({
+                "model": {"default": "openai/gpt-5"},
+                "providers": providers
+            }),
+            &["K", "L"],
+        )
+        .expect("loads");
+        let (model, _) = unset
+            .resolve_role(servo_agent_sdk::ModelRole::Summarizer, &env)
+            .expect("resolves");
+        assert_eq!(
+            model.id, "gpt-5",
             "an unset summarizer is the default model"
         );
     }
@@ -3303,6 +3431,67 @@ mod tests {
         assert!(LogLevel::Info.allows(LogLevel::Error));
         assert!(LogLevel::Info.allows(LogLevel::Info));
         assert!(!LogLevel::Info.allows(LogLevel::Debug));
+    }
+
+    fn with_session(session: serde_json::Value) -> (tempfile::TempDir, Sources) {
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": {"default": "openai/gpt-5"},
+                "providers": {
+                    "openai": { "base_url": "https://x.test/v1", "api_key_env": "K" }
+                },
+                "session": session
+            })
+            .to_string(),
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        (dir, sources)
+    }
+
+    #[test]
+    fn a_session_is_titled_unless_the_config_says_not_to() {
+        let none = config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {"openai": {"base_url": "https://x.test/v1", "api_key_env": "K"}}
+        }))
+        .expect("loads");
+        assert_eq!(none.session, SessionConfig::default());
+        assert!(none.session.auto_title);
+
+        let (_dir, sources) = with_session(json!({}));
+        assert!(load(&sources, None).expect("loads").session.auto_title);
+        let (_dir, sources) = with_session(json!({ "auto_title": true }));
+        assert!(load(&sources, None).expect("loads").session.auto_title);
+        let (_dir, sources) = with_session(json!({ "auto_title": false }));
+        assert!(!load(&sources, None).expect("loads").session.auto_title);
+    }
+
+    #[test]
+    fn session_rejects_a_value_that_is_not_true_or_false_and_keys_this_build_does_not_read() {
+        let (_dir, sources) = with_session(json!({ "auto_title": "yes" }));
+        let wrong = error(&sources, None);
+        assert!(
+            wrong.problem().contains("session.auto_title"),
+            "{}",
+            wrong.problem()
+        );
+
+        let (_dir, sources) = with_session(json!({ "storage_limit": "32GiB" }));
+        let planned = error(&sources, None);
+        assert!(
+            planned.problem().contains("session.storage_limit"),
+            "{}",
+            planned.problem()
+        );
+        assert!(planned.hint().contains("S443"), "{}", planned.hint());
+        assert!(
+            planned.hint().contains("session.auto_title"),
+            "the hint names the key that is read: {}",
+            planned.hint()
+        );
     }
 
     #[test]

@@ -16,9 +16,9 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, ListFilter, Listing, Opened, PluginRuntimeView, Presentation,
-    Reaped, Result, ResumeOpts, ResumeTarget, SessionHandle, SessionManager, SlashCommand,
-    StartupAnswer, StartupQuestion,
+    CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, PluginRuntimeView,
+    Presentation, Reaped, Result, ResumeOpts, ResumeTarget, SessionHandle, SessionManager,
+    SlashCommand, StartupAnswer, StartupQuestion,
 };
 
 use crate::app;
@@ -505,6 +505,19 @@ impl SessionManager for Sessions {
         Ok(listing(&store, listed, filter.limit.unwrap_or(LIST_LIMIT)))
     }
 
+    async fn fork(&self, opts: ForkOpts) -> Result<Forked> {
+        let (store, _) = sessions::store().map_err(failed)?;
+        // A fork copies files, which may be large, so it runs where a blocking
+        // copy cannot stall the surface that asked for it.
+        tokio::task::spawn_blocking(move || {
+            let source = store.resolve(&opts.source)?;
+            store.fork(&source, opts.turn)
+        })
+        .await
+        .map_err(|error| Error::Other(format!("the fork did not finish: {error}")))?
+        .map_err(|error| failed(sessions::fail(error)))
+    }
+
     fn presentation(&self, cwd: &Path) -> Presentation {
         Presentation {
             commands: app::commands_at_policy(Some(cwd), self.policy()),
@@ -775,6 +788,7 @@ mod tests {
             api: "chat_completions".to_owned(),
             parent_id: None,
             depth: 0,
+            forked_from: None,
             status: servo_agent_sdk::SessionStatus::Idle,
             servo_version: "0.1.0".to_owned(),
         }
@@ -960,6 +974,23 @@ mod tests {
             .await
             .expect("a directory no session was ever started in");
         assert!(listed.entries.is_empty(), "{:?}", listed.entries);
+    }
+
+    /// A fork goes through the same store a listing reads, and its refusal is
+    /// the store's, carried with the hint a person acts on.
+    #[tokio::test]
+    async fn a_fork_of_a_session_that_is_not_stored_is_refused() {
+        let sessions = Sessions::with_policy(ProjectConfigPolicy::RequireTrust);
+        let error = sessions
+            .fork(ForkOpts::new("01NOSUCHSESSIONFORKZZZZZZZ").at(1))
+            .await
+            .expect_err("nothing is stored under that id");
+        assert!(
+            matches!(&error, Error::Other(message)
+                if message.contains("no session 01NOSUCHSESSIONFORKZZZZZZZ")
+                    && message.contains("servo session ls")),
+            "{error:?}"
+        );
     }
 
     /// A resume that names no session it can find has no workspace to hand a

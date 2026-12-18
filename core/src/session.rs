@@ -116,6 +116,17 @@ pub trait Providers: Send + Sync + fmt::Debug {
         let values = self.redaction_values(spec);
         Ok((provider, choice, reasoning, values))
     }
+
+    /// The provider the summarizer role asks: `model.summarizer`, which is the
+    /// default model when none is set.
+    ///
+    /// A host that has no roles has no summarizer, so the default refuses, and a
+    /// session built on one is never titled.
+    fn resolve_summarizer(&self) -> Result<ResolvedProvider> {
+        Err(Error::Invalid(
+            "this host has no summarizer role".to_owned(),
+        ))
+    }
 }
 
 /// Everything a refresh rebuilt, ready for the session to install.
@@ -534,6 +545,9 @@ pub struct Session {
     steered: BTreeSet<MsgId>,
     /// The host's explicit reload entry point, when one was installed.
     refresher: Option<Arc<dyn SessionRefresher>>,
+    /// Whether the first message of this session is sent to the summarizer for a
+    /// title. See [`Session::set_auto_title`].
+    auto_title: bool,
     /// Input steered into the turn that is running, left by the task that drives
     /// this session and read by the turn at its next round boundary.
     steering: Steering,
@@ -597,6 +611,7 @@ impl Session {
             last_reply_truncated: false,
             steered: BTreeSet::new(),
             refresher: None,
+            auto_title: false,
             steering: Steering::default(),
         }
     }
@@ -789,6 +804,7 @@ impl Session {
             last_reply_truncated: false,
             steered: BTreeSet::new(),
             refresher: None,
+            auto_title: false,
             steering: Steering::default(),
         };
         session.steered = steered;
@@ -1212,6 +1228,51 @@ impl Session {
     /// asked and every request is refused.
     pub fn set_approvals(&mut self, report: ApprovalReport) {
         self.approvals = Arc::new(Approvals::new(report));
+    }
+
+    /// Title this session from its first message.
+    ///
+    /// When on, the first message of a session that starts from nothing is sent
+    /// to the summarizer role, which answers with a few words, and the answer is
+    /// committed as a generated `session.renamed`. The request runs beside the
+    /// turn and never waits for it or holds it up, and it is best effort: a model
+    /// that cannot be reached, or answers with nothing, leaves the first line of
+    /// the message as the title. A resumed or forked session already has a
+    /// transcript, so it is never titled again, and a person's own name is never
+    /// replaced by it.
+    ///
+    /// Off for a session that is not built from a host with a summarizer role.
+    pub fn set_auto_title(&mut self, on: bool) {
+        self.auto_title = on;
+    }
+
+    /// Start the title request for the first message, once, without waiting for
+    /// it.
+    fn title_from(&mut self, prompt: &str) {
+        if !std::mem::take(&mut self.auto_title) || self.settings.depth > 0 {
+            return;
+        }
+        let Some(providers) = self.settings.providers.clone() else {
+            return;
+        };
+        let emitter = self.emitter.clone();
+        let identity = self.identity.clone();
+        let prompt = prompt.to_owned();
+        tokio::spawn(async move {
+            // A title that cannot be had is not an event: the session is fine and
+            // the first line of its first message is still its title.
+            let Ok(title) = crate::titler::generate(&*providers, &prompt).await else {
+                return;
+            };
+            // The record that names the session is in the log before a name can
+            // follow it, and a session that has ended takes no more.
+            if identity.written() && emitter.failure().is_none() {
+                emitter.commit(EventPayload::SessionRenamed {
+                    title,
+                    generated: true,
+                });
+            }
+        });
     }
 
     pub(crate) fn approvals(&self) -> Arc<Approvals> {
@@ -1802,8 +1863,9 @@ impl Session {
     ///
     /// The one place a person's words enter the log, so the message that opens a
     /// turn and one steered into it are redacted and recorded alike. `steered` says
-    /// only which of the two it was: the model reads both the same way.
-    fn record_user_message(&mut self, mut text: String, steered: bool) {
+    /// only which of the two it was: the model reads both the same way. What comes
+    /// back is the text as it was recorded, after redaction.
+    fn record_user_message(&mut self, mut text: String, steered: bool) -> String {
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut text);
         }
@@ -1818,6 +1880,7 @@ impl Session {
         }
         self.logged.push(msg_id.clone());
         self.transcript.push((msg_id, Message::user(&text)));
+        text
     }
 
     /// Take the input steered into this turn since the last round, one message
@@ -1894,7 +1957,15 @@ impl Session {
             }
         }
 
-        self.record_user_message(text, false);
+        // A transcript that is empty is a session that starts here: a resume or a
+        // fork brings its history with it and keeps the title it has.
+        let first = self.transcript.is_empty();
+        let text = self.record_user_message(text, false);
+        if first {
+            self.title_from(&text);
+        } else {
+            self.auto_title = false;
+        }
 
         self.turn_started(&turn_id);
 
@@ -2965,6 +3036,7 @@ pub(crate) fn identity_of(settings: &SessionSettings, prompt_sha256: &Sha256Hex)
         system_prompt_sha256: prompt_sha256.clone(),
         system_prompt_blob: blob_ref(prompt_sha256),
         reasoning_effort: settings.reasoning_effort.clone(),
+        forked_from: None,
     }
 }
 
@@ -10910,6 +10982,243 @@ mod tests {
             .expect("turn");
 
         assert_eq!(*seen.lock().unwrap(), [Some(100), Some(300)]);
+    }
+
+    /// A host whose summarizer role is one scripted provider.
+    #[derive(Debug)]
+    struct Summarizing(Arc<Plays>);
+
+    impl super::Providers for Summarizing {
+        fn resolve(&self, _spec: &str) -> super::Result<super::ResolvedProvider> {
+            Err(servo_agent_sdk::Error::Invalid(
+                "only the summarizer is asked".to_owned(),
+            ))
+        }
+
+        fn resolve_summarizer(&self) -> super::Result<super::ResolvedProvider> {
+            Ok((
+                Arc::clone(&self.0) as Arc<dyn Provider>,
+                super::ModelChoice {
+                    provider: "test".to_owned(),
+                    model: "small".to_owned(),
+                    api: "chat_completions".to_owned(),
+                },
+                crate::config::ReasoningProfile::default(),
+            ))
+        }
+    }
+
+    /// The generated names the log holds, in order.
+    fn generated(keeps: &Keeps) -> Vec<String> {
+        keeps
+            .events()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_agent_sdk::EventPayload::SessionRenamed {
+                    title,
+                    generated: true,
+                } => Some(title),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The title request runs beside the turn, so a test waits for it to land.
+    async fn until_titled(keeps: &Keeps) {
+        for _ in 0..200 {
+            if !generated(keeps).is_empty() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("no title was committed: {:?}", keeps.events());
+    }
+
+    /// The first message goes to the summarizer, whose few words become the title
+    /// in the log, and the main model is never shown the request for it.
+    #[tokio::test]
+    async fn the_first_message_is_titled_by_the_summarizer() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let main = Plays::new([saying("the answer", FinishReason::STOP)]);
+        let summarizer = Plays::new([saying("Parser rewrite", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+        let mut session = session_with_settings(&cwd, &keeps, set, main.clone());
+        session.set_auto_title(true);
+
+        session
+            .send("rewrite the parser to be lazy", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        until_titled(&keeps).await;
+
+        assert_eq!(generated(&keeps), vec!["Parser rewrite".to_owned()]);
+        let asked = summarizer.asked();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].system_prompt, crate::titler::SYSTEM_PROMPT);
+        assert!(asked[0].tools.is_empty());
+        assert_eq!(
+            main.asked().len(),
+            1,
+            "the turn is asked once, by its own model"
+        );
+        assert!(
+            !main.asked()[0]
+                .system_prompt
+                .contains("You write short titles"),
+            "the main model is not the title's"
+        );
+    }
+
+    /// Only the first message of a session is sent: the second is part of a
+    /// conversation that already has its name.
+    #[tokio::test]
+    async fn only_the_first_message_is_titled() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let main = Plays::new([
+            saying("one", FinishReason::STOP),
+            saying("two", FinishReason::STOP),
+        ]);
+        let summarizer = Plays::new([
+            saying("First title", FinishReason::STOP),
+            saying("Second title", FinishReason::STOP),
+        ]);
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+        let mut session = session_with_settings(&cwd, &keeps, set, main);
+        session.set_auto_title(true);
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        until_titled(&keeps).await;
+        session
+            .send("second", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        assert_eq!(generated(&keeps), vec!["First title".to_owned()]);
+        assert_eq!(summarizer.asked().len(), 1);
+    }
+
+    /// Without the setting, no request is made and nothing is recorded.
+    #[tokio::test]
+    async fn a_session_that_is_not_asked_to_title_makes_no_request() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let summarizer = Plays::new([saying("A title", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+        let mut session = session_with_settings(
+            &cwd,
+            &keeps,
+            set,
+            Plays::new([saying("one", FinishReason::STOP)]),
+        );
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        assert!(generated(&keeps).is_empty());
+        assert!(summarizer.asked().is_empty());
+    }
+
+    /// A session a plugin started is not one a person will look for in a list.
+    #[tokio::test]
+    async fn a_child_session_is_not_titled() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let summarizer = Plays::new([saying("A title", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.depth = 1;
+        set.parent_id = Some("sess_parent".into());
+        set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+        let mut session = session_with_settings(
+            &cwd,
+            &keeps,
+            set,
+            Plays::new([saying("one", FinishReason::STOP)]),
+        );
+        session.set_auto_title(true);
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        assert!(summarizer.asked().is_empty());
+    }
+
+    /// A summarizer that fails costs the session nothing: the turn is answered
+    /// and no record of the failure is made.
+    #[tokio::test]
+    async fn a_summarizer_that_fails_leaves_the_session_untitled_and_the_turn_whole() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let summarizer = Plays::new([vec![Err(servo_agent_sdk::Error::Other(
+            "the endpoint is down".to_owned(),
+        ))]]);
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+        let mut session = session_with_settings(
+            &cwd,
+            &keeps,
+            set,
+            Plays::new([saying("the answer", FinishReason::STOP)]),
+        );
+        session.set_auto_title(true);
+
+        let turn = session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        for _ in 0..100 {
+            if !summarizer.asked().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        assert!(generated(&keeps).is_empty());
+        assert!(
+            keeps.events().iter().all(|event| !matches!(
+                event.payload,
+                servo_agent_sdk::EventPayload::Warning { .. }
+            )),
+            "a title is not worth a warning"
+        );
+    }
+
+    /// A host with no summarizer role never titles, and says nothing.
+    #[tokio::test]
+    async fn a_host_with_no_summarizer_never_titles() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut session = session_with_settings(
+            &cwd,
+            &keeps,
+            settings(&cwd),
+            Plays::new([saying("one", FinishReason::STOP)]),
+        );
+        session.set_auto_title(true);
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        assert!(generated(&keeps).is_empty());
     }
 
     /// A session that states no window reports none, rather than a default a

@@ -30,6 +30,8 @@ export const pageIcons: Record<string, IconName> = {
   'reference/slash-commands': 'laptop-minimal-check',
   'reference/slash-commands/new': 'circle-fading-plus',
   'reference/slash-commands/resume': 'history',
+  'reference/slash-commands/fork': 'split',
+  'reference/slash-commands/rename': 'square-pen',
   'reference/slash-commands/model': 'sparkles',
   'reference/slash-commands/effort': 'gauge',
   'reference/slash-commands/sandbox': 'scan-box',

@@ -112,6 +112,7 @@ The setting arrives with background jobs (`F33`).
   - A bare id is matched against a family table in core: `gpt-*`, `o<digit>*`, `codex-*` → `openai`; `claude-*`, `sonnet-*`, `opus-*`, `haiku-*` → `anthropic`; `gemini-*` → `google`. The inferred name must be a defined provider. No match, or no such provider, is an error whose hint suggests the `<provider>/<model-id>` form.
   - Each explicitly configured role resolves and validates its provider and credentials; an error names `model.<role>` and the file that supplied it. Project files may set all roles.
   - The resolved provider name and model id are recorded in `meta.json` and in each `model.request` event.
+- **Session titles.** `session.auto_title` (boolean, default `true`; user and project layers may set it) sends the first message of a session that starts from nothing to the summarizer role for a title of a few words. The request goes to `model.summarizer`, which falls back to the default model, through `Config::resolve_role`: a summarizer on the provider the default model uses is served from the same endpoint, overrides included, and one on another provider keeps its own endpoint and key, because `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe the default role. With `false` no request is made. A resumed or forked session and a child session are never titled. See [sessions](sessions.md).
 - **Environment overrides.**
   - `SERVO_MODEL` and `-m/--model` override only the default role; configured `summarizer` and `decision` roles remain in effect.
   - `SERVO_BASE_URL` overrides the resolved provider's `base_url`; `SERVO_API_KEY_ENV` overrides its key source (`api_key_env` or `api_key_secret`).
@@ -263,7 +264,8 @@ The setting arrives with background jobs (`F33`).
 - **Experimental and planned keys.** `experimental` is an opaque object accepted
   only in user config and ignored by validation; no known key names inside it
   produce hints. Every planned core root is reserved now so a plugin cannot claim
-  it: `session` and `permissions.rules` get hints naming their owning slices, and
+  it: `permissions.rules` and the `session` keys this build does not read
+  (`session.storage_limit`) get hints naming their owning slices, and
   `providers.*.pricing`, model pricing, cache rates under `caching`, capabilities
   beyond `reasoning.efforts`, and planned plugin blocks are rejected with hints
   until the code that reads them ships. `sandbox`, `sandbox.network`, provider/model
@@ -403,6 +405,12 @@ owning roadmap item; they are not accepted early.
   },
 
   "logging": { "level": "info", "include_content": false },
+
+  // `auto_title` ships (default true): the first message of a new session is
+  // sent to the `model.summarizer` role (the default model when unset) for a
+  // few-word title. PLANNED S443 — `storage_limit` is a size string such as
+  // "32GiB"; it is rejected with a hint until the code that reads it ships.
+  "session": { "auto_title": true },
   "telemetry": {
     "otlp": {
       "endpoint": "http://localhost:4317",

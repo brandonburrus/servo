@@ -41,6 +41,9 @@ actions:
       .servo/sessions/{session}/meta.json:   # `{session}` is the one session,
         from: scenario-two                    # so a scenario can reach inside it
         to: scenario-one                      # `from` must be there, or it fails
+                                  # `{child}` is the one a spawn made and `{fork}`
+                                  # the one `session fork` made; each also works
+                                  # in `run`, as in `--resume={fork}`
     signals:
       - after: request            # `request` (a reply has been sent for) or
         after_ms: 100             # `start` (spawn); the countdown starts there

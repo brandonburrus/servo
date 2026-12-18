@@ -68,6 +68,7 @@ The default view maps each event to at most one message:
 | `command.invoked`, `command.finished` | No message. These record plugin command invocations inside the session. |
 | `turn.started`, `model.request`, `model.retry`, `model.error`, `turn.finished` | No message. These record the mechanics of a turn. |
 | `model.changed` | No message. It records a model switch. |
+| `session.renamed` | No message. It records a name a person gave the session; the latest one is its title. |
 
 The sequence is ordered by `seq`. Tool results match the assistant's call IDs.
 Providers reject an assistant message whose tool call has no matching result,
