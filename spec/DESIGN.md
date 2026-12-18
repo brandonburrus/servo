@@ -64,6 +64,9 @@ components:
     textColor: "{colors.prose}"
     backgroundColor: "{colors.turn-band}"
     marker: "◆ in {colors.user-green}"
+  turn-file:
+    text: "Image · shot.png in {colors.dim}"
+    notes: "one row per file, on the page rather than the band"
   queued-turn:
     textColor: "{colors.prose}"
     backgroundColor: "{colors.turn-band}"
@@ -220,7 +223,7 @@ Nothing is ever larger than one cell tall.
   at H1).
 - **A command's description** (`PROSE`) above its command (`DIM`).
 - **Metadata** (`DIM` then `FAINT`): what a command was, a duration, a state word,
-  a count, a key's verb.
+  a count, a key's verb, a file's kind and name.
 - **Key caps** (`PROSE`) are brighter than the verb they introduce (`DIM`):
   `Ctrl+Enter Queue` reads as a key and a job.
 
@@ -376,6 +379,19 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   the band, so the band never reads as a panel and the page keeps its rhythm.
   Exactly one blank row sits between any two blocks, except successive command
   blocks at `description`, and the band contributes none of it.
+- **A file is a dim row under the words.** A turn that carried files draws one
+  row per file, in the order they were sent, in the body's column: the kind, ` · `,
+  then the file name, as `Image · shot.png` and `PDF · spec.pdf`, or a bare `Image`
+  when the log kept no name. The kind is the surface speaking, so it starts with a
+  capital; the name was copied rather than written, so it keeps its own case. The
+  row is `DIM` and sits on the page, not the band: the band is the turn's own words,
+  and a file is something the line carried rather than something its author wrote,
+  so the turn gains no row of pad and no third fill. The row is metadata, so it is
+  clipped with `…` and never wrapped, and a long name gives up its end rather than
+  taking a second row. A name comes from a log, so it is drawn with escapes and
+  control characters removed, and one with nothing left in it is a file with no
+  name. A message of files alone still draws its `◆` row, with the files under it,
+  so the mark never stands over nothing.
 - **A line that did not run turns red.** The `◆` takes `ALERT` and the text stays
   on the band when the line it carried failed — a `/clear` this build does not
   have, a command that panicked. The turn's own block carries the outcome, set in
