@@ -10,7 +10,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::admin::{PluginListing, PluginToggle};
+use crate::admin::{ConfigChange, ConfigEntry, PluginListing, PluginToggle};
 use crate::frontend::{CommandLevel, SlashCommand, TranscriptVerbosity};
 use crate::protocol::SessionMeta;
 use crate::session::SessionHandle;
@@ -377,6 +377,40 @@ pub trait SessionManager: Send + Sync + 'static {
         self.set_plugin_enabled(name, enabled)
     }
 
+    /// Every leaf the user config file holds, sorted by key.
+    ///
+    /// The user file only: project files, the environment, and `-c` are not
+    /// shown, because this is what a `set` or `unset` would change.
+    fn config_list(&self) -> Result<Vec<ConfigEntry>> {
+        Err(Error::Invalid("this manager cannot read config".to_owned()))
+    }
+
+    /// The value the user config file holds at `key`, or `None` when it sets
+    /// nothing there. A key this build does not read is refused.
+    fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>> {
+        let _ = key;
+        Err(Error::Invalid("this manager cannot read config".to_owned()))
+    }
+
+    /// Set `key` in the user config to `value`: JSON when it parses as JSON,
+    /// otherwise the text itself as a string. The candidate file is validated
+    /// before it is written, and a refusal leaves the file untouched.
+    fn config_set(&self, key: &str, value: &str) -> Result<ConfigChange> {
+        let _ = (key, value);
+        Err(Error::Invalid(
+            "this manager cannot change config".to_owned(),
+        ))
+    }
+
+    /// Remove `key` from the user config, validated like
+    /// [`SessionManager::config_set`].
+    fn config_unset(&self, key: &str) -> Result<ConfigChange> {
+        let _ = key;
+        Err(Error::Invalid(
+            "this manager cannot change config".to_owned(),
+        ))
+    }
+
     /// End a session and stop driving it.
     ///
     /// The handle stays valid for reading, but it sends nothing more. A frontend
@@ -395,6 +429,54 @@ mod tests {
         assert_eq!(
             ResumeTarget::from_arg(Some(" 5a1b")),
             ResumeTarget::Id("5a1b".to_owned())
+        );
+    }
+
+    /// A manager that implements only what the trait requires.
+    struct Bare;
+
+    #[async_trait]
+    impl SessionManager for Bare {
+        async fn create(&self, _opts: CreateOpts) -> Result<Opened> {
+            Err(Error::Invalid("bare".to_owned()))
+        }
+
+        async fn resume(&self, _opts: ResumeOpts) -> Result<Opened> {
+            Err(Error::Invalid("bare".to_owned()))
+        }
+
+        async fn list(&self, _filter: ListFilter) -> Result<Listing> {
+            Err(Error::Invalid("bare".to_owned()))
+        }
+
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_manager_without_config_access_refuses_every_config_operation() {
+        let manager = Bare;
+        let refused = |result: Result<()>, word: &str| match result {
+            Err(Error::Invalid(message)) => assert!(message.contains(word), "{message}"),
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        refused(manager.config_list().map(drop), "cannot read config");
+        refused(
+            manager.config_get("model.default").map(drop),
+            "cannot read config",
+        );
+        refused(
+            manager.config_set("model.default", "a/b").map(drop),
+            "cannot change config",
+        );
+        refused(
+            manager.config_unset("model.default").map(drop),
+            "cannot change config",
         );
     }
 
