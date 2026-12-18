@@ -2619,9 +2619,9 @@ pub(crate) mod tests {
         );
     }
 
-    /// `--resume` with no id means the newest session in the directory the
-    /// command was typed in, and an id is resolved to the one it names before
-    /// anything is locked.
+    /// `--resume` with no id means the newest session a person started in the
+    /// directory the command was typed in, and an id is resolved to the one it
+    /// names before anything is locked.
     #[tokio::test]
     async fn a_resume_resolves_the_session_it_names_before_locking_it() {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -2657,10 +2657,10 @@ pub(crate) mod tests {
         );
     }
 
-    /// A resume with no id takes the newest session started in this directory, and
-    /// what it had to bypass arrives as a warning rather than as a refusal: one
-    /// directory whose log cannot be read must not cost the person the session the
-    /// resume was actually after.
+    /// A resume with no id takes the newest session a person started in this
+    /// directory, and what it had to bypass arrives as a warning rather than as a
+    /// refusal: one directory whose log cannot be read must not cost the person
+    /// the session the resume was actually after.
     #[tokio::test]
     async fn a_resume_with_no_id_takes_the_newest_session_and_reports_what_it_bypassed() {
         let dir = tempfile::tempdir().expect("temp dir");

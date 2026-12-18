@@ -102,7 +102,7 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
             only_children: true,
             ..
         } => {
-            "a child session is never the latest; resume one by its id, which `servo session ls` lists"
+            "a child session is never the latest; resume one by its id, which `servo session ls` lists, while the session that started it is still stored"
         }
         StoreError::NothingToResume { .. } => "start one without `--resume`",
         StoreError::Ambiguous { .. } => "type more of the id to name one session",
@@ -240,6 +240,8 @@ mod tests {
 
     /// A directory holding only children is not an empty one, and the person is
     /// told where they went; an empty one keeps the advice to start a session.
+    /// A child resumes by id only while the session that started it is stored, so
+    /// the hint does not promise the id works once that session is deleted.
     #[test]
     fn a_resume_with_only_children_is_pointed_at_their_ids() {
         let only_children = StoreError::NothingToResume {
@@ -247,9 +249,11 @@ mod tests {
             only_children: true,
         };
         let hint = hint(&only_children);
-        assert!(hint.contains("child"), "{hint}");
-        assert!(hint.contains("by its id"), "{hint}");
-        assert!(hint.contains("servo session ls"), "{hint}");
+        assert_eq!(
+            hint,
+            "a child session is never the latest; resume one by its id, which \
+             `servo session ls` lists, while the session that started it is still stored"
+        );
 
         let empty = StoreError::NothingToResume {
             cwd: "/work".to_owned(),

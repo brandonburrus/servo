@@ -41,7 +41,9 @@ name the same session unless a child holds the newest log. A servo killed while 
 session is running leaves exactly that: the child has the newest log and the parent is the
 conversation left unfinished, so resuming the newest session of any kind would continue the child
 and never settle the parent. A child stays listed and is resumed by its id; a directory that holds
-only children answers `NothingToResume`, and its hint says a child is resumed by its id. A
+only children answers `NothingToResume`, and its hint says a child is resumed by its id while the
+session that started it is still stored (a child's spawn spec is read back from its ancestors'
+logs, so one whose ancestor was deleted cannot be resumed). A
 directory whose log cannot be read has no parentage to read, so it stays a candidate. Both are
 ordered by the same thing, the last timestamp in each session's own log, which is applied before
 the limit rather than after: a stale `meta.json` sorts its session below one it outranks, so
