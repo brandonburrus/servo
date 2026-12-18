@@ -39,6 +39,7 @@ use crate::fold::fold;
 use crate::fork::{ForkRefusal, cited_blobs, cut};
 use crate::hash::sha256_hex;
 use crate::recover::StoredLog;
+use crate::title::{NameRefusal, chosen_title, shorten};
 
 /// The index file, rewritten atomically as a session's title or status changes.
 pub const META_FILE: &str = "meta.json";
@@ -69,9 +70,6 @@ pub const RUN_DIR: &str = "run";
 /// outlives the session it was made for still finds a `servo`, which answers
 /// that the session is not reachable rather than running something else.
 pub const BIN_DIR: &str = "bin";
-
-/// The longest title a listing shows, in characters.
-const TITLE_CHARS: usize = 60;
 
 /// How much of a log's end a selection reads to date a session.
 ///
@@ -116,6 +114,8 @@ pub enum StoreError {
         /// Why not.
         refusal: ForkRefusal,
     },
+    /// The name asked for cannot be a title.
+    Name(NameRefusal),
     /// A read, write, or lock failed.
     Io { path: PathBuf, source: io::Error },
 }
@@ -166,6 +166,7 @@ impl std::fmt::Display for StoreError {
             ),
             Self::Corrupt { path, reason } => write!(f, "{}: {reason}", path.display()),
             Self::Fork { source, refusal } => write!(f, "cannot fork {source}: {refusal}"),
+            Self::Name(refusal) => write!(f, "{refusal}"),
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
         }
     }
@@ -381,6 +382,37 @@ impl SessionStore {
     /// nothing to reconcile.
     pub fn open_locked(&self, id: &SessionId) -> Result<OpenSession, StoreError> {
         self.lock_only(id)?.into_session()
+    }
+
+    /// Name a stored session: append a `session.renamed` to its log and put the
+    /// name in its index.
+    ///
+    /// The name is checked before the session is touched, and what comes back is
+    /// the title as it is stored, which is the name trimmed and cut to the length a
+    /// listing shows. The session is opened the way a resume opens it, under its
+    /// lock, so a session another process is running is refused rather than
+    /// written to from two places, and a torn tail is repaired before the record
+    /// follows it. Nothing else is written: no `session.resumed`, and the session
+    /// keeps the date it had, because a name is not activity.
+    pub fn rename(&self, id: &SessionId, name: &str) -> Result<String, StoreError> {
+        let title = chosen_title(name).map_err(StoreError::Name)?;
+        let open = Arc::new(self.open(id)?);
+        let seq = open
+            .events()
+            .last()
+            .and_then(|event| event.seq)
+            .map_or(1, |seq| seq + 1);
+        let event = Event::committed(
+            seq,
+            utc_now(),
+            EventPayload::SessionRenamed {
+                title: title.clone(),
+            },
+        );
+        open.append_only()
+            .write(event)
+            .map_err(|error| StoreError::io(&open.dir().join(EVENTS_FILE), error))?;
+        Ok(title)
     }
 
     /// Take the lock on an existing session and hold nothing but its directory.
@@ -1132,6 +1164,11 @@ impl LogSink {
                     meta.updated_at = now;
                 });
             }
+            // Not activity: renaming an old session does not make it the one a
+            // bare resume picks, so `updated_at` is left where it was.
+            EventPayload::SessionRenamed { title } => self.set(|meta| {
+                meta.title = Some(title.clone());
+            }),
             EventPayload::TurnStarted { .. } => self.set(|meta| {
                 meta.status = SessionStatus::Active;
                 meta.updated_at = now;
@@ -1220,13 +1257,7 @@ fn first_text(content: &[ContentPart]) -> Option<String> {
         _ => None,
     })?;
     let first = text.lines().find(|line| !line.trim().is_empty())?.trim();
-    if first.chars().count() <= TITLE_CHARS {
-        return Some(first.to_owned());
-    }
-    // An ellipsis says the text goes on; a bare cut looks like a short title.
-    let mut title: String = first.chars().take(TITLE_CHARS - 1).collect();
-    title.push('…');
-    Some(title)
+    Some(shorten(first))
 }
 
 /// Read and repair the log, then rebuild the index from it.
@@ -1331,15 +1362,28 @@ fn rebuild_meta(id: &SessionId, events: &[Event]) -> SessionMeta {
         .first()
         .and_then(|event| event.ts.clone())
         .unwrap_or_else(utc_now);
+    // A rename is not activity, so it does not date the session.
     let updated_at = events
-        .last()
+        .iter()
+        .rev()
+        .find(|event| !matches!(event.payload, EventPayload::SessionRenamed { .. }))
         .and_then(|event| event.ts.clone())
         .unwrap_or_else(|| created_at.clone());
 
-    let title = events.iter().find_map(|event| match &event.payload {
-        EventPayload::UserMessage { content, .. } => first_text(content),
-        _ => None,
-    });
+    // The latest name a person gave it, else the first thing they said.
+    let title = events
+        .iter()
+        .rev()
+        .find_map(|event| match &event.payload {
+            EventPayload::SessionRenamed { title } => Some(title.clone()),
+            _ => None,
+        })
+        .or_else(|| {
+            events.iter().find_map(|event| match &event.payload {
+                EventPayload::UserMessage { content, .. } => first_text(content),
+                _ => None,
+            })
+        });
     // A turn that started and never finished is the turn the process died in.
     // The incremental path has already put the cache in `Active` for that log,
     // so a rebuild has to agree instead of reading it as a session at rest.
@@ -1820,6 +1864,11 @@ fn last_activity(dir: &Path) -> Option<String> {
         let Ok(event) = serde_json::from_slice::<Event>(line) else {
             continue;
         };
+        // A name is not activity: an old session someone renamed is not the one a
+        // bare resume should pick up.
+        if matches!(event.payload, EventPayload::SessionRenamed { .. }) {
+            continue;
+        }
         if let Some(ts) = event.ts {
             return Some(ts);
         }
@@ -1951,6 +2000,7 @@ mod tests {
 
     use super::*;
     use crate::events::DiscardEvents;
+    use crate::title::TITLE_CHARS;
 
     fn store() -> (tempfile::TempDir, SessionStore) {
         let home = tempfile::tempdir().expect("temp dir");
@@ -3815,6 +3865,184 @@ mod tests {
             .collect();
         append(&dir, &jsonl(&events));
         (id, dir)
+    }
+
+    fn last_kind(dir: &Path) -> String {
+        let log = fs::read_to_string(dir.join(EVENTS_FILE)).expect("the log");
+        let last = log.lines().last().expect("a record");
+        let record: serde_json::Value = serde_json::from_str(last).expect("a record");
+        record["type"].as_str().expect("a type").to_owned()
+    }
+
+    #[test]
+    fn a_rename_is_the_title_a_listing_shows_and_a_resume_reads() {
+        let (_home, store) = store();
+        let (id, dir) = forkable(&store);
+
+        let title = store.rename(&id, "  fix the parser \n").expect("a rename");
+        assert_eq!(title, "fix the parser");
+        assert_eq!(last_kind(&dir), "session.renamed");
+        let events = store.committed(&id).expect("the log");
+        assert_eq!(events.len(), 11, "one record, numbered after the last");
+        assert_eq!(events[10].seq, Some(11));
+
+        let listed = store.list(None).expect("a listing");
+        assert_eq!(listed.entries[0].title.as_deref(), Some("fix the parser"));
+        assert_eq!(
+            read_meta(&dir).expect("the index").title.as_deref(),
+            Some("fix the parser")
+        );
+        // The log is the record: an index that is gone is rebuilt to the same name.
+        fs::remove_file(dir.join(META_FILE)).expect("remove the index");
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.meta().title.as_deref(), Some("fix the parser"));
+    }
+
+    #[test]
+    fn the_latest_name_wins() {
+        let (_home, store) = store();
+        let (id, _dir) = forkable(&store);
+        store.rename(&id, "first name").expect("a rename");
+        store.rename(&id, "second name").expect("a rename");
+        let meta = store.open(&id).expect("open").meta();
+        assert_eq!(meta.title.as_deref(), Some("second name"));
+    }
+
+    #[test]
+    fn a_long_name_is_cut_to_the_length_a_title_is_shown_at() {
+        let (_home, store) = store();
+        let (id, _dir) = forkable(&store);
+        let title = store
+            .rename(&id, &"n".repeat(TITLE_CHARS + 20))
+            .expect("a rename");
+        assert_eq!(title.chars().count(), TITLE_CHARS);
+        assert!(title.ends_with('…'), "{title}");
+    }
+
+    #[test]
+    fn a_name_is_not_activity() {
+        let (_home, store) = store();
+        let (id, dir) = forkable(&store);
+        let before = store.open(&id).expect("open").meta().updated_at;
+        assert_eq!(before, "2026-12-18T10:00:09.000Z");
+
+        store.rename(&id, "an old session").expect("a rename");
+
+        assert_eq!(
+            store.open(&id).expect("open").meta().updated_at,
+            before,
+            "the session keeps the date of its last turn"
+        );
+        assert_eq!(
+            last_activity(&dir).as_deref(),
+            Some("2026-12-18T10:00:09.000Z"),
+            "and a bare resume still dates it by the turn, not the name"
+        );
+    }
+
+    #[test]
+    fn a_live_session_that_is_renamed_updates_its_index_and_not_its_date() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        events
+            .write(user(2, "the first thing said"))
+            .expect("write");
+        let dated = open.meta().updated_at;
+
+        events
+            .write(Event::committed(
+                3,
+                "2026-12-20T10:00:00.000Z",
+                EventPayload::SessionRenamed {
+                    title: "a name".to_owned(),
+                },
+            ))
+            .expect("write");
+
+        let meta = open.meta();
+        assert_eq!(meta.title.as_deref(), Some("a name"));
+        assert_eq!(meta.updated_at, dated);
+    }
+
+    #[test]
+    fn a_bad_name_is_refused_before_the_session_is_touched() {
+        let (_home, store) = store();
+        let (id, dir) = forkable(&store);
+        let before = fs::read(dir.join(EVENTS_FILE)).expect("the log");
+
+        assert!(matches!(
+            store.rename(&id, "  "),
+            Err(StoreError::Name(NameRefusal::Empty))
+        ));
+        assert!(matches!(
+            store.rename(&id, "two\nlines"),
+            Err(StoreError::Name(NameRefusal::Control))
+        ));
+        assert_eq!(fs::read(dir.join(EVENTS_FILE)).expect("the log"), before);
+        store.open(&id).expect("the session was never locked");
+    }
+
+    #[test]
+    fn a_session_another_process_holds_is_not_renamed() {
+        let (_home, store) = store();
+        let (id, dir) = forkable(&store);
+        let held = store.open(&id).expect("open");
+        let before = fs::read(dir.join(EVENTS_FILE)).expect("the log");
+
+        assert!(matches!(
+            store.rename(&id, "a name"),
+            Err(StoreError::SessionLocked { .. })
+        ));
+        assert_eq!(fs::read(dir.join(EVENTS_FILE)).expect("the log"), before);
+        drop(held);
+    }
+
+    #[test]
+    fn a_session_that_never_started_is_not_renamed() {
+        let (_home, store) = store();
+        let (id, dir) = leftover(&store);
+        assert!(matches!(
+            store.rename(&id, "a name"),
+            Err(StoreError::NotInitialized(_))
+        ));
+        assert!(!dir.join(EVENTS_FILE).exists(), "nothing was written");
+        assert!(matches!(
+            store.rename(&SessionId::from("nope"), "a name"),
+            Err(StoreError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn a_torn_tail_is_repaired_before_a_rename_follows_it() {
+        let (_home, store) = store();
+        let (id, dir) = forkable(&store);
+        append(&dir, br#"{"seq":11,"type":"user.mess"#);
+
+        store.rename(&id, "after the tear").expect("a rename");
+
+        let events = store.committed(&id).expect("a log that parses");
+        assert_eq!(events.len(), 11);
+        assert_eq!(events[10].seq, Some(11));
+        assert!(matches!(
+            events[10].payload,
+            EventPayload::SessionRenamed { .. }
+        ));
+    }
+
+    #[test]
+    fn a_fork_keeps_the_name_its_source_had_at_the_turn() {
+        let (_home, store) = store();
+        let (id, _dir) = forkable(&store);
+        store.rename(&id, "the name").expect("a rename");
+
+        let forked = store.fork(&id, None).expect("a fork");
+
+        let meta = store.open(&forked.id).expect("open the fork").meta();
+        assert_eq!(meta.title.as_deref(), Some("the name"));
+        assert!(meta.forked_from.is_some());
     }
 
     #[test]

@@ -576,6 +576,15 @@ impl LocalLogHandle {
                 }
                 (LogLevel::Info, "user.message", fields)
             }
+            // A name is something a person typed, so it is a count unless content
+            // is allowed, as a user message is.
+            EventPayload::SessionRenamed { title } => {
+                let mut fields = fields().uint("chars", title.chars().count() as u64);
+                if self.include_content {
+                    fields = fields.string("title", title);
+                }
+                (LogLevel::Info, "session.renamed", fields)
+            }
             EventPayload::ContextEdit { op, msg_ids, .. } => (
                 LogLevel::Info,
                 "context.edit",
@@ -1537,6 +1546,23 @@ mod tests {
         assert!(text.contains("reasoning=\"private thought\""), "{text}");
         assert!(text.contains("content=\"private prompt\""), "{text}");
         assert!(text.contains("calls="), "{text}");
+    }
+
+    #[test]
+    fn a_rename_is_logged_as_a_length_unless_content_is_allowed() {
+        let renamed = EventPayload::SessionRenamed {
+            title: "private name".to_owned(),
+        };
+        let (dir, _clock, _log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
+        handle.observe(&session(), &renamed);
+        let text = read_log(&dir);
+        assert!(text.contains("session.renamed"), "{text}");
+        assert!(text.contains("chars=12"), "{text}");
+        assert!(!text.contains("private name"), "leaked the name: {text}");
+
+        let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+        handle.observe(&session(), &renamed);
+        assert!(read_log(&dir).contains("title=\"private name\""));
     }
 
     #[test]

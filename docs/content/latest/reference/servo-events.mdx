@@ -20,6 +20,7 @@ folded into a later committed event. Schema version for this build is `1`.
 | `session.reloaded` | Yes | `system_prompt_sha256`, `system_prompt_blob`, `plugins` [{`id`, `version`}], `api?`, `executor?`, `reasoning_effort_cleared?` |
 | `model.changed` | Yes | `provider`, `model`, `api` |
 | `reasoning.changed` | Yes | `reasoning_effort?`; absent clears the stored override |
+| `session.renamed` | Yes | `title`; the latest one is the session's title |
 | `user.message` | Yes | `msg_id`, `content` [`ContentPart`] |
 | `turn.started` | Yes | `turn_id` |
 | `model.request` | Yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `reasoning_effort?`, `message_ids`, `messages_blob?`, `tools_blob?`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len` |
@@ -112,7 +113,7 @@ The default `core.identity` view builds the next request in log order:
 
 | Event | Message |
 |---|---|
-| `session.created`, `session.resumed`, `model.changed`, `reasoning.changed`, `session.reloaded` | Nothing; these update session identity, model, provider API, executor, and stored reasoning-effort override. |
+| `session.created`, `session.resumed`, `model.changed`, `reasoning.changed`, `session.reloaded`, `session.renamed` | Nothing; these update session identity, model, provider API, executor, stored reasoning-effort override, and title. |
 | `user.message` | `{role:"user", content}` |
 | `model.response` | `{role:"assistant", content: text, reasoning?, tool_calls}` |
 | `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`; a vetoed call reads `denied by <plugin>: <reason>` |

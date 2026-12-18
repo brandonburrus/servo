@@ -38,6 +38,7 @@ mod session;
 mod shell;
 mod store;
 mod telemetry;
+mod title;
 mod trust;
 
 pub use actor::{Closer, Started, start};
@@ -101,4 +102,5 @@ pub use store::{
 pub use telemetry::{
     SessionTrace, TELEMETRY_WARNING_CODE, TELEMETRY_WARNING_MESSAGE, Telemetry, TelemetryError,
 };
+pub use title::NameRefusal;
 pub use trust::{ProjectRoot, ProjectTrust, TRUST_FILE, TRUST_VERSION, TrustError, TrustStore};

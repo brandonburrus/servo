@@ -164,6 +164,11 @@ pub trait SessionHandle: Send + Sync {
             "this session handle cannot edit its context".to_owned(),
         ))
     }
+    async fn rename(&self, title: &str) -> Result<()> {
+        Err(Error::Invalid(
+            "this session handle cannot be renamed".to_owned(),
+        ))
+    }
 }
 ```
 
@@ -195,6 +200,12 @@ characters; an id the session does not hold is refused. Unlike `snapshot`,
 they work from the handle a command runs with, because a command cannot ask the
 session it runs inside; the handle a frontend drives delegates to it. A child
 handle uses the defaults, which return an error.
+
+`rename` gives the session a name by committing a `session.renamed`. The name is
+trimmed and cut to 60 characters with a trailing ellipsis; an empty name or one
+with a control character is refused, and so is a session that has not had its
+first message yet. It does not wait for a running turn, and a resumed session
+keeps the name.
 
 
 `ApprovalReport` carries `asks`, whether a person is asked about a refused

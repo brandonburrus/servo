@@ -165,6 +165,7 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         EventPayload::ModelResponse { raw_blob, .. } => vec![raw_blob],
         EventPayload::ModelChanged { .. }
         | EventPayload::ReasoningChanged { .. }
+        | EventPayload::SessionRenamed { .. }
         | EventPayload::UserMessage { .. }
         | EventPayload::TurnStarted { .. }
         | EventPayload::ModelDelta { .. }
@@ -231,6 +232,9 @@ mod tests {
                         model: "other".to_owned(),
                         api: "chat_completions".to_owned(),
                     },
+                    'r' => EventPayload::SessionRenamed {
+                        title: "a chosen name".to_owned(),
+                    },
                     other => panic!("no record is spelled {other:?}"),
                 };
                 Event::committed(index as u64 + 1, "2026-12-18T10:00:00.000Z", payload)
@@ -262,6 +266,18 @@ mod tests {
             cut.end, 4,
             "the model change is kept and the next message is not"
         );
+    }
+
+    #[test]
+    fn a_rename_after_a_turn_is_kept_with_the_turn_it_followed() {
+        let events = log("usfrusf");
+        let cut = cut(&events, Some(1)).expect("a cut");
+        assert_eq!(cut.end, 4, "the rename is kept and the next message is not");
+    }
+
+    #[test]
+    fn a_rename_cites_nothing() {
+        assert!(cited_blobs(&log("r")[0].payload).is_empty());
     }
 
     #[test]

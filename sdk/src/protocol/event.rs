@@ -335,6 +335,19 @@ pub enum EventPayload {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning_effort: Option<ReasoningEffort>,
     },
+    /// A person named the session.
+    ///
+    /// The latest one is the session's title, ahead of the first message the
+    /// title is otherwise taken from. It is a record of its own, not an edit of
+    /// `meta.json`, because the cache is rebuilt from the log and a name that
+    /// lived only in the cache would be lost with it. It is not conversation:
+    /// a listing dates a session by the last record that is.
+    #[serde(rename = "session.renamed")]
+    SessionRenamed {
+        /// The name as it is shown: trimmed, with no control characters, and cut
+        /// to the length a title is shown at.
+        title: String,
+    },
     #[serde(rename = "user.message")]
     UserMessage {
         msg_id: MsgId,
@@ -939,6 +952,25 @@ mod tests {
             serde_json::from_value::<EventPayload>(json).unwrap(),
             payload
         );
+    }
+
+    /// A rename is one flat line, and the only field is the name.
+    #[test]
+    fn a_rename_is_a_flat_dotted_line() {
+        let payload = EventPayload::SessionRenamed {
+            title: "fix the parser".to_owned(),
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"type": "session.renamed", "title": "fix the parser"})
+        );
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            payload
+        );
+        let missing = serde_json::json!({"type": "session.renamed"});
+        assert!(serde_json::from_value::<EventPayload>(missing).is_err());
     }
 
     #[test]

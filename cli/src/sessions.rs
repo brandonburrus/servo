@@ -111,6 +111,7 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
                 "the session lost a file its log cites, so it cannot be copied whole"
             }
         },
+        StoreError::Name(_) => "give a name of one line with at least one visible character",
         StoreError::Corrupt { .. } | StoreError::Io { .. } => {
             "check that the session directory is readable"
         }

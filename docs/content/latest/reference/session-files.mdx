@@ -25,8 +25,10 @@ sessions/<ulid>/
 ```
 
 `meta.json` is a cache written atomically on creation, title, status, or model
-change. It is derived from the log and rebuilt when lost. A session is dated by
-the `ts` of its last event, not by the cache. Session directories are mode
+change. It is derived from the log and rebuilt when lost. The title is the latest
+`session.renamed`, or the first line of the first message when the session was
+never named. A session is dated by the `ts` of its last event, not by the cache;
+a rename is not counted as an event for this. Session directories are mode
 `0700` and files `0600`.
 
 The id is the name the UI shows; `servo session ls` puts it last on the row,
