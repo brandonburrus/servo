@@ -24,7 +24,7 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 /// How long the surface has to reach a state before the test calls it stuck.
 /// The corner of the status row that is there as soon as the surface has drawn, and
 /// stays there: what a test waits for when it means "the surface is up".
-const SETTLED: &str = "Shift+Enter newline";
+const SETTLED: &str = "Shift+Enter Newline";
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -374,7 +374,7 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     // which is what says it is in flight: the surface has no idle word for it.
     surface.wait_for("\u{25c6} ask something slow");
     // The queue key is the status row's word for a turn still running. Waiting on
-    // a key hint that is up either way — `Ctrl+O output` is — returns before the
+    // a key hint that is up either way — `Ctrl+O Expand` is — returns before the
     // turn has even started, which measures typing a key and not stopping one.
     surface.wait_for("Ctrl+Enter");
 
@@ -744,7 +744,7 @@ fn a_tui_prompt_can_grant_trust_for_an_untrusted_project() {
     surface.wait_for("Trust this project and load its config?");
     // The question box's hints replace the prompt's. One row of them can arrive
     // in several reads, so wait for its last words before reading the screen.
-    surface.wait_for("Esc decline");
+    surface.wait_for("Esc Decline");
     assert!(
         !surface.screen.text().contains(SETTLED) && !surface.screen.text().contains("→"),
         "the prompt inbox is replaced, not shown beside the question: {}",

@@ -222,7 +222,7 @@ Nothing is ever larger than one cell tall.
 - **Metadata** (`DIM` then `FAINT`): what a command was, a duration, a state word,
   a count, a key's verb.
 - **Key caps** (`PROSE`) are brighter than the verb they introduce (`DIM`):
-  `Ctrl+Enter queue` reads as a key and a job.
+  `Ctrl+Enter Queue` reads as a key and a job.
 
 ### Case
 
@@ -817,10 +817,11 @@ inferred from the words, and the two never trade places.
   key-and-verb pairs, each a bright key cap and a dim verb, separated from the
   left group by the group gap. They are read from what the surface is currently
   answering: a picker or a menu open teaches the keys that move and close it
-  (`↑/↓ move`, `Tab complete`, `Esc close`); a bare field teaches the ones that
-  are not obvious (`Shift+Enter newline`, `Ctrl+O expand`) and adds `Ctrl+Enter
-  queue` only while a turn runs, because that is the only time it changes
-  anything. `Ctrl+C stop` is deliberately not among them: a hint is for a key you
+  (`↑/↓ Move`, `Tab Complete`, `Esc Close`); a bare field teaches the ones that
+  are not obvious (`Shift+Enter Newline`, `Ctrl+O Expand`) and adds `Ctrl+Enter`
+  with the verb `Enter` does not (`Queue` or `Steer`) only while a turn runs,
+  because that is the only time it changes anything. `Ctrl+C Stop` is
+  deliberately not among them: a hint is for a key you
   would not find, and a stop key is one you reach for in a hurry, not read. The
   set is a function of focus, not of a keystroke, so a hint can never describe a
   surface that is no longer on screen.

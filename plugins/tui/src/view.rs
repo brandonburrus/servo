@@ -609,7 +609,8 @@ struct Hint {
 /// nearly all of the time — takes `Shift+Enter` for a new line and `Ctrl+O` for a
 /// command's output. `Ctrl+Enter` joins them only while a turn is running, because
 /// that is the one time it changes what the next line does, and it names the one
-/// thing `Enter` does not.
+/// thing `Enter` does not. A verb starts with a capital, like every other word the
+/// surface writes about itself.
 ///
 /// Order is read left to right and shed from the front, so each list ends on the
 /// key that leaves: `Esc` out of a list, and the field's own last word.
@@ -623,15 +624,15 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         return vec![
             Hint {
                 keys: moves,
-                verb: "move",
+                verb: "Move",
             },
             Hint {
                 keys: &["Enter"],
-                verb: "choose",
+                verb: "Choose",
             },
             Hint {
                 keys: &["Esc"],
-                verb: if view.approving { "deny" } else { "decline" },
+                verb: if view.approving { "Deny" } else { "Decline" },
             },
         ];
     }
@@ -639,15 +640,15 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         return vec![
             Hint {
                 keys: &["j", "k"],
-                verb: "move",
+                verb: "Move",
             },
             Hint {
                 keys: &["Enter"],
-                verb: "choose",
+                verb: "Choose",
             },
             Hint {
                 keys: &["Esc"],
-                verb: "close",
+                verb: "Close",
             },
         ];
     }
@@ -658,32 +659,32 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         if menu.rows.is_empty() {
             return vec![Hint {
                 keys: &["Esc"],
-                verb: "close",
+                verb: "Close",
             }];
         }
         return vec![
             Hint {
                 keys: &["↑/↓"],
-                verb: "move",
+                verb: "Move",
             },
             Hint {
                 keys: &["Tab"],
-                verb: "complete",
+                verb: "Complete",
             },
             Hint {
                 keys: &["Esc"],
-                verb: "close",
+                verb: "Close",
             },
         ];
     }
     let mut hints = vec![
         Hint {
             keys: &["Shift", "Enter"],
-            verb: "newline",
+            verb: "Newline",
         },
         Hint {
             keys: &["Ctrl", "O"],
-            verb: "expand",
+            verb: "Expand",
         },
     ];
     if view.status.busy() {
@@ -691,8 +692,8 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         hints.push(Hint {
             keys: &["Ctrl", "Enter"],
             verb: match view.submit_while_running.inverse() {
-                SubmitWhileRunning::Steer => "steer",
-                SubmitWhileRunning::Queue => "queue",
+                SubmitWhileRunning::Steer => "Steer",
+                SubmitWhileRunning::Queue => "Queue",
             },
         });
     }
@@ -4273,10 +4274,10 @@ mod tests {
             "the model survives: {row:?}"
         );
         assert!(
-            row.contains("Ctrl+O expand"),
+            row.contains("Ctrl+O Expand"),
             "the last hint survives: {row:?}"
         );
-        assert!(!row.contains("newline"), "the first hint goes: {row:?}");
+        assert!(!row.contains("Newline"), "the first hint goes: {row:?}");
     }
 
     /// The status row shows the reasoning effort the next turn asks for in the
@@ -6144,8 +6145,8 @@ mod tests {
             !drawn.contains("Shift+Enter"),
             "the prompt's hints are gone: {drawn}"
         );
-        assert!(drawn.contains("Enter choose"), "{drawn}");
-        assert!(drawn.contains("Esc decline"), "{drawn}");
+        assert!(drawn.contains("Enter Choose"), "{drawn}");
+        assert!(drawn.contains("Esc Decline"), "{drawn}");
     }
 
     #[test]
@@ -6169,8 +6170,8 @@ mod tests {
         for choice in ["› Deny", "Allow once", "Unsandboxed"] {
             assert!(drawn.contains(choice), "{choice}: {drawn}");
         }
-        assert!(drawn.contains("↑/↓ move"), "{drawn}");
-        assert!(drawn.contains("Esc deny"), "{drawn}");
+        assert!(drawn.contains("↑/↓ Move"), "{drawn}");
+        assert!(drawn.contains("Esc Deny"), "{drawn}");
     }
 
     #[test]
@@ -6194,11 +6195,18 @@ mod tests {
             view.shown = Some(&shown);
 
             let drawn = drawn_at(&view, 80, rows);
+            // Without the status row, whose `Esc Deny` hint is the same word as the
+            // first choice and says nothing about whether the box drew it.
+            let boxed = drawn
+                .lines()
+                .take(drawn.lines().count().saturating_sub(1))
+                .collect::<Vec<_>>()
+                .join("\n");
 
             // What was drawn is what was counted.
             for (index, choice) in question.choices.iter().enumerate() {
                 assert_eq!(
-                    drawn.contains(choice.as_str()),
+                    boxed.contains(choice.as_str()),
                     index < shown.get(),
                     "{choice} at {rows} rows with {} shown: {drawn}",
                     shown.get()
@@ -6288,7 +6296,7 @@ mod tests {
         assert!(row.contains("Steer →"), "{row}");
         // The other key only shows on the status row while it means something, and
         // it names what `Enter` does not.
-        assert!(frame.row(11).contains("Ctrl+Enter queue"));
+        assert!(frame.row(11).contains("Ctrl+Enter Queue"));
     }
 
     #[test]
@@ -6305,7 +6313,7 @@ mod tests {
         let arrow = row.chars().position(|cell| cell == '→');
         assert_eq!(arrow.map(|x| frame.hue(x, 8)), Some(hue(Role::Queued)));
         assert!(row.contains("Queue →"), "{row}");
-        assert!(frame.row(11).contains("Ctrl+Enter steer"));
+        assert!(frame.row(11).contains("Ctrl+Enter Steer"));
     }
 
     /// With nothing running the line starts a turn, so the mode has nothing to say:
@@ -6338,12 +6346,12 @@ mod tests {
         let frame = probe_at(&view(&blocks, &status), 60, 12);
         let row = frame.row(11);
         assert!(row.contains("claude-sonnet-5"), "the model leads: {row}");
-        for key in ["Ctrl+O expand", "Ctrl+Enter queue"] {
+        for key in ["Ctrl+O Expand", "Ctrl+Enter Queue"] {
             assert!(row.contains(key), "{key:?} is off the row: {row}");
         }
         // What a row that names the model cannot pay for is a key, not the name.
         assert!(
-            !row.contains("Shift+Enter newline"),
+            !row.contains("Shift+Enter Newline"),
             "the first hint to go stays on the row: {row}"
         );
         assert!(!row.contains("ready"), "no word for idle: {row}");
@@ -6409,11 +6417,11 @@ mod tests {
         view.picker = Some(&open);
         let drawn = drawn_at(&view, 80, 10);
         let row = drawn.lines().last().unwrap_or_default();
-        for key in ["j+k move", "Enter choose", "Esc close"] {
+        for key in ["j+k Move", "Enter Choose", "Esc Close"] {
             assert!(row.contains(key), "{key:?} is off the row: {row}");
         }
         assert!(
-            !row.contains("newline"),
+            !row.contains("Newline"),
             "the field's keys step back: {row}"
         );
     }
@@ -6425,8 +6433,8 @@ mod tests {
         let frame = probe_at(&view(&blocks, &status), 64, 12);
         let row = frame.row(11);
         assert!(!row.contains("Ctrl+Enter"), "{row}");
-        assert!(row.contains("Shift+Enter newline"), "{row}");
-        assert!(row.contains("Ctrl+O expand"), "{row}");
+        assert!(row.contains("Shift+Enter Newline"), "{row}");
+        assert!(row.contains("Ctrl+O Expand"), "{row}");
     }
 
     #[test]
