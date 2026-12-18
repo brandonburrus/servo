@@ -333,6 +333,10 @@ impl BlobStore for NoRoom {
     fn write(&self, _bytes: &[u8]) -> servo_agent_sdk::Result<servo_agent_sdk::BlobRef> {
         Err(Error::Other("no room on the disk".to_owned()))
     }
+
+    fn read(&self, _blob: &servo_agent_sdk::BlobRef) -> servo_agent_sdk::Result<Vec<u8>> {
+        Err(Error::Other("no room on the disk".to_owned()))
+    }
 }
 
 /// A turn can fail without a model failure to name it: here the reply came back

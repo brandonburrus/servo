@@ -15,13 +15,15 @@ use std::fmt;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use futures::stream::BoxStream;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    CallId, ContentPart, FinishReason, Message, ModelDelta, ModelRequest, ToolCall, Usage,
-    WireRequest,
+    BlobRef, CallId, ContentPart, FinishReason, Media, Message, ModelDelta, ModelRequest, ToolCall,
+    Usage, WireRequest,
 };
 use servo_agent_sdk::{Error, Provider, Result};
 use tokio_util::sync::CancellationToken;
@@ -827,19 +829,24 @@ fn wire_messages(req: &ModelRequest) -> Result<Vec<Value>> {
         }
     });
     for (index, message) in req.messages.iter().enumerate() {
-        messages.push(wire_message(message, marking(index + 1))?);
+        messages.push(wire_message(message, marking(index + 1), &req.media)?);
     }
     Ok(messages)
 }
 
-fn wire_message(message: &Message, marking: Option<bool>) -> Result<Value> {
+fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Result<Value> {
     Ok(match message {
         // A one-part text message goes over as the plain string, the form every
         // implementation of this dialect accepts.
         Message::User { content } => match (content.as_slice(), marking) {
             ([ContentPart::Text { text }], None) => json!({ "role": "user", "content": text }),
             (parts, marking) => {
-                let mut parts = parts.iter().map(wire_part).collect::<Result<Vec<_>>>()?;
+                let mut parts = parts
+                    .iter()
+                    .map(|part| wire_part(part, media))
+                    .collect::<Result<Vec<_>>>()?;
+                // The breakpoint goes on the text the person wrote, which is last:
+                // a file ahead of it is not text and takes none.
                 if marking == Some(true)
                     && let Some(Value::Object(last)) = parts.last_mut()
                     && last
@@ -897,18 +904,47 @@ fn wire_message(message: &Message, marking: Option<bool>) -> Result<Value> {
     })
 }
 
-fn wire_part(part: &ContentPart) -> Result<Value> {
+fn wire_part(part: &ContentPart, media: &Media) -> Result<Value> {
     match part {
         ContentPart::Text { text } => Ok(json!({ "type": "text", "text": text })),
-        // An image part names a blob by hash, and blobs are M1. Refusing is better
-        // than sending a reference the endpoint cannot read.
-        ContentPart::Image { media_type, .. } => Err(Error::Invalid(format!(
-            "{media_type} image input is not supported by this encoder yet"
+        ContentPart::Image {
+            media_type, blob, ..
+        } => Ok(json!({
+            "type": "image_url",
+            "image_url": { "url": data_url(media_type, attached(media, blob)?) },
+        })),
+        // The dialect's `file` part takes a PDF and nothing else, so another kind
+        // of document is refused here instead of sent to be refused there.
+        ContentPart::Document {
+            media_type,
+            blob,
+            name,
+        } if media_type == "application/pdf" => Ok(json!({
+            "type": "file",
+            "file": { "filename": name, "file_data": data_url(media_type, attached(media, blob)?) },
+        })),
+        ContentPart::Document { media_type, .. } => Err(Error::Invalid(format!(
+            "{media_type} documents are not supported by this encoder; it sends application/pdf only"
         ))),
         _ => Err(Error::Invalid(
-            "this content part is not supported by this encoder yet".to_owned(),
+            "this kind of content is not supported by this encoder".to_owned(),
         )),
     }
+}
+
+/// The bytes the host supplied for an attachment. A request cites a blob the host
+/// did not load only when something other than the loop built it, and sending the
+/// reference itself would hand the endpoint text it cannot read as an image.
+fn attached<'a>(media: &'a Media, blob: &BlobRef) -> Result<&'a [u8]> {
+    media.get(blob).ok_or_else(|| {
+        Error::Invalid(format!(
+            "the bytes of attachment {blob} were not supplied with the request"
+        ))
+    })
+}
+
+fn data_url(media_type: &str, bytes: &[u8]) -> String {
+    format!("data:{media_type};base64,{}", BASE64.encode(bytes))
 }
 
 fn wire_tool_call(call: &ToolCall) -> Value {
@@ -1329,20 +1365,141 @@ mod tests {
         assert!(body(&request).get("tools").is_none());
     }
 
-    #[test]
-    fn an_image_part_is_refused_rather_than_misencoded() {
+    const PNG_BYTES: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    const PDF_BYTES: &[u8] = b"%PDF-1.7\n%%EOF\n";
+
+    fn attached_request(parts: Vec<ContentPart>, held: &[(&str, &[u8])]) -> ModelRequest {
         let mut request = request();
-        request.messages = vec![Message::User {
-            content: vec![ContentPart::Image {
-                media_type: "image/png".to_owned(),
-                blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
-                name: None,
+        request.messages = vec![Message::User { content: parts }];
+        for (blob, bytes) in held {
+            request.media.insert(BlobRef::new(*blob), bytes.to_vec());
+        }
+        request
+    }
+
+    fn image(blob: &str) -> ContentPart {
+        ContentPart::Image {
+            media_type: "image/png".to_owned(),
+            blob: BlobRef::new(blob),
+            name: Some("shot.png".to_owned()),
+        }
+    }
+
+    fn text(text: &str) -> ContentPart {
+        ContentPart::Text {
+            text: text.to_owned(),
+        }
+    }
+
+    #[test]
+    fn an_image_goes_over_as_a_data_url_ahead_of_the_text_it_was_sent_with() {
+        let request = attached_request(
+            vec![image("sha256:img"), text("what is this?")],
+            &[("sha256:img", PNG_BYTES)],
+        );
+        let body = body(&request);
+        assert_eq!(
+            body["messages"][1]["content"],
+            json!([
+                {
+                    "type": "image_url",
+                    "image_url": { "url": format!("data:image/png;base64,{}", BASE64.encode(PNG_BYTES)) }
+                },
+                { "type": "text", "text": "what is this?" }
+            ])
+        );
+    }
+
+    #[test]
+    fn a_pdf_goes_over_as_a_file_part_with_its_name() {
+        let request = attached_request(
+            vec![
+                ContentPart::Document {
+                    media_type: "application/pdf".to_owned(),
+                    blob: BlobRef::new("sha256:pdf"),
+                    name: "spec.pdf".to_owned(),
+                },
+                text("summarize"),
+            ],
+            &[("sha256:pdf", PDF_BYTES)],
+        );
+        let body = body(&request);
+        assert_eq!(
+            body["messages"][1]["content"][0],
+            json!({
+                "type": "file",
+                "file": {
+                    "filename": "spec.pdf",
+                    "file_data": format!("data:application/pdf;base64,{}", BASE64.encode(PDF_BYTES))
+                }
+            })
+        );
+        assert_eq!(body["messages"][1]["content"][1]["text"], "summarize");
+    }
+
+    /// The request holds references; an encoder given none of the bytes refuses
+    /// instead of sending a hash where the endpoint expects a picture.
+    #[test]
+    fn an_attachment_whose_bytes_were_not_supplied_is_refused_by_name() {
+        let request = attached_request(vec![image("sha256:missing"), text("hi")], &[]);
+        let error = subject(Map::new())
+            .encode(&request)
+            .expect_err("no bytes to send");
+        assert!(
+            matches!(&error, Error::Invalid(message) if message.contains("sha256:missing")),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_document_that_is_not_a_pdf_is_refused_naming_its_type() {
+        let request = attached_request(
+            vec![ContentPart::Document {
+                media_type: "text/plain".to_owned(),
+                blob: BlobRef::new("sha256:doc"),
+                name: "notes.txt".to_owned(),
             }],
-        }];
-        assert!(matches!(
-            subject(Map::new()).encode(&request),
-            Err(Error::Invalid(message)) if message.contains("image")
-        ));
+            &[("sha256:doc", b"words")],
+        );
+        let error = subject(Map::new())
+            .encode(&request)
+            .expect_err("only pdf is sent");
+        assert!(
+            matches!(&error, Error::Invalid(message) if message.contains("text/plain") && message.contains("application/pdf")),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn an_attachment_with_no_text_is_still_a_part_list_not_a_bare_string() {
+        let request = attached_request(vec![image("sha256:img")], &[("sha256:img", PNG_BYTES)]);
+        let body = body(&request);
+        assert!(body["messages"][1]["content"].is_array());
+    }
+
+    /// Two encodings of one request are byte-identical, which is what lets a
+    /// stored hash be checked later by encoding it again.
+    #[test]
+    fn a_request_with_attachments_encodes_to_the_same_bytes_every_time() {
+        let request = attached_request(
+            vec![image("sha256:img"), text("again")],
+            &[("sha256:img", PNG_BYTES)],
+        );
+        let first = subject(Map::new()).encode(&request).expect("encodes");
+        let second = subject(Map::new()).encode(&request).expect("encodes");
+        assert_eq!(first.body, second.body);
+    }
+
+    #[test]
+    fn media_not_cited_by_a_message_adds_nothing_to_the_body() {
+        let plain = request();
+        let mut held = request();
+        held.media
+            .insert(BlobRef::new("sha256:unused"), vec![1, 2, 3]);
+        assert_eq!(
+            subject(Map::new()).encode(&plain).expect("encodes").body,
+            subject(Map::new()).encode(&held).expect("encodes").body
+        );
     }
 
     #[test]

@@ -97,6 +97,10 @@ pub(crate) const RESERVED_HEADERS: &[&str] = &[
 pub const REASONING_CAPABILITIES_HINT: &str = "declare the accepted levels in providers.<name>.capabilities.reasoning.efforts, or \
      per model in providers.<name>.models.<id>.capabilities.reasoning.efforts";
 
+/// Where to declare the kinds of input a model accepts.
+pub const PARTS_CAPABILITIES_HINT: &str = "declare the accepted kinds in providers.<name>.capabilities.parts, or per model in \
+     providers.<name>.models.<id>.capabilities.parts (any of: text, image, pdf)";
+
 /// Reasoning capability declared for a provider or model.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReasoningCapabilities {
@@ -104,11 +108,48 @@ pub struct ReasoningCapabilities {
     pub efforts: Vec<ReasoningEffort>,
 }
 
+/// A kind of content a person can put in a message.
+///
+/// `Text` is always accepted whatever a config declares, since a session cannot
+/// run without it; it is a part only so a declaration can spell the full list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Part {
+    Text,
+    Image,
+    Pdf,
+}
+
+impl Part {
+    /// The tokens a config may use, in the order an error lists them.
+    pub const TOKENS: [&'static str; 3] = ["text", "image", "pdf"];
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Image => "image",
+            Self::Pdf => "pdf",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(token: &str) -> Option<Self> {
+        match token {
+            "text" => Some(Self::Text),
+            "image" => Some(Self::Image),
+            "pdf" => Some(Self::Pdf),
+            _ => None,
+        }
+    }
+}
+
 /// Provider capability declarations read by this build.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProviderCapabilities {
     /// Endpoint-level reasoning capability, if declared.
     pub reasoning: Option<ReasoningCapabilities>,
+    /// The kinds of input every model on this endpoint accepts, if declared.
+    pub parts: Option<BTreeSet<Part>>,
 }
 
 /// Model capability declarations read by this build.
@@ -116,6 +157,9 @@ pub struct ProviderCapabilities {
 pub struct ModelCapabilities {
     /// Model-level reasoning capability, overriding the provider's when present.
     pub reasoning: Option<ReasoningCapabilities>,
+    /// The kinds of input this model accepts, overriding the provider's when
+    /// present.
+    pub parts: Option<BTreeSet<Part>>,
 }
 
 /// How an endpoint's prompt cache is fed, declared by the person who configures
@@ -169,11 +213,11 @@ pub struct ModelProfile {
 }
 
 /// What the config says about one resolved model: its reasoning levels, its
-/// context window, and how its prompt cache is fed.
+/// context window, how its prompt cache is fed, and the kinds of input it accepts.
 ///
 /// All of it is read once per resolution and travels together everywhere a model
-/// is resolved (start, switch, reload, child), which is why the window and the
-/// cache mode ride here rather than in a second profile type.
+/// is resolved (start, switch, reload, child), which is why the window, the cache
+/// mode, and the parts ride here rather than in a second profile type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReasoningProfile {
     /// Levels the model accepts, in declared order.
@@ -186,9 +230,34 @@ pub struct ReasoningProfile {
     /// How the model's prompt cache is fed: the model's own setting, else its
     /// endpoint's, else [`CacheMode::Prefix`].
     pub caching: CacheMode,
+    /// The kinds of input the model accepts, when the config declares them.
+    /// Undeclared is `None`, not empty: an endpoint is never assumed to refuse
+    /// what nobody said it refuses.
+    pub parts: Option<BTreeSet<Part>>,
 }
 
 impl ReasoningProfile {
+    /// Whether the model takes `part`. Text always is, and anything is when the
+    /// config declares nothing.
+    #[must_use]
+    pub fn accepts(&self, part: Part) -> bool {
+        part == Part::Text
+            || self
+                .parts
+                .as_ref()
+                .is_none_or(|declared| declared.contains(&part))
+    }
+
+    /// Why a kind of input the model is declared not to take is refused.
+    #[must_use]
+    pub fn part_refusal(&self, provider: &str, model: &str, part: Part) -> String {
+        format!(
+            "provider `{provider}` model `{model}` is declared not to accept {} input; \
+             {PARTS_CAPABILITIES_HINT}",
+            part.as_str()
+        )
+    }
+
     /// Whether `effort` is among the declared levels.
     #[must_use]
     pub fn supports(&self, effort: &ReasoningEffort) -> bool {
@@ -793,11 +862,16 @@ impl Config {
             .and_then(|profile| profile.caching)
             .or(provider.caching)
             .unwrap_or_default();
+        let parts = profile
+            .and_then(|profile| profile.capabilities.as_ref())
+            .and_then(|capabilities| capabilities.parts.clone())
+            .or_else(|| provider.capabilities.parts.clone());
         ReasoningProfile {
             supported,
             default,
             context_window,
             caching,
+            parts,
         }
     }
 
@@ -2838,6 +2912,121 @@ mod tests {
                 .supported
                 .is_empty()
         );
+    }
+
+    fn parts_config(provider: Value, model: Value) -> Result<Config, ConfigError> {
+        let mut provider = provider;
+        provider["base_url"] = json!("https://api.openai.com/v1");
+        provider["api_key_env"] = json!("K");
+        provider["models"] = json!({ "gpt-5": model });
+        config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": { "openai": provider }
+        }))
+    }
+
+    #[test]
+    fn a_model_that_declares_no_parts_accepts_every_kind() {
+        let config = parts_config(json!({}), json!({})).expect("loads");
+        let profile = config.reasoning_profile(&config.model);
+        assert_eq!(profile.parts, None);
+        for part in [Part::Text, Part::Image, Part::Pdf] {
+            assert!(profile.accepts(part), "{part:?}");
+        }
+    }
+
+    #[test]
+    fn a_models_parts_override_the_providers_and_text_is_always_accepted() {
+        let inherited = parts_config(
+            json!({"capabilities": {"parts": ["text", "image"]}}),
+            json!({}),
+        )
+        .expect("loads");
+        let profile = inherited.reasoning_profile(&inherited.model);
+        assert!(profile.accepts(Part::Image));
+        assert!(!profile.accepts(Part::Pdf));
+
+        let overridden = parts_config(
+            json!({"capabilities": {"parts": ["text", "image", "pdf"]}}),
+            json!({"capabilities": {"parts": ["pdf"]}}),
+        )
+        .expect("loads");
+        let profile = overridden.reasoning_profile(&overridden.model);
+        assert!(!profile.accepts(Part::Image));
+        assert!(profile.accepts(Part::Pdf));
+        assert!(profile.accepts(Part::Text), "text is never refused");
+    }
+
+    /// An empty list is a declaration, not an absence: it is how a config says a
+    /// model takes text and nothing else.
+    #[test]
+    fn an_empty_parts_list_declares_text_only() {
+        let config = parts_config(
+            json!({"capabilities": {"parts": ["image", "pdf"]}}),
+            json!({"capabilities": {"parts": []}}),
+        )
+        .expect("loads");
+        let profile = config.reasoning_profile(&config.model);
+        assert_eq!(profile.parts, Some(BTreeSet::new()));
+        assert!(!profile.accepts(Part::Image));
+        assert!(!profile.accepts(Part::Pdf));
+        assert!(profile.accepts(Part::Text));
+    }
+
+    #[test]
+    fn a_model_capabilities_block_without_parts_inherits_the_providers() {
+        let config = parts_config(
+            json!({"capabilities": {"parts": ["text"]}}),
+            json!({"capabilities": {"reasoning": {"efforts": ["low"]}}}),
+        )
+        .expect("loads");
+        let profile = config.reasoning_profile(&config.model);
+        assert!(!profile.accepts(Part::Image));
+    }
+
+    #[test]
+    fn an_unknown_part_is_refused_naming_the_key_and_the_accepted_kinds() {
+        let provider = parts_config(
+            json!({"capabilities": {"parts": ["image", "video"]}}),
+            json!({}),
+        )
+        .expect_err("video is not a kind of input");
+        assert!(
+            provider
+                .problem()
+                .contains("providers.openai.capabilities.parts"),
+            "{}",
+            provider.problem()
+        );
+        assert!(
+            provider.problem().contains("`video`"),
+            "{}",
+            provider.problem()
+        );
+        assert!(
+            provider.hint().contains("text, image, pdf"),
+            "{}",
+            provider.hint()
+        );
+
+        let model = parts_config(json!({}), json!({"capabilities": {"parts": ["Image"]}}))
+            .expect_err("a token is spelled in lower case");
+        assert!(
+            model
+                .problem()
+                .contains("providers.openai.models.gpt-5.capabilities.parts"),
+            "{}",
+            model.problem()
+        );
+    }
+
+    #[test]
+    fn parts_must_be_an_array_of_strings() {
+        for parts in [json!("image"), json!([1]), json!({"image": true})] {
+            let error = parts_config(json!({"capabilities": {"parts": parts}}), json!({}))
+                .expect_err("not an array of strings");
+            assert!(error.problem().contains("parts"), "{}", error.problem());
+        }
     }
 
     #[test]

@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use servo_agent_sdk::Media;
 use servo_agent_sdk::{
     ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy, EndReason,
     Error, HookEvent, IdentityContextPolicy, NetworkPolicy, Provider, Reaped, RegisteredCommand,
@@ -29,8 +30,9 @@ mod escalation;
 
 pub(crate) use escalation::Approvals;
 
+use crate::attachment::Attachment;
 use crate::child::{ModelSelector, ReasoningSelector, SharedContext};
-use crate::config::{CacheMode, ReasoningProfile};
+use crate::config::{CacheMode, PARTS_CAPABILITIES_HINT, Part, ReasoningProfile};
 use crate::dispatch::{CallScope, Dispatcher};
 use crate::events::{Emitter, SinkError};
 use crate::fold::{fold, tool_result_text};
@@ -51,11 +53,19 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// `Debug` keeps [`SessionSettings`] debuggable without hiding the store.
 pub trait BlobStore: Send + Sync + fmt::Debug {
     fn write(&self, bytes: &[u8]) -> Result<BlobRef>;
+
+    /// The bytes `blob` names, for an attachment a resumed session sends again.
+    fn read(&self, blob: &BlobRef) -> Result<Vec<u8>>;
 }
 
 impl BlobStore for crate::OpenSession {
     fn write(&self, bytes: &[u8]) -> Result<BlobRef> {
         self.write_blob(bytes)
+            .map_err(|error| Error::Other(error.to_string()))
+    }
+
+    fn read(&self, blob: &BlobRef) -> Result<Vec<u8>> {
+        self.read_blob(blob)
             .map_err(|error| Error::Other(error.to_string()))
     }
 }
@@ -470,6 +480,16 @@ pub struct Session {
     shell: Shell,
     emitter: Emitter,
     transcript: Vec<(MsgId, Message)>,
+    /// The bytes of every attachment this session has sent or read back, by blob,
+    /// so a round that cites one does not read the store again.
+    ///
+    /// Held for the session's life: one that attaches many large files holds them
+    /// all, up to `MAX_BYTES` each. A resumed session fills it a round at a time
+    /// and only for what the request cites.
+    media: Mutex<Media>,
+    /// Whether this turn already said it left attachments out of a request, so a
+    /// turn of many rounds says it once.
+    degrade_noted: AtomicBool,
     /// The ids a `user.message` or `model.response` committed: the ones a reader
     /// of the log can resolve, and so the only ones a request may cite. A tool
     /// message carries its `tool_call_id` instead and is not among them.
@@ -592,6 +612,8 @@ impl Session {
             shell,
             emitter,
             transcript: Vec::new(),
+            media: Mutex::new(Media::default()),
+            degrade_noted: AtomicBool::new(false),
             logged: Vec::new(),
             identity,
             announced: false,
@@ -785,6 +807,8 @@ impl Session {
             shell,
             emitter,
             transcript: Vec::new(),
+            media: Mutex::new(Media::default()),
+            degrade_noted: AtomicBool::new(false),
             logged: Vec::new(),
             identity,
             announced: false,
@@ -1557,8 +1581,23 @@ impl Session {
     /// and is not an error. A turn whose record lost an event is an error too,
     /// whatever else it did: the log is the session.
     pub async fn send(&mut self, input: &str, cancel: &CancellationToken) -> Result<Turn> {
+        self.send_with(input, Vec::new(), cancel).await
+    }
+
+    /// Take one user message with files attached to it.
+    ///
+    /// Each file is checked and stored before anything is recorded, so a file
+    /// that cannot be taken (empty, too large, not an image or a PDF, or a kind
+    /// the model is declared not to accept) refuses the whole message and leaves
+    /// the log as it was.
+    pub async fn send_with(
+        &mut self,
+        input: &str,
+        attachments: Vec<Attachment>,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
         let turn_id = TurnId::from(self.mint("turn"));
-        self.send_as(turn_id, input, cancel).await
+        self.send_as_with(turn_id, input, attachments, cancel).await
     }
 
     /// Take one user message as the turn `turn_id` names.
@@ -1572,13 +1611,28 @@ impl Session {
         input: &str,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
+        self.send_as_with(turn_id, input, Vec::new(), cancel).await
+    }
+
+    /// [`send_as`](Self::send_as) with files attached, as
+    /// [`send_with`](Self::send_with) takes them.
+    pub async fn send_as_with(
+        &mut self,
+        turn_id: TurnId,
+        input: &str,
+        attachments: Vec<Attachment>,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
+        // Before the turn is open or `session.created` is written: a refusal here
+        // must leave nothing behind but a blob no record cites.
+        let attachments = self.prepare_attachments(attachments)?;
         self.ensure_created();
         // Open from the first moment the turn is running, start hooks included,
         // so an input that arrives while they run is steered rather than queued.
         // The task that drives the session closes it when the turn is over.
         self.steering.open(turn_id.clone());
         self.announce_start().await;
-        let outcome = self.run_turn(turn_id, input, cancel).await;
+        let outcome = self.run_turn(turn_id, input, attachments, cancel).await;
         if let Some(error) = self.emitter.failure() {
             return Err(store_error(error));
         }
@@ -1865,22 +1919,146 @@ impl Session {
     /// turn and one steered into it are redacted and recorded alike. `steered` says
     /// only which of the two it was: the model reads both the same way. What comes
     /// back is the text as it was recorded, after redaction.
-    fn record_user_message(&mut self, mut text: String, steered: bool) -> String {
+    ///
+    /// `attachments` are the stored files that came with it. They go first, ahead
+    /// of the text, which is how the model reads them and how an endpoint expects
+    /// them; redaction is a text pass and never reads them.
+    fn record_user_message(
+        &mut self,
+        mut text: String,
+        attachments: Vec<ContentPart>,
+        steered: bool,
+    ) -> String {
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut text);
         }
         let msg_id = MsgId::from(self.mint("msg"));
+        let mut content = attachments;
+        content.push(ContentPart::Text { text: text.clone() });
         self.emitter.commit(EventPayload::UserMessage {
             msg_id: msg_id.clone(),
-            content: vec![ContentPart::Text { text: text.clone() }],
+            content: content.clone(),
             steered,
         });
         if steered {
             self.steered.insert(msg_id.clone());
         }
         self.logged.push(msg_id.clone());
-        self.transcript.push((msg_id, Message::user(&text)));
+        self.transcript.push((msg_id, Message::User { content }));
         text
+    }
+
+    /// Check each attachment, then store it and keep its bytes for the requests
+    /// that will cite it.
+    ///
+    /// All are checked before any is stored: a message with one bad file is
+    /// refused whole rather than sent short.
+    fn prepare_attachments(&self, attachments: Vec<Attachment>) -> Result<Vec<ContentPart>> {
+        if attachments.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut kinds = Vec::with_capacity(attachments.len());
+        for attachment in &attachments {
+            let kind = attachment
+                .kind()
+                .map_err(|error| Error::Invalid(error.to_string()))?;
+            if !self.settings.reasoning.accepts(kind.part()) {
+                return Err(Error::Invalid(self.settings.reasoning.part_refusal(
+                    &self.settings.provider,
+                    &self.settings.model,
+                    kind.part(),
+                )));
+            }
+            kinds.push(kind);
+        }
+        let Some(store) = &self.settings.blobs else {
+            return Err(Error::Invalid(
+                "this session has no blob store, so it cannot keep an attachment".to_owned(),
+            ));
+        };
+        let mut held = self
+            .media
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut parts = Vec::with_capacity(kinds.len());
+        for (attachment, kind) in attachments.into_iter().zip(kinds) {
+            let blob = store.write(attachment.bytes()).map_err(|error| {
+                Error::Other(format!(
+                    "attachment `{}` could not be stored: {error}",
+                    attachment.name()
+                ))
+            })?;
+            parts.push(kind.content_part(blob.clone(), attachment.name()));
+            held.insert(blob, attachment.into_bytes());
+        }
+        Ok(parts)
+    }
+
+    /// Put into `request` the note that stands in for each attachment the model
+    /// is declared not to take, and say which kinds that was.
+    ///
+    /// The log keeps the attachment, so a session moved back to a model that takes
+    /// it sends it again; only this request goes without. Done to the final
+    /// request, so what `messages_blob` records is what was sent.
+    fn leave_out_refused_attachments(&self, messages: &mut [Message]) -> BTreeSet<Part> {
+        let mut left_out = BTreeSet::new();
+        for message in messages {
+            let Message::User { content } = message else {
+                continue;
+            };
+            for part in content {
+                let Some((kind, _)) = attachment_of(part) else {
+                    continue;
+                };
+                if self.settings.reasoning.accepts(kind) {
+                    continue;
+                }
+                let note = omitted_note(part, &self.settings.model);
+                *part = ContentPart::Text { text: note };
+                left_out.insert(kind);
+            }
+        }
+        left_out
+    }
+
+    /// The bytes behind every attachment `messages` cite.
+    ///
+    /// Read from the store the first time a resumed session cites one, and checked
+    /// against its own name then: a blob that no longer hashes to its reference
+    /// must not be sent as though it did.
+    fn load_media(&self, messages: &[Message]) -> Result<Media> {
+        let mut held = self
+            .media
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for message in messages {
+            let Message::User { content } = message else {
+                continue;
+            };
+            for part in content {
+                let Some((_, blob)) = attachment_of(part) else {
+                    continue;
+                };
+                if held.get(blob).is_some() {
+                    continue;
+                }
+                let store = self.settings.blobs.as_ref().ok_or_else(|| {
+                    Error::Other(format!(
+                        "attachment {blob} cannot be read back: this session has no blob store"
+                    ))
+                })?;
+                let bytes = store.read(blob).map_err(|error| {
+                    Error::Other(format!("attachment {blob} could not be read: {error}"))
+                })?;
+                if blob.as_str().strip_prefix("sha256:") != Some(sha256_hex(&bytes).as_str()) {
+                    return Err(Error::Other(format!(
+                        "attachment {blob} does not match its hash; the stored copy was changed"
+                    )));
+                }
+                held.insert(blob.clone(), bytes);
+            }
+        }
+        Ok(held.clone())
     }
 
     /// Take the input steered into this turn since the last round, one message
@@ -1913,7 +2091,7 @@ impl Session {
                     return Some(verdict);
                 }
             }
-            self.record_user_message(text, true);
+            self.record_user_message(text, Vec::new(), true);
         }
         None
     }
@@ -1922,9 +2100,11 @@ impl Session {
         &mut self,
         turn_id: TurnId,
         input: &str,
+        attachments: Vec<ContentPart>,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         self.last_reply_truncated = false;
+        self.degrade_noted.store(false, Ordering::Relaxed);
         // A turn can be stopped before it begins. Stopping it before its input is
         // committed is what keeps the log a valid conversation: an input with no
         // reply is one the next request would have to explain, and a plugin that
@@ -1960,7 +2140,7 @@ impl Session {
         // A transcript that is empty is a session that starts here: a resume or a
         // fork brings its history with it and keeps the title it has.
         let first = self.transcript.is_empty();
-        let text = self.record_user_message(text, false);
+        let text = self.record_user_message(text, attachments, false);
         if first {
             self.title_from(&text);
         } else {
@@ -2149,6 +2329,37 @@ impl Session {
                 // Nothing was asked of the model, so nothing was said.
                 said: Reply::default(),
             };
+        }
+        // After the hooks and the redaction, so a hook that rewrote the messages is
+        // answered for too, and before the request is recorded, so what
+        // `messages_blob` holds is what goes out.
+        let left_out = self.leave_out_refused_attachments(&mut request.messages);
+        if !left_out.is_empty() && !self.degrade_noted.swap(true, Ordering::Relaxed) {
+            self.emitter.commit(EventPayload::Warning {
+                code: ATTACHMENTS_WARNING.to_owned(),
+                message: format!(
+                    "{} attachments already in this conversation were left out of the request: \
+                     provider `{}` model `{}` is declared not to accept them. They stay in the \
+                     log and are sent again to a model that takes them",
+                    left_out
+                        .iter()
+                        .map(|part| part.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" and "),
+                    self.settings.provider,
+                    self.settings.model,
+                ),
+            });
+        }
+        match self.load_media(&request.messages) {
+            Ok(media) => request.media = media,
+            Err(error) => {
+                return Round::Failed {
+                    error,
+                    // Nothing was asked of the model, so nothing was said.
+                    said: Reply::default(),
+                };
+            }
         }
         // The record names the hash of the text about to be sent, so a hook that
         // replaced the prompt leaves a hash whose bytes were never written: the
@@ -2359,6 +2570,23 @@ impl Session {
                     status: redacted.status(),
                     message: redacted.to_string(),
                 });
+                // An endpoint that refuses a request carrying a file, for a model
+                // nobody said refuses files, is most likely telling us the model
+                // cannot read it. Said once, where the person can act on it.
+                if self.settings.reasoning.parts.is_none()
+                    && matches!(redacted.status(), Some(400 | 415 | 422))
+                    && request.messages.iter().any(carries_attachment)
+                {
+                    emitter.commit(EventPayload::Warning {
+                        code: ATTACHMENTS_WARNING.to_owned(),
+                        message: format!(
+                            "the endpoint refused a request that carried an attachment; if \
+                             `{}` cannot read images or PDFs, {PARTS_CAPABILITIES_HINT} so \
+                             servo refuses them before sending",
+                            self.settings.model
+                        ),
+                    });
+                }
                 let said = Reply {
                     req_id: last_req(&last),
                     ..partial
@@ -3171,6 +3399,36 @@ fn leftover_of(reaped: &[Reaped], unsettled: bool) -> Option<crate::recover::Lef
             Reaped::Gone => Leftover::Ended,
         })
         .min_by_key(rank)
+}
+
+/// The `warning` code for what attachments did to a request.
+const ATTACHMENTS_WARNING: &str = "attachments";
+
+/// The kind of input a part is and the blob it cites, when it is an attachment.
+fn attachment_of(part: &ContentPart) -> Option<(Part, &BlobRef)> {
+    match part {
+        ContentPart::Image { blob, .. } => Some((Part::Image, blob)),
+        ContentPart::Document { blob, .. } => Some((Part::Pdf, blob)),
+        _ => None,
+    }
+}
+
+/// Whether a message from the person holds an attachment.
+fn carries_attachment(message: &Message) -> bool {
+    matches!(message, Message::User { content } if content.iter().any(|part| attachment_of(part).is_some()))
+}
+
+/// What the model is told in place of an attachment it is declared not to take.
+fn omitted_note(part: &ContentPart, model: &str) -> String {
+    let (label, plural, name) = match part {
+        ContentPart::Document { name, .. } => ("PDF", "PDFs", Some(name.as_str())),
+        ContentPart::Image { name, .. } => ("image", "images", name.as_deref()),
+        _ => ("attachment", "attachments", None),
+    };
+    match name {
+        Some(name) => format!("[{label} {name} omitted: model {model} does not accept {plural}]"),
+        None => format!("[{label} omitted: model {model} does not accept {plural}]"),
+    }
 }
 
 fn last_req(slot: &Mutex<Option<ReqId>>) -> ReqId {
@@ -5608,6 +5866,10 @@ mod tests {
 
     impl super::BlobStore for FailingBlobs {
         fn write(&self, _bytes: &[u8]) -> super::Result<servo_agent_sdk::BlobRef> {
+            Err(super::Error::Other("the disk is full".to_owned()))
+        }
+
+        fn read(&self, _blob: &servo_agent_sdk::BlobRef) -> super::Result<Vec<u8>> {
             Err(super::Error::Other("the disk is full".to_owned()))
         }
     }
@@ -8374,6 +8636,13 @@ mod tests {
         }
     }
 
+    impl Captures {
+        /// Put `bytes` in the store the way a session that stored them earlier did.
+        fn write_for_test(&self, bytes: &[u8]) -> super::Result<servo_agent_sdk::BlobRef> {
+            super::BlobStore::write(self, bytes)
+        }
+    }
+
     impl super::BlobStore for Captures {
         fn write(&self, bytes: &[u8]) -> super::Result<servo_agent_sdk::BlobRef> {
             let hash = crate::hash::sha256_hex(bytes);
@@ -8383,6 +8652,16 @@ mod tests {
                 .expect("no test poisons the lock")
                 .insert(hex.clone(), bytes.to_vec());
             Ok(servo_agent_sdk::BlobRef::new(format!("sha256:{hex}")))
+        }
+
+        fn read(&self, blob: &servo_agent_sdk::BlobRef) -> super::Result<Vec<u8>> {
+            let hex = blob.as_str().strip_prefix("sha256:").unwrap_or_default();
+            self.0
+                .lock()
+                .expect("no test poisons the lock")
+                .get(hex)
+                .cloned()
+                .ok_or_else(|| super::Error::Other(format!("no blob {blob}")))
         }
     }
 
@@ -8977,6 +9256,673 @@ mod tests {
         assert_eq!(error_kind.as_str(), "http_status");
         assert_eq!(*status, Some(400));
         assert_eq!(message, "HTTP 400: rejected [redacted]");
+    }
+
+    // --- files attached to a message ---
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    const PDF: &[u8] = b"%PDF-1.7\n%%EOF\n";
+
+    fn blob_of(bytes: &[u8]) -> servo_agent_sdk::BlobRef {
+        servo_agent_sdk::BlobRef::new(format!("sha256:{}", crate::hash::sha256_hex(bytes)))
+    }
+
+    /// A session over a blob store the test can read back, on a model the config
+    /// declares to take `parts` (undeclared when `None`).
+    fn attaching(
+        cwd: &Path,
+        keeps: &Keeps,
+        captures: &Arc<Captures>,
+        provider: Arc<Plays>,
+        parts: Option<&[super::Part]>,
+    ) -> Session {
+        let mut config = settings(cwd);
+        config.blobs = Some(captures.clone() as Arc<dyn super::BlobStore>);
+        config.reasoning.parts = parts.map(|declared| declared.iter().copied().collect());
+        session_with_settings(cwd, keeps, config, provider)
+    }
+
+    fn png_part() -> servo_agent_sdk::ContentPart {
+        servo_agent_sdk::ContentPart::Image {
+            media_type: "image/png".to_owned(),
+            blob: blob_of(PNG),
+            name: Some("shot.png".to_owned()),
+        }
+    }
+
+    fn text_part(text: &str) -> servo_agent_sdk::ContentPart {
+        servo_agent_sdk::ContentPart::Text {
+            text: text.to_owned(),
+        }
+    }
+
+    fn sent_user_messages(keeps: &Keeps) -> Vec<Vec<servo_agent_sdk::ContentPart>> {
+        committed_of(keeps, |payload| {
+            matches!(payload, servo_agent_sdk::EventPayload::UserMessage { .. })
+        })
+        .into_iter()
+        .filter_map(|payload| match payload {
+            servo_agent_sdk::EventPayload::UserMessage { content, .. } => Some(content),
+            _ => None,
+        })
+        .collect()
+    }
+
+    fn attachment_warnings(keeps: &Keeps) -> Vec<String> {
+        committed_of(keeps, on_warning)
+            .into_iter()
+            .filter_map(|payload| match payload {
+                servo_agent_sdk::EventPayload::Warning { code, message }
+                    if code == "attachments" =>
+                {
+                    Some(message)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The store a session writes an attachment to is the one it reads it back
+    /// from, by the reference the write returned.
+    #[test]
+    fn an_open_session_reads_back_the_blob_it_wrote() {
+        use super::BlobStore as _;
+        let home = tempfile::tempdir().expect("temp dir");
+        let store = crate::store::SessionStore::at(home.path().join("sessions"));
+        let open = store
+            .create(crate::store::NewSession {
+                cwd: "/work".to_owned(),
+                model: "test".to_owned(),
+                provider: "test".to_owned(),
+                api: "chat_completions".to_owned(),
+                servo_version: "0.0.0".to_owned(),
+            })
+            .expect("create");
+
+        let blob = open.write(PNG).expect("the blob is written");
+        assert_eq!(blob, blob_of(PNG));
+        assert_eq!(open.read(&blob).expect("the blob is read"), PNG);
+        let missing = servo_agent_sdk::BlobRef::new(format!("sha256:{}", "0".repeat(64)));
+        assert!(open.read(&missing).is_err());
+        let invalid = servo_agent_sdk::BlobRef::new("sha256:../elsewhere");
+        assert!(open.read(&invalid).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_file_attached_to_a_message_is_stored_recorded_and_sent() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("a picture", FinishReason::STOP)]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+
+        session
+            .send_with(
+                "what is this?",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(
+            sent_user_messages(&keeps),
+            vec![vec![png_part(), text_part("what is this?")]],
+            "the file goes first, then the words"
+        );
+        assert_eq!(captures.bytes(&blob_of(PNG)), PNG);
+        let asked = provider.asked();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].media.get(&blob_of(PNG)), Some(PNG));
+        assert_eq!(
+            asked[0].messages[0],
+            Message::User {
+                content: vec![png_part(), text_part("what is this?")]
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pdf_is_recorded_as_a_document_with_its_name() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("read it", FinishReason::STOP)]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+
+        session
+            .send_with(
+                "summarize",
+                vec![crate::Attachment::new("spec.pdf", PDF.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(
+            sent_user_messages(&keeps),
+            vec![vec![
+                servo_agent_sdk::ContentPart::Document {
+                    media_type: "application/pdf".to_owned(),
+                    blob: blob_of(PDF),
+                    name: "spec.pdf".to_owned(),
+                },
+                text_part("summarize"),
+            ]]
+        );
+        assert_eq!(provider.asked()[0].media.get(&blob_of(PDF)), Some(PDF));
+    }
+
+    /// A message is refused whole: no file of it is kept, nothing is recorded, and
+    /// the model is never asked.
+    #[tokio::test]
+    async fn a_message_with_an_unusable_file_is_refused_before_anything_is_recorded() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("unreached", FinishReason::STOP)]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+
+        let error = session
+            .send_with(
+                "look",
+                vec![
+                    crate::Attachment::new("shot.png", PNG.to_vec()),
+                    crate::Attachment::new("notes.txt", b"just words".to_vec()),
+                ],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("a text file is not an attachment");
+
+        assert!(
+            matches!(&error, super::Error::Invalid(message) if message.contains("notes.txt")),
+            "{error:?}"
+        );
+        assert!(committed(&keeps).is_empty(), "nothing is recorded");
+        assert!(
+            captures
+                .0
+                .lock()
+                .expect("no test poisons the lock")
+                .is_empty(),
+            "the valid file was not kept either"
+        );
+        assert!(provider.asked().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_kind_the_model_is_declared_not_to_take_refuses_the_message() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("unreached", FinishReason::STOP)]);
+        let mut session = attaching(
+            &cwd,
+            &keeps,
+            &captures,
+            provider.clone(),
+            Some(&[super::Part::Image]),
+        );
+
+        let error = session
+            .send_with(
+                "read",
+                vec![crate::Attachment::new("spec.pdf", PDF.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("the model does not take a pdf");
+
+        assert!(
+            matches!(
+                &error,
+                super::Error::Invalid(message)
+                    if message.contains("declared not to accept pdf")
+                        && message.contains("capabilities.parts")
+            ),
+            "{error:?}"
+        );
+        assert!(committed(&keeps).is_empty());
+        assert!(provider.asked().is_empty());
+
+        // The kind it does take goes through.
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut session = attaching(
+            &cwd,
+            &Keeps::default(),
+            &captures,
+            provider,
+            Some(&[super::Part::Image]),
+        );
+        session
+            .send_with(
+                "look",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("an image is declared");
+    }
+
+    #[tokio::test]
+    async fn a_session_with_no_blob_store_cannot_keep_a_file() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut session = session_with(&cwd, &keeps, Plays::new([]));
+
+        let error = session
+            .send_with(
+                "look",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("nowhere to keep it");
+
+        assert!(
+            matches!(&error, super::Error::Invalid(message) if message.contains("no blob store")),
+            "{error:?}"
+        );
+        assert!(committed(&keeps).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_file_the_store_cannot_take_refuses_the_message_naming_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut config = settings(&cwd);
+        config.blobs = Some(Arc::new(FailingBlobs));
+        let mut session = session_with_settings(&cwd, &keeps, config, Plays::new([]));
+
+        let error = session
+            .send_with(
+                "look",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("the disk is full");
+
+        assert!(
+            matches!(&error, super::Error::Other(message) if message.contains("shot.png") && message.contains("disk is full")),
+            "{error:?}"
+        );
+        assert!(committed(&keeps).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_message_with_no_file_is_recorded_exactly_as_it_was_before_files_existed() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("hi", FinishReason::STOP)]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+
+        session
+            .send("just words", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(
+            sent_user_messages(&keeps),
+            vec![vec![text_part("just words")]]
+        );
+        assert!(provider.asked()[0].media.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_file_from_an_earlier_turn_is_sent_again_with_the_next_one() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([
+            saying("a picture", FinishReason::STOP),
+            saying("still a picture", FinishReason::STOP),
+        ]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+        let cancel = CancellationToken::new();
+        session
+            .send_with(
+                "what is this?",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &cancel,
+            )
+            .await
+            .expect("the first turn runs");
+        session
+            .send("and its colors?", &cancel)
+            .await
+            .expect("the second turn runs");
+
+        let asked = provider.asked();
+        assert_eq!(asked.len(), 2);
+        assert_eq!(asked[1].media.get(&blob_of(PNG)), Some(PNG));
+        assert_eq!(
+            asked[1].messages[0],
+            Message::User {
+                content: vec![png_part(), text_part("what is this?")]
+            }
+        );
+    }
+
+    /// A resumed session starts with the references and none of the bytes, and
+    /// reads each back from the store the first round that cites it.
+    #[tokio::test]
+    async fn a_resumed_session_reads_an_attachment_back_from_the_store() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        captures
+            .write_for_test(PNG)
+            .expect("the file is in the store");
+        let provider = Plays::new([saying("still a picture", FinishReason::STOP)]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+        let earlier = MsgId::from("msg_1");
+        session.transcript.push((
+            earlier.clone(),
+            Message::User {
+                content: vec![png_part(), text_part("what is this?")],
+            },
+        ));
+        session.logged.push(earlier);
+
+        session
+            .send("and its colors?", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(provider.asked()[0].media.get(&blob_of(PNG)), Some(PNG));
+        assert!(
+            session
+                .media
+                .lock()
+                .expect("no test poisons the lock")
+                .get(&blob_of(PNG))
+                .is_some(),
+            "kept, so the next round does not read it again"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_attachment_whose_stored_copy_changed_is_not_sent() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        captures.0.lock().expect("no test poisons the lock").insert(
+            crate::hash::sha256_hex(PNG).as_str().to_owned(),
+            b"not the picture".to_vec(),
+        );
+        let provider = Plays::new([saying("unreached", FinishReason::STOP)]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+        let earlier = MsgId::from("msg_1");
+        session.transcript.push((
+            earlier.clone(),
+            Message::User {
+                content: vec![png_part(), text_part("what is this?")],
+            },
+        ));
+        session.logged.push(earlier);
+
+        let error = session
+            .send("and its colors?", &CancellationToken::new())
+            .await
+            .expect_err("the stored bytes are not the image");
+
+        assert!(
+            error.to_string().contains("does not match its hash"),
+            "{error}"
+        );
+        assert!(
+            provider.asked().is_empty(),
+            "nothing was asked of the model"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_attachment_the_store_no_longer_holds_fails_the_round_naming_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("unreached", FinishReason::STOP)]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+        let earlier = MsgId::from("msg_1");
+        session.transcript.push((
+            earlier.clone(),
+            Message::User {
+                content: vec![png_part(), text_part("what is this?")],
+            },
+        ));
+        session.logged.push(earlier);
+
+        let error = session
+            .send("and its colors?", &CancellationToken::new())
+            .await
+            .expect_err("the file is gone");
+
+        assert!(error.to_string().contains(blob_of(PNG).as_str()), "{error}");
+        assert!(provider.asked().is_empty());
+    }
+
+    /// A model switched to one declared not to take images still has the picture
+    /// in its history. It reads a note where the picture was, the log keeps the
+    /// picture, and the person is told once however many rounds the turn takes.
+    #[tokio::test]
+    async fn an_attachment_a_model_cannot_take_is_left_out_with_a_note_and_one_warning() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([
+            saying("a picture", FinishReason::STOP),
+            running("true"),
+            saying("no picture here", FinishReason::STOP),
+        ]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+        let cancel = CancellationToken::new();
+        session
+            .send_with(
+                "what is this?",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &cancel,
+            )
+            .await
+            .expect("the first turn runs");
+        // `/model` moved the session to one that takes text only.
+        session.settings.reasoning.parts = Some(std::collections::BTreeSet::new());
+
+        session
+            .send("and now?", &cancel)
+            .await
+            .expect("the second turn runs");
+
+        let asked = provider.asked();
+        assert_eq!(asked.len(), 3, "one round, then two");
+        let note = "[image shot.png omitted: model test does not accept images]";
+        for request in &asked[1..] {
+            assert_eq!(
+                request.messages[0],
+                Message::User {
+                    content: vec![text_part(note), text_part("what is this?")]
+                },
+                "the note stands where the picture was"
+            );
+        }
+        // The log still holds the picture.
+        assert_eq!(
+            sent_user_messages(&keeps)[0],
+            vec![png_part(), text_part("what is this?")]
+        );
+        assert_eq!(
+            session.messages()[0],
+            Message::User {
+                content: vec![png_part(), text_part("what is this?")]
+            }
+        );
+        let warnings = attachment_warnings(&keeps);
+        assert_eq!(warnings.len(), 1, "once for the turn: {warnings:?}");
+        assert!(warnings[0].contains("image"), "{}", warnings[0]);
+        assert!(warnings[0].contains("`test`"), "{}", warnings[0]);
+
+        // What the record cites is what was sent: the note, not the picture.
+        let requests = committed_of(&keeps, |payload| {
+            matches!(payload, servo_agent_sdk::EventPayload::ModelRequest { .. })
+        });
+        let Some(servo_agent_sdk::EventPayload::ModelRequest {
+            messages_blob: Some(blob),
+            ..
+        }) = requests.last()
+        else {
+            panic!("the last request cites the list it sent: {requests:?}");
+        };
+        let stored: Vec<Message> =
+            serde_json::from_slice(&captures.bytes(blob)).expect("the list is stored");
+        assert_eq!(
+            stored[0],
+            Message::User {
+                content: vec![text_part(note), text_part("what is this?")]
+            }
+        );
+    }
+
+    /// A PDF is left out the same way, by its own name for the kind.
+    #[tokio::test]
+    async fn a_pdf_a_model_cannot_take_is_left_out_naming_pdfs() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut session = attaching(
+            &cwd,
+            &keeps,
+            &captures,
+            provider.clone(),
+            Some(&[super::Part::Image]),
+        );
+        let earlier = MsgId::from("msg_1");
+        session.transcript.push((
+            earlier.clone(),
+            Message::User {
+                content: vec![
+                    servo_agent_sdk::ContentPart::Document {
+                        media_type: "application/pdf".to_owned(),
+                        blob: blob_of(PDF),
+                        name: "spec.pdf".to_owned(),
+                    },
+                    text_part("read it"),
+                ],
+            },
+        ));
+        session.logged.push(earlier);
+
+        session
+            .send("and?", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(
+            provider.asked()[0].messages[0],
+            Message::User {
+                content: vec![
+                    text_part("[PDF spec.pdf omitted: model test does not accept PDFs]"),
+                    text_part("read it")
+                ]
+            }
+        );
+        assert_eq!(attachment_warnings(&keeps).len(), 1);
+    }
+
+    /// An endpoint that turns a request away, for a model nobody said refuses
+    /// files, is most likely saying it cannot read this one; the person is told
+    /// where to say so.
+    #[tokio::test]
+    async fn a_refusal_of_a_file_the_config_never_declared_points_at_the_declaration() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([vec![Err(super::Error::Status {
+            status: 400,
+            message: "image input is not supported".to_owned(),
+            retry_after_ms: None,
+        })]]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider, None);
+
+        session
+            .send_with(
+                "look",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("the endpoint refused");
+
+        let warnings = attachment_warnings(&keeps);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("capabilities.parts"),
+            "{}",
+            warnings[0]
+        );
+        assert!(warnings[0].contains("`test`"), "{}", warnings[0]);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_says_nothing_about_files_when_none_was_sent_or_the_config_declared_them() {
+        let cwd = std::env::temp_dir();
+        let refused = || {
+            Plays::new([vec![Err(super::Error::Status {
+                status: 400,
+                message: "bad request".to_owned(),
+                retry_after_ms: None,
+            })]])
+        };
+
+        // A file went out, but the config said the model takes it: the hint would
+        // send the person to a declaration that is already there.
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let mut session = attaching(
+            &cwd,
+            &keeps,
+            &captures,
+            refused(),
+            Some(&[super::Part::Image]),
+        );
+        session
+            .send_with(
+                "look",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("the endpoint refused");
+        assert!(attachment_warnings(&keeps).is_empty());
+
+        // No file went out: the refusal is about something else.
+        let keeps = Keeps::default();
+        let mut session = attaching(&cwd, &keeps, &captures, refused(), None);
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect_err("the endpoint refused");
+        assert!(attachment_warnings(&keeps).is_empty());
+
+        // A status that is not about the request's content.
+        let keeps = Keeps::default();
+        let provider = Plays::new([vec![Err(super::Error::Status {
+            status: 401,
+            message: "bad key".to_owned(),
+            retry_after_ms: None,
+        })]]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider, None);
+        session
+            .send_with(
+                "look",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("the endpoint refused");
+        assert!(attachment_warnings(&keeps).is_empty());
     }
 
     #[tokio::test]
