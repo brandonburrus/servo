@@ -1111,6 +1111,16 @@ fn session_log(home: &Path) -> String {
     logs.into_iter().next().expect("one log")
 }
 
+/// Every log under the store, children's included: for a check that nothing was
+/// committed anywhere.
+fn session_log_with_children(home: &Path) -> String {
+    let root = home.join(".servo/sessions");
+    std::fs::read_dir(&root)
+        .unwrap_or_else(|error| panic!("reading {}: {error}", root.display()))
+        .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path().join("events.jsonl")).ok())
+        .collect()
+}
+
 /// Say `line`, wait for the model's `answer`, and for the surface to settle.
 fn turn(surface: &mut Surface, line: &str, answer: &str) {
     surface.type_at(&format!("{line}\r"));
@@ -1220,6 +1230,103 @@ fn compact_summarizes_on_request_and_then_has_nothing_left_to_do() {
     turn(&mut surface, "fifth question", "fifth answer");
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A summarizer that is slow to answer, so a key can land while `/compact` waits.
+fn slow_summary() -> Reply {
+    Reply {
+        delay_ms: 8_000,
+        ..says("the summary that arrives too late")
+    }
+}
+
+/// While `/compact` waits for the summarizer the surface still draws and still reads
+/// keys: `cancel` ends the wait, the summarizer's request is abandoned, nothing is
+/// committed, and the session carries on: the next turn still carries every message
+/// and a later `/compact` works.
+fn cancelling_compact_with(cancel: &str) {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    compaction_config(scratch.path(), "{}");
+    let mock = Mock::start(vec![
+        says("first answer"),
+        says("second answer"),
+        slow_summary(),
+        asserting("third answer", body("first answer", Some("xyz"))),
+        says("the summary of the first four messages"),
+        asserting(
+            "fourth answer",
+            body(
+                "the summary of the first four messages",
+                Some("first answer"),
+            ),
+        ),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "first question", "first answer");
+    turn(&mut surface, "second question", "second answer");
+
+    surface.type_at("/compact\r");
+    surface.wait_for("Esc cancels");
+    // Cancel once the summarizer's request is in flight, so what is abandoned is a
+    // request being waited on and not a command that has not asked anything yet.
+    let deadline = Instant::now() + PATIENCE;
+    while mock.received() < 3 {
+        assert!(Instant::now() < deadline, "the summarizer was never asked");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Other keys typed while it waits are ignored: they neither cancel it nor end up
+    // in the prompt of the next turn.
+    surface.type_at("xyz");
+    surface.type_at(cancel);
+    surface.wait_for("`/compact` was cancelled");
+    surface.wait_for(SETTLED);
+    assert_eq!(mock.received(), 3, "the summarizer had been asked");
+    assert!(
+        !session_log_with_children(scratch.path()).contains("context.edit"),
+        "a cancelled compaction commits nothing"
+    );
+
+    turn(&mut surface, "third question", "third answer");
+    surface.type_at("/compact\r");
+    surface.wait_for("compacted 4 messages");
+    turn(&mut surface, "fourth question", "fourth answer");
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+#[test]
+fn escape_cancels_a_compaction_while_it_waits_for_the_summarizer() {
+    cancelling_compact_with("\u{1b}");
+}
+
+#[test]
+fn ctrl_c_cancels_a_compaction_and_does_not_leave_the_surface() {
+    cancelling_compact_with("\u{3}");
+}
+
+/// A command that does not say it can be cancelled is run exactly as it always was:
+/// keys typed while it runs wait for it, and Esc is not taken for a cancel.
+#[test]
+fn a_command_that_cannot_be_cancelled_runs_to_the_end_whatever_is_typed() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start_fixture(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/fixture-slow\r");
+    surface.type_at("\u{1b}");
+    surface.wait_for("the slow fixture command finished");
+    surface.wait_for(SETTLED);
+    assert!(
+        !surface.screen.text().contains("was cancelled"),
+        "nothing was cancelled"
+    );
+
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }

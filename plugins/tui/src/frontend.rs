@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use crossterm::event::{Event as Input, KeyEvent};
+use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use futures::{FutureExt, StreamExt};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -394,7 +394,12 @@ impl Interactive {
                             }
                             Action::Slash(line) => {
                                 shared.app().slashed(&line);
-                                if let Some((next, said)) = slash(&shared, session, &line).await {
+                                let ran = if slash_is_cancellable(&shared, &line) {
+                                    slash_cancellable(&shared, session, &line, &mut signals).await
+                                } else {
+                                    slash(&shared, session, &line).await
+                                };
+                                if let Some((next, said)) = ran {
                                     stream =
                                         switch(&shared, &mut *session, next, said, &*manager).await?;
                                     // The turn being watched belonged to the session
@@ -657,6 +662,100 @@ async fn slash(
     let said = switched.map(|next| (next, shared.take_since(before)));
     let _ = shared.draw();
     said
+}
+
+/// Whether the command a `/name` line names says a person may cancel it.
+fn slash_is_cancellable(shared: &Shared, line: &str) -> bool {
+    let (name, _) = route(line);
+    shared
+        .find(&name)
+        .is_some_and(|command| command.cancellable())
+}
+
+/// Whether an input asks to cancel a command that is running: Esc or Ctrl-C pressed,
+/// and nothing else. A key going back up, a paste, and a resize are not asks.
+fn cancels(input: &Input) -> bool {
+    let Input::Key(key) = input else {
+        return false;
+    };
+    if key.kind == KeyEventKind::Release {
+        return false;
+    }
+    match key.code {
+        KeyCode::Esc => key.modifiers.is_empty(),
+        KeyCode::Char('c') => key.modifiers == KeyModifiers::CONTROL,
+        _ => false,
+    }
+}
+
+/// `running` until it finishes or `cancel` does, whichever is first: the loser is
+/// dropped where it stands, so a command that is cancelled stops at its `await` and
+/// lets go of whatever it held.
+async fn race<T>(running: impl Future<Output = T>, cancel: impl Future<Output = ()>) -> Option<T> {
+    tokio::select! {
+        biased;
+        out = running => Some(out),
+        () = cancel => None,
+    }
+}
+
+/// [`slash`] for a command that says it can be cancelled.
+///
+/// The command is not the only thing the surface waits on any more: the loop that
+/// would read keys is not running while it is awaited, so this one does, and redraws
+/// on the tick so the screen does not freeze. Esc or Ctrl-C (or the process being sent
+/// an interrupt) drops the command and says nothing changed. Every other key typed
+/// meanwhile is ignored, not queued and not applied: the prompt is not being edited,
+/// and replaying keys afterwards would act on a line the person typed blind. A cancellable
+/// command does not read keys of its own, so nothing competes for them.
+async fn slash_cancellable(
+    shared: &Shared,
+    session: &Arc<dyn SessionHandle>,
+    line: &str,
+    signals: &mut tokio::sync::mpsc::UnboundedReceiver<()>,
+) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
+    let (name, _) = route(line);
+    shared
+        .app()
+        .remark(format!("`/{name}` is running; Esc cancels it"));
+    let _ = shared.draw();
+    let waiting = async {
+        let mut tick = tokio::time::interval(TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                event = shared.next_key() => match event {
+                    Some(input) if cancels(&input) => return,
+                    Some(Input::Resize(_, _)) => {
+                        let _ = shared.draw();
+                    }
+                    Some(_) => {}
+                    // The terminal is gone: nothing will ever answer, so stop waiting.
+                    None => return,
+                },
+                arrived = signals.recv() => {
+                    // A signal is an interrupt, which is what Ctrl-C asks for here;
+                    // a closed channel never wakes again, so it must not spin.
+                    if arrived.is_some() {
+                        return;
+                    }
+                    std::future::pending::<()>().await;
+                }
+                _ = tick.tick() => {
+                    shared.app().spin();
+                    let _ = shared.draw();
+                }
+            }
+        }
+    };
+    if let Some(ran) = race(slash(shared, session, line), waiting).await {
+        return ran;
+    }
+    shared
+        .app()
+        .remark(format!("`/{name}` was cancelled; nothing was changed"));
+    let _ = shared.draw();
+    None
 }
 
 /// A command a plugin supplied, run with a panic caught rather than unwound.
@@ -972,6 +1071,76 @@ mod tests {
         );
         let said = caught("quiet", async { Ok(()) }).await;
         assert_eq!(said, None, "a command that worked says nothing of its own");
+    }
+
+    fn key(code: KeyCode, modifiers: KeyModifiers) -> Input {
+        Input::Key(KeyEvent::new(code, modifiers))
+    }
+
+    /// Esc and Ctrl-C end the wait for a cancellable command, and nothing else does:
+    /// not another key, not Ctrl-C's neighbours, not a key going back up.
+    #[test]
+    fn only_escape_and_ctrl_c_cancel_a_command() {
+        assert!(cancels(&key(KeyCode::Esc, KeyModifiers::NONE)));
+        assert!(cancels(&key(KeyCode::Char('c'), KeyModifiers::CONTROL)));
+
+        for other in [
+            key(KeyCode::Char('c'), KeyModifiers::NONE),
+            key(KeyCode::Char('d'), KeyModifiers::CONTROL),
+            key(
+                KeyCode::Char('c'),
+                KeyModifiers::CONTROL | KeyModifiers::ALT,
+            ),
+            key(KeyCode::Enter, KeyModifiers::NONE),
+            key(KeyCode::Esc, KeyModifiers::SHIFT),
+            Input::Resize(80, 24),
+            Input::Paste("c".to_owned()),
+        ] {
+            assert!(!cancels(&other), "{other:?}");
+        }
+        let mut released = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        released.kind = KeyEventKind::Release;
+        assert!(
+            !cancels(&Input::Key(released)),
+            "a key going up is not a press"
+        );
+    }
+
+    /// Flags that the future holding it was dropped.
+    struct Dropped(Arc<std::sync::atomic::AtomicBool>);
+
+    impl Drop for Dropped {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// A cancel drops the command where it waits: nothing after its `await` runs, and
+    /// whatever it held is released, which is how the summarizer behind it is stopped.
+    #[tokio::test]
+    async fn a_cancel_drops_the_command_mid_wait() {
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (held, ran) = (Dropped(Arc::clone(&dropped)), Arc::clone(&finished));
+        let command = async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+            ran.store(true, std::sync::atomic::Ordering::SeqCst);
+        };
+
+        let outcome = race(command, async {}).await;
+
+        assert!(outcome.is_none(), "a cancel gives no outcome");
+        assert!(dropped.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!finished.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    /// A command that finishes first returns what it returned, and the cancel that
+    /// was never heard is simply dropped.
+    #[tokio::test]
+    async fn a_command_that_finishes_first_returns_its_outcome() {
+        let outcome = race(async { 7 }, std::future::pending::<()>()).await;
+        assert_eq!(outcome, Some(7));
     }
 
     /// A signal stops the turn it lands in, and only a second one in the same turn

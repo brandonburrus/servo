@@ -215,6 +215,20 @@ pub trait SlashCommand: Send + Sync + 'static {
         ""
     }
 
+    /// Whether a person may cancel the command with Esc or Ctrl-C while it runs.
+    ///
+    /// A frontend awaits a command, so one that waits on something slow (a child
+    /// session, a request) would otherwise hold the surface until it is done. A
+    /// command that answers `true` is dropped when the person cancels, mid-`await`:
+    /// it must commit nothing until it has finished, so that being dropped leaves
+    /// things as they were, and it must not read keys of its own (`ask` and `pick`
+    /// are for commands that wait on the person). The frontend says the command was
+    /// cancelled and that nothing changed. Defaults to `false`: the command runs to
+    /// the end, as every command did before this existed.
+    fn cancellable(&self) -> bool {
+        false
+    }
+
     /// Run it against the session the frontend is showing.
     async fn run(
         &self,
@@ -303,5 +317,38 @@ impl CommandDoc {
 impl fmt::Debug for dyn FrontendServices {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FrontendServices").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Plain;
+
+    #[async_trait]
+    impl SlashCommand for Plain {
+        fn name(&self) -> &str {
+            "plain"
+        }
+
+        fn summary(&self) -> &str {
+            "does nothing"
+        }
+
+        async fn run(
+            &self,
+            _args: &str,
+            _services: &dyn FrontendServices,
+            _session: Arc<dyn SessionHandle>,
+        ) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A command runs to the end unless it says a person may cancel it.
+    #[test]
+    fn a_slash_command_cannot_be_cancelled_unless_it_says_so() {
+        assert!(!Plain.cancellable());
     }
 }
