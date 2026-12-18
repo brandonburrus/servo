@@ -612,12 +612,9 @@ fn a_tui_prompt_can_grant_trust_for_an_untrusted_project() {
 
     let mut surface = Surface::start_in(&project, &home, &[], &mock);
     surface.wait_for("Trust this project and load its config?");
-    surface.wait_for("Enter choose");
-    assert!(
-        surface.screen.text().contains("Esc decline"),
-        "the question box replaces the prompt inbox hints: {}",
-        surface.screen.text()
-    );
+    // The question box's hints replace the prompt's. One row of them can arrive
+    // in several reads, so wait for its last words before reading the screen.
+    surface.wait_for("Esc decline");
     assert!(
         !surface.screen.text().contains(SETTLED) && !surface.screen.text().contains("→"),
         "the prompt inbox is replaced, not shown beside the question: {}",
