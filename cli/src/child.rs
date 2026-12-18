@@ -327,6 +327,9 @@ impl ChildSessions {
             hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
         };
         let mut session = Session::start(settings, prompt, provider, shell, emitter);
+        if spec.no_tools {
+            session.disable_tools();
+        }
         session.set_redaction(redaction);
         session.set_approvals(ApprovalReport {
             asks: false,
@@ -374,6 +377,8 @@ pub(crate) struct Resumed {
     pub(crate) allowed: Vec<String>,
     /// The base prompt its spawn put in place of `core.base`, when it put one.
     pub(crate) base: Option<String>,
+    /// Whether its spawn offered it no tool.
+    pub(crate) no_tools: bool,
 }
 
 /// What a resumed session was spawned with, when a plugin spawned it.
@@ -409,6 +414,7 @@ pub(crate) fn resumed_child(
 ) -> Result<Option<Resumed>, Fail> {
     let mut claims: Vec<Claim> = Vec::new();
     let mut base = None;
+    let mut no_tools = false;
     let mut child = meta.id.clone();
     let mut parent = meta.parent_id.clone();
     while let Some(parent_id) = parent {
@@ -448,6 +454,7 @@ pub(crate) fn resumed_child(
                 .get("system_prompt")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned);
+            no_tools = spec.get("tools").and_then(serde_json::Value::as_bool) == Some(false);
         }
         claims.push(claim);
         child = parent_id.clone();
@@ -472,7 +479,11 @@ pub(crate) fn resumed_child(
     let allowed = names
         .filter(|name| claims.iter().rev().all(|claim| claim.allows(name)))
         .collect();
-    Ok(Some(Resumed { allowed, base }))
+    Ok(Some(Resumed {
+        allowed,
+        base,
+        no_tools,
+    }))
 }
 
 /// One spawn's hold on what the session below it may run.
@@ -937,6 +948,27 @@ mod tests {
             Some("be brief"),
             "the role the child was started with is not replaced by `core.base`"
         );
+    }
+
+    /// A child spawned without tools is resumed without them: the resume reads the
+    /// spec back, so it cannot widen what the spawn withheld.
+    #[test]
+    fn a_resumed_child_spawned_without_tools_comes_back_without_them() {
+        let (_root, store, child) = spawned(Some(serde_json::json!({
+            "task": "go",
+            "commands": {"only": []},
+            "tools": false,
+        })));
+        let resumed = resumed_child(&store, &child, &hosting())
+            .expect("the parent's log records the spawn")
+            .expect("a spawned session was narrowed");
+        assert!(resumed.no_tools);
+
+        let (_root, store, child) = spawned(Some(
+            serde_json::json!({"task": "go", "commands": {"only": ["delegate"]}}),
+        ));
+        let resumed = resumed_child(&store, &child, &hosting()).unwrap().unwrap();
+        assert!(!resumed.no_tools, "tools stay on unless the spawn said no");
     }
 
     #[test]

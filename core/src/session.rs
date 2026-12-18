@@ -523,6 +523,11 @@ pub struct Session {
     /// The input tokens the last reply reported for its request. Not read back
     /// from the log on a resume: it is unknown until the first reply lands.
     last_input_tokens: Option<u64>,
+    /// Whether the model is offered no tool. See [`Session::disable_tools`].
+    tools_disabled: bool,
+    /// Whether the last reply ended at the output token limit, which a caller
+    /// waiting for the whole answer needs to know.
+    last_reply_truncated: bool,
     /// The host's explicit reload entry point, when one was installed.
     refresher: Option<Arc<dyn SessionRefresher>>,
 }
@@ -581,6 +586,8 @@ impl Session {
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             last_input_tokens: None,
+            tools_disabled: false,
+            last_reply_truncated: false,
             refresher: None,
         }
     }
@@ -739,6 +746,8 @@ impl Session {
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             last_input_tokens: None,
+            tools_disabled: false,
+            last_reply_truncated: false,
             refresher: None,
         };
         for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
@@ -925,6 +934,21 @@ impl Session {
         // The window is the same per-model profile as the levels, so every change
         // that moves one moves the other: a switch, a reload, and a resume.
         self.sync_context();
+    }
+
+    /// Offer the model no tool from here on, and refuse any call it makes anyway.
+    ///
+    /// For a session that reads text it must not act on. The loop is unchanged: the
+    /// request simply carries no tool, and a call that arrives is answered with a
+    /// refusal so the conversation stays valid.
+    pub fn disable_tools(&mut self) {
+        self.tools_disabled = true;
+    }
+
+    /// Whether the last turn's final reply stopped at the output token limit.
+    #[must_use]
+    pub fn last_reply_truncated(&self) -> bool {
+        self.last_reply_truncated
     }
 
     /// Hand the hooks the handle a command running in this session is given, so a
@@ -1711,6 +1735,7 @@ impl Session {
         input: &str,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
+        self.last_reply_truncated = false;
         // A turn can be stopped before it begins. Stopping it before its input is
         // committed is what keeps the log a valid conversation: an input with no
         // reply is one the next request would have to explain, and a plugin that
@@ -1836,6 +1861,7 @@ impl Session {
 
             if calls.is_empty() {
                 if finish.is_length() {
+                    self.last_reply_truncated = true;
                     self.emitter.commit(EventPayload::Warning {
                         code: "truncated".to_owned(),
                         message: "the reply hit the output token limit".to_owned(),
@@ -1870,7 +1896,11 @@ impl Session {
         let mut request = ModelRequest {
             system_prompt: self.prompt.text().to_owned(),
             messages: self.context_policy.view(&snapshot),
-            tools: ToolDefinition::bash(),
+            tools: if self.tools_disabled {
+                Vec::new()
+            } else {
+                ToolDefinition::bash()
+            },
             params: self.settings.params.clone(),
             reasoning_effort: self.effective_effort().cloned(),
         };
@@ -2275,9 +2305,15 @@ impl Session {
         // A command this call runs reads the context from here, and the reply that
         // made the call is in the transcript by now.
         self.sync_context();
-        let parsed = serde_json::from_str::<BashArgs>(&call.arguments_raw)
-            .map_err(|error| format!("invalid arguments: {error}"))
-            .and_then(described);
+        // A session that was offered no tool answers a call it makes anyway with a
+        // refusal, the way it answers one it cannot parse: nothing runs.
+        let parsed = if self.tools_disabled {
+            Err("tools are disabled in this session; reply in text".to_owned())
+        } else {
+            serde_json::from_str::<BashArgs>(&call.arguments_raw)
+                .map_err(|error| format!("invalid arguments: {error}"))
+                .and_then(described)
+        };
         let args = match parsed {
             Ok(args) => args,
             Err(note) => {
@@ -9557,6 +9593,51 @@ mod tests {
         assert!(text.contains("called bash:"), "{text}");
         assert!(text.contains("from the command"), "{text}");
         assert!(text.contains("done"), "{text}");
+    }
+
+    /// A session started without tools offers the model none, and a call it makes
+    /// anyway is answered with a refusal and never run: not offering a tool is not
+    /// what keeps a command from running.
+    #[tokio::test]
+    async fn a_session_without_tools_offers_none_and_refuses_a_call_that_comes_anyway() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            running("printf 'it ran'"),
+            saying("done", FinishReason::STOP),
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider.clone());
+        session.disable_tools();
+
+        let turn = session
+            .send("read this", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        let asked = provider.asked();
+        assert!(
+            asked.iter().all(|request| request.tools.is_empty()),
+            "{asked:?}"
+        );
+        assert!(
+            committed_of(&keeps, |payload: &servo_agent_sdk::EventPayload| matches!(
+                payload,
+                servo_agent_sdk::EventPayload::ToolStarted { .. }
+            ))
+            .is_empty(),
+            "the command never started"
+        );
+        let results = committed_of(&keeps, on_result);
+        let [servo_agent_sdk::EventPayload::ToolFinished { output_inline, .. }] = &results[..]
+        else {
+            panic!("the call is answered once: {results:?}");
+        };
+        assert!(
+            output_inline.contains("tools are disabled"),
+            "{output_inline}"
+        );
+        assert!(!output_inline.contains("it ran"));
     }
 
     /// Reads the window a hook's context carries and writes it down.

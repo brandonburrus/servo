@@ -99,6 +99,10 @@ pub struct ChildSpec {
     pub model: Option<String>,
     /// The configured role the child's model comes from when `model` names none.
     pub model_role: ModelRole,
+    /// Whether the child is offered no tool at all, and refuses any call it makes
+    /// anyway. A filter hides plugin commands; this also withholds the shell, for a
+    /// child that reads untrusted text and must never run what it reads.
+    pub no_tools: bool,
     /// Which commands the child may see and run.
     pub commands: CommandFilter,
     /// The directory the child works in, when it is not the parent's.
@@ -118,6 +122,7 @@ impl ChildSpec {
             system_prompt: None,
             model: None,
             model_role: ModelRole::Default,
+            no_tools: false,
             commands: CommandFilter::All,
             cwd: None,
             max_depth: DEFAULT_MAX_DEPTH,
@@ -143,6 +148,15 @@ impl ChildSpec {
     #[must_use]
     pub fn with_model_role(mut self, role: ModelRole) -> Self {
         self.model_role = role;
+        self
+    }
+
+    /// Offer the child no tool: its requests carry none, and a call it makes
+    /// anyway is answered with a refusal and never runs. The session still has its
+    /// one `bash` tool; the child is simply not given it.
+    #[must_use]
+    pub fn without_tools(mut self) -> Self {
+        self.no_tools = true;
         self
     }
 
@@ -451,6 +465,18 @@ pub struct ModelInfo {
     pub api: String,
 }
 
+/// How the child's first turn ended, which says whether its reply can be trusted
+/// to be all of what it meant to say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplyEnd {
+    /// The model finished its answer.
+    Complete,
+    /// The model hit its output token limit: the reply is cut off mid-thought.
+    Truncated,
+    /// The turn was interrupted or stopped: the reply is whatever had arrived.
+    Interrupted,
+}
+
 /// A child session, and what it answered when it was started.
 #[derive(Clone)]
 pub struct Spawned {
@@ -458,6 +484,8 @@ pub struct Spawned {
     pub session: Arc<dyn SessionHandle>,
     /// The child's reply to [`ChildSpec::task`].
     pub reply: String,
+    /// Whether that reply is the whole answer.
+    pub end: ReplyEnd,
 }
 
 impl fmt::Debug for Spawned {
@@ -465,6 +493,7 @@ impl fmt::Debug for Spawned {
         f.debug_struct("Spawned")
             .field("session", &self.session)
             .field("reply", &self.reply)
+            .field("end", &self.end)
             .finish()
     }
 }
@@ -515,6 +544,19 @@ mod tests {
         let summarizer = spec.with_model_role(ModelRole::Summarizer);
         assert_eq!(summarizer.model_role, ModelRole::Summarizer);
         assert_eq!(summarizer.model, None, "a role is not a named model");
+    }
+
+    #[test]
+    fn a_child_spec_offers_tools_until_told_not_to() {
+        let spec = ChildSpec::new("read this");
+        assert!(!spec.no_tools);
+        let bare = spec.without_tools();
+        assert!(bare.no_tools);
+        assert_eq!(
+            bare.commands,
+            CommandFilter::All,
+            "the filter is a separate wish"
+        );
     }
 
     #[test]

@@ -19,8 +19,8 @@ use servo_agent_sdk::{
     TurnId, TurnReason,
 };
 use servo_agent_sdk::{
-    ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo, ReasoningInfo, Result,
-    SessionHandle, Spawned, TurnOutcome,
+    ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo, ReasoningInfo, ReplyEnd,
+    Result, SessionHandle, Spawned, TurnOutcome,
 };
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -1056,7 +1056,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // child is serialized by the task that owns it. Its outcome comes back
     // through its own channel: `spawn` reports it, no `ask` does.
     let (asks, rx) = mpsc::unbounded_channel();
-    let (opening, started) = oneshot::channel();
+    let (opening, started) = oneshot::channel::<Result<(String, ReplyEnd)>>();
     // A shutdown cancels this, so the turn the child is running -- the opening one
     // included -- is interrupted rather than waited for.
     let interrupt = CancellationToken::new();
@@ -1078,9 +1078,10 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         .await
         .map_err(|_| Error::Other(format!("session {id} did not finish its first turn")));
     stop_if_abandoned.disarm();
-    let reply = reply??;
+    let (reply, end) = reply??;
 
     Ok(Spawned {
+        end,
         session: Arc::new(ChildSession {
             lineage: Lineage {
                 hosting: Hosting {
@@ -1117,7 +1118,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
 async fn drive(
     mut session: Session,
     opening: String,
-    started: oneshot::Sender<Result<String>>,
+    started: oneshot::Sender<Result<(String, ReplyEnd)>>,
     mut asks: mpsc::UnboundedReceiver<Ask>,
     children: Children,
     interrupt: CancellationToken,
@@ -1127,7 +1128,16 @@ async fn drive(
         let cancel = interrupt.child_token();
         let (outcome, reason) = turn(&mut session, &opening, &cancel).await;
         last = reason;
-        let _ = started.send(outcome);
+        // How the reply ended travels with it: a reply the output limit cut off, or
+        // an interrupt stopped, is text the caller must not take for the answer.
+        let end = match reason {
+            TurnReason::Completed if session.last_reply_truncated() => ReplyEnd::Truncated,
+            TurnReason::Completed => ReplyEnd::Complete,
+            TurnReason::Interrupted | TurnReason::Stopped | TurnReason::Error => {
+                ReplyEnd::Interrupted
+            }
+        };
+        let _ = started.send(outcome.map(|text| (text, end)));
     }
     let mut stopping = children.stopping.subscribe();
     loop {
@@ -1252,6 +1262,9 @@ fn spec_json(spec: &ChildSpec, granted: &[String], redaction: &RedactionBoundary
     }
     if let Some(model) = &spec.model {
         map.insert("model".to_owned(), Value::String(model.clone()));
+    }
+    if spec.no_tools {
+        map.insert("tools".to_owned(), Value::Bool(false));
     }
     if spec.model_role != servo_agent_sdk::ModelRole::Default {
         map.insert(
@@ -1414,6 +1427,27 @@ mod tests {
             let asked = String::from_utf8(wire.body).unwrap_or_default();
             // A task that starts with `hang:` is never answered: the turn waits for
             // its own cancellation, which a test then finds written down.
+            // `cut:` stops at the output limit, and `partial:` says half a sentence
+            // and then waits to be interrupted.
+            if asked.starts_with("cut:") {
+                return Ok(futures::stream::iter(vec![
+                    Ok(ModelDelta::Text {
+                        text: "half a sent".to_owned(),
+                    }),
+                    Ok(ModelDelta::Finish {
+                        finish_reason: FinishReason::new(FinishReason::LENGTH),
+                        usage: servo_agent_sdk::Usage::default(),
+                    }),
+                ])
+                .boxed());
+            }
+            if asked.starts_with("partial:") {
+                return Ok(futures::stream::iter(vec![Ok(ModelDelta::Text {
+                    text: "half a sent".to_owned(),
+                })])
+                .chain(futures::stream::pending())
+                .boxed());
+            }
             if asked.starts_with("hang:") {
                 // The turn stops waiting by dropping this future, which is the only
                 // way a cancelled round tells a provider.
@@ -2218,6 +2252,51 @@ mod tests {
             );
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// What the first turn ended on travels with the reply, so a plugin can tell a
+    /// whole answer from one the output limit cut off or an interrupt stopped.
+    #[tokio::test]
+    async fn a_spawn_says_whether_the_reply_is_whole() {
+        let dir = tempdir("child-reply-end");
+        let (handle, _host) = handle(&dir, 0);
+
+        let whole = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("say it"))
+            .await
+            .expect("spawned");
+        assert_eq!(whole.end, servo_agent_sdk::ReplyEnd::Complete);
+
+        let cut = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("cut: say it"))
+            .await
+            .expect("a reply that hit the limit is still a reply");
+        assert_eq!(cut.reply, "half a sent");
+        assert_eq!(cut.end, servo_agent_sdk::ReplyEnd::Truncated);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_opening_turn_is_reported_as_interrupted_with_what_arrived() {
+        let dir = tempdir("child-reply-interrupted");
+        let (handle, _host, children) = handle_with(&dir, 0, Children::new());
+        let stopper = {
+            let children = children.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                children.shutdown().await;
+            })
+        };
+
+        let interrupted = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("partial: say it"))
+            .await
+            .expect("what arrived is still returned");
+
+        assert_eq!(interrupted.reply, "half a sent");
+        assert_eq!(interrupted.end, servo_agent_sdk::ReplyEnd::Interrupted);
+        stopper.await.expect("the shutdown finishes");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -3200,6 +3279,19 @@ mod tests {
 
     /// A role is recorded by name so a reader of the parent's log can tell why a
     /// child ran on another model; the default role is the absence of one.
+    #[test]
+    fn a_child_started_without_tools_records_that() {
+        let bare = servo_agent_sdk::ChildSpec::new("go").without_tools();
+        let logged = spec_json(&bare, &[], &RedactionBoundary::default());
+        assert_eq!(logged["tools"], false);
+        let normal = spec_json(
+            &servo_agent_sdk::ChildSpec::new("go"),
+            &[],
+            &RedactionBoundary::default(),
+        );
+        assert_eq!(normal.get("tools"), None);
+    }
+
     #[test]
     fn a_child_started_on_a_role_records_the_role_and_the_default_records_none() {
         let summarizer = servo_agent_sdk::ChildSpec::new("go")

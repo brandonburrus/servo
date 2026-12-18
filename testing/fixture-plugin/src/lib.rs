@@ -488,6 +488,7 @@ mod tests {
                 *asked = Some(spec);
             }
             Ok(Spawned {
+                end: servo_agent_sdk::ReplyEnd::Complete,
                 session: Arc::new(Stub(Shared::default())),
                 reply,
             })

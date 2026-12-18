@@ -1131,10 +1131,14 @@ fn a_session_near_its_window_compacts_before_its_next_turn() {
     let mock = Mock::start(vec![
         says("first answer"),
         says("second answer"),
-        // The summarizer's own request: it is told the first exchange and only that.
+        // The summarizer's own request: it is told the first exchange and only that,
+        // and it is offered no tool to run anything with.
         asserting(
             "the summary of the first exchange",
-            body("first question", Some("second question")),
+            Assert {
+                tools: Some(false),
+                ..body("first question", Some("second question"))
+            },
         ),
         // The third turn's request: the summary stands where the first exchange was.
         asserting(

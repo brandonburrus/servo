@@ -650,6 +650,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     session.share_model(&selector);
     session.share_reasoning(&reasoning_selector);
     session.share_context(&context);
+    if resumed.as_ref().is_some_and(|resumed| resumed.no_tools) {
+        session.disable_tools();
+    }
     session.set_session_handle(hosted_handle.clone());
     session.share_identity(&identity);
     session.set_context_policy(prepared.plugins.context_policy());

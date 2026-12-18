@@ -2,7 +2,7 @@
 //! commit one `context.edit` that replaces them.
 
 use servo_agent_sdk::{
-    ChildSpec, CommandFilter, ContextEdit, ContextEntry, ModelRole, MsgId, SessionHandle,
+    ChildSpec, CommandFilter, ContextEdit, ContextEntry, ModelRole, MsgId, ReplyEnd, SessionHandle,
     pinned_ids, removed_ids,
 };
 
@@ -12,7 +12,7 @@ the agent can keep working with less context. Write a faithful summary of what t
 below establish: the task and the user's requirements, the decisions made and why, the files \
 and commands that matter and what they showed, what is done, and what is still open. Keep \
 names, paths, identifiers, and error text exactly as written. Add nothing the messages do not \
-say. Answer with the summary only, as plain text, and do not run any commands.";
+say. Answer with the summary only, as plain text. You have no tools.";
 
 /// What a compaction did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,12 +102,27 @@ pub(crate) async fn compact(session: &dyn SessionHandle) -> Result<Outcome, Stri
     let spec = ChildSpec::new(format!("Summarize these earlier messages.\n\n{transcript}"))
         .with_system_prompt(SYSTEM_PROMPT)
         .with_commands(CommandFilter::Only(Vec::new()))
+        // The messages it reads are untrusted text, and a prompt asking it not to run
+        // what it reads is not a boundary: it is given no tool to run anything with.
+        .without_tools()
         .with_model_role(ModelRole::Summarizer);
-    let summary = session
+    let spawned = session
         .spawn(spec)
         .await
-        .map_err(|error| format!("the summarizer failed: {error}"))?
-        .reply;
+        .map_err(|error| format!("the summarizer failed: {error}"))?;
+    match spawned.end {
+        ReplyEnd::Complete => {}
+        ReplyEnd::Truncated => {
+            return Err(
+                "the summarizer's answer was cut off at its output limit, so it is not a summary"
+                    .to_owned(),
+            );
+        }
+        ReplyEnd::Interrupted => {
+            return Err("the summarizer was interrupted before it finished".to_owned());
+        }
+    }
+    let summary = spawned.reply;
     let summary = summary.trim();
     if summary.is_empty() {
         return Err("the summarizer answered with nothing".to_owned());
@@ -140,6 +155,8 @@ pub(crate) mod fake {
     #[derive(Clone)]
     pub(crate) enum Summarizer {
         Answers(String),
+        /// An answer that did not finish: cut off, or interrupted.
+        EndsEarly(String, servo_agent_sdk::ReplyEnd),
         Fails(String),
     }
 
@@ -202,6 +219,18 @@ pub(crate) mod fake {
             self.specs.lock().unwrap().push(spec);
             match &self.summarizer {
                 Summarizer::Answers(reply) => Ok(Spawned {
+                    end: servo_agent_sdk::ReplyEnd::Complete,
+                    session: Arc::new(Self {
+                        info: ContextInfo::default(),
+                        summarizer: Summarizer::Fails("a child".to_owned()),
+                        refuses_edit: None,
+                        specs: Mutex::new(Vec::new()),
+                        edits: Mutex::new(Vec::new()),
+                    }),
+                    reply: reply.clone(),
+                }),
+                Summarizer::EndsEarly(reply, end) => Ok(Spawned {
+                    end: *end,
                     session: Arc::new(Self {
                         info: ContextInfo::default(),
                         summarizer: Summarizer::Fails("a child".to_owned()),
@@ -392,6 +421,36 @@ mod tests {
         let error = compact(&*silent).await.unwrap_err();
         assert!(error.contains("nothing"), "{error}");
         assert!(silent.edits.lock().unwrap().is_empty());
+    }
+
+    /// A summary that was cut off by the output limit, or by an interrupt, is not
+    /// the summary of anything: committing it would replace the older context with
+    /// half a thought.
+    #[tokio::test]
+    async fn a_summary_that_did_not_finish_replaces_nothing() {
+        for (end, said) in [
+            (servo_agent_sdk::ReplyEnd::Truncated, "cut off"),
+            (servo_agent_sdk::ReplyEnd::Interrupted, "interrupted"),
+        ] {
+            let session = Fake::new(
+                conversation(),
+                Summarizer::EndsEarly("the build was fi".to_owned(), end),
+            );
+
+            let error = compact(&*session).await.unwrap_err();
+
+            assert!(error.contains(said), "{end:?}: {error}");
+            assert!(session.edits.lock().unwrap().is_empty(), "{end:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_summarizer_is_offered_no_tools_at_all() {
+        let session = Fake::new(conversation(), answers("summary"));
+
+        compact(&*session).await.expect("compacts");
+
+        assert!(session.specs.lock().unwrap()[0].no_tools);
     }
 
     #[tokio::test]
