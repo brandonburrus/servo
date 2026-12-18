@@ -3088,7 +3088,8 @@ mod tests {
         assert!(
             bad_api.problem().contains("`x`")
                 && bad_api.problem().contains("`messages`")
-                && bad_api.hint().contains("F9 / S23"),
+                && bad_api.hint().contains("F9 / S23")
+                && !bad_api.hint().contains("F13"),
             "{bad_api}"
         );
         let bad_executor = set
