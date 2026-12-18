@@ -169,6 +169,21 @@ fn a_plugin_can_be_enabled_disabled_and_listed_from_the_cli() {
 }
 
 #[test]
+fn the_user_config_is_set_read_listed_and_unset_from_the_cli() {
+    common::run("config-admin");
+}
+
+#[test]
+fn an_override_sets_a_key_for_one_run_only() {
+    common::run("config-override");
+}
+
+#[test]
+fn the_user_config_is_edited_through_the_editor() {
+    common::run("config-edit");
+}
+
+#[test]
 fn a_plugin_external_command_runs_with_only_the_allowed_environment() {
     common::run("plugin-external");
 }

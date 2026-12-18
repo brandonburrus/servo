@@ -40,7 +40,21 @@
 - Aligned `S362` (provider management) with the key sources config has today: a stored key
   lives under `provider/<name>` and config holds `api_key_env` or `api_key_secret`; the
   reported key source is keychain or environment, since no file source is defined.
-
+- Implemented configuration commands (`F89`, `S285`, `S286`, `S287`, `S325`,
+  [ADR-0023](adr/0023-config-commands-and-overrides.md)): `servo config
+  get|set|list|unset|edit` reads and writes only the user config file, editing one
+  key through jsonc-parser's CST so comments and formatting survive, validating
+  the whole candidate file before a write, and reporting when a running servo
+  applies each change (`after /reload`, `next session`, `restart`). A global
+  `-c key=value` overrides a key for one invocation, above the environment and
+  below the dedicated flags. Both are refused under `SERVO_BASH`. `servo sandbox
+  status` now names the source of a config error. Updated the config, surfaces,
+  and architecture specs and the roadmap.
+- Added `/config` to the terminal surface (`S352`), closing `F89` and the `M5`
+  exit-gate item for managing configuration from the CLI and slash surfaces: it
+  lists, reads, sets, and unsets the user config through the session manager
+  with the same validation and timing report as `servo config`, and never
+  applies a change to the running session.
 - `/compact` can be cancelled: `SlashCommand::cancellable` (default `false`) lets a person
   cancel a slow command with Esc or Ctrl-C, the terminal surface races such a command
   against a wait that keeps drawing and drops it on a cancel (which stops the summarizer

@@ -1,8 +1,8 @@
 //! Layered JSON configuration, and the model string resolved against it.
 //!
 //! Layers, lowest first: the user file, every project `.servo.json` from the
-//! repository root down to the working directory, the three `SERVO_*` overrides,
-//! and the `-m` flag. Objects merge key by key; scalars and arrays replace. The
+//! repository root down to the working directory, the `SERVO_*` overrides, the
+//! `-c key=value` overrides, and the dedicated flags such as `-m`. Objects merge key by key; scalars and arrays replace. The
 //! full rules are in `spec/tech/config.md`.
 //!
 //! Two decisions are load-bearing and worth stating here:
@@ -16,18 +16,22 @@
 //! - **Nothing fails late.** Every check runs here, at startup, so a missing key or
 //!   an unset variable never turns into a failure on the first request.
 
+mod apply;
 mod error;
 mod extract;
 mod files;
+mod keys;
 mod model;
 mod models_dev;
 mod schema;
+mod write;
 
 pub(crate) use schema::{CORE_ROOTS, is_reserved_root};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
@@ -40,12 +44,15 @@ pub use files::ConfigEdit;
 use files::Origins;
 use servo_agent_sdk::ApprovalPolicy;
 
+pub use apply::applies;
 pub use error::{ConfigError, ProjectTrustGate};
+pub use keys::{display as key_text, parse_value};
 pub use model::ResolvedModel;
 pub use models_dev::{
     ContextWindows, DEFAULT_URL as MODELS_DEV_URL, MAX_AGE as MODELS_DEV_MAX_AGE,
     URL_VARIABLE as MODELS_DEV_URL_VARIABLE, refresh as refresh_models_dev,
 };
+pub use schema::{KeyOwner, locate as locate_key};
 
 /// The only encoder this build ships: the OpenAI-compatible Chat Completions
 /// wire format (`spec/adr/0004-chat-completions-only-core.md`).
@@ -656,6 +663,12 @@ pub struct Config {
     pub context_windows: ContextWindows,
     /// User-only answers for sessions with nobody to ask.
     pub permissions: PermissionsConfig,
+    /// The key paths a `-c` override set, which the `SERVO_*` variables yield to.
+    pub overridden: BTreeSet<Vec<String>>,
+    /// The variable `SERVO_API_KEY_ENV` names, kept even when a `-c` of the key
+    /// source made the endpoint ignore it: it still holds a key, and commands
+    /// must not see it.
+    pub key_env_named: Option<String>,
 }
 
 impl Config {
@@ -708,7 +721,8 @@ impl Config {
             .iter()
             .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()));
         let model = model::resolve(spec, &providers, env_provides, source)?;
-        let endpoint = extract::endpoint_for(&model.provider, &mut providers, env, true)?;
+        let endpoint =
+            extract::endpoint_for(&model.provider, &mut providers, env, true, &self.overridden)?;
         Ok((model, endpoint))
     }
 
@@ -731,7 +745,13 @@ impl Config {
         .clone();
         let overrides = model.provider == self.model.provider;
         let mut providers = self.providers.clone();
-        let endpoint = extract::endpoint_for(&model.provider, &mut providers, env, overrides)?;
+        let endpoint = extract::endpoint_for(
+            &model.provider,
+            &mut providers,
+            env,
+            overrides,
+            &self.overridden,
+        )?;
         Ok((model, endpoint))
     }
 
@@ -743,7 +763,7 @@ impl Config {
         env: &BTreeMap<String, String>,
     ) -> Result<Endpoint, ConfigError> {
         let mut providers = self.providers.clone();
-        extract::endpoint_for(&role.provider, &mut providers, env, false)
+        extract::endpoint_for(&role.provider, &mut providers, env, false, &self.overridden)
     }
 
     /// The effective reasoning capability and default for `model`.
@@ -796,6 +816,7 @@ impl Config {
         if let Some(name) = self.endpoint.key.env_var() {
             names.push(name.to_owned());
         }
+        names.extend(self.key_env_named.clone());
         names.sort();
         names.dedup();
         names
@@ -920,6 +941,66 @@ pub struct Sources {
     pub env: BTreeMap<String, String>,
     /// How to treat trust-gated project config for an untrusted root.
     pub project_config: ProjectConfigPolicy,
+    /// The `-c key=value` overrides, applied above the environment and below the
+    /// dedicated flags, in the order given.
+    pub overrides: Vec<Override>,
+}
+
+/// One `-c key=value` from the command line: a value for this invocation only.
+///
+/// It is the person's own command line, so it may set any key user config may,
+/// including the ones a project file may not.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Override {
+    /// The key path, as [`parse_key`] reads it.
+    pub key: Vec<String>,
+    /// The value, as [`parse_value`] reads it.
+    pub value: Value,
+}
+
+impl Override {
+    /// Read one `key=value`.
+    pub fn parse(text: &str) -> Result<Self, ConfigError> {
+        let (key, value) = keys::split_assignment(text).map_err(|problem| {
+            ConfigError::global(
+                format!("-c {problem}"),
+                "write it as `-c key=value`, such as `-c tui.bash_verbosity=output`",
+            )
+        })?;
+        Ok(Self {
+            key,
+            value: keys::parse_value(value),
+        })
+    }
+}
+
+/// What every error and origin names the `-c` layer by.
+pub(super) const OVERRIDE_SOURCE: &str = "-c";
+
+/// This process's `-c` overrides, set once by the command line.
+///
+/// A process-wide value because `-c` is one per invocation by definition: every
+/// [`Sources::from_process`] reads it (the surface, the run, a child session
+/// started in-process, a `/reload`) without threading it through each caller,
+/// and a command the session spawns is another process, so it never inherits it.
+/// Tests build their sources with [`Sources::with_override`] instead.
+static PROCESS_OVERRIDES: OnceLock<Vec<Override>> = OnceLock::new();
+
+/// Record this process's `-c` overrides. Only the first call has an effect.
+pub fn set_process_overrides(overrides: Vec<Override>) {
+    let _ = PROCESS_OVERRIDES.set(overrides);
+}
+
+/// Read a key as a person types it: `tui.bash_verbosity`, with a segment that
+/// holds a dot quoted (`models."gpt-4.1"`) or bracketed (`models[gpt-4.1]`).
+pub fn parse_key(text: &str) -> Result<Vec<String>, ConfigError> {
+    keys::parse(text).map_err(|problem| {
+        ConfigError::global(
+            problem,
+            "write a key as dot-separated names, quoting a name that holds a dot: \
+             `providers.openai.models.\"gpt-4.1\".context_window`",
+        )
+    })
 }
 
 impl Sources {
@@ -930,6 +1011,7 @@ impl Sources {
             cwd: cwd.into(),
             env: BTreeMap::new(),
             project_config: ProjectConfigPolicy::RequireTrust,
+            overrides: Vec::new(),
         }
     }
 
@@ -947,6 +1029,7 @@ impl Sources {
             cwd,
             env,
             project_config: ProjectConfigPolicy::RequireTrust,
+            overrides: PROCESS_OVERRIDES.get().cloned().unwrap_or_default(),
         })
     }
 
@@ -975,6 +1058,212 @@ impl Sources {
     pub fn with_project_config(mut self, policy: ProjectConfigPolicy) -> Self {
         self.project_config = policy;
         self
+    }
+
+    /// Add one `-c` override after the ones already given.
+    pub fn with_override(mut self, item: Override) -> Self {
+        self.overrides.push(item);
+        self
+    }
+}
+
+/// The user config file as it stands, for reading and editing it as a whole.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UserConfig {
+    /// Where it is.
+    pub path: PathBuf,
+    /// The text it holds, or `None` when there is no file.
+    pub text: Option<String>,
+    /// What the text parses to; an empty object when there is no file.
+    pub settings: Value,
+}
+
+impl UserConfig {
+    /// The value the file sets at `key`, if it sets one.
+    #[must_use]
+    pub fn get(&self, key: &[String]) -> Option<&Value> {
+        key.iter()
+            .try_fold(&self.settings, |value, segment| value.get(segment))
+    }
+
+    /// Every leaf the file sets, in key order. An empty object is a leaf, so a
+    /// block the person left empty is still listed.
+    #[must_use]
+    pub fn entries(&self) -> Vec<(Vec<String>, Value)> {
+        let mut entries = Vec::new();
+        collect_leaves(&self.settings, &mut Vec::new(), &mut entries);
+        entries
+    }
+}
+
+fn collect_leaves(value: &Value, path: &mut Vec<String>, out: &mut Vec<(Vec<String>, Value)>) {
+    match value {
+        Value::Object(map) if !map.is_empty() => {
+            for (key, child) in map {
+                path.push(key.clone());
+                collect_leaves(child, path, out);
+                path.pop();
+            }
+        }
+        _ if !path.is_empty() => out.push((path.clone(), value.clone())),
+        _ => {}
+    }
+}
+
+/// The leaf keys whose value differs between two versions of a settings file,
+/// in key order: what an edit of the whole file changed.
+#[must_use]
+pub fn changed_keys(before: &Value, after: &Value) -> Vec<Vec<String>> {
+    let leaves = |value: &Value| {
+        let mut entries = Vec::new();
+        collect_leaves(value, &mut Vec::new(), &mut entries);
+        entries.into_iter().collect::<BTreeMap<_, _>>()
+    };
+    let (before, after) = (leaves(before), leaves(after));
+    let keys: BTreeSet<&Vec<String>> = before.keys().chain(after.keys()).collect();
+    keys.into_iter()
+        .filter(|key| before.get(*key) != after.get(*key))
+        .cloned()
+        .collect()
+}
+
+/// Read the user config file for `sources`.
+pub fn read_user_config(sources: &Sources) -> Result<UserConfig, ConfigError> {
+    let path = user_file(sources)?;
+    let (text, settings) = write::read(path)?;
+    Ok(UserConfig {
+        path: path.to_path_buf(),
+        text,
+        settings,
+    })
+}
+
+/// Set `key` to `value` in the user config, writing only when `check` accepts
+/// the whole file the edit produces. Comments, trailing commas, key order, and
+/// the file mode are kept; a missing file and its directories are created
+/// privately (0600/0700).
+pub fn set_user_key_if<E: From<ConfigError>>(
+    sources: &Sources,
+    key: &[String],
+    value: &Value,
+    check: impl FnOnce(&Value) -> Result<(), E>,
+) -> Result<ConfigEdit, E> {
+    write::edit_key_if(user_file(sources)?, key, Some(value), check)
+}
+
+/// Remove `key` from the user config, like [`set_user_key_if`]. The block it
+/// was in stays, even when it is left empty.
+pub fn unset_user_key_if<E: From<ConfigError>>(
+    sources: &Sources,
+    key: &[String],
+    check: impl FnOnce(&Value) -> Result<(), E>,
+) -> Result<ConfigEdit, E> {
+    write::edit_key_if(user_file(sources)?, key, None, check)
+}
+
+/// Replace the whole user config with `text`, as long as the file still holds
+/// `expected` (what an editor was started on; `None` for no file) and `check`
+/// accepts what `text` parses to. `source` names `text` in a syntax error.
+pub fn replace_user_config_if<E: From<ConfigError>>(
+    sources: &Sources,
+    expected: Option<&str>,
+    text: &str,
+    source: &Path,
+    check: impl FnOnce(&Value) -> Result<(), E>,
+) -> Result<ConfigEdit, E> {
+    write::replace_if(user_file(sources)?, expected, text, source, check)
+}
+
+/// The `SERVO_*` variables that override a setting, which a check of a file on
+/// its own leaves out: a bad variable is the environment's problem, and must not
+/// stop the file from being written.
+const ENV_OVERRIDES: &[&str] = &[
+    "SERVO_MODEL",
+    "SERVO_BASE_URL",
+    "SERVO_API_KEY_ENV",
+    "SERVO_LOG_LEVEL",
+];
+
+/// Validate `settings` as the whole user file at `source`, on its own.
+///
+/// It is checked as `load_prompt_config` checks a config, without resolving a
+/// model or reading a key, and without the project files: a broken `.servo.json`
+/// must not stop the person from fixing their own file. What it returns is what
+/// the plugins are then checked against.
+pub fn check_user_settings(
+    sources: &Sources,
+    source: &Path,
+    settings: &Value,
+) -> Result<PromptSetup, ConfigError> {
+    schema::check_layer(settings, source, false)?;
+    let mut origins = Origins::new();
+    files::collect_origins(settings, &mut Vec::new(), source, &mut origins);
+    let env: BTreeMap<String, String> = sources
+        .env
+        .iter()
+        .filter(|(name, _)| !ENV_OVERRIDES.contains(&name.as_str()))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    prompt_setup(settings, &origins, &env)
+}
+
+/// Whether the `-c` layer is what set `key`.
+fn from_override(origins: &Origins, key: &[&str]) -> bool {
+    let key: Vec<String> = key.iter().map(|segment| (*segment).to_owned()).collect();
+    origins
+        .get(&key)
+        .is_some_and(|origin| origin.as_path() == Path::new(OVERRIDE_SOURCE))
+}
+
+/// Every key path the `-c` layer set.
+fn overridden_keys(origins: &Origins) -> BTreeSet<Vec<String>> {
+    origins
+        .iter()
+        .filter(|(_, origin)| origin.as_path() == Path::new(OVERRIDE_SOURCE))
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
+/// `SERVO_MODEL`, unless a `-c model.default` outranks it.
+fn env_model<'a>(env: &'a BTreeMap<String, String>, origins: &Origins) -> Option<&'a String> {
+    env.get("SERVO_MODEL")
+        .filter(|_| !from_override(origins, &["model", "default"]))
+}
+
+/// The `-c` overrides as one layer, checked as user config is.
+fn override_layer(overrides: &[Override]) -> Result<(Value, Origins), ConfigError> {
+    let source = Path::new(OVERRIDE_SOURCE);
+    let mut layer = Value::Object(Map::new());
+    for item in overrides {
+        insert_at(&mut layer, &item.key, item.value.clone());
+    }
+    schema::check_layer(&layer, source, false)?;
+    let mut origins = Origins::new();
+    files::collect_origins(&layer, &mut Vec::new(), source, &mut origins);
+    Ok((layer, origins))
+}
+
+/// Put `value` at `key` inside the object `target`, replacing whatever stands in
+/// the way: a later `-c a=1` after `-c a.b=2` means `a` is `1`.
+fn insert_at(target: &mut Value, key: &[String], value: Value) {
+    let Some((last, parents)) = key.split_last() else {
+        return;
+    };
+    let mut at = target;
+    for segment in parents {
+        let Value::Object(map) = at else {
+            return;
+        };
+        let entry = map
+            .entry(segment.clone())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !entry.is_object() {
+            *entry = Value::Object(Map::new());
+        }
+        at = entry;
+    }
+    if let Value::Object(map) = at {
+        map.insert(last.clone(), value);
     }
 }
 
@@ -1051,7 +1340,7 @@ pub fn load_with_report(
     // the flag (or the inherited parent selector passed to load_with).
     let default = if let Some((value, source)) = model_flag {
         model::resolve(value, &settings.providers, env_provides, source)?
-    } else if let Some(value) = sources.env.get("SERVO_MODEL") {
+    } else if let Some(value) = env_model(&sources.env, origins) {
         model::resolve(value, &settings.providers, env_provides, "$SERVO_MODEL")
             .map_err(|error| error.with_source("$SERVO_MODEL"))?
     } else {
@@ -1117,11 +1406,13 @@ pub fn load_with_report(
     // provider was explicitly selected, deduplicated by provider.
     let mut checked = std::collections::BTreeSet::new();
     checked.insert(default.provider.clone());
+    let overridden = overridden_keys(origins);
     let endpoint = extract::endpoint_for(
         &default.provider,
         &mut settings.providers,
         &sources.env,
         true,
+        &overridden,
     )?;
     for (role_name, explicit, role) in [
         (
@@ -1133,8 +1424,14 @@ pub fn load_with_report(
     ] {
         if explicit && checked.insert(role.provider.clone()) {
             let origin = origins.get(&vec!["model".to_owned(), role_name.to_owned()]);
-            extract::endpoint_for(&role.provider, &mut settings.providers, &sources.env, false)
-                .map_err(|error| role_error(error, role_name, origin.map(PathBuf::as_path)))?;
+            extract::endpoint_for(
+                &role.provider,
+                &mut settings.providers,
+                &sources.env,
+                false,
+                &overridden,
+            )
+            .map_err(|error| role_error(error, role_name, origin.map(PathBuf::as_path)))?;
         }
     }
 
@@ -1158,6 +1455,12 @@ pub fn load_with_report(
                 .map(|home| ContextWindows::load(&ContextWindows::cache_path(&home)))
                 .unwrap_or_default(),
             permissions: settings.permissions,
+            overridden,
+            key_env_named: sources
+                .env
+                .get("SERVO_API_KEY_ENV")
+                .filter(|name| !name.is_empty())
+                .cloned(),
         },
         layers.skipped,
     ))
@@ -1406,8 +1709,17 @@ pub fn load_prompt_config_report(
     sources: &Sources,
 ) -> Result<(PromptSetup, Vec<ProjectTrustGate>), ConfigError> {
     let layers = read_layers(sources)?;
-    let (merged, origins) = (&layers.value, &layers.origins);
-    let settings = extract::extract(merged, origins, &sources.env)?;
+    let setup = prompt_setup(&layers.value, &layers.origins, &sources.env)?;
+    Ok((setup, layers.skipped))
+}
+
+/// The non-model settings of a merged config, validated.
+fn prompt_setup(
+    merged: &Value,
+    origins: &Origins,
+    env: &BTreeMap<String, String>,
+) -> Result<PromptSetup, ConfigError> {
+    let settings = extract::extract(merged, origins, env)?;
     let mut sensitive_values = Vec::new();
     let push = |values: &mut Vec<String>, value: &str| {
         if !value.is_empty() {
@@ -1419,25 +1731,22 @@ pub fn load_prompt_config_report(
             push(&mut sensitive_values, value);
         }
         if let Some(name) = &provider.api_key_env
-            && let Some(value) = sources.env.get(name)
+            && let Some(value) = env.get(name)
         {
             push(&mut sensitive_values, value);
         }
     }
-    if let Some(name) = sources.env.get("SERVO_API_KEY_ENV")
-        && let Some(value) = sources.env.get(name)
+    if let Some(name) = env.get("SERVO_API_KEY_ENV")
+        && let Some(value) = env.get(name)
     {
         push(&mut sensitive_values, value);
     }
     sensitive_values.sort();
     sensitive_values.dedup();
-    let env_provides = ["SERVO_BASE_URL", "SERVO_API_KEY_ENV"].iter().any(|name| {
-        sources
-            .env
-            .get(*name)
-            .is_some_and(|value| !value.is_empty())
-    });
-    let default_provider = if let Some(value) = sources.env.get("SERVO_MODEL") {
+    let env_provides = ["SERVO_BASE_URL", "SERVO_API_KEY_ENV"]
+        .iter()
+        .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()));
+    let default_provider = if let Some(value) = env_model(env, origins) {
         model::resolve(value, &settings.providers, env_provides, "$SERVO_MODEL")
             .ok()
             .map(|resolved| resolved.provider)
@@ -1456,8 +1765,7 @@ pub fn load_prompt_config_report(
         })
         .map(|resolved| resolved.provider)
         .collect();
-    let env_key = sources
-        .env
+    let env_key = env
         .get("SERVO_API_KEY_ENV")
         .is_some_and(|value| !value.is_empty());
     let runtime = RuntimeSelection {
@@ -1468,16 +1776,13 @@ pub fn load_prompt_config_report(
         role_providers,
         sandbox_mode: settings.sandbox.mode,
     };
-    Ok((
-        PromptSetup {
-            budgets: settings.budgets,
-            plugins: settings.plugins,
-            sensitive_values,
-            trust: settings.trust,
-            runtime,
-        },
-        layers.skipped,
-    ))
+    Ok(PromptSetup {
+        budgets: settings.budgets,
+        plugins: settings.plugins,
+        sensitive_values,
+        trust: settings.trust,
+        runtime,
+    })
 }
 
 /// Read the TUI settings after validating the rest of the config, without
@@ -1577,6 +1882,13 @@ fn read_layers(sources: &Sources) -> Result<Layers, ConfigError> {
     for mut layer in project_layers {
         narrow_project_sandbox(&mut layer.value, &merged, &origins, &layer.path)?;
         files::merge_origins(&mut merged, layer.value, &mut origins, &layer.origins);
+    }
+
+    // `-c` is the person's own command line, above every file: it is not
+    // narrowed as a project is, and it may set user-only keys.
+    if !sources.overrides.is_empty() {
+        let (layer, layer_origins) = override_layer(&sources.overrides)?;
+        files::merge_origins(&mut merged, layer, &mut origins, &layer_origins);
     }
     Ok(Layers {
         value: merged,
@@ -3558,6 +3870,315 @@ mod tests {
             load(&sources, None).expect("loads").logging.level,
             LogLevel::Off
         );
+    }
+
+    fn overriding(sources: Sources, items: &[&str]) -> Sources {
+        items.iter().fold(sources, |sources, item| {
+            sources.with_override(Override::parse(item).expect("a well-formed override"))
+        })
+    }
+
+    #[test]
+    fn an_override_outranks_the_user_and_project_files() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &json!({
+                    "model": {"default": "openai/gpt-5"},
+                    "providers": {"openai": {"base_url": "https://a.test/v1", "api_key_env": "K"}},
+                    "tui": {"bash_verbosity": "output"},
+                    "bash": {"default_timeout_s": 30}
+                })
+                .to_string(),
+            ),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                &json!({"bash": {"default_timeout_s": 60}}).to_string(),
+            ),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk");
+        let plain = load(&sources, None).unwrap();
+        assert_eq!(plain.bash.default_timeout_s, 60);
+        let sources = overriding(
+            sources,
+            &[
+                "bash.default_timeout_s=90",
+                "tui.bash_verbosity=description",
+            ],
+        );
+        let config = load(&sources, None).unwrap();
+        assert_eq!(config.bash.default_timeout_s, 90);
+        assert_eq!(config.tui.bash_verbosity, CommandLevel::Description);
+        assert!(
+            config
+                .overridden
+                .contains(&vec!["bash".to_owned(), "default_timeout_s".to_owned()])
+        );
+        assert_eq!(
+            load_tui_config(&sources).unwrap().bash_verbosity,
+            CommandLevel::Description
+        );
+    }
+
+    #[test]
+    fn an_override_may_set_a_key_only_user_config_may() {
+        let (_dir, sources) = ready();
+        let sources = overriding(sources, &["logging.level=debug", "sandbox.mode=none"]);
+        let config = load(&sources, None).unwrap();
+        assert_eq!(config.logging.level, LogLevel::Debug);
+        assert_eq!(config.sandbox.mode, "none");
+    }
+
+    #[test]
+    fn a_later_override_replaces_an_earlier_one() {
+        let (_dir, sources) = ready();
+        let sources = overriding(
+            sources,
+            &[
+                "budgets.system_prompt_warn_limit=100",
+                "budgets={\"system_prompt_warn_limit\": 200}",
+                "bash.default_timeout_s=5",
+                "bash.default_timeout_s=7",
+            ],
+        );
+        let config = load(&sources, None).unwrap();
+        assert_eq!(config.budgets.system_prompt_warn_limit, 200);
+        assert_eq!(config.bash.default_timeout_s, 7);
+        let mut layer = json!({"a": 1});
+        insert_at(&mut layer, &["a".to_owned(), "b".to_owned()], json!(2));
+        assert_eq!(layer, json!({"a": {"b": 2}}));
+        insert_at(&mut layer, &[], json!(3));
+        assert_eq!(layer, json!({"a": {"b": 2}}));
+    }
+
+    #[test]
+    fn an_override_the_schema_refuses_names_the_flag() {
+        let (_dir, sources) = ready();
+        let typo = error(
+            &overriding(sources.clone(), &["tui.bash_verbosty=output"]),
+            None,
+        );
+        assert_eq!(typo.source(), Some("-c"));
+        assert!(
+            typo.problem().contains("tui.bash_verbosty"),
+            "{}",
+            typo.problem()
+        );
+        let wrong = error(
+            &overriding(sources.clone(), &["bash.default_timeout_s=soon"]),
+            None,
+        );
+        assert_eq!(wrong.source(), Some("-c"));
+        let level = error(&overriding(sources, &["tui.bash_verbosity=loud"]), None);
+        assert_eq!(level.source(), Some("-c"));
+    }
+
+    #[test]
+    fn a_malformed_override_is_refused_before_anything_loads() {
+        for (text, problem) in [
+            ("tui.bash_verbosity", "no `=value`"),
+            ("=output", "empty key segment"),
+            ("a b=c", "after the key"),
+        ] {
+            let error = Override::parse(text).unwrap_err();
+            assert!(error.problem().starts_with("-c "), "{}", error.problem());
+            assert!(error.problem().contains(problem), "{}", error.problem());
+            assert!(error.hint().contains("-c key=value"), "{}", error.hint());
+        }
+        assert_eq!(
+            Override::parse("tui.bash_verbosity=output").unwrap(),
+            Override {
+                key: vec!["tui".to_owned(), "bash_verbosity".to_owned()],
+                value: json!("output")
+            }
+        );
+    }
+
+    #[test]
+    fn the_servo_variables_yield_to_an_override_of_the_same_key() {
+        let (_dir, sources) = ready();
+        let sources = sources
+            .with_env("SERVO_MODEL", "openai/from-env")
+            .with_env("SERVO_LOG_LEVEL", "trace")
+            .with_env("SERVO_BASE_URL", "https://env.test/v1")
+            .with_env("SERVO_API_KEY_ENV", "ENV_KEY")
+            .with_env("ENV_KEY", "sk-env");
+        let env_only = load(&sources, None).unwrap();
+        assert_eq!(env_only.model.id, "from-env");
+        assert_eq!(env_only.logging.level, LogLevel::Trace);
+        assert_eq!(env_only.endpoint.base_url, "https://env.test/v1");
+        assert_eq!(env_only.endpoint.key, KeySource::Env("ENV_KEY".to_owned()));
+        let sources = overriding(
+            sources,
+            &[
+                "model.default=openai/from-c",
+                "logging.level=warn",
+                "providers.openai.base_url=https://c.test/v1",
+                "providers.openai.api_key_env=OPENAI_API_KEY",
+            ],
+        );
+        let config = load(&sources, None).unwrap();
+        assert_eq!(config.model.id, "from-c");
+        assert_eq!(config.logging.level, LogLevel::Warn);
+        assert_eq!(config.endpoint.base_url, "https://c.test/v1");
+        assert_eq!(
+            config.endpoint.key,
+            KeySource::Env("OPENAI_API_KEY".to_owned())
+        );
+        // A switch later in the session keeps the same precedence.
+        let (_, switched) = config
+            .resolve_again("openai/other", &sources.env, "/model")
+            .unwrap();
+        assert_eq!(switched.base_url, "https://c.test/v1");
+        // So does a role resolved after the session opened.
+        let (_, role) = config
+            .resolve_role(servo_agent_sdk::ModelRole::Default, &sources.env)
+            .unwrap();
+        assert_eq!(role.base_url, "https://c.test/v1");
+        // The flag still outranks `-c`.
+        assert_eq!(
+            load(&sources, Some("openai/flag")).unwrap().model.id,
+            "flag"
+        );
+        let setup = load_prompt_config(&sources).unwrap();
+        assert_eq!(setup.runtime.default_provider.as_deref(), Some("openai"));
+    }
+
+    #[test]
+    fn a_key_variable_an_override_made_unused_is_still_withheld_from_commands() {
+        let (_dir, sources) = ready();
+        let sources = sources
+            .with_env("SERVO_API_KEY_ENV", "WORK_KEY")
+            .with_env("WORK_KEY", "sk-work")
+            .with_env("OTHER_KEY", "sk-other");
+        let plain = load(&sources, None).unwrap();
+        assert_eq!(plain.secret_env_names(), ["OPENAI_API_KEY", "WORK_KEY"]);
+        let sources = overriding(sources, &["providers.openai.api_key_env=OTHER_KEY"]);
+        let config = load(&sources, None).unwrap();
+        // The endpoint reads `OTHER_KEY` now, and `WORK_KEY` still holds a key.
+        assert_eq!(config.endpoint.key, KeySource::Env("OTHER_KEY".to_owned()));
+        assert_eq!(config.secret_env_names(), ["OTHER_KEY", "WORK_KEY"]);
+    }
+
+    #[test]
+    fn an_override_of_another_provider_leaves_the_variables_on_the_resolved_one() {
+        let (_dir, sources) = ready();
+        let sources = overriding(
+            sources.with_env("SERVO_BASE_URL", "https://env.test/v1"),
+            &["providers.other.base_url=https://other.test/v1"],
+        );
+        let config = load(&sources, None).unwrap();
+        assert_eq!(config.endpoint.base_url, "https://env.test/v1");
+    }
+
+    #[test]
+    fn the_user_config_reads_back_what_the_file_holds() {
+        let dir = tree(&[(
+            "home/config.json",
+            "{\n  // note\n  \"tui\": {\"bash_verbosity\": \"output\"},\n  \"bash\": {},\n  \"providers\": {\"o\": {\"models\": {\"gpt-4.1\": {\"context_window\": 9}}}},\n}\n",
+        )]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let user = read_user_config(&sources).unwrap();
+        assert!(user.text.as_deref().unwrap().contains("// note"));
+        let window = parse_key(r#"providers.o.models."gpt-4.1".context_window"#).unwrap();
+        assert_eq!(user.get(&window), Some(&json!(9)));
+        assert_eq!(user.get(&parse_key("tui.missing").unwrap()), None);
+        let keys: Vec<String> = user
+            .entries()
+            .iter()
+            .map(|(key, value)| format!("{}={value}", key_text(key)))
+            .collect();
+        assert_eq!(
+            keys,
+            vec![
+                "bash={}".to_owned(),
+                r#"providers.o.models."gpt-4.1".context_window=9"#.to_owned(),
+                r#"tui.bash_verbosity="output""#.to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_missing_user_config_reads_as_empty() {
+        let dir = tree(&[]);
+        let sources = Sources::new(dir.path()).with_user_config(dir.path().join("config.json"));
+        let user = read_user_config(&sources).unwrap();
+        assert_eq!(user.text, None);
+        assert!(user.entries().is_empty());
+        let nowhere = read_user_config(&Sources::new(dir.path())).unwrap_err();
+        assert!(
+            nowhere.problem().contains("no user config file"),
+            "{}",
+            nowhere.problem()
+        );
+    }
+
+    #[test]
+    fn a_key_is_set_and_removed_in_the_user_config() {
+        let dir = tree(&[("home/config.json", "{ // mine\n}\n")]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let key = parse_key("tui.bash_verbosity").unwrap();
+        let accept = |_: &Value| Ok::<(), ConfigError>(());
+        let edit = set_user_key_if(&sources, &key, &json!("output"), accept).unwrap();
+        assert!(edit.changed);
+        let user = read_user_config(&sources).unwrap();
+        assert_eq!(user.get(&key), Some(&json!("output")));
+        assert!(user.text.unwrap().contains("// mine"));
+        assert!(unset_user_key_if(&sources, &key, accept).unwrap().changed);
+        assert!(!unset_user_key_if(&sources, &key, accept).unwrap().changed);
+        let replaced = replace_user_config_if(
+            &sources,
+            read_user_config(&sources).unwrap().text.as_deref(),
+            "{\"a\": 1}",
+            Path::new("draft"),
+            accept,
+        )
+        .unwrap();
+        assert!(replaced.changed);
+    }
+
+    #[test]
+    fn a_candidate_user_file_is_checked_on_its_own() {
+        let dir = tree(&[(".git/HEAD", ""), (".servo.json", "{ broken")]);
+        let source = dir.path().join("config.json");
+        let sources = Sources::new(dir.path())
+            .with_user_config(&source)
+            .with_env("SERVO_LOG_LEVEL", "loud");
+        let setup = check_user_settings(
+            &sources,
+            &source,
+            &json!({"sandbox": {"mode": "none"}, "compaction": {"auto": true}}),
+        )
+        .unwrap();
+        assert_eq!(setup.runtime.sandbox_mode(), "none");
+        assert!(setup.plugins.contains_key("compaction"));
+        let wrong = check_user_settings(&sources, &source, &json!({"tui": {"bash_verbosity": 1}}))
+            .unwrap_err();
+        assert_eq!(wrong.source(), Some(source.display().to_string().as_str()));
+        let level = check_user_settings(&sources, &source, &json!({"logging": {"level": "loud"}}))
+            .unwrap_err();
+        assert!(
+            level.problem().contains("logging.level"),
+            "{}",
+            level.problem()
+        );
+    }
+
+    #[test]
+    fn the_keys_an_edit_changed_are_every_leaf_that_differs() {
+        let before = json!({"a": 1, "b": {"c": 2, "d": 3}, "e": {}});
+        let after = json!({"a": 1, "b": {"c": 4}, "e": {"f": true}, "g": "new"});
+        let changed: Vec<String> = changed_keys(&before, &after)
+            .iter()
+            .map(|key| key_text(key))
+            .collect();
+        assert_eq!(changed, vec!["b.c", "b.d", "e", "e.f", "g"]);
+        assert!(changed_keys(&before, &before).is_empty());
     }
 
     #[test]

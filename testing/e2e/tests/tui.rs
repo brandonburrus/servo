@@ -791,6 +791,59 @@ fn reload_and_plugin_work_from_the_surface() {
     assert_eq!(mock.received(), 0, "reload and plugin are surface commands");
 }
 
+/// `/config` reads and writes the user config from the surface: a set is written
+/// with the file's comments kept and says when it applies, a refused value
+/// leaves the file alone, and an unset takes the key back out. None of it is a
+/// model turn.
+#[test]
+fn config_reads_and_writes_the_user_file_from_the_surface() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let config = scratch.path().join(".servo/config.json");
+    std::fs::create_dir_all(config.parent().expect("a parent")).expect("a servo home");
+    std::fs::write(&config, "{\n  // the person's own note\n}\n").expect("a config");
+    let written = || std::fs::read_to_string(&config).expect("the user config");
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    // Each step waits for text no earlier step printed.
+    surface.type_at("/config set tui.transcript_verbosity full\r");
+    surface.wait_for("Applies: next session");
+    surface.wait_for(SETTLED);
+    assert!(
+        written().contains("\"transcript_verbosity\": \"full\""),
+        "{}",
+        written()
+    );
+    assert!(
+        written().contains("// the person's own note"),
+        "{}",
+        written()
+    );
+
+    surface.type_at("/config set bash.default_timeout_s 45\r");
+    surface.wait_for("Applies: after /reload");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/config get bash.default_timeout_s\r");
+    surface.wait_for("is set to 45");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/config set bash.max_timeout_s soon\r");
+    surface.wait_for("whole number");
+    surface.wait_for(SETTLED);
+    assert!(!written().contains("soon"), "{}", written());
+
+    surface.type_at("/config unset tui.transcript_verbosity\r");
+    surface.wait_for("Removed tui.transcript_verbosity");
+    surface.wait_for(SETTLED);
+    assert!(!written().contains("transcript_verbosity"), "{}", written());
+
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert_eq!(mock.received(), 0, "config is a surface command");
+}
+
 /// `/plugin` refuses the same disable the CLI does: the session's provider key is
 /// in the store the secrets plugin supplies.
 #[test]

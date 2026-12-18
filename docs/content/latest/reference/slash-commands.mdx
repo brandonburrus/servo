@@ -22,6 +22,7 @@ Lines that start with `/` are handled by the terminal interface and are not sent
 | `/reload` | Re-read config and plugin registrations, re-render the prompt, and rebuild session wiring for later turns |
 | `/compact` | Summarize the older conversation to free the context window (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
 | `/plugin [ls\|enable <name>\|disable <name>]` | List installed plugins, or enable or disable one in user config |
+| `/config [ls\|get <key>\|set <key> <value>\|unset <key>]` | List the user config, or read, set, or unset one key |
 | `/quit` | Exit the terminal interface (`/exit` and `/q` also work) |
 
 ## `/help` and `/quit`
@@ -53,6 +54,7 @@ is off or on there.
 - [`/reload`](/reference/slash-commands/reload/)
 - [`/compact`](/reference/slash-commands/compact/)
 - [`/plugin`](/reference/slash-commands/plugin/)
+- [`/config`](/reference/slash-commands/config/)
 
 ## Plugin commands
 

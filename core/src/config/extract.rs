@@ -4,7 +4,7 @@
 //! supplied the offending value when one did.
 
 use servo_agent_sdk::ApprovalPolicy;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
@@ -689,10 +689,16 @@ fn extract_logging(
         )?
         .unwrap_or(false),
     };
+    // A `-c logging.level` outranks the variable, as `-c` outranks every one.
     let override_level = env
         .get("SERVO_LOG_LEVEL")
         .map(String::as_str)
-        .filter(|value| !value.is_empty());
+        .filter(|value| !value.is_empty())
+        .filter(|_| {
+            origins.get(&key("logging.level")).is_none_or(|origin| {
+                origin.as_path() != std::path::Path::new(super::OVERRIDE_SOURCE)
+            })
+        });
     let level = if let Some(value) = override_level {
         LogLevel::parse(value).ok_or_else(|| {
             ConfigError::env(
@@ -998,20 +1004,34 @@ fn located(
 
 /// Resolve one endpoint using the environment overrides when it is the selected
 /// default provider, and require it to be complete and its key variable set.
+///
+/// `overridden` holds the key paths a `-c` override set; `SERVO_BASE_URL` and
+/// `SERVO_API_KEY_ENV` yield to one that names this provider's same key.
 pub(super) fn endpoint_for(
     name: &str,
     providers: &mut BTreeMap<String, ProviderConfig>,
     env: &BTreeMap<String, String>,
     apply_env_overrides: bool,
+    overridden: &BTreeSet<KeyPath>,
 ) -> Result<Endpoint, ConfigError> {
     let defined = providers.contains_key(name);
     let provider = providers.entry(name.to_owned()).or_default();
+    let pinned = |field: &str| {
+        overridden.contains(&vec![
+            "providers".to_owned(),
+            name.to_owned(),
+            field.to_owned(),
+        ])
+    };
     let env_override = if apply_env_overrides {
-        if let Some(value) = env.get("SERVO_BASE_URL").filter(|value| !value.is_empty()) {
+        if let Some(value) = env.get("SERVO_BASE_URL").filter(|value| !value.is_empty())
+            && !pinned("base_url")
+        {
             provider.base_url = Some(value.clone());
         }
         env.get("SERVO_API_KEY_ENV")
             .filter(|value| !value.is_empty())
+            .filter(|_| !pinned("api_key_env") && !pinned("api_key_secret"))
             .cloned()
     } else {
         None

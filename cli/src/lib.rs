@@ -7,6 +7,7 @@ mod app;
 mod args;
 mod assemble;
 mod child;
+mod config;
 mod headless;
 mod hint;
 mod inspect;
@@ -54,15 +55,34 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
         return as_command(&name, &argv);
     }
     let access = args::Access::from_env();
-    let command = match args::parse(std::env::args_os().skip(1)) {
-        Ok(command) => command,
-        Err(fail) => return usage(fail),
-    };
+    let args::Invocation { overrides, command } =
+        match args::parse_invocation(std::env::args_os().skip(1)) {
+            Ok(invocation) => invocation,
+            Err(fail) => return usage(fail),
+        };
     // Refused before config, credentials, or a runtime can be read: an agent
     // reaching for an interactive surface gets an immediate error.
-    if let Some(fail) = access.denied(&command) {
+    if let Some(fail) = access
+        .denied(&command)
+        .or_else(|| access.denies_overrides(&overrides))
+    {
         return usage(fail);
     }
+    // These write the user file, and what they check a write against would
+    // include the override: `-c sandbox.mode=none plugin disable sandbox` would
+    // pass a check the next plain `servo` fails.
+    let writes_config = matches!(
+        command,
+        Command::Config(_)
+            | Command::Plugin(PluginArgs::Enable { .. } | PluginArgs::Disable { .. })
+    );
+    if writes_config && !overrides.is_empty() {
+        return usage(Fail::new(
+            "`-c` does not apply to `servo config` or `servo plugin enable|disable`",
+            "`-c` changes one run; these read and write the user config file",
+        ));
+    }
+    servo_agent_core::set_config_overrides(overrides);
     match command {
         Command::Help(topic) => {
             print!("{}", style::stdout(args::help(topic, access)));
@@ -142,6 +162,10 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
                 Err(fail) => usage(fail),
             }
         }
+        Command::Config(config_args) => match config::run(config_args) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Session(SessionArgs::Ls { all, json }) => match sessions::ls(all, json) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),

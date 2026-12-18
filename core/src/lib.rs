@@ -62,6 +62,14 @@ pub use config::{
     load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
     set_plugin_disabled,
 };
+pub use config::{
+    KeyOwner as ConfigKeyOwner, Override as ConfigOverride, UserConfig, applies as config_applies,
+    changed_keys as changed_config_keys, check_user_settings, key_text as config_key_text,
+    locate_key as locate_config_key, parse_key as parse_config_key,
+    parse_value as parse_config_value, read_user_config, replace_user_config_if,
+    set_process_overrides as set_config_overrides, set_user_key_if as set_user_config_key_if,
+    unset_user_key_if as unset_user_config_key_if,
+};
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
 pub use exec::LocalExecutor;
