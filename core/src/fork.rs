@@ -226,6 +226,7 @@ mod tests {
                         content: vec![ContentPart::Text {
                             text: "hello".to_owned(),
                         }],
+                        steered: false,
                     },
                     's' => {
                         turn += 1;

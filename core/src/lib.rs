@@ -36,6 +36,7 @@ mod response;
 mod retry;
 mod session;
 mod shell;
+mod steer;
 mod store;
 mod telemetry;
 mod title;

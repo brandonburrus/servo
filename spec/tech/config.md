@@ -65,14 +65,14 @@ The following minimal file loads as written against the current build:
     "env_strip": []
   },
   // Built-ins and plugins are top-level entries keyed by id; there is no wrapper.
-  "tui": { "disabled": false, "bash_verbosity": "command", "transcript_verbosity": "condensed" }
+  "tui": { "disabled": false, "bash_verbosity": "command", "transcript_verbosity": "condensed", "submit_while_running": "steer" }
 }
 ```
 
-The accepted `tui` shape is `{ "bash_verbosity": "command", "transcript_verbosity": "condensed", "disabled": false, "hook_timeout_s": 5 }`;
-all four are optional, `bash_verbosity` defaults to `"command"`,
-`transcript_verbosity` defaults to `"condensed"`, and an omitted
-`hook_timeout_s` uses the five-second hook default.
+The accepted `tui` shape is `{ "bash_verbosity": "command", "transcript_verbosity": "condensed", "submit_while_running": "steer", "disabled": false, "hook_timeout_s": 5 }`;
+all five are optional, `bash_verbosity` defaults to `"command"`,
+`transcript_verbosity` defaults to `"condensed"`, `submit_while_running` defaults
+to `"steer"`, and an omitted `hook_timeout_s` uses the five-second hook default.
 Keys reserved for later slices fail loudly with a hint naming the owning roadmap
 item rather than being ignored or mistaken for plugin ids. For example:
 
@@ -215,14 +215,19 @@ The setting arrives with background jobs (`F33`).
   three levels rather than quietly falling back. `tui.transcript_verbosity` is
   `full` or `condensed` (the default), read from the workspace config by the TUI;
   an unreadable value is an error naming the two modes rather than quietly
-  falling back. The remaining planned rendering key is
+  falling back. `tui.submit_while_running` is `steer` (the default) or `queue`, and
+  says what `Enter` does with a line typed while a turn runs: join that turn
+  (`SessionHandle::steer`) or wait for the next one. It is a session behavior
+  rather than a rendering key, so only the user's config may set it, and the
+  surface reads it when a session opens; an unreadable value is an error naming the
+  two modes. The remaining planned rendering key is
   `tui.components.titleline` / `tui.components.statusline` (each with `left`,
   `center`, and `right` segment arrays); it is rejected with a hint until its
   slice ships. Host-owned keys in the same block (`disabled`, `hook_timeout_s`) are
   stripped before the TUI plugin reads its settings; presentation-only `tui` config
   is not passed to plugin settings, so a build without the TUI plugin linked still
-  accepts `tui.bash_verbosity` and `tui.transcript_verbosity`, while those
-  host-owned keys require the TUI plugin. Likewise, the `sandbox` block is shared: the host owns `mode` and `network` (narrowable by a project), while the `sandbox` plugin reads only `disabled` and `hook_timeout_s`, and unknown keys are shape errors.
+  accepts `tui.bash_verbosity`, `tui.transcript_verbosity`, and
+  `tui.submit_while_running`, while those host-owned keys require the TUI plugin. Likewise, the `sandbox` block is shared: the host owns `mode` and `network` (narrowable by a project), while the `sandbox` plugin reads only `disabled` and `hook_timeout_s`, and unknown keys are shape errors.
 - **Dedicated user files.** Two surfaces do not live in `config.json`:
   - Keybinds live in `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json` when
     `SERVO_HOME` is set). There is no `keybinds` config key and no project-level
@@ -383,6 +388,11 @@ owning roadmap item; they are not accepted early.
     // folding settled trailing thoughts and a following reply's closed thought.
     "transcript_verbosity": "condensed",
 
+    // USER-ONLY (F92/S297): what Enter does with a line typed while a turn runs.
+    // steer joins the running turn at its next round boundary; queue waits for the
+    // next turn. Ctrl+Enter (or Alt+Enter) does the other one.
+    "submit_while_running": "steer",
+
     // PLANNED F114/S393/S430/S433 — each segment is an array.
     "components": {
       "titleline": { "left": [], "center": [], "right": [] },
@@ -463,7 +473,7 @@ Future domains, owned by existing roadmap slices, are:
 - **TUI** (`F76`/`F114`/`F117`): dedicated `~/.servo/keybinds.json`, theme files in
   `~/.servo/themes/<theme_name>.json` selected by stem, `tui.transcript_verbosity`,
   and `tui.components.titleline`/`statusline` segments. `tui.submit_while_running`
-  remains user-only session behavior.
+  (`F92`) is user-only session behavior.
 - **Writes:** config writers preserve JSONC and only ever target user config, never
   project `.servo.json` files; provider credentials are stored through the secrets
   plugin, never in config. Plugin enable/disable writes only `<id>.disabled` in the

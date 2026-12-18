@@ -105,6 +105,7 @@ static PLUGIN: Node =
 static TUI: Node = Node::Object(&[
     ("bash_verbosity", Node::String),
     ("transcript_verbosity", Node::String),
+    ("submit_while_running", Node::String),
     ("disabled", Node::Bool),
     ("hook_timeout_s", Node::Integer),
 ]);
@@ -640,7 +641,6 @@ fn removed_hint(path: &str) -> Option<&'static str> {
                  `tui.components.statusline`, each with `left`, `center`, and `right` segment \
                  arrays; the old title_left/status_left keys are gone",
             ),
-            "submit_while_running" => Some("submit-while-running is planned for F92 / S297"),
             "title_left" | "status_left" => Some(
                 "this key was replaced by `tui.components.titleline` / \
                  `tui.components.statusline`, each with `left`, `center`, and `right` arrays",
@@ -878,17 +878,20 @@ mod tests {
 
     #[test]
     fn planned_tui_keys_are_rejected_with_their_owner_hint() {
-        user(json!({ "tui": { "bash_verbosity": "command", "disabled": false, "hook_timeout_s": 5 } }))
-            .expect("current TUI keys are accepted");
+        user(json!({ "tui": {
+            "bash_verbosity": "command",
+            "disabled": false,
+            "hook_timeout_s": 5,
+            "submit_while_running": "queue"
+        } }))
+        .expect("current TUI keys are accepted");
 
-        for (key, owner) in [("components", "titleline"), ("submit_while_running", "F92")] {
-            let error = user(json!({ "tui": { key: {} } })).expect_err("planned TUI key");
-            assert_eq!(
-                error.problem(),
-                format!("sets tui.{key}, which this build does not read")
-            );
-            assert!(error.hint().contains(owner), "{}", error.hint());
-        }
+        let error = user(json!({ "tui": { "components": {} } })).expect_err("planned TUI key");
+        assert_eq!(
+            error.problem(),
+            "sets tui.components, which this build does not read"
+        );
+        assert!(error.hint().contains("titleline"), "{}", error.hint());
         let unknown = user(json!({ "tui": { "layout": "compact" } })).expect_err("unknown TUI key");
         assert!(
             unknown.hint().contains("tui.bash_verbosity"),

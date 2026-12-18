@@ -2131,6 +2131,7 @@ mod tests {
                 content: vec![ContentPart::Text {
                     text: text.to_owned(),
                 }],
+                steered: false,
             },
         )
     }

@@ -123,6 +123,9 @@ pub trait SessionHandle: Send + Sync {
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
     async fn ask(&self, task: &str) -> Result<String>;
     async fn send(&self, input: &str) -> Result<TurnId>;
+    async fn steer(&self, input: &str) -> Result<Delivery> {
+        self.send(input).await.map(Delivery::Queued)
+    }
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
     async fn snapshot(&self) -> Result<SessionSnapshot>;
     async fn interrupt(&self) -> Result<()>;
@@ -173,7 +176,16 @@ pub trait SessionHandle: Send + Sync {
 ```
 
 `ask` sends one turn and returns the reply text; `send` starts a turn and
-returns its `TurnId`. `subscribe(None)` is the live stream; `subscribe(Some(seq))`
+returns its `TurnId`. `steer` delivers input to the turn that is running instead
+of queueing it behind that turn, and returns `Delivery::Steered(turn)` when it
+did, or `Delivery::Queued(turn)` when it became a turn of its own because the
+session was idle or the running turn had already decided its last reply. A
+steered input is committed as a `user.message` with `steered: true` between
+rounds, so the model reads it on its next request without the turn restarting;
+a turn that ends without reading it runs it next as a turn of its own. The
+default queues, so a handle that cannot steer reports `Queued` rather than
+claiming a delivery it did not make. The handle for the session a command runs
+inside refuses `steer` with `Error::Reentrant`, like `send`. `subscribe(None)` is the live stream; `subscribe(Some(seq))`
 replays committed events after that sequence number first. `EventStream` yields
 `StreamItem::Event { event, queued_at }` or `StreamItem::Lagged { dropped }`.
 `ask` on a session's own turn returns `Error::Reentrant`. `reload` is the

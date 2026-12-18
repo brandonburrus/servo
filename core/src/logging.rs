@@ -559,7 +559,9 @@ impl LocalLogHandle {
                     reasoning_effort.as_ref().map(|effort| effort.as_str()),
                 ),
             ),
-            EventPayload::UserMessage { msg_id, content } => {
+            EventPayload::UserMessage {
+                msg_id, content, ..
+            } => {
                 let parts = content.len();
                 let mut fields = fields()
                     .string("msg_id", msg_id.as_str())
@@ -1521,6 +1523,7 @@ mod tests {
             content: vec![ContentPart::Text {
                 text: "private prompt".to_owned(),
             }],
+            steered: false,
         };
         handle.observe(&session(), &response);
         handle.observe(&session(), &user);

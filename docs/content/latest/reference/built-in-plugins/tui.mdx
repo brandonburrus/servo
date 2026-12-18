@@ -21,6 +21,7 @@ The `tui` config block is shared with the `servo run` stream. See [config.json](
 |---|---|---|
 | `bash_verbosity` | `"command"` | How much of a command block appears by default: `description`, `command`, or `output`. Failed commands always show output. `servo run --bash-verbosity LEVEL` overrides this for one run. |
 | `transcript_verbosity` | `"condensed"` | How interactive turns group work: `full` or `condensed`. Condensed folds contiguous pure thoughts and working or succeeded commands into one summary row, keeping the current action visible until the next arrives; prose, notes, failures, and user turns stay visible. `Ctrl+O` expands one group and `Esc` closes it. |
+| `submit_while_running` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, `queue` holds it for the next one. `Ctrl+Enter` (or `Alt+Enter`) does the other. User-only. |
 | `hook_timeout_s` | `5` | Seconds a hook may run before it is disabled for the session. User-only and requires the `tui` plugin. |
 | `disabled` | `false` | Turns off the `tui` plugin. User-only. |
 

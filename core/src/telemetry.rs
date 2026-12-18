@@ -1039,7 +1039,11 @@ impl SessionTrace {
                     }
                 }
             }
-            EventPayload::UserMessage { content: parts, .. } => {
+            EventPayload::UserMessage {
+                content: parts,
+                steered,
+                ..
+            } => {
                 if content {
                     let text: Vec<&str> = parts
                         .iter()
@@ -1049,7 +1053,18 @@ impl SessionTrace {
                         })
                         .collect();
                     if !text.is_empty() {
-                        self.pending_user.push(text.join("\n"));
+                        let text = text.join("\n");
+                        match &self.turn {
+                            // Steered into a turn that is already running: its span
+                            // exists, and the next turn's is not where these words
+                            // belong. A message that opens a turn is written before
+                            // that turn's start, so it waits for its span.
+                            Some(turn) if *steered => turn.active.span.add_event(
+                                "user.message",
+                                vec![KeyValue::new("servo.content.user", text)],
+                            ),
+                            _ => self.pending_user.push(text),
+                        }
                     }
                 }
             }
@@ -1947,6 +1962,7 @@ mod tests {
             content: vec![servo_agent_sdk::ContentPart::Text {
                 text: format!("USER_{suffix}"),
             }],
+            steered: false,
         });
         trace.observe(&EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-1"),
@@ -2284,6 +2300,73 @@ mod tests {
         }
     }
 
+    /// The text a span recorded as user messages, in order.
+    fn user_words(span: &SpanData) -> Vec<String> {
+        span.events
+            .iter()
+            .filter(|event| event.name == "user.message")
+            .flat_map(|event| event.attributes.iter())
+            .filter(|attribute| attribute.key.as_str() == "servo.content.user")
+            .map(|attribute| attribute.value.to_string())
+            .collect()
+    }
+
+    /// Words steered into a turn belong to that turn's span. Read as the opening
+    /// of the next one they would be reported against a turn that never saw them.
+    #[tokio::test]
+    async fn a_steered_message_is_recorded_on_the_turn_it_was_steered_into() {
+        let collector = Collector::default();
+        let telemetry = telemetry(collector.clone(), true);
+        let session = telemetry.session(SessionId::from("sess-1"));
+        {
+            let mut trace = session.lock().unwrap();
+            let user = |id: &str, text: &str, steered: bool| EventPayload::UserMessage {
+                msg_id: MsgId::from(id),
+                content: vec![servo_agent_sdk::ContentPart::Text { text: text.into() }],
+                steered,
+            };
+            let turn = |id: &str| TurnId::from(id);
+            trace.observe(&session_created("sess-1"));
+            trace.observe(&user("msg-0", "FIRST_OPENING", false));
+            trace.observe(&EventPayload::TurnStarted {
+                turn_id: turn("turn-1"),
+            });
+            trace.observe(&user("msg-1", "STEERED_IN", true));
+            trace.observe(&EventPayload::TurnFinished {
+                turn_id: turn("turn-1"),
+                reason: TurnReason::Completed,
+                stopped_by: None,
+            });
+            trace.observe(&user("msg-2", "SECOND_OPENING", false));
+            trace.observe(&EventPayload::TurnStarted {
+                turn_id: turn("turn-2"),
+            });
+            trace.observe(&EventPayload::TurnFinished {
+                turn_id: turn("turn-2"),
+                reason: TurnReason::Completed,
+                stopped_by: None,
+            });
+            trace.finish("completed", false);
+        }
+        telemetry.flush().await;
+
+        let spans = collector.spans();
+        let words_of = |id: &str| {
+            let span = spans
+                .iter()
+                .find(|span| {
+                    span.name == "servo.turn"
+                        && span.attributes.iter().any(|attribute| {
+                            attribute.key.as_str() == "turn.id" && attribute.value.as_str() == id
+                        })
+                })
+                .unwrap_or_else(|| panic!("a span for {id}"));
+            user_words(span)
+        };
+        assert_eq!(words_of("turn-1"), ["FIRST_OPENING", "STEERED_IN"]);
+        assert_eq!(words_of("turn-2"), ["SECOND_OPENING"]);
+    }
+
     #[tokio::test]
     async fn include_content_redacts_configured_secrets_and_endpoint_urls() {
         let collector = Collector::default();
@@ -2298,6 +2381,7 @@ mod tests {
                 content: vec![servo_agent_sdk::ContentPart::Text {
                     text: "USER_VISIBLE CONFIG_SECRET_VALUE https://alice:URL_PASSWORD@api.example.test/v1?token=QUERY_SECRET".into(),
                 }],
+                steered: false,
             });
             trace.observe(&EventPayload::TurnStarted {
                 turn_id: TurnId::from("turn-1"),
