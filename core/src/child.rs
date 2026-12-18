@@ -1163,7 +1163,13 @@ async fn drive(
         let cancel = interrupt.child_token();
         let running = turn(&mut session, &task, &cancel);
         tokio::pin!(running);
+        // Biased, with the turn first: the driver can be woken with the turn done
+        // and its asker gone in the same poll. A random order would sometimes try
+        // `reply.closed()` first, and the cancel it raises would end a turn the
+        // model had already finished as interrupted, in the log and in the
+        // child's `session.end` reason. A turn that is done is reported as it ended.
         let (outcome, reason) = tokio::select! {
+            biased;
             ran = &mut running => ran,
             // The caller dropped its ask (its hook timed out, its own turn was
             // interrupted), so nobody will read the answer. Only this turn's own
@@ -1445,7 +1451,8 @@ mod tests {
             // A task that starts with `hang:` is never answered: the turn waits for
             // its own cancellation, which a test then finds written down.
             // `cut:` stops at the output limit, and `partial:` says half a sentence
-            // and then waits to be interrupted.
+            // and then waits to be interrupted. `gate:` is answered normally, but
+            // only once a test opens `GATE`.
             if asked.starts_with("cut:") {
                 return Ok(futures::stream::iter(vec![
                     Ok(ModelDelta::Text {
@@ -1464,6 +1471,10 @@ mod tests {
                 })])
                 .chain(futures::stream::pending())
                 .boxed());
+            }
+            if asked.starts_with("gate:") {
+                PARKED.notify_one();
+                GATE.notified().await;
             }
             if asked.starts_with("hang:") {
                 // The turn stops waiting by dropping this future, which is the only
@@ -1496,6 +1507,12 @@ mod tests {
 
     /// The tasks whose turn was cancelled while it waited for an answer.
     static CANCELLED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    /// Opened by a test to let a `gate:` task's reply through.
+    static GATE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+    /// Told by the provider that a `gate:` task has reached `GATE` and waits there.
+    static PARKED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
     /// Records the id of the session it ends, so a test can see a child was over.
     struct Ended(std::sync::Arc<Mutex<Vec<String>>>);
@@ -2518,6 +2535,60 @@ mod tests {
                 TurnReason::Completed
             ],
             "every turn is closed, and the abandoned one as interrupted"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A turn whose answer is ready in the very poll its ask is given up on is
+    /// reported as it ended: the model had finished, so the child's log closes the
+    /// turn as completed, not as interrupted.
+    #[tokio::test]
+    async fn a_turn_that_finishes_as_its_ask_is_dropped_is_logged_as_completed() {
+        let dir = tempdir("child-ask-dropped-as-done");
+        let (handle, record, _ends) = logging_handle(&dir);
+        let spawned = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("first"))
+            .await
+            .expect("the child starts");
+
+        let mut held = Box::pin(spawned.session.ask("gate: held"));
+        tokio::select! {
+            _ = &mut held => panic!("the held turn was answered before its gate opened"),
+            parked = tokio::time::timeout(std::time::Duration::from_secs(5), PARKED.notified()) => {
+                parked.expect("the provider never reached the gate: the held ask did not start");
+            }
+        }
+        // Nothing is awaited between these two, so the driver is next polled with
+        // the turn's answer ready and its asker already gone: both branches of its
+        // race are ready at once, and the order they are tried in decides it.
+        GATE.notify_one();
+        drop(held);
+
+        let reply = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            spawned.session.ask("after"),
+        )
+        .await
+        .expect("the child never answered the next ask: the held turn did not end")
+        .expect("the child answers");
+        assert_eq!(reply, "echo: after");
+
+        let finished: Vec<TurnReason> = record
+            .payloads()
+            .iter()
+            .filter_map(|payload| match payload {
+                EventPayload::TurnFinished { reason, .. } => Some(*reason),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            finished,
+            [
+                TurnReason::Completed,
+                TurnReason::Completed,
+                TurnReason::Completed
+            ],
+            "the model had finished the held turn, so it is not logged as interrupted"
         );
         std::fs::remove_dir_all(&dir).ok();
     }
