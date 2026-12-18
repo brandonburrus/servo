@@ -885,6 +885,35 @@ impl LocalLogHandle {
                 "plugin.event",
                 fields().string("plugin", plugin).string("kind", kind),
             ),
+            EventPayload::ApprovalRequested {
+                approval_id,
+                call_id,
+                kind,
+                detail,
+            } => {
+                let mut fields = fields()
+                    .string("approval_id", approval_id.as_str())
+                    .string("call_id", call_id.as_str())
+                    .string("kind", kind);
+                if self.include_content
+                    && let Ok(detail) = serde_json::to_string(detail)
+                {
+                    fields = fields.string("detail", &detail);
+                }
+                (LogLevel::Info, "approval.requested", fields)
+            }
+            EventPayload::ApprovalResolved {
+                approval_id,
+                decision,
+                by,
+            } => (
+                LogLevel::Info,
+                "approval.resolved",
+                fields()
+                    .string("approval_id", approval_id.as_str())
+                    .string("decision", decision.as_str())
+                    .string("by", by.as_str()),
+            ),
             EventPayload::Warning { code, message } => {
                 let mut fields = fields().string("code", code);
                 if self.include_content {
@@ -1233,6 +1262,45 @@ mod tests {
             output_bytes: 0,
             output_lines: 0,
             binary: false,
+        }
+    }
+
+    #[test]
+    fn approvals_are_logged_without_their_paths_unless_content_is_wanted() {
+        for include_content in [false, true] {
+            let (dir, _clock, _log, handle) = setup(LogLevel::Info, include_content, 0);
+            handle.observe(
+                &session(),
+                &EventPayload::ApprovalRequested {
+                    approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+                    call_id: CallId::from("call_1"),
+                    kind: servo_agent_sdk::ESCALATION_KIND.to_owned(),
+                    detail: servo_agent_sdk::Escalation {
+                        exit_code: Some(1),
+                        denials: vec![servo_agent_sdk::Denial::new(
+                            "file-write-create",
+                            "/opt/private/a",
+                        )],
+                        grant: None,
+                    },
+                },
+            );
+            handle.observe(
+                &session(),
+                &EventPayload::ApprovalResolved {
+                    approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+                    decision: servo_agent_sdk::ApprovalDecision::Deny,
+                    by: servo_agent_sdk::ApprovalBy::Policy,
+                },
+            );
+
+            let text = fs::read_to_string(log_path(&dir)).expect("log");
+            assert!(text.contains("approval.requested"), "{text}");
+            assert!(text.contains(r#"kind="sandbox.escalation""#), "{text}");
+            assert!(text.contains("approval.resolved"), "{text}");
+            assert!(text.contains(r#"decision="deny""#), "{text}");
+            assert!(text.contains(r#"by="policy""#), "{text}");
+            assert_eq!(text.contains("/opt/private/a"), include_content, "{text}");
         }
     }
 

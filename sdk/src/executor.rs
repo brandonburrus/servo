@@ -1,11 +1,13 @@
 //! What a sandbox implements: the spawn primitive every `bash` call goes through.
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 
 use async_trait::async_trait;
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::Result;
+use crate::{Capabilities, Denial, Grant, Result};
 
 /// How a child's standard input is wired at spawn time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,6 +39,9 @@ pub struct SpawnSpec {
     pub stdin: Stdin,
     /// The `bash` call this spawn belongs to, when it is a session command.
     pub command_id: Option<String>,
+    /// What this one spawn is allowed beyond the executor's policy, once it has
+    /// been approved. An executor that cannot honor it stays confined.
+    pub grant: Option<Grant>,
 }
 
 impl SpawnSpec {
@@ -50,6 +55,7 @@ impl SpawnSpec {
             env: Vec::new(),
             stdin: Stdin::Null,
             command_id: None,
+            grant: None,
         }
     }
 }
@@ -224,6 +230,25 @@ pub trait Executor: Send + Sync {
         let _ = guard;
         Ok(Reaped::Gone)
     }
+
+    /// Whatever the executor must do before its first spawn that waits for
+    /// something, done on the caller's runtime without blocking it.
+    ///
+    /// A caller on an async runtime awaits this before [`spawn`](Executor::spawn),
+    /// which is synchronous and must not wait. The default has nothing to do.
+    fn prepare(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async {})
+    }
+
+    /// The narrowest grant that would get past all of `denials` while every
+    /// protection stays in force, or `None` when no such grant exists.
+    ///
+    /// The default offers nothing, which matches an executor that denies
+    /// nothing.
+    fn grant_for(&self, denials: &[Denial]) -> Option<Capabilities> {
+        let _ = denials;
+        None
+    }
 }
 
 /// A running child, as seen by the shell manager.
@@ -266,6 +291,14 @@ pub trait ExecChild: Send {
 
     /// Wait for the child to exit.
     async fn wait(&mut self) -> Result<ExitStatus>;
+
+    /// What the sandbox refused this child. Asked once, after a failed
+    /// [`wait`](ExecChild::wait).
+    ///
+    /// The default reports nothing, which matches an unconfined child.
+    async fn denials(&mut self) -> Vec<Denial> {
+        Vec::new()
+    }
 }
 
 #[cfg(test)]
@@ -281,6 +314,24 @@ mod tests {
         assert!(spec.env.is_empty());
         assert_eq!(spec.stdin, Stdin::Null);
         assert_eq!(Stdin::default(), Stdin::Null);
+    }
+
+    #[tokio::test]
+    async fn an_executor_with_nothing_to_prepare_is_ready_at_once() {
+        struct Plain;
+        impl Executor for Plain {
+            fn id(&self) -> &str {
+                "plain"
+            }
+            fn info(&self) -> ExecutorInfo {
+                ExecutorInfo::new(false, "plain")
+            }
+            fn spawn(&self, _: SpawnSpec) -> Result<Box<dyn ExecChild>> {
+                Err(crate::Error::Process("nothing to spawn".to_owned()))
+            }
+        }
+
+        Plain.prepare().await;
     }
 
     #[test]

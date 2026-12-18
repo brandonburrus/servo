@@ -1,0 +1,26 @@
+# `--approve always` reruns the refused command once with write access to the
+# folder it was refused. The command removes what it wrote, so nothing is left
+# behind.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "f=/Users/Shared/servo-e2e-approved-$$; echo ok > $f && rm -f $f && echo escalated"
+          description: "Write outside the workspace"
+  - assert:
+      last_tool_result: "(?s)^exit=0.*a second time with write access to.*escalated"
+    text: "it went through"
+actions:
+  - run: ["run", "--json", "--approve", "always", "write outside"]
+    wait_ms: 30000
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+  events:
+    - type: approval.requested
+    - type: approval.resolved
+      decision: allow_once
+    - type: tool.finished
+    - type: turn.finished
+      reason: completed

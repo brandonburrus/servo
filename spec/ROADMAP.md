@@ -43,8 +43,8 @@ the [ADRs](adr/index.md) record decisions.
 
 ## Milestones
 
-M1 and M2 are delivered, and M1 remains the agreed MVP boundary. `M3` to `M10`
-and `M13` to `M17` are proposed outcome groups ordered by owner priority.
+M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
+`M10` and `M13` to `M17` are proposed outcome groups ordered by owner priority.
 
 - [x] **M1 — Terminal MVP.** Run a real coding task through the minimal harness. **Requires:** `F1`, `F2`, `F3`, `F4`, `F17`, `F18`, `F19`, `F21`, `F24`, `F25`, `F31`, `F32`, `F42`, `F43`, `F44`, `F45`, `F46`, `F60`, `F79`.
   Execution is local and unsandboxed at this gate. Jobs, request replay, and the benchmark baseline are not MVP requirements.
@@ -58,14 +58,14 @@ and `M13` to `M17` are proposed outcome groups ordered by owner priority.
   The Harbor harness and fixed 10-task subset (`F62`) are in place for a future run; recording the first live baseline (`S173`) and FreeHand parity (`F63`) are deferred.
   **Exit gate:**
   - [x] Replay a stored request byte-for-byte with a matching hash.
-- [ ] **M3 — Trusted core (proposed).** Run routine macOS coding tasks with containment, trust decisions, secrets, dynamic registration, and per-turn reasoning, and publish the crates. **Requires:** `F13`, `F35`, `F36`, `F37`, `F47`, `F81`, `F87`.
+- [x] **M3 — Trusted core.** Run routine macOS coding tasks with containment, trust decisions, secrets, dynamic registration, and per-turn reasoning, and publish the crates. **Requires:** `F13`, `F35`, `F36`, `F37`, `F47`, `F81`, `F87`.
   **Exit gate:**
-  - [ ] Demonstrate a workspace task under the default sandbox with an escalation that waits for approval.
+  - [x] Demonstrate a workspace task under the default sandbox with an escalation that waits for approval. ([E2E](../testing/e2e/tests/tui.rs), `a_refused_command_is_answered_at_the_surface`)
   - [x] Demonstrate a project trust decision. ([E2E](../testing/e2e/tests/trust.rs))
   - [x] Demonstrate secret redaction. ([E2E](../testing/e2e/scenarios/secrets-redaction.yaml))
-  - [ ] Demonstrate plugin enable/disable and prompt reload.
+  - [x] Demonstrate plugin enable/disable and prompt reload. ([E2E](../testing/e2e/tests/tui.rs), `reload_and_plugin_work_from_the_surface`; [CLI](../testing/e2e/scenarios/plugin-admin.yaml))
   - [x] Demonstrate reasoning-effort switching.
-  - [x] Publish `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent`, in that order. All six are on crates.io as of `0.3.0`; `servo-agent-plugin-sandbox` joined the published set at that version ([ADR-0016](adr/0016-publish-the-sandbox-plugin.md)), and `servo-agent-plugin-context` and `servo-agent-plugin-compaction` join it before `servo-agent` ([ADR-0019](adr/0019-publish-the-context-and-compaction-plugins.md)).
+  - [x] Publish `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent`, in that order. All six are on crates.io as of `0.3.0`; `servo-agent-plugin-sandbox` joined the published set at that version ([ADR-0016](adr/0016-publish-the-sandbox-plugin.md)), and `servo-agent-plugin-context` and `servo-agent-plugin-compaction` join it before `servo-agent` ([ADR-0020](adr/0020-publish-the-context-and-compaction-plugins.md)).
 - [ ] **M4 — Context and instructions (proposed).** Bring repository instructions, skills, MCP, managed context, compaction, and caching. **Requires:** `F10`, `F11`, `F48`, `F49`, `F50`, `F99`, `F102`.
   `F99` is pulled forward because project bootstrap depends on repo instructions.
   **Exit gate:**
@@ -189,7 +189,7 @@ and `M13` to `M17` are proposed outcome groups ordered by owner priority.
     - [x] **S366** — `/compact` summarizes the current session on demand through the same policy as `S29`, reports what it replaced and roughly what it saved, and refuses instead of discarding turns when the summarizer fails. Everything before the last turn except pinned messages is replaced by one summary written by a tool-less child on the `summarizer` model role; a failure commits nothing. Automatic compaction is configured by `compaction.auto` and `compaction.auto_threshold_percent` (integer 1–100, default `80`, percentage of the resolved model's context window, used only when `auto` is true). The plugin declares a 120 second hook timeout in its manifest, and `compaction.hook_timeout_s` overrides it.
     - [x] **S30** — Preserve pinned context and expose the resulting edits for inspection through `context usage`.
     - [x] **S456** — Fall back to the models.dev catalog for a model's context window when `providers.<name>.models.<id>.context_window` is unset: the config value always wins, the catalog is fetched at most once a day into a cache under the servo home by a background task that never delays or fails a turn, a session reads only the cache, and a model the cache does not list has an unknown window. Moved forward from `F118`/`S447`; pricing and cache rates stay there.
-  - [x] **F10 — Model-managed context** (M4) (after `S129`) ([ADR-0018](adr/0018-model-managed-context-by-edits-and-priority-selection.md), [plugin](../plugins/context/src/lib.rs), [policy](../sdk/src/context.rs), [E2E](../testing/e2e/scenarios/context.yaml))
+  - [x] **F10 — Model-managed context** (M4) (after `S129`) ([ADR-0019](adr/0019-model-managed-context-by-edits-and-priority-selection.md), [plugin](../plugins/context/src/lib.rs), [policy](../sdk/src/context.rs), [E2E](../testing/e2e/scenarios/context.yaml))
     - [x] **S26** — Report use and model limit with `context usage`; include a bounded meter in tool results. The limit is `providers.<name>.models.<id>.context_window`, unset means unknown, and the meter is one `[context <percent>%]` line appended to a text result the first time the window reaches each 10% step from 50% up (silent below 50% and while the limit is unknown), so the model hears about a filling window once per step rather than on every call. From 90% the line is a warning that names the `context` command and `context --help`.
     - [x] **S27** — Use `context drop <ids>` to exclude selected messages through a `context.edit` event, not by deleting their log records.
     - [x] **S238** — Use `context summarize <ids> --text` to replace selected messages in the model's view while preserving the original events.
@@ -408,7 +408,7 @@ and `M13` to `M17` are proposed outcome groups ordered by owner priority.
   - [ ] **F26 — Interactive inspection and controls** (M10) (P3)
     - [ ] **S71** — Show the rendered prompt and sizes through `/system-prompt` (after `F21`).
     - [ ] **S72** — Show background job state in the surface (after `F33`).
-    - [ ] **S73** — Show the action and accept or cancel a scoped approval (after `F36`).
+    - [x] **S73** — Show the action and accept or cancel a scoped approval (after `F36`).
     - [ ] **S74** — Expose session cost and limits with `/cost` (after `F12`).
     - [x] **S228** — `/reload` rerenders the prompt for this session on demand and reports a refresh failure (after `S131`).
     - [ ] **S229** — Attach an image from the TUI and show what will be submitted with the next turn (after `F14`).
@@ -462,12 +462,12 @@ and `M13` to `M17` are proposed outcome groups ordered by owner priority.
     - [x] **S101** — Make hosted plugin operations' separate trust boundary visible; do not imply they are automatically sandboxed.
     - [x] **S303** — Enforce a per-project network allowlist (hostnames and ports) in the macOS executor and record each denied connection by host and port without logging payloads.
     - [x] **S304** — `servo sandbox status [--json]` reports the selected executor, whether network is off, allowlisted, or open, the allowlist entries, and the protected paths in force.
-    - [x] **S354** — `/sandbox` shows the same posture for the running session: live executor, network mode, allowlist, protected paths, and any escalation granted this session with its extent. It is read-only by design; a change goes through `/config` or the approval prompt (`F36`), so no slash command can widen a sandbox in one keystroke.
-  - [ ] **F36 — Sandbox escalation and approvals** (M3) (P1) (after `F35`)
-    - [ ] **S102** — Request a one-command escalation after a detected denial. Record `approval.requested` followed by `approval.resolved` with `allow_once` or `deny`; refusal and cancellation do not run the command.
-    - [ ] **S103** — `servo run --approve never|always` overrides the user-only `permissions.approval.headless` policy for the run. Default to `never`; don't wait on a prompt in a headless run.
-    - [ ] **S104** — Prove an approved rerun does not change the default executor or authorize subsequent commands.
-    - [ ] **S370** — `/permissions [ls]` shows the approval policy in force for the session and for headless runs, every escalation granted this session with its extent, and which first-match `F38` `permissions.rules` entry decided and from which config source; rules never widen sandbox containment. It narrows or inspects only: widening still needs the approval prompt (`S102`) or a config change, so one keystroke cannot grant standing access.
+    - [x] **S354** — `/sandbox` shows the same posture for the running session: live executor, network mode, allowlist, protected paths, and how many escalations were granted this session, whose extent `/permissions` lists (`S370`). It is read-only by design; a change goes through `/config` or the approval prompt (`F36`), so no slash command can widen a sandbox in one keystroke.
+  - [x] **F36 — Sandbox escalation and approvals** (M3) (after `F35`) ([ADR-0018](adr/0018-sandbox-escalation-in-the-tool-path.md), [tool path](../core/src/session/escalation.rs), [executor](../plugins/sandbox/src/grant.rs))
+    - [x] **S102** — Request a one-command escalation after a detected denial. Record `approval.requested` followed by `approval.resolved` with `allow_once`, `allow_unsandboxed`, or `deny`; refusal and cancellation do not run the command again.
+    - [x] **S103** — `servo run --approve never|always` overrides the user-only `permissions.approval.headless` policy for the run. Default to `never`; don't wait on a prompt in a headless run.
+    - [x] **S104** — Prove an approved rerun does not change the default executor or authorize subsequent commands.
+    - [x] **S370** — `/permissions [ls]` shows the approval policy in force for the session and for headless runs, and every escalation granted this session with its extent. It narrows or inspects only: widening still needs the approval prompt (`S102`) or a config change, so one keystroke cannot grant standing access.
   - [x] **F37 — Project trust** (M3) (after `F17`)
     - [x] **S105** — Require an explicit trust decision before allowing a project to register external plugins or commands.
     - [x] **S106** — Keep trusted projects from overriding user-only credentials or weakening sandbox policy.
@@ -482,7 +482,7 @@ and `M13` to `M17` are proposed outcome groups ordered by owner priority.
     - [ ] **S94** — Define and verify what resume does with orphaned jobs using the executor's guard/reconcile contract.
     - [ ] **S455** — Verify jobs run through the selected executor, including under macOS containment (split from `S100`).
   - [ ] **F38 — Broader command permissions (proposed)** (M9) (P3) (after `F36`, `F37`)
-    - [ ] **S107** — Define ordered, command-centric `permissions.rules` as `{ command, decision: allow|ask|deny }` with no `tool` field because `bash` is the only model-facing tool; first match wins, provenance is shown, and rules never widen sandbox containment.
+    - [ ] **S107** — Define ordered, command-centric `permissions.rules` as `{ command, decision: allow|ask|deny }` with no `tool` field because `bash` is the only model-facing tool; first match wins, provenance is shown, `/permissions` says which first-match entry decided and from which config source, and rules never widen sandbox containment.
     - [ ] **S108** — Define scope, revocation, and headless behavior; keep approvals distinct from containment.
   - [ ] **F34 — Named persistent shells** (M10) (P3) (after `F31`)
     - [ ] **S95** — Retain cwd and environment across calls addressed to a named shell.
@@ -715,7 +715,7 @@ and `M13` to `M17` are proposed outcome groups ordered by owner priority.
     - [x] **S209** — Round-trip representative event, message, and prompt types independently of a transport.
   - [x] **F81 — Rust SDK distribution** (M3)
     - [x] **S440** — Choose the crates.io prefix and rename every crate, publishing nothing: `servo` belongs to Mozilla, so the CLI crate is `servo-agent` (its `[[bin]]` still `servo`), the harness `servo-agent-core`, the frontend `servo-agent-tui`, and the MIT crate `servo-agent-sdk`. The TUI is a default-on feature of the CLI, so `cargo install servo-agent` installs everything while a build without it compiles no ratatui. `S452` sets the published crates to `publish = true`. See [ADR-0010](adr/0010-publishable-crates.md).
-    - [x] **S452** — Prepare the published crates for the registry: only `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, `servo-agent-plugin-context`, `servo-agent-plugin-compaction`, and `servo-agent` set `publish = true`; `servo-agent` becomes a library plus thin binary with no test-only dependencies; and the fixture-enabled `servo-fixture` binary moves to the unpublished `servo-agent-e2e` crate. See [ADR-0013](adr/0013-publish-the-secrets-plugin.md), [ADR-0016](adr/0016-publish-the-sandbox-plugin.md), and [ADR-0019](adr/0019-publish-the-context-and-compaction-plugins.md).
+    - [x] **S452** — Prepare the published crates for the registry: only `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, `servo-agent-plugin-context`, `servo-agent-plugin-compaction`, and `servo-agent` set `publish = true`; `servo-agent` becomes a library plus thin binary with no test-only dependencies; and the fixture-enabled `servo-fixture` binary moves to the unpublished `servo-agent-e2e` crate. See [ADR-0013](adr/0013-publish-the-secrets-plugin.md), [ADR-0016](adr/0016-publish-the-sandbox-plugin.md), and [ADR-0020](adr/0020-publish-the-context-and-compaction-plugins.md).
     - [x] **S453** — Release through the repository `release` skill: prepare one `chore: release v<version>` PR from clean synced `main` with the changelog, archived docs, and workspace/lockfile version bump, then after merge publish the crates locally with cargo credentials, push the release tag, and create the GitHub Release that deploys the docs. See [ADR-0014](adr/0014-local-releases-with-the-release-skill.md).
     - [x] **S213** — Publish `servo-agent-sdk`, then `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, `servo-agent-plugin-context`, `servo-agent-plugin-compaction`, and `servo-agent`, in that order using the release skill's post-merge step.
   - [ ] **F80 — Version compatibility** (M16) (P5)

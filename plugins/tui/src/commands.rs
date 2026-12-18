@@ -9,9 +9,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, CreateOpts, Error, FrontendServices, ListFilter, PickItem, PluginApply,
-    PluginContributionsListing, PluginListing, PluginToggle, ReasoningInfo, ReloadReport, Result,
-    ResumeOpts, ResumeTarget, SessionHandle, SlashCommand,
+    ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, CommandDoc, CreateOpts, Error,
+    FrontendServices, ListFilter, NetworkGrant, PickItem, PluginApply, PluginContributionsListing,
+    PluginListing, PluginToggle, ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget,
+    SessionHandle, SlashCommand,
 };
 
 use crate::frontend::here;
@@ -24,6 +25,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(Resume),
         Arc::new(Model),
         Arc::new(Sandbox),
+        Arc::new(Permissions),
         Arc::new(Effort),
         Arc::new(Reload),
         Arc::new(Plugin),
@@ -76,8 +78,17 @@ impl SlashCommand for Help {
 /// reads or changes it, then the way out. A command a plugin registers is none of
 /// these, so it keeps its registered place after them rather than being sorted
 /// among them by a name this file does not own.
-const LISTED: [&str; 9] = [
-    "new", "resume", "model", "sandbox", "effort", "reload", "plugin", "help", "quit",
+const LISTED: [&str; 10] = [
+    "new",
+    "resume",
+    "model",
+    "sandbox",
+    "permissions",
+    "effort",
+    "reload",
+    "plugin",
+    "help",
+    "quit",
 ];
 
 /// What `/help` says, from the commands the build registered.
@@ -104,9 +115,16 @@ fn listing(mut docs: Vec<CommandDoc>) -> String {
             true => doc.summary.clone(),
             false => format!("{} (alias: {})", doc.summary, spellings(&doc.aliases)),
         };
-        let _ = writeln!(text, "| `{}` | {summary} |", doc.spelled());
+        let _ = writeln!(text, "| `{}` | {} |", cell(&doc.spelled()), cell(&summary));
     }
     text
+}
+
+/// Text as one Markdown table cell. An unescaped `|` ends the cell, even inside
+/// a code span, so a usage such as `[ls | enable <name>]` would otherwise split
+/// across the columns.
+fn cell(text: &str) -> String {
+    text.replace('|', "\\|")
 }
 
 /// What `/help <name>` says about one command.
@@ -234,6 +252,90 @@ impl SlashCommand for Resume {
     }
 }
 
+/// `/permissions`: who answers for a refused command, and what has been granted.
+struct Permissions;
+
+#[async_trait]
+impl SlashCommand for Permissions {
+    fn name(&self) -> &str {
+        "permissions"
+    }
+
+    fn summary(&self) -> &str {
+        "Show the approval policy and what has been granted"
+    }
+
+    fn details(&self) -> &str {
+        "Reports who is asked when the sandbox refuses a command, the headless policy, and every rerun this session was allowed with what it could reach. Each grant covered one run. It is read-only; `/permissions ls` is the same."
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        if !matches!(args.trim(), "" | "ls") {
+            services.print("`/permissions` takes nothing, or `ls`. It changes nothing.");
+            return Ok(());
+        }
+        let Some(report) = session.approval_report() else {
+            services.print("This session has no approval policy to report.");
+            return Ok(());
+        };
+        let approvals = session.snapshot().await?.approvals;
+        services.print(&permissions_markdown(report, &approvals));
+        Ok(())
+    }
+}
+
+fn permissions_markdown(report: ApprovalReport, approvals: &[ApprovalRecord]) -> String {
+    let mut text = String::from("| | |\n| - | - |\n");
+    let asked = if report.asks {
+        "you"
+    } else {
+        "the headless policy"
+    };
+    let _ = writeln!(text, "| A refused command asks | {asked} |");
+    let _ = writeln!(text, "| Headless policy | `{}` |", report.headless.as_str());
+    let mut granted = 0;
+    for record in approvals {
+        let by = match record.resolution {
+            Some((ApprovalDecision::Deny, _)) | None => continue,
+            Some((_, ApprovalBy::User)) => "you",
+            Some((_, ApprovalBy::Policy)) => "policy",
+        };
+        granted += 1;
+        let extent = match (&record.resolution, &record.detail.grant) {
+            (Some((ApprovalDecision::AllowOnce, _)), Some(grant)) => {
+                let mut parts: Vec<String> = grant
+                    .write
+                    .iter()
+                    .map(|path| format!("write `{path}`"))
+                    .collect();
+                match &grant.network {
+                    Some(NetworkGrant::Open) => parts.push("network access".to_owned()),
+                    Some(NetworkGrant::Hosts(hosts)) => {
+                        parts.extend(hosts.iter().map(|host| format!("connect to `{host}`")));
+                    }
+                    None => {}
+                }
+                parts.join(", ")
+            }
+            _ => "no sandbox".to_owned(),
+        };
+        let _ = writeln!(
+            text,
+            "| Granted by {by}, one run | {} |",
+            crate::app::plain(&extent)
+        );
+    }
+    if granted == 0 {
+        let _ = writeln!(text, "| Granted this session | nothing |");
+    }
+    text
+}
+
 /// `/sandbox`: what confines this session's commands right now.
 struct Sandbox;
 
@@ -261,13 +363,27 @@ impl SlashCommand for Sandbox {
             services.print("This session has no sandbox posture to report.");
             return Ok(());
         };
-        services.print(&posture_markdown(&posture));
+        // The posture is read once, at startup; what was granted since is in
+        // the log.
+        let granted = match session.snapshot().await {
+            Ok(snapshot) => snapshot
+                .approvals
+                .iter()
+                .filter(|record| {
+                    record
+                        .resolution
+                        .is_some_and(|(decision, _)| decision != ApprovalDecision::Deny)
+                })
+                .count(),
+            Err(_) => 0,
+        };
+        services.print(&posture_markdown(&posture, granted));
         Ok(())
     }
 }
 
 /// The posture as a human-readable block, shared by `/sandbox` and tests.
-fn posture_markdown(posture: &servo_agent_sdk::SandboxPosture) -> String {
+fn posture_markdown(posture: &servo_agent_sdk::SandboxPosture, granted: usize) -> String {
     let mut text = String::from("| | |\n| - | - |\n");
     let _ = writeln!(text, "| Executor | `{}` |", posture.executor);
     let _ = writeln!(
@@ -337,6 +453,12 @@ fn posture_markdown(posture: &servo_agent_sdk::SandboxPosture) -> String {
                 .map(|path| format!("`{}`", path.display()))
                 .collect::<Vec<_>>()
                 .join(", ")
+        );
+    }
+    if granted > 0 {
+        let _ = writeln!(
+            text,
+            "| Escalations granted | {granted} (see `/permissions`) |"
         );
     }
     if let Some(broker) = &posture.egress_broker {
@@ -971,6 +1093,7 @@ mod tests {
 
     use super::*;
     use crate::surface::named;
+    use servo_agent_sdk::{ApprovalPolicy, Capabilities, Escalation};
 
     /// A session that is either mid-turn forever or idle the moment it is asked,
     /// and that records the model each switch asked for.
@@ -1526,7 +1649,7 @@ mod tests {
         let said = listing(docs.clone());
         for doc in &docs {
             assert!(
-                said.contains(&format!("`{}`", doc.spelled())),
+                said.contains(&format!("`{}`", cell(&doc.spelled()))),
                 "{} is not listed: {said}",
                 doc.spelled()
             );
@@ -1602,6 +1725,37 @@ mod tests {
         );
     }
 
+    /// A `|` in a command's usage is part of the first cell, not the border
+    /// between cells: `/plugin` spells its choices with them.
+    #[test]
+    fn help_keeps_a_pipe_in_usage_inside_its_cell() {
+        let commands = builtins();
+        let said = listing(crate::surface::listed(&commands));
+        let palette = servo_agent_sdk::palette::Palette::new(true, false, false);
+        let lines = crate::markdown::render(&said, 160, crate::markdown::Chrome::new(&palette));
+        let rows: Vec<String> = lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
+        let row = rows
+            .iter()
+            .find(|row| row.contains("/plugin"))
+            .expect("a /plugin row");
+        assert!(
+            row.contains("/plugin [ls | enable <name> | disable <name>]"),
+            "the usage stays whole in one cell: {rows:#?}"
+        );
+        assert!(
+            row.contains("List installed plugins, or enable or disable one"),
+            "the summary stays in the other: {rows:#?}"
+        );
+    }
+
     /// `/help <name>` answers for the name it is given, an alias or a spelling with
     /// the slash still on it, and says so plainly when the name is not one this
     /// build has.
@@ -1673,7 +1827,15 @@ mod tests {
         assert_eq!(
             named,
             vec![
-                "/new", "/resume", "/model", "/sandbox", "/effort", "/reload", "/plugin", "/help",
+                "/new",
+                "/resume",
+                "/model",
+                "/sandbox",
+                "/permissions",
+                "/effort",
+                "/reload",
+                "/plugin",
+                "/help",
                 "/quit"
             ]
         );
@@ -1733,6 +1895,109 @@ mod tests {
             "{:?}",
             said[0]
         );
+    }
+
+    fn record(
+        decision: ApprovalDecision,
+        by: ApprovalBy,
+        grant: Option<Capabilities>,
+    ) -> ApprovalRecord {
+        ApprovalRecord {
+            approval_id: "apr_1".into(),
+            call_id: "call_1".into(),
+            detail: Escalation {
+                exit_code: Some(1),
+                denials: Vec::new(),
+                grant,
+            },
+            resolution: Some((decision, by)),
+        }
+    }
+
+    #[test]
+    fn permissions_lists_each_grant_with_its_extent_and_no_refusals() {
+        let report = ApprovalReport {
+            asks: true,
+            headless: ApprovalPolicy::Never,
+        };
+        let grant = Some(Capabilities {
+            write: vec!["/opt/out".to_owned()],
+            network: Some(NetworkGrant::Open),
+        });
+
+        let said = permissions_markdown(
+            report,
+            &[
+                record(ApprovalDecision::AllowOnce, ApprovalBy::User, grant.clone()),
+                record(ApprovalDecision::AllowUnsandboxed, ApprovalBy::User, None),
+                record(ApprovalDecision::Deny, ApprovalBy::Policy, grant),
+            ],
+        );
+
+        assert!(said.contains("| A refused command asks | you |"), "{said}");
+        assert!(said.contains("| Headless policy | `never` |"), "{said}");
+        assert!(
+            said.contains("| Granted by you, one run | write `/opt/out`, network access |"),
+            "{said}"
+        );
+        assert!(
+            said.contains("| Granted by you, one run | no sandbox |"),
+            "{said}"
+        );
+        assert_eq!(said.matches("Granted by").count(), 2, "{said}");
+    }
+
+    #[test]
+    fn permissions_with_nothing_granted_says_so() {
+        let report = ApprovalReport {
+            asks: false,
+            headless: ApprovalPolicy::Always,
+        };
+
+        let said = permissions_markdown(report, &[]);
+
+        assert!(said.contains("the headless policy"), "{said}");
+        assert!(
+            said.contains("| Granted this session | nothing |"),
+            "{said}"
+        );
+    }
+
+    #[tokio::test]
+    async fn permissions_takes_only_ls_and_says_when_there_is_no_policy() {
+        let commands = builtins();
+        let command = named(&commands, "permissions").expect("`/permissions` is a command");
+        for (args, expected) in [("grant", "takes nothing"), ("ls", "no approval policy")] {
+            let surface = Said::new();
+            command
+                .run(args, &surface, Fake::ready())
+                .await
+                .expect("not an error");
+            assert!(surface.said()[0].contains(expected), "{args}");
+        }
+    }
+
+    #[test]
+    fn the_posture_names_how_many_escalations_were_granted() {
+        let posture = servo_agent_sdk::SandboxPosture {
+            executor: "macos".to_owned(),
+            available: true,
+            sandboxed: true,
+            summary: String::new(),
+            workspace: None,
+            writable_paths: Vec::new(),
+            protected_paths: Vec::new(),
+            network: servo_agent_sdk::NetworkPolicy::default(),
+            egress_broker: None,
+            hosted_boundary_outside_containment: true,
+            escalation_grants: 0,
+        };
+
+        assert!(
+            posture_markdown(&posture, 2)
+                .contains("| Escalations granted | 2 (see `/permissions`) |")
+        );
+        assert!(!posture_markdown(&posture, 0).contains("Escalations"));
     }
 
     /// A session that was never handed a posture says so rather than inventing one.

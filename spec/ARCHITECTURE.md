@@ -87,7 +87,7 @@ flowchart LR
 - **Upstream:** the owner through a frontend; scripts and Harbor through `servo run`; the planned desktop app.
 - **Downstream:** the model endpoint, the local shell, the filesystem, and an optional OTLP collector.
 - **Trust boundaries:**
-  - Model output is untrusted and executes as bash. The `none` executor does not sandbox it; the `macos` executor confines file writes, protects credential paths, and limits network by projects policy. Commands hosted in the session process run outside the executor's containment, and status surfaces state that boundary.
+  - Model output is untrusted and executes as bash. The `none` executor does not sandbox it; the `macos` executor confines file writes, protects credential paths, and limits network by projects policy. A refused command can run once more, with more access or unsandboxed, only on an approval ([executors](tech/executors.md#escalation-on-denial)). Commands hosted in the session process run outside the executor's containment, and status surfaces state that boundary.
   - Commands that bash runs can call back into the session over the dispatcher socket, authenticated by a per-session token.
   - Compiled-in plugins are fully trusted.
 
@@ -100,8 +100,8 @@ flowchart LR
 | `plugins/tui` | `servo-agent-tui` | FSL | yes | `tui` frontend plugin (ratatui) | sdk |
 | `plugins/secrets` | `servo-agent-plugin-secrets` | FSL | yes | Keychain-backed secret store, redactor, and redaction hooks; the `fixtures` feature adds test-only file and in-memory backends | sdk |
 | `plugins/jobs` | `servo-agent-plugin-jobs` | FSL | no | `job` command | sdk |
-| `plugins/sandbox` | `servo-agent-plugin-sandbox` | FSL | yes | Base sandbox plugin; `macos` executor (`sandbox-exec` profile, loopback egress broker, denial audit) | sdk |
-| `plugins/context` | `servo-agent-plugin-context` | FSL | yes | `context` command, the `core.edits` policy registration, and the usage and meter hooks ([ADR-0018](adr/0018-model-managed-context-by-edits-and-priority-selection.md)) | sdk |
+| `plugins/sandbox` | `servo-agent-plugin-sandbox` | FSL | yes | Base sandbox plugin; `macos` executor (`sandbox-exec` profile, loopback egress broker, denial audit, denial detection, grants) | sdk |
+| `plugins/context` | `servo-agent-plugin-context` | FSL | yes | `context` command, the `core.edits` policy registration, and the usage and meter hooks ([ADR-0019](adr/0019-model-managed-context-by-edits-and-priority-selection.md)) | sdk |
 | `plugins/compaction` | `servo-agent-plugin-compaction` | FSL | yes | `/compact`, the `compaction` policy that wraps `core.edits`, and optional automatic compaction by a summarizer child ([F11](ROADMAP.md)) | sdk |
 | `testing/fixture-plugin` | `servo-agent-fixture-plugin` | FSL | no | Test-only plugin that installs a hosted command and slash command. Linked only by the unpublished E2E `servo-fixture` binary, so no published crate depends on it | sdk |
 | `cli` | `servo-agent` | FSL | yes | Library entry point (`servo_agent::run`) and thin `servo` binary: composition root, arg parsing, headless runner, shim-client mode. The terminal frontend is a default-on `tui` feature | core, sdk, plugin-compaction, plugin-context, plugin-secrets, plugin-sandbox, tui (optional) |
@@ -109,7 +109,7 @@ flowchart LR
 | `testing/e2e` | `servo-agent-e2e` | FSL | no | Scenario-driven mock Chat Completions server (axum, SSE), real-binary end-to-end tests, scenario files, and the `servo-fixture` test binary | servo-agent, testkit, fixture-plugin, plugin-secrets (`fixtures`) |
 | `evals/benchmark` | `servo-bench` | FSL | no | Python Harbor agent adapter and the task subset list | — |
 
-The `servo-agent` prefix is decided, not provisional: `servo` belongs to Mozilla on crates.io, and `cargo install servo-agent` has to install a binary called `servo`, so the CLI crate carries the prefix while its `[[bin]]` keeps the short name ([ADR-0010](adr/0010-publishable-crates.md)). The eight marked `Ships` set `publish = true`; every other crate stays `publish = false`. Publishing runs bottom-up in the same order as this table from clean synced `main` after the release PR merges, as described in [ADR-0014](adr/0014-local-releases-with-the-release-skill.md), which supersedes [ADR-0012](adr/0012-publish-releases-with-oidc.md) and amends [ADR-0013](adr/0013-publish-the-secrets-plugin.md), whose published set is extended by [ADR-0016](adr/0016-publish-the-sandbox-plugin.md) and [ADR-0019](adr/0019-publish-the-context-and-compaction-plugins.md).
+The `servo-agent` prefix is decided, not provisional: `servo` belongs to Mozilla on crates.io, and `cargo install servo-agent` has to install a binary called `servo`, so the CLI crate carries the prefix while its `[[bin]]` keeps the short name ([ADR-0010](adr/0010-publishable-crates.md)). The eight marked `Ships` set `publish = true`; every other crate stays `publish = false`. Publishing runs bottom-up in the same order as this table from clean synced `main` after the release PR merges, as described in [ADR-0014](adr/0014-local-releases-with-the-release-skill.md), which supersedes [ADR-0012](adr/0012-publish-releases-with-oidc.md) and amends [ADR-0013](adr/0013-publish-the-secrets-plugin.md), whose published set is extended by [ADR-0016](adr/0016-publish-the-sandbox-plugin.md) and [ADR-0020](adr/0020-publish-the-context-and-compaction-plugins.md).
 
 Dependency rule: plugins depend only on `servo-agent-sdk`, never on `servo-agent-core`. `task deps:rule` enforces this by parsing each plugin manifest. It keeps the plugin boundary honest and the MIT crate self-contained.
 

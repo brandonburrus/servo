@@ -1,0 +1,16 @@
+# Neither a command the bash tool spawned nor a project file may widen what a run
+# approves. Both are refused before the model is asked anything.
+reply: []
+actions:
+  - run: ["run", "--approve", "always", "widen"]
+    env: { SERVO_BASH: "1" }
+  - run: ["run", "widen"]
+    write:
+      .servo.json: '{"permissions": {"approval": {"headless": "always"}}}'
+expect:
+  requests: 0
+  processes:
+    - exit: 2
+      stderr_contains: ["--approve always is not available from a bash tool call"]
+    - exit: 2
+      stderr_contains: ["only user config may set"]

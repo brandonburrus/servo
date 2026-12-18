@@ -171,6 +171,7 @@ impl Command for ExternalCommand {
         } else {
             Stdin::Null
         };
+        self.executor.prepare().await;
         let mut child = self
             .executor
             .spawn(SpawnSpec {
@@ -180,6 +181,9 @@ impl Command for ExternalCommand {
                 env,
                 stdin,
                 command_id: Some(self.spec.name.clone()),
+                // A plugin's own command is confined as the session is and never
+                // asks to be rerun.
+                grant: None,
             })
             .map_err(|error| {
                 Error::Process(format!(

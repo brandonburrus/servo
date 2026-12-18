@@ -2,7 +2,25 @@
 
 ## 2026-12-17
 
-- Implemented model-managed context (`F10`, [ADR-0018](adr/0018-model-managed-context-by-edits-and-priority-selection.md)):
+- Closed `M3`: the last two exit-gate items, the approval-gated escalation and
+  plugin enable/disable with reload, are checked against the real-binary TUI
+  E2E tests, and the milestone drops its `proposed` marker.
+- The `macos` executor lets a linked worktree commit (its own git directory and
+  the shared objects, refs, logs, and packed refs), and write-denies every
+  other worktree's configuration and pointers. Updated
+  [ADR-0015](adr/0015-macos-containment-policy-and-egress.md) and the executors
+  spec.
+- Implemented sandbox escalation and approvals (`F36`, `S102`, `S103`, `S104`,
+  `S370`, `S73`, [ADR-0018](adr/0018-sandbox-escalation-in-the-tool-path.md)):
+  a command the sandbox refused is recorded as `approval.requested` and
+  `approval.resolved`, answered by the person or the headless policy
+  (`permissions.approval.headless`, `servo run --approve`), and rerun at most
+  once with a narrow grant or unsandboxed. The `macos` executor reads refusals
+  from the kernel log, the TUI adds the approval box and `/permissions`, and
+  `sandbox.network.mode = "open"` now resolves host names. Updated the
+  executors, protocols, plugin, sessions, agent loop, config, surfaces, quality,
+  and extensions specs, the PRD, architecture, and roadmap.
+- Implemented model-managed context (`F10`, [ADR-0019](adr/0019-model-managed-context-by-edits-and-priority-selection.md)):
   `context.edit` is a committed event folded onto `SessionSnapshot.edits`; the SDK's
   `core.edits` policy applies it live and after a resume; the removable
   `servo-agent-plugin-context` plugin adds `context usage|drop|summarize|pin|unpin`
@@ -24,7 +42,7 @@
   reads messages as text. A model's context window now falls back to a cached models.dev
   catalog (`S456`, moved forward from `F118`/`S447`) when `context_window` is unset.
 - Made `servo-agent-plugin-context` and `servo-agent-plugin-compaction` the seventh and eighth published crates
-  ([ADR-0019](adr/0019-publish-the-context-and-compaction-plugins.md)): the CLI links
+  ([ADR-0020](adr/0020-publish-the-context-and-compaction-plugins.md)): the CLI links
   them unconditionally, so they set `publish = true`, ship their own `LICENSE.md`, and
   join `scripts/publish-crates.sh` and the `release` skill between
   `servo-agent-plugin-sandbox` and `servo-agent`. Updated the published-set records and the

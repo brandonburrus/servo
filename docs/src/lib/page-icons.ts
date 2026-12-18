@@ -35,6 +35,7 @@ export const pageIcons: Record<string, IconName> = {
   'reference/slash-commands/reload': 'refresh-cw',
   'reference/slash-commands/compact': 'arrows-to-axis-dashed-horizontal',
   'reference/slash-commands/plugin': 'plug',
+  'reference/slash-commands/permissions': 'message-circle-dashed-check',
   'reference/configuration': 'settings',
   'reference/configuration/config-json': 'braces',
   'reference/configuration/environment-variables': 'variable',

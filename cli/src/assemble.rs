@@ -21,14 +21,16 @@ use servo_agent_core::{
     SessionRefresher, SessionSettings, SessionStore, SharedContext, StoreError, StoredKey,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
-use servo_agent_sdk::{Error, ReasoningEffort, ReasoningInfo, SessionId};
+use servo_agent_sdk::{
+    ApprovalPolicy, ApprovalReport, Error, ReasoningEffort, ReasoningInfo, SessionId,
+};
 use servo_agent_sdk::{
     Reaped, RegisteredCommand, Result as PluginResult, SessionHandle, SlashCommand,
 };
 
 use crate::app;
 use crate::args::{Fail, Resume};
-use crate::child::{self, ChildSessions};
+use crate::child::{self, ChildSessions, HeadlessPolicy};
 use crate::logging::LoggingCell;
 use crate::manager::NO_SESSION;
 use crate::sessions;
@@ -291,6 +293,10 @@ pub(crate) struct Request {
     pub(crate) effort: Option<ReasoningEffort>,
     /// Where the committed events also go. The log is written either way.
     pub(crate) forward: Arc<dyn EventSink>,
+    /// Whether a person is there to answer an approval request.
+    pub(crate) asks: bool,
+    /// `--approve`, over `permissions.approval.headless`.
+    pub(crate) approve: Option<ApprovalPolicy>,
     /// The process's one OTLP handle, resolved lazily from the first config.
     pub(crate) telemetry: TelemetryCell,
     /// The process's one local diagnostic log, resolved lazily from the first config.
@@ -398,8 +404,12 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         forward,
         telemetry: telemetry_cell,
         logging: logging_cell,
+        asks,
+        approve,
         policy,
     } = request;
+    let approval = effective_approval(asks, approve, prepared.config.permissions.headless);
+    let headless: HeadlessPolicy = Arc::new(Mutex::new(approval.headless));
     let mut warnings = Vec::new();
     let sensitive = prepared.sensitive_values();
     let (telemetry, telemetry_warning) =
@@ -481,6 +491,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         telemetry_cell.clone(),
         logging_cell.clone(),
         prepared.policy,
+        Arc::clone(&headless),
     );
     // Shared with the session below, so a `/model` switch reaches the children
     // started after it rather than being inherited from startup's answer.
@@ -635,6 +646,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         });
     }
     session.set_redaction(redaction);
+    session.set_approvals(approval);
     session.share_model(&selector);
     session.share_reasoning(&reasoning_selector);
     session.share_context(&context);
@@ -653,6 +665,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         emitter: refresh_emitter,
         allowed,
         prompt_mode,
+        asks,
+        approve,
+        headless,
     }));
     // `Session::resume` is where the interrupted results and `command.reaped`
     // are committed. A log failure there means the outcomes are still not
@@ -693,6 +708,25 @@ struct CliRefresher {
     emitter: Emitter,
     allowed: Option<Vec<String>>,
     prompt_mode: PromptMode,
+    /// What the run was started with, which a reload keeps: whether a person is
+    /// asked, and the flag that outranks the config.
+    asks: bool,
+    approve: Option<ApprovalPolicy>,
+    /// Read by the children this run starts.
+    headless: HeadlessPolicy,
+}
+
+/// Who answers an approval request: the person when there is one, otherwise the
+/// flag, otherwise what the user's config says.
+fn effective_approval(
+    asks: bool,
+    approve: Option<ApprovalPolicy>,
+    configured: ApprovalPolicy,
+) -> ApprovalReport {
+    ApprovalReport {
+        asks,
+        headless: approve.unwrap_or(configured),
+    }
 }
 
 impl SessionRefresher for CliRefresher {
@@ -775,6 +809,12 @@ impl SessionRefresher for CliRefresher {
             &extra_env,
         );
         let refreshed_posture = shell.posture();
+        let approval = effective_approval(
+            self.asks,
+            self.approve,
+            prepared.config.permissions.headless,
+        );
+        let headless = Arc::clone(&self.headless);
         let refresh_redaction = redaction.clone();
         let hosting = self.hosting.clone();
         let installed = Arc::clone(&self.installed);
@@ -786,6 +826,9 @@ impl SessionRefresher for CliRefresher {
             hosting.set_commands(hosted_names);
             hosting.set_redaction(refresh_redaction);
             hosting.set_posture(refreshed_posture);
+            *headless
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = approval.headless;
         });
         Ok(SessionRefresh {
             prompt,
@@ -803,6 +846,7 @@ impl SessionRefresher for CliRefresher {
             commands,
             dispatcher,
             slash_commands: crate::plugins::commands(&prepared.plugins),
+            approval: Some(approval),
             warnings,
             on_commit: Some(on_commit),
         })
@@ -1069,6 +1113,8 @@ pub(crate) mod tests {
             params: serde_json::Map::new(),
             effort: None,
             forward: Arc::new(DiscardEvents),
+            asks: false,
+            approve: None,
             telemetry: crate::telemetry::TelemetryCell::new(),
             logging: crate::logging::LoggingCell::new(),
             policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
@@ -1111,6 +1157,23 @@ pub(crate) mod tests {
     }"#;
 
     /// A level left in `extra_body` is never sent, so the run says so.
+    #[test]
+    fn the_flag_outranks_config_and_a_person_outranks_both() {
+        use super::effective_approval;
+        use servo_agent_sdk::ApprovalPolicy::{Always, Never};
+        for (asks, flag, configured, expected) in [
+            (false, None, Never, Never),
+            (false, None, Always, Always),
+            (false, Some(Never), Always, Never),
+            (false, Some(Always), Never, Always),
+            (true, None, Always, Always),
+        ] {
+            let report = effective_approval(asks, flag, configured);
+            assert_eq!(report.headless, expected, "{flag:?} {configured:?}");
+            assert_eq!(report.asks, asks);
+        }
+    }
+
     #[tokio::test]
     async fn a_reasoning_effort_in_extra_body_is_warned_about() {
         let dir = tempfile::tempdir().expect("temp dir");

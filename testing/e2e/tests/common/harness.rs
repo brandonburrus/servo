@@ -350,6 +350,10 @@ fn check(
                     .reason
                     .as_ref()
                     .is_none_or(|reason| event["reason"] == *reason)
+                && expected
+                    .decision
+                    .as_ref()
+                    .is_none_or(|decision| event["decision"] == *decision)
         }) {
             Some(offset) => from += offset + 1,
             None => problems.push(format!(

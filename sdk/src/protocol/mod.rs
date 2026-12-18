@@ -16,6 +16,7 @@
 //! - Struct fields serialize in declaration order, so reordering a field is a
 //!   wire change: stored `body_sha256` hashes stop verifying.
 
+mod approval;
 mod dispatch;
 mod event;
 mod hook;
@@ -26,6 +27,10 @@ mod snapshot;
 mod text;
 mod tool;
 
+pub use approval::{
+    ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalRecord, Capabilities, Denial,
+    ESCALATION_KIND, Escalation, Grant, NetworkGrant,
+};
 pub use dispatch::{
     InvokeParams, InvokeResult, METHOD_INVOKE, METHOD_OUTPUT, Notification, OUTPUT_CHUNK,
     OutputParams, REQUEST_LIMIT, Refusal, Request, Response, RpcError, STDIN_LIMIT, Stream,

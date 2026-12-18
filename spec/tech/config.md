@@ -23,7 +23,7 @@ Config is loaded in layers. Each layer overrides the ones before it:
 | 1 (lowest) | User config: `~/.servo/config.json` | `SERVO_CONFIG` replaces this path; `SERVO_HOME` replaces `~/.servo` |
 | 2 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. A resumed session layers from the session's own `cwd`, not from wherever the resume was typed, so a resume runs with the configuration the workspace had. The surface a resume starts is chosen from those same layers, so they are read from the session's workspace before the surface is built: resuming project A from project B starts A's frontend, not B's. |
 | 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` | See environment overrides below |
-| 4 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL`, `--effort LEVEL`/`--thinking LEVEL` | Model value (`provider/model` or `model`); a `tui.bash_verbosity` level (`description`, `command`, `output`); or a reasoning effort level the resolved model declares (`--effort` and `--thinking` set the same override, which outranks `default_reasoning_effort` and, on resume, a stored override) |
+| 4 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL`, `--effort LEVEL`/`--thinking LEVEL`, `--approve never\|always` | Model value (`provider/model` or `model`); a `tui.bash_verbosity` level (`description`, `command`, `output`); or a reasoning effort level the resolved model declares (`--effort` and `--thinking` set the same override, which outranks `default_reasoning_effort` and, on resume, a stored override) |
 
 Every config file is parsed as **JSONC**: `//` and `/* */` comments and trailing commas are valid. Other JSON5 extensions are not accepted; single quotes, bare property names, missing commas, and non-JSON numbers are syntax errors naming the file and line/column. A UTF-8 BOM is ignored, and a comments-only file is an empty settings object. The same parser is the intended parser for the dedicated keybind and theme files; wire payloads, session records, and plugin payloads remain strict JSON.
 
@@ -55,6 +55,7 @@ The following minimal file loads as written against the current build:
     }
   },
   "sandbox": { "mode": "none" },
+  "permissions": { "approval": { "headless": "never" } },
   "budgets": { "system_prompt_warn_limit": 4000 },
   "bash": {
     "default_timeout_s": 120,
@@ -101,7 +102,7 @@ The setting arrives with background jobs (`F33`).
   - `models.<id>`: per-model profile. `default_reasoning_effort` is the default reasoning effort for new sessions using that model: user-only, a free-form single-token level validated against the model's effective declared efforts, applied when a session has no override, and overridden by `--effort`/`--thinking`, `/effort`, and a resumed session's stored override. `context_window` is the model's context window, a positive whole number of tokens (`F10`): user-only, read by `context usage`, the tool-result meter, and automatic compaction. When it is unset the window comes from the models.dev catalog cache (`S456`), and when that does not list the model either it is unknown: nothing guesses one. The catalog is fetched at most once a day, by a background task that never delays or fails a turn, from `SERVO_MODELS_DEV_URL` (default `https://models.dev/api.json`; empty turns the fetch off), into `<servo home>/cache/models-dev.json`; a session reads only that file, so a window the cache gains is seen by the next session, and offline use keeps the last cache. A provider name the catalog does not use still matches when every provider that lists the model id agrees on its window. A model switch or a reload changes the window the meter measures against. Explicit pricing and cache pricing remain planned and override models.dev inference (`F12`/`F102`). There is no top-level `reasoning` root.
   - `capabilities` (provider and model): `capabilities.reasoning.efforts` declares the free-form single-token reasoning levels an endpoint and model accept, in declared order with duplicates collapsed. It is user-only. A model's `efforts` list overrides the provider's even when empty, so an empty model list disables reasoning there, while a model `reasoning` object without `efforts` inherits the provider's; with neither declared, effective supported levels are empty. The effective set is authoritative: every flag, slash command, and configured default is validated against it, and the selected encoder can refuse a level its dialect cannot carry; reasoning levels are never sniffed, so an undeclared endpoint supports none and the error points at this key. Roles, parts, request params, and reasoning echo remain planned (`F112`/`S421`/`S424`/`S425`); explicit declarations for those win and omitted endpoint capabilities are sniffed once per endpoint, cached, and never re-guessed per reply.
 
-  Two names can share an `api`. For example, `openai` and `github` both speak `chat_completions`. Servo ships no built-in provider definitions; plugins may contribute provider factories, and the required `core` plugin contributes the built-in `chat_completions` factory. Every provider is still defined in config or environment. Every configured provider's `api` is validated after plugin registration, even if it is not selected, so an unsupported encoder cannot sit dormant until selected. `sandbox.mode` is validated the same way against registered executor ids. Context policy selection stays host code (the highest-priority registered policy, `identity` when none is registered; [ADR-0018](../adr/0018-model-managed-context-by-edits-and-priority-selection.md)) and adds no `context.policy` key; plugin registration, reload, and enable/disable likewise add no config keys.
+  Two names can share an `api`. For example, `openai` and `github` both speak `chat_completions`. Servo ships no built-in provider definitions; plugins may contribute provider factories, and the required `core` plugin contributes the built-in `chat_completions` factory. Every provider is still defined in config or environment. Every configured provider's `api` is validated after plugin registration, even if it is not selected, so an unsupported encoder cannot sit dormant until selected. `sandbox.mode` is validated the same way against registered executor ids. Context policy selection stays host code (the highest-priority registered policy, `identity` when none is registered; [ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)) and adds no `context.policy` key; plugin registration, reload, and enable/disable likewise add no config keys.
 - **Model roles and resolution.** `model` is an object:
   - `default`: required after environment and flag precedence. It is the model for the session's primary work.
   - `summarizer`: optional, used when content is summarized; falls back to the resolved default.
@@ -153,6 +154,13 @@ The setting arrives with background jobs (`F33`).
   narrower; widening the network is user-only. The executor contract and denial
   audit are in [executors](executors.md#macos-containment). An absent
   `telemetry.otlp` disables tracing and exports nothing.
+- **Permissions.** `permissions.approval.headless` is `never` (default) or
+  `always`: how a request to rerun a command the sandbox refused is answered when
+  there is nobody to ask, child sessions included. `always` grants only the narrow
+  option. `servo run --approve` overrides it for one run. It is user-only, any
+  other key under `permissions` is refused, and `permissions.rules` is refused
+  with a hint naming `F38`/`S107`. See
+  [executors](executors.md#escalation-on-denial).
 - **OTLP tracing.** `telemetry.otlp` holds:
   - `endpoint` (required, absolute `http://` or `https://` URL): the collector.
     URL userinfo is rejected. For gRPC, the endpoint is an authority or a root path
@@ -190,6 +198,7 @@ The setting arrives with background jobs (`F33`).
   - anything under `logging`
   - `experimental`
   - anything under `trust`
+  - anything under `permissions`
   - host-owned plugin controls: `disabled` and `hook_timeout_s` in any plugin/built-in block, including `tui.disabled`, `tui.hook_timeout_s`, `sandbox.disabled`, and `sandbox.hook_timeout_s`
   - `tui.submit_while_running` (a session-behavior setting, not rendering)
 
@@ -239,7 +248,7 @@ The setting arrives with background jobs (`F33`).
 - **Experimental and planned keys.** `experimental` is an opaque object accepted
   only in user config and ignored by validation; no known key names inside it
   produce hints. Every planned core root is reserved now so a plugin cannot claim
-  it: `permissions` and `session` get hints naming their owning slices, and
+  it: `session` and `permissions.rules` get hints naming their owning slices, and
   `providers.*.pricing`/`caching`, model pricing/caching and capabilities beyond
   `reasoning.efforts`, and planned plugin blocks are rejected with hints until the
   code that reads them ships. `sandbox`, `sandbox.network`, provider/model
@@ -270,12 +279,10 @@ owning roadmap item; they are not accepted early.
     "decision": "openai/gpt-5-mini"
   },
 
-  // PLANNED F36/S103, F38/S107/S370 — user-only. Bash is the only model-facing
-  // tool, so rules match commands (no `tool` field or per-tool matrix). Ordered
-  // first-match rules never widen sandbox containment; --approve overrides
-  // approval.headless for a run.
+  // PLANNED F38/S107 — user-only. Bash is the only model-facing tool, so rules
+  // match commands (no `tool` field or per-tool matrix). Ordered first-match
+  // rules never widen sandbox containment. `approval.headless` already ships.
   "permissions": {
-    "approval": { "headless": "never" },
     "rules": [
       { "command": "cargo *", "decision": "allow" },
       { "command": "git push *", "decision": "ask" },
@@ -396,9 +403,9 @@ owning roadmap item; they are not accepted early.
 
 Future domains, owned by existing roadmap slices, are:
 
-- **Permissions** (`F36`/`F38`): `permissions.approval.headless` and ordered
-  command-centric `permissions.rules` (`{ command, decision: allow|ask|deny }`, no
-  `tool` field). Rules never widen sandbox containment.
+- **Permissions** (`F38`): ordered command-centric `permissions.rules`
+  (`{ command, decision: allow|ask|deny }`, no `tool` field). Rules never widen
+  sandbox containment.
 - **Providers and models** (`F12`/`F13`/`F87`/`F102`/`F112`): explicit pricing and
   cache pricing, remaining explicit `capabilities`, and credential references.
   Reasoning defaults and `capabilities.reasoning.efforts` already ship (`F87`):

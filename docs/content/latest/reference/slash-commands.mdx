@@ -15,6 +15,7 @@ Lines that start with `/` are handled by the terminal interface and are not sent
 | `/resume [session-id]` | Pick a previous session from this directory, or resume one by ID prefix |
 | `/model [provider/model]` | Show the current model, or switch it between turns |
 | `/sandbox` | Show what confines this session's commands, including network policy and protected paths |
+| `/permissions [ls]` | Show who answers for a refused command, the headless policy, and what this session was granted |
 | `/effort [level]` | Show the current reasoning effort and supported levels, or set it between turns (`/thinking` is an alias) |
 | `/reload` | Re-read config and plugin registrations, re-render the prompt, and rebuild session wiring for later turns |
 | `/compact` | Summarize the older conversation to free the context window (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
@@ -43,6 +44,7 @@ is off or on there.
 - [`/resume`](/reference/slash-commands/resume/)
 - [`/model`](/reference/slash-commands/model/)
 - [`/sandbox`](/reference/slash-commands/sandbox/)
+- [`/permissions`](/reference/slash-commands/permissions/)
 - [`/effort`](/reference/slash-commands/effort/)
 - [`/reload`](/reference/slash-commands/reload/)
 - [`/compact`](/reference/slash-commands/compact/)

@@ -1,0 +1,26 @@
+# The real sandbox refuses a write outside the workspace and the temporary directories, and a headless run with
+# no policy set records the request, denies it, and does not run it again.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "f=/Users/Shared/servo-e2e-refused-$$; echo ok > $f && echo wrote"
+          description: "Write outside the workspace"
+  - assert:
+      last_tool_result: "(?s)^exit=1.*sandbox denied: file-write.*servo-e2e-refused.*Not rerun: refused by policy"
+    text: "it was refused"
+actions:
+  - run: ["run", "--json", "write outside"]
+    wait_ms: 30000
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+  events:
+    - type: tool.started
+    - type: approval.requested
+    - type: approval.resolved
+      decision: deny
+    - type: tool.finished
+    - type: turn.finished
+      reason: completed

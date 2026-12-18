@@ -173,4 +173,4 @@ Run this only from a clean checkout synced from `main`.
 
 ## Related
 
-`spec/adr/0014-local-releases-with-the-release-skill.md` · `spec/adr/0013-publish-the-secrets-plugin.md` · `spec/adr/0016-publish-the-sandbox-plugin.md` · `spec/adr/0019-publish-the-context-and-compaction-plugins.md` · `docs/README.md` · `spec/tech/quality.md`
+`spec/adr/0014-local-releases-with-the-release-skill.md` · `spec/adr/0013-publish-the-secrets-plugin.md` · `spec/adr/0016-publish-the-sandbox-plugin.md` · `spec/adr/0020-publish-the-context-and-compaction-plugins.md` · `docs/README.md` · `spec/tech/quality.md`

@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0018: Model-managed context is committed edits applied by an SDK policy, selected by manifest priority"
+title: "ADR-0019: Model-managed context is committed edits applied by an SDK policy, selected by manifest priority"
 description: Context edits are committed events applied live and on replay by an SDK-owned policy, and the host selects the highest-priority registered policy so a wrapping plugin can outrank the one it wraps.
 tags: [spec, adr, plugin, context]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-17T00:00:00Z" }
 ---
 
-# ADR-0018: Model-managed context is committed edits applied by an SDK policy, selected by manifest priority
+# ADR-0019: Model-managed context is committed edits applied by an SDK policy, selected by manifest priority
 
 **Status**: Proposed
 **Date**: 2026-12-17

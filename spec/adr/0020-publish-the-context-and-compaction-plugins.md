@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0019: Publish the context and compaction plugins as the seventh and eighth crates"
+title: "ADR-0020: Publish the context and compaction plugins as the seventh and eighth crates"
 description: Publish servo-agent-plugin-context and servo-agent-plugin-compaction alongside the ADR-0013 and ADR-0016 crates because the CLI links them unconditionally.
 tags: [spec, adr]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-17T00:00:00Z" }
 ---
 
-# ADR-0019: Publish the context and compaction plugins as the seventh and eighth crates
+# ADR-0020: Publish the context and compaction plugins as the seventh and eighth crates
 
 **Status**: Proposed
 **Date**: 2026-12-17
@@ -20,7 +20,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-17T00:00:00Z" }
 [ADR-0016](0016-publish-the-sandbox-plugin.md) published each plugin the CLI
 links unconditionally, because `cargo publish -p servo-agent` refuses to upload
 while a path dependency is missing from the registry. Model-managed context
-(`F10`, [ADR-0018](0018-model-managed-context-by-edits-and-priority-selection.md))
+(`F10`, [ADR-0019](0019-model-managed-context-by-edits-and-priority-selection.md))
 adds `servo-agent-plugin-context` and compaction (`F11`) adds
 `servo-agent-plugin-compaction`. The CLI links both in its composition root, so
 neither can stay `publish = false`.
@@ -65,4 +65,4 @@ and a `LICENSE.md` in each.
 
 ## Related
 
-[ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0016](0016-publish-the-sandbox-plugin.md) · [ADR-0018](0018-model-managed-context-by-edits-and-priority-selection.md)
+[ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0016](0016-publish-the-sandbox-plugin.md) · [ADR-0019](0019-model-managed-context-by-edits-and-priority-selection.md)

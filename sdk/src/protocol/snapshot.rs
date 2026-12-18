@@ -6,8 +6,8 @@
 //! plugin boundary, and plugins may depend only on this crate.
 
 use crate::protocol::{
-    CallId, ContextOp, Event, EventPayload, Message, MsgId, ReapOutcome, ReasoningEffort,
-    SessionId, Sha256Hex, TurnId, TurnReason,
+    ApprovalRecord, CallId, ContextOp, Event, EventPayload, Message, MsgId, ReapOutcome,
+    ReasoningEffort, SessionId, Sha256Hex, TurnId, TurnReason,
 };
 
 /// What `session.created` said about the session.
@@ -72,6 +72,8 @@ pub struct SessionSnapshot {
     /// The `context.edit` records, in log order. They change what a context
     /// policy shows the model; `messages` stays the whole transcript.
     pub edits: Vec<ContextEdit>,
+    /// Every approval the log records, in the order they were asked.
+    pub approvals: Vec<ApprovalRecord>,
 }
 
 impl SessionSnapshot {
