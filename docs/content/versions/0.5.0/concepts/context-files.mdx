@@ -1,0 +1,95 @@
+---
+title: Context Files
+description: "How Servo gives the model a repository's own instructions: AGENTS.md and relatives, rule files, and files attached where they matter."
+order: 25
+---
+
+A repository usually already says how work in it should be done: build and test
+commands, naming rules, areas to leave alone. Those instructions live in files
+such as `AGENTS.md`, and editors keep scoped rules in files of their own. Servo
+reads them for you, so the model starts a session knowing the repository's
+conventions without you pasting them in.
+
+The built-in `context_files` plugin does this, and it is on by default.
+
+## Three kinds of file
+
+**Root context files** are the ones at the top of the workspace: `AGENTS.md`,
+`CLAUDE.md`, `GEMINI.md`, `CONTEXT.md`, and `.github/copilot-instructions.md`.
+Each one that exists goes into the system prompt as written. A `CLAUDE.md` that
+is a symlink to `AGENTS.md` counts once, and so do two files with the same text.
+
+**Nested context files** are the same file names inside subdirectories. Putting
+every one of them in the prompt would spend context on parts of the repository
+the session may never touch. Servo instead mentions in the prompt that they
+exist, and attaches each one to the output of the first command that touches its
+directory. A `cat services/billing/handler.rs` brings `services/billing/AGENTS.md`
+along with the file, once, right when it is relevant.
+
+**Rule files** scope an instruction to a kind of file or a situation. Servo reads
+two formats, both from the directories you already use for them:
+
+- Cursor-style `*.mdc` files under `.cursor/rules`, whose front matter says
+  whether a rule always applies, applies to files matching `globs`, is described
+  for the model to pull in when relevant, or is manual.
+- Copilot-style `*.instructions.md` files under `.github/instructions`, whose
+  `applyTo` pattern says which files they cover.
+
+Always-on rules join the system prompt. Rules scoped by a pattern are attached,
+like nested context files, the first time a command touches a matching path.
+Described and manual rules are listed by path so the model can `cat` one when it
+applies.
+
+## When a file reaches the model
+
+- **At the start of a session**, root files and always-on rules are in the system
+  prompt.
+- **When a command touches a place**, the nested files and scoped rules for it
+  that the conversation has not shown yet are added to the end of that command's
+  output. Servo works out which paths a command touches by reading its text
+  (quotes, `cd`, `-C dir`, redirections, globs), so it is a good guess rather
+  than a guarantee. If a file you expected did not attach, naming its directory
+  in a command (`ls sub/`) attaches it.
+- **Each file is shown once.** A resumed session does not repeat what its history
+  already shows. If that output is later dropped from context, the file is
+  attached again the next time it is touched.
+
+## Limits
+
+A very large instruction file would crowd out the work, so each file is cut at
+`max_context_read_tokens` (default 1500) or `max_context_read_lines` (default
+300), whichever comes first. A cut file ends with a footer naming it, so the
+model can `cat` the rest.
+
+Nothing outside the workspace is read, and configured paths must be relative
+paths inside it. Context files load regardless of project trust, because they
+are repository text the model could already read with `cat`; trust gates
+configuration, not content. A project `.servo.json` still cannot change the
+`context_files` settings until the project is trusted.
+
+## Changing what is loaded
+
+Set the `context_files` block in your user config:
+
+```jsonc title="~/.servo/config.json"
+{
+  "context_files": {
+    "files": ["AGENTS.md", "docs/RULES.md"],
+    "read_nested": false,
+    "max_context_read_tokens": 800,
+    "rule_files": { "directories": [".cursor/rules", "rules"] },
+    "instruction_files": { "enabled": false }
+  }
+}
+```
+
+A `files` list replaces the default one, `read_nested: false` stops attaching
+nested files, and each rule format can be turned off or pointed at other
+directories. Setting `context_files.disabled: true` removes the plugin entirely.
+
+## Where to go next
+
+- [Context Files plugin reference](/reference/built-in-plugins/context-files/) covers the rule modes, every setting, and known limits.
+- [Configuration reference](/reference/configuration/config-json/#context_files) documents every key.
+- [Plugins](/docs/concepts/plugins/) explains what built-in plugins are and how to turn them off.
+- [Configuration and trust](/docs/concepts/configuration-and-trust/) explains why project config needs trust and context files do not.
