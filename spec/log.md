@@ -12,8 +12,14 @@
   context-policy selection now takes the highest manifest priority instead of
   preferring `identity`, so disabling the plugin that supplies the policy in use is
   no longer refused. Recorded in the protocols, plugin-system, config, sessions,
-  architecture, and quality specs. The crate is not yet in the published set, which
-  the ADR leaves open for the owner.
+  architecture, and quality specs.
+- Made `servo-agent-plugin-context` the seventh published crate
+  ([ADR-0019](adr/0019-publish-the-context-and-compaction-plugins.md)): the CLI links
+  it unconditionally, so it sets `publish = true`, ships its own `LICENSE.md`, and
+  joins `scripts/publish-crates.sh` and the `release` skill between
+  `servo-agent-plugin-sandbox` and `servo-agent`. `servo-agent-plugin-compaction`
+  joins the set when it lands. Updated the published-set records and the
+  architecture, quality, and roadmap specs.
 - Tightened the roadmap's wording without changing any ID, status, or
   dependency: the preamble became a short reading guide, and the long delivered
   slices keep their contract and drop rationale that `DESIGN.md` and the

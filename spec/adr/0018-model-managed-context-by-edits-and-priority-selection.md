@@ -110,14 +110,3 @@ changes what the meter measures against.
 - An edit rewrites the prefix a provider caches from the first message it
   changes. Stating that consequence belongs to prompt caching (`S351`, `F102`),
   which is not built yet.
-
-## Open
-
-`servo-agent` links `servo-agent-plugin-context` unconditionally, and that crate
-sets `publish = false` like every crate outside the published set
-([ADR-0013](0013-publish-the-secrets-plugin.md), [ADR-0016](0016-publish-the-sandbox-plugin.md)).
-A published crate cannot depend on an unpublished one, so `cargo publish -p
-servo-agent` fails until the owner either publishes the plugin (a new ADR that
-amends ADR-0013, plus `scripts/publish-crates.sh` and the `release` skill) or
-stops linking it unconditionally. The `release` skill's dry run is where this
-surfaces; nothing in the delivery gate checks it.
