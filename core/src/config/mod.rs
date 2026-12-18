@@ -603,6 +603,17 @@ impl Config {
         format!("{}/{}", self.model.provider, self.model.id)
     }
 
+    /// The context window the config itself states for `model`, leaving out what
+    /// the models.dev cache would fill in.
+    #[must_use]
+    pub fn configured_context_window(&self, model: &ResolvedModel) -> Option<u64> {
+        self.providers
+            .get(&model.provider)?
+            .models
+            .get(&model.id)?
+            .context_window
+    }
+
     /// The model a role resolved to, as `provider/model`.
     #[must_use]
     pub fn role_selector(&self, role: servo_agent_sdk::ModelRole) -> String {
@@ -1849,6 +1860,29 @@ mod tests {
                 }
             }
         }))
+    }
+
+    #[test]
+    fn the_configured_window_is_the_one_the_config_states_and_not_the_catalogs() {
+        let mut stated = window_config(json!(123_000)).expect("loads");
+        stated.context_windows = ContextWindows::from_catalog(CATALOG, 1).unwrap();
+        assert_eq!(
+            stated.configured_context_window(&stated.model),
+            Some(123_000)
+        );
+
+        let mut unset = config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {"openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "K"}}
+        }))
+        .expect("loads");
+        unset.context_windows = ContextWindows::from_catalog(CATALOG, 1).unwrap();
+        assert_eq!(
+            unset.reasoning_profile(&unset.model).context_window,
+            Some(400_000),
+            "the catalog fills the profile"
+        );
+        assert_eq!(unset.configured_context_window(&unset.model), None);
     }
 
     #[test]

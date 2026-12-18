@@ -6,7 +6,9 @@
 //! fail a turn. A model the cache does not know has an unknown window.
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
@@ -34,6 +36,8 @@ const CACHE_FILE: &str = "models-dev.json";
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ContextWindows {
     fetched_at: u64,
+    /// When a refresh was last tried, which a failed one still records.
+    attempted_at: u64,
     windows: BTreeMap<String, BTreeMap<String, u64>>,
 }
 
@@ -75,6 +79,7 @@ impl ContextWindows {
         }
         Ok(Self {
             fetched_at,
+            attempted_at: fetched_at,
             windows,
         })
     }
@@ -89,12 +94,17 @@ impl ContextWindows {
             return Self::default();
         };
         let fetched_at = cache.get("fetched_at").and_then(Value::as_u64).unwrap_or(0);
+        let attempted_at = cache
+            .get("attempted_at")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
         let windows = cache
             .get("windows")
             .and_then(|windows| serde_json::from_value(windows.clone()).ok())
             .unwrap_or_default();
         Self {
             fetched_at,
+            attempted_at,
             windows,
         }
     }
@@ -110,13 +120,29 @@ impl ContextWindows {
         }
         let mut cache = Map::new();
         cache.insert("fetched_at".to_owned(), Value::from(self.fetched_at));
+        cache.insert("attempted_at".to_owned(), Value::from(self.attempted_at));
         cache.insert(
             "windows".to_owned(),
             serde_json::to_value(&self.windows).unwrap_or_default(),
         );
-        let temporary = path.with_extension("json.tmp");
-        std::fs::write(&temporary, Value::Object(cache).to_string())?;
-        std::fs::rename(&temporary, path)
+        // Every save writes a file of its own, so sessions saving at once cannot
+        // rename each other's half-written or already-renamed temp file.
+        static SAVES: AtomicU64 = AtomicU64::new(0);
+        let temporary = path.with_extension(format!(
+            "json.{}.{}.tmp",
+            std::process::id(),
+            SAVES.fetch_add(1, Ordering::Relaxed)
+        ));
+        let written = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .and_then(|mut file| file.write_all(Value::Object(cache).to_string().as_bytes()))
+            .and_then(|()| std::fs::rename(&temporary, path));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        written
     }
 
     /// The window of `model` served by the provider named `provider`.
@@ -139,6 +165,20 @@ impl ContextWindows {
         seen.all(|window| *window == first).then_some(first)
     }
 
+    /// Whether a session should try to fetch a fresh catalog now: the cache is
+    /// [stale](Self::is_stale) and no attempt, successful or not, was made within
+    /// `max_age`. A catalog that cannot be reached is therefore tried once a day and
+    /// not by every session.
+    #[must_use]
+    pub fn refresh_due(&self, now: SystemTime, max_age: Duration) -> bool {
+        let now = now
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        let tried_recently =
+            self.attempted_at <= now && now - self.attempted_at <= max_age.as_secs();
+        self.is_stale(UNIX_EPOCH + Duration::from_secs(now), max_age) && !tried_recently
+    }
+
     /// Whether a session should ask for a fresh catalog: there is none, or it is
     /// older than `max_age`, or it claims to come from the future.
     #[must_use]
@@ -154,19 +194,38 @@ impl ContextWindows {
 
 /// Fetch the catalog from `url` and replace the cache at `path` with its windows.
 ///
-/// Bounded in time and size, and all-or-nothing: any failure leaves the cache as it
-/// was, so offline use keeps the last good answer.
+/// Bounded in time and size, and all-or-nothing for the catalog: any failure keeps
+/// the last good windows, so offline use keeps the last good answer. The attempt
+/// itself is recorded first, so a failure is not retried until a day has passed.
 ///
 /// # Errors
 ///
 /// A one-line reason: unreachable, a status other than success, too large, or not
 /// a catalog.
 pub async fn refresh(url: &str, path: &Path, now: SystemTime) -> Result<(), String> {
+    refresh_bounded(url, path, now, MAX_BODY).await
+}
+
+async fn refresh_bounded(
+    url: &str,
+    path: &Path,
+    now: SystemTime,
+    max_body: usize,
+) -> Result<(), String> {
+    let now_secs = now
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    // The attempt is recorded before the fetch, so a catalog that is down, slow, or
+    // killed mid-fetch is tried once a day and not by every session that starts.
+    let mut held = ContextWindows::load(path);
+    held.attempted_at = now_secs;
+    let _ = held.save(path);
+
     let client = reqwest::Client::builder()
         .timeout(FETCH_TIMEOUT)
         .build()
         .map_err(|error| error.to_string())?;
-    let response = client
+    let mut response = client
         .get(url)
         .send()
         .await
@@ -176,22 +235,25 @@ pub async fn refresh(url: &str, path: &Path, now: SystemTime) -> Result<(), Stri
     }
     if response
         .content_length()
-        .is_some_and(|length| length > MAX_BODY as u64)
+        .is_some_and(|length| length > max_body as u64)
     {
         return Err("the catalog is larger than the limit".to_owned());
     }
-    let body = response
-        .bytes()
+    // Read as it arrives, so a body with no length that never ends is cut off at
+    // the limit and not held in memory until the timeout.
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|error| format!("the catalog could not be read: {error}"))?;
-    if body.len() > MAX_BODY {
-        return Err("the catalog is larger than the limit".to_owned());
+        .map_err(|error| format!("the catalog could not be read: {error}"))?
+    {
+        if body.len() + chunk.len() > max_body {
+            return Err("the catalog is larger than the limit".to_owned());
+        }
+        body.extend_from_slice(&chunk);
     }
     let text = std::str::from_utf8(&body).map_err(|_| "the catalog is not text".to_owned())?;
-    let fetched_at = now
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    let catalog = ContextWindows::from_catalog(text, fetched_at)?;
+    let catalog = ContextWindows::from_catalog(text, now_secs)?;
     if catalog.windows.is_empty() {
         return Err("the catalog lists no context windows".to_owned());
     }
@@ -325,7 +387,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failed_refresh_leaves_the_last_good_cache_alone() {
+    async fn a_failed_refresh_leaves_the_last_good_catalog_alone() {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = ContextWindows::cache_path(dir.path());
         windows().save(&path).expect("an earlier cache");
@@ -350,18 +412,135 @@ mod tests {
             .unwrap_err();
         assert!(empty.contains("no context windows"), "{empty}");
 
-        // A port nothing listens on: offline.
-        let closed = {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            format!("http://{}/api.json", listener.local_addr().unwrap())
-        };
-        let offline = refresh(&closed, &path, now).await.unwrap_err();
+        let offline = refresh(&closed_port().await, &path, now).await.unwrap_err();
         assert!(offline.contains("could not reach"), "{offline}");
 
+        let kept = ContextWindows::load(&path);
         assert_eq!(
-            ContextWindows::load(&path),
-            windows(),
-            "the cache is as it was"
+            kept.windows,
+            windows().windows,
+            "the windows are as they were"
         );
+        assert_eq!(kept.fetched_at, 1_000, "and so is when they were fetched");
+    }
+
+    /// A port nothing listens on: offline.
+    async fn closed_port() -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        format!("http://{}/api.json", listener.local_addr().unwrap())
+    }
+
+    /// An unreachable catalog is tried once a day, not by every session: the failed
+    /// attempt is recorded, with or without an earlier catalog, and only a day later
+    /// is a session due to try again.
+    #[tokio::test]
+    async fn a_failed_attempt_is_recorded_so_the_catalog_is_not_retried_by_every_session() {
+        let day = MAX_AGE;
+        let start = UNIX_EPOCH + Duration::from_secs(10_000_000);
+        for earlier in [true, false] {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let path = ContextWindows::cache_path(dir.path());
+            if earlier {
+                ContextWindows::from_catalog(CATALOG, 1_000)
+                    .unwrap()
+                    .save(&path)
+                    .expect("an old cache");
+            }
+            assert!(
+                ContextWindows::load(&path).refresh_due(start, day),
+                "due before"
+            );
+
+            refresh(&closed_port().await, &path, start)
+                .await
+                .unwrap_err();
+
+            let after = ContextWindows::load(&path);
+            assert!(
+                !after.refresh_due(start + Duration::from_secs(60), day),
+                "a minute later nobody asks again (earlier cache: {earlier})"
+            );
+            assert!(
+                after.refresh_due(start + day + Duration::from_secs(60), day),
+                "a day later it is tried again"
+            );
+            assert_eq!(after.lookup("openai", "gpt-5").is_some(), earlier);
+        }
+    }
+
+    /// The body is cut off while it is read: a catalog with no length that never
+    /// stops is refused at the limit, not buffered until the timeout.
+    #[tokio::test]
+    async fn an_endless_unsized_body_is_refused_at_the_limit_while_it_streams() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let url = format!("http://{}/api.json", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = [0_u8; 1024];
+                let _ = stream.read(&mut request).await;
+                let head = "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\ncontent-type: application/json\r\n\r\n";
+                if stream.write_all(head.as_bytes()).await.is_err() {
+                    return;
+                }
+                let chunk = format!("400\r\n{}\r\n", "x".repeat(0x400));
+                while stream.write_all(chunk.as_bytes()).await.is_ok() {}
+            }
+        });
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = ContextWindows::cache_path(dir.path());
+
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(3),
+            refresh_bounded(&url, &path, UNIX_EPOCH, 8 * 1024),
+        )
+        .await
+        .expect("the limit stops the read long before the fetch timeout");
+
+        let error = outcome.unwrap_err();
+        assert!(error.contains("larger than the limit"), "{error}");
+        assert!(ContextWindows::load(&path).windows.is_empty());
+    }
+
+    /// Sessions share the cache file, so each save writes a file of its own and
+    /// renames it into place: a leftover temp file of another save does not stand in
+    /// the way, and none is left behind.
+    #[test]
+    fn saves_do_not_share_a_temp_file_and_leave_none_behind() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = ContextWindows::cache_path(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::create_dir(path.with_extension("json.tmp")).expect("a squatter on the old name");
+
+        windows().save(&path).expect("saved");
+        assert_eq!(ContextWindows::load(&path), windows());
+
+        let strays: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name != "models-dev.json" && name != "models-dev.json.tmp")
+            .collect();
+        assert!(strays.is_empty(), "{strays:?}");
+    }
+
+    #[test]
+    fn many_sessions_saving_at_once_all_succeed_and_leave_a_whole_cache() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = std::sync::Arc::new(ContextWindows::cache_path(dir.path()));
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let path = std::sync::Arc::clone(&path);
+                std::thread::spawn(move || {
+                    for _ in 0..25 {
+                        windows().save(&path).expect("a concurrent save");
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().expect("no panic");
+        }
+        assert_eq!(ContextWindows::load(&path), windows());
     }
 }
