@@ -853,6 +853,8 @@ fn a_refused_command_is_answered_at_the_surface() {
     surface.wait_for("Run once without the sandbox");
     surface.wait_for("› Deny");
     surface.wait_for("Allow once: write /Users/Shared");
+    // The box ignores `Enter` until it has stood long enough to be read.
+    std::thread::sleep(Duration::from_millis(600));
     surface.type_at("\u{1b}[B\r");
     surface.wait_for("first done");
     assert_eq!(std::fs::read_to_string(target).expect("written"), "ok\n");
@@ -868,6 +870,7 @@ fn a_refused_command_is_answered_at_the_surface() {
 
     surface.type_at("unsandboxed\r");
     surface.wait_for("Run once without the sandbox");
+    std::thread::sleep(Duration::from_millis(600));
     surface.type_at("\u{1b}[B\u{1b}[B\r");
     surface.wait_for("third done");
     assert!(Path::new(target).exists());

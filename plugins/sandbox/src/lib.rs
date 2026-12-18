@@ -200,19 +200,15 @@ fn git_write_patterns(workspace: &Path) -> Vec<String> {
     patterns
 }
 
-fn push_entry_with_ancestors(entries: &mut Vec<PathBuf>, path: &Path, writable: &[PathBuf]) {
-    entries.push(path.to_path_buf());
-    let mut cursor = path.parent();
-    while let Some(parent) = cursor {
-        if !writable.iter().any(|root| parent.starts_with(root)) {
-            break;
-        }
-        entries.push(parent.to_path_buf());
-        if writable.iter().any(|root| root == parent) {
-            break;
-        }
-        cursor = parent.parent();
-    }
+/// `path` and every folder above it, none of which may be renamed or removed: a
+/// rule names a path, so moving what holds it would take it out from under the
+/// rule. A grant can make any of those folders writable.
+fn push_entry_with_ancestors(entries: &mut Vec<PathBuf>, path: &Path) {
+    entries.extend(
+        path.ancestors()
+            .filter(|entry| entry.parent().is_some())
+            .map(Path::to_path_buf),
+    );
 }
 
 impl Layout {
@@ -254,11 +250,11 @@ impl Layout {
         let mut write_denied = Vec::new();
         let mut write_denied_entries = Vec::new();
         if let Some(session) = &own_session {
-            push_entry_with_ancestors(&mut write_denied_entries, session, &writable);
+            push_entry_with_ancestors(&mut write_denied_entries, session);
             for name in ["blobs", "outputs", "run", "bin"] {
                 let path = session.join(name);
                 write_denied.push(path.clone());
-                push_entry_with_ancestors(&mut write_denied_entries, &path, &writable);
+                push_entry_with_ancestors(&mut write_denied_entries, &path);
             }
             for name in [
                 "meta.json",
@@ -272,17 +268,21 @@ impl Layout {
             ] {
                 let path = session.join(name);
                 write_denied.push(path.clone());
-                push_entry_with_ancestors(&mut write_denied_entries, &path, &writable);
+                push_entry_with_ancestors(&mut write_denied_entries, &path);
             }
         }
         for path in &protected {
-            push_entry_with_ancestors(&mut write_denied_entries, path, &writable);
+            push_entry_with_ancestors(&mut write_denied_entries, path);
         }
         for path in git_write_denied(&workspace) {
             if !write_denied.contains(&path) {
                 write_denied.push(path.clone());
             }
-            push_entry_with_ancestors(&mut write_denied_entries, &path, &writable);
+            push_entry_with_ancestors(&mut write_denied_entries, &path);
+        }
+        // The workspace keeps its place too; only what is above it is pinned.
+        if let Some(parent) = workspace.parent() {
+            push_entry_with_ancestors(&mut write_denied_entries, parent);
         }
         write_denied.dedup();
         write_denied_entries.sort();
@@ -413,7 +413,9 @@ fn watcher(sink: Option<Arc<dyn AuditSink>>) -> Result<Watcher> {
         .map_err(|error| Error::Process(format!("could not tag the sandbox: {error}")))?;
     let nonce = URL64.encode(bytes);
     let predicate = format!(
-        "sender == \"Sandbox\" AND eventMessage CONTAINS \"{}\"",
+        // Only the kernel logs as process 0: a command can name its own
+        // binary `Sandbox`, and can read the nonce from this process's arguments.
+        "sender == \"Sandbox\" AND processID == 0 AND eventMessage CONTAINS \"{}\"",
         denials::tag_prefix(&nonce)
     );
     let stream = [
@@ -437,13 +439,14 @@ fn watcher(sink: Option<Arc<dyn AuditSink>>) -> Result<Watcher> {
     ))
 }
 
-/// Cause one refusal carrying `tag`, by writing a file a profile denies.
+/// Cause one refusal carrying `tag`, by writing a file under a profile that
+/// denies every write: this runs outside the sandbox, in a directory the sandbox
+/// can plant links in.
 #[cfg(unix)]
 fn emit_canary(tag: &str) {
     let path = format!("/private/tmp/{tag}");
     let profile = format!(
-        "(version 1)(allow default)(deny file-write* (literal {}) (with message {}))",
-        quote(&path),
+        "(version 1)(allow default)(deny file-write* (with message {}))",
         quote(tag)
     );
     // A failure shows up as the canary never arriving, which is reported.
@@ -2613,6 +2616,69 @@ mod tests {
         let (status, _) = run_granted(&executor, &workspace, &read, Some(Grant::Unsandboxed)).await;
         assert!(status.success());
         std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_granted_folder_cannot_be_used_to_move_a_protection_aside() {
+        let root = scratch("rename");
+        let workspace = root.join("repo/work");
+        let home = root.join("home");
+        let servo_home = home.join(".servo");
+        for dir in [&workspace, &servo_home] {
+            std::fs::create_dir_all(dir).expect("dir");
+        }
+        std::fs::write(servo_home.join("secrets.json"), "secret").expect("secret");
+        let executor = MacosExecutorFactory
+            .create(&ExecutorContext {
+                workspace: workspace.clone(),
+                session_dir: None,
+                session_id: None,
+                home: Some(home.clone()),
+                servo_home: Some(servo_home.clone()),
+                user_config: None,
+                temp_dir: workspace.clone(),
+                policy: NetworkPolicy::default(),
+                audit_path: None,
+                audit: None,
+                redactor: None,
+            })
+            .expect("executor");
+        let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
+
+        // Even a grant that names a folder above them cannot rename what holds
+        // a protected path or the workspace.
+        for (granted, moved) in [(&home, &servo_home), (&root, &root.join("repo"))] {
+            let grant = Some(Grant::Capabilities(Capabilities {
+                write: vec![canonical(granted).to_string_lossy().into_owned()],
+                network: None,
+            }));
+            let command = format!(
+                "mv {} {}",
+                canonical(moved).display(),
+                canonical(granted).join("elsewhere").display()
+            );
+            let (status, _) = run_granted(&executor, &workspace, &command, grant).await;
+            assert!(!status.success(), "{command}");
+            assert!(moved.exists());
+        }
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_canary_never_writes_through_a_link_planted_at_its_name() {
+        let tag = format!("servo-test-canary-{}", std::process::id());
+        let link = PathBuf::from(format!("/private/tmp/{tag}"));
+        let dir = tempfile::tempdir().expect("dir");
+        let victim = dir.path().join("victim");
+        std::fs::remove_file(&link).ok();
+        std::os::unix::fs::symlink(&victim, &link).expect("link");
+
+        emit_canary(&tag);
+
+        std::fs::remove_file(&link).expect("unlink");
+        assert!(!victim.exists(), "the canary created {}", victim.display());
     }
 
     #[cfg(target_os = "macos")]

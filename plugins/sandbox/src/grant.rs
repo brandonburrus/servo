@@ -56,30 +56,39 @@ pub(crate) fn narrow_grant(rules: &Rules<'_>, denials: &[Denial]) -> Option<Capa
 }
 
 fn writable_folder(rules: &Rules<'_>, path: &Path) -> Option<String> {
-    // A write refused inside a writable root was refused by a protection.
-    let guarded = !path.is_absolute()
-        || rules
+    let roots = || {
+        rules
             .writable
             .iter()
             .chain(rules.protected)
             .chain(rules.write_denied)
-            .any(|root| path.starts_with(root))
-        || rules.write_denied_entries.iter().any(|entry| entry == path);
+    };
+    // Write access to a folder is also the right to rename it, and what it holds
+    // goes along to a name no rule matches.
+    let holds = |folder: &Path| {
+        roots().any(|root| root.starts_with(folder))
+            || rules.home.is_some_and(|home| home.starts_with(folder))
+    };
+    // A write refused inside a writable root was refused by a protection.
+    let guarded = !path.is_absolute()
+        || roots().any(|root| path.starts_with(root))
+        || rules.write_denied_entries.iter().any(|entry| entry == path)
+        || holds(path);
     if guarded {
         return None;
     }
     // The folder, so that the lock and temporary files written beside a path are
-    // covered too, unless that folder is the home directory or holds it.
-    let folder = path.parent().filter(|folder| {
-        folder.parent().is_some() && !rules.home.is_some_and(|home| home.starts_with(folder))
-    });
+    // covered too, unless it holds something.
+    let folder = path.parent().filter(|folder| !holds(folder));
     folder.unwrap_or(path).to_str().map(str::to_owned)
 }
 
 fn host(policy: &NetworkPolicy, target: &str) -> Option<String> {
     let rule = HostPort::parse(target)?;
     let port = rule.port?;
-    let refused_anyway = policy.has_hostname_deny()
+    // A tunnel request names what it likes, a pattern included.
+    let refused_anyway = rule.host.starts_with("*.")
+        || policy.has_hostname_deny()
         || policy
             .deny
             .iter()
@@ -169,6 +178,33 @@ mod tests {
         }
     }
 
+    /// Write access to a folder is also the right to rename it, and a protected
+    /// path inside it goes along to a name no rule matches.
+    #[test]
+    fn a_folder_that_holds_a_protection_is_never_granted() {
+        let mut fixture = Fixture::new(NetworkMode::Off);
+        fixture
+            .protected
+            .push(PathBuf::from("/srv/app/secrets.json"));
+
+        // The folder holds a protection, or a writable root: only the path.
+        for path in ["/srv/app/x", "/private/x"] {
+            assert_eq!(
+                fixture.grant(&[("file-write-create", path)]),
+                write(&[path]),
+                "{path}"
+            );
+        }
+        // The path itself holds one: nothing.
+        for path in ["/srv/app", "/srv", "/home/me", "/", "/private"] {
+            assert_eq!(
+                fixture.grant(&[("file-write-create", path)]),
+                None,
+                "{path}"
+            );
+        }
+    }
+
     #[test]
     fn a_protection_is_never_granted() {
         let fixture = Fixture::new(NetworkMode::Off);
@@ -181,6 +217,7 @@ mod tests {
             vec![("file-write-create", "/work/.git/hooks/pre-commit")],
             // Renaming or removing what holds a protected path.
             vec![("file-write-unlink", "/home/me")],
+            vec![("file-write-data", "/home/me/.ssh")],
             // One ungrantable refusal withholds the whole offer.
             vec![
                 ("file-write-create", "/opt/out/a"),
@@ -237,6 +274,11 @@ mod tests {
             })
         );
         assert_eq!(fixture.grant(&[(PROXY_REFUSAL, "10.0.0.1:80")]), None);
+        assert_eq!(
+            fixture.grant(&[(PROXY_REFUSAL, "*.com:443")]),
+            None,
+            "a destination is one host, never a pattern"
+        );
         assert_eq!(
             fixture.grant(&[("network-outbound", "remote:*:22")]),
             None,

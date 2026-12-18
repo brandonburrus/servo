@@ -463,9 +463,33 @@ pub(crate) enum Action {
 /// The refusals an approval box names, at most.
 const NAMED_DENIALS: usize = 3;
 
-/// `text` on one line, with nothing in it a terminal would act on.
+/// The most characters of one path the box draws.
+const PATH_CELLS: usize = 72;
+
+/// How long a box stands before `Enter` answers it. It arrives when the command
+/// says, not the reader, so a key already on its way must not approve anything.
+pub(crate) const SETTLE: Duration = Duration::from_millis(500);
+
+/// `text` on one line, with nothing in it a terminal would act on and no run of
+/// spaces to push what follows onto a row of its own.
 pub(crate) fn plain(text: &str) -> String {
-    without_escapes(text).replace(['\n', '\t'], " ")
+    without_escapes(text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// [`plain`], cut in the middle when it is too long to read: both ends of a path
+/// say more than either one.
+fn path(text: &str) -> String {
+    let text = plain(text);
+    let count = text.chars().count();
+    if count <= PATH_CELLS {
+        return text;
+    }
+    let head: String = text.chars().take(PATH_CELLS / 2).collect();
+    let tail: String = text.chars().skip(count - PATH_CELLS / 2 + 1).collect();
+    format!("{head}\u{2026}{tail}")
 }
 
 /// An approval request waiting in the prompt slot.
@@ -476,6 +500,7 @@ pub(crate) struct Approval {
     /// What each choice answers, in the order they are drawn.
     decisions: Vec<ApprovalDecision>,
     pub(crate) pick: usize,
+    opened: Instant,
 }
 
 impl Approval {
@@ -489,7 +514,7 @@ impl Approval {
             .denials
             .iter()
             .take(NAMED_DENIALS)
-            .map(|denial| plain(&format!("{} {}", denial.operation, denial.target)))
+            .map(|denial| format!("{} {}", plain(&denial.operation), path(&denial.target)))
             .collect();
         if detail.denials.len() > NAMED_DENIALS {
             denied.push(format!("and {} more", detail.denials.len() - NAMED_DENIALS));
@@ -499,12 +524,14 @@ impl Approval {
         if let Some(grant) = &detail.grant {
             let mut allowed = Vec::new();
             if !grant.write.is_empty() {
-                allowed.push(format!("write {}", plain(&grant.write.join(", "))));
+                let paths: Vec<String> = grant.write.iter().map(|each| path(each)).collect();
+                allowed.push(format!("write {}", paths.join(", ")));
             }
             match &grant.network {
                 Some(NetworkGrant::Open) => allowed.push("network access".to_owned()),
                 Some(NetworkGrant::Hosts(hosts)) => {
-                    allowed.push(format!("connect to {}", plain(&hosts.join(", "))));
+                    let hosts: Vec<String> = hosts.iter().map(|host| path(host)).collect();
+                    allowed.push(format!("connect to {}", hosts.join(", ")));
                 }
                 None => {}
             }
@@ -522,6 +549,7 @@ impl Approval {
             ),
             decisions,
             pick: 0,
+            opened: Instant::now(),
         }
     }
 }
@@ -2030,15 +2058,19 @@ impl App {
         };
         let count = approval.decisions.len();
         let decision = match code {
-            KeyCode::Char('j') | KeyCode::Down => {
+            // Letters and space are what a line is typed with, so none of them
+            // moves or takes a choice here.
+            KeyCode::Down => {
                 approval.pick = (approval.pick + 1) % count;
                 return Action::None;
             }
-            KeyCode::Char('k') | KeyCode::Up => {
+            KeyCode::Up => {
                 approval.pick = (approval.pick + count - 1) % count;
                 return Action::None;
             }
-            KeyCode::Enter | KeyCode::Char(' ') => approval.decisions[approval.pick],
+            KeyCode::Enter if approval.opened.elapsed() >= SETTLE => {
+                approval.decisions[approval.pick]
+            }
             KeyCode::Esc => ApprovalDecision::Deny,
             _ => return Action::None,
         };
@@ -2659,6 +2691,58 @@ mod tests {
         app.key(KeyEvent::new(code, KeyModifiers::NONE))
     }
 
+    /// Let the box stand long enough that `Enter` answers it.
+    fn read(app: &mut App) {
+        let approval = app.approval.as_mut().expect("a box");
+        approval.opened -= SETTLE;
+    }
+
+    #[test]
+    fn typing_as_the_box_appears_approves_nothing() {
+        let mut app = app();
+        app.apply(asked(narrow()));
+
+        // `Enter` meant for the line being written, before the box was read.
+        assert_eq!(pressed(&mut app, KeyCode::Down), Action::None);
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+        assert!(app.approval.is_some(), "still waiting");
+        read(&mut app);
+        for letter in ['j', 'k', ' '] {
+            assert_eq!(pressed(&mut app, KeyCode::Char(letter)), Action::None);
+        }
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            resolve(ApprovalDecision::AllowOnce)
+        );
+    }
+
+    #[test]
+    fn a_long_path_is_cut_in_the_middle_wherever_the_box_names_it() {
+        let long = format!("/opt/start/{}/end", "x".repeat(3000));
+        let mut app = app();
+        app.apply(event(EventPayload::ApprovalRequested {
+            approval_id: ApprovalId::from("apr_1"),
+            call_id: "call_1".into(),
+            kind: servo_agent_sdk::ESCALATION_KIND.to_owned(),
+            detail: Escalation {
+                exit_code: Some(1),
+                denials: vec![Denial::new("file-write-create", long.clone())],
+                grant: Some(Capabilities {
+                    write: vec![long],
+                    network: None,
+                }),
+            },
+        }));
+
+        let question = &app.approval.as_ref().expect("a box").question;
+        for text in [&question.detail, &question.choices[1]] {
+            assert!(text.chars().count() < 140, "{text}");
+            assert!(text.contains("/opt/start/"), "{text}");
+            assert!(text.contains("\u{2026}"), "{text}");
+            assert!(text.ends_with("/end"), "{text}");
+        }
+    }
+
     fn resolve(decision: ApprovalDecision) -> Action {
         Action::Resolve(ApprovalId::from("apr_1"), decision)
     }
@@ -2668,6 +2752,7 @@ mod tests {
         let mut app = app();
         app.apply(asked(narrow()));
 
+        read(&mut app);
         let question = &app.approval.as_ref().expect("a box").question;
         assert_eq!(
             question.choices,
@@ -2694,6 +2779,7 @@ mod tests {
         ] {
             let mut app = app();
             app.apply(asked(narrow()));
+            read(&mut app);
             for _ in 0..moves {
                 pressed(&mut app, KeyCode::Down);
             }
@@ -2706,7 +2792,8 @@ mod tests {
     fn without_a_narrow_grant_only_deny_and_unsandboxed_are_offered() {
         let mut app = app();
         app.apply(asked(None));
-        pressed(&mut app, KeyCode::Char('j'));
+        read(&mut app);
+        pressed(&mut app, KeyCode::Down);
 
         assert_eq!(
             app.approval.as_ref().expect("a box").question.choices.len(),

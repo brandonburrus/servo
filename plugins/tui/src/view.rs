@@ -603,9 +603,14 @@ struct Hint {
 /// key that leaves: `Esc` out of a list, and the field's own last word.
 fn control_hints(view: &View<'_>) -> Vec<Hint> {
     if view.startup.is_some() {
+        let moves: &'static [&'static str] = if view.approving {
+            &["↑/↓"]
+        } else {
+            &["j", "k"]
+        };
         return vec![
             Hint {
-                keys: &["j", "k"],
+                keys: moves,
                 verb: "move",
             },
             Hint {
@@ -1504,7 +1509,7 @@ fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 const FIELD_INSET: usize = 2;
 
 /// The lines of the startup question, wrapped to the box's inside width.
-fn startup_content(view: &View<'_>, width: usize) -> Vec<(String, Role)> {
+fn startup_content(view: &View<'_>, width: usize, rows: usize) -> Vec<(String, Role)> {
     let Some(question) = view.startup else {
         return Vec::new();
     };
@@ -1513,6 +1518,7 @@ fn startup_content(view: &View<'_>, width: usize) -> Vec<(String, Role)> {
     for part in wrap(&question.detail, inner) {
         lines.push((part, Role::Dim));
     }
+    let detail = lines.len();
     for part in wrap(&question.question, inner) {
         lines.push((part, Role::Prose));
     }
@@ -1524,12 +1530,19 @@ fn startup_content(view: &View<'_>, width: usize) -> Vec<(String, Role)> {
             lines.push((part, if selected { Role::Accent } else { Role::Prose }));
         }
     }
+    // The detail gives up its rows first: a reader who cannot see the choices
+    // would be choosing blind.
+    let over = lines.len().saturating_sub(rows).min(detail);
+    lines.drain(detail - over..detail);
     lines
 }
 
 /// How many rows the startup box needs, within what the layout lends it.
 fn startup_rows(view: &View<'_>, width: usize, most: usize) -> usize {
-    startup_content(view, width).len().min(most.max(1)).max(1)
+    startup_content(view, width, most.max(1))
+        .len()
+        .min(most.max(1))
+        .max(1)
 }
 
 /// Draw the startup question in the prompt slot, with no prompt or send arrow:
@@ -1537,7 +1550,7 @@ fn startup_rows(view: &View<'_>, width: usize, most: usize) -> usize {
 fn draw_startup(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize) {
     let width = area.width as usize;
     let border = view.palette.style(Role::Dim);
-    let content = startup_content(view, width);
+    let content = startup_content(view, width, rows);
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
     drawn.push(field_edge('╭', '╮', width, border));
     for index in 0..rows {
@@ -5974,6 +5987,31 @@ mod tests {
         );
         assert!(drawn.contains("Enter choose"), "{drawn}");
         assert!(drawn.contains("Esc decline"), "{drawn}");
+    }
+
+    #[test]
+    fn a_long_detail_gives_up_rows_before_the_question_and_choices_do() {
+        let blocks = Vec::new();
+        let status = Status::Idle;
+        let question = StartupQuestion::new(
+            "refused ".repeat(400),
+            "Run the whole command again?",
+            vec![
+                "Deny".to_owned(),
+                "Allow once".to_owned(),
+                "Unsandboxed".to_owned(),
+            ],
+        );
+        let mut view = view(&blocks, &status);
+        view.startup = Some(&question);
+        view.approving = true;
+        let drawn = drawn_at(&view, 80, 24);
+        assert!(drawn.contains("Run the whole command again?"), "{drawn}");
+        for choice in ["› Deny", "Allow once", "Unsandboxed"] {
+            assert!(drawn.contains(choice), "{choice}: {drawn}");
+        }
+        assert!(drawn.contains("↑/↓ move"), "{drawn}");
+        assert!(drawn.contains("Esc deny"), "{drawn}");
     }
 
     #[test]
