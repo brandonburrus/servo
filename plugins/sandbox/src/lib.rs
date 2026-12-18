@@ -228,6 +228,22 @@ fn project_config_files(workspace: &Path) -> Vec<PathBuf> {
     dirs.into_iter().map(|dir| dir.join(PROJECT_FILE)).collect()
 }
 
+/// A pattern for a project file at any depth below `workspace`. Servo can be
+/// started in any subdirectory of a trusted project and reads the file there,
+/// so the walk of [`project_config_files`] is not enough. Matches the exact name
+/// only, so `x.servo.json` and `.servo.json.d` stay writable.
+///
+/// A rule names a path, so a directory tree holding a project file can still be
+/// built elsewhere and moved into the workspace; the `.git` patterns share that
+/// limit.
+fn project_file_pattern(workspace: &Path) -> Option<String> {
+    let workspace = regex_escape(workspace.to_str()?.trim_end_matches('/'));
+    Some(format!(
+        "^{workspace}/(.*/)?{}$",
+        regex_escape(PROJECT_FILE)
+    ))
+}
+
 fn regex_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for character in value.chars() {
@@ -384,13 +400,15 @@ impl Layout {
         write_denied.dedup();
         write_denied_entries.sort();
         write_denied_entries.dedup();
+        let mut write_denied_patterns = git_write_patterns(&workspace);
+        write_denied_patterns.extend(project_file_pattern(&workspace));
         Self {
             writable,
             protected,
             own_session,
             write_denied,
             write_denied_entries,
-            write_denied_patterns: git_write_patterns(&workspace),
+            write_denied_patterns,
         }
     }
 }
@@ -3957,7 +3975,9 @@ mod tests {
                 .write_denied
                 .contains(&canonical(&servo_home).join("logs"))
         );
-        assert_eq!(layout.write_denied_patterns, git_write_patterns(&workspace));
+        let mut patterns = git_write_patterns(&workspace);
+        patterns.extend(project_file_pattern(&workspace));
+        assert_eq!(layout.write_denied_patterns, patterns);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -5773,6 +5793,68 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[tokio::test]
+    async fn sandbox_exec_protects_a_project_file_anywhere_below_the_working_directory() {
+        let root = home_scratch("project-below");
+        // Dots and a plus in the name, which the rule must escape to match it.
+        let workspace = std::fs::canonicalize(root.path())
+            .expect("canonical")
+            .join("pkg.v1+x");
+        let nested = workspace.join("a/b");
+        std::fs::create_dir_all(&nested).expect("nested directory");
+        std::fs::write(nested.join("other.json"), "other").expect("neighbor");
+        let executor = executor_in(root.path(), &workspace);
+
+        let create = [
+            "echo '{}' > a/.servo.json",
+            "echo '{}' > a/b/.servo.json",
+            "ln a/b/other.json a/b/.servo.json",
+            "ln -s other.json a/b/.servo.json",
+            "mv a/b/other.json a/b/.servo.json",
+            "cp a/b/other.json a/b/.servo.json",
+        ]
+        .map(str::to_owned);
+        assert_protected_actions_denied(&executor, &workspace, &create).await;
+        assert!(std::fs::symlink_metadata(nested.join(".servo.json")).is_err());
+        assert!(std::fs::symlink_metadata(workspace.join("a/.servo.json")).is_err());
+
+        std::fs::write(nested.join(".servo.json"), "original").expect("project file");
+        let change = [
+            "echo '{}' > a/b/.servo.json",
+            "echo '{}' >> a/b/.servo.json",
+            ": > a/b/.servo.json",
+            "rm a/b/.servo.json",
+            "mv a/b/.servo.json a/b/moved.json",
+            "mv a/b/other.json a/b/.servo.json",
+            "ln -f a/b/other.json a/b/.servo.json",
+        ]
+        .map(str::to_owned);
+        assert_protected_actions_denied(&executor, &workspace, &change).await;
+        assert_eq!(
+            std::fs::read_to_string(nested.join(".servo.json")).expect("project file"),
+            "original"
+        );
+        assert!(!nested.join("moved.json").exists());
+
+        // Only that exact name: its neighbors and look-alikes are still writable.
+        let script = "echo '{}' > a/b/fresh.json && \
+            echo x > a/b/x.servo.json && \
+            echo x > a/b/.servo.json.bak && \
+            mkdir a/b/.servo.json.d && \
+            echo x > a/b/.servo.json.d/inner";
+        let (ok, output) = shell(&executor, &workspace, script).await;
+        assert!(ok, "look-alikes should be writable: {output}");
+        for name in [
+            "fresh.json",
+            "x.servo.json",
+            ".servo.json.bak",
+            ".servo.json.d/inner",
+        ] {
+            assert!(nested.join(name).exists(), "{name} was not written");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
     async fn sandbox_exec_protects_the_project_file_outside_a_repository() {
         let root = home_scratch("project-bare");
         let outer = std::fs::canonicalize(root.path()).expect("canonical");
@@ -5786,5 +5868,45 @@ mod tests {
 
         assert_project_file_protected(&executor, &workspace).await;
         assert_directories_cannot_be_moved(&executor, &workspace, &[&workspace]).await;
+    }
+
+    #[test]
+    fn a_project_file_is_write_denied_at_any_depth_below_the_working_directory() {
+        let (_dir, workspace) = canonical_scratch();
+        std::fs::create_dir(workspace.join(".git")).expect("git dir");
+
+        let layout = layout_for(&workspace);
+
+        // The scratch directory's name starts with a dot, which the pattern escapes.
+        let escaped = workspace.to_str().expect("path").replace('.', "\\.");
+        let pattern = format!("^{escaped}/(.*/)?\\.servo\\.json$");
+        assert!(
+            layout.write_denied_patterns.contains(&pattern),
+            "missing {pattern} in {:?}",
+            layout.write_denied_patterns
+        );
+        let rule = format!(
+            "(deny file-write* (regex {}) (with message \"servo-t-0\"))",
+            quote(&pattern)
+        );
+        assert!(rendered(layout).contains(&rule));
+    }
+
+    #[test]
+    fn the_project_file_pattern_escapes_regex_metacharacters_in_the_workspace() {
+        assert_eq!(
+            project_file_pattern(Path::new("/work/pkg.v1+x/")),
+            Some("^/work/pkg\\.v1\\+x/(.*/)?\\.servo\\.json$".to_owned())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_workspace_that_is_not_text_gets_no_project_file_pattern() {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let workspace = Path::new(std::ffi::OsStr::from_bytes(b"/work/\xff"));
+
+        assert_eq!(project_file_pattern(workspace), None);
     }
 }

@@ -66,11 +66,14 @@ Literal entry denies keep protected paths and their writable ancestors from bein
 replaced even when they sit inside a writable path. Host-side session and audit
 files are opened without following symlinks.
 
-`.servo.json` files from the project root to the working directory are
-write-protected so a sandboxed command cannot add project configuration that
-Servo would later act on outside the sandbox. The project root is the nearest
-directory holding `.git`; outside a repository, only the working directory
-counts. The files are protected whether or not they exist yet.
+`.servo.json` files from the project root to the working directory, and
+anywhere under the working directory, are write-protected so a sandboxed
+command cannot add project configuration that Servo would later act on outside
+the sandbox. The project root is the nearest directory holding `.git`; outside a
+repository, only the working directory counts. The files are protected whether
+or not they exist yet, and only that exact name: `x.servo.json` is unaffected.
+Moving a whole directory that already holds one into the working directory is
+not stopped.
 
 Everything else is denied unless the profile allows it. In particular, a
 command cannot write outside the workspace, session directory, and temporary
