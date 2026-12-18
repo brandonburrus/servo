@@ -79,6 +79,9 @@ struct Registered {
     /// Weak, because the manager is not a way to keep a closed session alive.
     session: Weak<dyn SessionHandle>,
     closer: Closer,
+    /// The directory the session runs in, which is the one its project config
+    /// is read from: a resume can bring one from another project.
+    workspace: String,
 }
 
 impl Registered {
@@ -184,7 +187,7 @@ impl Sessions {
             store,
             open,
             prepared,
-            workspace,
+            workspace: workspace.clone(),
             resuming,
             left_behind,
             rewrite,
@@ -200,11 +203,11 @@ impl Sessions {
         })
         .await
         .map_err(failed)?;
-        self.drive(built, warnings)
+        self.drive(built, warnings, workspace)
     }
 
     /// Drive a built session, and record the way to end it.
-    fn drive(&self, built: Built, mut warnings: Vec<String>) -> Result<Opened> {
+    fn drive(&self, built: Built, mut warnings: Vec<String>, workspace: String) -> Result<Opened> {
         let Built {
             session,
             fanout,
@@ -223,6 +226,7 @@ impl Sessions {
             Registered {
                 session: Arc::downgrade(&session),
                 closer,
+                workspace,
             },
         );
         Ok(Opened { session, warnings })
@@ -310,7 +314,17 @@ impl Sessions {
         name: &str,
         enabled: bool,
     ) -> Result<servo_agent_sdk::PluginToggle> {
-        let cwd = self.cwd.clone();
+        // The session's own workspace, or the surface's for a question no
+        // session asked and for a handle this manager did not open.
+        let cwd = match session {
+            Some(handle) => self
+                .registry()?
+                .get(&handle.id())
+                .filter(|registered| registered.holds(handle))
+                .map(|registered| PathBuf::from(&registered.workspace)),
+            None => None,
+        }
+        .or_else(|| self.cwd.clone());
         let policy = self.policy();
         let frontend = self.frontend.clone();
         let sources = app::sources_at(cwd.as_deref(), policy).map_err(failed)?;

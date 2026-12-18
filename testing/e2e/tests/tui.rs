@@ -1058,3 +1058,108 @@ fn a_reload_without_the_redactor_keeps_the_key_out_of_the_session_and_its_childr
         assert!(!log.contains("scenario-key"), "{log}");
     }
 }
+
+/// Run `servo-fixture` headlessly with `home` as the user's home, against the
+/// config file there rather than the harness's model and key variables.
+fn headless(cwd: &Path, home: &Path, mock: &Mock, args: &[&str], stdin: &str) {
+    let mut command = harness::command_for("servo-fixture", cwd, &mock.base_url());
+    command
+        .args(args)
+        .env("HOME", home)
+        .env(
+            "SERVO_SECRETS_TEST_BACKEND",
+            home.join("secrets-backend.json"),
+        )
+        .env_remove("SERVO_MODEL")
+        .env_remove("SERVO_API_KEY_ENV")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = command.spawn().expect("servo starts");
+    child
+        .stdin
+        .take()
+        .expect("a pipe")
+        .write_all(stdin.as_bytes())
+        .expect("the input is written");
+    let done = child.wait_with_output().expect("it exits");
+    assert!(done.status.success(), "{args:?}: {done:?}");
+}
+
+/// The interactive fixture in `cwd`, reading the same config [`headless`] does.
+fn configured_surface(cwd: &Path, home: &Path, mock: &Mock) -> Surface {
+    let backend = home.join("secrets-backend.json");
+    Surface::start_env("servo-fixture", cwd, home, &[], mock, |command| {
+        command.env("SERVO_SECRETS_TEST_BACKEND", &backend);
+        command.env_remove("SERVO_MODEL");
+        command.env_remove("SERVO_API_KEY_ENV");
+    })
+}
+
+/// A user config whose default provider takes its key from the environment, and
+/// a second one, `kept`, whose key is in the secret store.
+fn two_providers(home: &Path, mock: &Mock) {
+    std::fs::create_dir_all(home.join(".servo")).expect("a servo home");
+    std::fs::write(
+        home.join(".servo/config.json"),
+        format!(
+            r#"{{"model": {{"default": "mock/scenario"}}, "providers": {{
+                "mock": {{"base_url": "{url}", "api_key_env": "MOCK_API_KEY"}},
+                "kept": {{"base_url": "{url}"}}
+            }}}}"#,
+            url = mock.base_url()
+        ),
+    )
+    .expect("a user config");
+}
+
+/// `/plugin` judges a change against the workspace of the session it was typed
+/// in: what another project's config needs does not hold this one back.
+#[test]
+fn a_plugin_toggle_is_checked_against_the_sessions_own_workspace() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path();
+    let mock = Mock::start(vec![Reply {
+        assert: Assert::default(),
+        text: Some("done".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    }]);
+    two_providers(home, &mock);
+    let (needy, plain) = (home.join("needy"), home.join("plain"));
+    std::fs::create_dir_all(&needy).expect("a project");
+    std::fs::create_dir_all(&plain).expect("another project");
+    // Only this project summarizes on the provider whose key is stored.
+    std::fs::write(
+        needy.join(".servo.json"),
+        r#"{"model": {"summarizer": "kept/x"}}"#,
+    )
+    .expect("a project config");
+    headless(
+        home,
+        home,
+        &mock,
+        &["secret", "set", "provider/kept"],
+        "sk-kept-e2e\n",
+    );
+    headless(&plain, home, &mock, &["run", "--no-stream", "hello"], "");
+    let id = only_session(home);
+    headless(&needy, home, &mock, &["trust", "grant"], "");
+
+    let mut surface = configured_surface(&needy, home, &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("/plugin disable secrets\r");
+    surface.wait_for("reads its key from");
+    surface.wait_for(SETTLED);
+
+    surface.type_at(&format!("/resume {id}\r"));
+    surface.wait_for("done");
+    surface.wait_for(SETTLED);
+    surface.type_at("/plugin disable secrets\r");
+    surface.wait_for("— disabled");
+    surface.wait_for(SETTLED);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+}

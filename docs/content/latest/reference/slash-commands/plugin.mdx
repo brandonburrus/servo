@@ -20,7 +20,8 @@ update `<name>.disabled` in user config with the same surgical JSONC writer,
 candidate validation, and refusals as the CLI. The running session supplies the
 active frontend, selected provider `api`, executor id, context policy, and any
 provider key read from the secret store, so the refusal names what the session
-depends on.
+depends on. The candidate is checked against the project config of the directory
+the session runs in, which after `/resume` need not be where Servo was started.
 
 A plugin without a frontend applies to the running session after `/reload`. A
 plugin that owns a frontend takes effect in the next session; `/reload` rebuilds
