@@ -817,9 +817,10 @@ impl SessionHandle for CurrentSession {
                 "the session has no log yet: send a message, then rename it".to_owned(),
             ));
         }
-        self.lineage
-            .emitter
-            .commit(EventPayload::SessionRenamed { title });
+        self.lineage.emitter.commit(EventPayload::SessionRenamed {
+            title,
+            generated: false,
+        });
         match self.lineage.emitter.failure() {
             Some(error) => Err(Error::Other(format!(
                 "the session log could not be written: {error}"
@@ -2957,7 +2958,8 @@ mod tests {
         assert_eq!(
             record.payloads(),
             vec![EventPayload::SessionRenamed {
-                title: "the key is [redacted]".to_owned()
+                title: "the key is [redacted]".to_owned(),
+                generated: false,
             }]
         );
         std::fs::remove_dir_all(&dir).ok();

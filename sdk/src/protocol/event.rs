@@ -335,18 +335,24 @@ pub enum EventPayload {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning_effort: Option<ReasoningEffort>,
     },
-    /// A person named the session.
+    /// The session was named, by a person or by the model that summarized its
+    /// first prompt.
     ///
-    /// The latest one is the session's title, ahead of the first message the
-    /// title is otherwise taken from. It is a record of its own, not an edit of
-    /// `meta.json`, because the cache is rebuilt from the log and a name that
-    /// lived only in the cache would be lost with it. It is not conversation:
-    /// a listing dates a session by the last record that is.
+    /// The latest name a person gave is the session's title; with none, the latest
+    /// generated one; with none, the first message the title is otherwise taken
+    /// from. A generated name therefore never replaces one a person gave, whichever
+    /// landed first. It is a record of its own, not an edit of `meta.json`, because
+    /// the cache is rebuilt from the log and a name that lived only in the cache
+    /// would be lost with it. It is not conversation: a listing dates a session by
+    /// the last record that is.
     #[serde(rename = "session.renamed")]
     SessionRenamed {
         /// The name as it is shown: trimmed, with no control characters, and cut
         /// to the length a title is shown at.
         title: String,
+        /// The name came from the summarizer model, not from a person.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        generated: bool,
     },
     #[serde(rename = "user.message")]
     UserMessage {
@@ -959,6 +965,7 @@ mod tests {
     fn a_rename_is_a_flat_dotted_line() {
         let payload = EventPayload::SessionRenamed {
             title: "fix the parser".to_owned(),
+            generated: false,
         };
         let json = serde_json::to_value(&payload).unwrap();
         assert_eq!(
@@ -971,6 +978,20 @@ mod tests {
         );
         let missing = serde_json::json!({"type": "session.renamed"});
         assert!(serde_json::from_value::<EventPayload>(missing).is_err());
+
+        let generated = EventPayload::SessionRenamed {
+            title: "Fix the parser".to_owned(),
+            generated: true,
+        };
+        let json = serde_json::to_value(&generated).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"type": "session.renamed", "title": "Fix the parser", "generated": true})
+        );
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            generated
+        );
     }
 
     #[test]

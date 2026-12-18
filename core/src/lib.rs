@@ -39,6 +39,7 @@ mod shell;
 mod store;
 mod telemetry;
 mod title;
+mod titler;
 mod trust;
 
 pub use actor::{Closer, Started, start};
@@ -54,10 +55,11 @@ pub use config::{
     ModelCapabilities, ModelProfile, ModelRoles, OtlpConfig, OtlpProtocol, ProjectConfigPolicy,
     ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig,
     REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, ResolvedModel,
-    RuntimeSelection, SandboxConfig, SandboxSetup, Sources, StoredKey, TelemetryConfig,
-    TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode, in_repository, load,
-    load_prompt_config, load_prompt_config_report, load_sandbox_config, load_tui_config, load_with,
-    load_with_report, project_config_files, refresh_models_dev, set_plugin_disabled,
+    RuntimeSelection, SandboxConfig, SandboxSetup, SessionConfig, Sources, StoredKey,
+    TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode,
+    in_repository, load, load_prompt_config, load_prompt_config_report, load_sandbox_config,
+    load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
+    set_plugin_disabled,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};

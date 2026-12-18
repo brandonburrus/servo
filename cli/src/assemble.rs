@@ -655,6 +655,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     }
     session.set_session_handle(hosted_handle.clone());
     session.share_identity(&identity);
+    session.set_auto_title(prepared.config.session.auto_title);
     session.set_context_policy(prepared.plugins.context_policy());
     let installed = Arc::new(Mutex::new(Installed::of(&prepared)));
     session.set_refresher(Arc::new(CliRefresher {

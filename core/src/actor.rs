@@ -1424,7 +1424,8 @@ mod tests {
         assert_eq!(
             *keep.0.lock().expect("the record"),
             vec![servo_agent_sdk::EventPayload::SessionRenamed {
-                title: "a name".to_owned()
+                title: "a name".to_owned(),
+                generated: false,
             }]
         );
         assert!(mailbox.try_recv().is_err(), "the turn was not asked");

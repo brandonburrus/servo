@@ -88,11 +88,18 @@ work is refused.
 
 ## Naming a session
 
-A session is listed by the first line of its first message until you name it.
+A new session is titled from its first message: Servo sends it once to the
+`summarizer` model (the default model when none is set) for a few words, and
+listings show those words. The request runs beside the first turn and never holds
+it up; if it fails, the first line of the message is the title. Set
+`session.auto_title` to `false` in [`config.json`](/reference/configuration/config-json/#session)
+to turn it off.
+
 `/rename <name>` in the terminal interface, or `servo session rename <id> <name>`
-for a session nothing is running, gives it a name that the listings show instead.
-The name is one line, cut to 60 characters, and it is kept across resumes and
-forks. Renaming is not activity: the session keeps the date of its last turn.
+for a session nothing is running, gives it a name of your own, and a name you give
+is never replaced by a generated one. The name is one line, cut to 60 characters,
+and it is kept across resumes and forks. Renaming is not activity: the session
+keeps the date of its last turn.
 
 ## Switching models
 

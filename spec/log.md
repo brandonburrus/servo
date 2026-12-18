@@ -22,6 +22,17 @@
   a session. A fork's listing mark is now `(forked)`, with the source and turn left
   to `forked_from` in `--json`.
 
+- Added automatic session titles (`S458`, under `F7`). With `session.auto_title` (new,
+  default on, the first key of the `session` root), the first message of a new session
+  is sent as one tool-less request to the `model.summarizer` role (the default model
+  when unset) and the answer is committed as a `session.renamed` with
+  `generated: true`. It is a direct provider call from core, not a child session, so
+  nothing is stored beyond its result; it runs beside the turn, gives up after 30
+  seconds, and a failure is silent. A person's name always beats a generated one:
+  `session.renamed` gained `generated?`, and `Providers::resolve_summarizer` and
+  `Config::resolve_role` give a summarizer on another provider its own endpoint and
+  key instead of the default role's overrides.
+
 - `/compact` can be cancelled: `SlashCommand::cancellable` (default `false`) lets a person
   cancel a slow command with Esc or Ctrl-C, the terminal surface races such a command
   against a wait that keeps drawing and drops it on a cancel (which stops the summarizer

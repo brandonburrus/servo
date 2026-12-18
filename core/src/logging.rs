@@ -578,7 +578,7 @@ impl LocalLogHandle {
             }
             // A name is something a person typed, so it is a count unless content
             // is allowed, as a user message is.
-            EventPayload::SessionRenamed { title } => {
+            EventPayload::SessionRenamed { title, .. } => {
                 let mut fields = fields().uint("chars", title.chars().count() as u64);
                 if self.include_content {
                     fields = fields.string("title", title);
@@ -1552,6 +1552,7 @@ mod tests {
     fn a_rename_is_logged_as_a_length_unless_content_is_allowed() {
         let renamed = EventPayload::SessionRenamed {
             title: "private name".to_owned(),
+            generated: false,
         };
         let (dir, _clock, _log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
         handle.observe(&session(), &renamed);

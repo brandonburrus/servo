@@ -16,7 +16,8 @@ The session is now named `parser rewrite`
 
 The name is everything after the command, trimmed. It is one line, and is cut to
 60 characters with a trailing `…` when it is longer, which is the length a title
-taken from a message is cut to. Naming the session again replaces the name.
+taken from a message is cut to. Naming the session again replaces the name. A name you give is never replaced by
+the title Servo generates from the first message, whichever arrives first.
 
 `/rename` works while a turn is running; the turn is neither waited for nor
 stopped. It is refused with a reason for a name with a control character in it,

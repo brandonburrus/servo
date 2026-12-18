@@ -100,6 +100,25 @@ impl Mock {
         self.lock().requests.clone()
     }
 
+    /// Answer a request for a session title with `title` instead of nothing.
+    ///
+    /// The summarizer is the default model on this endpoint, so a title request
+    /// arrives beside the turns a scenario scripts. It is answered here, off the
+    /// script and out of every count, so a scenario's replies belong to its turns;
+    /// by default the answer is empty, which is no title, so a listing keeps the
+    /// first message and does not depend on how fast the answer landed.
+    #[must_use]
+    pub fn answering_titles(self, title: &str) -> Self {
+        self.lock().title = Some(title.to_owned());
+        self
+    }
+
+    /// Every title request the endpoint received, in order.
+    #[must_use]
+    pub fn titles(&self) -> Vec<Value> {
+        self.lock().titles.clone()
+    }
+
     /// Every request assertion that failed, in order.
     #[must_use]
     pub fn failures(&self) -> Vec<String> {
@@ -127,6 +146,24 @@ struct Script {
     replies: VecDeque<Reply>,
     requests: Vec<Value>,
     failures: Vec<String>,
+    /// What a title request is answered with, when a test wants one.
+    title: Option<String>,
+    titles: Vec<Value>,
+}
+
+/// The opening of the instructions servo gives the summarizer for a title
+/// (`titler::SYSTEM_PROMPT`), which is how a title request is told from a turn.
+const TITLE_REQUEST: &str = "You write short titles for conversations";
+
+/// Whether this request is servo asking for a session title.
+fn asks_for_a_title(request: &Value) -> bool {
+    request
+        .get("messages")
+        .and_then(Value::as_array)
+        .and_then(|messages| messages.first())
+        .and_then(|message| message.get("content"))
+        .and_then(Value::as_str)
+        .is_some_and(|content| content.starts_with(TITLE_REQUEST))
 }
 
 /// One request: record it, check it, then answer it.
@@ -144,6 +181,23 @@ async fn handle(
                 .push(format!("request {number} was not json: {body}"));
             return failure(StatusCode::BAD_REQUEST, "the request was not json");
         };
+        if asks_for_a_title(&request) {
+            state.titles.push(request.clone());
+            let streamed = request
+                .get("stream")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let title = Reply {
+                assert: Assert::default(),
+                text: Some(state.title.clone().unwrap_or_default()),
+                tool_calls: Vec::new(),
+                status: None,
+                retry_after_s: None,
+                delay_ms: 0,
+            };
+            drop(state);
+            return respond(&title, streamed);
+        }
         state.requests.push(request.clone());
         let Some(reply) = state.replies.pop_front() else {
             state

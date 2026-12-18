@@ -249,6 +249,7 @@ mod tests {
                     },
                     'r' => EventPayload::SessionRenamed {
                         title: "a chosen name".to_owned(),
+                        generated: false,
                     },
                     other => panic!("no record is spelled {other:?}"),
                 };

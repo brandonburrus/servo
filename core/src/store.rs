@@ -23,6 +23,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use nix::errno::Errno;
@@ -351,6 +352,7 @@ impl SessionStore {
             dir,
             meta: Arc::new(Mutex::new(meta)),
             log: Some(StoredLog::default()),
+            named: AtomicBool::new(false),
             _discard: discard,
             _lock: lock,
         })
@@ -407,6 +409,7 @@ impl SessionStore {
             utc_now(),
             EventPayload::SessionRenamed {
                 title: title.clone(),
+                generated: false,
             },
         );
         open.append_only()
@@ -828,6 +831,7 @@ impl LockedDir {
                 dir: self.dir,
                 meta: Arc::new(Mutex::new(meta)),
                 log: None,
+                named: AtomicBool::new(false),
                 _discard: Discard::kept(),
                 _lock: self._lock,
             }),
@@ -850,6 +854,9 @@ pub struct OpenSession {
     meta: Arc<Mutex<SessionMeta>>,
     /// The log as `open` found it, or `None` between `open_locked` and `scan`.
     log: Option<StoredLog>,
+    /// Whether a person has named the session, which a generated name must not
+    /// replace. Read from the log at the scan and kept current by the sink.
+    named: AtomicBool,
     /// Takes the directory with the handle when the session never started.
     _discard: Discard,
     /// Dropped last: the lock is released after everything else is gone.
@@ -1183,9 +1190,18 @@ impl LogSink {
             }
             // Not activity: renaming an old session does not make it the one a
             // bare resume picks, so `updated_at` is left where it was.
-            EventPayload::SessionRenamed { title } => self.set(|meta| {
-                meta.title = Some(title.clone());
-            }),
+            EventPayload::SessionRenamed { title, generated } => {
+                // A person's name stays whatever the summarizer says later, and a
+                // generated name that lost that race is not the title.
+                if !*generated {
+                    self.open.named.store(true, Ordering::SeqCst);
+                }
+                if !*generated || !self.open.named.load(Ordering::SeqCst) {
+                    self.set(|meta| {
+                        meta.title = Some(title.clone());
+                    });
+                }
+            }
             EventPayload::TurnStarted { .. } => self.set(|meta| {
                 meta.status = SessionStatus::Active;
                 meta.updated_at = now;
@@ -1337,6 +1353,15 @@ fn scan(id: &SessionId, dir: PathBuf, lock: Flock<File>) -> Result<OpenSession, 
         let _ = write_meta(&dir, &meta);
     }
 
+    let named = events.iter().any(|event| {
+        matches!(
+            &event.payload,
+            EventPayload::SessionRenamed {
+                generated: false,
+                ..
+            }
+        )
+    });
     Ok(OpenSession {
         dir,
         meta: Arc::new(Mutex::new(meta)),
@@ -1344,6 +1369,7 @@ fn scan(id: &SessionId, dir: PathBuf, lock: Flock<File>) -> Result<OpenSession, 
             events,
             dropped_bytes,
         }),
+        named: AtomicBool::new(named),
         _discard: Discard::kept(),
         _lock: lock,
     })
@@ -1387,20 +1413,23 @@ fn rebuild_meta(id: &SessionId, events: &[Event]) -> SessionMeta {
         .and_then(|event| event.ts.clone())
         .unwrap_or_else(|| created_at.clone());
 
-    // The latest name a person gave it, else the first thing they said.
-    let title = events
-        .iter()
-        .rev()
-        .find_map(|event| match &event.payload {
-            EventPayload::SessionRenamed { title } => Some(title.clone()),
+    // The latest name a person gave it, else the latest the summarizer gave, else
+    // the first thing they said.
+    let named = |generated: bool| {
+        events.iter().rev().find_map(|event| match &event.payload {
+            EventPayload::SessionRenamed {
+                title,
+                generated: from,
+            } if *from == generated => Some(title.clone()),
             _ => None,
         })
-        .or_else(|| {
-            events.iter().find_map(|event| match &event.payload {
-                EventPayload::UserMessage { content, .. } => first_text(content),
-                _ => None,
-            })
-        });
+    };
+    let title = named(false).or_else(|| named(true)).or_else(|| {
+        events.iter().find_map(|event| match &event.payload {
+            EventPayload::UserMessage { content, .. } => first_text(content),
+            _ => None,
+        })
+    });
     // A turn that started and never finished is the turn the process died in.
     // The incremental path has already put the cache in `Active` for that log,
     // so a rebuild has to agree instead of reading it as a session at rest.
@@ -3995,6 +4024,7 @@ mod tests {
                 "2026-12-20T10:00:00.000Z",
                 EventPayload::SessionRenamed {
                     title: "a name".to_owned(),
+                    generated: false,
                 },
             ))
             .expect("write");
@@ -4002,6 +4032,92 @@ mod tests {
         let meta = open.meta();
         assert_eq!(meta.title.as_deref(), Some("a name"));
         assert_eq!(meta.updated_at, dated);
+    }
+
+    fn renamed(seq: u64, title: &str, generated: bool) -> Event {
+        Event::committed(
+            seq,
+            "2026-12-20T10:00:00.000Z",
+            EventPayload::SessionRenamed {
+                title: title.to_owned(),
+                generated,
+            },
+        )
+    }
+
+    /// A session with its first message, written through the sink the way a live
+    /// one is, followed by `after`.
+    fn titled_live(store: &SessionStore, after: &[Event]) -> (SessionId, SessionMeta, PathBuf) {
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let sink = open.sink(Arc::new(DiscardEvents));
+        sink.write(created(&id, "/work")).expect("write");
+        sink.write(user(2, "the first thing said")).expect("write");
+        for event in after {
+            sink.write(event.clone()).expect("write");
+        }
+        let meta = open.meta();
+        let dir = open.dir().to_path_buf();
+        drop(sink);
+        drop(open);
+        (id, meta, dir)
+    }
+
+    #[test]
+    fn a_generated_title_replaces_the_first_message_and_survives_a_rebuild() {
+        let (_home, store) = store();
+        let (id, live, dir) = titled_live(&store, &[renamed(3, "Parser rewrite", true)]);
+        assert_eq!(live.title.as_deref(), Some("Parser rewrite"));
+        assert_eq!(live.updated_at, "2026-12-09T10:00:01.000Z", "not activity");
+
+        fs::remove_file(dir.join(META_FILE)).expect("remove the index");
+        let rebuilt = store.open(&id).expect("open").meta();
+        assert_eq!(rebuilt.title.as_deref(), Some("Parser rewrite"));
+    }
+
+    #[test]
+    fn a_generated_title_never_replaces_a_name_a_person_gave() {
+        let (_home, store) = store();
+        // The person's name lands first and the summarizer answers after it.
+        let (id, live, dir) = titled_live(
+            &store,
+            &[renamed(3, "mine", false), renamed(4, "Generated", true)],
+        );
+        assert_eq!(live.title.as_deref(), Some("mine"), "live");
+        fs::remove_file(dir.join(META_FILE)).expect("remove the index");
+        assert_eq!(
+            store.open(&id).expect("open").meta().title.as_deref(),
+            Some("mine"),
+            "rebuilt"
+        );
+    }
+
+    #[test]
+    fn a_name_a_person_gives_after_a_generated_one_replaces_it() {
+        let (_home, store) = store();
+        let (id, live, dir) = titled_live(
+            &store,
+            &[renamed(3, "Generated", true), renamed(4, "mine", false)],
+        );
+        assert_eq!(live.title.as_deref(), Some("mine"));
+        fs::remove_file(dir.join(META_FILE)).expect("remove the index");
+        assert_eq!(
+            store.open(&id).expect("open").meta().title.as_deref(),
+            Some("mine")
+        );
+    }
+
+    #[test]
+    fn a_resumed_session_remembers_that_a_person_named_it() {
+        let (_home, store) = store();
+        let (id, _live, _dir) = titled_live(&store, &[renamed(3, "mine", false)]);
+        // A later generated record, written by another process into the log,
+        // does not replace the name once the session is opened again.
+        let open = Arc::new(store.open(&id).expect("open"));
+        open.append_only()
+            .write(renamed(4, "Generated", true))
+            .expect("write");
+        assert_eq!(open.meta().title.as_deref(), Some("mine"));
     }
 
     #[test]
