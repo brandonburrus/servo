@@ -1276,8 +1276,10 @@ fn a_session_with_compaction_disabled_never_compacts() {
     turn(&mut surface, "second question", "second answer");
     turn(&mut surface, "third question", "third answer");
 
+    // Waiting for the word alone would match the line as typed, before the surface has
+    // tried to run it; the refusal is what says the command is not there.
     surface.type_at("/compact\r");
-    surface.wait_for("compact");
+    surface.wait_for("there is no `/compact`");
     assert_eq!(mock.received(), 3, "nothing summarized anything");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     surface.type_at("\u{3}");
