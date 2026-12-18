@@ -202,7 +202,12 @@ a resume resolves one.
   (`parent_id` or a `depth` above 0), because a child runs on the command grant its
   spawn recorded and a fork, being nobody's child, would run on whatever its config
   loads; and a blob or saved output a kept record cites that is missing or is not a
-  plain file. A missing session, an ambiguous prefix, a log with no
+  plain file; and a kept result that names its saved output by the whole path into
+  the source's directory, which is how a log written before results said
+  `$SESSION` names it: the fork would copy the file and the model would still be
+  told to read the source's, and the words cannot be rewritten without changing
+  the request they were sent in, whose recorded `body_sha256` covers them, so such
+  a session can be resumed and not forked. A missing session, an ambiguous prefix, a log with no
   `session.created`, a complete record that does not parse, and a blob reference
   that is not a content address are the store's ordinary errors. A copy that fails
   after the directory is made takes the directory with it.

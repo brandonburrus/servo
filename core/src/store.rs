@@ -489,6 +489,21 @@ impl SessionStore {
         // that lost one cannot be copied whole, and a half-made fork is not one.
         let mut files = std::collections::BTreeSet::new();
         for event in kept {
+            // A result that names its saved output by the path into this session's
+            // directory is a log from before results said `$SESSION`: the fork
+            // would copy the file and still tell the model to read the source's.
+            if let EventPayload::ToolFinished {
+                output_path: Some(path),
+                output_inline,
+                ..
+            } = &event.payload
+                && spill_file(path, source).is_some()
+                && output_inline.contains(path.as_str())
+            {
+                return Err(refuse(ForkRefusal::AbsoluteSpill {
+                    path: PathBuf::from(path),
+                }));
+            }
             for blob in cited_blobs(&event.payload) {
                 files.insert(PathBuf::from(BLOBS_DIR).join(blob_name(blob)?));
             }
@@ -4236,6 +4251,87 @@ mod tests {
             .collect();
         append(&dir, &jsonl(&events));
         id
+    }
+
+    /// A session whose first result named its saved output by the whole path into
+    /// the session, the way a log from before `$SESSION` naming does.
+    fn absolute_spill(store: &SessionStore, inline: impl Fn(&Path) -> String) -> SessionId {
+        let (id, dir) = leftover(store);
+        let prompt = blob(&dir, "the prompt");
+        fs::create_dir_all(dir.join(OUTPUTS_DIR)).expect("outputs");
+        let spill = dir.join(OUTPUTS_DIR).join("call_1.txt");
+        fs::write(&spill, "full output").expect("a spill");
+        let records = [
+            serde_json::json!({"type": "session.created", "schema_version": 1,
+                "session_id": id, "depth": 0, "cwd": "/work", "model": "m", "provider": "p",
+                "api": "chat_completions", "executor": "none", "servo_version": "0.0.0",
+                "plugins": [], "system_prompt_sha256": "abc", "system_prompt_blob": prompt}),
+            serde_json::json!({"type": "user.message", "msg_id": "msg_1",
+                "content": [{"type": "text", "text": "first"}]}),
+            serde_json::json!({"type": "turn.started", "turn_id": "turn_2"}),
+            serde_json::json!({"type": "tool.finished", "call_id": "call_1", "exit_code": 0,
+                "timed_out": false, "interrupted": false, "shell_reset": false,
+                "duration_ms": 1, "output_inline": inline(&spill),
+                "output_path": spill.display().to_string(), "output_bytes": 11,
+                "output_lines": 1, "binary": false}),
+            serde_json::json!({"type": "turn.finished", "turn_id": "turn_2", "reason": "completed"}),
+        ];
+        let events: Vec<Event> = records
+            .into_iter()
+            .enumerate()
+            .map(|(index, mut record)| {
+                record["seq"] = serde_json::json!(index + 1);
+                record["ts"] = serde_json::json!("2026-12-18T10:00:00.000Z");
+                serde_json::from_value(record).expect("a record")
+            })
+            .collect();
+        append(&dir, &jsonl(&events));
+        id
+    }
+
+    /// The words the model read name the source's file, and they cannot be changed
+    /// without changing the request they were sent in, so a fork would copy the file
+    /// and still send the model to the source's. It is refused, and nothing is made.
+    #[test]
+    fn a_log_that_names_its_saved_output_by_full_path_is_not_forked() {
+        let (_home, store) = store();
+        let source = absolute_spill(&store, |spill| {
+            format!("output omitted; full output: {}", spill.display())
+        });
+        let before = fs::read_dir(store.root()).expect("the store").count();
+
+        match store.fork(&source, None) {
+            Err(StoreError::Fork {
+                refusal: ForkRefusal::AbsoluteSpill { path },
+                ..
+            }) => assert!(path.ends_with("outputs/call_1.txt"), "{path:?}"),
+            other => panic!("expected the full path to be refused, got {other:?}"),
+        }
+        assert_eq!(
+            fs::read_dir(store.root()).expect("the store").count(),
+            before,
+            "no directory was made"
+        );
+    }
+
+    /// The same result named through `$SESSION`, as every current log does, forks.
+    #[test]
+    fn a_log_that_names_its_saved_output_through_session_is_forked() {
+        let (_home, store) = store();
+        let source = absolute_spill(&store, |_| {
+            "output omitted; full output: $SESSION/outputs/call_1.txt".to_owned()
+        });
+
+        let forked = store.fork(&source, None).expect("a fork");
+
+        assert!(
+            store
+                .dir(&forked.id)
+                .expect("the fork's directory")
+                .join(OUTPUTS_DIR)
+                .join("call_1.txt")
+                .is_file()
+        );
     }
 
     #[test]

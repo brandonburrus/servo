@@ -38,6 +38,15 @@ pub enum ForkRefusal {
         /// The file that should be there.
         path: PathBuf,
     },
+    /// A kept result tells the model where its saved output is by the whole path
+    /// into the source's directory, as a log written before results named it
+    /// through `$SESSION` does. The fork holds its own copy, but the model would
+    /// still be sent to the source's, and the words cannot be changed without
+    /// changing the request they were sent in, whose recorded hash covers them.
+    AbsoluteSpill {
+        /// The path the result names.
+        path: PathBuf,
+    },
 }
 
 impl fmt::Display for ForkRefusal {
@@ -57,6 +66,11 @@ impl fmt::Display for ForkRefusal {
                 "it was started by another session, and only a session a person started can be forked"
             ),
             Self::Missing { path } => write!(f, "{} is missing", path.display()),
+            Self::AbsoluteSpill { path } => write!(
+                f,
+                "a result it kept names its saved output by the full path {}, which a fork would still read from this session",
+                path.display()
+            ),
         }
     }
 }
@@ -391,6 +405,11 @@ mod tests {
             "turn 2 has not finished"
         );
         assert!(said(ForkRefusal::Child).contains("only a session a person started"));
+        let spill = said(ForkRefusal::AbsoluteSpill {
+            path: PathBuf::from("/s/outputs/call_1.txt"),
+        });
+        assert!(spill.contains("/s/outputs/call_1.txt"), "{spill}");
+        assert!(spill.contains("full path"), "{spill}");
         assert_eq!(
             said(ForkRefusal::Missing {
                 path: PathBuf::from("/s/blobs/x")

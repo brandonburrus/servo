@@ -110,6 +110,9 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
             ForkRefusal::Missing { .. } => {
                 "the session lost a file its log cites, so it cannot be copied whole"
             }
+            ForkRefusal::AbsoluteSpill { .. } => {
+                "this log predates `$SESSION` naming, so it can be resumed but not forked"
+            }
         },
         StoreError::Name(_) => "give a name of one line with at least one visible character",
         StoreError::Corrupt { .. } | StoreError::Io { .. } => {
@@ -384,6 +387,9 @@ mod tests {
             ForkRefusal::Child,
             ForkRefusal::Missing {
                 path: PathBuf::from("/s/blobs/x"),
+            },
+            ForkRefusal::AbsoluteSpill {
+                path: PathBuf::from("/s/outputs/call_1.txt"),
             },
         ] {
             let error = StoreError::Fork {
