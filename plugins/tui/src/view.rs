@@ -96,7 +96,8 @@ pub(crate) struct View<'a> {
     /// What `Enter` does with a line sent while a turn runs.
     pub(crate) submit_while_running: SubmitWhileRunning,
     /// Whether the terminal can tell `Ctrl+Enter` from `Enter`. Where it cannot,
-    /// the hint names `Alt+Enter`, which every terminal sends as its own key.
+    /// the hint names `Alt+Enter` (`Option+Enter` on a Mac), which every terminal
+    /// sends as its own key.
     pub(crate) enhanced_keys: bool,
     /// How long the turn in flight has run, which is the time the model has been
     /// working on the line the reader is waiting on.
@@ -601,6 +602,14 @@ struct Hint {
     verb: &'static str,
 }
 
+/// The cap the hint draws for the Alt key: a Mac keyboard calls it Option, and a
+/// hint that names a key the reader cannot find on theirs teaches nothing.
+const ALT: &str = if cfg!(target_os = "macos") {
+    "Option"
+} else {
+    "Alt"
+};
+
 /// The keys worth teaching right now, at most three, chosen by what has the
 /// keyboard.
 ///
@@ -696,7 +705,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         hints.push(Hint {
             keys: match view.enhanced_keys {
                 true => &["Ctrl", "Enter"],
-                false => &["Alt", "Enter"],
+                false => &[ALT, "Enter"],
             },
             verb: match view.submit_while_running.inverse() {
                 SubmitWhileRunning::Steer => "Steer",
@@ -6329,7 +6338,8 @@ mod tests {
     }
 
     /// A terminal that cannot tell Ctrl+Enter from Enter never delivers it, so the
-    /// hint names the key it can: Alt+Enter, which is sent as an escape and an Enter.
+    /// hint names the key it can: Alt+Enter (Option+Enter on a Mac), which is sent as
+    /// an escape and an Enter.
     #[test]
     fn the_alternate_key_hint_names_alt_enter_where_ctrl_enter_cannot_be_sent() {
         let blocks = vec![turn("run the tests")];
@@ -6340,7 +6350,7 @@ mod tests {
         };
         let frame = probe_at(&view, 64, 12);
         let row = frame.row(11);
-        assert!(row.contains("Alt+Enter Queue"), "{row}");
+        assert!(row.contains(&format!("{ALT}+Enter Queue")), "{row}");
         assert!(!row.contains("Ctrl+Enter"), "{row}");
     }
 

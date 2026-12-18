@@ -821,7 +821,8 @@ inferred from the words, and the two never trade places.
   answering: a picker or a menu open teaches the keys that move and close it
   (`↑/↓ Move`, `Tab Complete`, `Esc Close`); a bare field teaches the ones that
   are not obvious (`Shift+Enter Newline`, `Ctrl+O Expand`) and adds `Ctrl+Enter`
-  (`Alt+Enter` on a terminal that cannot send it) with the verb `Enter` does not
+  (`Alt+Enter`, or `Option+Enter` on a Mac, on a terminal that cannot send it) with
+  the verb `Enter` does not
   (`Queue` or `Steer`) only while a turn runs,
   because that is the only time it changes anything. `Ctrl+C Stop` is
   deliberately not among them: a hint is for a key you

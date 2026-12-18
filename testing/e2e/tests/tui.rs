@@ -379,11 +379,11 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     // harness terminal cannot tell Ctrl+Enter from Enter, so it names Alt+Enter). Waiting on
     // a key hint that is up either way — `Ctrl+O Expand` is — returns before the
     // turn has even started, which measures typing a key and not stopping one.
-    surface.wait_for("Alt+Enter");
+    surface.wait_for(&alternate_key());
 
     let asked = Instant::now();
     surface.type_at("\u{3}");
-    surface.wait_until_gone("Alt+Enter");
+    surface.wait_until_gone(&alternate_key());
     assert!(
         asked.elapsed() < Duration::from_secs(2),
         "the turn took {:?} to stop",
@@ -392,6 +392,20 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
+}
+
+/// The key the status row names for the alternate submit on a terminal that cannot
+/// send Ctrl+Enter, which is what the harness's terminal is: a Mac keyboard calls
+/// Alt Option.
+fn alternate_key() -> String {
+    format!(
+        "{}+Enter",
+        if cfg!(target_os = "macos") {
+            "Option"
+        } else {
+            "Alt"
+        }
+    )
 }
 
 /// A reply that asks for one command.
@@ -542,7 +556,7 @@ fn alt_enter_queues_a_line_when_enter_steers() {
     surface.wait_for("Executing");
     surface.type_at("then update the docs");
     surface.wait_for("Steer \u{2192}");
-    surface.wait_for("Alt+Enter Queue");
+    surface.wait_for(&format!("{} Queue", alternate_key()));
     surface.type_at("\u{1b}\r");
     surface.wait_for("Queued Messages");
 
@@ -1161,12 +1175,12 @@ fn changing_the_reasoning_level_is_refused_during_a_turn() {
     surface.wait_for(SETTLED);
 
     surface.type_at("ask something slow\r");
-    surface.wait_for("Alt+Enter");
+    surface.wait_for(&alternate_key());
     surface.type_at("/effort low\r");
     surface.wait_for("This session is running a turn");
 
     surface.type_at("\u{3}");
-    surface.wait_until_gone("Alt+Enter");
+    surface.wait_until_gone(&alternate_key());
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 3);
 }
