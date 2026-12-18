@@ -65,7 +65,9 @@ The following minimal file loads as written against the current build:
     "env_strip": []
   },
   // Built-ins and plugins are top-level entries keyed by id; there is no wrapper.
-  "tui": { "disabled": false, "bash_verbosity": "command", "transcript_verbosity": "condensed" }
+  "tui": { "disabled": false, "bash_verbosity": "command", "transcript_verbosity": "condensed" },
+  // `mcp.servers` is a map keyed by server name; the entry shapes are in the MCP client spec.
+  "mcp": { "servers": { "github": { "command": "github-mcp-server", "args": ["stdio"] } } }
 }
 ```
 
@@ -135,7 +137,7 @@ The setting arrives with background jobs (`F33`).
   Servo sets these in the environment of every session command and command shim, overriding any inherited value: `SESSION` (the session directory), `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_BASH=1` (commands spawned by the bash tool, after `bash.env_strip` so config cannot remove it), `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`, and prepends the session `bin/` directory to `PATH`. In `sandbox.network.mode = "allowlist"` under the `macos` executor it also sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lower-case forms to the per-command broker URL `http://servo:<token>@127.0.0.1:<port>` (replacing inherited values) and removes every case variant of `no_proxy`/`NO_PROXY`; it never sets `NO_PROXY`, because a proxy bypass would escape the allowlist. Other modes leave inherited proxy variables untouched. These are session wiring, not user configuration.
 
   Build and evaluation harness only, never runtime configuration: `SERVO_TARGET` is set by Cargo for Servo's build script and compiled into `--version`, `SERVO_BIN` selects the binary in the benchmark Taskfile, and `SERVO_SECRETS_TEST_BACKEND` is read only by the test-only `servo-fixture` binary to choose the fixture secret backend's path (defaulting to `secrets-backend.json` in the working directory); the production `servo` binary never reads it.
-- **Merge and provenance:** objects merge key by key; scalars and arrays replace. The nearest file wins per leaf, and a replacing scalar or array drops the old subtree's origins. Errors and config writes name the file that supplied the offending value, not merely the merged object; a source is never labelled twice.
+- **Merge and provenance:** objects merge key by key; scalars and arrays replace. The nearest file wins per leaf, and a replacing scalar or array drops the old subtree's origins. Errors and config writes name the file that supplied the offending value, not merely the merged object; a source is never labelled twice. Merging is by key, so a plugin whose entries must win whole (`mcp.servers.<name>`) is also handed each file's own block, carried under the host-reserved key `$layers` and stripped before the plugin reads its settings ([plugin system](plugin-system.md#core-traits)); the plugin then lets the nearest file's definition win whole, as `mcp` does.
 - **Budgets.** `budgets.system_prompt_warn_limit` (default `4000`, non-negative integer; `0` is rejected because it would warn on every prompt) is a diagnostic threshold in estimated tokens. Exceeding it prints a warning naming the top contributors at startup and in `servo session inspect --system-prompt`; the session still starts and the prompt is not trimmed.
 - **Sandbox.** `sandbox.mode` names the executor: `macos` (default on macOS,
   available when `/usr/bin/sandbox-exec` exists) or `none` (default elsewhere).
@@ -203,7 +205,7 @@ The setting arrives with background jobs (`F33`).
   - `tui.submit_while_running` (a session-behavior setting, not rendering)
 
   A cloned repository could otherwise send the API key or transcripts elsewhere, register code, or weaken sandboxing; setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. `sandbox` is shape-checked in project files and then narrowed against the effective user settings as described under **Sandbox**; a project may tighten it but never widen it. A project may set `model` (all roles), `budgets`, `bash` limits, and TUI rendering keys (`tui.bash_verbosity`, `tui.transcript_verbosity`, and future `tui.components`), because those only choose among user-defined endpoints, size warnings, or how much is drawn.
-- **Project trust gates plugin entries.** Any non-core top-level plugin/built-in entry in a project layer is trust-gated. Trust is user state, not a config boolean: the canonical local project root (symlinks resolved, nearest ancestor with `.git`, else the canonical cwd) is recorded in `$SERVO_HOME/trust.json` (falling back to `~/.servo/trust.json`), never in config. The file is `{"version": 1, "trusted_roots": [sorted absolute roots]}`, written owner-only (`0600` on Unix) through a temp file and rename under an exclusive lock. A missing store trusts nothing; a corrupt store, unknown version, or relative entry fails closed only when trust is consulted, for a headless project that sets a gated key or when the TUI asks its startup trust question. Without trust, headless surfaces refuse with an error naming the root and keys and a hint to run `servo trust grant`. Bare `servo` asks once inside the TUI before opening a session, in a startup question box that replaces the prompt field, for any untrusted project workspace (a repository or a directory with project config), even without gated keys. Accepting reloads the project's plugins and model catalogue under trust; declining follows the user-only `trust.deny_behavior` (`quit` default, or `no_config` to start with every layer of the untrusted project's config skipped and a visible notice naming all of its keys; a child session inherits the parent surface's policy). Once trusted, the project's plugin blocks are shape-validated and loaded; security-owned keys in the list above remain hard errors, and external subprocess `command`/`args` remain rejected until `F53`/`S142`. See [ADR-0017](../adr/0017-project-trust-store.md).
+- **Project trust gates plugin entries.** Any non-core top-level plugin/built-in entry in a project layer is trust-gated. Trust is user state, not a config boolean: the canonical local project root (symlinks resolved, nearest ancestor with `.git`, else the canonical cwd) is recorded in `$SERVO_HOME/trust.json` (falling back to `~/.servo/trust.json`), never in config. The file is `{"version": 1, "trusted_roots": [sorted absolute roots]}`, written owner-only (`0600` on Unix) through a temp file and rename under an exclusive lock. A missing store trusts nothing; a corrupt store, unknown version, or relative entry fails closed only when trust is consulted, for a headless project that sets a gated key or when the TUI asks its startup trust question. Without trust, headless surfaces refuse with an error naming the root and keys and a hint to run `servo trust grant`. Bare `servo` asks once inside the TUI before opening a session, in a startup question box that replaces the prompt field, for any untrusted project workspace (a repository or a directory with project config), even without gated keys. Accepting reloads the project's plugins and model catalogue under trust; declining follows the user-only `trust.deny_behavior` (`quit` default, or `no_config` to start with every layer of the untrusted project's config skipped and a visible notice naming all of its keys; a child session inherits the parent surface's policy). Once trusted, the project's plugin blocks are shape-validated and loaded; security-owned keys in the list above remain hard errors, and external subprocess `command`/`args` remain rejected until `F53`/`S142`. See [ADR-0017](../adr/0017-project-trust-store.md). A trusted project's `mcp` entries start programs on the host, outside the sandbox ([MCP client](mcp.md#containment)), so a trust grant covers them.
 - **`tui` and `sandbox` are shared blocks.** `tui.bash_verbosity` is
   `description`, `command` (the default) or `output`, and says how much of a tool
   block the surface draws: what the agent said it was doing, the command it ran, or
@@ -241,7 +243,9 @@ The setting arrives with background jobs (`F33`).
   validates and strips `disabled` and `hook_timeout_s` before the plugin reads its
   settings; the plugin validates the rest. A plugin id that collides with a current,
   planned, or legacy core root is rejected (the documented `tui` and `sandbox`
-  shared roots are the exceptions). An id that is not compiled into the build is an error listing the
+  shared roots are the exceptions). `mcp` ships: its `servers` entry is a map keyed
+  by server name, with the entry keys, scopes, and precedence defined in the
+  [MCP client](mcp.md) spec. An id that is not compiled into the build is an error listing the
   installed plugins and the core keys, so a typo cannot silently leave a plugin
   enabled.
 - **Disabled secrets plugin:** with `secrets.disabled: true`, or a build without the `secrets` plugin, there is no keychain storage or retrieval, no default or `api_key_secret` provider key resolution (startup fails with an error naming the plugin when a provider needs it), no `servo secret` operations (the command reports the disabled plugin), no redaction hooks, and no redactor contribution for the host boundary to apply. Telemetry's credential sanitizer remains independent and still applies to traces.
@@ -391,7 +395,6 @@ owning roadmap item; they are not accepted early.
   "compaction": { "auto": false, "auto_threshold_percent": 80 },
   "hooks": { "handlers": [] },
   "agent-files": { "files": [], "nested": true },
-  "mcp": { "servers": [] },
 
   // An external plugin uses host-owned command/args directly; no wrapper.
   "hello": { "command": "servo-plugin-hello", "args": [] }
@@ -421,16 +424,28 @@ Future domains, owned by existing roadmap slices, are:
   means unbounded) and `budgeting.reminder`, `compaction.auto` (default `false`)
   with `compaction.auto_threshold_percent` (integer 1–100, default `80`, percentage
   of the resolved model's context window, used only when `auto` is true),
-  `hooks.handlers`, `agent-files.files` / `agent-files.nested`, MCP servers, and
+  `hooks.handlers`, `agent-files.files` / `agent-files.nested`, and
   external plugins declared directly with `command` and `args` (`F53`/`S142`,
   rejected until the subprocess host exists).
 - **TUI** (`F76`/`F114`/`F117`): dedicated `~/.servo/keybinds.json`, theme files in
   `~/.servo/themes/<theme_name>.json` selected by stem, `tui.transcript_verbosity`,
   and `tui.components.titleline`/`statusline` segments. `tui.submit_while_running`
   remains user-only session behavior.
-- **Writes:** config writers preserve JSONC and only ever target user config, never
-  project `.servo.json` files; provider credentials are stored through the secrets
-  plugin, never in config. Plugin enable/disable writes only `<id>.disabled` in the
+- **Writes:** config writers preserve JSONC and target user config, with one
+  exception: the plugin settings writer (`servo_agent_core::edit_plugin_setting`, or
+  `SessionManager::edit_plugin_setting` from a surface) may also write the trusted
+  project's `.servo.json`. Today only `servo mcp add` and `servo mcp rm` with
+  `--scope project`, and `/mcp add` and `/mcp rm`, ask it to
+  ([ADR-0019](../adr/0019-mcp-client.md), amending
+  [ADR-0011](../adr/0011-config-shape-and-trust.md)); every other writer never
+  touches a project file. The project write is refused for an untrusted project
+  with the `servo trust grant` hint, targets only a project file the session's
+  configuration reads (the project root's `.servo.json` by default, created when
+  absent), refuses `disabled`, `hook_timeout_s`, `command`, and `args` as the first
+  key below the plugin block, and takes its lock under
+  `<SERVO_HOME>/locks/<sha256 of the path>.lock` so no lock file lands in the
+  repository. Provider credentials are stored through the secrets plugin, never in
+  config. Plugin enable/disable writes only `<id>.disabled` in the
   user config: disable writes `"disabled": true`, enable removes that key, and every
   other key, comment, trailing comma, and formatting decision is left intact. The
   edit is a JSONC-aware targeted scan (not a parse-and-reserialize), writes through

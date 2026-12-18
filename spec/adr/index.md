@@ -16,15 +16,17 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0004 | [OpenAI-compatible Chat Completions is the only provider in core](0004-chat-completions-only-core.md) | Proposed | 2026-12-08 |
 | 0005 | [One process per session, no daemon](0005-process-per-session.md) | Proposed | 2026-12-08 |
 | 0006 | [FSL-1.1-MIT for the core, MIT for the plugin SDK and protocol](0006-licensing.md) | Superseded by 0010 | 2026-12-08 |
-| 0007 | [Sandboxing is a pluggable executor; OS-native by default, Docker optional](0007-sandbox-as-pluggable-executor.md) | Proposed | 2026-12-08 |
+| 0007 | [Sandboxing is a pluggable executor; OS-native by default, Docker optional](0007-sandbox-as-pluggable-executor.md) | Proposed, amended by 0018 | 2026-12-08 |
 | 0008 | [Reconcile a command that outlives a killed Servo](0008-reconcile-an-orphaned-command.md) | Proposed | 2026-12-09 |
 | 0009 | [Record a reaped command in the log, and say so in the interrupted result](0009-record-a-reaped-command-in-the-log.md) | Proposed | 2026-12-09 |
 | 0010 | [Publish under the servo-agent prefix, with the SDK as one MIT crate](0010-publishable-crates.md) | Proposed, amended by 0013 | 2026-12-13 |
-| 0011 | [JSONC config with model roles, top-level plugin entries, and project trust boundaries](0011-config-shape-and-trust.md) | Proposed, amended by 0015, 0017 | 2026-12-13 |
+| 0011 | [JSONC config with model roles, top-level plugin entries, and project trust boundaries](0011-config-shape-and-trust.md) | Proposed, amended by 0015, 0017, 0019 | 2026-12-13 |
 | 0012 | [Publish crates from a GitHub Release with crates.io Trusted Publishing](0012-publish-releases-with-oidc.md) | Superseded by 0014 | 2026-12-14 |
-| 0013 | [Publish the secrets plugin as the fifth crate](0013-publish-the-secrets-plugin.md) | Proposed, amended by 0014, 0016 | 2026-12-16 |
+| 0013 | [Publish the secrets plugin as the fifth crate](0013-publish-the-secrets-plugin.md) | Proposed, amended by 0014, 0016, 0020 | 2026-12-16 |
 | 0014 | [Release locally with the release skill](0014-local-releases-with-the-release-skill.md) | Proposed, amended by 0016 | 2026-12-17 |
-| 0015 | [macOS containment uses the macos executor, narrowable project policy, and a loopback egress broker](0015-macos-containment-policy-and-egress.md) | Proposed | 2026-12-14 |
-| 0016 | [Publish the sandbox plugin as the sixth crate](0016-publish-the-sandbox-plugin.md) | Proposed | 2026-12-17 |
+| 0015 | [macOS containment uses the macos executor, narrowable project policy, and a loopback egress broker](0015-macos-containment-policy-and-egress.md) | Proposed, amended by 0018, 0019 | 2026-12-14 |
+| 0016 | [Publish the sandbox plugin as the sixth crate](0016-publish-the-sandbox-plugin.md) | Proposed, amended by 0020 | 2026-12-17 |
 | 0017 | [Project trust is a versioned user store keyed by canonical project root](0017-project-trust-store.md) | Proposed, amends 0011 | 2026-12-17 |
 | 0018 | [The executor detects denials, and the core tool path asks and reruns](0018-sandbox-escalation-in-the-tool-path.md) | Proposed, amends 0007, 0015 | 2026-12-17 |
+| 0019 | [MCP through rmcp, with host-run servers and configuration as the trust boundary](0019-mcp-client.md) | Proposed, amends 0011, 0015 | 2026-12-17 |
+| 0020 | [Publish the MCP plugin as the seventh crate](0020-publish-the-mcp-plugin.md) | Proposed, amends 0013, 0016 | 2026-12-17 |

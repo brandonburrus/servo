@@ -202,7 +202,7 @@ Rules:
 - Names match `^[a-z][a-z0-9-]{1,31}$`.
 - Index order is plugin priority, then name. The index is rendered into the system prompt under a `Commands` heading as `- <name>: <summary>`.
 
-MCP tools and `@tool` functions are planned adapters. MCP uses one command per server with tools as subcommands, so the index grows per server, not per tool. See [plugin-system.md](plugin-system.md#adapters).
+The `mcp` plugin adapts MCP servers: one command per server with tools as subcommands, so the index grows per server, not per tool ([MCP client](mcp.md)). `@tool` functions are a planned adapter. See [plugin-system.md](plugin-system.md#adapters).
 
 ## System prompt
 
