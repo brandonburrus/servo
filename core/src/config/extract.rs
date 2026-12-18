@@ -3,6 +3,7 @@
 //! Every semantic check lives here, and every failure attaches the file that
 //! supplied the offending value when one did.
 
+use servo_agent_sdk::ApprovalPolicy;
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
@@ -16,9 +17,9 @@ use super::schema::CORE_ROOTS;
 use super::{
     AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, DEFAULT_API, Endpoint,
     KeySource, LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol,
-    ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, RESERVED_HEADERS,
-    ReasoningCapabilities, SandboxConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior,
-    TuiConfig,
+    PermissionsConfig, ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT,
+    RESERVED_HEADERS, ReasoningCapabilities, SandboxConfig, TelemetryConfig, TrustConfig,
+    TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -32,6 +33,7 @@ pub(super) struct Settings {
     pub telemetry: TelemetryConfig,
     pub logging: LoggingConfig,
     pub trust: TrustConfig,
+    pub permissions: PermissionsConfig,
 }
 
 pub(super) fn extract(
@@ -49,6 +51,7 @@ pub(super) fn extract(
         telemetry: extract_telemetry(merged, origins)?,
         logging: extract_logging(merged, origins, env)?,
         trust: extract_trust(merged, origins)?,
+        permissions: extract_permissions(merged, origins)?,
     })
 }
 
@@ -800,6 +803,31 @@ fn extract_trust(merged: &Value, origins: &Origins) -> Result<TrustConfig, Confi
         }
     };
     Ok(TrustConfig { deny_behavior })
+}
+
+fn extract_permissions(
+    merged: &Value,
+    origins: &Origins,
+) -> Result<PermissionsConfig, ConfigError> {
+    let Some(block) = merged
+        .get("permissions")
+        .and_then(|permissions| permissions.get("approval"))
+    else {
+        return Ok(PermissionsConfig::default());
+    };
+    let path = key("permissions.approval.headless");
+    let headless = match string_field(block, "headless", origins, &path)?.as_deref() {
+        None => ApprovalPolicy::default(),
+        Some(value) => ApprovalPolicy::parse(value).ok_or_else(|| {
+            located(
+                origins,
+                &path,
+                format!("permissions.approval.headless is `{value}`, which is not a policy"),
+                "set permissions.approval.headless to `never` or `always`",
+            )
+        })?,
+    };
+    Ok(PermissionsConfig { headless })
 }
 
 fn key(path: &str) -> KeyPath {

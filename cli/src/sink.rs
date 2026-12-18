@@ -20,7 +20,7 @@ use std::time::Duration;
 use servo_agent_core::EventSink;
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{Event, EventPayload, ReapOutcome, TurnReason};
+use servo_agent_sdk::{ApprovalDecision, Event, EventPayload, ReapOutcome, TurnReason};
 
 use crate::hint;
 use crate::style;
@@ -496,6 +496,27 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                     "{}",
                     ink.paint_inline(Role::Warn, &format!("warning: {message}"))
                 );
+            }
+            EventPayload::ApprovalRequested { detail, .. } => {
+                let denied: Vec<String> = detail
+                    .denials
+                    .iter()
+                    .map(|denial| format!("{} {}", denial.operation, denial.target))
+                    .collect();
+                let line = format!("warning: sandbox denied: {}", denied.join(", "));
+                let _ = writeln!(out, "{}", ink.paint_inline(Role::Warn, &line));
+            }
+            EventPayload::ApprovalResolved { decision, .. } => {
+                if !quiet {
+                    let line = match decision {
+                        ApprovalDecision::Deny => {
+                            "not rerun: refused by the approval policy (see `--approve`)"
+                        }
+                        ApprovalDecision::AllowOnce => "rerunning with the narrow grant",
+                        ApprovalDecision::AllowUnsandboxed => "rerunning with no sandbox",
+                    };
+                    let _ = writeln!(out, "{}", ink.paint(Role::Dim, line));
+                }
             }
             EventPayload::CommandReaped {
                 pid,
@@ -1332,6 +1353,51 @@ mod tests {
             text.contains("warning: the reply hit the token limit"),
             "{text:?}"
         );
+    }
+
+    #[test]
+    fn a_refused_command_and_the_policys_answer_are_both_said() {
+        let asked = EventPayload::ApprovalRequested {
+            approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+            call_id: "call_1".into(),
+            kind: servo_agent_sdk::ESCALATION_KIND.to_owned(),
+            detail: servo_agent_sdk::Escalation {
+                exit_code: Some(1),
+                denials: vec![servo_agent_sdk::Denial::new("file-write-create", "/opt/a")],
+                grant: None,
+            },
+        };
+        for (decision, expected) in [
+            (
+                servo_agent_sdk::ApprovalDecision::Deny,
+                "not rerun: refused by the approval policy (see `--approve`)",
+            ),
+            (
+                servo_agent_sdk::ApprovalDecision::AllowOnce,
+                "rerunning with the narrow grant",
+            ),
+        ] {
+            let mut out = writer(Mode::Human {
+                quiet: false,
+                commands: CommandLevel::Command,
+            });
+            out.event(&Event::committed(1, "2026-01-01T00:00:00Z", asked.clone()));
+            out.event(&Event::committed(
+                2,
+                "2026-01-01T00:00:00Z",
+                EventPayload::ApprovalResolved {
+                    approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+                    decision,
+                    by: servo_agent_sdk::ApprovalBy::Policy,
+                },
+            ));
+            let text = String::from_utf8(out.out).expect("text");
+            assert!(
+                text.contains("warning: sandbox denied: file-write-create /opt/a"),
+                "{text:?}"
+            );
+            assert!(text.contains(expected), "{text:?}");
+        }
     }
 
     fn abandoned() -> Event {

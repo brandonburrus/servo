@@ -5,7 +5,7 @@
 //! collects them; a canary refusal says how far the stream has been read.
 
 use std::collections::VecDeque;
-use std::io::{BufRead as _, BufReader};
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -273,7 +273,11 @@ pub(crate) fn tag_prefix(nonce: &str) -> String {
 }
 
 fn stop(child: &mut Child) {
-    drop(child.stdin.take());
+    // A line rather than only the end of the pipe: a process spawned at the same
+    // moment can hold a copy of the write end, which would keep the pipe open.
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(b"\n");
+    }
     let _ = child.wait();
 }
 

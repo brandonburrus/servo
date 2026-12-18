@@ -20,6 +20,7 @@ use servo_agent_core::{
     ReasoningSelector, RetryPolicy, Session, SessionSettings, SessionStore, commands_from,
     granted_from,
 };
+use servo_agent_sdk::{ApprovalPolicy, ApprovalReport};
 use servo_agent_sdk::{
     ChildSpec, CommandFilter, Error, ReasoningInfo, RegisteredCommand, Result as PluginResult,
     SessionHandle,
@@ -59,10 +60,16 @@ pub(crate) struct ChildSessions {
     /// How the parent treated project config, so a child in the same untrusted
     /// workspace skips it too instead of demanding a second trust decision.
     policy: ProjectConfigPolicy,
+    /// The parent's headless policy. A child has nobody to ask, and its own
+    /// directory's config must not answer for the person who started the run.
+    headless: ApprovalPolicy,
 }
 
 impl ChildSessions {
     /// The factory every session in this process builds its children with.
+    // Each argument is one thing the whole process shares; a bundle struct would
+    // only rename them at the one call site.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         store: SessionStore,
         children: Children,
@@ -70,6 +77,7 @@ impl ChildSessions {
         telemetry: TelemetryCell,
         logging: LoggingCell,
         policy: ProjectConfigPolicy,
+        headless: ApprovalPolicy,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
@@ -78,6 +86,7 @@ impl ChildSessions {
             telemetry,
             logging,
             policy,
+            headless,
         })
     }
 }
@@ -286,6 +295,10 @@ impl ChildSessions {
         };
         let mut session = Session::start(settings, prompt, Arc::new(provider), shell, emitter);
         session.set_redaction(redaction);
+        session.set_approvals(ApprovalReport {
+            asks: false,
+            headless: self.headless,
+        });
         session.share_model(&selector);
         session.share_reasoning(&reasoning_selector);
         session.share_identity(&identity);

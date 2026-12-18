@@ -9,6 +9,7 @@ use std::fmt;
 
 use lexopt::prelude::*;
 use servo_agent_core::BASH_ENV;
+use servo_agent_sdk::ApprovalPolicy;
 use servo_agent_sdk::{CommandLevel, ReasoningEffort};
 
 use crate::style;
@@ -85,6 +86,14 @@ impl Access {
             Command::Help(topic) if topic.is_secret() => Some(Fail::new(
                 "`servo secret` is not available from a bash tool call",
                 "ask a person to manage secrets, or use `servo run <task>`",
+            )),
+            // A command must not be able to widen its own session's sandbox.
+            Command::Run(RunArgs {
+                approve: Some(ApprovalPolicy::Always),
+                ..
+            }) => Some(Fail::new(
+                "`--approve always` is not available from a bash tool call",
+                "drop the flag; refused commands are not rerun",
             )),
             Command::Trust(_) => Some(Fail::new(
                 "`servo trust` is not available from a bash tool call",
@@ -210,6 +219,9 @@ pub(crate) struct RunArgs {
     /// `--resume[=<id>]`: continue a stored session, or the latest one in this
     /// directory when no id is attached.
     pub resume: Option<Resume>,
+    /// `--approve`: how this run answers a request to rerun a refused command,
+    /// over `permissions.approval.headless`.
+    pub approve: Option<ApprovalPolicy>,
 }
 
 /// Which session `--resume` continues.
@@ -341,6 +353,7 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
         model: None,
         effort: None,
         resume: None,
+        approve: None,
     };
     while let Some(arg) = parser.next()? {
         match arg {
@@ -386,6 +399,19 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                     ));
                 }
                 args.effort = Some(effort);
+            }
+            Long("approve") => {
+                let value = parser.value()?.into_string().ok();
+                let policy = value
+                    .as_deref()
+                    .and_then(ApprovalPolicy::parse)
+                    .ok_or_else(|| {
+                        Fail::new(
+                            "`--approve` takes `never` or `always`",
+                            "pass `--approve never`",
+                        )
+                    })?;
+                args.approve = Some(policy);
             }
             Long("no-stream") => args.no_stream = true,
             Long("json") => args.json = true,
@@ -916,6 +942,9 @@ Options:
                         Ask for a reasoning effort level the model supports
   -r, --resume[=<id>]   Continue a session: the id after `=`, or the latest one
                         in this directory
+      --approve POLICY  When the sandbox refuses a command: `never` rerun it, or
+                        `always` rerun it once with the narrow grant (default:
+                        permissions.approval.headless, else never)
 
 The answer goes on stdout and progress on stderr. Exits 0 when the turn
 completed, 1 on a model or tool failure, 2 on a usage or config problem, and 3
@@ -1463,6 +1492,30 @@ mod tests {
     }
 
     #[test]
+    fn approve_takes_a_policy_and_nothing_else() {
+        let Command::Run(args) = parse_args(&["run", "--approve", "always", "x"]).unwrap() else {
+            panic!("a run");
+        };
+        assert_eq!(args.approve, Some(ApprovalPolicy::Always));
+        let Command::Run(args) = parse_args(&["run", "x"]).unwrap() else {
+            panic!("a run");
+        };
+        assert_eq!(args.approve, None, "config decides");
+        assert!(parse_args(&["run", "--approve", "yes", "x"]).is_err());
+        assert!(parse_args(&["run", "x", "--approve"]).is_err());
+    }
+
+    #[test]
+    fn an_agent_bash_call_cannot_approve_its_own_escalations() {
+        let always = parse_args(&["run", "--approve", "always", "x"]).unwrap();
+        let never = parse_args(&["run", "--approve", "never", "x"]).unwrap();
+
+        assert!(Access::AgentBash.denied(&always).is_some());
+        assert!(Access::AgentBash.denied(&never).is_none());
+        assert!(Access::Human.denied(&always).is_none());
+    }
+
+    #[test]
     fn an_agent_bash_call_cannot_manage_or_read_about_trust() {
         let access = Access::AgentBash;
         for argv in [
@@ -1506,6 +1559,7 @@ mod tests {
                 model: Some("local/llama".to_owned()),
                 effort: None,
                 resume: None,
+                approve: None,
             })
         );
     }

@@ -25,11 +25,12 @@ pub(crate) const CORE_ROOTS: &[&str] = &[
     "telemetry",
     "logging",
     "trust",
+    "permissions",
 ];
 
 /// Roots reserved for planned core slices so a plugin cannot claim them later.
 /// They are rejected today with hints instead of being mistaken for plugin ids.
-pub(crate) const PLANNED_CORE_ROOTS: &[&str] = &["permissions", "session", "theme"];
+pub(crate) const PLANNED_CORE_ROOTS: &[&str] = &["session", "theme"];
 
 /// Removed or renamed roots that get their relocation hint instead of a plugin
 /// lookup.
@@ -148,6 +149,8 @@ static TELEMETRY: Node = Node::Object(&[(
 static LOGGING: Node = Node::Object(&[("level", Node::String), ("include_content", Node::Bool)]);
 
 static TRUST: Node = Node::Object(&[("deny_behavior", Node::String)]);
+static PERMISSIONS: Node =
+    Node::Object(&[("approval", Node::Object(&[("headless", Node::String)]))]);
 
 /// Check one user layer against the shape this build reads.
 ///
@@ -353,7 +356,7 @@ fn check_project_security(
                     .unwrap_or_else(|| root_key.clone());
                 return Err(user_only_error(source, &key, false));
             }
-            "experimental" | "trust" => {
+            "experimental" | "trust" | "permissions" => {
                 return Err(user_only_error(source, root_key, false));
             }
             key if is_project_plugin_root(key) => {
@@ -409,6 +412,7 @@ fn walk_root(
             "telemetry" => &TELEMETRY,
             "logging" => &LOGGING,
             "trust" => &TRUST,
+            "permissions" => &PERMISSIONS,
             "experimental" => {
                 object(value, "experimental", source)?;
                 continue;
@@ -664,10 +668,9 @@ fn removed_hint(path: &str) -> Option<&'static str> {
             "set theme to the theme file name (stem, no .json) in ~/.servo/themes/<theme_name>.json \
              ($SERVO_HOME/themes/ when set); theme selection is planned for S75 / S353",
         ),
-        "permissions" => Some(
-            "command-centric permissions are planned for F36 / S103 / S107 / S370: \
-             `permissions = { approval: { headless }, rules: [{ command, decision }] }`; \
-             there is no tool field and no per-tool matrix",
+        "permissions.rules" => Some(
+            "ordered command rules are planned for F38 / S107: \
+             `rules: [{ command, decision }]`; only `permissions.approval.headless` is read",
         ),
         "session" => Some(
             "session settings are planned for F101 / S342; `session.storage_limit` is a size \

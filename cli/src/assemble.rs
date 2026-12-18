@@ -21,6 +21,7 @@ use servo_agent_core::{
     StoreError,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
+use servo_agent_sdk::{ApprovalPolicy, ApprovalReport};
 use servo_agent_sdk::{Provider, ReasoningEffort, ReasoningInfo, SessionId};
 use servo_agent_sdk::{Reaped, RegisteredCommand, SessionHandle};
 
@@ -289,6 +290,10 @@ pub(crate) struct Request {
     pub(crate) effort: Option<ReasoningEffort>,
     /// Where the committed events also go. The log is written either way.
     pub(crate) forward: Arc<dyn EventSink>,
+    /// Whether a person is there to answer an approval request.
+    pub(crate) asks: bool,
+    /// `--approve`, over `permissions.approval.headless`.
+    pub(crate) approve: Option<ApprovalPolicy>,
     /// The process's one OTLP handle, resolved lazily from the first config.
     pub(crate) telemetry: TelemetryCell,
     /// The process's one local diagnostic log, resolved lazily from the first config.
@@ -330,7 +335,13 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         forward,
         telemetry: telemetry_cell,
         logging: logging_cell,
+        asks,
+        approve,
     } = request;
+    let approval = ApprovalReport {
+        asks,
+        headless: approve.unwrap_or(prepared.config.permissions.headless),
+    };
     let mut warnings = Vec::new();
     let sensitive = prepared.sensitive_values();
     let (telemetry, telemetry_warning) =
@@ -406,6 +417,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         telemetry_cell,
         logging_cell.clone(),
         prepared.policy,
+        approval.headless,
     );
     // Shared with the session below, so a `/model` switch reaches the children
     // started after it rather than being inherited from startup's answer.
@@ -529,6 +541,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         Session::start(settings, prompt, Arc::new(provider), shell, emitter)
     };
     session.set_redaction(redaction);
+    session.set_approvals(approval);
     session.share_model(&selector);
     session.share_reasoning(&reasoning_selector);
     session.share_identity(&identity);
@@ -767,6 +780,8 @@ pub(crate) mod tests {
             params: serde_json::Map::new(),
             effort: None,
             forward: Arc::new(DiscardEvents),
+            asks: false,
+            approve: None,
             telemetry: crate::telemetry::TelemetryCell::new(),
             logging: crate::logging::LoggingCell::new(),
         }

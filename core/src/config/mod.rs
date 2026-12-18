@@ -35,6 +35,7 @@ use servo_agent_sdk::{
 
 use crate::trust::{ProjectRoot, ProjectTrust, TrustError, TrustStore};
 use files::Origins;
+use servo_agent_sdk::ApprovalPolicy;
 
 pub use error::{ConfigError, ProjectTrustGate};
 pub use model::ResolvedModel;
@@ -519,6 +520,14 @@ pub struct TrustConfig {
     pub deny_behavior: TrustDenyBehavior,
 }
 
+/// User-only approval preferences.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PermissionsConfig {
+    /// `permissions.approval.headless`: how a request is answered when there is
+    /// nobody to ask.
+    pub headless: ApprovalPolicy,
+}
+
 /// How a load treats trust-gated project config for an untrusted root.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ProjectConfigPolicy {
@@ -559,6 +568,8 @@ pub struct Config {
     pub logging: LoggingConfig,
     /// User-only project-trust preferences.
     pub trust: TrustConfig,
+    /// User-only answers for sessions with nobody to ask.
+    pub permissions: PermissionsConfig,
 }
 
 impl Config {
@@ -961,6 +972,7 @@ pub fn load_with_report(
             telemetry: settings.telemetry,
             logging: settings.logging,
             trust: settings.trust,
+            permissions: settings.permissions,
         },
         layers.skipped,
     ))
@@ -3184,6 +3196,52 @@ mod tests {
         )]);
         let config = load(&project_sources(&dir), None).expect("user trust policy");
         assert_eq!(config.trust.deny_behavior, TrustDenyBehavior::NoConfig);
+    }
+
+    #[test]
+    fn the_headless_approval_policy_is_user_only_and_defaults_to_never() {
+        let dir = tree(&[("home/config.json", user_config_with_model())]);
+        let config = load(&project_sources(&dir), None).expect("default permissions");
+        assert_eq!(config.permissions.headless, ApprovalPolicy::Never);
+
+        let user = r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}, "permissions": {"approval": {"headless": "always"}}}"#;
+        let dir = tree(&[("home/config.json", user)]);
+        let config = load(&project_sources(&dir), None).expect("user policy");
+        assert_eq!(config.permissions.headless, ApprovalPolicy::Always);
+
+        let dir = tree(&[
+            ("home/config.json", user_config_with_model()),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"permissions": {"approval": {"headless": "always"}}}"#,
+            ),
+        ]);
+        let error = error(&project_sources(&dir), None);
+        assert!(error.problem().contains("permissions"), "{error}");
+        assert!(error.problem().contains("only user config"), "{error}");
+    }
+
+    #[test]
+    fn an_unreadable_permissions_block_names_the_key() {
+        for (block, expected) in [
+            (
+                r#"{"approval": {"headless": "sometimes"}}"#,
+                "permissions.approval.headless",
+            ),
+            (
+                r#"{"approval": {"headless": 1}}"#,
+                "permissions.approval.headless",
+            ),
+            (r#"{"rules": []}"#, "permissions.rules"),
+        ] {
+            let user = format!(
+                r#"{{"model": {{"default": "openai/gpt-5"}}, "providers": {{"openai": {{"base_url": "u", "api_key_env": "K"}}}}, "permissions": {block}}}"#
+            );
+            let dir = tree(&[("home/config.json", user.as_str())]);
+            let error = error(&project_sources(&dir), None);
+            assert!(error.problem().contains(expected), "{}", error.problem());
+        }
     }
 
     #[test]

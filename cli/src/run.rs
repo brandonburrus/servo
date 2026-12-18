@@ -45,6 +45,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         model,
         effort,
         resume,
+        approve,
     } = args;
     // `--no-stream` is one request knob, so it travels as one: in `params`, where
     // the encoder reads it and where the record of what was sent keeps it.
@@ -154,6 +155,8 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         unsettled,
         params,
         effort,
+        asks: false,
+        approve,
         forward: sink.clone(),
         telemetry: TelemetryCell::new(),
         logging: LoggingCell::new(),
