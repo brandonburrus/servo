@@ -343,7 +343,7 @@ project `.servo.json` may set the block only after the project root is trusted.
 |---|---|---|---|
 | `files` | array of strings | `["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"]` | Root context files shown in the system prompt. Replaces the default list. |
 | `read_nested` | boolean | `true` | Attach context files from subdirectories to the output of the first command that touches them. |
-| `max_context_read_tokens` | integer | `1500` | The most of any one file shown in the prompt or an attachment, in tokens (estimated as bytes divided by 4). At least 1. |
+| `max_context_read_tokens` | integer | `1500` | The most of any one file shown in the prompt or an attachment, in tokens. At least 1. |
 | `max_context_read_lines` | integer | `500` | The most lines of any one file shown. At least 1. Whichever of the two limits is reached first applies. |
 | `rule_files.enabled` | boolean | `true` | Read Cursor `*.mdc` rule files. |
 | `rule_files.directories` | array of strings | `[".cursor/rules"]` | Directories scanned recursively for `*.mdc`. Replaces the default list. |

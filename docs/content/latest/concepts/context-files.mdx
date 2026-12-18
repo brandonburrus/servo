@@ -10,8 +10,7 @@ such as `AGENTS.md`, and editors keep scoped rules in files of their own. Servo
 reads them for you, so the model starts a session knowing the repository's
 conventions without you pasting them in.
 
-The built-in `context_files` plugin does this. It is on by default, and it adds
-no tool: the model still has only `bash`.
+The built-in `context_files` plugin does this, and it is on by default.
 
 ## Three kinds of file
 
@@ -41,26 +40,19 @@ like nested context files, the first time a command touches a matching path.
 Described and manual rules are listed by path so the model can `cat` one when it
 applies.
 
-## How a file reaches the model
+## When a file reaches the model
 
-Everything goes through the `bash` tool's normal path, which is why no second
-tool is needed:
-
-1. At session start, the root files and always-on rules are rendered into the
-   system prompt. This happens once, so the prompt stays stable and cacheable.
-2. Before each command runs, the plugin reads the command text for the paths it
-   names. It understands quoting, `cd` and subshells, `-C dir` flags,
-   redirections, globs, and heredocs, but it is a reading of text, not of what
-   the command did.
-3. After the command, any nested file or scoped rule for those paths that the
-   conversation has not shown yet is appended to the output inside a
-   `<context_files>` block.
-
-Because the model's only view of an attachment is the command output, the
-plugin works out what has been shown from the session transcript at the start of
-every turn. A resumed session does not see a file twice. If the output that
-carried a file is later dropped from context, the file is attached again the
-next time it is touched.
+- **At the start of a session**, root files and always-on rules are in the system
+  prompt.
+- **When a command touches a place**, the nested files and scoped rules for it
+  that the conversation has not shown yet are added to the end of that command's
+  output. Servo works out which paths a command touches by reading its text
+  (quotes, `cd`, `-C dir`, redirections, globs), so it is a good guess rather
+  than a guarantee. If a file you expected did not attach, naming its directory
+  in a command (`ls sub/`) attaches it.
+- **Each file is shown once.** A resumed session does not repeat what its history
+  already shows. If that output is later dropped from context, the file is
+  attached again the next time it is touched.
 
 ## Limits
 
@@ -97,7 +89,7 @@ directories. Setting `context_files.disabled: true` removes the plugin entirely.
 
 ## Where to go next
 
-- [Context Files plugin reference](/reference/built-in-plugins/context-files/) lists the contributions, rule modes, hook priorities, and known limits.
+- [Context Files plugin reference](/reference/built-in-plugins/context-files/) covers the rule modes, every setting, and known limits.
 - [Configuration reference](/reference/configuration/config-json/#context_files) documents every key.
-- [Plugins](/docs/concepts/plugins/) explains how built-in plugins contribute prompt blocks and hooks.
+- [Plugins](/docs/concepts/plugins/) explains what built-in plugins are and how to turn them off.
 - [Configuration and trust](/docs/concepts/configuration-and-trust/) explains why project config needs trust and context files do not.

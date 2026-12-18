@@ -29,7 +29,7 @@ Test builds can also link the `fixtures` plugin. It is not part of a released bi
 
 `sandbox` is optional too, and is linked on every platform. Its `macos` executor is available only on macOS with `/usr/bin/sandbox-exec`. On macOS `sandbox.mode` defaults to `macos`, so disabling the plugin while leaving that default makes startup fail with no executor for that mode; set `sandbox.mode` to `none` to opt out.
 
-`context_files` is optional. Setting `context_files.disabled` to `true` removes the repository context files, rule files, and their prompt blocks and hooks; nothing else depends on it.
+`context_files` is optional. Setting `context_files.disabled` to `true` removes the repository context files and rule files from the prompt and from command output; nothing else depends on it.
 
 ## Configuration blocks
 
