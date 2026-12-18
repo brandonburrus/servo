@@ -115,9 +115,16 @@ fn listing(mut docs: Vec<CommandDoc>) -> String {
             true => doc.summary.clone(),
             false => format!("{} (alias: {})", doc.summary, spellings(&doc.aliases)),
         };
-        let _ = writeln!(text, "| `{}` | {summary} |", doc.spelled());
+        let _ = writeln!(text, "| `{}` | {} |", cell(&doc.spelled()), cell(&summary));
     }
     text
+}
+
+/// Text as one Markdown table cell. An unescaped `|` ends the cell, even inside
+/// a code span, so a usage such as `[ls | enable <name>]` would otherwise split
+/// across the columns.
+fn cell(text: &str) -> String {
+    text.replace('|', "\\|")
 }
 
 /// What `/help <name>` says about one command.
@@ -1642,7 +1649,7 @@ mod tests {
         let said = listing(docs.clone());
         for doc in &docs {
             assert!(
-                said.contains(&format!("`{}`", doc.spelled())),
+                said.contains(&format!("`{}`", cell(&doc.spelled()))),
                 "{} is not listed: {said}",
                 doc.spelled()
             );
@@ -1715,6 +1722,37 @@ mod tests {
         assert!(
             !said.contains("not sent to the model"),
             "the table is the list and nothing after it: {said}"
+        );
+    }
+
+    /// A `|` in a command's usage is part of the first cell, not the border
+    /// between cells: `/plugin` spells its choices with them.
+    #[test]
+    fn help_keeps_a_pipe_in_usage_inside_its_cell() {
+        let commands = builtins();
+        let said = listing(crate::surface::listed(&commands));
+        let palette = servo_agent_sdk::palette::Palette::new(true, false, false);
+        let lines = crate::markdown::render(&said, 160, crate::markdown::Chrome::new(&palette));
+        let rows: Vec<String> = lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
+        let row = rows
+            .iter()
+            .find(|row| row.contains("/plugin"))
+            .expect("a /plugin row");
+        assert!(
+            row.contains("/plugin [ls | enable <name> | disable <name>]"),
+            "the usage stays whole in one cell: {rows:#?}"
+        );
+        assert!(
+            row.contains("List installed plugins, or enable or disable one"),
+            "the summary stays in the other: {rows:#?}"
         );
     }
 
