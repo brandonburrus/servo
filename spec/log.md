@@ -17,6 +17,19 @@
   surfaces; attaching from the TUI stays in `S229`. Redaction is a text pass and never
   reads a file.
 
+- Delivered `F105`, command surface conventions (`S377`, `S378`). `list` now answers
+  wherever `ls` did alone (`servo session|skill|plugin`, `/plugin`, `/permissions`),
+  and `ls` leads on every page, `servo config` included. Every command-line verb is
+  declared once in `cli/src/verbs.rs` with its aliases and the help page it opens;
+  the parser and `servo help <path>` resolve through that table, so a spelling the
+  parser takes is one help can be held to. One inventory test fails a verb that lacks
+  the whole of its `ls`/`list` or `rm`/`remove`/`delete` family, is not listed with a
+  help line and its `(alias: ..)` note, or is listed with no table row, and it checks
+  every slash command in the build for a summary and the `quit`/`exit` pair. A slash
+  command's sub-verbs are matched inside its own `run`, so each command's tests pin
+  them; a defaulted `SlashCommand::verbs()` is the upgrade path. No SDK, ADR, or
+  config change.
+
 - Delivered `F7`, durable user forks. `SessionStore::fork` copies a session's log up
   to a finished turn (any reason; the cut keeps what was committed after the turn
   until the next question) into a new depth-0 session in the same directory, with

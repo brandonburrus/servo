@@ -1091,6 +1091,34 @@ fn a_skill_named_like_a_command_does_not_take_its_name() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// F105/S377: `list` is `ls` at the surface too. Each slash command that lists
+/// answers to both spellings, and a word that is neither is still refused.
+#[test]
+fn list_is_ls_on_the_slash_commands_that_list() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start_fixture(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    // Each step waits for text only its own output prints, so a step cannot pass
+    // on what an earlier one left on the screen.
+    surface.type_at("/plugin list\r");
+    surface.wait_for("fixture_api");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/permissions list\r");
+    surface.wait_for("A refused command asks");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/plugin lst\r");
+    surface.wait_for("(or `list`)");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert_eq!(mock.received(), 0, "listing is a surface command");
+}
+
 /// `/reload` rebuilds the session's prompt and slash commands, and `/plugin`
 /// lists contributions, writes the user config, and points at `/reload`.
 #[test]

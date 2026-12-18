@@ -179,6 +179,11 @@ fn a_plugin_can_be_enabled_disabled_and_listed_from_the_cli() {
 }
 
 #[test]
+fn list_is_ls_spelled_the_other_way_on_every_command_that_lists() {
+    common::run("command-aliases");
+}
+
+#[test]
 fn the_user_config_is_set_read_listed_and_unset_from_the_cli() {
     common::run("config-admin");
 }
