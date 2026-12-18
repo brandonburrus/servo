@@ -21,7 +21,7 @@ the [Context Files concept](/docs/concepts/context-files/).
 exists is shown under its own name, in list order.
 
 - A file is shown up to `max_context_read_tokens` (default 1500) and
-  `max_context_read_lines` (default 500), whichever is reached first. A longer
+  `max_context_read_lines` (default 300), whichever is reached first. A longer
   file is cut and ends with a note such as
   `[truncated: shown 6000 of 9000 bytes; read AGENTS.md for the rest]`, so the
   model can `cat` the remainder.
@@ -116,7 +116,7 @@ Every key is optional. This example shows each key at its default:
     ],
     "read_nested": true,
     "max_context_read_tokens": 1500,
-    "max_context_read_lines": 500,
+    "max_context_read_lines": 300,
     "rule_files": { "enabled": true, "directories": [".cursor/rules"] },
     "instruction_files": { "enabled": true, "directories": [".github/instructions"] }
   }
@@ -128,7 +128,7 @@ Every key is optional. This example shows each key at its default:
 | `files` | array of strings | the five files above | Root context files, in the order shown. Setting it replaces the default list. |
 | `read_nested` | boolean | `true` | Attach context files from subdirectories to the output of the command that touches them. Off removes the attachment, not the root files. |
 | `max_context_read_tokens` | integer | `1500` | The most of any one file shown, in tokens. At least 1. |
-| `max_context_read_lines` | integer | `500` | The most lines of any one file shown. At least 1. |
+| `max_context_read_lines` | integer | `300` | The most lines of any one file shown. At least 1. |
 | `rule_files.enabled` | boolean | `true` | Read Cursor `*.mdc` rules. |
 | `rule_files.directories` | array of strings | `[".cursor/rules"]` | Directories scanned for `*.mdc`. Replaces the default list. |
 | `instruction_files.enabled` | boolean | `true` | Read Copilot `*.instructions.md` files. |

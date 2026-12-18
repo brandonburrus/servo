@@ -33,7 +33,7 @@ const DEFAULT_FILES: [&str; 5] = [
 /// One file's share of the prompt, in the spec's `bytes / 4` tokens.
 pub(crate) const DEFAULT_MAX_TOKENS: usize = 1500;
 /// A second bound for files of very short lines, which few tokens can still make long.
-pub(crate) const DEFAULT_MAX_LINES: usize = 500;
+pub(crate) const DEFAULT_MAX_LINES: usize = 300;
 const DEFAULT_RULE_DIRECTORY: &str = ".cursor/rules";
 const DEFAULT_INSTRUCTION_DIRECTORY: &str = ".github/instructions";
 
@@ -233,7 +233,7 @@ mod tests {
             ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md"]
         );
         assert!(resolved.read_nested);
-        assert_eq!(resolved.limits, Limits::new(1500, 500));
+        assert_eq!(resolved.limits, Limits::new(1500, 300));
         assert_eq!(resolved.limits.bytes, 6000);
         assert_eq!(resolved.rule_directories, [".cursor/rules"]);
         assert_eq!(resolved.instruction_directories, [".github/instructions"]);

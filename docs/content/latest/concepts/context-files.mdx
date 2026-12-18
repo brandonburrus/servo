@@ -58,7 +58,7 @@ applies.
 
 A very large instruction file would crowd out the work, so each file is cut at
 `max_context_read_tokens` (default 1500) or `max_context_read_lines` (default
-500), whichever comes first. A cut file ends with a footer naming it, so the
+300), whichever comes first. A cut file ends with a footer naming it, so the
 model can `cat` the rest.
 
 Nothing outside the workspace is read, and configured paths must be relative
