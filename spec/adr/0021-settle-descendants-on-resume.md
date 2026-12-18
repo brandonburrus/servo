@@ -97,7 +97,7 @@ a tree deeper than the stack is the one case a recursion has to refuse. For each
 | A log with no `session.created` | Nothing ran in it: skipped, directory kept, nothing below it looked at | Nothing |
 | A log that will not read or scan | One line (could not be read); the groups it left are still stopped and reported to the parent, its `reaped` file is kept, its log is untouched, and its children are still looked for | Unsettled |
 | A log that cannot name its children (an I/O failure) | One line (could not be listed) | The session whose log it was: unsettled |
-| More than 255 levels | One line | Unsettled |
+| A log that names a session more than 255 levels down | One line; not followed. The session at level 255 is walked like any other, and only a name below it is refused | Unsettled |
 
 Each session whose log was read stays locked, so no other process can open it between
 the stop and the repair, until phase 2 has closed it. A session whose log would not read
@@ -220,8 +220,9 @@ the ancestor until it expires.
 - **Cons**: a second parent-to-child link to keep in step with `child.spawned`, wrong
   whenever a crash lands between the two writes, plus a format and a migration for the
   logs that predate it.
-- **Why rejected for now**: the cost is not measured as a problem, and `child.spawned` is
-  already the link, committed before the child's opening turn. This is the upgrade path.
+- **Why rejected for now**: the measured cost (Consequences) is not a problem yet, and
+  `child.spawned` is already the link, committed before the child's opening turn. This is
+  the upgrade path.
 
 ### Blame every unfinished call for descendants
 - **Pros**: simplest; no dependency on `command.invoked`.
@@ -241,9 +242,23 @@ the ancestor until it expires.
   their logs. It is ordered so a failure repeats a line instead of losing one, but the
   order is load-bearing and `settle_descendants` must stay ancestor first.
 - **The cost**: a resume reads every descendant's whole `events.jsonl` twice, once to
-  list the sessions it started and once to scan it, and the terminal surface runs the walk
-  twice, once to find the stored workspace and once in the resume. Read from the code and
-  not measured. The upgrade path is a marker under `run/`.
+  list the sessions it started and once to parse it, and holds each parsed log in memory
+  until phase 2 has closed it. The terminal surface runs the walk twice, once to find the
+  stored workspace (`settle_leftovers`) and once in the resume. Measured on a 52MB child
+  log: `children_of` takes 52ms in a release build and 809ms in a dev build, and
+  `settle_below` for that one child 116ms and 1.3s. The upgrade path is a marker under
+  `run/`.
+- **A deliberate approximation in who is blamed.** The note blames descendants on a call
+  by an open hosted `command.invoked` with the call's id, not by which command it is. A
+  hosted command that did not delegate (`hello`, say) is therefore blamed on any older
+  descendant that was interrupted, stopped or unsettled, and the call's own "may have
+  finished" is dropped. Accepted because the log links no call to the child it used:
+  blaming only the children spawned inside the call would under-blame an `ask` on an
+  older child, and report "may have finished" for work that is still running, which is the
+  failure this ADR closes. It follows ADR-0009's rule that uncertainty outranks absence.
+  The refinement is to record the call id on `child.spawned` and on an ask, a protocol
+  change. `a_hosted_command_that_did_not_delegate_is_still_blamed_on_older_sessions_below_it`
+  pins today's behavior, so changing it is a conscious act.
 - **Contract changes**, all in the same breaking change set:
   - `Session::resume` takes a `ResumeFindings { left_behind, unsettled, descendants }`
     in place of `left_behind` and `unsettled`.
