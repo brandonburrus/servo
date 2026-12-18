@@ -7767,6 +7767,94 @@ mod tests {
         assert_eq!(*dropped_bytes, 17, "a torn tail is said out loud");
     }
 
+    /// Two scripted replies that differ in nothing but what the provider says its
+    /// prompt cache did with them: the same words, the same calls, the same
+    /// prompt size.
+    fn cache_script(
+        read: Option<u64>,
+        written: Option<u64>,
+    ) -> Vec<Vec<super::Result<ModelDelta>>> {
+        let with = |mut deltas: Vec<super::Result<ModelDelta>>| {
+            if let Some(Ok(ModelDelta::Finish { usage, .. })) = deltas.last_mut() {
+                *usage = Usage {
+                    input_tokens: 120,
+                    output_tokens: 4,
+                    cached_tokens: read,
+                    cache_write_tokens: written,
+                };
+            }
+            deltas
+        };
+        vec![
+            with(running("echo one")),
+            with(saying("first turn done", FinishReason::STOP)),
+            with(running("echo two")),
+            with(saying("second turn done", FinishReason::STOP)),
+        ]
+    }
+
+    /// Run two turns, each with one tool call, and return what the model was
+    /// asked each round and the kinds of event the log holds, in order.
+    async fn two_turns(
+        script: Vec<Vec<super::Result<ModelDelta>>>,
+    ) -> (Vec<ModelRequest>, Vec<String>, Vec<Usage>) {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let provider = Plays::new(script);
+        let mut session = session_with(cwd.path(), &keeps, provider.clone());
+        for task in ["one", "two"] {
+            session
+                .send(task, &CancellationToken::new())
+                .await
+                .expect("the turn runs");
+        }
+        let events = committed(&keeps);
+        let kinds = events
+            .iter()
+            .map(|event| {
+                serde_json::to_value(&event.payload).expect("an event serializes")["type"]
+                    .as_str()
+                    .expect("an event has a type")
+                    .to_owned()
+            })
+            .collect();
+        let usages = events
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_agent_sdk::EventPayload::ModelResponse { usage, .. } => Some(usage),
+                _ => None,
+            })
+            .collect();
+        (provider.asked(), kinds, usages)
+    }
+
+    /// A miss changes cost and latency, never what the model reads: whether the
+    /// provider reports its cache hit, missed, wrote, or said nothing, the next
+    /// request, the events, and the tool calls are the same.
+    #[tokio::test]
+    async fn what_the_model_reads_does_not_depend_on_whether_the_cache_hit() {
+        let hit = two_turns(cache_script(Some(110), Some(10))).await;
+        let miss = two_turns(cache_script(Some(0), Some(120))).await;
+        let silent = two_turns(cache_script(None, None)).await;
+
+        assert_eq!(hit.0.len(), 4, "every round asked the model once");
+        assert_eq!(hit.0, miss.0, "a miss changed a request");
+        assert_eq!(
+            hit.0, silent.0,
+            "a provider with no report changed a request"
+        );
+        assert_eq!(hit.1, miss.1, "a miss changed the events");
+        assert_eq!(hit.1, silent.1);
+
+        // The reports themselves did differ, and reached the log as reported, or
+        // this proved nothing.
+        assert_eq!(hit.2[0].cached_tokens, Some(110));
+        assert_eq!(hit.2[0].cache_write_tokens, Some(10));
+        assert_eq!(miss.2[0].cached_tokens, Some(0));
+        assert_eq!(silent.2[0].cached_tokens, None);
+        assert_ne!(hit.2, miss.2);
+    }
+
     /// What a resume says about the provider's prompt cache: the session first runs
     /// on `first` (and asks one question when `ask` is set, so the log holds a
     /// request), then resumes on `second` in the cache mode given.
