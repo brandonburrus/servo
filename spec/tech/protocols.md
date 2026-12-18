@@ -96,13 +96,13 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 | `command.invoked` | yes | `call_id?`, `invocation_id`, `name`, `argv` |
 | `command.finished` | yes | `invocation_id`, `exit_code`, `duration_ms` |
 | `turn.finished` | yes | `turn_id`, `reason` (`completed`\|`interrupted`\|`error`\|`stopped`), `stopped_by?` {`plugin`, `reason`} |
-| `child.spawned` | yes | `child_id`, `kind` (`child`\|`fork`), `spec` |
+| `child.spawned` | yes | `child_id`, `kind` (`child`\|`fork`), `spec` (including `model_role` when a role other than the default was asked) |
 | `context.edit` | yes | `op` (`drop`\|`summarize`\|`pin`\|`unpin`), `msg_ids` [msg_id], `text?` (the summary, for `summarize` only). A change to the model's view of the transcript, committed by the `context` command or any plugin holding the session's handle ([ADR-0018](../adr/0018-model-managed-context-by-edits-and-priority-selection.md)). Every id names a logged message; a tool result has none and is edited with the message that made its call. |
 | `approval.requested` | yes | Planned: `approval_id`, `kind`, `detail` |
 | `approval.resolved` | yes | Planned: `approval_id`, `decision` (`allow_once`\|`deny`), `by` (`user`\|`policy`) |
 | `plugin.error` | yes | `plugin`, `point`, `message` |
 | `plugin.event` | yes | `plugin`, `kind`, `data` (opaque; namespaced by plugin) |
-| `warning` | yes | `code`, `message` |
+| `warning` | yes | `code`, `message`. A plugin's `SessionCtx::warn` commits one with the plugin's id as `code`. |
 
 `plugin.event` is the session-visible notification a plugin emits about its own domain. The `sandbox` plugin's `macos` executor emits `{ plugin: "sandbox", kind: "network.denied", data: { ts_ms, session_id?, command_id?, host, port, reason } }` when the egress broker refuses a destination; destination host, reason, and `command_id` are redacted before the session commits the event, and the same redacted metadata is appended as JSONL to host-wide `<servo_home>/logs/network-denials.jsonl` (a `0600` file in a real `0700` directory opened without following symlinks, `event: "sandbox.network.denied"`). If that append fails, the broker emits a `warning` event with code `sandbox.audit` carrying a redacted message instead of discarding the failure. No request or response content is recorded. The event is metadata only: reading it does not grant escalation (`F36`).
 

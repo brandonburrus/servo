@@ -13,12 +13,21 @@
   preferring `identity`, so disabling the plugin that supplies the policy in use is
   no longer refused. Recorded in the protocols, plugin-system, config, sessions,
   architecture, and quality specs.
-- Made `servo-agent-plugin-context` the seventh published crate
+- Implemented compaction (`F11`): the removable `servo-agent-plugin-compaction`
+  plugin adds `/compact`, a `compaction` policy that wraps `core.edits`, and optional
+  automatic compaction (`compaction.auto`, `compaction.auto_threshold_percent`) that a
+  `TurnStart` hook starts when the last reply came within the threshold of the model's
+  window. A summarizer child on the new `ChildSpec::model_role` summarizer role writes the
+  summary; a failure commits nothing. Supporting contracts: `SessionCtx::session()` and
+  `warn()` give a hook the session's handle and a warning channel, `Manifest::hook_timeout_s`
+  lets a plugin declare a longer default hook timeout, and `SessionHandle::context_text`
+  reads messages as text. A model's context window now falls back to a cached models.dev
+  catalog (`S456`, moved forward from `F118`/`S447`) when `context_window` is unset.
+- Made `servo-agent-plugin-context` and `servo-agent-plugin-compaction` the seventh and eighth published crates
   ([ADR-0019](adr/0019-publish-the-context-and-compaction-plugins.md)): the CLI links
-  it unconditionally, so it sets `publish = true`, ships its own `LICENSE.md`, and
-  joins `scripts/publish-crates.sh` and the `release` skill between
-  `servo-agent-plugin-sandbox` and `servo-agent`. `servo-agent-plugin-compaction`
-  joins the set when it lands. Updated the published-set records and the
+  them unconditionally, so they set `publish = true`, ship their own `LICENSE.md`, and
+  join `scripts/publish-crates.sh` and the `release` skill between
+  `servo-agent-plugin-sandbox` and `servo-agent`. Updated the published-set records and the
   architecture, quality, and roadmap specs.
 - Tightened the roadmap's wording without changing any ID, status, or
   dependency: the preamble became a short reading guide, and the long delivered

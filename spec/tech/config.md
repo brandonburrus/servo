@@ -98,7 +98,7 @@ The setting arrives with background jobs (`F33`).
   - `extra_body`: merged into every request body (for example, reasoning params). A canonical `reasoning_effort` the session asks for overrides `extra_body` and `params` for that key, and an absent canonical effort removes any configured `reasoning_effort` from the body; other keys pass through untouched. A configured `extra_body.reasoning_effort` is therefore never sent, and a run warns about it, naming the keys that replace it.
   - `headers`: extra request headers, sent on every request to that endpoint. For gateways that route or cache on one, such as OpenCode's `x-opencode-session`, or for a client-specific `user-agent`. Header names are case-insensitive and stored lowercased. The encoder's own headers (`authorization`, `content-type`, `accept`), and the framing headers it must control (`host`, `content-length`, `connection`, `transfer-encoding`), cannot be replaced: setting one is an error at load rather than a duplicate on the wire.
   - `pricing` and `caching`: reserved for cost display, evals, and cache pricing; this build rejects them with hints (`F12`/`S31`, `F102`/`S348`/`S349`, `F118`/`S447`).
-  - `models.<id>`: per-model profile. `default_reasoning_effort` is the default reasoning effort for new sessions using that model: user-only, a free-form single-token level validated against the model's effective declared efforts, applied when a session has no override, and overridden by `--effort`/`--thinking`, `/effort`, and a resumed session's stored override. `context_window` is the model's context window, a positive whole number of tokens (`F10`): user-only, read by `context usage` and the tool-result meter, and unset means unknown. Nothing guesses a window, and a model switch or a reload changes the window the meter measures against. Explicit pricing and cache pricing remain planned and override models.dev inference (`F12`/`F102`). There is no top-level `reasoning` root.
+  - `models.<id>`: per-model profile. `default_reasoning_effort` is the default reasoning effort for new sessions using that model: user-only, a free-form single-token level validated against the model's effective declared efforts, applied when a session has no override, and overridden by `--effort`/`--thinking`, `/effort`, and a resumed session's stored override. `context_window` is the model's context window, a positive whole number of tokens (`F10`): user-only, read by `context usage`, the tool-result meter, and automatic compaction. When it is unset the window comes from the models.dev catalog cache (`S456`), and when that does not list the model either it is unknown: nothing guesses one. The catalog is fetched at most once a day, by a background task that never delays or fails a turn, from `SERVO_MODELS_DEV_URL` (default `https://models.dev/api.json`; empty turns the fetch off), into `<servo home>/cache/models-dev.json`; a session reads only that file, so a window the cache gains is seen by the next session, and offline use keeps the last cache. A provider name the catalog does not use still matches when every provider that lists the model id agrees on its window. A model switch or a reload changes the window the meter measures against. Explicit pricing and cache pricing remain planned and override models.dev inference (`F12`/`F102`). There is no top-level `reasoning` root.
   - `capabilities` (provider and model): `capabilities.reasoning.efforts` declares the free-form single-token reasoning levels an endpoint and model accept, in declared order with duplicates collapsed. It is user-only. A model's `efforts` list overrides the provider's even when empty, so an empty model list disables reasoning there, while a model `reasoning` object without `efforts` inherits the provider's; with neither declared, effective supported levels are empty. The effective set is authoritative: every flag, slash command, and configured default is validated against it, and the selected encoder can refuse a level its dialect cannot carry; reasoning levels are never sniffed, so an undeclared endpoint supports none and the error points at this key. Roles, parts, request params, and reasoning echo remain planned (`F112`/`S421`/`S424`/`S425`); explicit declarations for those win and omitted endpoint capabilities are sniffed once per endpoint, cached, and never re-guessed per reply.
 
   Two names can share an `api`. For example, `openai` and `github` both speak `chat_completions`. Servo ships no built-in provider definitions; plugins may contribute provider factories, and the required `core` plugin contributes the built-in `chat_completions` factory. Every provider is still defined in config or environment. Every configured provider's `api` is validated after plugin registration, even if it is not selected, so an unsupported encoder cannot sit dormant until selected. `sandbox.mode` is validated the same way against registered executor ids. Context policy selection stays host code (the highest-priority registered policy, `identity` when none is registered; [ADR-0018](../adr/0018-model-managed-context-by-edits-and-priority-selection.md)) and adds no `context.policy` key; plugin registration, reload, and enable/disable likewise add no config keys.
@@ -384,7 +384,7 @@ owning roadmap item; they are not accepted early.
   // PLANNED plugin/built-in entries (top-level, user-only until project trust).
   "budgeting": { "limits": {}, "reminder": {} },
   "context": {},        // shipped: takes no settings, only `disabled`/`hook_timeout_s`
-  "compaction": { "auto": false, "auto_threshold_percent": 80 },
+  "compaction": { "auto": false, "auto_threshold_percent": 80 }, // shipped (F11): and `hook_timeout_s`, default 120
   "hooks": { "handlers": [] },
   "agent-files": { "files": [], "nested": true },
   "mcp": { "servers": [] },
@@ -405,8 +405,8 @@ Future domains, owned by existing roadmap slices, are:
   they are user-only, never sniffed, and a model's declaration overrides the
   provider's even when empty. Explicit declarations are authoritative; remaining
   unconfigured endpoint capabilities are sniffed once per endpoint and cached,
-  never re-guessed per reply. `F118`/`S447` adds models.dev pricing fetch/caching as a fallback when
-  no explicit pricing is configured, with explicit values always winning, a local
+  never re-guessed per reply. `F118`/`S447` adds models.dev pricing as a fallback when
+  no explicit pricing is configured, reusing the catalog fetch and cache that `S456` ships for context windows, with explicit values always winning, a local
   cache with refresh, and offline/failure behavior that never blocks a request.
 - **Session** (`F101`): `session.worktree_root` and `session.storage_limit`. The
   storage limit grammar is a non-negative number followed by a case-insensitive
@@ -416,7 +416,8 @@ Future domains, owned by existing roadmap slices, are:
 - **Plugins and built-ins** (`F33`/`F48`/`F53`/...): `budgeting.limits` (no limits
   means unbounded) and `budgeting.reminder`, `compaction.auto` (default `false`)
   with `compaction.auto_threshold_percent` (integer 1–100, default `80`, percentage
-  of the resolved model's context window, used only when `auto` is true),
+  of the resolved model's context window, used only when `auto` is true; both ship
+  with `F11` and a value outside the range stops the build naming the key),
   `hooks.handlers`, `agent-files.files` / `agent-files.nested`, MCP servers, and
   external plugins declared directly with `command` and `args` (`F53`/`S142`,
   rejected until the subprocess host exists).
