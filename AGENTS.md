@@ -38,9 +38,11 @@ refactor, and needs an ADR in `spec/adr/`.
   `scripts/okf/LICENSE`), which stay unmodified. Plugins may depend only on the
   SDK (`task deps:rule` enforces this).
 - **Names are prefixed `servo-agent`.** `servo` is Mozilla's on crates.io, so the
-  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The six
-  crates named in `spec/adr/0013-publish-the-secrets-plugin.md` and
-  `spec/adr/0016-publish-the-sandbox-plugin.md` set `publish = true`;
+  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The nine
+  crates named in `spec/adr/0013-publish-the-secrets-plugin.md`,
+  `spec/adr/0016-publish-the-sandbox-plugin.md`,
+  `spec/adr/0020-publish-the-context-and-compaction-plugins.md`, and
+  `spec/adr/0022-publish-the-context-files-plugin.md` set `publish = true`;
   everything else, including the test-only crates, stays `publish = false`.
 - **Releases use the `release` skill.** Cut every release with `/release`
   (`.claude/skills/release/SKILL.md`); never publish crates, push a release tag,
@@ -67,9 +69,12 @@ refactor, and needs an ADR in `spec/adr/`.
 | `sdk/` | `servo-agent-sdk` | Wire types (`servo_agent_sdk::protocol`) and the plugin contract, plus the palette (MIT) |
 | `cli/` | `servo-agent` | The `servo` binary; `tui` is a default-on feature |
 | `plugins/tui/` | `servo-agent-tui` | Terminal frontend |
+| `plugins/compaction/` | `servo-agent-plugin-compaction` | `/compact`, the `compaction` policy, optional automatic compaction |
+| `plugins/context/` | `servo-agent-plugin-context` | `context` command, `core.edits` policy registration, usage and meter hooks |
 | `plugins/jobs/` | `servo-agent-plugin-jobs` | Background job commands |
 | `plugins/sandbox/` | `servo-agent-plugin-sandbox` | Host-process sandbox executors (macOS containment) |
 | `plugins/secrets/` | `servo-agent-plugin-secrets` | Keychain secret store and secret-redaction hooks |
+| `plugins/context-files/` | `servo-agent-plugin-context-files` | Repository context files and rule files |
 | `testing/fixture-plugin/` | `servo-agent-fixture-plugin` | Test-only plugin installed only by the E2E fixture binary |
 | `testing/testkit/` | `servo-agent-testkit` | In-process fakes |
 | `testing/e2e/` | `servo-agent-e2e` | Real-binary end-to-end tests and the `servo-fixture` test binary |

@@ -99,10 +99,10 @@ The setting arrives with background jobs (`F33`).
   - `extra_body`: merged into every request body (for example, reasoning params). A canonical `reasoning_effort` the session asks for overrides `extra_body` and `params` for that key, and an absent canonical effort removes any configured `reasoning_effort` from the body; other keys pass through untouched. A configured `extra_body.reasoning_effort` is therefore never sent, and a run warns about it, naming the keys that replace it.
   - `headers`: extra request headers, sent on every request to that endpoint. For gateways that route or cache on one, such as OpenCode's `x-opencode-session`, or for a client-specific `user-agent`. Header names are case-insensitive and stored lowercased. The encoder's own headers (`authorization`, `content-type`, `accept`), and the framing headers it must control (`host`, `content-length`, `connection`, `transfer-encoding`), cannot be replaced: setting one is an error at load rather than a duplicate on the wire.
   - `pricing` and `caching`: reserved for cost display, evals, and cache pricing; this build rejects them with hints (`F12`/`S31`, `F102`/`S348`/`S349`, `F118`/`S447`).
-  - `models.<id>`: per-model profile. `default_reasoning_effort` is the default reasoning effort for new sessions using that model: user-only, a free-form single-token level validated against the model's effective declared efforts, applied when a session has no override, and overridden by `--effort`/`--thinking`, `/effort`, and a resumed session's stored override. Explicit pricing and cache pricing remain planned and override models.dev inference (`F12`/`F102`). There is no top-level `reasoning` root.
+  - `models.<id>`: per-model profile. `default_reasoning_effort` is the default reasoning effort for new sessions using that model: user-only, a free-form single-token level validated against the model's effective declared efforts, applied when a session has no override, and overridden by `--effort`/`--thinking`, `/effort`, and a resumed session's stored override. `context_window` is the model's context window, a positive whole number of tokens (`F10`): user-only, read by `context usage`, the tool-result meter, and automatic compaction. When it is unset the window comes from the models.dev catalog cache (`S456`), and when that does not list the model either it is unknown: nothing guesses one. The catalog is fetched at most once a day, by a background task that never delays or fails a turn (the attempt is recorded before the fetch, so an unreachable catalog is also tried once a day, and a stale cache that supplies a model's window is refreshed like any other), from `SERVO_MODELS_DEV_URL` (default `https://models.dev/api.json`; empty turns the fetch off), into `<servo home>/cache/models-dev.json`; a session reads only that file, so a window the cache gains is seen by the next session, and offline use keeps the last cache. A provider name the catalog does not use still matches when every provider that lists the model id agrees on its window. A model switch or a reload changes the window the meter measures against. Explicit pricing and cache pricing remain planned and override models.dev inference (`F12`/`F102`). There is no top-level `reasoning` root.
   - `capabilities` (provider and model): `capabilities.reasoning.efforts` declares the free-form single-token reasoning levels an endpoint and model accept, in declared order with duplicates collapsed. It is user-only. A model's `efforts` list overrides the provider's even when empty, so an empty model list disables reasoning there, while a model `reasoning` object without `efforts` inherits the provider's; with neither declared, effective supported levels are empty. The effective set is authoritative: every flag, slash command, and configured default is validated against it, and the selected encoder can refuse a level its dialect cannot carry; reasoning levels are never sniffed, so an undeclared endpoint supports none and the error points at this key. Roles, parts, request params, and reasoning echo remain planned (`F112`/`S421`/`S424`/`S425`); explicit declarations for those win and omitted endpoint capabilities are sniffed once per endpoint, cached, and never re-guessed per reply.
 
-  Two names can share an `api`. For example, `openai` and `github` both speak `chat_completions`. Servo ships no built-in provider definitions; plugins may contribute provider factories, and the required `core` plugin contributes the built-in `chat_completions` factory. Every provider is still defined in config or environment. Every configured provider's `api` is validated after plugin registration, even if it is not selected, so an unsupported encoder cannot sit dormant until selected. `sandbox.mode` is validated the same way against registered executor ids. Context policy selection stays host code (identity today) and adds no `context.policy` key; plugin registration, reload, and enable/disable likewise add no config keys.
+  Two names can share an `api`. For example, `openai` and `github` both speak `chat_completions`. Servo ships no built-in provider definitions; plugins may contribute provider factories, and the required `core` plugin contributes the built-in `chat_completions` factory. Every provider is still defined in config or environment. Every configured provider's `api` is validated after plugin registration, even if it is not selected, so an unsupported encoder cannot sit dormant until selected. `sandbox.mode` is validated the same way against registered executor ids. Context policy selection stays host code (the highest-priority registered policy, `identity` when none is registered; [ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)) and adds no `context.policy` key; plugin registration, reload, and enable/disable likewise add no config keys.
 - **Model roles and resolution.** `model` is an object:
   - `default`: required after environment and flag precedence. It is the model for the session's primary work.
   - `summarizer`: optional, used when content is summarized; falls back to the resolved default.
@@ -191,7 +191,7 @@ The setting arrives with background jobs (`F33`).
     writer and failure latch stay shared by the process.
 - **Required, no defaults:** `model.default` (after `SERVO_MODEL`/`-m` precedence), plus the resolved provider's `base_url` and a usable key for every explicitly configured role. With `api_key_env`, the named variable must be set and non-empty. Without `api_key_env`, the provider reads `api_key_secret` when set or the default logical secret `provider/<name>` from the `secrets` plugin; the key is resolved at startup, so a missing secret or disabled/missing plugin fails before the first request with an error that names the secret and the plugin. Logical names are 1-200 characters from letters, digits, `.`, `_`, `/`, and `-`; the keychain account adds the `servo-agent/` prefix (`servo-agent/provider/openai`), and `servo secret` hides that prefix. Keychain values are stored per user and never written to config, a session log, or diagnostics. Every check runs at startup, so a missing key never fails on the first request. The prompt-inspection and TUI-config loaders validate every other domain without requiring a model or API key; when they load a config, they agree with the session loader.
 - **User-only keys:** a project `.servo.json` may not set, whether or not the project is trusted:
-  - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api_key_secret`, `providers.*.api`, `providers.*.headers`, `providers.*.capabilities` (including `capabilities.reasoning.efforts`), or a provider model's `capabilities` / `default_reasoning_effort`
+  - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api_key_secret`, `providers.*.api`, `providers.*.headers`, `providers.*.capabilities` (including `capabilities.reasoning.efforts`), or a provider model's `capabilities` / `default_reasoning_effort` / `context_window`
   - anything under `sandbox`
   - `bash.env_strip`
   - anything under `telemetry`
@@ -237,9 +237,18 @@ The setting arrives with background jobs (`F33`).
 
   Both files parse with the same strict JSONC parser as config. Config never points
   outside these fixed user locations.
+- **Config keys and plugin ids use underscores.** Every config key is lower-case
+  words joined by underscores (`api_key_env`, `hook_timeout_s`, `read_nested`), and a
+  plugin id is a top-level config key, so it follows the same rule
+  (`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`, 2-32 characters; `context_files`, never
+  `context-files`). Command names, slash names, and frontend ids stay hyphenated
+  (`mcp-<server>`, `/quit`) because a person types them on a command line rather
+  than configuring them. Crate and directory names stay kebab-case as Cargo
+  requires (`servo-agent-plugin-context-files`). See
+  [ADR-0021](../adr/0021-underscore-config-keys-and-plugin-ids.md).
 - **Plugins and built-ins are top-level entries.** Each entry is keyed by plugin id
   directly at the root: `jobs`, `secrets`, `mcp`, `budgeting`, `context`, `compaction`, `hooks`,
-  `agent-files`, or an external `<id>`. There is no `plugin`/`plugins` wrapper and
+  `context_files`, or an external `<id>`. There is no `plugin`/`plugins` wrapper and
   no `external` marker; an external plugin entry uses host-owned `command` and
   `args` directly once the subprocess host exists (`F53`/`S142`), and until then an
   entry setting either field is rejected with a hint naming that ownership. Core
@@ -257,8 +266,8 @@ The setting arrives with background jobs (`F33`).
   `providers.*.pricing`/`caching`, model pricing/caching and capabilities beyond
   `reasoning.efforts`, and planned plugin blocks are rejected with hints until the
   code that reads them ships. `sandbox`, `sandbox.network`, provider/model
-  `capabilities.reasoning.efforts`, and per-model `default_reasoning_effort` are
-  read by this build. Unknown keys elsewhere
+  `capabilities.reasoning.efforts`, per-model `default_reasoning_effort`, and
+  per-model `context_window` are read by this build. Unknown keys elsewhere
   are errors naming the accepted keys. JSONC syntax errors name the file and
   line/column.
 - **Errors are actionable:** every config error uses the two-line standard shape
@@ -326,6 +335,9 @@ owning roadmap item; they are not accepted early.
           // override per session. S301 covers showing config-sourced values
           // read-only in the surface. There is no top-level `reasoning` root.
           "default_reasoning_effort": "medium",
+
+          // Shipped F10 — tokens; user-only. Unset means unknown.
+          "context_window": 200000,
 
           // PLANNED F12/S31 — explicit provider/model pricing wins over
           // models.dev inference (F118/S447).
@@ -397,10 +409,20 @@ owning roadmap item; they are not accepted early.
 
   // PLANNED plugin/built-in entries (top-level, user-only until project trust).
   "budgeting": { "limits": {}, "reminder": {} },
-  "context": {},
-  "compaction": { "auto": false, "auto_threshold_percent": 80 },
+  "context": {},        // shipped: takes no settings, only `disabled`/`hook_timeout_s`
+  "compaction": { "auto": false, "auto_threshold_percent": 80 }, // shipped (F11): and `hook_timeout_s`, default 120
   "hooks": { "handlers": [] },
-  "agent-files": { "files": [], "nested": true },
+  "context_files": {
+    // Replaces the default list when set; paths are relative to the workspace root.
+    "files": ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"],
+    "read_nested": true,
+    // Per-file read limits; the first reached applies. Tokens are bytes / 4.
+    "max_context_read_tokens": 1500,
+    "max_context_read_lines": 300,
+    // Cursor-style *.mdc rules (S456) and Copilot-style *.instructions.md (S442).
+    "rule_files": { "enabled": true, "directories": [".cursor/rules"] },
+    "instruction_files": { "enabled": true, "directories": [".github/instructions"] }
+  },
   "mcp": { "servers": [] },
 
   // An external plugin uses host-owned command/args directly; no wrapper.
@@ -419,8 +441,8 @@ Future domains, owned by existing roadmap slices, are:
   they are user-only, never sniffed, and a model's declaration overrides the
   provider's even when empty. Explicit declarations are authoritative; remaining
   unconfigured endpoint capabilities are sniffed once per endpoint and cached,
-  never re-guessed per reply. `F118`/`S447` adds models.dev pricing fetch/caching as a fallback when
-  no explicit pricing is configured, with explicit values always winning, a local
+  never re-guessed per reply. `F118`/`S447` adds models.dev pricing as a fallback when
+  no explicit pricing is configured, reusing the catalog fetch and cache that `S456` ships for context windows, with explicit values always winning, a local
   cache with refresh, and offline/failure behavior that never blocks a request.
 - **Session** (`F101`): `session.worktree_root` and `session.storage_limit`. The
   storage limit grammar is a non-negative number followed by a case-insensitive
@@ -430,8 +452,14 @@ Future domains, owned by existing roadmap slices, are:
 - **Plugins and built-ins** (`F33`/`F48`/`F53`/...): `budgeting.limits` (no limits
   means unbounded) and `budgeting.reminder`, `compaction.auto` (default `false`)
   with `compaction.auto_threshold_percent` (integer 1–100, default `80`, percentage
-  of the resolved model's context window, used only when `auto` is true),
-  `hooks.handlers`, `agent-files.files` / `agent-files.nested`, MCP servers, and
+  of the resolved model's context window, used only when `auto` is true; both ship
+  with `F11` and a value outside the range stops the build naming the key),
+  `hooks.handlers`, `context_files.files`, `context_files.read_nested`,
+  `context_files.max_context_read_tokens` / `context_files.max_context_read_lines`
+  (integers of at least 1; the per-file read limits, defaults 1500 and 300),
+  `context_files.rule_files`, and `context_files.instruction_files` (`F48`; unknown
+  keys are refused, `directories` replaces its default list, each directory is
+  scanned recursively, and a missing directory is not an error), MCP servers, and
   external plugins declared directly with `command` and `args` (`F53`/`S142`,
   rejected until the subprocess host exists).
 - **TUI** (`F76`/`F114`/`F117`): dedicated `~/.servo/keybinds.json`, theme files in
@@ -449,7 +477,7 @@ Future domains, owned by existing roadmap slices, are:
   and files as `0700`/`0600`, preserves an existing file's mode, and leaves an
   absent file absent when enabling. Empty `SERVO_CONFIG` remains unset, matching
   config path rules. Refusals (unknown/required plugin, active frontend, a
-  provider/executor/context policy in use, or the secret store a provider key in
+  provider/executor in use, or the secret store a provider key in
   use is read from) happen before the file is touched, and
   the candidate plugin set is validated before writing.
 - **Trust is not a config boolean.** Project trust (`F37`) records canonical project

@@ -20,6 +20,7 @@ mod error;
 mod extract;
 mod files;
 mod model;
+mod models_dev;
 mod schema;
 
 pub(crate) use schema::{CORE_ROOTS, is_reserved_root};
@@ -41,6 +42,10 @@ use servo_agent_sdk::ApprovalPolicy;
 
 pub use error::{ConfigError, ProjectTrustGate};
 pub use model::ResolvedModel;
+pub use models_dev::{
+    ContextWindows, DEFAULT_URL as MODELS_DEV_URL, MAX_AGE as MODELS_DEV_MAX_AGE,
+    URL_VARIABLE as MODELS_DEV_URL_VARIABLE, refresh as refresh_models_dev,
+};
 
 /// The only encoder this build ships: the OpenAI-compatible Chat Completions
 /// wire format (`spec/adr/0004-chat-completions-only-core.md`).
@@ -112,15 +117,25 @@ pub struct ModelProfile {
     pub default_reasoning_effort: Option<ReasoningEffort>,
     /// Model-level capability overrides.
     pub capabilities: Option<ModelCapabilities>,
+    /// The model's context window in tokens.
+    pub context_window: Option<u64>,
 }
 
-/// The effective reasoning settings for one resolved model.
+/// What the config says about one resolved model: its reasoning levels and its
+/// context window.
+///
+/// Both are read once per resolution and travel together everywhere a model is
+/// resolved (start, switch, reload, child), which is why the window rides here
+/// rather than in a second profile type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReasoningProfile {
     /// Levels the model accepts, in declared order.
     pub supported: Vec<ReasoningEffort>,
     /// Configured default for the model, if any.
     pub default: Option<ReasoningEffort>,
+    /// The model's context window in tokens, when the config states it. There
+    /// is no built-in guess: an unstated window is unknown.
+    pub context_window: Option<u64>,
 }
 
 impl ReasoningProfile {
@@ -574,6 +589,9 @@ pub struct Config {
     pub logging: LoggingConfig,
     /// User-only project-trust preferences.
     pub trust: TrustConfig,
+    /// The context windows the models.dev cache knows, read from the servo home.
+    /// It only fills in a model whose `context_window` the config leaves unset.
+    pub context_windows: ContextWindows,
     /// User-only answers for sessions with nobody to ask.
     pub permissions: PermissionsConfig,
 }
@@ -586,6 +604,27 @@ impl Config {
     #[must_use]
     pub fn model_selector(&self) -> String {
         format!("{}/{}", self.model.provider, self.model.id)
+    }
+
+    /// The context window the config itself states for `model`, leaving out what
+    /// the models.dev cache would fill in.
+    #[must_use]
+    pub fn configured_context_window(&self, model: &ResolvedModel) -> Option<u64> {
+        self.providers
+            .get(&model.provider)?
+            .models
+            .get(&model.id)?
+            .context_window
+    }
+
+    /// The model a role resolved to, as `provider/model`.
+    #[must_use]
+    pub fn role_selector(&self, role: servo_agent_sdk::ModelRole) -> String {
+        let model = match role {
+            servo_agent_sdk::ModelRole::Default => &self.model_roles.default,
+            servo_agent_sdk::ModelRole::Summarizer => &self.model_roles.summarizer,
+        };
+        format!("{}/{}", model.provider, model.id)
     }
 
     /// Resolve a model named after the session started, e.g. by `/model` or
@@ -625,8 +664,12 @@ impl Config {
     /// The effective reasoning capability and default for `model`.
     #[must_use]
     pub fn reasoning_profile(&self, model: &ResolvedModel) -> ReasoningProfile {
+        let cataloged = || self.context_windows.lookup(&model.provider, &model.id);
         let Some(provider) = self.providers.get(&model.provider) else {
-            return ReasoningProfile::default();
+            return ReasoningProfile {
+                context_window: cataloged(),
+                ..ReasoningProfile::default()
+            };
         };
         let profile = provider.models.get(&model.id);
         let supported = profile
@@ -636,7 +679,15 @@ impl Config {
             .map(|reasoning| reasoning.efforts.clone())
             .unwrap_or_default();
         let default = profile.and_then(|profile| profile.default_reasoning_effort.clone());
-        ReasoningProfile { supported, default }
+        // The config states the window; the cache only fills a gap it leaves.
+        let context_window = profile
+            .and_then(|profile| profile.context_window)
+            .or_else(cataloged);
+        ReasoningProfile {
+            supported,
+            default,
+            context_window,
+        }
     }
 
     /// Every environment variable a provider named as its key, sorted and deduped.
@@ -1011,6 +1062,10 @@ pub fn load_with_report(
             telemetry: settings.telemetry,
             logging: settings.logging,
             trust: settings.trust,
+            context_windows: sources
+                .servo_home()
+                .map(|home| ContextWindows::load(&ContextWindows::cache_path(&home)))
+                .unwrap_or_default(),
             permissions: settings.permissions,
         },
         layers.skipped,
@@ -1698,6 +1753,195 @@ mod tests {
         assert_eq!(
             profile.default.as_ref().map(ReasoningEffort::as_str),
             Some("high")
+        );
+    }
+
+    /// A child asks the role its spec names: the summarizer when the config sets one,
+    /// and the default model when it does not, which is what "falls back" means.
+    #[test]
+    fn a_role_resolves_to_the_model_the_config_gives_it_or_the_default() {
+        let set = config_from(json!({
+            "model": {"default": "openai/gpt-5", "summarizer": "openai/gpt-5-mini"},
+            "providers": {"openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "K"}}
+        }))
+        .expect("loads");
+        assert_eq!(
+            set.role_selector(servo_agent_sdk::ModelRole::Summarizer),
+            "openai/gpt-5-mini"
+        );
+        assert_eq!(
+            set.role_selector(servo_agent_sdk::ModelRole::Default),
+            "openai/gpt-5"
+        );
+
+        let unset = config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {"openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "K"}}
+        }))
+        .expect("loads");
+        assert_eq!(
+            unset.role_selector(servo_agent_sdk::ModelRole::Summarizer),
+            "openai/gpt-5",
+            "an unset summarizer is the default model"
+        );
+    }
+
+    const CATALOG: &str = r#"{"openai": {"models": {"gpt-5": {"limit": {"context": 400000}}}}}"#;
+
+    /// The cache fills a window the config leaves unset, and the config wins when
+    /// it states one, whatever the cache says.
+    #[test]
+    fn the_catalog_fills_an_unset_window_and_the_config_wins_over_it() {
+        let mut unset = config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {"openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "K"}}
+        }))
+        .expect("loads");
+        assert_eq!(unset.reasoning_profile(&unset.model).context_window, None);
+
+        unset.context_windows = ContextWindows::from_catalog(CATALOG, 1).unwrap();
+        assert_eq!(
+            unset.reasoning_profile(&unset.model).context_window,
+            Some(400_000)
+        );
+
+        let mut stated = window_config(json!(123_000)).expect("loads");
+        stated.context_windows = ContextWindows::from_catalog(CATALOG, 1).unwrap();
+        assert_eq!(
+            stated.reasoning_profile(&stated.model).context_window,
+            Some(123_000)
+        );
+    }
+
+    /// The cache is read from the servo home when a config loads, and a home with
+    /// none, or a cache that is not one, leaves every window to the config.
+    #[test]
+    fn a_config_reads_the_cache_under_the_servo_home() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &json!({
+                    "model": {"default": "openai/gpt-5"},
+                    "providers": {"openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "K"}}
+                })
+                .to_string(),
+            ),
+            ("servo/cache/models-dev.json", ""),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk-test")
+            .with_env(
+                "SERVO_HOME",
+                dir.path().join("servo").to_str().expect("utf-8"),
+            );
+        let corrupt = load(&sources, None).expect("loads");
+        assert_eq!(
+            corrupt.reasoning_profile(&corrupt.model).context_window,
+            None
+        );
+
+        ContextWindows::from_catalog(CATALOG, 1)
+            .unwrap()
+            .save(&ContextWindows::cache_path(&dir.path().join("servo")))
+            .unwrap();
+        let cached = load(&sources, None).expect("loads");
+        assert_eq!(
+            cached.reasoning_profile(&cached.model).context_window,
+            Some(400_000)
+        );
+    }
+
+    fn window_config(window: serde_json::Value) -> Result<Config, ConfigError> {
+        config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {
+                "openai": {
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key_env": "K",
+                    "models": {"gpt-5": {"context_window": window}}
+                }
+            }
+        }))
+    }
+
+    #[test]
+    fn the_configured_window_is_the_one_the_config_states_and_not_the_catalogs() {
+        let mut stated = window_config(json!(123_000)).expect("loads");
+        stated.context_windows = ContextWindows::from_catalog(CATALOG, 1).unwrap();
+        assert_eq!(
+            stated.configured_context_window(&stated.model),
+            Some(123_000)
+        );
+
+        let mut unset = config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {"openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "K"}}
+        }))
+        .expect("loads");
+        unset.context_windows = ContextWindows::from_catalog(CATALOG, 1).unwrap();
+        assert_eq!(
+            unset.reasoning_profile(&unset.model).context_window,
+            Some(400_000),
+            "the catalog fills the profile"
+        );
+        assert_eq!(unset.configured_context_window(&unset.model), None);
+    }
+
+    #[test]
+    fn a_models_context_window_reaches_its_profile() {
+        let config = window_config(json!(200_000)).expect("loads");
+        let profile = config.reasoning_profile(&config.model);
+        assert_eq!(profile.context_window, Some(200_000));
+    }
+
+    #[test]
+    fn a_model_with_no_context_window_has_none_rather_than_a_guess() {
+        let config = config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {"openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "K"}}
+        }))
+        .expect("loads");
+        assert_eq!(config.reasoning_profile(&config.model).context_window, None);
+    }
+
+    #[test]
+    fn a_context_window_must_be_a_positive_whole_number() {
+        for bad in [json!(0), json!(-5), json!(1.5), json!("200k"), json!(true)] {
+            let error = window_config(bad.clone()).expect_err("an unusable window is refused");
+            let said = format!("{} {}", error.problem(), error.hint());
+            assert!(
+                said.contains("providers.openai.models.gpt-5.context_window")
+                    && said.contains("whole number"),
+                "{bad}: {said}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_project_cannot_set_a_context_window() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &json!({
+                    "model": {"default": "openai/gpt-5"},
+                    "providers": {"openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "K"}}
+                })
+                .to_string(),
+            ),
+            (
+                ".servo.json",
+                &json!({"providers": {"openai": {"models": {"gpt-5": {"context_window": 1}}}}})
+                    .to_string(),
+            ),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk-test");
+        let error = load(&sources, None).expect_err("project model profiles are forbidden");
+        assert_eq!(
+            error.problem(),
+            "sets providers.openai.models.gpt-5.context_window, which only user config may set"
         );
     }
 

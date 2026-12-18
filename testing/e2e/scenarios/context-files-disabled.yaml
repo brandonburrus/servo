@@ -1,0 +1,27 @@
+# Turning the context_files plugin off removes the prompt blocks and the hooks
+# together: the repository's files never reach the model.
+reply:
+  - assert:
+      body_not: "ROOT-MARKER|ALWAYS-RULE-MARKER|Repository context files"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "cat sub/x.rs"
+          description: "Read the file"
+  - assert:
+      last_tool_result: "(?s)\\Aexit=0[^<]*\\z"
+    text: "nothing attached"
+actions:
+  - run: ["run", "--bash-verbosity", "output", "read the file"]
+    write:
+      .servo/config.json: |
+        { "context_files": { "disabled": true } }
+      AGENTS.md: "ROOT-MARKER use tabs\n"
+      sub/AGENTS.md: "SUB-MARKER sub rules\n"
+      sub/x.rs: "fn main() {}\n"
+      .cursor/rules/always.mdc: "---\nalwaysApply: true\n---\nALWAYS-RULE-MARKER\n"
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+      stdout_contains: ["nothing attached"]

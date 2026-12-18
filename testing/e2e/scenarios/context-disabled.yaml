@@ -1,0 +1,29 @@
+# The context plugin is removable. Turning it off is not refused even though its
+# policy is the one a session uses, and a build without it has no `context`
+# command, no index line for it, and no meter on tool results.
+reply:
+  - assert:
+      body_not: "Use when the context window approaches"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "context usage || echo 'no context command'"
+          description: "Try the context command"
+  - assert:
+      last_tool_result: "no context command"
+      body_not: "\\[context [0-9]"
+    text: "there is no context command"
+actions:
+  - run: ["plugin", "disable", "context", "--json"]
+  - run: ["run", "--json", "check the context"]
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"id":"context"'
+        - '"enabled":false'
+        - '"changed":true'
+    - exit: 0
+      stdout_contains:
+        - there is no context command

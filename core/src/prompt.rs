@@ -571,7 +571,7 @@ mod tests {
 
     #[test]
     fn a_contribution_above_the_index_renders_before_the_closing_line() {
-        let contributions = with_base(registry("agents-md", vec![Stub::text("root", 150)]));
+        let contributions = with_base(registry("agents_md", vec![Stub::text("root", 150)]));
         let prompt = render(
             &env(),
             &contributions,

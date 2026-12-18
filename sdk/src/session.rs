@@ -17,9 +17,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::context::ContextInfo;
 use crate::protocol::{
-    ApprovalDecision, ApprovalId, ApprovalPolicy, Event, SessionId, SessionSnapshot, TurnId,
-    TurnReason,
+    ApprovalDecision, ApprovalId, ApprovalPolicy, ContextEdit, Event, SessionId, SessionSnapshot,
+    TurnId, TurnReason,
 };
 use async_trait::async_trait;
 use futures::stream::BoxStream;
@@ -60,6 +61,30 @@ impl CommandFilter {
     }
 }
 
+/// Which of the configured model roles a child asks, when its spec names no model.
+///
+/// A role is the config's own: `model.summarizer` is the model for summarizing,
+/// and falls back to the default role when the config does not set one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModelRole {
+    /// The model the spawning session asks.
+    #[default]
+    Default,
+    /// The `model.summarizer` role.
+    Summarizer,
+}
+
+impl ModelRole {
+    /// The name the config and the log spell the role with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Summarizer => "summarizer",
+        }
+    }
+}
+
 /// What a plugin asks for when it starts a session of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChildSpec {
@@ -72,6 +97,12 @@ pub struct ChildSpec {
     /// The model the child asks, when it is not the one this session uses. The
     /// name is the `provider/model` form config uses.
     pub model: Option<String>,
+    /// The configured role the child's model comes from when `model` names none.
+    pub model_role: ModelRole,
+    /// Whether the child is offered no tool at all, and refuses any call it makes
+    /// anyway. A filter hides plugin commands; this also withholds the shell, for a
+    /// child that reads untrusted text and must never run what it reads.
+    pub no_tools: bool,
     /// Which commands the child may see and run.
     pub commands: CommandFilter,
     /// The directory the child works in, when it is not the parent's.
@@ -90,6 +121,8 @@ impl ChildSpec {
             task: task.into(),
             system_prompt: None,
             model: None,
+            model_role: ModelRole::Default,
+            no_tools: false,
             commands: CommandFilter::All,
             cwd: None,
             max_depth: DEFAULT_MAX_DEPTH,
@@ -107,6 +140,23 @@ impl ChildSpec {
     #[must_use]
     pub fn with_model(mut self, model: impl Into<String>) -> Self {
         self.model = Some(model.into());
+        self
+    }
+
+    /// Ask the child's turns of a configured role rather than the spawning
+    /// session's model. A `with_model` still outranks it.
+    #[must_use]
+    pub fn with_model_role(mut self, role: ModelRole) -> Self {
+        self.model_role = role;
+        self
+    }
+
+    /// Offer the child no tool: its requests carry none, and a call it makes
+    /// anyway is answered with a refusal and never runs. The session still has its
+    /// one `bash` tool; the child is simply not given it.
+    #[must_use]
+    pub fn without_tools(mut self) -> Self {
+        self.no_tools = true;
         self
     }
 
@@ -282,6 +332,42 @@ pub trait SessionHandle: Send + Sync {
     /// session on the model it was using.
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
 
+    /// What the session's context holds: the messages an edit can name, how many
+    /// tokens the last request used, the model's limit, and the edits so far.
+    ///
+    /// A command running inside the session can ask this of it, which `snapshot`
+    /// refuses. A handle that cannot say, such as a child's, answers with an
+    /// error.
+    async fn context(&self) -> Result<ContextInfo> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot report its context".to_owned(),
+        ))
+    }
+
+    /// Change what the model is shown of the transcript, by committing a
+    /// `context.edit`. The log keeps every message.
+    ///
+    /// An edit naming no message, a message the session does not hold, or a
+    /// summary with no text is refused and commits nothing; the next request
+    /// carries an accepted one.
+    async fn edit_context(&self, _edit: ContextEdit) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot edit its context".to_owned(),
+        ))
+    }
+
+    /// The messages `ids` name, as text a model can read: each with its id and
+    /// role, and for an assistant message the calls it made and their results.
+    ///
+    /// This is what a plugin that summarizes context reads, since `context` reports
+    /// sizes and not content. Long results are shortened. A handle that cannot say
+    /// answers with an error.
+    async fn context_text(&self, _ids: &[crate::protocol::MsgId]) -> Result<String> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot read its context".to_owned(),
+        ))
+    }
+
     /// Explicitly reload config, plugins, the prompt, and session wiring for
     /// later turns.
     ///
@@ -407,6 +493,18 @@ pub struct ModelInfo {
     pub api: String,
 }
 
+/// How the child's first turn ended, which says whether its reply can be trusted
+/// to be all of what it meant to say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplyEnd {
+    /// The model finished its answer.
+    Complete,
+    /// The model hit its output token limit: the reply is cut off mid-thought.
+    Truncated,
+    /// The turn was interrupted or stopped: the reply is whatever had arrived.
+    Interrupted,
+}
+
 /// A child session, and what it answered when it was started.
 #[derive(Clone)]
 pub struct Spawned {
@@ -414,6 +512,8 @@ pub struct Spawned {
     pub session: Arc<dyn SessionHandle>,
     /// The child's reply to [`ChildSpec::task`].
     pub reply: String,
+    /// Whether that reply is the whole answer.
+    pub end: ReplyEnd,
 }
 
 impl fmt::Debug for Spawned {
@@ -421,6 +521,7 @@ impl fmt::Debug for Spawned {
         f.debug_struct("Spawned")
             .field("session", &self.session)
             .field("reply", &self.reply)
+            .field("end", &self.end)
             .finish()
     }
 }
@@ -462,6 +563,28 @@ mod tests {
         let filter = CommandFilter::Except(vec!["job".to_owned()]);
         assert!(!filter.allows("job"));
         assert!(filter.allows("hello"));
+    }
+
+    #[test]
+    fn a_child_spec_asks_the_default_role_until_told_otherwise() {
+        let spec = ChildSpec::new("summarize this");
+        assert_eq!(spec.model_role, ModelRole::Default);
+        let summarizer = spec.with_model_role(ModelRole::Summarizer);
+        assert_eq!(summarizer.model_role, ModelRole::Summarizer);
+        assert_eq!(summarizer.model, None, "a role is not a named model");
+    }
+
+    #[test]
+    fn a_child_spec_offers_tools_until_told_not_to() {
+        let spec = ChildSpec::new("read this");
+        assert!(!spec.no_tools);
+        let bare = spec.without_tools();
+        assert!(bare.no_tools);
+        assert_eq!(
+            bare.commands,
+            CommandFilter::All,
+            "the filter is a separate wish"
+        );
     }
 
     #[test]

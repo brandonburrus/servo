@@ -57,6 +57,36 @@ fn the_output_level_puts_what_came_back_under_the_command() {
 }
 
 #[test]
+fn the_model_drops_and_pins_its_own_context_and_a_resume_shows_the_same_view() {
+    common::run("context");
+}
+
+#[test]
+fn the_meter_speaks_once_when_the_window_reaches_half_full() {
+    common::run("context-meter");
+}
+
+#[test]
+fn the_meter_becomes_a_warning_naming_the_command_when_the_window_is_nearly_full() {
+    common::run("context-warning");
+}
+
+#[test]
+fn a_build_without_the_context_plugin_has_no_context_command_or_meter() {
+    common::run("context-disabled");
+}
+
+#[test]
+fn the_compaction_plugin_lists_what_it_installs_and_checks_its_settings() {
+    common::run("compaction");
+}
+
+#[test]
+fn the_compaction_plugin_can_be_turned_off_and_the_build_still_runs() {
+    common::run("compaction-disabled");
+}
+
+#[test]
 fn a_session_killed_mid_command_resumes_where_it_stopped() {
     common::run("resume");
 }
@@ -203,6 +233,21 @@ fn the_reasoning_level_is_sent_overridden_carried_and_refused() {
 #[test]
 fn a_model_with_no_reasoning_levels_is_sent_none_and_refuses_one() {
     common::run("reasoning-unsupported");
+}
+
+#[test]
+fn context_files_reach_the_prompt_and_nested_ones_attach_once() {
+    common::run("context-files");
+}
+
+#[test]
+fn disabling_the_context_files_plugin_keeps_the_repository_out_of_the_prompt() {
+    common::run("context-files-disabled");
+}
+
+#[test]
+fn a_resumed_session_does_not_attach_a_context_file_its_transcript_already_shows() {
+    common::run("context-files-resume");
 }
 
 // Sandbox refusals are read from the macOS log, so these need the real thing.

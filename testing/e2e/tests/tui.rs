@@ -90,6 +90,8 @@ impl Surface {
         command.env("SERVO_BASE_URL", mock.base_url());
         command.env("SERVO_API_KEY_ENV", "MOCK_API_KEY");
         command.env("MOCK_API_KEY", "scenario-key");
+        // No test reaches models.dev: a model the config gives no window is unknown.
+        command.env("SERVO_MODELS_DEV_URL", "");
         env(&mut command);
         for arg in args {
             command.arg(*arg);
@@ -1184,6 +1186,342 @@ fn a_reload_without_the_redactor_keeps_the_key_out_of_the_session_and_its_childr
     for log in &logs {
         assert!(!log.contains("scenario-key"), "{log}");
     }
+}
+
+/// A scripted reply that says `text` and asserts nothing about the request.
+fn says(text: &str) -> Reply {
+    asserting(text, Assert::default())
+}
+
+/// A scripted reply that says `text` once the request satisfies `assert`.
+fn asserting(text: &str, assert: Assert) -> Reply {
+    Reply {
+        assert,
+        text: Some(text.to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    }
+}
+
+/// A request body that must carry `present` and must not carry `absent`.
+fn body(present: &str, absent: Option<&str>) -> Assert {
+    Assert {
+        body: Some(present.to_owned()),
+        body_not: absent.map(str::to_owned),
+        ..Assert::default()
+    }
+}
+
+/// The user config the compaction scenarios share: the mock's model has a window of
+/// two tokens, and the mock reports one token for every request.
+fn compaction_config(home: &Path, compaction: &str) {
+    std::fs::create_dir_all(home.join(".servo")).expect("a servo home");
+    std::fs::write(
+        home.join(".servo/config.json"),
+        format!(
+            r#"{{"compaction": {compaction},
+                "providers": {{"mock": {{"models": {{"scenario": {{"context_window": 2}}}}}}}}}}"#
+        ),
+    )
+    .expect("a user config");
+}
+
+/// What the session a person started logged: the one at depth 0, whatever children
+/// it started beside it.
+fn session_log(home: &Path) -> String {
+    let root = home.join(".servo/sessions");
+    let logs: Vec<String> = std::fs::read_dir(&root)
+        .unwrap_or_else(|error| panic!("reading {}: {error}", root.display()))
+        .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path().join("events.jsonl")).ok())
+        .filter(|log| log.contains(r#""type":"session.created""#) && log.contains(r#""depth":0"#))
+        .collect();
+    assert_eq!(logs.len(), 1, "one session at depth 0");
+    logs.into_iter().next().expect("one log")
+}
+
+/// Every log under the store, children's included: for a check that nothing was
+/// committed anywhere.
+fn session_log_with_children(home: &Path) -> String {
+    let root = home.join(".servo/sessions");
+    std::fs::read_dir(&root)
+        .unwrap_or_else(|error| panic!("reading {}: {error}", root.display()))
+        .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path().join("events.jsonl")).ok())
+        .collect()
+}
+
+/// Say `line`, wait for the model's `answer`, and for the surface to settle.
+fn turn(surface: &mut Surface, line: &str, answer: &str) {
+    surface.type_at(&format!("{line}\r"));
+    surface.wait_for(answer);
+    surface.wait_for(SETTLED);
+}
+
+/// With `compaction.auto` on, the turn after the last reply nears the window starts
+/// by summarizing everything before the previous turn, and the model is sent the
+/// summary in its place. The summarizer is a child on the same endpoint here.
+#[test]
+fn a_session_near_its_window_compacts_before_its_next_turn() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    compaction_config(
+        scratch.path(),
+        r#"{"auto": true, "auto_threshold_percent": 50}"#,
+    );
+    let mock = Mock::start(vec![
+        says("first answer"),
+        says("second answer"),
+        // The summarizer's own request: it is told the first exchange and only that,
+        // and it is offered no tool to run anything with.
+        asserting(
+            "the summary of the first exchange",
+            Assert {
+                tools: Some(false),
+                ..body("first question", Some("second question"))
+            },
+        ),
+        // The third turn's request: the summary stands where the first exchange was.
+        asserting(
+            "third answer",
+            body("the summary of the first exchange", Some("first answer")),
+        ),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    turn(&mut surface, "first question", "first answer");
+    turn(&mut surface, "second question", "second answer");
+    turn(&mut surface, "third question", "third answer");
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    assert_eq!(mock.received(), 4);
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    let log = session_log(scratch.path());
+    assert!(log.contains(r#""type":"context.edit""#), "{log}");
+    assert!(log.contains(r#""op":"summarize""#), "{log}");
+    assert!(
+        log.contains("compacted 2 messages"),
+        "the person is told: {log}"
+    );
+    assert!(log.contains(r#""model_role":"summarizer""#), "{log}");
+    assert!(
+        log.contains("first answer"),
+        "the log keeps what the model no longer sees"
+    );
+}
+
+/// `/compact` summarizes on request even with `auto` off, reports what it did, and
+/// says there is nothing to do the second time.
+#[test]
+fn compact_summarizes_on_request_and_then_has_nothing_left_to_do() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    compaction_config(scratch.path(), "{}");
+    let mock = Mock::start(vec![
+        says("first answer"),
+        says("second answer"),
+        says("the summary of the first exchange"),
+        asserting(
+            "third answer",
+            body("the summary of the first exchange", Some("first answer")),
+        ),
+        says("fourth answer"),
+        // The second compaction is told the first summary and what came after it, and
+        // is not shown the messages the first summary already stands for. That is the
+        // second question onward; the first exchange is only in the summary.
+        asserting(
+            "the one summary of everything",
+            body("earlier summary", Some("first question")),
+        ),
+        // Afterwards the model is sent that one summary and not the first.
+        asserting(
+            "fifth answer",
+            body(
+                "the one summary of everything",
+                Some("the summary of the first exchange"),
+            ),
+        ),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "first question", "first answer");
+    turn(&mut surface, "second question", "second answer");
+
+    surface.type_at("/compact\r");
+    surface.wait_for("compacted 2 messages");
+    surface.type_at("/compact\r");
+    surface.wait_for("nothing to compact");
+    assert_eq!(mock.received(), 3, "the second /compact asked no model");
+
+    turn(&mut surface, "third question", "third answer");
+    turn(&mut surface, "fourth question", "fourth answer");
+    surface.type_at("/compact\r");
+    surface.wait_for("earlier summary)");
+    turn(&mut surface, "fifth question", "fifth answer");
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A summarizer that is slow to answer, so a key can land while `/compact` waits.
+fn slow_summary() -> Reply {
+    Reply {
+        delay_ms: 8_000,
+        ..says("the summary that arrives too late")
+    }
+}
+
+/// While `/compact` waits for the summarizer the surface still draws and still reads
+/// keys: `cancel` ends the wait, the summarizer's request is abandoned, nothing is
+/// committed, and the session carries on: the next turn still carries every message
+/// and a later `/compact` works.
+fn cancelling_compact_with(cancel: &str) {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    compaction_config(scratch.path(), "{}");
+    let mock = Mock::start(vec![
+        says("first answer"),
+        says("second answer"),
+        slow_summary(),
+        asserting("third answer", body("first answer", Some("xyz"))),
+        says("the summary of the first four messages"),
+        asserting(
+            "fourth answer",
+            body(
+                "the summary of the first four messages",
+                Some("first answer"),
+            ),
+        ),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "first question", "first answer");
+    turn(&mut surface, "second question", "second answer");
+
+    surface.type_at("/compact\r");
+    surface.wait_for("Esc cancels");
+    // Cancel once the summarizer's request is in flight, so what is abandoned is a
+    // request being waited on and not a command that has not asked anything yet.
+    let deadline = Instant::now() + PATIENCE;
+    while mock.received() < 3 {
+        assert!(Instant::now() < deadline, "the summarizer was never asked");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Other keys typed while it waits are ignored: they neither cancel it nor end up
+    // in the prompt of the next turn.
+    surface.type_at("xyz");
+    surface.type_at(cancel);
+    surface.wait_for("`/compact` was cancelled");
+    surface.wait_for(SETTLED);
+    assert_eq!(mock.received(), 3, "the summarizer had been asked");
+    assert!(
+        !session_log_with_children(scratch.path()).contains("context.edit"),
+        "a cancelled compaction commits nothing"
+    );
+
+    turn(&mut surface, "third question", "third answer");
+    surface.type_at("/compact\r");
+    surface.wait_for("compacted 4 messages");
+    turn(&mut surface, "fourth question", "fourth answer");
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+#[test]
+fn escape_cancels_a_compaction_while_it_waits_for_the_summarizer() {
+    cancelling_compact_with("\u{1b}");
+}
+
+#[test]
+fn ctrl_c_cancels_a_compaction_and_does_not_leave_the_surface() {
+    cancelling_compact_with("\u{3}");
+}
+
+/// A command that does not say it can be cancelled is run exactly as it always was:
+/// keys typed while it runs wait for it, and Esc is not taken for a cancel.
+#[test]
+fn a_command_that_cannot_be_cancelled_runs_to_the_end_whatever_is_typed() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start_fixture(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/fixture-slow\r");
+    surface.type_at("\u{1b}");
+    surface.wait_for("the slow fixture command finished");
+    surface.wait_for(SETTLED);
+    assert!(
+        !surface.screen.text().contains("was cancelled"),
+        "nothing was cancelled"
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A summarizer that fails costs nothing: `/compact` says so, the session is as it
+/// was, and the next turn still carries every message.
+#[test]
+fn a_failed_compaction_changes_nothing_and_says_so() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    compaction_config(scratch.path(), "{}");
+    let refused = Reply {
+        status: Some(400),
+        text: None,
+        ..says("")
+    };
+    let mock = Mock::start(vec![
+        says("first answer"),
+        says("second answer"),
+        refused,
+        asserting("third answer", body("first answer", None)),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "first question", "first answer");
+    turn(&mut surface, "second question", "second answer");
+
+    surface.type_at("/compact\r");
+    surface.wait_for("changed nothing");
+
+    turn(&mut surface, "third question", "third answer");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert!(!session_log(scratch.path()).contains("context.edit"));
+}
+
+/// A build with the plugin off never compacts, however full the context gets, and
+/// has no `/compact`.
+#[test]
+fn a_session_with_compaction_disabled_never_compacts() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    compaction_config(
+        scratch.path(),
+        r#"{"disabled": true, "auto": true, "auto_threshold_percent": 50}"#,
+    );
+    let mock = Mock::start(vec![
+        says("first answer"),
+        says("second answer"),
+        asserting("third answer", body("first answer", None)),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "first question", "first answer");
+    turn(&mut surface, "second question", "second answer");
+    turn(&mut surface, "third question", "third answer");
+
+    // Waiting for the word alone would match the line as typed, before the surface has
+    // tried to run it; the refusal is what says the command is not there.
+    surface.type_at("/compact\r");
+    surface.wait_for("there is no `/compact`");
+    assert_eq!(mock.received(), 3, "nothing summarized anything");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert!(!session_log(scratch.path()).contains("context.edit"));
 }
 
 /// Run `servo-fixture` headlessly with `home` as the user's home, against the

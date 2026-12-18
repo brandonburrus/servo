@@ -20,8 +20,8 @@ The terminal interface uses different keys depending on what has focus: the prom
 | `Backspace` | Delete the character before the cursor. |
 | `Delete` | Delete the character at the cursor. |
 | `Ctrl+W` | Delete the word before the cursor. |
-| `Esc` | Close the completion list if it is open. Otherwise interrupt a running turn, or collapse expanded output when idle. |
-| `Ctrl+C` | Interrupt a running turn. When idle, clear the draft, or exit Servo if the prompt is empty. |
+| `Esc` | Close the completion list if it is open. Otherwise interrupt a running turn, or collapse expanded output when idle. While a cancellable slash command such as `/compact` runs, cancel it. |
+| `Ctrl+C` | Interrupt a running turn. When idle, clear the draft, or exit Servo if the prompt is empty. While a cancellable slash command runs, cancel it instead of leaving. |
 
 ## Transcript
 

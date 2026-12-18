@@ -50,7 +50,10 @@ pub use admin::{
     PluginRuntimeView, PluginToggle,
 };
 pub use command::{Command, CommandIo, CommandSpec, Invocation};
-pub use context::{ContextPolicy, IDENTITY_CONTEXT_POLICY_ID, IdentityContextPolicy};
+pub use context::{
+    ContextEntry, ContextInfo, ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy,
+    IDENTITY_CONTEXT_POLICY_ID, IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
+};
 pub use error::{Error, Result};
 pub use executor::{
     ExecChild, Executor, ExecutorInfo, ExitStatus, Reaped, Signal, SpawnSpec, Stdin,
@@ -61,7 +64,7 @@ pub use frontend::{
 };
 pub use hooks::{
     BashCall, BashOutput, EndReason, Hook, HookEvent, HookOutcome, RegisteredHook, SessionCtx,
-    SessionState,
+    SessionState, WarnFn,
 };
 pub use manager::{
     CreateOpts, ListFilter, Listing, Opened, Presentation, ResumeOpts, ResumeTarget,
@@ -87,5 +90,6 @@ pub use sandbox::{
 pub use secrets::{Redaction, Redactor, SecretEntry, SecretStore, SecretValue, StreamRedaction};
 pub use session::{
     ApprovalReport, ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, Delivery, EventStream, ModelInfo,
-    ReasoningInfo, ReloadReport, SessionHandle, Spawned, StreamItem, TurnOutcome,
+    ModelRole, ReasoningInfo, ReloadReport, ReplyEnd, SessionHandle, Spawned, StreamItem,
+    TurnOutcome,
 };

@@ -28,6 +28,10 @@ pub struct Manifest {
     /// plugin's contributions against other plugins' and never reorders the static
     /// list the host loads.
     pub priority: i32,
+    /// How many seconds this plugin's hooks get before the host gives up on them,
+    /// when the plugin needs more than the host's default (a hook that waits on a
+    /// child session is one). `<id>.hook_timeout_s` in config still overrides it.
+    pub hook_timeout_s: Option<u64>,
 }
 
 impl Manifest {
@@ -43,16 +47,28 @@ impl Manifest {
             api_version: API_VERSION,
             description,
             priority: 0,
+            hook_timeout_s: None,
         }
     }
 
-    /// Whether `id` is a shape a manifest may use: `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`,
+    /// The same manifest, with hooks that get `seconds` before the host gives up
+    /// on them instead of the host's default.
+    #[must_use]
+    pub fn with_hook_timeout_s(mut self, seconds: u64) -> Self {
+        self.hook_timeout_s = Some(seconds);
+        self
+    }
+
+    /// Whether `id` is a shape a manifest may use: `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`,
     /// 2 to 32 characters.
     ///
-    /// Lower-case words joined by single hyphens, the whole thing starting with a
-    /// letter. The id is a top-level config key (`<id>`) and a directory name, so it
-    /// stays something a person can type on a command line without quoting it, and
-    /// hyphen-separated words keep it readable rather than a run of letters.
+    /// Lower-case words joined by single underscores, the whole thing starting with
+    /// a letter. The id is a top-level config key (`<id>`), and config keys are
+    /// underscore-separated everywhere else (`api_key_env`, `deny_behavior`), so a
+    /// plugin's own block reads like the rest of the file. Underscores also keep it
+    /// something a person can type on a command line without quoting it. Command
+    /// names, slash names, and frontend ids stay hyphenated: they are typed, not
+    /// configured.
     #[must_use]
     pub fn is_valid_id(id: &str) -> bool {
         if !(2..=32).contains(&id.len()) {
@@ -61,7 +77,7 @@ impl Manifest {
         if !id.starts_with(|c: char| c.is_ascii_lowercase()) {
             return false;
         }
-        id.split('-').all(|word| {
+        id.split('_').all(|word| {
             !word.is_empty()
                 && word
                     .bytes()
@@ -88,13 +104,23 @@ mod tests {
     }
 
     #[test]
+    fn a_manifest_declares_no_hook_timeout_unless_asked_to() {
+        let plain = Manifest::new("jobs", "0.0.0", "background jobs");
+        assert_eq!(plain.hook_timeout_s, None, "the host default applies");
+
+        let slow = plain.with_hook_timeout_s(120);
+        assert_eq!(slow.hook_timeout_s, Some(120));
+        assert_eq!(slow.id, "jobs", "the rest is untouched");
+    }
+
+    #[test]
     fn ids_are_lower_case_config_keys() {
         for good in [
             "core",
             "jobs",
-            "agents-md",
+            "context_files",
             "a1",
-            "abcdefghijklmnopqrstuvwxyz-12345",
+            "abcdefghijklmnopqrstuvwxyz_12345",
         ] {
             assert!(Manifest::is_valid_id(good), "{good} should be usable");
         }
@@ -102,13 +128,13 @@ mod tests {
             "",
             "a",
             "Core",
-            "agents_md",
-            "-jobs",
+            "agents-md",
+            "_jobs",
             "1jobs",
-            "jobs-",
-            "jobs--md",
+            "jobs_",
+            "jobs__md",
             "jobs md",
-            "abcdefghijklmnopqrstuvwxyz-123456",
+            "abcdefghijklmnopqrstuvwxyz_123456",
         ] {
             assert!(!Manifest::is_valid_id(bad), "{bad} should be refused");
         }

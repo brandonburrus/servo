@@ -258,11 +258,30 @@ fn extract_models(
                 ));
             }
         };
+        let context_window = match profile.get("context_window") {
+            None => None,
+            Some(Value::Number(number)) if number.as_u64().is_some_and(|tokens| tokens > 0) => {
+                number.as_u64()
+            }
+            Some(_) => {
+                return Err(located(
+                    origins,
+                    &append(&model_path, "context_window"),
+                    format!(
+                        "providers.{provider}.models.{id}.context_window must be a positive \
+                         whole number of tokens"
+                    ),
+                    "write the model's context window as a whole number of tokens, \
+                     such as 200000",
+                ));
+            }
+        };
         result.insert(
             id.clone(),
             ModelProfile {
                 default_reasoning_effort,
                 capabilities,
+                context_window,
             },
         );
     }

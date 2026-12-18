@@ -200,6 +200,8 @@ pub fn command_for(name: &str, cwd: &Path, base_url: &str) -> Command {
         .env("SERVO_MODEL", "mock/scenario")
         .env("SERVO_BASE_URL", base_url)
         .env("SERVO_API_KEY_ENV", API_KEY)
+        // No test reaches models.dev: a model the config gives no window is unknown.
+        .env("SERVO_MODELS_DEV_URL", "")
         .env(API_KEY, "scenario-key");
     command
 }

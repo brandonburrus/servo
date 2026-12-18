@@ -20,11 +20,15 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0008 | [Reconcile a command that outlives a killed Servo](0008-reconcile-an-orphaned-command.md) | Proposed | 2026-12-09 |
 | 0009 | [Record a reaped command in the log, and say so in the interrupted result](0009-record-a-reaped-command-in-the-log.md) | Proposed | 2026-12-09 |
 | 0010 | [Publish under the servo-agent prefix, with the SDK as one MIT crate](0010-publishable-crates.md) | Proposed, amended by 0013 | 2026-12-13 |
-| 0011 | [JSONC config with model roles, top-level plugin entries, and project trust boundaries](0011-config-shape-and-trust.md) | Proposed, amended by 0015, 0017 | 2026-12-13 |
+| 0011 | [JSONC config with model roles, top-level plugin entries, and project trust boundaries](0011-config-shape-and-trust.md) | Proposed, amended by 0015, 0017, 0019 | 2026-12-13 |
 | 0012 | [Publish crates from a GitHub Release with crates.io Trusted Publishing](0012-publish-releases-with-oidc.md) | Superseded by 0014 | 2026-12-14 |
-| 0013 | [Publish the secrets plugin as the fifth crate](0013-publish-the-secrets-plugin.md) | Proposed, amended by 0014, 0016 | 2026-12-16 |
+| 0013 | [Publish the secrets plugin as the fifth crate](0013-publish-the-secrets-plugin.md) | Proposed, amended by 0014, 0016, 0020, 0022 | 2026-12-16 |
 | 0014 | [Release locally with the release skill](0014-local-releases-with-the-release-skill.md) | Proposed, amended by 0016 | 2026-12-17 |
 | 0015 | [macOS containment uses the macos executor, narrowable project policy, and a loopback egress broker](0015-macos-containment-policy-and-egress.md) | Proposed | 2026-12-14 |
-| 0016 | [Publish the sandbox plugin as the sixth crate](0016-publish-the-sandbox-plugin.md) | Proposed | 2026-12-17 |
+| 0016 | [Publish the sandbox plugin as the sixth crate](0016-publish-the-sandbox-plugin.md) | Proposed, amended by 0020 | 2026-12-17 |
 | 0017 | [Project trust is a versioned user store keyed by canonical project root](0017-project-trust-store.md) | Proposed, amends 0011 | 2026-12-17 |
 | 0018 | [The executor detects denials, and the core tool path asks and reruns](0018-sandbox-escalation-in-the-tool-path.md) | Proposed, amends 0007, 0015 | 2026-12-17 |
+| 0019 | [Model-managed context is committed edits applied by an SDK policy, selected by manifest priority](0019-model-managed-context-by-edits-and-priority-selection.md) | Proposed | 2026-12-17 |
+| 0020 | [Publish the context and compaction plugins](0020-publish-the-context-and-compaction-plugins.md) | Proposed, amends 0013 | 2026-12-17 |
+| 0021 | [Config keys and plugin ids use underscores](0021-underscore-config-keys-and-plugin-ids.md) | Proposed, amends 0011 | 2026-12-17 |
+| 0022 | [Publish the context files plugin as the seventh crate](0022-publish-the-context-files-plugin.md) | Proposed, amends 0013, 0016, 0020 | 2026-12-17 |

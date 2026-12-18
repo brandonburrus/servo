@@ -35,13 +35,20 @@ plugin id.
 `stopped`), or `Deny { reason }` (refuses the tool call; the `tool.vetoed`
 event carries the plugin and reason).
 
-`SessionCtx` gives `session_id()`, `cwd()`, `plugin()`, and
+`SessionCtx` gives `session()` (the handle a command in the same session gets,
+when the host has one: `spawn`, `context`, `context_text`, and `edit_context`
+work from a hook; `ask` and the driving calls are refused), `warn(text)` (commits
+a `warning` event whose `code` is the plugin's id), `session_id()`, `cwd()`, `context_window()` (the context
+window of the model the session asks now, absent when
+`providers.<name>.models.<id>.context_window` is not set), `plugin()`, and
 `with_state::<T, R>(|state| …)` for per-session plugin state keyed by plugin id
 and type. The closure is synchronous; do not await inside it.
 
 An error, panic, or timeout in a hook disables all hooks owned by that plugin
 for the rest of the session, records `plugin.error`, and lets the turn continue
-as `Continue`. The timeout is `<plugin-id>.hook_timeout_s`, default 5 seconds.
+as `Continue`. The timeout is `<plugin-id>.hook_timeout_s`, default 5 seconds, or the plugin's own
+`Manifest::with_hook_timeout_s(seconds)` when its hooks need longer (the compaction
+plugin declares 120); the config key overrides it.
 
 A `/reload` keeps both: plugin state and disabled hooks belong to the session,
 not to the reloaded plugin set, and a plugin removed and added back finds the

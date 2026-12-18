@@ -8,7 +8,7 @@
 //! a surface renders what it subscribes to.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -18,7 +18,7 @@ use servo_agent_core::{
     BlobStore, ChildHost, Children, Config, CurrentSession, Dispatcher, Emitter, Endpoint,
     FANOUT_CAPACITY, Fanout, Hosting, Identity, KeySource, LockedDir, ModelSelector, OpenSession,
     ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningSelector, Session, SessionRefresh,
-    SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey,
+    SessionRefresher, SessionSettings, SessionStore, SharedContext, StoreError, StoredKey,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
 use servo_agent_sdk::{
@@ -516,6 +516,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // before the session's first turn writes the session's identity through this
     // rather than committing a link that comes before the record it belongs to.
     let identity = Identity::pending();
+    // What the session publishes about its context, which a command running in it
+    // reads because the session cannot be asked while the command runs.
+    let context = SharedContext::default();
     let posture = Arc::new(Mutex::new(None));
     let hosting = Hosting::new(open.meta().id.clone(), open.meta().depth, &workspace)
         // What this session hosts and the model it asks: every child of it
@@ -524,6 +527,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         .with_model(selector.clone())
         .with_reasoning(reasoning_selector.clone())
         .with_identity(identity.clone())
+        .with_context(context.clone())
         .with_redaction(redaction.clone())
         .with_posture(Arc::clone(&posture));
     let hosted_handle: Arc<dyn SessionHandle> = CurrentSession::handle(
@@ -618,7 +622,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         blobs: Some(blobs),
         dispatcher,
         hooks: prepared.plugins.hooks().to_vec(),
-        hook_timeouts: hook_timeouts(&prepared.config.plugins),
+        hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
     };
     let mut session = if resuming {
         Session::resume(
@@ -634,10 +638,22 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     } else {
         Session::start(settings, prompt, provider, shell, emitter)
     };
+    if let Some((url, path)) = models_dev_refresh(&prepared, std::time::SystemTime::now()) {
+        // Never awaited: a failure leaves the cache as it was and the window unknown.
+        tokio::spawn(async move {
+            let _ = servo_agent_core::refresh_models_dev(&url, &path, std::time::SystemTime::now())
+                .await;
+        });
+    }
     session.set_redaction(redaction);
     session.set_approvals(approval);
     session.share_model(&selector);
     session.share_reasoning(&reasoning_selector);
+    session.share_context(&context);
+    if resumed.as_ref().is_some_and(|resumed| resumed.no_tools) {
+        session.disable_tools();
+    }
+    session.set_session_handle(hosted_handle.clone());
     session.share_identity(&identity);
     session.set_context_policy(prepared.plugins.context_policy());
     let installed = Arc::new(Mutex::new(Installed::of(&prepared)));
@@ -823,7 +839,7 @@ impl SessionRefresher for CliRefresher {
             reasoning: prepared.config.reasoning_profile(&prepared.config.model),
             shell,
             hooks: prepared.plugins.hooks().to_vec(),
-            hook_timeouts: hook_timeouts(&prepared.config.plugins),
+            hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
             plugins: prepared.plugins.refs(),
             context_policy: prepared.plugins.context_policy(),
             providers: Some(Arc::new(prepared.providers())),
@@ -927,6 +943,49 @@ pub(crate) fn hook_timeouts(
         .collect()
 }
 
+/// The catalog to fetch and the cache file to write, when this session should ask
+/// models.dev for a fresher list of context windows.
+///
+/// Only a model whose window the config does not state needs it: a configured
+/// `context_window` wins and means no request. The fetch is skipped while the
+/// cache is fresh, within a day of the last attempt (a failed one included), when `SERVO_MODELS_DEV_URL` is empty, and, outside a release
+/// build's tests, when it is unset. What it fetches is read by the next session:
+/// this one never waits for it.
+pub(crate) fn models_dev_refresh(
+    prepared: &app::Prepared,
+    now: std::time::SystemTime,
+) -> Option<(String, PathBuf)> {
+    let url = match prepared.env.get(servo_agent_core::MODELS_DEV_URL_VARIABLE) {
+        Some(url) if url.is_empty() => return None,
+        Some(url) => url.clone(),
+        None if cfg!(test) => return None,
+        None => servo_agent_core::MODELS_DEV_URL.to_owned(),
+    };
+    // Only a window the config states is settled: one the cache supplies is the
+    // very thing a refresh keeps current.
+    let configured = prepared
+        .config
+        .configured_context_window(&prepared.config.model)
+        .is_some();
+    let path = servo_agent_core::ContextWindows::cache_path(prepared.home.as_deref()?);
+    let due = prepared
+        .config
+        .context_windows
+        .refresh_due(now, servo_agent_core::MODELS_DEV_MAX_AGE);
+    (!configured && due).then_some((url, path))
+}
+
+/// Each plugin's hook timeout: what its manifest declares, then what the config
+/// sets for it, so `<id>.hook_timeout_s` overrides a plugin's own default.
+pub(crate) fn effective_hook_timeouts(
+    plugins: &servo_agent_core::PluginSet,
+    settings: &BTreeMap<String, Map<String, Value>>,
+) -> BTreeMap<String, Duration> {
+    let mut timeouts = plugins.default_hook_timeouts();
+    timeouts.extend(hook_timeouts(settings));
+    timeouts
+}
+
 /// Start the socket a session's plugin commands answer on, when it hosts any.
 ///
 /// A session with no commands gets no socket and no `PATH` entry: there would be
@@ -968,7 +1027,10 @@ pub(crate) mod tests {
     use crate::args::Resume;
     use crate::plugins;
 
-    use super::{NO_SESSION, Request, build, hook_timeouts, lock, missing, scan, spec, workspace};
+    use super::{
+        NO_SESSION, Request, build, effective_hook_timeouts, hook_timeouts, lock, missing,
+        models_dev_refresh, scan, spec, workspace,
+    };
 
     fn id() -> SessionId {
         SessionId::from("20260101-120000-dead".to_owned())
@@ -1145,6 +1207,14 @@ pub(crate) mod tests {
     /// `session.created`: a session is only named on disk once it holds a
     /// message, so the record the resume reads is written here the way the first
     /// turn writes it.
+    /// Let the runtime drop the tasks a dropped build aborted, so the lock they
+    /// held is free.
+    async fn settle() {
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+    }
+
     async fn stored(dir: &std::path::Path) -> (SessionStore, SessionId) {
         stored_with(dir, CONFIG, None).await
     }
@@ -1162,6 +1232,9 @@ pub(crate) mod tests {
             .expect("a session");
         let id = built.session.id().clone();
         drop(built);
+        // The build hosts the `context` command, so it started a dispatcher whose
+        // accepting task still holds the session until the runtime has dropped it.
+        settle().await;
         let mut payload = created(&id);
         if let servo_agent_sdk::EventPayload::SessionCreated {
             reasoning_effort, ..
@@ -1598,6 +1671,125 @@ pub(crate) mod tests {
             workspace(None, &unreadable, "/accepted"),
             "/accepted",
             "a directory that has no spelling is not recorded lossily"
+        );
+    }
+
+    /// A window the cache supplies is the one a refresh keeps current, so a stale
+    /// cache that lists the model is still refreshed; and an attempt that failed
+    /// is not repeated by every session that starts within the day.
+    #[tokio::test]
+    async fn a_cached_window_is_still_refreshed_and_a_failed_attempt_is_not_repeated() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let url = "http://127.0.0.1:1/api.json";
+        let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
+        let mut prepared = prepared(dir.path());
+        prepared
+            .env
+            .insert("SERVO_MODELS_DEV_URL".to_owned(), url.to_owned());
+        prepared.config.context_windows = servo_agent_core::ContextWindows::from_catalog(
+            r#"{"openai": {"models": {"gpt-5": {"limit": {"context": 1000}}}}}"#,
+            10_000_000 - 90_000,
+        )
+        .expect("an old catalog");
+        assert_eq!(
+            prepared
+                .config
+                .reasoning_profile(&prepared.config.model)
+                .context_window,
+            Some(1000),
+            "the cache already gives the model a window"
+        );
+        let (_, path) = models_dev_refresh(&prepared, now).expect("refreshed anyway");
+
+        servo_agent_core::refresh_models_dev(url, &path, now)
+            .await
+            .expect_err("nothing listens there");
+        prepared.config.context_windows = servo_agent_core::ContextWindows::load(&path);
+
+        assert!(
+            models_dev_refresh(&prepared, now + Duration::from_secs(60)).is_none(),
+            "tried a minute ago"
+        );
+        assert!(
+            models_dev_refresh(&prepared, now + Duration::from_secs(2 * 24 * 3600)).is_some(),
+            "tried again two days later"
+        );
+    }
+
+    /// The compaction plugin waits on a child session, so its manifest asks for
+    /// longer than the host's default; a configured `hook_timeout_s` still wins, and
+    /// a plugin that says nothing has none.
+    #[test]
+    fn a_plugin_declared_hook_timeout_is_the_default_and_the_config_overrides_it() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let prepared = prepared(dir.path());
+
+        let defaults = effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins);
+        assert_eq!(defaults.get("compaction"), Some(&Duration::from_secs(120)));
+        assert_eq!(defaults.get("secrets"), None, "the host default applies");
+
+        let settings: BTreeMap<String, serde_json::Map<String, serde_json::Value>> =
+            serde_json::from_value(json!({"compaction": {"hook_timeout_s": 7}})).expect("settings");
+        let overridden = effective_hook_timeouts(&prepared.plugins, &settings);
+        assert_eq!(overridden.get("compaction"), Some(&Duration::from_secs(7)));
+    }
+
+    /// The catalog is fetched for a model nothing gives a window to, once the cache
+    /// is stale, and never for a model the config states, with the fetch turned off,
+    /// or while the cache is fresh.
+    #[test]
+    fn the_catalog_is_fetched_only_for_an_unknown_window_with_a_stale_cache() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let with_url = |mut prepared: crate::app::Prepared, url: &str| {
+            prepared
+                .env
+                .insert("SERVO_MODELS_DEV_URL".to_owned(), url.to_owned());
+            prepared
+        };
+        let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
+
+        let unknown = with_url(prepared(dir.path()), "http://catalog.test/api.json");
+        let (url, path) = models_dev_refresh(&unknown, now).expect("asked for");
+        assert_eq!(url, "http://catalog.test/api.json");
+        assert_eq!(path, dir.path().join("home/cache/models-dev.json"));
+
+        assert!(
+            models_dev_refresh(&prepared(dir.path()), now).is_none(),
+            "no variable means no fetch under test"
+        );
+        assert!(
+            models_dev_refresh(&with_url(prepared(dir.path()), ""), now).is_none(),
+            "an empty variable turns it off"
+        );
+
+        let stated = with_url(
+            prepared_with(
+                dir.path(),
+                r#"{
+                    "model": {"default": "openai/gpt-5"},
+                    "providers": {"openai": {
+                        "base_url": "https://api.example.test/v1",
+                        "api_key_env": "PATH",
+                        "models": {"gpt-5": {"context_window": 200000}}
+                    }}
+                }"#,
+            ),
+            "http://catalog.test/api.json",
+        );
+        assert!(
+            models_dev_refresh(&stated, now).is_none(),
+            "the config wins"
+        );
+
+        let mut fresh = with_url(prepared(dir.path()), "http://catalog.test/api.json");
+        fresh.config.context_windows = servo_agent_core::ContextWindows::from_catalog(
+            r#"{"other": {"models": {"m": {"limit": {"context": 1000}}}}}"#,
+            10_000_000 - 60,
+        )
+        .expect("a catalog");
+        assert!(
+            models_dev_refresh(&fresh, now).is_none(),
+            "a fresh cache is not asked again, even for a model it does not list"
         );
     }
 

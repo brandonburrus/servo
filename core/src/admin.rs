@@ -212,19 +212,6 @@ fn refuse_disable(
             ),
         ));
     }
-    if let Some(policy) = contributions.context_policies().iter().find(|policy| {
-        policy.plugin == id && runtime.context_policy.as_deref() == Some(policy.policy.id())
-    }) {
-        return Err(PluginError::new(
-            format!(
-                "the `{id}` plugin provides the context policy `{}`, which this session is using",
-                policy.policy.id()
-            ),
-            format!(
-                "another context policy cannot be selected by config in this build; keep `{id}` enabled"
-            ),
-        ));
-    }
     if let Some(key) = stored_key
         && let Some(store) = contributions
             .secret_stores()
@@ -870,7 +857,6 @@ mod tests {
             runtime(Some("alpha-frontend"), None, None, None),
             runtime(None, Some("alpha_api"), None, None),
             runtime(None, None, Some("alpha_mode"), None),
-            runtime(None, None, None, Some("alpha_policy")),
         ] {
             let refused = refuse_disable(&set, "alpha", &["core"], &view, None).unwrap_err();
             assert!(
@@ -882,6 +868,19 @@ mod tests {
                 "the hint names what to change: {refused}"
             );
         }
+        // A context policy is not held: the host falls back to the next one, so
+        // turning off the plugin that supplies the policy in use loses a feature
+        // and never leaves the session without a view.
+        assert!(
+            refuse_disable(
+                &set,
+                "alpha",
+                &["core"],
+                &runtime(None, None, None, Some("alpha_policy")),
+                None
+            )
+            .is_ok()
+        );
         // A view naming something else does not block alpha.
         let other = runtime(
             Some("headless"),
@@ -1098,7 +1097,7 @@ mod tests {
         assert_eq!(view.active_frontend.as_deref(), Some("headless"));
         assert_eq!(view.provider_api.as_deref(), Some("alpha_api"));
         assert_eq!(view.executor.as_deref(), Some("alpha_mode"));
-        assert_eq!(view.context_policy.as_deref(), Some("identity"));
+        assert_eq!(view.context_policy.as_deref(), Some("alpha_policy"));
         let none = runtime_view_parts(None, None, &set, None);
         assert!(
             none.active_frontend.is_none()
@@ -1125,7 +1124,7 @@ mod tests {
             Some(crate::config::default_sandbox_mode())
         );
         assert_eq!(view.active_frontend.as_deref(), Some("headless"));
-        assert_eq!(view.context_policy.as_deref(), Some("identity"));
+        assert_eq!(view.context_policy.as_deref(), Some("alpha_policy"));
     }
 
     #[test]
