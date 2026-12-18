@@ -2,6 +2,11 @@
 
 ## 2026-12-18
 
+- Drew loaded skills as one row in the terminal (`F49`, `S462`): the turn a skill's
+  slash command sends now opens with a `<skill name="...">` tag and shows as
+  `Loaded 1 skill: <name>`, as does a successful `skill load <name>` the model
+  runs, and a condensed group says `Thought for 10.0s, ran 4 commands, loaded 2
+  skills`. The model still receives the whole skill.
 - Fixed warnings from `/new` and `/resume` showing as plain output (`F49`, `S461`):
   a command gives warnings through the new `FrontendServices::warn`, which the TUI
   draws as a warning note, and the skipped-session text is bare so the surface adds

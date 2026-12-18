@@ -26,8 +26,8 @@ use ratatui::widgets::Paragraph;
 
 use crate::ansi;
 use crate::app::{
-    App, Block, NoteKind, Status, Tool, ToolState, Unit, carried_thought, group_normal_start,
-    group_summary_stats, unit_expandable, units,
+    App, Block, NoteKind, Status, Summary, Tool, ToolState, Unit, carried_thought,
+    group_normal_start, group_summary_stats, unit_expandable, units,
 };
 use crate::menu::Menu;
 use crate::palette_style::PaletteStyle;
@@ -1386,23 +1386,38 @@ fn group_summary_text(
     turn_start: usize,
     unit: Unit,
 ) -> Option<String> {
-    group_summary_stats(blocks, busy, turn_start, unit)
-        .map(|(thought, commands)| summary_text(thought, commands))
+    group_summary_stats(blocks, busy, turn_start, unit).map(summary_text)
 }
 
-/// The one line a folded work group leaves behind.
-fn summary_text(thought: Option<Duration>, commands: usize) -> String {
-    let commands = match commands {
+/// The one line a folded work group leaves behind: what was thought, what was run,
+/// and what was loaded, naming only the parts there were.
+///
+/// Two parts are joined with `and` and three run on as a list, so a group that
+/// thought, ran commands, and loaded skills reads `Thought for 10s, ran 4
+/// commands, loaded 2 skills`.
+fn summary_text(summary: Summary) -> String {
+    let count = |count: usize, one: &str, many: &str| match count {
         0 => None,
-        1 => Some("1 command".to_owned()),
-        count => Some(format!("{count} commands")),
+        1 => Some(format!("1 {one}")),
+        count => Some(format!("{count} {many}")),
     };
-    let thought = thought.map(|wait| format!("Thought for {}", elapsed(wait.as_millis() as u64)));
-    match (thought, commands) {
-        (Some(thought), Some(commands)) => format!("{thought} and ran {commands}"),
-        (Some(thought), None) => thought,
-        (None, Some(commands)) => format!("Ran {commands}"),
-        (None, None) => String::new(),
+    let mut parts: Vec<String> = Vec::new();
+    let thought = summary
+        .thought
+        .map(|wait| format!("Thought for {}", elapsed(wait.as_millis() as u64)));
+    let has_thought = thought.is_some();
+    parts.extend(thought);
+    parts.extend(count(summary.commands, "command", "commands").map(|said| format!("ran {said}")));
+    parts.extend(count(summary.skills, "skill", "skills").map(|said| format!("loaded {said}")));
+    // A sentence starts with a capital, and the thought already has one.
+    if !has_thought && let Some(first) = parts.first_mut() {
+        first.get_mut(..1).map(str::make_ascii_uppercase);
+    }
+    match parts.as_slice() {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first, second] => format!("{first} and {second}"),
+        _ => parts.join(", "),
     }
 }
 
@@ -2463,12 +2478,45 @@ fn block_lines_stream(
             }
         }
         Block::Tool(tool) => {
+            // A command that loaded a skill is one line saying which, whatever the
+            // command level: what it printed is the skill's text, which the model
+            // needs and the reader does not. A failed one is drawn as the command
+            // it is, and `Ctrl+O` opens any of them back into one.
+            if !tool.expanded
+                && let (Some(name), true) = (
+                    tool.skill_load(),
+                    matches!(tool.state, ToolState::Ok | ToolState::Running),
+                )
+            {
+                let said = match tool.state {
+                    ToolState::Running => "Loading",
+                    _ => "Loaded",
+                };
+                out.push(skill_row(said, name, width, ink));
+                return out.len() - before;
+            }
             tool_lines(out, tool, width, ink, commands, live);
             let drawn = out.len() - before;
             return drawn.max(tool_arrived(tool, width, commands));
         }
+        Block::Skill { name } => out.push(skill_row("Loaded", name, width, ink)),
     }
     out.len() - before
+}
+
+/// The one row a skill leaves in the transcript: `Loaded 1 skill: fix`.
+///
+/// It is drawn the way a finished thought is, a dim row that says what happened and
+/// not what it was made of, because a skill is working the reader asked for and the
+/// model reads rather than something they have to.
+fn skill_row(said: &str, name: &str, width: usize, ink: Ink) -> Line<'static> {
+    let row = format!("{said} 1 skill: {name}");
+    heading(
+        &crate::list::fit(&row, width.saturating_sub(MARK).max(1)),
+        None,
+        width,
+        ink,
+    )
 }
 
 /// The frames the running mark steps through: a wedge turning a quarter at a
@@ -6601,16 +6649,116 @@ mod tests {
     /// with the number of commands.
     #[test]
     fn a_summary_names_only_the_halves_it_has() {
+        let said = |thought: Option<u64>, commands, skills| {
+            summary_text(Summary {
+                thought: thought.map(Duration::from_millis),
+                commands,
+                skills,
+            })
+        };
+        assert_eq!(said(Some(1_200), 0, 0), "Thought for 1.2s");
+        assert_eq!(said(None, 1, 0), "Ran 1 command");
+        assert_eq!(said(None, 3, 0), "Ran 3 commands");
         assert_eq!(
-            summary_text(Some(Duration::from_millis(1_200)), 0),
-            "Thought for 1.2s"
-        );
-        assert_eq!(summary_text(None, 1), "Ran 1 command");
-        assert_eq!(summary_text(None, 3), "Ran 3 commands");
-        assert_eq!(
-            summary_text(Some(Duration::from_millis(1_200)), 2),
+            said(Some(1_200), 2, 0),
             "Thought for 1.2s and ran 2 commands"
         );
+        assert_eq!(said(None, 0, 1), "Loaded 1 skill");
+        assert_eq!(said(None, 0, 2), "Loaded 2 skills");
+        assert_eq!(said(None, 4, 2), "Ran 4 commands and loaded 2 skills");
+        assert_eq!(
+            said(Some(1_200), 0, 1),
+            "Thought for 1.2s and loaded 1 skill"
+        );
+        assert_eq!(
+            said(Some(10_000), 4, 2),
+            "Thought for 10.0s, ran 4 commands, loaded 2 skills"
+        );
+        assert_eq!(said(None, 0, 0), "");
+    }
+
+    /// A skill is one dim row saying which, drawn the way a finished thought is,
+    /// and the skill's own text is nowhere in it.
+    #[test]
+    fn a_skill_the_person_loaded_is_one_row() {
+        let mut lines = Vec::new();
+        let block = Block::Skill {
+            name: "fix".to_owned(),
+        };
+        block_lines(
+            &mut lines,
+            &block,
+            60,
+            ink(),
+            CommandLevel::Output,
+            8,
+            false,
+        );
+        let rows: Vec<String> = lines.iter().map(ToString::to_string).collect();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].contains("Loaded 1 skill: fix"), "{rows:?}");
+    }
+
+    /// The row is cut to the width rather than running off it.
+    #[test]
+    fn a_skill_row_is_cut_to_the_width() {
+        let mut lines = Vec::new();
+        let block = Block::Skill {
+            name: "a".repeat(60),
+        };
+        block_lines(
+            &mut lines,
+            &block,
+            30,
+            ink(),
+            CommandLevel::Output,
+            8,
+            false,
+        );
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].width() <= 30, "{}", lines[0]);
+        assert!(lines[0].to_string().contains('…'), "{}", lines[0]);
+    }
+
+    /// A skill the model loaded is the same row, in place of the command and the
+    /// skill's text, at every command level. A running one says it is loading.
+    #[test]
+    fn a_skill_the_model_loaded_replaces_the_command_and_its_output() {
+        for level in [
+            CommandLevel::Description,
+            CommandLevel::Command,
+            CommandLevel::Output,
+        ] {
+            let mut done = finished("the skill's whole text\n");
+            done.command = "skill load fix".to_owned();
+            let rows = rendered_tool(done, 60, level);
+            assert_eq!(rows.len(), 1, "{level:?}: {rows:?}");
+            assert!(rows[0].contains("Loaded 1 skill: fix"), "{rows:?}");
+        }
+        let mut loading = running(0);
+        loading.command = "skill load fix".to_owned();
+        let rows = rendered_tool(loading, 60, CommandLevel::Output);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].contains("Loading 1 skill: fix"), "{rows:?}");
+    }
+
+    /// A skill load that failed is the command it is, with what it said, and `Ctrl+O`
+    /// opens one that worked back into the command and its output.
+    #[test]
+    fn a_skill_load_that_failed_or_was_opened_is_drawn_as_a_command() {
+        let mut failed = finished("error: no skill named `fix`\n");
+        failed.command = "skill load fix".to_owned();
+        failed.state = ToolState::Failed;
+        failed.exit = Some(1);
+        let rows = rendered_tool(failed, 60, CommandLevel::Output).join("\n");
+        assert!(rows.contains("error: no skill named `fix`"), "{rows}");
+        assert!(!rows.contains("Loaded 1 skill"), "{rows}");
+
+        let mut opened = finished("the skill's whole text\n");
+        opened.command = "skill load fix".to_owned();
+        opened.expanded = true;
+        let rows = rendered_tool(opened, 60, CommandLevel::Output).join("\n");
+        assert!(rows.contains("the skill's whole text"), "{rows}");
     }
 
     /// A streaming thought stays on screen while it is the current action, and
@@ -6678,6 +6826,50 @@ mod tests {
         assert!(!drawn.contains("576ms"), "{drawn}");
         assert!(!drawn.contains("weigh the change"), "{drawn}");
         assert!(!drawn.contains("check the result"), "{drawn}");
+    }
+
+    /// A condensed transcript folds the skills loaded into the group's one line,
+    /// whoever loaded them, and counts them apart from the commands run.
+    #[test]
+    fn a_condensed_group_says_how_many_skills_were_loaded() {
+        let skill_load = |name: &str| {
+            let mut tool = finished("the skill's whole text\n");
+            tool.command = format!("skill load {name}");
+            Block::Tool(tool)
+        };
+        let mut blocks = vec![
+            Block::Skill {
+                name: "fix".to_owned(),
+            },
+            pure_thought(10_000, "weigh the change"),
+        ];
+        for _ in 0..4 {
+            blocks.push(Block::Tool(finished("ok\n")));
+        }
+        blocks.push(skill_load("review"));
+        let idle = Status::Idle;
+        let mut screen = view(&blocks, &idle);
+        screen.transcript = TranscriptVerbosity::Condensed;
+        let drawn = drawn_at(&screen, 80, 16);
+        assert!(
+            drawn.contains("Thought for 10.0s, ran 4 commands, loaded 2 skills"),
+            "{drawn}"
+        );
+        assert!(!drawn.contains("the skill's whole text"), "{drawn}");
+        assert!(!drawn.contains("skill load review"), "{drawn}");
+
+        // In the full transcript each is a row of its own, so the names show.
+        let named = vec![
+            Block::Skill {
+                name: "fix".to_owned(),
+            },
+            skill_load("review"),
+        ];
+        let mut full = view(&named, &idle);
+        full.transcript = TranscriptVerbosity::Full;
+        let drawn = drawn_at(&full, 80, 16);
+        assert!(drawn.contains("Loaded 1 skill: fix"), "{drawn}");
+        assert!(drawn.contains("Loaded 1 skill: review"), "{drawn}");
     }
 
     /// A prose reply's own closed thought folds into the work group above it, so

@@ -745,11 +745,15 @@ inferred from the words, and the two never trade places.
   thought, that thought folds into the preceding group's summary and the prose
   does not repeat its `Thought for` row unless the group is expanded. The summary row
   sits at the group's head in the thought heading's `DIM` italic style behind
-  `◌`, with no clock: `Thought for <total> and ran <N> commands` when both halves
-  are present, `Thought for <total>` for thinking alone, and `Ran <N> commands`
-  for commands alone, with `1 command` singular. Total is the sum of recorded
-  thought windows at or above the thought floor, and commands counts settled
-  successes; when neither half is drawable no row is drawn. Grouping never crosses
+  `◌`, with no clock, naming only the parts there are: `Thought for <total>`, `ran
+  <N> commands`, and `loaded <N> skills`, each singular at one. Two parts join with
+  `and` (`Thought for 1.5s and ran 2 commands`) and three run on as a list
+  (`Thought for 10.0s, ran 4 commands, loaded 2 skills`); the first word is a
+  capital when thinking is not the first part. Total is the sum of recorded
+  thought windows at or above the thought floor, commands counts settled
+  successes that did not load a skill, and skills counts the ones loaded, by
+  slash command or by the model's `skill load`; when no part is drawable no row is
+  drawn. Grouping never crosses
   a visible block, so the transcript keeps its ordering.
 - **Expanding a group:** `Ctrl+O` opens one group at a time to its summary row
   followed by every member in normal layout; the members are not individually

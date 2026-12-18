@@ -275,7 +275,7 @@ The `tui` block is shared by the terminal surface and the `servo run` stream.
 | Key | User-only | Type | Default | Meaning |
 |---|---|---|---|---|
 | `bash_verbosity` | No | `description` \| `command` \| `output` | `"command"` | How much of a command block is shown by default. A failed command shows its output at every level. `servo run --bash-verbosity LEVEL` overrides it for one run. |
-| `transcript_verbosity` | No | `full` \| `condensed` | `"condensed"` | How the interactive transcript groups work. In `condensed`, contiguous pure thoughts and working or succeeded commands fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible. |
+| `transcript_verbosity` | No | `full` \| `condensed` | `"condensed"` | How the interactive transcript groups work. In `condensed`, contiguous pure thoughts, working or succeeded commands, and loaded skills fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible. |
 | `disabled` | Yes (requires TUI plugin linked) | boolean | `false` | Turns off the `tui` plugin. Host-owned key stripped before the plugin reads its settings. |
 | `hook_timeout_s` | Yes (requires TUI plugin linked) | integer | `5` | Seconds a hook may run before it is disabled for the session. |
 

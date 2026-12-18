@@ -465,6 +465,15 @@ fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
     surface.wait_for("The demo ran.");
     surface.wait_for(SETTLED);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    // The model was given the whole skill; the person is shown one line saying
+    // a skill was loaded, and what they typed.
+    let shown = surface.screen.text();
+    assert!(shown.contains("/demo fix the bug"), "{shown}");
+    assert!(shown.contains("Loaded 1 skill"), "{shown}");
+    assert!(
+        !shown.contains("Do the demo steps.") && !shown.contains("Full skill path"),
+        "the skill's text is not dumped into the transcript:\n{shown}"
+    );
 
     let requests = mock.requests();
     assert_eq!(requests.len(), 1, "one command, one turn");
@@ -476,6 +485,60 @@ fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
     assert!(user.contains("Do the demo steps."), "{user}");
     assert!(user.contains("Full skill path: "), "{user}");
     assert!(user.contains("ARGUMENTS: fix the bug"), "{user}");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A skill the model loads with `skill load` is one line saying so, in place of the
+/// command and the skill's text, and a group that loaded one says how many.
+#[test]
+fn a_skill_the_model_loads_is_one_line_and_not_its_text() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let dir = scratch.path().join(".servo/skills/demo");
+    std::fs::create_dir_all(&dir).expect("a skill directory");
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: demo\ndescription: Demonstrates a skill.\n---\n\nDo the demo steps.\n",
+    )
+    .expect("a skill file");
+    let mock = Mock::start(vec![
+        Reply {
+            assert: Assert::default(),
+            text: None,
+            tool_calls: vec![common::scenario::ToolCall {
+                name: "bash".to_owned(),
+                arguments: serde_json::json!({
+                    "command": "skill load demo",
+                    "description": "Load the demo skill",
+                }),
+            }],
+            status: None,
+            retry_after_s: None,
+            delay_ms: 0,
+        },
+        Reply {
+            assert: Assert::default(),
+            text: Some("Loaded and done.".to_owned()),
+            tool_calls: Vec::new(),
+            status: None,
+            retry_after_s: None,
+            delay_ms: 0,
+        },
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("use the demo skill\r");
+    surface.wait_for("Loaded and done.");
+    surface.wait_for(SETTLED);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let shown = surface.screen.text();
+    assert!(shown.contains("Loaded 1 skill"), "{shown}");
+    assert!(
+        !shown.contains("Do the demo steps.") && !shown.contains("skill load demo"),
+        "neither the skill's text nor the command that printed it:\n{shown}"
+    );
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);

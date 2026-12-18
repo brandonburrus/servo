@@ -104,8 +104,11 @@ is decided when the session starts: add, rename, or remove one and run `/reload`
 ## Run a skill yourself
 
 Type `/<name>` in the terminal interface. Servo sends what `skill load <name>`
-prints as your next turn, followed by `ARGUMENTS: <args>` when you typed anything
-after the name:
+prints as your next turn, inside a `<skill name="<name>">` tag, followed by
+`ARGUMENTS: <args>` when you typed anything after the name. The model gets the
+whole skill; the transcript shows your line and one dim row, `Loaded 1 skill: <name>`,
+and not the skill's text. The same row stands in for a `skill load <name>` the
+model runs itself:
 
 ```text
 /review the changes on this branch

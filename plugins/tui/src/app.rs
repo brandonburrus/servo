@@ -100,6 +100,13 @@ pub(crate) enum Block {
     },
     /// A command, its tail, and how it ended.
     Tool(Tool),
+    /// A skill the person loaded with its slash command.
+    ///
+    /// The turn that command sent is the whole of the skill's text, which the
+    /// model needs and the reader does not: this is the one line they get instead,
+    /// the way a finished thought is one line and not the reasoning. A skill the
+    /// model loads itself is a [`Block::Tool`] that [`Tool::skill_load`] reads.
+    Skill { name: String },
     /// Markdown a slash command printed.
     ///
     /// It is drawn the way a reply is and is not part of the conversation: a
@@ -174,6 +181,47 @@ pub(crate) enum ToolState {
     Ok,
     Failed,
     Stopped,
+}
+
+impl Tool {
+    /// The skill this command loaded, when loading one is all it did.
+    ///
+    /// The model loads a skill by running `skill load <name>`, and what that
+    /// prints is the skill's text. Only the whole command is read that way: a line
+    /// that does anything else besides, or names something that is not a skill's
+    /// name, is an ordinary command, so what it printed is never hidden by a guess.
+    /// A call still being written is never read, because half a name is a name.
+    pub(crate) fn skill_load(&self) -> Option<&str> {
+        if self.state == ToolState::Composing {
+            return None;
+        }
+        let mut words = self.command.split_whitespace();
+        let (Some("skill"), Some("load"), Some(name), None) =
+            (words.next(), words.next(), words.next(), words.next())
+        else {
+            return None;
+        };
+        is_skill_name(name).then_some(name)
+    }
+}
+
+/// The skill a user turn loads, when the turn is one a slash command sent.
+///
+/// The turn opens with a `<skill name="...">` line, which is what the skills plugin
+/// sends and what a stored session holds, so a resumed one reads the same way.
+pub(crate) fn skill_turn(text: &str) -> Option<&str> {
+    let name = text.strip_prefix("<skill name=\"")?.split_once("\">\n")?.0;
+    is_skill_name(name).then_some(name)
+}
+
+/// Whether `name` is spelled the way a skill's name is: lowercase letters, digits,
+/// and single hyphens between them, at most 64 characters.
+fn is_skill_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 /// A run of transcript blocks the condensed view treats as one thing.
@@ -256,6 +304,7 @@ pub(crate) fn groupable(block: &Block) -> bool {
             tool.state,
             ToolState::Composing | ToolState::Running | ToolState::Ok
         ),
+        Block::Skill { .. } => true,
         _ => false,
     }
 }
@@ -321,6 +370,25 @@ pub(crate) fn carried_thought(block: &Block) -> Option<Duration> {
     }
 }
 
+/// What a folded stretch of work adds up to.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) struct Summary {
+    /// How long the model thought.
+    pub(crate) thought: Option<Duration>,
+    /// How many commands finished cleanly, not counting the ones that loaded a
+    /// skill.
+    pub(crate) commands: usize,
+    /// How many skills were loaded, by the person or by the model.
+    pub(crate) skills: usize,
+}
+
+impl Summary {
+    /// Whether there is anything to say.
+    fn says_something(&self) -> bool {
+        self.thought.is_some() || self.commands > 0 || self.skills > 0
+    }
+}
+
 /// What a folded work group adds up to, including a trailing prose reply's
 /// closed thought when the answer follows the group.
 pub(crate) fn group_summary_stats(
@@ -328,37 +396,41 @@ pub(crate) fn group_summary_stats(
     busy: bool,
     turn_start: usize,
     unit: Unit,
-) -> Option<(Option<Duration>, usize)> {
+) -> Option<Summary> {
     let Unit::Group { start, end } = unit else {
         return None;
     };
     let normal = group_normal_start(blocks, busy, turn_start, unit);
-    let (mut thought, commands) = summary_stats(blocks.get(start..normal)?).unwrap_or((None, 0));
+    let mut summary = summary_stats(blocks.get(start..normal)?).unwrap_or_default();
     if normal == end
         && let Some(extra) = blocks.get(end).and_then(carried_thought)
     {
-        thought = Some(thought.unwrap_or_default() + extra);
+        summary.thought = Some(summary.thought.unwrap_or_default() + extra);
     }
-    (thought.is_some() || commands > 0).then_some((thought, commands))
+    summary.says_something().then_some(summary)
 }
 
-/// What a folded stretch of blocks adds up to: how long was thought, and how
-/// many commands finished cleanly.
-pub(crate) fn summary_stats(blocks: &[Block]) -> Option<(Option<Duration>, usize)> {
+/// What a folded stretch of blocks adds up to: how long was thought, how many
+/// commands finished cleanly, and how many skills were loaded.
+pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
     let mut thought = Duration::ZERO;
-    let mut commands = 0usize;
+    let mut summary = Summary::default();
     for block in blocks {
         match block {
             Block::Reply {
                 thought: Some(wait),
                 ..
             } if *wait >= crate::view::THOUGHT_FLOOR => thought += *wait,
-            Block::Tool(tool) if tool.state == ToolState::Ok => commands += 1,
+            Block::Tool(tool) if tool.state == ToolState::Ok => match tool.skill_load() {
+                Some(_) => summary.skills += 1,
+                None => summary.commands += 1,
+            },
+            Block::Skill { .. } => summary.skills += 1,
             _ => {}
         }
     }
-    let thought = (!thought.is_zero()).then_some(thought);
-    (thought.is_some() || commands > 0).then_some((thought, commands))
+    summary.thought = (!thought.is_zero()).then_some(thought);
+    summary.says_something().then_some(summary)
 }
 
 /// Whether a block is one `Ctrl+O` can open.
@@ -1205,7 +1277,11 @@ impl App {
                     })
                     .collect::<Vec<_>>()
                     .join(" ");
-                if !text.trim().is_empty() {
+                if let Some(name) = skill_turn(&text) {
+                    self.push_block(Block::Skill {
+                        name: name.to_owned(),
+                    });
+                } else if !text.trim().is_empty() {
                     self.push_block(Block::User { text, ran: true });
                 }
                 self.reply = None;
@@ -3419,6 +3495,151 @@ mod tests {
             "日".repeat(1_500).contains(&output),
             "the tail is a run of whole characters: {} bytes kept, {kept:?} said",
             output.len()
+        );
+    }
+
+    fn user_said(text: &str) -> StreamItem {
+        event(EventPayload::UserMessage {
+            msg_id: MsgId::from("m1".to_owned()),
+            content: vec![ContentPart::Text {
+                text: text.to_owned(),
+            }],
+        })
+    }
+
+    fn skill_load_run(id: &str, command: &str, exit_code: i32) -> [StreamItem; 2] {
+        let mut start = started_payload(id);
+        if let EventPayload::ToolStarted { command: said, .. } = &mut start {
+            *said = command.to_owned();
+        }
+        [
+            event(start),
+            finished(id, Some(exit_code), "the skill's whole text\n"),
+        ]
+    }
+
+    /// The turn a skill's slash command sends is the whole of the skill, and the
+    /// transcript keeps one block saying which, in the live stream and in a replay.
+    #[test]
+    fn a_turn_that_loads_a_skill_is_one_skill_block() {
+        let mut app = app();
+        app.replay(
+            [
+                user_said("<skill name=\"fix\">\nDo the fix.\n</skill>\n\nARGUMENTS: 12"),
+                user_said("<skill name=\"fix\">\nbody\n</skill>"),
+            ],
+            &[],
+        );
+        let skills: Vec<&str> = app
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Skill { name } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(skills, ["fix", "fix"]);
+        assert!(
+            !app.blocks
+                .iter()
+                .any(|block| matches!(block, Block::User { .. })),
+            "the skill's text is not drawn as the person's own words"
+        );
+    }
+
+    /// Only a turn that opens with the tag is one: words that mention it, and a tag
+    /// naming something no skill is called, are the person's own words.
+    #[test]
+    fn only_a_turn_that_opens_with_a_well_formed_skill_tag_is_a_skill() {
+        assert_eq!(skill_turn("<skill name=\"fix\">\nbody"), Some("fix"));
+        assert_eq!(skill_turn("<skill name=\"a-b-2\">\nbody"), Some("a-b-2"));
+        for text in [
+            "please run <skill name=\"fix\">\nbody",
+            "<skill name=\"Fix\">\nbody",
+            "<skill name=\"\">\nbody",
+            "<skill name=\"fix\"> inline",
+            "<skill name=\"fix\">",
+            "<skill name=\"fix>\nbody",
+            &format!("<skill name=\"{}\">\nbody", "a".repeat(65)),
+        ] {
+            assert_eq!(skill_turn(text), None, "{text}");
+        }
+        let mut app = app();
+        app.replay([user_said("<skill name=\"Fix\">\nbody")], &[]);
+        assert!(matches!(app.blocks[0], Block::User { .. }));
+    }
+
+    /// The model loads a skill by running `skill load <name>`; only that whole
+    /// command is read as one, and only once it has finished being written.
+    #[test]
+    fn only_the_whole_skill_load_command_is_a_skill_load() {
+        let mut app = app();
+        for item in skill_load_run("c1", "ls", 0) {
+            app.apply(item);
+        }
+        let mut read = |command: &str, state| {
+            let Some(Block::Tool(tool)) = app.blocks.last_mut() else {
+                panic!("a command block");
+            };
+            tool.command = command.to_owned();
+            tool.state = state;
+            tool.skill_load().map(str::to_owned)
+        };
+        assert_eq!(
+            read("skill load fix", ToolState::Ok).as_deref(),
+            Some("fix")
+        );
+        assert_eq!(
+            read("  skill   load   fix  ", ToolState::Running).as_deref(),
+            Some("fix")
+        );
+        for command in [
+            "skill load fix && ls",
+            "skill load",
+            "skill load Fix",
+            "skill load fix extra",
+            "skill ls",
+            "echo skill load fix",
+            "skill load fix; skill load other",
+            "skill load $(whoami)",
+        ] {
+            assert_eq!(read(command, ToolState::Ok), None, "{command}");
+        }
+        assert_eq!(
+            read("skill load fix", ToolState::Composing),
+            None,
+            "half a name is not a name"
+        );
+    }
+
+    /// A group counts a skill the model loaded as a skill and not as a command, and
+    /// a skill a person loaded the same, so `loaded 2 skills` is both.
+    #[test]
+    fn a_group_counts_the_skills_loaded_apart_from_the_commands_run() {
+        let mut app = app();
+        app.replay([user_said("<skill name=\"fix\">\nbody\n</skill>")], &[]);
+        app.apply(started("c1"));
+        app.apply(finished("c1", Some(0), "ok\n"));
+        for item in skill_load_run("c2", "skill load other", 0) {
+            app.apply(item);
+        }
+        for item in skill_load_run("c3", "skill load missing", 1) {
+            app.apply(item);
+        }
+        let stats = summary_stats(&app.blocks[..3]).expect("something to say");
+        assert_eq!((stats.commands, stats.skills), (1, 2), "{stats:?}");
+        assert!(
+            groupable(&app.blocks[0]) && groupable(&app.blocks[2]),
+            "a skill block joins the working group"
+        );
+        assert!(
+            !groupable(&app.blocks[3]),
+            "a skill load that failed is news, like any failed command"
+        );
+        assert_eq!(
+            summary_stats(&app.blocks[3..]).map(|s| (s.commands, s.skills)),
+            None,
+            "and counts as neither"
         );
     }
 
@@ -5835,7 +6056,11 @@ last line\n",
         );
         assert_eq!(
             group_summary_stats(&app.blocks, app.status.busy(), app.turn_start, unit),
-            Some((Some(Duration::from_millis(6_576)), 5))
+            Some(Summary {
+                thought: Some(Duration::from_millis(6_576)),
+                commands: 5,
+                skills: 0,
+            })
         );
         assert!(matches!(
             app.blocks.last(),

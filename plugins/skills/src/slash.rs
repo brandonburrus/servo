@@ -77,15 +77,21 @@ fn usage_of(hint: &str) -> String {
     format!("{}…", kept.trim_end())
 }
 
-/// The turn sent for `/<skill> <args>`: what `skill load` prints, then the
-/// arguments the person typed.
-fn turn(loaded: &str, args: &str) -> String {
+/// The turn sent for `/<skill> <args>`: what `skill load` prints inside a
+/// `<skill name="...">` tag, then the arguments the person typed.
+///
+/// The tag is how a surface knows the turn is a skill being loaded, including one
+/// it reads back from a stored session, so it can draw a line saying which skill
+/// instead of the whole of its text. The model reads it as the skill's own
+/// boundary. A skill's name is lowercase letters, digits, and hyphens, so it needs
+/// no escaping.
+fn turn(name: &str, loaded: &str, args: &str) -> String {
     let args = args.trim();
-    let loaded = loaded.trim_end();
+    let wrapped = format!("<skill name=\"{name}\">\n{}\n</skill>", loaded.trim_end());
     if args.is_empty() {
-        loaded.to_owned()
+        wrapped
     } else {
-        format!("{loaded}\n\nARGUMENTS: {args}")
+        format!("{wrapped}\n\nARGUMENTS: {args}")
     }
 }
 
@@ -123,7 +129,7 @@ impl SlashCommand for SkillSlash {
     ) -> Result<()> {
         let loaded = command::render(&self.skill)
             .map_err(|failure| Error::Invalid(format!("{} ({})", failure.problem, failure.hint)))?;
-        services.submit(turn(&loaded, args))
+        services.submit(turn(&self.skill.name, &loaded, args))
     }
 }
 
@@ -253,7 +259,7 @@ mod tests {
         assert_eq!(
             *surface.submitted.lock().unwrap(),
             [format!(
-                "Do the demo.\n\nFull skill path: {}",
+                "<skill name=\"demo\">\nDo the demo.\n\nFull skill path: {}\n</skill>",
                 skill.dir.display()
             )]
         );
@@ -271,7 +277,7 @@ mod tests {
         let sent = surface.submitted.lock().unwrap()[0].clone();
         assert!(
             sent.ends_with(&format!(
-                "{}\n\nARGUMENTS: fix the tests",
+                "{}\n</skill>\n\nARGUMENTS: fix the tests",
                 skill.dir.display()
             )),
             "{sent}"
