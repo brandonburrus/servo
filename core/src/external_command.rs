@@ -547,9 +547,14 @@ mod tests {
 
     #[tokio::test]
     async fn external_command_stops_listening_to_a_background_process_that_keeps_writing() {
-        let (code, out) =
-            run_leaving_a_holder("(while :; do echo tick; sleep 0.02; done) & echo $!; exit 0")
-                .await;
+        // The writer waits for `go`, so its first tick cannot come before the pid
+        // the helper reads from the first line.
+        let (code, out) = run_leaving_a_holder(
+            "go=\"$(dirname \"$0\")/go\"\n\
+             (while [ ! -e \"$go\" ]; do sleep 0.01; done; while :; do echo tick; sleep 0.02; done) &\n\
+             echo $!; : > \"$go\"; exit 0",
+        )
+        .await;
         assert_eq!(code, 0);
         assert!(out.lines().all(|line| line == "tick"), "{out}");
     }
