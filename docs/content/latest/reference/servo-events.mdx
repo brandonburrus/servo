@@ -35,7 +35,7 @@ folded into a later committed event. Schema version for this build is `1`.
 | `approval.resolved` | Yes | `approval_id`, `decision` (`allow_once` \| `allow_unsandboxed` \| `deny`), `by` (`user` \| `policy`) |
 | `command.invoked` | Yes | `call_id?`, `invocation_id`, `name`, `argv` |
 | `command.finished` | Yes | `invocation_id`, `exit_code`, `duration_ms` |
-| `command.reaped` | Yes | `pid`, `outcome` (`stopped` \| `unverified`), `reason?` |
+| `command.reaped` | Yes | `pid`, `outcome` (`stopped` \| `unverified`), `reason?`, `session_id?` (the child session the group belonged to; absent when the command was the session's own) |
 | `child.spawned` | Yes | `child_id`, `kind` (`child` \| `fork`), `spec` |
 | `context.edit` | Yes | `op` (`drop` \| `summarize` \| `pin` \| `unpin`), `msg_ids`, `text?` (the summary, for `summarize` only) |
 | `plugin.error` | Yes | `plugin`, `point`, `message` |

@@ -49,6 +49,18 @@ narrow grant when one exists, and never unsandboxed. The log records
 refused inside a `bash` tool call. See
 [Sandboxing](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command).
 
+## Resuming a killed run
+
+`servo run --resume` first stops any command the killed run left running, and
+says so on stderr: `warning: a command from the interrupted turn was still
+running (pid N) and was stopped`. When the killed run was waiting on a child
+session, the resume also stops what that child, and any session below it, left
+running, and names the session: `warning: a command left by session <id> was
+still running (pid N) and was stopped`. A command that cannot be confirmed
+stopped warns instead and gives the reason. A session that another process holds
+open, or that cannot be opened or read, gets a `warning:` line of its own. The
+child then lists as `interrupted` in `servo session ls`.
+
 ## Streams and exit codes
 
 Without `--json`, the answer goes to stdout and progress (command blocks,

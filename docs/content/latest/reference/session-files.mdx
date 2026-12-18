@@ -49,6 +49,11 @@ it.
   recorded one, it is killed and `command.reaped` records `stopped`; if it cannot
   be confirmed, nothing is signalled and the outcome is `unverified` with a
   reason.
+- Sessions this one started are checked the same way. Each child session keeps
+  its own `run/` and `reaped` file, and the resume of the session above it
+  stops what the child left running and finishes the turn it left open. The
+  resumed session's log records each group with `session_id` naming the child;
+  the child's own log records its own groups without one.
 - `meta.json` is rebuilt from the log if missing or behind.
 
 The resume starts with the configuration and surface resolved from the

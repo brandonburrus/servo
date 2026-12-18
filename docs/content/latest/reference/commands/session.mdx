@@ -38,7 +38,8 @@ plugin spawned. `--all` includes every directory. `--json` prints one JSON objec
 
 Resumes a session in the terminal, keeping its transcript. Without an id, the
 most recent session a person started in this directory; a session a plugin
-spawned (one with a `parent_id`) is never chosen, and resumes by its id. The
+spawned (one with a `parent_id`) is never chosen, and resumes by its id while the
+session that started it is still stored. The
 terminal surface and configuration layers come from the session's stored
 working directory, not the current one.
 

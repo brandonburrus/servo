@@ -209,9 +209,9 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [x] **S13** — Return a `Spawned` handle and first reply from `SessionHandle::spawn(ChildSpec)`; use `ask` for follow-ups and refuse reentrant calls into the waiting parent.
     - [x] **S14** — Record `child.spawned` and give the child a separate log and token, resolved model and workspace, and a hosted command grant no wider than its parent's.
     - [x] **S15** — Preserve depth and effective grants through resume; refuse a resume whose lineage cannot establish the grant.
-  - [ ] **F6 — Nested cancellation and recovery** (M6) (P2) (after `F5`, `F32`)
+  - [x] **F6 — Nested cancellation and recovery** (M6) (after `F5`, `F32`) ([ADR-0021](adr/0021-settle-descendants-on-resume.md), [interrupt chain](../core/src/dispatch.rs), [crash scenarios](../testing/e2e/scenarios/child-crash.yaml))
     - [x] **S16** — Propagate interruption to a child turn the parent is waiting on. ([dispatcher](../core/src/dispatch.rs), [child](../core/src/child.rs), [TUI E2E](../testing/e2e/tests/tui.rs))
-    - [ ] **S17** — Decide and verify which session reconciles descendants' orphaned work after a crash; never silently report it stopped.
+    - [x] **S17** — Decide and verify which session reconciles descendants' orphaned work after a crash; never silently report it stopped. ([ADR-0021](adr/0021-settle-descendants-on-resume.md), [recovery](../core/src/recover.rs), [assembly](../cli/src/assemble.rs), [crash scenarios](../testing/e2e/scenarios/child-crash.yaml))
   - [ ] **F7 — Durable user forks** (M7) (P3) (after `F3`, `F5`, `F37`)
     - [ ] **S18** — Start an independent, resumable session from a completed turn without changing the source log.
     - [ ] **S19** — Show lineage and use the fork's own lock; verify resumed forks do not acquire broader grants.
@@ -258,7 +258,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [x] **F18 — Headless execution** (M1) ([runner](../cli/src/run.rs), [entry point](../cli/src/main.rs))
     - [x] **S46** — Run `servo run <task|->` headlessly; `-` reads the task from stdin. Print the final answer to stdout, diagnostics to stderr, and return `0` on completion, `1` on runtime failure, `2` on usage/config error, or `3` on interruption.
     - [x] **S47** — With `servo run --json <task|->`, reserve stdout for JSON lines and leave diagnostics on stderr.
-    - [x] **S48** — Use `servo run [-r|--resume[=ID]] <task|->` to continue an explicit or latest workspace session; preserve the stored model unless overridden.
+    - [x] **S48** — Use `servo run [-r|--resume[=ID]] <task|->` to continue an explicit session or the newest session a person started in the workspace; preserve the stored model unless overridden.
     - [x] **S49** — Run without invoking a TUI frontend, even when that plugin is disabled.
     - [x] **S218** — Use `servo run --no-stream <task|->` to request a complete response instead of SSE deltas.
     - [x] **S397** — Draw the reply as it arrives: each `model.delta` reaches the answer stream as text, and a round's end closes its line so a two-round turn reads as two. `--no-stream` draws the same text once, when the turn ends. The reply carries no markdown or syntax chrome in either mode (`S387` tints the block around it). `--json` records the same deltas and final reply in both modes, and a streamed reply is not drawn again when the turn's answer lands.
@@ -266,7 +266,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [x] **S220** — Use `servo run -m <model> <task|->` or `servo run --model <model> <task|->` to select a configured model for a new or resumed task.
   - [x] **F19 — Session discovery and interactive entry points** (M1) ([sessions](../cli/src/sessions.rs), [manager](../cli/src/manager.rs))
     - [x] **S50** — `servo session [ls] [--all] [--json]` lists workspace sessions newest first with title, activity, and status. `--all` includes other workspaces and their paths; `--json` emits one complete record per line. Omitting `ls` lists by default.
-    - [x] **S51** — `servo session resume [id]` opens the newest local session or a unique ID/prefix in the terminal. Report ambiguity, a writer lock, or a disabled TUI rather than picking another session.
+    - [x] **S51** — `servo session resume [id]` opens the newest local session a person started or a unique ID/prefix in the terminal. Report ambiguity, a writer lock, or a disabled TUI rather than picking another session.
     - [x] **S52** — Skip unreadable entries with diagnostics and preserve the newest-session ordering when cached metadata is stale.
     - [x] **S221** — Bare `servo` opens a fresh interactive terminal session. If the TUI is disabled, point to `servo run` rather than silently switching to a different frontend.
   - [x] **F20 — Plugin diagnostics** (M1) ([plugin listing and routing](../cli/src/plugins.rs), [scenarios](../testing/e2e/tests/scenarios.rs))

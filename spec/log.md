@@ -2,7 +2,8 @@
 
 ## 2026-12-18
 
-- Propagated interruption to the child turn a parent is waiting on (`S16`). A hosted
+- Completed nested cancellation and recovery (`F6`, [ADR-0021](adr/0021-settle-descendants-on-resume.md)).
+  Interruption propagates to the child turn a parent is waiting on (`S16`). A hosted
   command is now stopped when its call's turn is cancelled, not only when its shim hangs
   up, so a shim that ignores SIGINT or was put in the background no longer holds the
   child; an abandoned `ask` interrupts the turn it started (and one still queued behind
@@ -10,7 +11,22 @@
   level because each child has its own dispatcher. The shim of an interrupted call is
   told "the call was interrupted". Replaced the stale known gap in the
   [plugin system](tech/plugin-system.md) with the rule and dropped the deferral in the
-  interactive requirements. Recovering a killed run's descendants (`S17`) stays open.
+  interactive requirements.
+  Resuming any session now settles the whole tree below it (`S17`). The resumed
+  ancestor, not the child, stops the process groups every descendant left running before
+  anything that can fail, records each in its own log as `command.reaped` with a new
+  `session_id` (the descendant's own log keeps its own groups without one), and then
+  closes each descendant's open turn, ancestor first, so a child a crash left no longer
+  lists as `active`. The call that was waiting on a child says
+  whether the child's work was stopped, could not be confirmed stopped, or only had its
+  turn closed, instead of "may have finished". `servo run -r`, `servo session resume`,
+  and the terminal's resume of the latest take the newest session a person started and
+  skip every session that has a parent; children stay listed and resume by id while the
+  session that started them is stored. Breaking: `Session::resume` takes a
+  `ResumeFindings`, `recovery_with` takes the descendants, `StoreError::NothingToResume`
+  is a struct variant, and `command.reaped` and `ReapedRecord` gain `session_id`. Amends
+  [ADR-0008](adr/0008-reconcile-an-orphaned-command.md) and
+  [ADR-0009](adr/0009-record-a-reaped-command-in-the-log.md).
 
 ## 2026-12-17
 

@@ -9,7 +9,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 
 # ADR-0008: Reconcile a command that outlives a killed Servo
 
-**Status**: Proposed
+**Status**: Proposed, amended by [ADR-0021](0021-settle-descendants-on-resume.md)
 **Date**: 2026-12-09
 **Deciders**: @brandonburrus
 
@@ -70,7 +70,7 @@ An outcome outlives the process that reached it. The verdicts go into a `reaped`
 
 ## Consequences
 
-- **Easier**: `kill -9` becomes survivable. A resumed session can assume it is the only thing running commands in its workspace.
+- **Easier**: `kill -9` becomes survivable. A resumed session can assume it is the only thing running commands in its workspace, and since [ADR-0021](0021-settle-descendants-on-resume.md) that holds for the whole tree of sessions below it, not only for its own `run/`: a child's group is recorded in the child's `run/`, which this decision alone never looked at.
 - **Harder**: a record is a file with a lifetime that spans two processes, so the layout has a `run/` directory that must be created with the session and must stay out of listings. Executors that reach another machine or a container have to find a pid there or accept the `Gone` default, which means their orphans are not reconciled.
 - **The window is a day**, measured from the record's own `started_ms` rather than from the resume, so it does not move when a session is opened. It is long enough that a kill and a resume on the next working day still gets the warning, and short enough that an unverifiable record becomes a one-off rather than a permanent cost.
 - **Follow-ups**: background jobs (F2) will want the same treatment, and should reuse `guard`/`reap` rather than inventing a second record format.
@@ -84,4 +84,4 @@ An outcome outlives the process that reached it. The verdicts go into a `reaped`
 
 ## Related
 
-[Tech spec: Executors and sandboxing](../tech/executors.md#executors-and-sandboxing) · [Tech spec: Resume and recovery](../tech/sessions.md#resume-and-recovery) · [ADR-0009](0009-record-a-reaped-command-in-the-log.md) · [ADR-0007](0007-sandbox-as-pluggable-executor.md) · [ADR-0003](0003-fixed-loop-drivable-sessions.md)
+[Tech spec: Executors and sandboxing](../tech/executors.md#executors-and-sandboxing) · [Tech spec: Resume and recovery](../tech/sessions.md#resume-and-recovery) · [ADR-0009](0009-record-a-reaped-command-in-the-log.md) · [ADR-0021](0021-settle-descendants-on-resume.md) · [ADR-0007](0007-sandbox-as-pluggable-executor.md) · [ADR-0003](0003-fixed-loop-drivable-sessions.md)
