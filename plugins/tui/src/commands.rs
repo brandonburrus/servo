@@ -101,7 +101,8 @@ const LISTED: [&str; 10] = [
 /// arguments it takes, and what asking for it does. An alias is a spelling of that
 /// command rather than a command of its own, so it is named once, at the end of
 /// the description, where a reader who has already read what the command does
-/// learns the shorter way to say it.
+/// learns the shorter way to say it. Commands of a kind, such as skills, are
+/// listed after those, in a table of their own under the kind's name.
 fn listing(mut docs: Vec<CommandDoc>, width: Option<usize>) -> String {
     docs.sort_by_key(|doc| {
         LISTED
@@ -109,7 +110,36 @@ fn listing(mut docs: Vec<CommandDoc>, width: Option<usize>) -> String {
             .position(|listed| *listed == doc.name)
             .unwrap_or(LISTED.len())
     });
-    let room = width.and_then(|width| summary_room(&docs, width));
+    let (ordinary, kinded): (Vec<CommandDoc>, Vec<CommandDoc>) =
+        docs.into_iter().partition(|doc| doc.kind.is_none());
+    let mut text = table(&ordinary, width);
+    // Each kind of command is a table of its own under its name, in the order
+    // the kinds were first registered, so skills are not lost among the commands
+    // a build ships.
+    let mut kinds: Vec<&str> = Vec::new();
+    for kind in kinded.iter().filter_map(|doc| doc.kind.as_deref()) {
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    for kind in kinds {
+        let of_kind: Vec<CommandDoc> = kinded
+            .iter()
+            .filter(|doc| doc.kind.as_deref() == Some(kind))
+            .cloned()
+            .collect();
+        let _ = write!(text, "\n**{}s**\n\n{}", cell(kind), table(&of_kind, width));
+    }
+    text
+}
+
+/// One table of commands: a row each, the command as it is typed and what it does.
+///
+/// The width is the terminal's when it is known, and the descriptions are cut to
+/// it. Each table is measured on its own, because a table's first column is as
+/// wide as its longest command and so what is left for the second is its own.
+fn table(docs: &[CommandDoc], width: Option<usize>) -> String {
+    let room = width.and_then(|width| summary_room(docs, width));
     // An empty header row is how a Markdown table says it has no headers: the
     // surface draws the rows and nothing above them.
     let mut text = String::from("| | |\n| - | - |\n");
@@ -1793,6 +1823,14 @@ mod tests {
             summary: summary.to_owned(),
             details: String::new(),
             aliases: Vec::new(),
+            kind: None,
+        }
+    }
+
+    fn skill(name: &str, usage: &str, summary: &str) -> CommandDoc {
+        CommandDoc {
+            kind: Some("Skill".to_owned()),
+            ..doc(name, usage, summary)
         }
     }
 
@@ -1853,15 +1891,17 @@ mod tests {
     /// cut to, so a long description gives up its end instead of a second row.
     #[test]
     fn a_long_description_is_cut_to_keep_its_row_on_one_line() {
-        let long = "[Skill] This skill should be used when analyzing, aggregating, summarizing, or plotting data in any format at all";
+        let long = "This skill should be used when analyzing, aggregating, summarizing, or plotting data in any format at all";
         let mut docs = crate::surface::listed(&builtins());
-        docs.push(doc("analyze-data", "[file]", long));
-        docs.push(doc("audit-architecture", "", long));
+        docs.push(skill("analyze-data", "[file]", long));
+        docs.push(skill("audit-architecture", "", long));
         for width in [200, 120, 100, 80, 60] {
             let said = listing(docs.clone(), Some(width));
             let rows = rendered_rows(&said, width - MARK);
-            // The top and bottom edges, and one row for each command.
-            assert_eq!(rows.len(), docs.len() + 2, "at {width} cells: {rows:#?}");
+            // Every row of either table is one line: a command wrapping onto a
+            // second line would be a second row drawn between the same borders.
+            let drawn = rows.iter().filter(|row| row.contains('│')).count();
+            assert_eq!(drawn, docs.len(), "at {width} cells: {rows:#?}");
             assert!(
                 rows.iter().all(|row| list::cells(row) < width),
                 "at {width} cells: {rows:#?}"
@@ -1870,7 +1910,11 @@ mod tests {
                 .iter()
                 .find(|row| row.contains("/audit-architecture"))
                 .expect("a row for it");
-            assert!(cut.contains("[Skill] This skill"), "at {width}: {cut}");
+            assert!(cut.contains("This skill"), "at {width}: {cut}");
+            assert!(
+                !cut.contains("[Skill]"),
+                "the table says what they are: {cut}"
+            );
         }
         let narrow = listing(docs.clone(), Some(100));
         assert!(
@@ -1881,6 +1925,92 @@ mod tests {
         assert!(
             wide.contains("in any format at all"),
             "one that fits is whole: {wide}"
+        );
+    }
+
+    /// Commands of a kind are not mixed in with the ones a build ships: they follow
+    /// them in a table of their own under the kind's name, and the table does not
+    /// repeat the kind in every description.
+    #[test]
+    fn commands_of_a_kind_are_listed_in_a_table_of_their_own() {
+        let mut docs = crate::surface::listed(&builtins());
+        docs.push(skill("review", "[pr]", "Reviews a pull request"));
+        docs.push(skill("deploy", "", "Ships it"));
+        let said = listing(docs, None);
+        let (shipped, skills) = said
+            .split_once("\n**Skills**\n\n")
+            .unwrap_or_else(|| panic!("a Skills heading splits the tables: {said}"));
+        assert!(shipped.contains("`/plugin [command]`"), "{shipped}");
+        assert!(
+            !shipped.contains("/review") && !shipped.contains("/deploy"),
+            "{shipped}"
+        );
+        assert!(
+            skills.starts_with("| | |\n| - | - |\n| `/review [pr]` | Reviews a pull request |\n| `/deploy` | Ships it |\n"),
+            "a table with no headers, in the order they were registered: {skills}"
+        );
+        assert!(!said.contains("[Skill]"), "{said}");
+        assert_eq!(said.matches("**Skills**").count(), 1);
+    }
+
+    /// Each kind gets its own table, in the order the kinds first appear, and a
+    /// build with no commands of a kind has no heading for it.
+    #[test]
+    fn every_kind_has_its_own_table_and_an_absent_kind_has_none() {
+        let mut docs = vec![doc("quit", "", "Leave")];
+        assert!(
+            !listing(docs.clone(), None).contains("**"),
+            "no kind, no heading"
+        );
+        let mut macro_doc = skill("record", "", "Records keys");
+        macro_doc.kind = Some("Macro".to_owned());
+        docs.push(skill("review", "", "Reviews"));
+        docs.push(macro_doc);
+        docs.push(skill("deploy", "", "Ships it"));
+        let said = listing(docs, None);
+        let skills = said.find("**Skills**").expect("a Skills table");
+        let macros = said.find("**Macros**").expect("a Macros table");
+        assert!(skills < macros, "{said}");
+        let between = &said[skills..macros];
+        assert!(
+            between.contains("/review") && between.contains("/deploy"),
+            "{said}"
+        );
+        assert!(!between.contains("/record"), "{said}");
+    }
+
+    /// Each table is cut to the room its own first column leaves: a long name in
+    /// one does not take room from the other's descriptions.
+    #[test]
+    fn each_table_is_measured_on_its_own() {
+        let said = listing(
+            vec![
+                doc(
+                    "quit",
+                    "",
+                    "Leave the surface and all of the things in it for good",
+                ),
+                skill(
+                    "a-skill-with-a-very-long-name-indeed",
+                    "",
+                    "Leave the surface and all of the things in it for good",
+                ),
+            ],
+            Some(70),
+        );
+        let row = |name: &str| {
+            said.lines()
+                .find(|line| line.contains(name))
+                .expect("a row")
+                .to_owned()
+        };
+        assert!(
+            row("/quit").contains("for good"),
+            "the short table has room: {said}"
+        );
+        assert!(
+            row("a-skill-with").contains('…'),
+            "the long one is cut: {said}"
         );
     }
 

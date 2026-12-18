@@ -604,6 +604,11 @@ inferred from the words, and the two never trade places.
   and its summary need no captions, and a header would be a row of chrome above a
   list that explains itself — and an all-empty row is not drawn at all, so the
   table starts at its first command.
+- **A kind of command is a table of its own.** Commands that name a kind, such
+  as skills, follow the ones a build ships in their own table under the kind's
+  name in the plural, and the rows do not repeat the kind. The list that opens
+  as a command is typed marks them `[Skill]` instead, since its rows are not
+  grouped.
 - **One row is one line.** A description that does not fit the terminal gives up
   its end, ending in `…`, before the row wraps; an alias note is kept until it
   would leave the description less than a dozen cells, and dropped then (`/help

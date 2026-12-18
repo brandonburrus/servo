@@ -3,8 +3,9 @@
 ## 2026-12-18
 
 - Tidied how skills and `/help` read in the terminal (`F49`, `S460`, `S439`, `S461`): a skill's slash command shows only its `argument-hint` (cut to 30
-  characters) and no `[args]`, its description is tagged `[Skill]` and cut at a word,
-  `/help` keeps every row on one line (cutting the description to the terminal's
+  characters) and no `[args]`, its description is cut at a word, it is a command of kind `Skill`
+  (`SlashCommand::kind`, `CommandDoc::kind`) that the command list marks `[Skill]` and
+  `/help` lists in a table of its own, `/help` keeps every row on one line (cutting the description to the terminal's
   width), `/plugin` is spelled `/plugin [command]`, and the warnings a session
   opened with clear when the first line is sent to the model. `session inspect
   --system-prompt` says the budget warning once and no longer repeats plugin load

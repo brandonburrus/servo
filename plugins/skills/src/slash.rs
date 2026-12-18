@@ -13,9 +13,8 @@ use crate::skill::one_line;
 /// The longest description a list is given before it is cut at a word.
 const SUMMARY_MAX: usize = 80;
 
-/// Said before a skill's description, so a list of commands shows which of them
-/// are skills and which are not.
-const TAG: &str = "[Skill]";
+/// What kind of command a skill is, which a list of commands marks it with.
+const KIND: &str = "Skill";
 
 /// The longest `argument-hint` `/help` shows after the name.
 const USAGE_MAX: usize = 30;
@@ -36,7 +35,7 @@ pub(crate) struct SkillSlash {
 impl SkillSlash {
     pub(crate) fn new(skill: Skill) -> Self {
         let details = one_line(&skill.description);
-        let summary = format!("{TAG} {}", cut_at_word(&details, SUMMARY_MAX));
+        let summary = cut_at_word(&details, SUMMARY_MAX);
         let usage = skill
             .argument_hint
             .as_deref()
@@ -98,6 +97,10 @@ impl SlashCommand for SkillSlash {
 
     fn yields(&self) -> bool {
         true
+    }
+
+    fn kind(&self) -> Option<&str> {
+        Some(KIND)
     }
 
     fn summary(&self) -> &str {
@@ -319,7 +322,8 @@ mod tests {
         assert_eq!(command.name(), "review");
         assert!(command.yields());
         assert_eq!(command.usage(), "");
-        assert_eq!(command.summary(), "[Skill] Reviews code.");
+        assert_eq!(command.summary(), "Reviews code.");
+        assert_eq!(command.kind(), Some("Skill"));
         assert_eq!(command.details(), "Reviews code.");
         assert!(command.aliases().is_empty());
     }
@@ -328,7 +332,7 @@ mod tests {
     fn a_long_description_is_cut_at_a_word_for_the_listing_but_kept_in_full_for_help() {
         let long = "word ".repeat(40);
         let command = SkillSlash::new(Skill::new("long", long.clone(), Scope::Global, "/x/long"));
-        let shown = command.summary().strip_prefix("[Skill] ").expect("tagged");
+        let shown = command.summary();
         assert!(shown.chars().count() <= SUMMARY_MAX, "{shown}");
         assert!(
             shown.ends_with("word…"),
@@ -362,7 +366,7 @@ mod tests {
     fn a_summary_exactly_at_the_limit_is_not_cut() {
         let text = "x".repeat(SUMMARY_MAX);
         let command = SkillSlash::new(Skill::new("edge", text.clone(), Scope::Global, "/x/edge"));
-        assert_eq!(command.summary(), format!("[Skill] {text}"));
+        assert_eq!(command.summary(), text);
     }
 
     #[test]

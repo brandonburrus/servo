@@ -444,14 +444,21 @@ fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
     surface.type_at("\u{7f}\u{7f}\u{7f}");
     surface.wait_until_gone("[Skill] Demonstrates a skill.");
 
+    // `/help` lists skills in a table of their own, where the heading says what
+    // they are and the rows need not.
     surface.type_at("/help\r");
-    surface.wait_for("[Skill] Demonstrates a skill.");
+    surface.wait_for("Skills");
+    surface.wait_for("Demonstrates a skill.");
     surface.wait_for(SETTLED);
     assert_eq!(mock.received(), 0, "listing skills is not a turn");
+    let help = surface.screen.text();
     assert!(
-        !surface.screen.text().contains("[args]"),
-        "a skill with no hint takes no placeholder:\n{}",
-        surface.screen.text()
+        !help.contains("[args]"),
+        "no placeholder for a skill with no hint:\n{help}"
+    );
+    assert!(
+        !help.contains("[Skill]"),
+        "the table does not repeat the kind:\n{help}"
     );
 
     surface.type_at("/demo fix the bug\r");
@@ -525,8 +532,8 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
             .position(|row| row.contains(&format!("│ {command} ")))
             .unwrap_or_else(|| panic!("`{command}` has a row:\n{help}"));
         assert!(
-            rows[at].contains("[Skill] The ") && rows[at].contains('…'),
-            "{command} is tagged and cut: {}",
+            rows[at].contains("│ The ") && rows[at].contains('…') && !rows[at].contains("[Skill]"),
+            "{command} is cut and not tagged: {}",
             rows[at]
         );
         let next = rows[at + 1].trim_start();

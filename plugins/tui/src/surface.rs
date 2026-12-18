@@ -524,7 +524,12 @@ pub(crate) fn candidates(commands: &[Arc<dyn SlashCommand>]) -> Vec<Candidate> {
         .iter()
         .map(|command| Candidate {
             name: command.name().to_owned(),
-            summary: command.summary().to_owned(),
+            // A command of a kind says so before what it does, so a list of
+            // commands that mixes kinds reads as one.
+            summary: match command.kind() {
+                Some(kind) => format!("[{kind}] {}", command.summary()),
+                None => command.summary().to_owned(),
+            },
             aliases: command
                 .aliases()
                 .iter()
@@ -560,6 +565,7 @@ pub(crate) fn listed(commands: &[Arc<dyn SlashCommand>]) -> Vec<CommandDoc> {
         .map(|command| CommandDoc {
             name: command.name().to_owned(),
             usage: command.usage().to_owned(),
+            kind: command.kind().map(str::to_owned),
             summary: command.summary().to_owned(),
             details: command.details().to_owned(),
             aliases: command

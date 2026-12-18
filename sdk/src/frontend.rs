@@ -209,6 +209,17 @@ pub trait SlashCommand: Send + Sync + 'static {
         false
     }
 
+    /// What kind of command this is, for a list that sets one kind apart: `Skill`.
+    ///
+    /// A singular noun, capitalised. A surface may mark the command with it where
+    /// commands are completed, and list the commands of one kind in a table of
+    /// their own, headed by the kind in the plural. `None`, the default, is an
+    /// ordinary command, and every command a build ships is that unless it says
+    /// otherwise.
+    fn kind(&self) -> Option<&str> {
+        None
+    }
+
     /// One line for `/help`.
     fn summary(&self) -> &str;
 
@@ -324,6 +335,8 @@ pub struct CommandDoc {
     pub name: String,
     /// The arguments it takes, without the name: `[session-id]`.
     pub usage: String,
+    /// What kind of command it is, when it is not an ordinary one.
+    pub kind: Option<String>,
     /// One line, for the listing.
     pub summary: String,
     /// What it does in full, for `/help <name>`.
@@ -373,6 +386,12 @@ mod tests {
         ) -> Result<()> {
             Ok(())
         }
+    }
+
+    /// A command is an ordinary one unless it names a kind.
+    #[test]
+    fn a_slash_command_has_no_kind_unless_it_names_one() {
+        assert_eq!(Plain.kind(), None);
     }
 
     /// A command runs to the end unless it says a person may cancel it.

@@ -21,6 +21,7 @@ pub trait SlashCommand: Send + Sync + 'static {
     fn name(&self) -> &str;
     fn aliases(&self) -> &[&str] { &[] }
     fn yields(&self) -> bool { false }
+    fn kind(&self) -> Option<&str> { None }
     fn summary(&self) -> &str;
     fn usage(&self) -> &str { "" }
     fn details(&self) -> &str { "" }
@@ -58,6 +59,11 @@ verbosity (`CommandLevel::Command` by default).
 | `slash_docs` | Build `CommandDoc` entries for the `/help` surface. |
 | `replace_slash_commands` | Replace the surface's routable slash commands after a session reload. The default is a no-op. |
 | `quit` | Ask the frontend to exit. |
+
+A command that returns a word from `kind`, such as `Skill`, is one of a kind: a
+frontend may mark it with the word where commands are completed, and list that
+kind's commands in a table of their own. Return a singular, capitalised noun. The
+default is `None`, an ordinary command.
 
 A command that returns `true` from `yields` gives way when another plugin's
 command holds one of its names: it is dropped with a startup warning instead of
