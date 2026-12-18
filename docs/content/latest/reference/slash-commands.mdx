@@ -17,6 +17,7 @@ Lines that start with `/` are handled by the terminal interface and are not sent
 | `/sandbox` | Show what confines this session's commands, including network policy and protected paths |
 | `/effort [level]` | Show the current reasoning effort and supported levels, or set it between turns (`/thinking` is an alias) |
 | `/reload` | Re-read config and plugin registrations, re-render the prompt, and rebuild session wiring for later turns |
+| `/compact` | Summarize the older conversation to free the context window (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
 | `/plugin [ls\|enable <name>\|disable <name>]` | List installed plugins, or enable or disable one in user config |
 | `/quit` | Exit the terminal interface (`/exit` and `/q` also work) |
 

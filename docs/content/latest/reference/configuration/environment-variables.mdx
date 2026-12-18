@@ -13,6 +13,7 @@ Complete inventory of variables Servo reads or sets:
 | `SERVO_MODEL` | Yes | Overrides the default model role. |
 | `SERVO_BASE_URL` | Yes | Overrides the resolved provider's `base_url`. |
 | `SERVO_API_KEY_ENV` | Yes | Overrides the resolved provider's key source (`api_key_env` or `api_key_secret`). Its value names an environment variable, not the key. |
+| `SERVO_MODELS_DEV_URL` | Yes | Where the models.dev catalog of context windows is fetched from; default `https://models.dev/api.json`. Empty turns the fetch off. Only used for a model whose `context_window` is unset. |
 | `SERVO_LOG_LEVEL` | Yes | Overrides `logging.level` for the local log only. Empty counts as unset; invalid values error. Never affects OTLP or `include_content`. |
 | `SERVO_THEME` | Yes | `light` selects the light palette. |
 | `SERVO_TUI_TRACE` | Yes | File receiving TUI frame timings; unset writes nothing. |

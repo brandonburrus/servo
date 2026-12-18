@@ -123,6 +123,11 @@ pub trait SessionHandle: Send + Sync {
             "this session handle cannot report its context".to_owned(),
         ))
     }
+    async fn context_text(&self, ids: &[MsgId]) -> Result<String> {
+        Err(Error::Invalid(
+            "this session handle cannot read its context".to_owned(),
+        ))
+    }
     async fn edit_context(&self, edit: ContextEdit) -> Result<()> {
         Err(Error::Invalid(
             "this session handle cannot edit its context".to_owned(),
@@ -153,8 +158,10 @@ edit can name, with its id, `user` or `assistant` role, and size in bytes),
 `last_input_tokens`, the model's `limit`, and the `edits` so far. `edit_context`
 commits a `context.edit` built with `ContextEdit::drop_messages`, `summarize`,
 `pin`, or `unpin`; an edit that names no message, a message the session does not
-hold, or a summary with no text is refused and commits nothing. Unlike `snapshot`,
-both work from the handle a command runs with, because a command cannot ask the
+hold, or a summary with no text is refused and commits nothing. `context_text(ids)` returns the named messages as text a model can read, with the
+calls an assistant message made and their results, each shortened to 4000
+characters; an id the session does not hold is refused. Unlike `snapshot`,
+they work from the handle a command runs with, because a command cannot ask the
 session it runs inside; the handle a frontend drives delegates to it. A child
 handle uses the defaults, which return an error.
 
@@ -176,7 +183,10 @@ effort; it never inherits the parent's explicit override. Switching models with
 model's configured default applies.
 
 `ChildSpec::new(task)` carries optional `system_prompt`, `model`, `commands`
-(`CommandFilter::Only` or `All`), `cwd`, and `max_depth`. `DEFAULT_MAX_DEPTH` is
+(`CommandFilter::Only` or `All`), `cwd`, and `max_depth`, and a `model_role`
+(`ModelRole::Default` or `Summarizer`, set with `with_model_role`): with no `model`
+named the child runs on that role's model from its own config, and
+`model.summarizer` falls back to the default. `DEFAULT_MAX_DEPTH` is
 `2`. `Spawned` returns the child id and handle.
 
 `TurnOutcome` returns `turn_id`, `reason` (`TurnReason`), and final `text`.
