@@ -75,6 +75,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         unsettled,
         recovery,
         skipped,
+        descendants,
     } = assemble::opening_without_blocking(resume, None)
         .await
         .map_err(crate::assemble::OpenError::into_fail)?;
@@ -167,6 +168,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         left_behind,
         rewrite,
         unsettled,
+        descendants,
         params,
         effort,
         asks: false,

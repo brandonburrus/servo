@@ -61,7 +61,7 @@ Output travels in frames of at most 64 KiB, one per write of that size, so a com
 | `-32600` | Not a `command.invoke` this protocol defines | stderr message, exit 1 |
 | `-32001` | Bad token | stderr `servo: the session token does not match`, exit 126 |
 | `-32002` | Unknown command | stderr ``servo: `<name>` is not a command this session hosts``, exit 127 |
-| `-32003` | Command failed (plugin `Err`, or a panic) | stderr message, exit 1 |
+| `-32003` | Command failed (plugin `Err`, a panic, or the call that invoked it was interrupted) | stderr message, exit 1 |
 | `-32004` | Session closing | stderr message, exit 75 |
 
 The shim prints the server's message on one line, prefixed `servo: `, the way a command reports its own failure. Output already streamed stays streamed: a refusal is not a rollback.
@@ -95,7 +95,7 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 | `tool.output` | no | `call_id`, `data` (text chunk) |
 | `tool.vetoed` | yes | `call_id`, `plugin`, `reason` |
 | `tool.finished` | yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
-| `command.reaped` | yes | `pid`, `outcome` (`stopped`\|`unverified`), `reason?` (present only when unverified). A command a killed Servo left running, recorded when a resume reconciles it ([ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md)). |
+| `command.reaped` | yes | `pid`, `outcome` (`stopped`\|`unverified`), `reason?` (present only when unverified), `session_id?` (present only when the group belonged to a descendant session that the resumed session settled, at any depth; the descendant's own log records its own groups without it, so absent means the command was the session's own, and a log written before the field reads the same). A command a killed Servo left running, recorded when a resume reconciles it ([ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md), [ADR-0027](../adr/0027-settle-descendants-on-resume.md)). |
 | `command.invoked` | yes | `call_id?`, `invocation_id`, `name`, `argv` |
 | `command.finished` | yes | `invocation_id`, `exit_code`, `duration_ms` |
 | `turn.finished` | yes | `turn_id`, `reason` (`completed`\|`interrupted`\|`error`\|`stopped`), `stopped_by?` {`plugin`, `reason`} |
@@ -153,7 +153,7 @@ The default view (`core.identity` policy) builds the request messages in log ord
 | `user.message` | `{role:"user", content}`. A steered message folds exactly like the one that opened its turn: where it sits in the log is where the model reads it, so a resume rebuilds the conversation the live turn saw. |
 | `model.response` | `{role:"assistant", content: text, reasoning?, tool_calls}`. Reasoning is carried only when the reply had some, so a resume draws the thought the live turn drew and the next request can echo it back. Tool calls are dropped when `interrupted` and the call never got a `tool.started`, in which case the synthesized result covers it. |
 | `tool.finished` / `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`. A vetoed call's content is `denied by <plugin>: <reason>`. |
-| `tool.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running when a `command.reaped` record says it was still there. |
+| `tool.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running when a `command.reaped` record says it was still there. When that call was hosting a command and a session below it left something behind (a running group, an open turn, or a session the resume could not settle), it names the sessions it was waiting on and says what became of their work instead. |
 | `context.edit` | Nothing in the fold itself: the transcript stays whole and the edit is carried on `SessionSnapshot.edits`, in log order, for the context policy to apply. Live and after a resume the same log gives the same edits. |
 | `approval.requested` / `approval.resolved` | Nothing: the call's result carries what the model is told. The snapshot lists each request with its resolution. |
 | `command.invoked` / `command.finished` | Nothing: an invocation is a record of a plugin command, not a message. A resume writes the missing `command.finished` (exit code 1) before the synthesized `tool.finished` of the call that hosted it. |

@@ -97,14 +97,16 @@ pub use prompt::{
 pub use provider::{
     ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, create_provider, resolve_key,
 };
-pub use recover::{Leftover, Recovery, StoredLog, recovery, recovery_with};
+pub use recover::{
+    Descendant, Leftover, Recovery, StoredLog, recovery, recovery_with, turn_left_open,
+};
 pub use replay::{Replay, ReplayError, replay};
 pub use response::{ResponseError, StoredReply, response};
 pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
 pub use servo_agent_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{
-    BlobStore, Identity, Ids, ModelChoice, Providers, SCHEMA_VERSION, Session, SessionRefresh,
-    SessionRefresher, SessionSettings, Turn,
+    BlobStore, Identity, Ids, ModelChoice, Providers, ResumeFindings, SCHEMA_VERSION, Session,
+    SessionRefresh, SessionRefresher, SessionSettings, Turn,
 };
 pub use shell::{
     BASH_ENV, DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, SESSION_ENV, Shell, ShellCall,

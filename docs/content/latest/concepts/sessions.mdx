@@ -26,7 +26,7 @@ that stored path.
 ```sh
 servo session ls            # List sessions from the current directory
 servo session ls --all      # List every session across all directories
-servo session resume        # Resume the latest session
+servo session resume        # Resume the latest session you started
 servo session resume <id>   # Resume a specific session by ID
 servo session fork <id>     # Copy a session into a new one at its latest turn
 servo session rename <id> <name>   # Give a session a name
@@ -42,9 +42,11 @@ servo run --resume "Now run the failing test by itself."
 servo run --resume=<id> "Try the other approach."
 ```
 
-Without an ID, `--resume` picks the latest session in the working directory.
-The new prompt becomes the next turn, and the earlier conversation stays in
-context.
+Without an ID, `--resume` picks the latest session a person started in the
+working directory. A child session, one a plugin spawned, is never picked: it
+stays in `servo session ls` and resumes by its ID, while the session that
+started it is still stored. The new prompt becomes the
+next turn, and the earlier conversation stays in context.
 
 Resuming a session by ID uses the working directory stored in the session, not
 the directory where you typed the command. Project configuration and the
@@ -139,6 +141,17 @@ unfinished turn `interrupted` and keeps the completed steps.
 On resume, Servo checks commands that were running when the previous process
 stopped. If a command is still alive, Servo records its outcome. Otherwise
 Servo records that the outcome is unknown. 
+
+If the session was waiting on a child session when the process stopped, the
+resume settles the child as well, and every session below it. Servo stops what
+they left running, finishes the turn each of them left open, and names the
+session whose command it stopped, or could not confirm stopped: `servo run`
+prints a `warning:` line on stderr and the terminal surface shows a note. The
+model is told which session it was waiting on and
+whether that session's work was stopped, could not be confirmed stopped, or only
+had its turn closed, so it does not repeat the work blindly. Afterwards
+`servo session ls` shows the child as `interrupted` rather than `active`. A
+child that another process has open is left to that process, and Servo says so.
 
 ## Inspecting a session
 

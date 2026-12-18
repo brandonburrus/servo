@@ -25,7 +25,7 @@ see the [Servo Events](/reference/servo-events/) and [Session Files](/reference/
 | `lock` | Exclusive `flock` held by the one process allowed to write the session. |
 | `run/<pid>-<n>.guard` | Process group of a running command, so a later resume can reconcile it. |
 | `dropped` | Byte count and offset of a torn log tail until a resume records it. |
-| `reaped` | Stop verdicts reached by resume until `command.reaped` records them. |
+| `reaped` | Stop verdicts reached by resume until `command.reaped` records them. A child session has its own. |
 | `bin/` | Command shims rebuilt at each process start. |
 
 The session ID is a 26-character Crockford base32 ULID. ULIDs sort by creation
@@ -122,13 +122,20 @@ anything that can fail early. The sequence is:
    Servo stops it and reports `Stopped` only after confirming the group is
    empty. Records the executor cannot confirm, cannot signal, or cannot read
    are `Unverified` and left running. A record from a different executor is
-   discarded unread. An unreadable record produces one warning and is kept,
+   reaped like any other, because it names the same process group. An unreadable record produces one warning and is kept,
    because it still names a process to inspect. A record that does not parse is
    deleted after one warning, because nothing in it names a group. Each verdict
    is written to
    `reaped` with a temporary file and rename before the next record is touched,
    so a crash mid-pass preserves verdicts for groups already settled. Records
-   unresolved for a day are dropped as `Unverified`.
+   unresolved for a day are dropped as `Unverified`. The same pass then walks
+   the sessions this one started, found from its `child.spawned` records (forks
+   are independent sessions and are skipped, and so are the records a fork copied
+   from its source), down to 255 levels. Each is
+   locked without waiting, reconciled the same way with its verdicts kept in its
+   own `reaped` file, and read to see whether its last turn was left open. A
+   session another process holds is left to that process, and Servo says so. A
+   session whose log cannot be read still has its commands stopped and reported.
 3. Read `meta.json` and scan `events.jsonl`. A missing or mismatched cache is
    rebuilt from the log. A log without `session.created` fails the resume. A
    final record with no trailing newline is a torn tail: Servo records the
@@ -139,7 +146,9 @@ anything that can fail early. The sequence is:
 4. Fold the committed events. If the last turn has no `turn.finished`, deny any
    unanswered approval request, then append
    synthetic tool endings and `turn.finished{reason:"interrupted"}` as
-   described in [Session Events](/docs/architecture/session-events/).
+   described in [Session Events](/docs/architecture/session-events/). The
+   ending of a call that was waiting on a child session says what became of
+   that session's work.
 5. Rebuild the system prompt, write it as a blob, and append `session.resumed`
    with the recovered event count, dropped bytes, version, and prompt reference.
    When this run changes the model or overrides the stored reasoning effort, the
@@ -149,10 +158,16 @@ anything that can fail early. The sequence is:
    remembered effort when it declares the level, recorded with
    `reasoning.changed` when it differs from the stored override.
 6. Append `command.reaped` for each group the reconciliation stopped or could
-   not confirm stopped. A group that had already ended, or had no record,
-   produces no event.
-7. Rebuild `bin/` and the session's dispatcher socket, then remove the
-   `dropped` and `reaped` sidecars once their facts are in the log.
+   not confirm stopped, then one for each group a session below left, naming it
+   in `session_id`. A group that had already ended, or had no record, produces
+   no event.
+7. Remove the `dropped` and `reaped` sidecars once their facts are in the log.
+   Then close each session below, ancestor first: finish its open turn, record
+   its own groups, and remove its `reaped` sidecar. A session whose log could not
+   be written keeps its turn open and its sidecar, and nothing below it is
+   touched, so the next resume repeats a line rather than losing one. Servo
+   rebuilds `bin/` and the session's dispatcher socket while it builds the
+   session, before step 4 appends anything.
 
 </Steps>
 

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_agent_core::{
-    BashConfig, BlobStore, Emitter, LocalExecutor, NewSession, Prompt, RetryPolicy,
+    BashConfig, BlobStore, Emitter, LocalExecutor, NewSession, Prompt, ResumeFindings, RetryPolicy,
     SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, SessionStore, Shell, ShellSettings,
     StoredLog, fold, render, sha256_hex,
 };
@@ -791,8 +791,11 @@ async fn a_provider_only_override_is_recorded_on_resume() {
             events: first.committed(),
             dropped_bytes: 0,
         },
-        left_behind,
-        !reconciled.failed.is_empty(),
+        ResumeFindings {
+            left_behind,
+            unsettled: !reconciled.failed.is_empty(),
+            ..ResumeFindings::default()
+        },
     );
 
     let recorded = second
@@ -984,8 +987,7 @@ async fn a_resume_says_what_became_of_a_started_command() {
             events,
             dropped_bytes: 0,
         },
-        Vec::new(),
-        false,
+        ResumeFindings::default(),
     );
 
     let note = resumed

@@ -250,6 +250,9 @@ pub trait SessionHandle: Send + Sync {
     /// its first turn, and this does not return until that turn is over: what a
     /// plugin asked a child to do is what it usually wants the answer to.
     /// [`ask`](SessionHandle::ask) continues the conversation.
+    ///
+    /// Dropping the returned future interrupts the child turn it started, so a
+    /// plugin that is stopped does not leave the child working for nobody.
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
 
     /// Send one turn and return the text of the child's last reply.
@@ -257,6 +260,15 @@ pub trait SessionHandle: Send + Sync {
     /// Fails with [`Error::Reentrant`](crate::Error::Reentrant) when this handle
     /// names the session the caller is running inside, which includes a handle on
     /// that session kept from before the command started.
+    ///
+    /// On a child's handle, dropping the returned future interrupts the turn it
+    /// started, and only that turn: the child stays usable and the next `ask` runs
+    /// as any other. An `ask` dropped while it is still queued behind a running
+    /// turn never starts, and nothing is committed to the child's log for it.
+    ///
+    /// A top-level session's handle does not do this. Its turns run to their end
+    /// whether or not anyone is still waiting, so dropping the future discards the
+    /// answer and leaves the turn running; stopping it is [`interrupt`](SessionHandle::interrupt).
     async fn ask(&self, task: &str) -> Result<String>;
 
     /// Send one turn and return as soon as it has started.

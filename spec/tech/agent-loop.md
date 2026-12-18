@@ -130,6 +130,8 @@ on session end (the frontend's call, once, only if the session started):
   hooks.session_end(reason)
 on interrupt (Ctrl-C / SessionHandle::interrupt):
   cancel token fires: HTTP stream aborted, running command's process group signalled
+  a hosted command the call is running is stopped too, which drops the child turns it awaits;
+    each child's own dispatcher does the same for its turn, at every level
   partial assistant text kept (marked interrupted); incomplete tool calls dropped
   complete-but-unexecuted tool calls get synthesized results "interrupted by user"
   emit turn.finished(interrupted)

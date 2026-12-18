@@ -41,13 +41,18 @@ actions:
       .servo/sessions/{session}/meta.json:   # `{session}` is the one session,
         from: scenario-two                    # so a scenario can reach inside it
         to: scenario-one                      # `from` must be there, or it fails
-                                  # `{child}` is the one a spawn made and `{fork}`
-                                  # the one `session fork` made; each also works
-                                  # in `run`, as in `--resume={fork}`
+                                  # `{child}` is the one a spawn made, `{grandchild}`
+                                  # the one it spawned, and `{fork}` the one
+                                  # `session fork` made; each also works in `run`,
+                                  # as in `--resume={fork}`
     signals:
       - after: request            # `request` (a reply has been sent for) or
         after_ms: 100             # `start` (spawn); the countdown starts there
         signal: int               # int | term | kill
+        requests: 2               # with `request`: the countdown starts once the
+                                  # endpoint has received this many requests, not
+                                  # the first. For a kill that has to land after a
+                                  # session below this one has started
 
 # expect: assertions once every process has exited.
 expect:
@@ -59,6 +64,10 @@ expect:
     - exit: 0                     # a signal death is reported as 128 + signal
       stdout_contains: ["the answer"]
       stderr_contains: ["- Print a line"]
+      quiet: beats.txt            # the same, checked as soon as THIS process has
+                                  # exited, before the next one starts: for a
+                                  # command that a later process would stop, so
+                                  # it shows this one stopped it
   events:                         # in order, in the `--json` stream
     - type: turn.started
     - type: turn.finished
@@ -73,6 +82,13 @@ plugin's stdio test server (`mcp_fixture`, an example of `servo-agent-plugin-mcp
 or whatever `SERVO_MCP_FIXTURE_BIN` names), for a config that defines it as a
 server. `task test:e2e` builds it beside the two binaries; a scenario that never
 names it never needs it built.
+
+Four more placeholders name a session, which is the binary's to choose:
+`{session}` is one nothing spawned and nothing copied, `{child}` is one spawned
+from it, `{grandchild}` one spawned from that, and `{fork}` one `session fork`
+made. Each names exactly one session, or the scenario fails. They work in `run`,
+in `write` and `replace`, and in the text an expectation looks for, which is how a
+scenario pins which session a line is about.
 
 Only write a scenario when the thing under test is process behavior: signals,
 kill and resume, sandboxing, the dispatcher socket, HTTP retry on the wire, or a

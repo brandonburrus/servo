@@ -432,6 +432,260 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
 }
 
+/// Ctrl-C reaches the child a `delegate` is waiting on, even through a shim that
+/// ignores SIGINT: the child's command stops while the surface is still open,
+/// rather than once the parent's shell gives up and kills the shim.
+#[test]
+fn ctrl_c_stops_the_child_a_delegate_is_waiting_on() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let bash = |command: &str, description: &str| Reply {
+        assert: Assert::default(),
+        text: None,
+        tool_calls: vec![common::scenario::ToolCall {
+            name: "bash".to_owned(),
+            arguments: serde_json::json!({ "command": command, "description": description }),
+        }],
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+        usage: None,
+    };
+    // The parent's call ignores SIGINT, and the shim inherits that, so only the
+    // session can stop the child in time. The child runs in the parent's directory,
+    // which is the scratch directory.
+    let mock = Mock::start(vec![
+        bash("trap '' INT; delegate keep writing", "Ask a child session"),
+        bash(
+            "while :; do echo beat >> beats.txt; sleep 0.1; done",
+            "Keep writing",
+        ),
+    ]);
+    let mut surface = Surface::start_fixture(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("start the child\r");
+
+    let beats = scratch.path().join("beats.txt");
+    let count = || std::fs::read_to_string(&beats).map_or(0, |text| text.lines().count());
+    let deadline = Instant::now() + PATIENCE;
+    while count() < 3 {
+        assert!(
+            Instant::now() < deadline,
+            "the child never started writing; the surface showed:\n{}",
+            surface.screen.text()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let asked = Instant::now();
+    surface.type_at("\u{3}");
+    // Stopped is five beats' worth of quiet; the time it stopped is the last beat
+    // seen before that.
+    let mut seen = count();
+    let mut grew = asked;
+    while grew.elapsed() < Duration::from_millis(500) {
+        assert!(
+            asked.elapsed() < Duration::from_secs(10),
+            "the child never stopped writing"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        let now = count();
+        if now != seen {
+            seen = now;
+            grew = Instant::now();
+        }
+    }
+    let stopped = grew.duration_since(asked);
+    eprintln!("the child stopped writing {stopped:?} after ctrl-c");
+    assert!(
+        surface
+            .child
+            .try_wait()
+            .expect("the surface's status")
+            .is_none(),
+        "the surface is still open while the child stops"
+    );
+    assert!(
+        stopped < Duration::from_millis(1_500),
+        "the child kept writing for {stopped:?} after ctrl-c"
+    );
+
+    let sessions = scratch.path().join(".servo/sessions");
+    let child_log = || {
+        std::fs::read_dir(&sessions)
+            .ok()?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| {
+                std::fs::read_to_string(path.join("meta.json"))
+                    .is_ok_and(|meta| meta.contains("\"parent_id\""))
+            })
+            .and_then(|path| std::fs::read_to_string(path.join("events.jsonl")).ok())
+    };
+    let interrupted = |log: &str| {
+        log.lines().any(|line| {
+            line.contains(r#""type":"turn.finished""#) && line.contains(r#""reason":"interrupted""#)
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let log = child_log();
+        if log.as_deref().is_some_and(interrupted) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the child's turn never finished as interrupted; its log:\n{}",
+            log.unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    surface.wait_until_gone(&alternate_key());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
+    assert_eq!(mock.received(), 2, "neither turn asked the model again");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
+/// A servo killed inside a `delegate` leaves the child's command running and the
+/// child's turn open, and the terminal surface's resume has to settle both.
+///
+/// That path settles twice: once before the surface starts, which stops the command
+/// and lets every lock go with its verdict still in the child's own file, and again
+/// in the resume itself, which has to find that verdict and record it. The headless
+/// scenarios settle once, so only this test says whether the second pass carries the
+/// sessions below it into the resumed session.
+#[test]
+fn a_terminal_resume_records_what_a_killed_child_left_running_and_closes_the_child() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let bash = |command: &str, description: &str| Reply {
+        assert: Assert::default(),
+        text: None,
+        tool_calls: vec![common::scenario::ToolCall {
+            name: "bash".to_owned(),
+            arguments: serde_json::json!({ "command": command, "description": description }),
+        }],
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+        usage: None,
+    };
+    let mock = Mock::start(vec![
+        bash("delegate keep writing", "Ask a child session"),
+        bash(
+            "while :; do echo beat >> beats.txt; sleep 0.1; done",
+            "Keep writing",
+        ),
+    ]);
+    let beats = scratch.path().join("beats.txt");
+    let count = || std::fs::read_to_string(&beats).map_or(0, |text| text.lines().count());
+
+    let mut killed = Surface::start_fixture(scratch.path(), &mock);
+    killed.wait_for(SETTLED);
+    killed.type_at("start the child\r");
+    let deadline = Instant::now() + PATIENCE;
+    while count() < 3 {
+        assert!(
+            Instant::now() < deadline,
+            "the child never started writing; the surface showed:\n{}",
+            killed.screen.text()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // The pty's own kill is a hangup, which the surface answers by closing what it
+    // started. Only a kill it cannot answer leaves the child's command behind.
+    let pid = killed.child.process_id().expect("the surface's pid");
+    let sent = std::process::Command::new("kill")
+        .arg("-KILL")
+        .arg(pid.to_string())
+        .status()
+        .expect("running kill");
+    assert!(sent.success(), "kill -KILL {pid} failed");
+    killed.wait_for_exit();
+    let before = count();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        count() > before,
+        "the child's command did not outlive the surface, so there is nothing to settle"
+    );
+
+    let mut resumed = Surface::start_with(
+        "servo-fixture",
+        scratch.path(),
+        scratch.path(),
+        &["session", "resume"],
+        &mock,
+    );
+    resumed.wait_for(SETTLED);
+
+    let quiet = count();
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(
+        count(),
+        quiet,
+        "the resume left the child's command running"
+    );
+
+    let sessions = scratch.path().join(".servo/sessions");
+    let log_of = |child: bool| {
+        std::fs::read_dir(&sessions)
+            .ok()?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| {
+                std::fs::read_to_string(path.join("meta.json"))
+                    .is_ok_and(|meta| meta.contains("\"parent_id\"") == child)
+            })
+            .map(|path| {
+                let name = path.file_name().expect("a session directory has a name");
+                let log = std::fs::read_to_string(path.join("events.jsonl")).unwrap_or_default();
+                (name.to_string_lossy().into_owned(), log)
+            })
+    };
+    let (child, _) = log_of(true).expect("the child's session is stored");
+    let recorded = format!(r#""session_id":"{child}""#);
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let (_, parent) = log_of(false).expect("the parent's session is stored");
+        if parent
+            .lines()
+            .any(|line| line.contains(r#""type":"command.reaped""#) && line.contains(&recorded))
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the resumed session never recorded the command session {child} left running; its log:\n{parent}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // The child is closed after the parent says what it found, so it is read last.
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let listed = harness::command_for("servo-fixture", scratch.path(), &mock.base_url())
+            .args(["session", "ls", "--json", "--all"])
+            .output()
+            .expect("servo lists the sessions");
+        let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+        if listed.contains(r#""depth":1,"status":"interrupted""#) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the child's turn was never closed; the listing said:\n{listed}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // Leaving ends the session; its status is not what this test is about.
+    resumed.type_at("\u{3}");
+    resumed.wait_for_exit();
+    assert_eq!(mock.received(), 2, "neither session asked the model again");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
 /// The key the status row names for the alternate submit on a terminal that cannot
 /// send Ctrl+Enter, which is what the harness's terminal is: a Mac keyboard calls
 /// Alt Option.

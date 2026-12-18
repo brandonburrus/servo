@@ -244,6 +244,26 @@ fn a_child_resumed_on_its_own_keeps_the_filter_it_was_spawned_under() {
 }
 
 #[test]
+fn a_resume_with_no_id_continues_the_parent_even_when_its_child_holds_the_newest_log() {
+    common::run("child-latest");
+}
+
+#[test]
+fn a_resume_stops_the_command_a_killed_child_left_running_and_closes_the_child() {
+    common::run("child-crash");
+}
+
+#[test]
+fn a_resume_settles_every_level_below_it_not_only_the_child() {
+    common::run("grandchild-crash");
+}
+
+#[test]
+fn a_resume_that_cannot_load_its_config_has_already_stopped_what_a_child_left_running() {
+    common::run("child-crash-bad-config");
+}
+
+#[test]
 fn the_version_prints_without_a_workspace_or_a_reachable_endpoint() {
     common::run("version");
 }

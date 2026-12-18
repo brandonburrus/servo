@@ -1,0 +1,83 @@
+# A resume that cannot load its config still has to stop what the killed servo's
+# children left running. Resuming a session stops the orphaned work of every
+# session below it before anything that can fail, for the reason ADR-0008 gives for
+# a session's own commands: the failure must not leave a command writing to the
+# workspace. The child's command is recorded in the child's own session, so a
+# walk that waited for the config would leave it running through the failure.
+#
+# The verdict the failed resume reached is not lost: it waits in the child's own
+# `reaped` file, and the resume after the config is repaired reports it.
+reply:
+  - assert:
+      messages: 2
+      tools: true
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "delegate keep writing"
+          description: "Ask a child session"
+  # The child's first turn: a command that never ends on its own.
+  - assert:
+      tools: true
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "while :; do echo beat >> beats.txt; sleep 0.1; done"
+          description: "Keep writing"
+  # The parent, resumed once the config loads. The failed resume never reached the
+  # model, so this is the third request.
+  - assert:
+      last_tool_result: "(?s)waiting on session \\S+\\. Its work was still running at the resume and was stopped"
+    text: "the parent carried on"
+actions:
+  - bin: servo-fixture
+    run: ["run", "--json", "delegate the work"]
+    wait_ms: 15000
+    signals:
+      # Counted from the child's request, so the kill cannot land before the child's
+      # command exists to be orphaned.
+      - after: request
+        requests: 2
+        after_ms: 800
+        signal: kill
+  - bin: servo-fixture
+    run: ["run", "-r", "--json", "carry on"]
+    wait_ms: 15000
+    # The config this resume must load is unreadable, so it ends at the config and
+    # never reaches the model, the prompt, or the logs.
+    write:
+      .servo.json: "{ this is not json"
+  - bin: servo-fixture
+    run: ["run", "-r", "--json", "carry on"]
+    wait_ms: 15000
+    write:
+      .servo.json: "{}"
+  # The child, listed: the resume that carried on closed its turn.
+  - bin: servo-fixture
+    run: ["session", "ls", "--json", "--all"]
+expect:
+  requests: 3
+  quiet: beats.txt
+  processes:
+    - exit: 137
+    - exit: 2
+      stderr_contains:
+        - is not valid JSON
+      # Nothing the resume that failed was asked to settle is still running: the
+      # next resume stops whatever is left, so only this point can show that this
+      # one did.
+      quiet: beats.txt
+    - exit: 0
+      stdout_contains:
+        # The group was stopped by the resume that failed, and the one that
+        # followed reports what it left in the child's file.
+        - '"type":"command.reaped"'
+        - '"session_id":"{child}"'
+        - "waiting on session {child}. Its work was still running at the resume and was stopped"
+        - "the parent carried on"
+      stderr_contains:
+        - "a command left by session {child} was still running (pid "
+        - "and was stopped"
+    - exit: 0
+      stdout_contains:
+        - '"depth":1,"status":"interrupted"'

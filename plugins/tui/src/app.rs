@@ -1677,19 +1677,28 @@ impl App {
                 pid,
                 outcome,
                 reason,
+                session_id,
             } => {
+                // A descendant's leftover is named for it: "the last session" is
+                // the resumed session's own predecessor, which did not leave it.
+                // The id comes out of a log file, so a terminal sequence in it is
+                // dropped rather than drawn.
+                let owner = match session_id {
+                    Some(session) => format!("session {}", without_escapes(session.as_str())),
+                    None => "the last session".to_owned(),
+                };
                 // Stopping the leftover is the machine tidying up after itself,
                 // and it worked; failing to confirm it is a thing to look twice
                 // at, because nothing else on the surface says the workspace may
                 // still be changing under it.
                 match outcome {
                     ReapOutcome::Stopped => self.remark(format!(
-                        "stopped the command the last session left running (process group {pid})"
+                        "stopped the command {owner} left running (process group {pid})"
                     )),
                     ReapOutcome::Unverified => {
                         let reason = reason.as_deref().unwrap_or("it could not be confirmed");
                         self.warning(format!(
-                            "could not confirm the command the last session left was stopped ({reason}): process group {pid} may still be running"
+                            "could not confirm the command {owner} left was stopped ({reason}): process group {pid} may still be running"
                         ));
                     }
                 }
@@ -3574,6 +3583,7 @@ mod tests {
             pid: 4711,
             outcome: ReapOutcome::Stopped,
             reason: None,
+            session_id: None,
         }));
         assert!(
             notes(&app).iter().any(|note| note.contains("4711")
@@ -3585,6 +3595,7 @@ mod tests {
             pid: 4712,
             outcome: ReapOutcome::Unverified,
             reason: Some("the group leader is not this pid".to_owned()),
+            session_id: None,
         }));
         let said = notes(&app).join("\n");
         assert!(
@@ -3594,6 +3605,68 @@ mod tests {
         assert!(
             said.contains("the group leader is not this pid"),
             "the reason the stop could not be confirmed is kept: {said}"
+        );
+    }
+
+    fn reaped(outcome: ReapOutcome, reason: Option<&str>, session: Option<&str>) -> StreamItem {
+        event(EventPayload::CommandReaped {
+            pid: 4711,
+            outcome,
+            reason: reason.map(str::to_owned),
+            session_id: session.map(|id| SessionId::from(id.to_owned())),
+        })
+    }
+
+    /// A resume that settled a descendant's command says whose it was: "the last
+    /// session" would name the resumed session's own predecessor, which did not
+    /// leave it.
+    #[test]
+    fn a_descendants_leftover_command_names_the_session_that_left_it() {
+        let mut app = app();
+        app.apply(reaped(ReapOutcome::Stopped, None, Some("ses_child")));
+        app.apply(reaped(
+            ReapOutcome::Unverified,
+            Some("the group leader is not this pid"),
+            Some("ses_child"),
+        ));
+        assert_eq!(
+            notes(&app),
+            vec![
+                "stopped the command session ses_child left running (process group 4711)",
+                "could not confirm the command session ses_child left was stopped (the group leader is not this pid): process group 4711 may still be running",
+            ]
+        );
+    }
+
+    /// A session id comes out of a log file, so one a hand-edited log filled with
+    /// a terminal sequence is shown without it: the note is for reading.
+    #[test]
+    fn a_descendants_session_id_cannot_carry_a_terminal_escape() {
+        let mut app = app();
+        app.apply(reaped(
+            ReapOutcome::Stopped,
+            None,
+            Some("ses_\u{1b}]0;owned\u{7}child"),
+        ));
+        assert_eq!(
+            notes(&app),
+            vec!["stopped the command session ses_child left running (process group 4711)"]
+        );
+    }
+
+    /// The session's own leftover reads exactly as it did before a record could
+    /// name a session.
+    #[test]
+    fn a_sessions_own_leftover_command_reads_as_it_always_did() {
+        let mut app = app();
+        app.apply(reaped(ReapOutcome::Stopped, None, None));
+        app.apply(reaped(ReapOutcome::Unverified, None, None));
+        assert_eq!(
+            notes(&app),
+            vec![
+                "stopped the command the last session left running (process group 4711)",
+                "could not confirm the command the last session left was stopped (it could not be confirmed): process group 4711 may still be running",
+            ]
         );
     }
 
