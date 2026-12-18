@@ -436,7 +436,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `jobs` | servo-agent-plugin-jobs | `job` command, `SessionEnd` hook (kills jobs) |
 | `secrets` | servo-agent-plugin-secrets | OS keychain `SecretStore`, `Redactor`, `SessionStart`/`UserMessage`/`ModelRequest`/`ToolAfter` redaction hooks |
 | `sandbox` | servo-agent-plugin-sandbox | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker and denial audit (escalation hook planned `F36`) |
-| `context_files` | servo-agent-plugin-context-files | Prompt contributions `context_files.files` and `context_files.rules`; `ToolBefore`/`ToolAfter` hooks attaching nested context files and glob rules |
+| `context_files` | servo-agent-plugin-context-files | Prompt contributions `context_files.files` and `context_files.rules`; `TurnStart`/`ToolBefore`/`ToolAfter` hooks attaching nested context files and glob rules |
 | `skills` | servo-plugin-skills | `skill` command, per-skill index lines via a prompt contribution |
 | `mcp` | servo-plugin-mcp | `mcp-<server>` commands |
 | `context` | servo-plugin-context | `context` command, `core.edits` context policy, meter `ToolAfter` hook |

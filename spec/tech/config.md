@@ -396,6 +396,9 @@ owning roadmap item; they are not accepted early.
     // Replaces the default list when set; paths are relative to the workspace root.
     "files": ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"],
     "read_nested": true,
+    // Per-file read limits; the first reached applies. Tokens are bytes / 4.
+    "max_context_read_tokens": 1500,
+    "max_context_read_lines": 500,
     // Cursor-style *.mdc rules (S456) and Copilot-style *.instructions.md (S442).
     "rule_files": { "enabled": true, "directories": [".cursor/rules"] },
     "instruction_files": { "enabled": true, "directories": [".github/instructions"] }
@@ -431,6 +434,8 @@ Future domains, owned by existing roadmap slices, are:
   with `compaction.auto_threshold_percent` (integer 1–100, default `80`, percentage
   of the resolved model's context window, used only when `auto` is true),
   `hooks.handlers`, `context_files.files`, `context_files.read_nested`,
+  `context_files.max_context_read_tokens` / `context_files.max_context_read_lines`
+  (integers of at least 1; the per-file read limits, defaults 1500 and 500),
   `context_files.rule_files`, and `context_files.instruction_files` (`F48`; unknown
   keys are refused, `directories` replaces its default list, each directory is
   scanned recursively, and a missing directory is not an error), MCP servers, and

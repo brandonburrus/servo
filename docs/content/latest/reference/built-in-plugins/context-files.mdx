@@ -37,8 +37,10 @@ directory is enabled.
 exists appears in the `files` block under a `## <name>` header, verbatim, in list
 order.
 
-- A file is capped at 6000 bytes (1500 tokens at the `bytes / 4` estimate). A
-  longer file is cut on a character boundary and ends with
+- A file is capped at `max_context_read_tokens` (default 1500, estimated as
+  bytes divided by 4, so 6000 bytes) and at `max_context_read_lines` (default
+  500), whichever is reached first. A longer file is cut on a line and a
+  character boundary and ends with
   `[truncated: shown 6000 of 9000 bytes; read AGENTS.md for the rest]`, with the
   real sizes and name.
 - A file reached twice is shown once. A `CLAUDE.md` that is a symlink to
@@ -78,7 +80,7 @@ itself (`cat sub/AGENTS.md`) does not get it attached a second time.
 Only bare file names from `files` are looked for in subdirectories. With the
 default list that is `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and `CONTEXT.md`; an
 entry such as `.github/copilot-instructions.md` matches only at the root. The
-same 6000 byte cap applies to each attached file.
+same two caps apply to each attached file.
 
 ### Rule files
 
@@ -91,7 +93,7 @@ the workspace root.
 
 | Front matter | Mode | Shown as |
 |---|---|---|
-| `alwaysApply: true` | always | In full in the `rules` block, capped at 6000 bytes |
+| `alwaysApply: true` | always | In full in the `rules` block, under the same caps |
 | `globs:` set | glob | Attached to output the first time a command names a matching path |
 | `description:` only | described | Listed as `- <path>: <description>` for the model to read with `cat` when it applies |
 | none of these (or no front matter) | manual | Listed as `- <path> (manual)` |
@@ -177,14 +179,25 @@ until the project root is trusted.
 ## Known limits
 
 - Path detection is a guess made from the command text, not from what the command
-  did. A word counts as a path when it contains a `/`, has an extension, or
-  already exists. A wrong guess costs a missing or extra attachment, never a
-  wrong command. A single command is read for at most 64 paths, and paths outside
-  the workspace are dropped.
-- A shell `cd` is not tracked. `cd sub && cat a.rs` resolves `a.rs` against the
-  call's own directory, not `sub`.
-- The set of already-attached files is not saved with the session, so a resumed
-  session can attach a file again.
+  did. It reads quoting and escapes, `&&`, `||`, `;`, pipes, and background jobs,
+  `cd`/`pushd` and subshells (a `cd` changes what later words mean until the
+  subshell ends), `-C dir`, `--directory`, `--prefix`, `--cwd` and similar flags,
+  `--flag=path` and `VAR=path`, redirections (`> file`, `2> file`), heredoc
+  bodies and here-strings (which are text, not paths), `$PWD`, and unquoted
+  globs, which it expands against the filesystem (up to 32 matches; a quoted
+  pattern is left alone). A word counts as a path when it exists, or when it
+  could be created: its parent directory exists and it contains a `/` or ends in
+  a file-like extension. URLs, `git@host:` remotes, words with spaces that are
+  not an existing file, and other variables (`$HOME`, `$(...)`, `~`) are skipped.
+  A wrong guess costs a missing or extra attachment, never a wrong command. A
+  single command is read for at most 64 paths, and paths outside the workspace
+  are dropped.
+- A `cd` that fails is not modelled: words after `cd missing && ...` are still
+  resolved against the directory the command started in.
+- Which files were attached is rebuilt from the session transcript at the start
+  of each turn, so a resumed session does not attach a file the transcript
+  already shows. If the output that carried a file is no longer in the
+  transcript, the file is attached again the next time it is touched.
 - Nested files match only bare file names from `files`, as described above.
 - Rules in a subdirectory's own `.cursor/rules` are not read. Only the configured
   directories under the workspace root are scanned, and each scan stops after

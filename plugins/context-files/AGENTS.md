@@ -35,14 +35,22 @@ the slices are `S132`, `S441`, `S442`, and `S456` in `spec/ROADMAP.md`.
   drops paths that resolve outside it, `nearest_dir` and `nested_for` never climb
   above it, and config entries are validated as relative with no `..`
   (`check_relative`). A context file is text the model is told to trust.
-- The per-file cap is 6000 bytes (1500 tokens at the spec's `bytes / 4`
-  estimate). `excerpt` reads only the capped prefix, so a huge file costs the
-  same as a small one.
+- The per-file cap is `Limits`: `max_context_read_tokens` (default 1500, at the
+  spec's `bytes / 4`) and `max_context_read_lines` (default 500), whichever is
+  hit first. `excerpt` reads only the capped prefix, so a huge file costs the
+  same as a small one. Every path that shows file text goes through `Limits`.
 - Prompt blocks render once per session, so `render` must be deterministic for a
   given workspace: no clocks, no hash-order iteration (rules are sorted by path).
-  The `attached` set is session state and is not persisted across resume.
-- Path detection is a guess from the command string. Keep failures benign: a
-  wrong guess may miss or add an attachment, never alter the command.
+  The `attached` set is session state, rebuilt at every `turn_start` from the
+  transcript (`Resync`), so resume and dropped outputs both work without
+  persisting anything. Attachments are recognised by the `<context_files>` block
+  format in `hooks.rs`: change that format and `attached_in` together.
+- Path detection (`paths.rs`) is a guess from the command string: its own small
+  lexer (quotes, operators, heredocs), `cd` and subshell tracking, directory
+  flags, and glob expansion. Keep failures benign: a wrong guess may miss or add
+  an attachment, never alter the command. A path that does not exist counts only
+  when its parent does, which is what keeps commit messages and search phrases
+  out.
 - Scans are bounded (`SCAN_LIMIT` 20,000 entries for nested files, `WALK_LIMIT`
   5,000 per rule directory). Past a bound the answer degrades to "none".
 - Context files load regardless of project trust; trust gates config, not
