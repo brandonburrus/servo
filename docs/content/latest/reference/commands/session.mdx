@@ -93,7 +93,9 @@ reads. `schema_version` is `1`.
 }
 ```
 
-A failed hash check reports a failure rather than a warning. `servo session inspect` loads
+A failed hash check reports a failure rather than a warning. `inspect request`
+covers only the built-in `chat_completions` encoder, so it refuses a request a
+plugin's provider encoded. `servo session inspect` loads
 configuration without requiring a configured model or key, so it can report what
 the build would assemble.
 

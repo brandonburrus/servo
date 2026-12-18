@@ -409,7 +409,7 @@ and `M13` to `M17` are proposed outcome groups ordered by owner priority.
     - [ ] **S72** — Show background job state in the surface (after `F33`).
     - [ ] **S73** — Show the action and accept or cancel a scoped approval (after `F36`).
     - [ ] **S74** — Expose session cost and limits with `/cost` (after `F12`).
-    - [ ] **S228** — `/reload` rerenders the prompt for this session on demand and reports a refresh failure (after `S131`).
+    - [x] **S228** — `/reload` rerenders the prompt for this session on demand and reports a refresh failure (after `S131`).
     - [ ] **S229** — Attach an image from the TUI and show what will be submitted with the next turn (after `F14`).
     - [ ] **S330** — `/usage` shows the current session's totals and toggles to the aggregate (`S328`), naming the scope in view (after `F12`).
     - [ ] **S331** — `/inspect` opens a session view listing every committed message at a glance with its role, token size, source event, and the commands it ran. Any message drills down to its raw stored JSON, verbatim and untruncated, and a missing record is reported rather than rendered empty (after `F22`).
@@ -520,12 +520,12 @@ and `M13` to `M17` are proposed outcome groups ordered by owner priority.
     - [x] **S127** — Register frontends and slash commands without linking the TUI into core.
     - [x] **S128** — Validate frontend IDs, slash names, and aliases and route contributions to the enabled surface.
     - [x] **S237** — Fixture-only `/fixture-thing [args]` prints a marker and any arguments in the TUI, with no model turn, only in the unpublished E2E `servo-fixture` binary.
-  - [ ] **F47 — Additional registration and reload** (M3) (P1)
-    - [ ] **S129** — Implement `Registry::provider`, `Registry::executor`, and `Registry::context_policy`; select the registered provider and executor by configuration and define context-policy selection without making the loop swappable. Context-policy selection stays internal with no `context.policy` config key. Executor factory registration and `sandbox.mode` selection landed with `F35`; provider and context-policy registration remain.
-    - [ ] **S130** — Register an external executable on the command path and pass additional environment only through its allowlist.
-    - [ ] **S131** — Provide the explicit prompt refresh used by `/reload`, rebuilding contributions for the session without rebuilding on every turn.
-    - [ ] **S355** — `servo plugin enable <name>` and `servo plugin disable <name>` write `<id>.disabled` in user config, change enablement, and report the resulting contributions, refusing a name this build does not have. Without them `servo plugin ls` can report a state nothing can change.
-    - [ ] **S356** — `/plugin [ls|enable|disable]` performs the same operations in the surface, names whether the change applies now, after `/reload`, or to the next session, and refuses to disable a plugin the running session depends on without saying what that costs.
+  - [x] **F47 — Additional registration and reload** (M3) (P1)
+    - [x] **S129** — Implement `Registry::provider`, `Registry::executor`, and `Registry::context_policy`; select the registered provider and executor by configuration and define context-policy selection without making the loop swappable. Context-policy selection stays internal with no `context.policy` config key. Executor factory registration and `sandbox.mode` selection landed with `F35`; provider and context-policy registration, post-load validation, and reload selection landed here.
+    - [x] **S130** — Register an external executable on the command path and pass additional environment only through its allowlist.
+    - [x] **S131** — Provide the explicit prompt refresh used by `/reload`, rebuilding contributions for the session without rebuilding on every turn.
+    - [x] **S355** — `servo plugin enable <name>` and `servo plugin disable <name>` write `<id>.disabled` in user config, change enablement, and report the resulting contributions, refusing a name this build does not have. Without them `servo plugin ls` can report a state nothing can change.
+    - [x] **S356** — `/plugin [ls|enable|disable]` performs the same operations in the surface, names whether the change applies now, after `/reload`, or to the next session, and refuses to disable a plugin the running session depends on without saying what that costs.
   - [ ] **F48 — Repository instructions** (M4) (P2)
     - [ ] **S132** — Provide a removable `agent-files` plugin (top-level `agent-files` config entry) that loads root instruction files — `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, and `GEMINI.md` by default, configured by `agent-files.files` — and indicates that nested instruction files exist without preloading them.
     - [ ] **S441** — When `agent-files.nested` is enabled, load matching instruction files from subdirectories only as the bash tool reads or accesses those directories, never at startup.

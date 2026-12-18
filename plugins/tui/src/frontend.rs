@@ -25,8 +25,9 @@ use futures::{FutureExt, StreamExt};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, EventStream, Frontend, FrontendStart, Opened, Result, ResumeOpts,
-    SessionHandle, SessionManager, SlashCommand, StartupQuestion, StreamItem, TurnOutcome,
+    CreateOpts, EndReason, Error, EventStream, Frontend, FrontendServices, FrontendStart, Opened,
+    Result, ResumeOpts, SessionHandle, SessionManager, SlashCommand, StartupQuestion, StreamItem,
+    TurnOutcome,
 };
 use servo_agent_sdk::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
 
@@ -621,7 +622,7 @@ async fn slash(
     line: &str,
 ) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
     let (name, args) = route(line);
-    let Some(command) = shared.find(&name).cloned() else {
+    let Some(command) = shared.find(&name) else {
         shared.app().failed(
             format!("there is no `/{name}`"),
             Some("/help lists what this build has".to_owned()),
@@ -701,6 +702,11 @@ async fn switch(
     app.replay(drain(&mut stream), &[]);
     app.effort = next.reasoning().effort;
     app.blocks.extend(said);
+    // Installed before the app goes up, which takes its completion list from
+    // whatever is installed.
+    if let Some(commands) = manager.slash_commands(&next) {
+        shared.replace_slash_commands(commands);
+    }
     let old = std::mem::replace(session, next);
     shared.replace(app);
     // Drawn before the old session is closed: closing it runs its `session.end`
@@ -845,6 +851,7 @@ fn touches_reasoning(item: &StreamItem) -> bool {
                     | EventPayload::ModelChanged { .. }
                     | EventPayload::SessionCreated { .. }
                     | EventPayload::SessionResumed { .. }
+                    | EventPayload::SessionReloaded { .. }
             )
     )
 }
@@ -1274,6 +1281,15 @@ mod tests {
             provider: "a".to_owned(),
             model: "b".to_owned(),
             api: "chat".to_owned(),
+        })));
+        // A reload can move the model's default level without any override.
+        assert!(touches_reasoning(&event(EventPayload::SessionReloaded {
+            system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
+            system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+            plugins: Vec::new(),
+            api: None,
+            executor: None,
+            reasoning_effort_cleared: false,
         })));
         assert!(!touches_reasoning(&closing("t1")));
     }

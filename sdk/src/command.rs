@@ -25,6 +25,9 @@ pub struct CommandSpec {
     pub summary: String,
     /// The full text of `--help`.
     pub help: String,
+    /// Extra caller environment variables this command may see, beyond the
+    /// always-present `SERVO_*` set. Empty by default.
+    pub env_allowlist: Vec<String>,
 }
 
 impl CommandSpec {
@@ -38,7 +41,30 @@ impl CommandSpec {
             name: name.into(),
             summary: summary.into(),
             help: help.into(),
+            env_allowlist: Vec::new(),
         }
+    }
+
+    /// Allow the named caller environment variables through to this command.
+    #[must_use]
+    pub fn with_env_allowlist<I, S>(mut self, names: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.env_allowlist = names.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Whether `name` is a valid environment variable name.
+    #[must_use]
+    pub fn is_valid_env_name(name: &str) -> bool {
+        let mut chars = name.chars();
+        let Some(first) = chars.next() else {
+            return false;
+        };
+        (first.is_ascii_alphabetic() || first == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
     }
 
     /// How many words the summary spends. The index rule is counted this way.

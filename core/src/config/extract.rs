@@ -14,11 +14,10 @@ use super::error::ConfigError;
 use super::files::{KeyPath, Origins};
 use super::schema::CORE_ROOTS;
 use super::{
-    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, DEFAULT_API, Endpoint,
-    KeySource, LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol,
-    ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, RESERVED_HEADERS,
-    ReasoningCapabilities, SandboxConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior,
-    TuiConfig,
+    AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, DEFAULT_API, Endpoint, KeySource, LogLevel,
+    LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol, ProviderCapabilities,
+    ProviderConfig, REASONING_CAPABILITIES_HINT, RESERVED_HEADERS, ReasoningCapabilities,
+    SandboxConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -52,7 +51,8 @@ pub(super) fn extract(
     })
 }
 
-/// Validate every provider's API eagerly, then read its fields.
+/// Read every provider's fields structurally; api ids are validated against
+/// registered provider factories after plugins load.
 fn extract_providers(
     merged: &Value,
     origins: &Origins,
@@ -66,29 +66,6 @@ fn extract_providers(
             |key: &str| -> KeyPath { vec!["providers".to_owned(), name.clone(), key.to_owned()] };
         let api = string_field(value, "api", origins, &field("api"))?
             .unwrap_or_else(|| DEFAULT_API.to_owned());
-        if !AVAILABLE_APIS.contains(&api.as_str()) {
-            let hint = if api == "messages" {
-                "the Anthropic-compatible `messages` encoder is planned with the Anthropic provider \
-                 plugin (F13 / S361); this build implements chat_completions only"
-            } else {
-                return Err(located(
-                    origins,
-                    &field("api"),
-                    format!(
-                        "providers.{name}.api is `{api}`, which no encoder in this build implements"
-                    ),
-                    format!("use one of: {}", AVAILABLE_APIS.join(", ")),
-                ));
-            };
-            return Err(located(
-                origins,
-                &field("api"),
-                format!(
-                    "providers.{name}.api is `{api}`, which no encoder in this build implements"
-                ),
-                hint,
-            ));
-        }
         let base_url = string_field(value, "base_url", origins, &field("base_url"))?;
         let api_key_env = string_field(value, "api_key_env", origins, &field("api_key_env"))?;
         let api_key_secret =
@@ -906,15 +883,6 @@ pub(super) fn endpoint_for(
     } else {
         None
     };
-    if !AVAILABLE_APIS.contains(&provider.api.as_str()) {
-        return Err(ConfigError::global(
-            format!(
-                "provider `{name}` uses api `{}`, which this build does not implement",
-                provider.api
-            ),
-            format!("use one of: {}", AVAILABLE_APIS.join(", ")),
-        ));
-    }
     let missing = |field: &str, env_var: &str, hint_path: &str| match (defined, apply_env_overrides)
     {
         (true, true) => ConfigError::global(

@@ -18,6 +18,10 @@ expect:
         - "COMMANDS"
         - "HOOKS"
         - "PROMPTS"
+        - "PROVIDERS"
+        - "EXECUTORS"
+        - "POLICIES"
+        - "EXTERNAL"
         - "DESCRIPTION"
         - "core"
         - "headless"
@@ -32,4 +36,8 @@ expect:
         - '"enabled":true'
         - '"required":true'
         - '"commands":["hello","delegate"]'
+        - '"providers":["fixture_api"]'
+        - '"executors":["fixture_mode"]'
+        - '"context_policies":["fixture_policy"]'
+        - '"external_commands":["fixture-ext"]'
         - '{"id":"base","order":0}'

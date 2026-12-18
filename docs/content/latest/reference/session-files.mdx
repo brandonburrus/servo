@@ -67,8 +67,9 @@ intact record from an edited one.
   post-hook canonical `reasoning_effort` when one was asked for, and blobs for
   the message list and tool schema when they are large. `inspect request`
   re-encodes the stored request from the canonical transcript and recipe, checks
-  the hash, and reports a mismatch as a failure. Replay refuses a request written
-  by an older encoder version; chat_completions version `4` writes the canonical
+  the hash, and reports a mismatch as a failure. Replay covers only the built-in
+  `chat_completions` encoder, so a request a plugin's provider encoded is refused.
+  Replay also refuses a request written by an older encoder version; chat_completions version `4` writes the canonical
   effort overriding `params` and `extra_body` for that key and removes a
   configured `reasoning_effort` when none is asked for.
 - `model.response` carries `raw_blob`, a content-addressed parsed reply in

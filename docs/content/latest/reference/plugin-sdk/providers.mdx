@@ -4,11 +4,21 @@ description: "The Provider and Executor traits that connect Servo to model endpo
 order: 60
 ---
 
-The `Provider` and `Executor` traits are the seams between the core loop and the model and process implementations. Providers are compiled in. Executors are registered by plugins through an `ExecutorFactory` and selected by `sandbox.mode`.
+The `Provider` and `Executor` traits are the seams between the core loop and the model and process implementations. Providers are registered by plugins through a `ProviderFactory` and selected by `providers.*.api`. Executors are registered through an `ExecutorFactory` and selected by `sandbox.mode`. A `ContextPolicy` shapes the messages sent to the model and is selected internally by the host.
 
 ## Provider and executor seams
 
 ```rust
+pub trait ProviderFactory: Send + Sync {
+    fn api(&self) -> &str;
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>>;
+}
+
+pub trait ContextPolicy: Send + Sync {
+    fn id(&self) -> &str;
+    fn view(&self, snapshot: &SessionSnapshot) -> Vec<Message>;
+}
+
 #[async_trait]
 pub trait Provider: Send + Sync {
     fn id(&self) -> &str;
@@ -57,11 +67,32 @@ reports the paths, network policy, broker, and hosted-boundary caveat that
 group is the one it recorded before signalling; when it cannot, it returns
 `Reaped::Unverified` and sends nothing.
 
-Providers are compiled-in: the `chat_completions` provider is part of the build,
-and plugins do not register providers. Executors are plugin contributions: a
-plugin registers an `ExecutorFactory` under an id, and the core refuses
-duplicate ids. `core` registers `LocalExecutorFactory` for `none`, and the
-`sandbox` plugin registers `macos`.
+Providers are plugin contributions: a plugin registers a `ProviderFactory` under
+an `api` id, and the core refuses duplicate ids. `core` registers
+`ChatCompletionsFactory` for `chat_completions`; an enabled plugin can register
+another dialect. The host validates every configured `providers.<name>.api`
+against the enabled registrations after plugin load, even when that provider is
+not selected. The factory receives the resolved `ProviderEndpoint` (base URL,
+resolved key, `extra_body`, and headers) and model name; keys are passed to the
+factory and never logged. Its `Debug` output shows header and `extra_body` names
+and redacts their values, the key, and the userinfo, query, and fragment of the
+base URL. `ProviderFactory::create` may be called again for a
+different selected model or after `/reload`, so it must not assume once-per-process
+setup. An error `create` returns is shown to the person with the key, header and
+`extra_body` values, and base URL credentials it was handed replaced by
+`[redacted]`; very short values are left as written.
+
+Context policies are plugin contributions too: `core` registers
+`IdentityContextPolicy` under `identity`. The host prefers `identity`, otherwise
+the first enabled registration, and falls back to built-in identity; there is no
+config key for choosing one and the agent loop stays fixed.
+
+Executors are plugin contributions: a plugin registers an `ExecutorFactory` under
+an id, and the core refuses duplicate ids. `core` registers `LocalExecutorFactory`
+for `none`, and the `sandbox` plugin registers `macos`. Configured
+`sandbox.mode` is validated against enabled factories after load. On `/reload`,
+the provider, executor, context policy, and model are rebuilt from refreshed
+config and plugins; failure leaves the previous wiring in place.
 
 `ProcessExecutor` in the SDK starts children in their own process group and
 reaps a guarded group. A sandbox plugin wraps or rewrites `SpawnSpec` and
@@ -126,4 +157,23 @@ impl Provider for EchoProvider {
 }
 ```
 
-A real build wires its provider at the composition root; plugins do not register providers through `Registry`. Executors go through `Registry::executor` as shown in [Registration](/reference/plugin-sdk/registration/#registry).
+Register it through a `ProviderFactory`, whose `create` returns the provider:
+
+```rust
+struct EchoFactory;
+
+impl ProviderFactory for EchoFactory {
+    fn api(&self) -> &str { "echo" }
+
+    fn create(&self, _endpoint: &ProviderEndpoint, _model: &str)
+        -> Result<Arc<dyn Provider>>
+    {
+        Ok(Arc::new(EchoProvider))
+    }
+}
+```
+
+Then register `registry.provider(Arc::new(EchoFactory));` and configure a
+provider with `"api": "echo"`. Executors go through `Registry::executor`, and
+context policies through `Registry::context_policy`, as shown in
+[Registration](/reference/plugin-sdk/registration/#registry).

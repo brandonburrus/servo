@@ -31,9 +31,11 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
     CommandLevel, HostPort, NetworkMode, NetworkPolicy, ReasoningEffort, TranscriptVerbosity,
+    redacted_url,
 };
 
 use crate::trust::{ProjectRoot, ProjectTrust, TrustError, TrustStore};
+pub use files::ConfigEdit;
 use files::Origins;
 
 pub use error::{ConfigError, ProjectTrustGate};
@@ -175,16 +177,17 @@ pub struct ProviderConfig {
     pub models: BTreeMap<String, ModelProfile>,
 }
 
-// A configured header value may be a session token, so the derived `Debug` would
-// put it back in a dump of the config that `api_key_env` deliberately avoids.
+// A header value, a body value, or a base URL may carry a session token, so the
+// derived `Debug` would put it back in a dump of the config that `api_key_env`
+// deliberately avoids.
 impl fmt::Debug for ProviderConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ProviderConfig")
             .field("api", &self.api)
-            .field("base_url", &self.base_url)
+            .field("base_url", &self.base_url.as_deref().map(redacted_url))
             .field("api_key_env", &self.api_key_env)
             .field("api_key_secret", &self.api_key_secret)
-            .field("extra_body", &self.extra_body)
+            .field("extra_body", &self.extra_body.keys().collect::<Vec<_>>())
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
             .field("capabilities", &self.capabilities)
             .field("models", &self.models)
@@ -264,9 +267,9 @@ impl fmt::Debug for Endpoint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Endpoint")
             .field("api", &self.api)
-            .field("base_url", &self.base_url)
+            .field("base_url", &redacted_url(&self.base_url))
             .field("key", &self.key)
-            .field("extra_body", &self.extra_body)
+            .field("extra_body", &self.extra_body.keys().collect::<Vec<_>>())
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
             .finish()
     }
@@ -820,6 +823,39 @@ impl Sources {
     }
 }
 
+/// Set or clear `<id>.disabled` in the user config file for `sources`.
+///
+/// Missing directories and files are created privately (0700/0600); existing
+/// comments, formatting, and file modes are preserved.
+pub fn set_plugin_disabled(
+    sources: &Sources,
+    id: &str,
+    disabled: bool,
+) -> Result<ConfigEdit, ConfigError> {
+    files::set_plugin_disabled(user_file(sources)?, id, disabled)
+}
+
+/// [`set_plugin_disabled`], refusing when `check` does. `check` runs under the
+/// lock the edit is made under.
+pub(crate) fn set_plugin_disabled_if<E: From<ConfigError>>(
+    sources: &Sources,
+    id: &str,
+    disabled: bool,
+    check: impl FnOnce() -> Result<(), E>,
+) -> Result<ConfigEdit, E> {
+    files::set_plugin_disabled_if(user_file(sources)?, id, disabled, check)
+}
+
+/// The user config file an edit for `sources` writes.
+fn user_file(sources: &Sources) -> Result<&Path, ConfigError> {
+    sources.user_config.as_deref().ok_or_else(|| {
+        ConfigError::global(
+            "there is no user config file to edit",
+            "set SERVO_CONFIG or SERVO_HOME, or make sure HOME is set",
+        )
+    })
+}
+
 /// Load and validate the configuration for `sources`, with the `-m` value if given.
 pub fn load(sources: &Sources, model_flag: Option<&str>) -> Result<Config, ConfigError> {
     load_with(sources, model_flag.map(|model| (model, "--model")))
@@ -1036,6 +1072,108 @@ fn role_error(error: ConfigError, role: &str, origin: Option<&Path>) -> ConfigEr
     }
 }
 
+/// A provider in use whose key is read from the secret store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredKey {
+    /// The provider's configured name.
+    pub provider: String,
+    /// The logical name of the secret holding its key.
+    pub secret: String,
+}
+
+/// What the settings select at run time, readable without a model or a
+/// credential.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimeSelection {
+    providers: BTreeMap<String, ProviderConfig>,
+    default_provider: Option<String>,
+    env_provides: bool,
+    /// Whether `SERVO_API_KEY_ENV` names the default provider's key.
+    env_key: bool,
+    /// The providers the summarizer and decision roles name.
+    role_providers: Vec<String>,
+    sandbox_mode: String,
+}
+
+impl RuntimeSelection {
+    /// The provider api selected by `model`, or by the configured default when
+    /// `model` is `None`. Returns `None` when the model does not resolve.
+    #[must_use]
+    pub fn provider_api(&self, model: Option<&str>) -> Option<String> {
+        let provider = self.provider_name(model)?;
+        // A resolved provider that no file defines is the environment's.
+        Some(self.providers.get(&provider).map_or_else(
+            || DEFAULT_API.to_owned(),
+            |configured| configured.api.clone(),
+        ))
+    }
+
+    /// The provider `model` names, or the configured default's when it names none.
+    fn provider_name(&self, model: Option<&str>) -> Option<String> {
+        match model.map(str::trim) {
+            Some(spec) if !spec.is_empty() => {
+                model::resolve(spec, &self.providers, self.env_provides, "model")
+                    .ok()
+                    .map(|resolved| resolved.provider)
+            }
+            _ => self.default_provider.clone(),
+        }
+    }
+
+    /// The provider api the configured default model selects.
+    #[must_use]
+    pub fn default_provider_api(&self) -> Option<String> {
+        self.provider_api(None)
+    }
+
+    /// The first provider in use that reads its key from the secret store.
+    ///
+    /// In use means the one `model` selects, the configured default, and the
+    /// summarizer and decision roles, whose keys are all resolved by a run.
+    /// `SERVO_API_KEY_ENV` reaches the first two and never a separate role.
+    #[must_use]
+    pub fn stored_key(&self, model: Option<&str>) -> Option<StoredKey> {
+        let selected = self.provider_name(model);
+        let overridable = selected
+            .iter()
+            .chain(&self.default_provider)
+            .filter(|_| !self.env_key);
+        // A role on the default provider is covered by the check above only
+        // while that provider is the selected one.
+        let default_selected = selected == self.default_provider;
+        let roles = self
+            .role_providers
+            .iter()
+            .filter(|role| !default_selected || Some(*role) != self.default_provider.as_ref());
+        overridable.chain(roles).find_map(|name| {
+            let secret = match self.providers.get(name) {
+                Some(provider) if provider.api_key_env.is_some() => return None,
+                Some(provider) => provider.api_key_secret.clone(),
+                None if self.env_provides => None,
+                None => return None,
+            };
+            Some(StoredKey {
+                provider: name.clone(),
+                secret: secret.unwrap_or_else(|| format!("provider/{name}")),
+            })
+        })
+    }
+
+    /// The configured `sandbox.mode` value.
+    #[must_use]
+    pub fn sandbox_mode(&self) -> &str {
+        &self.sandbox_mode
+    }
+
+    /// Every configured provider's name and api, for validating the enabled
+    /// plugins without resolving a model or reading credentials.
+    pub fn configured_providers(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.providers
+            .iter()
+            .map(|(name, provider)| (name.as_str(), provider.api.as_str()))
+    }
+}
+
 /// The keys a rendered prompt depends on.
 ///
 /// The prompt is the base contribution plus whatever the plugins contribute, so
@@ -1053,6 +1191,8 @@ pub struct PromptSetup {
     pub sensitive_values: Vec<String>,
     /// User-only project-trust preferences.
     pub trust: TrustConfig,
+    /// The provider and sandbox selections resolved without reading credentials.
+    pub runtime: RuntimeSelection,
 }
 
 /// The sandbox settings and plugin entries, read without resolving a model.
@@ -1130,12 +1270,50 @@ pub fn load_prompt_config_report(
     }
     sensitive_values.sort();
     sensitive_values.dedup();
+    let env_provides = ["SERVO_BASE_URL", "SERVO_API_KEY_ENV"].iter().any(|name| {
+        sources
+            .env
+            .get(*name)
+            .is_some_and(|value| !value.is_empty())
+    });
+    let default_provider = if let Some(value) = sources.env.get("SERVO_MODEL") {
+        model::resolve(value, &settings.providers, env_provides, "$SERVO_MODEL")
+            .ok()
+            .map(|resolved| resolved.provider)
+    } else if let Some(value) = merged.pointer("/model/default").and_then(Value::as_str) {
+        model::resolve(value, &settings.providers, env_provides, "model.default")
+            .ok()
+            .map(|resolved| resolved.provider)
+    } else {
+        None
+    };
+    let role_providers = ["/model/summarizer", "/model/decision"]
+        .iter()
+        .filter_map(|pointer| merged.pointer(pointer).and_then(Value::as_str))
+        .filter_map(|spec| {
+            model::resolve_role(spec, &settings.providers, env_provides, "model").ok()
+        })
+        .map(|resolved| resolved.provider)
+        .collect();
+    let env_key = sources
+        .env
+        .get("SERVO_API_KEY_ENV")
+        .is_some_and(|value| !value.is_empty());
+    let runtime = RuntimeSelection {
+        providers: settings.providers,
+        default_provider,
+        env_provides,
+        env_key,
+        role_providers,
+        sandbox_mode: settings.sandbox.mode,
+    };
     Ok((
         PromptSetup {
             budgets: settings.budgets,
             plugins: settings.plugins,
             sensitive_values,
             trust: settings.trust,
+            runtime,
         },
         layers.skipped,
     ))
@@ -1879,6 +2057,37 @@ mod tests {
     }
 
     #[test]
+    fn credentials_in_a_base_url_or_extra_body_stay_out_of_debug_output() {
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": {"default": "openai/gpt-5"},
+                "providers": {
+                    "openai": {
+                        "base_url": "https://me:pw-do-not-print@api.openai.com/v1?key=query-do-not-print",
+                        "api_key_env": "K",
+                        "extra_body": { "gateway": { "token": "body-do-not-print" } }
+                    }
+                }
+            })
+            .to_string(),
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk-test");
+        let config = load(&sources, None).expect("loads");
+        for rendered in [
+            format!("{config:?}"),
+            format!("{:?}", config.endpoint),
+            format!("{:?}", config.providers["openai"]),
+        ] {
+            assert!(!rendered.contains("do-not-print"), "{rendered}");
+            assert!(rendered.contains("gateway"), "{rendered}");
+            assert!(rendered.contains("api.openai.com/v1"), "{rendered}");
+        }
+    }
+
+    #[test]
     fn a_project_file_cannot_set_headers() {
         let dir = tree(&[
             (
@@ -2200,7 +2409,11 @@ mod tests {
     }
 
     #[test]
-    fn an_api_this_build_does_not_ship_is_rejected() {
+    fn an_api_this_build_does_not_ship_is_rejected_after_registration() {
+        use crate::plugins::{CorePlugin, PluginSet};
+        use servo_agent_sdk::Plugin;
+        use std::sync::Arc;
+
         let dir = tree(&[(
             "home/config.json",
             r#"{"model": {"default": "x/gpt-5"}, "providers": {"x": {"api": "anthropic-messages", "base_url": "u", "api_key_env": "K"}}}"#,
@@ -2208,11 +2421,15 @@ mod tests {
         let sources = Sources::new(dir.path())
             .with_user_config(dir.path().join("home/config.json"))
             .with_env("K", "v");
-        let error = error(&sources, None);
+        let config = load(&sources, None).expect("structural config loads before plugins register");
+        let plugins = vec![Arc::new(CorePlugin) as Arc<dyn Plugin>];
+        let set = PluginSet::load(&plugins, &Default::default(), &["core"], "servo")
+            .expect("the core plugin registers");
+        let error = set
+            .validate_config(&config)
+            .expect_err("unknown api is rejected");
         assert!(
-            error
-                .problem()
-                .contains("providers.x.api is `anthropic-messages`"),
+            error.problem().contains("anthropic-messages"),
             "{}",
             error.problem()
         );
@@ -3588,6 +3805,122 @@ mod tests {
         assert_eq!(
             error.problem(),
             "sets sandbox.network.mode to `allowlist`, which is wider than `off`"
+        );
+    }
+
+    /// The selections `json` and `env` describe, read without a model.
+    fn selection(json: &str, env: &[(&str, &str)]) -> RuntimeSelection {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("config.json");
+        std::fs::write(&path, json).expect("write");
+        let mut sources = Sources::new(dir.path()).with_user_config(&path);
+        for (name, value) in env {
+            sources = sources.with_env(name, value);
+        }
+        load_prompt_config(&sources).expect("loads").runtime
+    }
+
+    fn stored(provider: &str, secret: &str) -> Option<StoredKey> {
+        Some(StoredKey {
+            provider: provider.to_owned(),
+            secret: secret.to_owned(),
+        })
+    }
+
+    const KEYS: &str = r#"{"providers":{
+        "env":{"base_url":"http://x","api_key_env":"K"},
+        "kept":{"base_url":"http://x"},
+        "named":{"base_url":"http://x","api_key_secret":"team/key"}
+    }"#;
+
+    #[test]
+    fn a_provider_api_is_selected_the_way_a_model_string_resolves() {
+        let config = r#"{"providers":{"openai":{"base_url":"http://x","api":"custom"}},
+            "model":{"default":"openai/m"}}"#;
+        let selected = selection(config, &[]);
+        for spec in [None, Some("openai/vendor/m"), Some("gpt-5")] {
+            assert_eq!(
+                selected.provider_api(spec).as_deref(),
+                Some("custom"),
+                "{spec:?}"
+            );
+        }
+        for spec in ["openai/", "/m", "unplaceable", "gone/m"] {
+            assert_eq!(selected.provider_api(Some(spec)), None, "{spec}");
+        }
+        let env = selection(config, &[("SERVO_BASE_URL", "http://x")]);
+        assert_eq!(
+            env.provider_api(Some("gone/m")).as_deref(),
+            Some(DEFAULT_API),
+            "the environment defines the endpoint"
+        );
+    }
+
+    #[test]
+    fn a_provider_without_a_key_variable_reads_its_key_from_the_store() {
+        let default = selection(&format!(r#"{KEYS},"model":{{"default":"kept/m"}}}}"#), &[]);
+        assert_eq!(default.stored_key(None), stored("kept", "provider/kept"));
+
+        let named = selection(&format!(r#"{KEYS},"model":{{"default":"named/m"}}}}"#), &[]);
+        assert_eq!(named.stored_key(None), stored("named", "team/key"));
+
+        let env_only = selection(
+            r#"{"model":{"default":"bare/m"}}"#,
+            &[("SERVO_BASE_URL", "http://x")],
+        );
+        assert_eq!(env_only.stored_key(None), stored("bare", "provider/bare"));
+    }
+
+    #[test]
+    fn a_key_from_the_environment_leaves_the_store_unused() {
+        let config = format!(r#"{KEYS},"model":{{"default":"env/m"}}}}"#);
+        assert_eq!(selection(&config, &[]).stored_key(None), None);
+
+        let config = format!(r#"{KEYS},"model":{{"default":"kept/m"}}}}"#);
+        let overridden = selection(&config, &[("SERVO_API_KEY_ENV", "K")]);
+        assert_eq!(overridden.stored_key(None), None);
+
+        assert_eq!(
+            selection("{}", &[]).stored_key(None),
+            None,
+            "no model is selected, so no key is read"
+        );
+        assert_eq!(
+            selection(r#"{"model":{"default":"gone/m"}}"#, &[]).stored_key(None),
+            None,
+            "an undefined provider resolves no key"
+        );
+    }
+
+    #[test]
+    fn a_secondary_role_or_a_switched_model_can_be_what_uses_the_store() {
+        for role in ["summarizer", "decision"] {
+            let config = format!(r#"{KEYS},"model":{{"default":"env/m","{role}":"kept/m"}}}}"#);
+            assert_eq!(
+                selection(&config, &[]).stored_key(None),
+                stored("kept", "provider/kept"),
+                "{role}"
+            );
+            // The override reaches the default provider only.
+            assert_eq!(
+                selection(&config, &[("SERVO_API_KEY_ENV", "K")]).stored_key(None),
+                stored("kept", "provider/kept"),
+                "{role}"
+            );
+        }
+        let config = format!(r#"{KEYS},"model":{{"default":"env/m"}}}}"#);
+        assert_eq!(
+            selection(&config, &[]).stored_key(Some("kept/m")),
+            stored("kept", "provider/kept")
+        );
+        // The override follows the configured default only while it is selected:
+        // after a switch, a role on that provider reads the store again.
+        let config = format!(r#"{KEYS},"model":{{"default":"kept/m","summarizer":"kept/s"}}}}"#);
+        let overridden = selection(&config, &[("SERVO_API_KEY_ENV", "K")]);
+        assert_eq!(overridden.stored_key(None), None);
+        assert_eq!(
+            overridden.stored_key(Some("env/m")),
+            stored("kept", "provider/kept")
         );
     }
 }

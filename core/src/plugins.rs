@@ -6,11 +6,13 @@
 //! `Manifest::priority` orders contributions against each other inside the prompt
 //! and chains hooks; it never reorders plugins.
 //!
-//! Nothing here re-runs. A plugin registers once, before the first session exists,
-//! and the result is frozen: the alternative, registering per session, would make
-//! two sessions in one process able to disagree about what exists.
+//! A plugin registers once per `PluginSet`: at startup, and again when a session
+//! explicitly reloads ([`Session::reload`](crate::session::Session::reload)). The
+//! result is frozen for that set, so two sessions without a reload still agree
+//! about what exists; reload swaps the whole set at once instead of registering
+//! per turn.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, RwLock};
 
@@ -18,8 +20,9 @@ use serde_json::{Map, Value};
 use servo_agent_sdk::PluginRef;
 use servo_agent_sdk::{
     API_VERSION, CommandSpec, ContentPart, Contributions, Error, Manifest, Message, ModelRequest,
-    Plugin, PluginConfig, Redactor, RegisteredCommand, RegisteredHook, Registry, Result,
-    SecretStore, StreamRedaction, ToolCall,
+    Plugin, PluginConfig, Redactor, RegisteredCommand, RegisteredContextPolicy,
+    RegisteredExternalCommand, RegisteredHook, RegisteredProvider, Registry, Result, SecretStore,
+    StreamRedaction, ToolCall,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -77,13 +80,16 @@ impl std::error::Error for PluginError {}
 
 /// The plugins a session runs with, and what they contributed.
 ///
-/// Built once per process by [`PluginSet::load`] and shared behind an `Arc` after
-/// that, so it is immutable by construction.
+/// Built by [`PluginSet::load`] at startup and again on explicit session reload,
+/// then shared behind an `Arc`, so it is immutable by construction.
 #[derive(Debug)]
 pub struct PluginSet {
     installed: Vec<Installed>,
     contributions: Contributions,
     warnings: Vec<String>,
+    /// The disabled plugins that own a frontend, learned only by the loads that
+    /// administer a config.
+    dormant_frontends: Vec<&'static str>,
 }
 
 /// One plugin the build links, and whether the settings left it on.
@@ -114,6 +120,29 @@ impl PluginSet {
         required: &[&str],
         program: &str,
     ) -> std::result::Result<Self, PluginError> {
+        Self::load_checking(plugins, settings, required, program, true)
+    }
+
+    /// [`load`](Self::load) for the commands that repair a config.
+    ///
+    /// An external program that cannot run is not refused, so the plugin naming it
+    /// can still be listed and turned off. Nothing loaded this way hosts commands.
+    pub fn load_for_administration(
+        plugins: &[Arc<dyn Plugin>],
+        settings: &PluginSettings,
+        required: &[&str],
+        program: &str,
+    ) -> std::result::Result<Self, PluginError> {
+        Self::load_checking(plugins, settings, required, program, false)
+    }
+
+    fn load_checking(
+        plugins: &[Arc<dyn Plugin>],
+        settings: &PluginSettings,
+        required: &[&str],
+        program: &str,
+        runnable: bool,
+    ) -> std::result::Result<Self, PluginError> {
         let manifests = collect(plugins)?;
         check_configured_ids(&manifests, settings)?;
 
@@ -126,9 +155,13 @@ impl PluginSet {
         }
 
         let mut installed = Vec::with_capacity(manifests.len());
+        let mut dormant_frontends = Vec::new();
         let mut contributions = Contributions::default();
         for ((plugin, manifest), on) in plugins.iter().zip(&manifests).zip(decided) {
             if !on {
+                if !runnable && owns_frontend(plugin.as_ref(), manifest) {
+                    dormant_frontends.push(manifest.id);
+                }
                 installed.push(Installed {
                     manifest: *manifest,
                     enabled: false,
@@ -160,11 +193,15 @@ impl PluginSet {
         check_slash_commands(&contributions)?;
         check_secret_stores(&contributions)?;
         check_redactors(&contributions)?;
+        check_providers(&contributions)?;
+        check_context_policies(&contributions)?;
+        check_external_commands(&contributions, program, runnable)?;
         let mut warnings = summary_warnings(&contributions);
         warnings.extend(builtin_warnings(&contributions));
 
         Ok(Self {
             installed,
+            dormant_frontends,
             contributions,
             warnings,
         })
@@ -187,6 +224,21 @@ impl PluginSet {
             .map(|installed| &installed.manifest)
     }
 
+    /// Whether `id` supplies a frontend, so turning it on or off takes a new
+    /// surface.
+    ///
+    /// A disabled plugin is only known to when this set was loaded with
+    /// [`load_for_administration`](Self::load_for_administration).
+    #[must_use]
+    pub fn owns_frontend(&self, id: &str) -> bool {
+        self.dormant_frontends.contains(&id)
+            || self
+                .contributions
+                .frontends()
+                .iter()
+                .any(|frontend| frontend.plugin() == id)
+    }
+
     /// Every command the enabled plugins install, in registration order.
     #[must_use]
     pub fn commands(&self) -> &[RegisteredCommand] {
@@ -206,6 +258,118 @@ impl PluginSet {
             .executors()
             .iter()
             .find(|registered| registered.executor.id() == id)
+    }
+
+    /// The provider factory registered for a `providers.*.api` value.
+    #[must_use]
+    pub fn provider(&self, api: &str) -> Option<&RegisteredProvider> {
+        self.contributions
+            .providers()
+            .iter()
+            .find(|registered| registered.factory.api() == api)
+    }
+
+    /// The host-selected context policy.
+    ///
+    /// Selection stays host code rather than configuration: the host prefers the
+    /// `identity` policy and falls back to the first enabled registration. A
+    /// registered alternative is therefore visible to listings and validation but
+    /// not selected until the host chooses it.
+    #[must_use]
+    pub fn context_policy(&self) -> Arc<dyn servo_agent_sdk::ContextPolicy> {
+        let policies = self.contributions.context_policies();
+        policies
+            .iter()
+            .find(|registered| {
+                registered.policy.id() == servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID
+            })
+            .or_else(|| policies.first())
+            .map(|registered| Arc::clone(&registered.policy))
+            .unwrap_or_else(|| Arc::new(servo_agent_sdk::IdentityContextPolicy))
+    }
+
+    /// Resolve the configured provider/executor ids against this set.
+    pub fn validate_config(
+        &self,
+        config: &crate::config::Config,
+    ) -> std::result::Result<(), PluginError> {
+        self.validate_selection(
+            config
+                .providers
+                .iter()
+                .map(|(name, provider)| (name.as_str(), provider.api.as_str())),
+            &config.sandbox.mode,
+        )
+    }
+
+    /// Resolve the provider api and executor selected without a complete model
+    /// configuration against this set.
+    pub fn validate_runtime(
+        &self,
+        runtime: &crate::config::RuntimeSelection,
+    ) -> std::result::Result<(), PluginError> {
+        self.validate_selection(runtime.configured_providers(), runtime.sandbox_mode())
+    }
+
+    fn validate_selection<'a>(
+        &self,
+        providers: impl IntoIterator<Item = (&'a str, &'a str)>,
+        executor: &str,
+    ) -> std::result::Result<(), PluginError> {
+        for (name, api) in providers {
+            if self.provider(api).is_none() {
+                let known: Vec<&str> = self
+                    .contributions
+                    .providers()
+                    .iter()
+                    .map(|registered| registered.factory.api())
+                    .collect();
+                let hint = if api == "messages" {
+                    "the Anthropic-compatible `messages` encoder is planned with the Anthropic \
+                     provider plugin (F13 / S361); this build implements chat_completions only"
+                        .to_owned()
+                } else if known.is_empty() {
+                    "no provider plugins are enabled".to_owned()
+                } else {
+                    format!("registered apis: {}", known.join(", "))
+                };
+                return Err(PluginError::new(
+                    format!(
+                        "the `{name}` provider uses api `{api}`, which no enabled plugin implements"
+                    ),
+                    hint,
+                ));
+            }
+        }
+        if self.executor(executor).is_none() {
+            let known: Vec<&str> = self
+                .contributions
+                .executors()
+                .iter()
+                .map(|registered| registered.executor.id())
+                .collect();
+            let hint = match known.is_empty() {
+                true => "no executor plugins are enabled".to_owned(),
+                false => format!("registered executors: {}", known.join(", ")),
+            };
+            return Err(PluginError::new(
+                format!("the configured sandbox mode `{executor}` has no enabled executor"),
+                hint,
+            ));
+        }
+        Ok(())
+    }
+
+    /// External executable commands contributed by enabled plugins.
+    #[must_use]
+    pub fn external_commands(&self) -> &[RegisteredExternalCommand] {
+        self.contributions.external_commands()
+    }
+
+    /// Context policies contributed by enabled plugins.
+    #[must_use]
+    pub fn context_policies(&self) -> &[RegisteredContextPolicy] {
+        self.contributions.context_policies()
     }
 
     /// The enabled plugins as the log records them.
@@ -282,6 +446,18 @@ impl PluginSet {
                     IndexEntry::new(spec.name.clone(), summary),
                 )
             })
+            .chain(
+                self.contributions
+                    .external_commands()
+                    .iter()
+                    .map(|registered| {
+                        let spec = &registered.command.spec;
+                        (
+                            registered.priority,
+                            IndexEntry::new(spec.name.clone(), spec.one_line_summary()),
+                        )
+                    }),
+            )
             .collect();
         entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
         entries.into_iter().map(|(_, entry)| entry).collect()
@@ -295,18 +471,226 @@ impl PluginSet {
 /// settle it silently, which is exactly the kind of bug that shows up as "the wrong
 /// command ran".
 fn check_executors(contributions: &Contributions) -> std::result::Result<(), PluginError> {
-    let mut seen: Vec<&str> = Vec::new();
+    let mut seen: Vec<(&str, &str)> = Vec::new();
     for registered in contributions.executors() {
         let id = registered.executor.id();
-        if seen.contains(&id) {
+        if let Some((_, first)) = seen.iter().find(|(seen, _)| *seen == id) {
             return Err(PluginError::new(
-                format!("two plugins registered the `{id}` sandbox executor"),
+                format!(
+                    "the `{first}` and `{}` plugins both register the `{id}` sandbox executor",
+                    registered.plugin
+                ),
                 "disable one of the plugins that registers it, or remove the duplicate",
             ));
         }
-        seen.push(id);
+        seen.push((id, &registered.plugin));
     }
     Ok(())
+}
+
+fn check_providers(contributions: &Contributions) -> std::result::Result<(), PluginError> {
+    let mut seen: Vec<(&str, &str)> = Vec::new();
+    for registered in contributions.providers() {
+        let api = registered.factory.api();
+        if api.is_empty() {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin registered a provider with an empty api",
+                    registered.plugin
+                ),
+                "an api id must be a non-empty string",
+            ));
+        }
+        if let Some((_, first)) = seen.iter().find(|(id, _)| *id == api) {
+            let (first, second) = (*first, &registered.plugin);
+            return Err(PluginError::new(
+                format!("the `{first}` and `{second}` plugins both register provider api `{api}`"),
+                "only one provider factory can serve an api id; rename or disable one",
+            ));
+        }
+        seen.push((api, &registered.plugin));
+    }
+    Ok(())
+}
+
+fn check_context_policies(contributions: &Contributions) -> std::result::Result<(), PluginError> {
+    let mut seen: Vec<(&str, &str)> = Vec::new();
+    for registered in contributions.context_policies() {
+        let id = registered.policy.id();
+        if id.is_empty() {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin registered a context policy with an empty id",
+                    registered.plugin
+                ),
+                "a context policy id must be a non-empty string",
+            ));
+        }
+        if let Some((_, first)) = seen.iter().find(|(seen, _)| *seen == id) {
+            let (first, second) = (*first, &registered.plugin);
+            return Err(PluginError::new(
+                format!("the `{first}` and `{second}` plugins both register context policy `{id}`"),
+                "only one context policy can own an id; rename or disable one",
+            ));
+        }
+        seen.push((id, &registered.plugin));
+    }
+    Ok(())
+}
+
+fn check_external_commands(
+    contributions: &Contributions,
+    program: &str,
+    runnable: bool,
+) -> std::result::Result<(), PluginError> {
+    let mut seen: Vec<(&str, &str)> = Vec::new();
+    for registered in contributions.external_commands() {
+        let spec = &registered.command.spec;
+        if !CommandSpec::is_valid_name(&spec.name) {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin registers an external command named `{}`, which is not a \
+                     valid command name",
+                    registered.plugin, spec.name
+                ),
+                "a command name is lower case letters, digits, and hyphens, between 2 and 32 \
+                 characters, and starts with a letter",
+            ));
+        }
+        if let Some((_, first)) = seen.iter().find(|(name, _)| *name == spec.name) {
+            let (first, second) = (*first, &registered.plugin);
+            return Err(PluginError::new(
+                format!(
+                    "the `{first}` and `{second}` plugins both register a command named `{}`",
+                    spec.name
+                ),
+                "a command name is how the model reaches it, so it has to be unique; rename one",
+            ));
+        }
+        if let Some((_, why)) = RESERVED_COMMANDS
+            .iter()
+            .find(|(name, _)| *name == spec.name.as_str())
+        {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin registers an external command named `{}`, which the \
+                     harness answers to itself",
+                    registered.plugin, spec.name
+                ),
+                format!("{why}; rename it"),
+            ));
+        }
+        if spec.name == program {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin's external command `{}` collides with the harness binary",
+                    registered.plugin, spec.name
+                ),
+                format!(
+                    "the harness binary is named `{program}`, so a shim with that name would start \
+                     the CLI instead of the command; rename it"
+                ),
+            ));
+        }
+        if let Some(existing) = contributions
+            .commands()
+            .iter()
+            .find(|c| c.spec().name == spec.name)
+        {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` and `{}` plugins both register a command named `{}`",
+                    existing.plugin(),
+                    registered.plugin,
+                    spec.name
+                ),
+                "a command name is how the model reaches it, so it has to be unique; rename one",
+            ));
+        }
+        check_env_allowlist(&registered.plugin, "external command", spec)?;
+        let path = &registered.command.program;
+        if !path.is_absolute() {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin's external command `{}` has a relative program path `{}`",
+                    registered.plugin,
+                    spec.name,
+                    path.display()
+                ),
+                "register an absolute path to an executable file",
+            ));
+        }
+        let executable = std::fs::metadata(path)
+            .map(|meta| meta.is_file() && is_executable(&meta))
+            .unwrap_or(false);
+        if runnable && !executable {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin's external command `{}` points at `{}`, which is not an \
+                     executable file",
+                    registered.plugin,
+                    spec.name,
+                    path.display()
+                ),
+                format!(
+                    "install an executable there, or turn the plugin off with `{program} plugin \
+                     disable {0}` (`{0}.disabled` in the config)",
+                    registered.plugin
+                ),
+            ));
+        }
+        seen.push((spec.name.as_str(), &registered.plugin));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn is_executable(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn is_executable(_meta: &std::fs::Metadata) -> bool {
+    true
+}
+
+/// A command's allowlist names variables the dispatcher lets a caller pass in,
+/// so both kinds of command are held to one rule.
+fn check_env_allowlist(
+    plugin: &str,
+    kind: &str,
+    spec: &CommandSpec,
+) -> std::result::Result<(), PluginError> {
+    let valid = spec.env_allowlist.iter().enumerate().all(|(i, name)| {
+        CommandSpec::is_valid_env_name(name)
+            && !name.starts_with("SERVO_")
+            && !spec.env_allowlist[..i].contains(name)
+    });
+    if valid {
+        return Ok(());
+    }
+    Err(PluginError::new(
+        format!(
+            "the `{plugin}` plugin's {kind} `{}` has an invalid env allowlist",
+            spec.name
+        ),
+        "allowlist entries are unique environment variable names matching \
+         [A-Za-z_][A-Za-z0-9_]* and cannot start with SERVO_",
+    ))
+}
+
+/// Whether a plugin the settings turned off would supply a frontend.
+///
+/// It is asked to register into a registry that is thrown away, with no
+/// settings, and nothing else it says is kept. One that cannot register that way
+/// is taken to own none.
+fn owns_frontend(plugin: &dyn Plugin, manifest: &Manifest) -> bool {
+    let mut registry = Registry::new(manifest.id);
+    plugin
+        .register(&mut registry, &PluginConfig::new(Map::new()))
+        .is_ok()
+        && !registry.into_contributions().frontends().is_empty()
 }
 
 fn check_command_names(
@@ -370,6 +754,7 @@ fn check_command_names(
                  rename one of them",
             ));
         }
+        check_env_allowlist(registered.plugin(), "command", spec)?;
         seen.push((spec.name.clone(), registered.plugin()));
     }
     Ok(())
@@ -459,9 +844,13 @@ fn check_slash_commands(contributions: &Contributions) -> std::result::Result<()
 /// With no redactor, every operation is a no-op.
 #[derive(Clone, Default)]
 pub struct RedactionBoundary {
-    redactor: Option<Arc<dyn Redactor>>,
+    /// Shared between clones, so a redactor inherited from an earlier boundary
+    /// reaches the executor and child handles already built over this one.
+    redactor: Arc<RwLock<Option<Arc<dyn Redactor>>>>,
     store: Option<Arc<dyn SecretStore>>,
     seeds: Arc<RwLock<Vec<String>>>,
+    /// The variables commands must not see, because a key was read from each.
+    withheld: Arc<RwLock<BTreeSet<String>>>,
 }
 
 impl fmt::Debug for RedactionBoundary {
@@ -469,7 +858,7 @@ impl fmt::Debug for RedactionBoundary {
         f.debug_struct("RedactionBoundary")
             .field(
                 "redactor",
-                &self.redactor.as_ref().map(|redactor| redactor.id()),
+                &self.redactor().as_ref().map(|redactor| redactor.id()),
             )
             .field("store", &self.store.as_ref().map(|store| store.id()))
             .finish()
@@ -482,9 +871,10 @@ impl RedactionBoundary {
     #[must_use]
     pub fn new(redactor: Option<Arc<dyn Redactor>>, store: Option<Arc<dyn SecretStore>>) -> Self {
         Self {
-            redactor,
+            redactor: Arc::new(RwLock::new(redactor)),
             store,
             seeds: Arc::new(RwLock::new(Vec::new())),
+            withheld: Arc::default(),
         }
     }
 
@@ -527,6 +917,55 @@ impl RedactionBoundary {
         self.add_seeds(other.known_values());
     }
 
+    /// Keep the variables `names` out of commands, along with any named before.
+    pub fn withhold<I, S>(&self, names: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.withheld
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend(names.into_iter().map(Into::into));
+    }
+
+    /// The variables this boundary's session keeps out of its commands, sorted.
+    #[must_use]
+    pub fn withheld(&self) -> Vec<String> {
+        self.withheld
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Carry `earlier`'s protection into this boundary: every value it knew,
+    /// every variable it withheld, and its redactor when this one has none.
+    ///
+    /// A reload or a child session may be built from a plugin set without a
+    /// redactor, while what the earlier boundary redacted is still in the
+    /// transcript and the environment. Known values alone would protect nothing:
+    /// without a redactor every operation is a no-op.
+    pub fn inherit_from(&self, earlier: &Self) {
+        self.add_known_values_from(earlier);
+        // The environment the old keys are in is the process's, and no new
+        // config takes them out of it.
+        self.withhold(earlier.withheld());
+        let inherited = earlier.redactor();
+        let mut own = self.redactor.write().unwrap_or_else(|e| e.into_inner());
+        if own.is_none() {
+            *own = inherited;
+        }
+    }
+
+    fn redactor(&self) -> Option<Arc<dyn Redactor>> {
+        self.redactor
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     /// Compatibility no-op retained for callers that used to refresh the store
     /// before an operation. Stores now expose only values they have already
     /// resolved, without backend reads at host boundaries.
@@ -535,7 +974,7 @@ impl RedactionBoundary {
     /// Whether a redactor is installed, so trivial boundaries can skip fetches.
     #[must_use]
     pub fn is_active(&self) -> bool {
-        self.redactor.is_some()
+        self.redactor().is_some()
     }
 
     /// Redact one piece of text that is about to be persisted or displayed.
@@ -570,7 +1009,7 @@ impl RedactionBoundary {
     /// Snapshot the redactor and the store's lazily resolved values for one
     /// boundary crossing.
     pub(crate) fn pass(&self) -> Option<RedactionPass> {
-        let redactor = Arc::clone(self.redactor.as_ref()?);
+        let redactor = self.redactor()?;
         let known = self.known_values();
         Some(RedactionPass { redactor, known })
     }
@@ -1190,9 +1629,9 @@ fn is_enabled(
 /// the system prompt.
 ///
 /// It is a plugin like any other except that it cannot be disabled, because a
-/// session without the loop is not a session. Its contributions arrive as the
-/// subsystems that produce them land; the provider and executor stay built in rather
-/// than registered until a plugin has one worth overriding.
+/// session without the loop is not a session. It registers the built-in
+/// `chat_completions` provider factory, `none` executor, and identity context
+/// policy through the same [`Registry`] path plugins use.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CorePlugin;
 
@@ -1211,6 +1650,8 @@ impl Plugin for CorePlugin {
         // registered, which are not known until they have all registered.
         config.expect_no_settings()?;
         registry.executor(std::sync::Arc::new(crate::exec::LocalExecutorFactory));
+        registry.provider(std::sync::Arc::new(crate::provider::ChatCompletionsFactory));
+        registry.context_policy(std::sync::Arc::new(servo_agent_sdk::IdentityContextPolicy));
         registry.prompt(base());
         Ok(())
     }
@@ -1240,6 +1681,9 @@ mod tests {
         slash: Vec<(&'static str, &'static [&'static str])>,
         store: bool,
         redactor: bool,
+        provider: Option<&'static str>,
+        executor: Option<&'static str>,
+        policy: Option<&'static str>,
     }
 
     impl TestPlugin {
@@ -1253,7 +1697,25 @@ mod tests {
                 slash: Vec::new(),
                 store: false,
                 redactor: false,
+                provider: None,
+                executor: None,
+                policy: None,
             }
+        }
+
+        fn with_provider(mut self, api: &'static str) -> Self {
+            self.provider = Some(api);
+            self
+        }
+
+        fn with_executor(mut self, id: &'static str) -> Self {
+            self.executor = Some(id);
+            self
+        }
+
+        fn with_policy(mut self, id: &'static str) -> Self {
+            self.policy = Some(id);
+            self
         }
 
         fn with_store(mut self) -> Self {
@@ -1327,7 +1789,68 @@ mod tests {
             if self.redactor {
                 registry.redactor(Arc::new(TestRedactor));
             }
+            if let Some(api) = self.provider {
+                registry.provider(Arc::new(TestProviderFactory(api)));
+            }
+            if let Some(id) = self.executor {
+                registry.executor(Arc::new(TestExecutorFactory(id)));
+            }
+            if let Some(id) = self.policy {
+                registry.context_policy(Arc::new(TestPolicy(id)));
+            }
             Ok(())
+        }
+    }
+
+    struct TestProviderFactory(&'static str);
+
+    impl servo_agent_sdk::ProviderFactory for TestProviderFactory {
+        fn api(&self) -> &str {
+            self.0
+        }
+
+        fn create(
+            &self,
+            _endpoint: &servo_agent_sdk::ProviderEndpoint,
+            _model: &str,
+        ) -> Result<Arc<dyn servo_agent_sdk::Provider>> {
+            Err(Error::Other("the test never creates a provider".to_owned()))
+        }
+    }
+
+    struct TestExecutorFactory(&'static str);
+
+    impl servo_agent_sdk::ExecutorFactory for TestExecutorFactory {
+        fn id(&self) -> &str {
+            self.0
+        }
+
+        fn availability(&self) -> std::result::Result<(), String> {
+            Ok(())
+        }
+
+        fn create(
+            &self,
+            _context: &servo_agent_sdk::ExecutorContext,
+        ) -> Result<Arc<dyn servo_agent_sdk::Executor>> {
+            Err(Error::Other(
+                "the test never creates an executor".to_owned(),
+            ))
+        }
+    }
+
+    struct TestPolicy(&'static str);
+
+    impl servo_agent_sdk::ContextPolicy for TestPolicy {
+        fn id(&self) -> &str {
+            self.0
+        }
+
+        fn view(
+            &self,
+            snapshot: &servo_agent_sdk::SessionSnapshot,
+        ) -> Vec<servo_agent_sdk::Message> {
+            snapshot.messages.clone()
         }
     }
 
@@ -2452,5 +2975,485 @@ mod tests {
         assert_eq!(manifest.id, "core");
         assert_eq!(manifest.api_version, API_VERSION);
         assert!(Manifest::is_valid_id(manifest.id));
+    }
+
+    #[test]
+    fn provider_factories_are_validated_and_selected_by_api() {
+        let set = PluginSet::load(
+            &arced(vec![
+                TestPlugin::new("core")
+                    .with_provider("chat_completions")
+                    .with_executor("none"),
+            ]),
+            &settings("{}"),
+            &["core"],
+            "servo",
+        )
+        .expect("loads");
+        assert!(set.provider("chat_completions").is_some());
+        assert!(set.provider("missing").is_none());
+        assert!(set.executor("none").is_some());
+        assert!(set.executor("missing").is_none());
+
+        let duplicate = PluginSet::load(
+            &arced(vec![
+                TestPlugin::new("core").with_provider("chat_completions"),
+                TestPlugin::new("jobs").with_provider("chat_completions"),
+            ]),
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .unwrap_err();
+        assert!(
+            duplicate.problem().contains("`core` and `jobs`")
+                && duplicate.problem().contains("chat_completions"),
+            "{duplicate}"
+        );
+
+        let empty = PluginSet::load(
+            &arced(vec![TestPlugin::new("core").with_provider("")]),
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .unwrap_err();
+        assert!(empty.problem().contains("empty api"), "{empty}");
+
+        let duplicate_executor = PluginSet::load(
+            &arced(vec![
+                TestPlugin::new("core").with_executor("none"),
+                TestPlugin::new("jobs").with_executor("none"),
+            ]),
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .unwrap_err();
+        assert!(
+            duplicate_executor.problem().contains("`core` and `jobs`")
+                && duplicate_executor
+                    .problem()
+                    .contains("`none` sandbox executor"),
+            "{duplicate_executor}"
+        );
+    }
+
+    #[test]
+    fn configured_selections_are_checked_against_registered_ids() {
+        let set = PluginSet::load(
+            &arced(vec![
+                TestPlugin::new("core")
+                    .with_provider("chat_completions")
+                    .with_executor("none"),
+            ]),
+            &settings("{}"),
+            &["core"],
+            "servo",
+        )
+        .unwrap();
+        set.validate_selection([("local", "chat_completions")], "none")
+            .expect("the selected ids are registered");
+
+        let bad_api = set
+            .validate_selection([("x", "messages")], "none")
+            .unwrap_err();
+        assert!(
+            bad_api.problem().contains("`x`")
+                && bad_api.problem().contains("`messages`")
+                && bad_api.hint().contains("F13"),
+            "{bad_api}"
+        );
+        let bad_executor = set
+            .validate_selection(std::iter::empty::<(&str, &str)>(), "docker")
+            .unwrap_err();
+        assert!(
+            bad_executor.problem().contains("`docker`")
+                && bad_executor.hint().contains("registered executors: none"),
+            "{bad_executor}"
+        );
+
+        let empty = PluginSet::load(
+            &arced(vec![TestPlugin::new("core")]),
+            &settings("{}"),
+            &["core"],
+            "servo",
+        )
+        .unwrap();
+        let none_api = empty
+            .validate_selection([("x", "chat_completions")], "none")
+            .unwrap_err();
+        assert!(
+            none_api.hint().contains("no provider plugins are enabled"),
+            "{none_api}"
+        );
+        let none_executor = empty
+            .validate_selection(std::iter::empty::<(&str, &str)>(), "none")
+            .unwrap_err();
+        assert!(
+            none_executor.problem().contains("`none`"),
+            "{none_executor}"
+        );
+    }
+
+    #[test]
+    fn context_policies_prefer_identity_then_fall_back_to_the_first_enabled() {
+        let identity = PluginSet::load(
+            &arced(vec![
+                TestPlugin::new("core").with_policy("identity"),
+                TestPlugin::new("custom").with_policy("custom"),
+            ]),
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .unwrap();
+        assert_eq!(identity.context_policy().id(), "identity");
+
+        let fallback = PluginSet::load(
+            &arced(vec![
+                TestPlugin::new("first").with_policy("first-policy"),
+                TestPlugin::new("second").with_policy("second-policy"),
+            ]),
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .unwrap();
+        assert_eq!(fallback.context_policy().id(), "first-policy");
+
+        let duplicate = PluginSet::load(
+            &arced(vec![
+                TestPlugin::new("first").with_policy("same"),
+                TestPlugin::new("second").with_policy("same"),
+            ]),
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .unwrap_err();
+        assert!(
+            duplicate.problem().contains("`first` and `second`")
+                && duplicate.problem().contains("context policy `same`"),
+            "{duplicate}"
+        );
+        let empty = PluginSet::load(
+            &arced(vec![TestPlugin::new("core").with_policy("")]),
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .unwrap_err();
+        assert!(empty.problem().contains("empty id"), "{empty}");
+    }
+
+    struct ExternalPlugin {
+        id: &'static str,
+        specs: Vec<CommandSpec>,
+        program: std::path::PathBuf,
+    }
+
+    impl Plugin for ExternalPlugin {
+        fn manifest(&self) -> Manifest {
+            Manifest::new(self.id, "0.0.1", "hosts an external executable")
+        }
+
+        fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
+            for spec in &self.specs {
+                registry.external_command(spec.clone(), self.program.clone());
+            }
+            Ok(())
+        }
+    }
+
+    fn executable(dir: &std::path::Path) -> std::path::PathBuf {
+        let path = dir.join("external-test-bin");
+        std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        path
+    }
+
+    fn ext_plugins(
+        id: &'static str,
+        specs: Vec<CommandSpec>,
+        program: std::path::PathBuf,
+    ) -> Vec<Arc<dyn Plugin>> {
+        vec![Arc::new(ExternalPlugin { id, specs, program })]
+    }
+
+    fn spec(name: &str) -> CommandSpec {
+        CommandSpec::new(name, "external command", "external help")
+    }
+
+    #[test]
+    fn an_external_command_registers_with_its_allowlist() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = executable(dir.path());
+        let plugins = ext_plugins(
+            "ext",
+            vec![spec("probe-ext").with_env_allowlist(["HOME", "MY_VAR"])],
+            program,
+        );
+        let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").expect("loads");
+        let external = set.external_commands();
+        assert_eq!(external.len(), 1);
+        assert_eq!(external[0].plugin, "ext");
+        assert_eq!(external[0].command.spec.name, "probe-ext");
+        assert_eq!(external[0].command.spec.env_allowlist, ["HOME", "MY_VAR"]);
+    }
+
+    struct HostedPlugin(Vec<&'static str>);
+
+    impl Plugin for HostedPlugin {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("hosted", "0.0.1", "hosts a command in process")
+        }
+
+        fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
+            registry.command(Arc::new(Allowing(self.0.clone())));
+            Ok(())
+        }
+    }
+
+    struct Allowing(Vec<&'static str>);
+
+    #[async_trait]
+    impl Command for Allowing {
+        fn spec(&self) -> CommandSpec {
+            spec("probe-env").with_env_allowlist(self.0.clone())
+        }
+
+        async fn invoke(&self, _: Invocation, _: CommandIo) -> Result<i32> {
+            Ok(0)
+        }
+    }
+
+    fn hosted(allow: &[&'static str]) -> std::result::Result<PluginSet, PluginError> {
+        let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(HostedPlugin(allow.to_vec()))];
+        PluginSet::load(&plugins, &settings("{}"), &[], "servo")
+    }
+
+    #[test]
+    fn a_hosted_command_registers_with_a_valid_allowlist() {
+        hosted(&["HOME", "_private", "MY_VAR2"]).expect("loads");
+        hosted(&[]).expect("no allowlist is valid");
+    }
+
+    #[test]
+    fn a_hosted_command_with_an_invalid_allowlist_stops_startup() {
+        for allow in [
+            &["BAD-NAME"][..],
+            &["1ST"][..],
+            &[""][..],
+            &["HOME", "HOME"][..],
+            &["SERVO_TOKEN"][..],
+        ] {
+            let error = hosted(allow).expect_err("refused");
+            assert!(
+                error
+                    .problem()
+                    .contains("command `probe-env` has an invalid env allowlist"),
+                "{allow:?}: {error}"
+            );
+            assert!(error.problem().contains("`hosted`"), "{error}");
+        }
+    }
+
+    #[test]
+    fn external_command_names_and_programs_are_validated() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = executable(dir.path());
+        let invalid_name = PluginSet::load(
+            &ext_plugins("ext", vec![spec("Bad Name")], program.clone()),
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .unwrap_err();
+        assert!(
+            invalid_name.problem().contains("not a valid command name"),
+            "{invalid_name}"
+        );
+
+        let reserved = PluginSet::load(
+            &ext_plugins("ext", vec![spec("bash")], program.clone()),
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .unwrap_err();
+        assert!(
+            reserved.problem().contains("harness answers to itself"),
+            "{reserved}"
+        );
+
+        let harness = PluginSet::load(
+            &ext_plugins("ext", vec![spec("harness-test")], program.clone()),
+            &settings("{}"),
+            &[],
+            "harness-test",
+        )
+        .unwrap_err();
+        assert!(
+            harness
+                .problem()
+                .contains("collides with the harness binary"),
+            "{harness}"
+        );
+
+        let duplicate = PluginSet::load(
+            &[
+                Arc::new(ExternalPlugin {
+                    id: "one",
+                    specs: vec![spec("dup-ext")],
+                    program: program.clone(),
+                }) as Arc<dyn Plugin>,
+                Arc::new(ExternalPlugin {
+                    id: "two",
+                    specs: vec![spec("dup-ext")],
+                    program: program.clone(),
+                }) as Arc<dyn Plugin>,
+            ],
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .unwrap_err();
+        assert!(
+            duplicate.problem().contains("`one` and `two`")
+                && duplicate.problem().contains("dup-ext"),
+            "{duplicate}"
+        );
+
+        let collides = PluginSet::load(
+            &[
+                Arc::new(TestPlugin::new("normal").with_command("taken", "normal command"))
+                    as Arc<dyn Plugin>,
+                Arc::new(ExternalPlugin {
+                    id: "ext",
+                    specs: vec![spec("taken")],
+                    program: program.clone(),
+                }) as Arc<dyn Plugin>,
+            ],
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .unwrap_err();
+        assert!(
+            collides.problem().contains("both register a command"),
+            "{collides}"
+        );
+    }
+
+    #[test]
+    fn external_command_program_and_environment_are_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = executable(dir.path());
+        for allow in [
+            vec!["lower-case"],
+            vec!["SERVO_TOKEN"],
+            vec!["DUP", "DUP"],
+            vec![""],
+        ] {
+            let plugins = ext_plugins(
+                "ext",
+                vec![spec("probe-ext").with_env_allowlist(allow.clone())],
+                program.clone(),
+            );
+            let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
+            assert!(
+                error.problem().contains("invalid env allowlist"),
+                "{allow:?}: {error}"
+            );
+        }
+
+        let relative = PluginSet::load(
+            &ext_plugins(
+                "ext",
+                vec![spec("probe-ext")],
+                std::path::PathBuf::from("probe"),
+            ),
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .unwrap_err();
+        assert!(
+            relative.problem().contains("relative program path"),
+            "{relative}"
+        );
+
+        let missing = PluginSet::load(
+            &ext_plugins("ext", vec![spec("probe-ext")], dir.path().join("absent")),
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .unwrap_err();
+        assert!(
+            missing.problem().contains("not an executable file"),
+            "{missing}"
+        );
+
+        let plain = dir.path().join("plain");
+        std::fs::write(&plain, "not executable").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let not_executable = PluginSet::load(
+            &ext_plugins("ext", vec![spec("probe-ext")], plain),
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .unwrap_err();
+        assert!(
+            not_executable.problem().contains("not an executable file"),
+            "{not_executable}"
+        );
+    }
+
+    #[test]
+    fn administration_loads_a_set_whose_program_cannot_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let absent = dir.path().join("absent");
+        let load = |specs, program: std::path::PathBuf| {
+            PluginSet::load_for_administration(
+                &ext_plugins("ext", specs, program),
+                &settings("{}"),
+                &[],
+                "servo",
+            )
+        };
+        let set = load(vec![spec("probe-ext")], absent).expect("a missing program loads");
+        assert_eq!(set.external_commands().len(), 1);
+
+        // Only the program's presence is forgiven.
+        let relative = load(vec![spec("probe-ext")], "probe".into()).unwrap_err();
+        assert!(
+            relative.problem().contains("relative program path"),
+            "{relative}"
+        );
+        let reserved = load(vec![spec("bash")], dir.path().join("absent")).unwrap_err();
+        assert!(
+            reserved.problem().contains("harness answers to itself"),
+            "{reserved}"
+        );
+    }
+
+    #[test]
+    fn command_spec_environment_names_are_validated() {
+        assert!(CommandSpec::is_valid_env_name("HOME"));
+        assert!(CommandSpec::is_valid_env_name("_A1"));
+        assert!(!CommandSpec::is_valid_env_name(""));
+        assert!(!CommandSpec::is_valid_env_name("1A"));
+        assert!(!CommandSpec::is_valid_env_name("A-B"));
     }
 }

@@ -328,7 +328,8 @@ pub struct Hosting {
     /// The directory this session runs in, which its children default to.
     cwd: PathBuf,
     /// The commands it hosts, which a child's filter narrows rather than replaces.
-    commands: Vec<String>,
+    /// Shared so a reload updates what later children inherit.
+    commands: Arc<Mutex<Vec<String>>>,
     /// The model it asks, as `provider/model`, with the session's own copy so a
     /// child started after a switch inherits the new one.
     model: ModelSelector,
@@ -341,9 +342,10 @@ pub struct Hosting {
     identity: Identity,
     /// The parent's redaction boundary, used to scrub the spec it logs for a
     /// child and inherited by that child's own handle.
-    redaction: RedactionBoundary,
-    /// What confines this session's commands, filled in once the shell exists.
-    posture: Option<Arc<std::sync::OnceLock<servo_agent_sdk::SandboxPosture>>>,
+    redaction: Arc<Mutex<RedactionBoundary>>,
+    /// What confines this session's commands, filled in once the shell exists
+    /// and replaced when a reload rebuilds the executor.
+    posture: Option<Arc<Mutex<Option<servo_agent_sdk::SandboxPosture>>>>,
 }
 
 /// Where a handle sits: what it is, the host that builds its children, and the log
@@ -423,11 +425,11 @@ impl Hosting {
             id,
             depth,
             cwd: cwd.into(),
-            commands: Vec::new(),
+            commands: Arc::new(Mutex::new(Vec::new())),
             model: ModelSelector::new(""),
             reasoning: ReasoningSelector::new(ReasoningInfo::default()),
             identity: Identity::pending(),
-            redaction: RedactionBoundary::default(),
+            redaction: Arc::new(Mutex::new(RedactionBoundary::default())),
             posture: None,
         }
     }
@@ -441,23 +443,53 @@ impl Hosting {
     #[must_use]
     pub fn with_posture(
         mut self,
-        posture: Arc<std::sync::OnceLock<servo_agent_sdk::SandboxPosture>>,
+        posture: Arc<Mutex<Option<servo_agent_sdk::SandboxPosture>>>,
     ) -> Self {
         self.posture = Some(posture);
         self
     }
 
+    /// Replace the posture this session reports after a reload rebuilt its shell.
+    pub fn set_posture(&self, posture: servo_agent_sdk::SandboxPosture) {
+        if let Some(slot) = &self.posture {
+            *slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(posture);
+        }
+    }
+
     /// The posture installed on this session's slot, when one is known.
     #[must_use]
     pub fn posture(&self) -> Option<servo_agent_sdk::SandboxPosture> {
-        self.posture.as_ref().and_then(|slot| slot.get()).cloned()
+        self.posture.as_ref().and_then(|slot| {
+            slot.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        })
     }
 
     /// The same session, hosting `commands`.
     #[must_use]
     pub fn with_commands(mut self, commands: Vec<String>) -> Self {
-        self.commands = commands;
+        self.commands = Arc::new(Mutex::new(commands));
         self
+    }
+
+    /// Replace the commands later children inherit, keeping existing handles in sync.
+    pub fn set_commands(&self, commands: Vec<String>) {
+        *self
+            .commands
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = commands;
+    }
+
+    /// The commands a child started now would inherit.
+    #[must_use]
+    pub fn commands(&self) -> Vec<String> {
+        self.commands
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// The same session, asking `model`.
@@ -491,8 +523,25 @@ impl Hosting {
     /// The same session, redacting child specs through `redaction`.
     #[must_use]
     pub fn with_redaction(mut self, redaction: RedactionBoundary) -> Self {
-        self.redaction = redaction;
+        self.redaction = Arc::new(Mutex::new(redaction));
         self
+    }
+
+    /// Replace the redaction boundary later children inherit and specs use.
+    pub fn set_redaction(&self, redaction: RedactionBoundary) {
+        *self
+            .redaction
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = redaction;
+    }
+
+    /// The redaction boundary a child started now inherits.
+    #[must_use]
+    pub fn redaction(&self) -> RedactionBoundary {
+        self.redaction
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -734,14 +783,16 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // Cloned so the host keeps its own reference: the child's handle needs one too.
     let host = lineage.host.clone();
     let hosting = &lineage.hosting;
+    let parent_commands = hosting.commands();
+    let parent_redaction = hosting.redaction();
     let mut session = Arc::clone(&host)
         .build(ChildRequest {
             parent: hosting.id.clone(),
             parent_cwd: &hosting.cwd,
             depth,
-            parent_commands: &hosting.commands,
+            parent_commands: &parent_commands,
             parent_model: &hosting.model.get(),
-            parent_redaction: &hosting.redaction,
+            parent_redaction: &parent_redaction,
             spec: &spec,
         })
         .await?;
@@ -764,7 +815,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     lineage.emitter.commit(EventPayload::ChildSpawned {
         child_id: id.clone(),
         kind: ChildKind::Child,
-        spec: spec_json(&spec, &commands, &lineage.hosting.redaction),
+        spec: spec_json(&spec, &commands, &lineage.hosting.redaction()),
     });
     if let Some(error) = lineage.emitter.failure() {
         let _ = session.end(EndReason::Interrupted).await;
@@ -812,11 +863,11 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
                     cwd,
                     // What the child resolved for itself: its own model, and the
                     // commands its own filter left it, which its children inherit.
-                    commands,
+                    commands: Arc::new(Mutex::new(commands)),
                     model,
                     reasoning,
                     identity,
-                    redaction: lineage.hosting.redaction.clone(),
+                    redaction: Arc::new(Mutex::new(lineage.hosting.redaction())),
                     posture: None,
                 },
                 host,
@@ -2258,7 +2309,7 @@ mod tests {
 
         assert_eq!(hosting.id().as_str(), "sess_host");
         assert_eq!(hosting.depth(), 3);
-        assert_eq!(hosting.commands, vec!["hello".to_owned()]);
+        assert_eq!(hosting.commands(), vec!["hello".to_owned()]);
         assert_eq!(hosting.model().get(), "before");
 
         // The selector is shared, so a switch that lands after the child was

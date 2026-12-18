@@ -35,7 +35,7 @@ pub(crate) struct Shared {
     screen: Mutex<Screen>,
     terminal: Mutex<Terminal<CrosstermBackend<io::Stdout>>>,
     keys: tokio::sync::Mutex<EventStream>,
-    commands: Vec<Arc<dyn SlashCommand>>,
+    commands: Mutex<Vec<Arc<dyn SlashCommand>>>,
     /// The command level the surface was started on, kept so a replacement app
     /// shows what the first one was told to show.
     level: CommandLevel,
@@ -56,12 +56,13 @@ impl Shared {
         manager: Arc<dyn SessionManager>,
     ) -> Self {
         let level = app.commands;
+        let app = adopted(app, &commands, level);
         Self {
-            app: Mutex::new(adopted(app, &commands, level)),
+            app: Mutex::new(app),
             screen: Mutex::new(screen),
             terminal: Mutex::new(terminal),
             keys: tokio::sync::Mutex::new(EventStream::new()),
-            commands,
+            commands: Mutex::new(commands),
             level,
             manager,
             switched: Mutex::new(None),
@@ -194,8 +195,13 @@ impl Shared {
     /// completion list the way the first one was: a switch is a different
     /// session, not a different set of commands.
     pub(crate) fn replace(&self, app: App) {
+        let commands = self
+            .commands
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
         *self.app.lock().unwrap_or_else(|poison| poison.into_inner()) =
-            adopted(app, &self.commands, self.level);
+            adopted(app, &commands, self.level);
     }
 
     /// The blocks the app gained since `before`, taken off it.
@@ -213,8 +219,12 @@ impl Shared {
     }
 
     /// The command `name` routes to, by its own name or by an alias.
-    pub(crate) fn find(&self, name: &str) -> Option<&Arc<dyn SlashCommand>> {
-        named(&self.commands, name)
+    pub(crate) fn find(&self, name: &str) -> Option<Arc<dyn SlashCommand>> {
+        let commands = self
+            .commands
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        named(&commands, name).cloned()
     }
 
     /// Leave an ask with no answer, and take back the half-typed one: the prompt is
@@ -437,7 +447,34 @@ impl FrontendServices for Shared {
     }
 
     fn slash_docs(&self) -> Vec<CommandDoc> {
-        listed(&self.commands)
+        let commands = self
+            .commands
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        listed(&commands)
+    }
+
+    fn replace_slash_commands(&self, mut commands: Vec<Arc<dyn SlashCommand>>) {
+        // The surface's own builtins stay routable even if a host rebuilt a plugin
+        // list that did not include them. A command already running keeps its own
+        // `Arc`; only the table routes later lines to the replacement.
+        for builtin in crate::commands::builtins() {
+            if !commands
+                .iter()
+                .any(|command| command.name() == builtin.name())
+            {
+                commands.push(builtin);
+            }
+        }
+        let fresh = {
+            let mut slot = self
+                .commands
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            *slot = commands;
+            slot.clone()
+        };
+        self.app().candidates = candidates(&fresh);
     }
 
     fn quit(&self) {

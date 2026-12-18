@@ -16,13 +16,14 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, ListFilter, Listing, Opened, Presentation, Reaped, Result,
-    ResumeOpts, ResumeTarget, SessionHandle, SessionManager, StartupAnswer, StartupQuestion,
+    CreateOpts, EndReason, Error, ListFilter, Listing, Opened, PluginRuntimeView, Presentation,
+    Reaped, Result, ResumeOpts, ResumeTarget, SessionHandle, SessionManager, SlashCommand,
+    StartupAnswer, StartupQuestion,
 };
 
 use crate::app;
 use crate::args::{Fail, Resume};
-use crate::assemble::{self, Built, Opening, Request};
+use crate::assemble::{self, Built, Installed, Opening, Request};
 use crate::logging::LoggingCell;
 use crate::plugins;
 use crate::sessions;
@@ -65,6 +66,8 @@ pub(crate) struct Sessions {
     startup: Mutex<Option<trust::Question>>,
     /// Where the surface's session settings come from.
     cwd: Option<PathBuf>,
+    /// The frontend id this surface started, for plugin runtime refusals.
+    frontend: Option<String>,
 }
 
 /// One session this manager opened, and the handle it was opened for.
@@ -77,6 +80,11 @@ struct Registered {
     /// Weak, because the manager is not a way to keep a closed session alive.
     session: Weak<dyn SessionHandle>,
     closer: Closer,
+    /// The directory the session runs in, which is the one its project config
+    /// is read from: a resume can bring one from another project.
+    workspace: String,
+    /// What the session is wired with now, which a reload replaces.
+    installed: Arc<Mutex<Installed>>,
 }
 
 impl Registered {
@@ -129,7 +137,7 @@ impl Sessions {
     /// The manager for a test surface that has already chosen how to treat untrusted config.
     #[cfg(test)]
     pub(crate) fn with_policy(policy: ProjectConfigPolicy) -> Self {
-        Self::with_startup(None, policy, None)
+        Self::with_startup(None, policy, None, None)
     }
 
     /// The manager for a surface that must ask `question` before opening.
@@ -137,6 +145,7 @@ impl Sessions {
         cwd: Option<PathBuf>,
         policy: ProjectConfigPolicy,
         question: Option<trust::Question>,
+        frontend: Option<String>,
     ) -> Self {
         let catalogue = app::prepare_with_policy(None, None, cwd.as_deref(), policy)
             .map(|prepared| vec![prepared.config.model_selector()])
@@ -149,6 +158,7 @@ impl Sessions {
             policy: Mutex::new(policy),
             startup: Mutex::new(question),
             cwd,
+            frontend,
         }
     }
 
@@ -180,7 +190,7 @@ impl Sessions {
             store,
             open,
             prepared,
-            workspace,
+            workspace: workspace.clone(),
             resuming,
             left_behind,
             rewrite,
@@ -192,22 +202,23 @@ impl Sessions {
             forward: Arc::new(DiscardEvents),
             telemetry: self.telemetry.clone(),
             logging: self.logging.clone(),
+            policy: self.policy(),
         })
         .await
         .map_err(failed)?;
-        self.drive(built, warnings)
+        self.drive(built, warnings, workspace)
     }
 
     /// Drive a built session, and record the way to end it.
-    fn drive(&self, built: Built, mut warnings: Vec<String>) -> Result<Opened> {
+    fn drive(&self, built: Built, mut warnings: Vec<String>, workspace: String) -> Result<Opened> {
         let Built {
             session,
             fanout,
             children,
             hosted,
+            installed,
             warnings: reported,
             shadowed,
-            ..
         } = built;
         warnings.extend(reported);
         warnings.extend(shadowed);
@@ -218,6 +229,8 @@ impl Sessions {
             Registered {
                 session: Arc::downgrade(&session),
                 closer,
+                workspace,
+                installed,
             },
         );
         Ok(Opened { session, warnings })
@@ -296,6 +309,98 @@ fn workspace(path: &Path) -> Result<String> {
             path.display()
         ))
     })
+}
+
+impl Sessions {
+    fn toggle_plugin(
+        &self,
+        session: Option<&Arc<dyn SessionHandle>>,
+        name: &str,
+        enabled: bool,
+    ) -> Result<servo_agent_sdk::PluginToggle> {
+        // What this manager keeps about the session asking, when one is and this
+        // manager opened it.
+        let live = match session {
+            Some(handle) => self
+                .registry()?
+                .get(&handle.id())
+                .filter(|registered| registered.holds(handle))
+                .map(|registered| {
+                    let workspace = PathBuf::from(&registered.workspace);
+                    (handle, workspace, Arc::clone(&registered.installed))
+                }),
+            None => None,
+        };
+        // The session's own workspace, or else the surface's.
+        let cwd = live
+            .as_ref()
+            .map(|(_, workspace, _)| workspace.clone())
+            .or_else(|| self.cwd.clone());
+        let policy = self.policy();
+        let frontend = self.frontend.clone();
+        let sources = app::sources_at(cwd.as_deref(), policy).map_err(failed)?;
+        let setup = servo_agent_core::load_prompt_config(&sources)
+            .map_err(|error| failed(app::fail_from(error)))?;
+        let set = plugins::load_unvalidated(&setup)
+            .map_err(|error| failed(Fail::new(error.problem(), error.hint())))?;
+        let selected_model = session.map(|handle| handle.model());
+        let selected_model = selected_model
+            .as_deref()
+            .filter(|model| !model.trim().is_empty());
+        let executor = session
+            .and_then(|handle| handle.sandbox())
+            .map(|posture| posture.executor)
+            .or_else(|| Some(setup.runtime.sandbox_mode().to_owned()));
+        // The config on disk is what the next run or reload gets. The session
+        // may be running on something an edit has since moved away from, and
+        // that is what must not be taken from under it.
+        let next_stored_key = setup.runtime.stored_key(selected_model);
+        let (provider_api, context_policy, stored_key) = match &live {
+            Some((handle, _, installed)) => {
+                let installed = installed
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                let model = handle.model();
+                (
+                    Some(installed.provider_api(&model)),
+                    installed.context_policy.clone(),
+                    installed.stored_key(&model).or(next_stored_key),
+                )
+            }
+            None => (
+                setup
+                    .runtime
+                    .provider_api(selected_model)
+                    .or_else(|| setup.runtime.default_provider_api()),
+                set.context_policy().id().to_owned(),
+                next_stored_key,
+            ),
+        };
+        let runtime = PluginRuntimeView {
+            active_frontend: frontend,
+            provider_api,
+            executor,
+            context_policy: Some(context_policy),
+        };
+        let reload_sources = sources.clone();
+        servo_agent_core::admin::set_enabled(
+            servo_agent_core::admin::ToggleRequest {
+                sources: &sources,
+                set: &set,
+                id: name,
+                enabled,
+                required: plugins::REQUIRED,
+                runtime: &runtime,
+                stored_key: stored_key.as_ref(),
+            },
+            || plugins::validate_candidate(&sources, name, enabled),
+            || {
+                let (_, set) = plugins::load_validated(&reload_sources, enabled)?;
+                Ok(set)
+            },
+        )
+        .map_err(|error| failed(Fail::new(error.problem(), error.hint())))
+    }
 }
 
 #[async_trait]
@@ -408,6 +513,44 @@ impl SessionManager for Sessions {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .clone()
+    }
+
+    fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
+        let set = app::load_plugins_to_list(self.cwd.as_deref(), self.policy()).map_err(failed)?;
+        Ok(servo_agent_core::admin::listing(&set, plugins::REQUIRED))
+    }
+
+    fn set_plugin_enabled(
+        &self,
+        name: &str,
+        enabled: bool,
+    ) -> Result<servo_agent_sdk::PluginToggle> {
+        self.toggle_plugin(None, name, enabled)
+    }
+
+    fn set_plugin_enabled_for_session(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        name: &str,
+        enabled: bool,
+    ) -> Result<servo_agent_sdk::PluginToggle> {
+        self.toggle_plugin(Some(session), name, enabled)
+    }
+
+    fn slash_commands(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn SlashCommand>>> {
+        let installed = self
+            .registry()
+            .ok()?
+            .get(&session.id())
+            .filter(|registered| registered.holds(session))
+            .map(|registered| Arc::clone(&registered.installed))?;
+        let installed = installed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        Some(installed.slash_commands.clone())
     }
 
     fn startup_question(&self) -> Option<StartupQuestion> {
@@ -710,6 +853,7 @@ mod tests {
             policy: Mutex::new(ProjectConfigPolicy::RequireTrust),
             startup: Mutex::new(None),
             cwd: None,
+            frontend: None,
         };
         let panicked = std::thread::scope(|scope| {
             scope
@@ -746,6 +890,7 @@ mod tests {
             policy: Mutex::new(ProjectConfigPolicy::RequireTrust),
             startup: Mutex::new(None),
             cwd: None,
+            frontend: None,
         };
         let settled = Settled {
             store,

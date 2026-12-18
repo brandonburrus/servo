@@ -337,6 +337,15 @@ impl Shell {
         self.executor.posture()
     }
 
+    /// Keep the variables `names` out of every command from here on.
+    pub(crate) fn withhold(&mut self, names: Vec<String>) {
+        // The environment is already built, so it is what has to lose them.
+        self.env.retain(|(name, _)| !names.contains(name));
+        self.settings.strip.extend(names);
+        self.settings.strip.sort();
+        self.settings.strip.dedup();
+    }
+
     /// A shell over `executor`, with the environment servo was started with.
     pub fn new(executor: Arc<dyn Executor>, settings: ShellSettings) -> Self {
         Self::with_env(executor, settings, crate::env::vars())

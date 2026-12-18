@@ -84,8 +84,8 @@ Some records are too large or too opaque to repeat in every event. Servo stores
 those payloads separately and cites them by address.
 
 - System prompts are stored once per session start, resume, or reload in
-  `blobs/<sha256>` and cited by hash and path in `session.created` or
-  `session.resumed`.
+  `blobs/<sha256>` and cited by hash and path in `session.created`,
+  `session.resumed`, or `session.reloaded`.
 - Parsed model replies are serialized and written to `blobs/<sha256>` before
   `model.response` commits. The event carries the reference.
 - A shell result larger than the inline limits is written to

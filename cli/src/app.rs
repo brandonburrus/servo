@@ -12,10 +12,10 @@ use crate::args::Fail;
 use crate::hint;
 use crate::plugins;
 use servo_agent_core::{
-    AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, ConfiguredProviders,
-    DEFAULT_SANDBOX_MODE, Emitter, IndexEntry, KeySource, LocalExecutor, PluginError, PluginSet,
-    ProjectConfigPolicy, Prompt, Shell, ShellSettings, Sources, load_prompt_config,
-    load_tui_config, load_with, render, render_with, resolve_key, today,
+    CORE_BASE, Config, ConfigError, ConfiguredProviders, DEFAULT_SANDBOX_MODE, Emitter, IndexEntry,
+    KeySource, LocalExecutor, PluginError, PluginSet, ProjectConfigPolicy, Prompt, Shell,
+    ShellSettings, Sources, load_prompt_config, load_tui_config, load_with, render, render_with,
+    resolve_key, today,
 };
 use servo_agent_sdk::{
     AuditSink, Error as SdkError, EventPayload, NetworkDenial, PromptEnv, SecretStore, SecretValue,
@@ -152,6 +152,7 @@ fn prepare_from(
         plugins::program(),
     )
     .map_err(fail_plugin)?;
+    plugins.validate_config(&config).map_err(fail_plugin)?;
     let store = plugins.secret_store();
     let key = resolve_key(&config.endpoint, &sources.env, store.as_deref()).map_err(fail_key)?;
     // Explicit secondary roles can name another provider, whose key must also
@@ -233,6 +234,9 @@ async fn render_prompt_from(
         plugins::program(),
     )
     .map_err(fail_plugin)?;
+    plugins
+        .validate_runtime(&setup.runtime)
+        .map_err(fail_plugin)?;
     let prompt = render_for(
         &sources.cwd.to_string_lossy(),
         setup.budgets.system_prompt_warn_limit,
@@ -264,12 +268,15 @@ pub(crate) fn load_plugins_at(cwd: Option<&Path>) -> Result<PluginSet, Fail> {
 }
 
 /// [`load_plugins_at`], deciding what to do with an untrusted project's gated config.
+pub(crate) fn sources_at(cwd: Option<&Path>, policy: ProjectConfigPolicy) -> Result<Sources, Fail> {
+    Ok(with_cwd(Sources::from_process().map_err(fail_from)?, cwd).with_project_config(policy))
+}
+
 pub(crate) fn load_plugins_at_policy(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
 ) -> Result<PluginSet, Fail> {
-    let sources =
-        with_cwd(Sources::from_process().map_err(fail_from)?, cwd).with_project_config(policy);
+    let sources = sources_at(cwd, policy)?;
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
     PluginSet::load(
         &plugins::builtins(),
@@ -278,6 +285,16 @@ pub(crate) fn load_plugins_at_policy(
         plugins::program(),
     )
     .map_err(fail_plugin)
+}
+
+/// [`load_plugins_at_policy`] for a listing, which has to name a plugin whose
+/// program is missing so that it can be turned off.
+pub(crate) fn load_plugins_to_list(
+    cwd: Option<&Path>,
+    policy: ProjectConfigPolicy,
+) -> Result<PluginSet, Fail> {
+    let setup = load_prompt_config(&sources_at(cwd, policy)?).map_err(fail_from)?;
+    plugins::load_unvalidated(&setup).map_err(fail_plugin)
 }
 
 /// The command level a surface starts on, read from a session's own workspace.
@@ -388,22 +405,43 @@ impl Prepared {
     /// The models a session may switch to, resolved against this config.
     pub(crate) fn providers(&self) -> ConfiguredProviders {
         ConfiguredProviders::new(self.config.clone(), self.env.clone(), self.store.clone())
+            .with_factories(
+                self.plugins
+                    .contributions()
+                    .providers()
+                    .iter()
+                    .map(|registered| std::sync::Arc::clone(&registered.factory)),
+            )
     }
 
     /// The provider the resolved endpoint names, using the key resolved at
     /// startup so a switch and startup read the same source.
-    pub(crate) fn provider(&self) -> Result<ChatCompletions, Fail> {
+    pub(crate) fn provider(&self) -> Result<std::sync::Arc<dyn servo_agent_sdk::Provider>, Fail> {
         let api = &self.config.endpoint.api;
-        if !AVAILABLE_APIS.contains(&api.as_str()) {
+        let Some(registered) = self.plugins.provider(api) else {
+            let known: Vec<&str> = self
+                .plugins
+                .contributions()
+                .providers()
+                .iter()
+                .map(|registered| registered.factory.api())
+                .collect();
             return Err(Fail::new(
                 format!("this build has no provider for `{api}`"),
-                format!("the apis in this build are: {}", AVAILABLE_APIS.join(", ")),
+                format!("the apis in this build are: {}", known.join(", ")),
             ));
-        }
-        ChatCompletions::with_key(
-            &self.config.endpoint,
+        };
+        let endpoint = servo_agent_sdk::ProviderEndpoint {
+            api: api.clone(),
+            base_url: Some(self.config.endpoint.base_url.clone()),
+            api_key: Some(self.key.expose_secret().to_owned()),
+            extra_body: self.config.endpoint.extra_body.clone(),
+            headers: self.config.endpoint.headers.clone(),
+        };
+        servo_agent_core::create_provider(
+            registered.factory.as_ref(),
+            &endpoint,
             &self.config.model.id,
-            self.key.expose_secret(),
         )
         .map_err(|error| {
             Fail::new(
@@ -433,7 +471,9 @@ impl Prepared {
         let values = self
             .config
             .credential_values_with_secrets(&self.env, &secrets);
-        self.plugins.redaction().with_seeds(values)
+        let boundary = self.plugins.redaction().with_seeds(values);
+        boundary.withhold(self.config.secret_env_names());
+        boundary
     }
 
     /// The hint context for a model endpoint failure on the selected provider.
@@ -476,20 +516,20 @@ impl Prepared {
         emitter: Option<&Emitter>,
     ) -> Result<Shell, Fail> {
         let boundary = self.redaction();
-        self.shell_with_redaction(workspace, session, extra_env, emitter, &boundary)
+        let executor =
+            self.create_executor_with_redaction(workspace, session, emitter, &boundary)?;
+        Ok(self.shell_over(executor, workspace, session, extra_env))
     }
 
-    /// A shell whose executor redacts through the session's active boundary.
-    pub(crate) fn shell_with_redaction(
+    /// A shell over an executor the caller already built, so external commands
+    /// and the shell share one executor and one process-group guard directory.
+    pub(crate) fn shell_over(
         &self,
+        executor: std::sync::Arc<dyn servo_agent_sdk::Executor>,
         workspace: &Path,
         session: Option<&servo_agent_core::OpenSession>,
         extra_env: &[(String, String)],
-        emitter: Option<&Emitter>,
-        boundary: &servo_agent_core::RedactionBoundary,
-    ) -> Result<Shell, Fail> {
-        let executor =
-            self.create_executor_with_redaction(workspace, session, emitter, boundary)?;
+    ) -> Shell {
         let mut settings = ShellSettings::from_config(&self.config, workspace);
         settings.outputs_dir = session.map(servo_agent_core::OpenSession::outputs_dir);
         settings.guard_dir = session.map(servo_agent_core::OpenSession::run_dir);
@@ -499,7 +539,50 @@ impl Prepared {
         // What a plugin command needs to be reachable from inside a `bash` call:
         // the shim directory's place on `PATH`, the socket, and its token.
         settings.extra_env.extend(extra_env.iter().cloned());
-        Ok(Shell::new(executor, settings))
+        Shell::new(executor, settings)
+    }
+
+    /// Every command name this plugin set offers the model: contributed commands
+    /// and plugin-registered external executables, in registration order.
+    pub(crate) fn command_names(&self) -> Vec<String> {
+        self.plugins
+            .commands()
+            .iter()
+            .map(|registered| registered.spec().name.clone())
+            .chain(
+                self.plugins
+                    .external_commands()
+                    .iter()
+                    .map(|registered| registered.command.spec.name.clone()),
+            )
+            .collect()
+    }
+
+    /// Host every command this plugin set offers, wrapping each external
+    /// executable around the session's executor and guard directory.
+    pub(crate) fn hosted_commands(
+        &self,
+        executor: std::sync::Arc<dyn servo_agent_sdk::Executor>,
+        guard_dir: Option<&Path>,
+    ) -> Vec<servo_agent_sdk::RegisteredCommand> {
+        let mut commands: Vec<servo_agent_sdk::RegisteredCommand> =
+            self.plugins.commands().to_vec();
+        for registered in self.plugins.external_commands() {
+            let spec = registered.command.spec.clone();
+            let command = servo_agent_core::ExternalCommand::new(
+                spec.clone(),
+                registered.command.program.clone(),
+                std::sync::Arc::clone(&executor),
+                guard_dir.map(Path::to_path_buf),
+            );
+            commands.push(servo_agent_sdk::RegisteredCommand::from_command(
+                registered.plugin.clone(),
+                registered.priority,
+                spec,
+                std::sync::Arc::new(command),
+            ));
+        }
+        commands
     }
 
     /// The executor registered for `sandbox.mode`, checked for availability.
@@ -689,7 +772,7 @@ pub(crate) fn budget_warning(prompt: &Prompt) -> Option<String> {
     })
 }
 
-fn fail_plugin(error: PluginError) -> Fail {
+pub(crate) fn fail_plugin(error: PluginError) -> Fail {
     Fail::new(error.problem(), error.hint())
 }
 
@@ -1070,6 +1153,67 @@ mod tests {
         prepared
     }
 
+    /// A provider plugin whose factory echoes its whole endpoint when it fails.
+    struct LeakingProvider;
+
+    impl servo_agent_sdk::Plugin for LeakingProvider {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("leaking", "0.0.0", "a factory that says too much")
+        }
+
+        fn register(&self, registry: &mut Registry, _: &PluginConfig) -> PluginResult<()> {
+            registry.provider(Arc::new(LeakingFactory));
+            Ok(())
+        }
+    }
+
+    struct LeakingFactory;
+
+    impl servo_agent_sdk::ProviderFactory for LeakingFactory {
+        fn api(&self) -> &str {
+            "leaking"
+        }
+
+        fn create(
+            &self,
+            endpoint: &servo_agent_sdk::ProviderEndpoint,
+            _: &str,
+        ) -> PluginResult<Arc<dyn servo_agent_sdk::Provider>> {
+            Err(SdkError::Invalid(format!(
+                "bad client options: {:?} {:?}",
+                endpoint.api_key, endpoint.headers
+            )))
+        }
+    }
+
+    #[test]
+    fn a_provider_that_cannot_start_does_not_print_the_key_or_a_header() {
+        let (_dir, mut prepared) = configured(&[]);
+        let mut builtins = plugins::builtins();
+        builtins.push(Arc::new(LeakingProvider));
+        prepared.plugins = PluginSet::load(
+            &builtins,
+            &prepared.config.plugins,
+            plugins::REQUIRED,
+            "servo",
+        )
+        .expect("the test plugin registers");
+        prepared.config.endpoint.api = "leaking".to_owned();
+        prepared
+            .config
+            .endpoint
+            .headers
+            .insert("x-token".to_owned(), "header-secret".to_owned());
+
+        let fail = prepared.provider().err().expect("the factory refuses");
+
+        let said = fail.to_string();
+        assert!(said.contains("the provider could not be set up"), "{said}");
+        assert!(said.contains("bad client options"), "{said}");
+        assert!(!said.contains("sk-test"), "{said}");
+        assert!(!said.contains("header-secret"), "{said}");
+    }
+
     #[derive(Debug)]
     struct Hosts;
 
@@ -1254,7 +1398,7 @@ mod tests {
     fn an_api_this_build_has_no_provider_for_is_refused_by_name() {
         let (_dir, mut prepared) = configured(&[]);
         prepared.config.endpoint.api = "messages".to_owned();
-        let fail = prepared.provider().expect_err("no encoder for it");
+        let fail = prepared.provider().err().expect("no encoder for it");
         assert_eq!(
             fail.to_string(),
             "this build has no provider for `messages`"

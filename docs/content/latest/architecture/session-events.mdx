@@ -59,7 +59,7 @@ The default view maps each event to at most one message:
 
 | Event | Contribution to the transcript |
 |---|---|
-| `session.created`, latest `session.resumed` | The system message, pointing at the stored system prompt blob. |
+| `session.created`, latest `session.reloaded`, latest `session.resumed` | The system message, pointing at the stored system prompt blob. |
 | `reasoning.changed` | No message. It updates the session's stored reasoning-effort override; an absent `reasoning_effort` clears it. |
 | `user.message` | A user message with its content parts. |
 | `model.response` | An assistant message with text, reasoning when present, and any tool calls. |
@@ -75,9 +75,10 @@ tracks session status, current model, the stored reasoning-effort override, and
 usage from the events it reads.
 
 The system prompt is rendered once when a session starts or resumes, and again
-only when a user reloads it. Servo writes the prompt to a content-addressed blob
-and records its hash and address on `session.created` or `session.resumed`.
-The prompt never appears in `message_ids`.
+only when a user runs `/reload`. Servo writes the prompt to a content-addressed
+blob and records its hash and address on `session.created`, `session.resumed`, or
+`session.reloaded`. A failed reload writes no `session.reloaded`, so the previous
+prompt remains current. The prompt never appears in `message_ids`.
 
 ## A turn in the log
 
@@ -139,7 +140,8 @@ messages, or tools, the loop writes the rewritten content to a blob and cites
 it in the record. `servo session inspect request <session> <seq>` rebuilds the
 body from the recipe, re-encodes it with the named encoder version, and compares
 both `body_sha256` and `body_len`. It prints the body only when both match. An
-unverified body is never printed.
+unverified body is never printed. Replay covers only the built-in
+`chat_completions` encoder: a request a plugin's provider encoded is refused.
 
 For a reply, Servo writes the parsed reply to a blob before committing the
 `model.response` that cites it. The stored shape holds text, reasoning when
@@ -196,7 +198,8 @@ override, or from the level remembered for the model in use,
 does not declare is cleared with a following `reasoning.changed` that has no
 `reasoning_effort` field, and a model change with `-m` records the target model's
 remembered level with `reasoning.changed` when it differs from the stored
-override. `command.reaped` records each process
+override. A `/reload` whose model no longer declares the override clears it on
+its own `session.reloaded` record. `command.reaped` records each process
 group a resume stopped or could not confirm stopped. Together these records
 make a resumed session a continuous log rather than a new file.
 
@@ -235,7 +238,7 @@ therefore safe to inspect.
 | `events.jsonl` | Append-only authoritative log. Committed records carry `seq` and `ts`. |
 | Transient events | `model.delta` and `tool.output` stream live and are folded into later committed events. |
 | Fold | Pure function turning events into the canonical transcript and state, shared by live and resumed sessions. |
-| System prompt | Stored once as a blob and cited by `session.created` or `session.resumed`; never part of `message_ids`. |
+| System prompt | Stored as a blob and cited by `session.created`, `session.resumed`, or `session.reloaded`; never part of `message_ids`. |
 | Reasoning effort | Stored as an override by `session.created`, `session.resumed`, and `reasoning.changed`; `model.request` records the canonical effort actually asked for. |
 | Request recipe | `model.request` holds enough to re-encode and verify a request; raw HTTP bodies are not stored. |
 | Reply blob | Content-addressed parsed reply written before `model.response`; raw wire bytes are not stored. |

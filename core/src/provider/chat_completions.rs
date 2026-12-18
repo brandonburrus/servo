@@ -67,11 +67,11 @@ pub struct ChatCompletions {
 impl fmt::Debug for ChatCompletions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ChatCompletions")
-            .field("base_url", &self.base_url)
+            .field("base_url", &servo_agent_sdk::redacted_url(&self.base_url))
             .field("model", &self.model)
             .field("key_source", &self.key_source)
-            .field("extra_body", &self.extra_body)
             // Values can be credentials, so only the names are printed.
+            .field("extra_body", &self.extra_body.keys().collect::<Vec<_>>())
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
             .finish_non_exhaustive()
     }
@@ -2449,6 +2449,20 @@ mod tests {
         let rendered = format!("{:?}", subject(Map::new()));
         assert!(!rendered.contains("sk-test"), "{rendered}");
         assert!(rendered.contains("SERVO_TEST_KEY"), "{rendered}");
+    }
+
+    #[test]
+    fn credentials_in_the_url_or_extra_body_stay_out_of_debug_output() {
+        let mut extra_body = Map::new();
+        extra_body.insert("token".to_owned(), Value::from("body-secret"));
+        let mut provider = subject(extra_body);
+        provider.base_url = "https://user:url-secret@host.test/v1?key=query-secret".to_owned();
+        let rendered = format!("{provider:?}");
+        for secret in ["url-secret", "query-secret", "body-secret"] {
+            assert!(!rendered.contains(secret), "{rendered}");
+        }
+        assert!(rendered.contains("host.test"), "{rendered}");
+        assert!(rendered.contains("token"), "{rendered}");
     }
 
     #[test]
