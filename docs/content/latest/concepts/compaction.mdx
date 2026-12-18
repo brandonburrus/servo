@@ -1,6 +1,6 @@
 ---
 title: Compaction
-description: "How Servo keeps a long session inside the model's context window by summarizing older turns without deleting anything."
+description: "How Servo keeps a long session inside the model's context window: the context meter, editing what the model is sent, and compaction, all without deleting anything."
 order: 25
 ---
 
@@ -11,9 +11,11 @@ wade through. Compaction is how Servo keeps a long session going: it replaces th
 older part of the conversation with a short summary and leaves the recent work
 word for word.
 
-Compaction comes from the built-in `compaction` plugin. It does nothing until you
-run `/compact` or turn on `compaction.auto`, and a build without the plugin never
-compacts.
+Two built-in plugins handle this. The `context` plugin shows how full the window
+is and lets the model edit what it is sent. The `compaction` plugin builds on the
+same mechanism to summarize the older conversation in one step. Compaction does
+nothing until you run `/compact` or turn on `compaction.auto`, and a build without
+the plugin never compacts.
 
 ## What the model sees and what Servo keeps
 
@@ -38,7 +40,7 @@ When a compaction runs it summarizes everything before the last turn, except:
 - **The last turn.** The most recent user message and the work that followed it
   stay as they were, so the model keeps its immediate working state, including the
   exact output of the command it just ran.
-- **Pinned messages.** A message pinned with the
+- **Pinned messages.** A message the model pinned with the
   [`context`](/reference/commands/context/) command is never replaced.
 - **The system prompt.** It is not part of the conversation and is not touched.
 
@@ -62,7 +64,7 @@ told why.
 
 A summary is lossy. It keeps what the summarizer judged worth keeping, and a detail
 it left out is no longer in front of the model, even though it is still in the log.
-Pin anything the model must keep verbatim before you compact.
+Ask the model to pin anything it must keep verbatim before you compact.
 
 ## Compacting on request
 
@@ -121,28 +123,87 @@ Compaction trades two things for room.
   effect, as the
   [Models and Providers](/docs/concepts/providers-and-models/) page notes.
 
+## Seeing how full the window is
+
+The model can only manage a window it can see. The `context` plugin gives it two
+views of it.
+
+- **The meter.** Once a reply has reported its token usage, each text tool result
+  ends with a line such as `[context: 900/8000]`: the input tokens the last request
+  used, over the model's window. The model reads it as part of the result, so it
+  notices the window filling while it works. A new session shows no meter until its
+  first reply, and neither does the first turn after a resume.
+- **`context usage`.** The [`context`](/reference/commands/context/) command prints
+  the same figures and then one row per message: its id, role, size in bytes, and
+  whether an edit has pinned it or taken it out of view.
+
+Both measure against the model's context window, which Servo does not guess. Set
+`providers.<name>.models.<id>.context_window` in your user config, or use a model
+the [models.dev](https://models.dev) catalog lists, which Servo caches in the
+background. When the window is unknown, the meter shows `?` for the limit and
+`context usage` says the window is not set.
+
+## Editing what the model is sent
+
+The same command changes the view, by writing the `context.edit` events described
+above.
+
+- `context drop` leaves messages out of what the model is sent.
+- `context summarize` leaves messages out and shows the model one message with a
+  summary the model wrote itself, in the place the first of them stood.
+- `context pin` protects messages from a later drop or summarize, and
+  `context unpin` withdraws the protection.
+
+Edits apply in the order they were made. A pin does not bring back a message an
+earlier edit already removed, and `drop` or `summarize` on a pinned message is
+refused until it is unpinned. A tool result has no id of its own, so it is edited
+with the assistant message that made the call, which keeps the model from being
+sent a result without its call.
+
+The model runs `context` through `bash` like any command, so you steer it in
+plain language: ask it to pin the file listing it needs, or to drop a noisy test
+log. Nothing is deleted by any of this. The log keeps every message, and a
+[resumed session](/docs/concepts/sessions/) sends the model the same edited view.
+
+## Which view the model is sent
+
+Edits take effect through a context policy, the piece that turns the log into the
+messages for the next request. The `context` plugin registers one that applies
+`context.edit` events in order, and the `compaction` plugin registers its own that
+applies them the same way, so a compaction takes effect even without the `context`
+plugin. Servo selects the registered policy from the plugin with the highest
+priority, which is `compaction` when both are installed, and with neither it sends
+the whole log unchanged. There is no setting for this choice.
+
+Because the choice is made when a session starts or is reloaded, disabling the
+`context` plugin is allowed while a session is using it. The next `/reload` or new
+session sends the whole log, and the command and the meter are gone.
+
 ## Compaction and the context command
 
-Compaction is the automatic form of something the model can also do by hand. The
-`context` plugin gives the model a [`context`](/reference/commands/context/)
-command to check how full the window is, drop messages, summarize chosen ones with
-text it writes itself, and pin messages. Both use the same `context.edit` event, so
-`context usage` lists what a compaction replaced, and a message the model dropped
-is not summarized again.
+Compaction is the automatic form of what the model can do by hand. Both write the
+same `context.edit` event, so `context usage` lists what a compaction replaced, a
+message the model dropped is not summarized again, and a message the model pinned
+survives a compaction.
 
 Use compaction when you want one step and a summary written for you. Use `context`
 when you or the model know exactly which messages to keep or discard.
 
-## Turning it off
+## Turning them off
 
-Compaction is linked into the default build and does nothing until you ask. Set
-`compaction.disabled: true` in your user config, or run
-`servo plugin disable compaction`, to remove `/compact` and the automatic hook. The
-`context` plugin is separate and stays unless you disable it too.
+Both plugins are linked into the default build. The `context` plugin is active
+unless you disable it; `compaction` does nothing until you ask. Set
+`context.disabled: true` or `compaction.disabled: true` in your user config, or run
+`servo plugin disable context` or `servo plugin disable compaction`, to remove
+what each adds: the `context` command, the meter, and the edit policy for the
+first, and `/compact` and the automatic hook for the second. Compaction works
+without the `context` plugin, but then the model has no command to pin messages or
+check the window, and `compaction.auto` still needs the window to be known.
 
 ## Where to go next
 
 - [Compaction plugin reference](/reference/built-in-plugins/compaction/) lists its contributions and settings.
 - [`/compact` reference](/reference/slash-commands/compact/) covers the command and its output.
+- [Context plugin reference](/reference/built-in-plugins/context/) covers the meter, the edit policy, and its limits.
 - [servo context reference](/reference/commands/context/) covers the command the model uses to edit its own context.
 - [config.json reference](/reference/configuration/config-json/) explains the `context_window` setting.
