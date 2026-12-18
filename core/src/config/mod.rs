@@ -26,6 +26,7 @@ mod models_dev;
 mod schema;
 mod write;
 
+pub(crate) use extract::PLUGIN_LAYERS_KEY;
 pub(crate) use schema::{CORE_ROOTS, is_reserved_root};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,7 +43,7 @@ use servo_agent_sdk::{
 use crate::trust::{ProjectRoot, ProjectTrust, TrustError, TrustStore};
 pub use files::ConfigEdit;
 use files::Origins;
-use servo_agent_sdk::ApprovalPolicy;
+use servo_agent_sdk::{ApprovalPolicy, ConfigScope, SettingChange, SettingEdit, SettingEditReport};
 
 pub use apply::applies;
 pub use error::{ConfigError, ProjectTrustGate};
@@ -1204,7 +1205,13 @@ pub fn check_user_settings(
         .filter(|(name, _)| !ENV_OVERRIDES.contains(&name.as_str()))
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
-    prompt_setup(settings, &origins, &env)
+    // The candidate file alone: no project layers, so its own block is the only layer.
+    let only = [files::LayerSource {
+        scope: ConfigScope::User,
+        path: source.to_path_buf(),
+        value: settings.clone(),
+    }];
+    prompt_setup(settings, &origins, &env, &only)
 }
 
 /// Whether the `-c` layer is what set `key`.
@@ -1290,6 +1297,101 @@ pub(crate) fn set_plugin_disabled_if<E: From<ConfigError>>(
     files::set_plugin_disabled_if(user_file(sources)?, id, disabled, check)
 }
 
+/// Keys inside a plugin's block that a surface may not write: the host owns the
+/// first two, and the others are reserved for the subprocess host.
+const UNEDITABLE_PLUGIN_KEYS: &[&str] = &["disabled", "hook_timeout_s", "command", "args"];
+
+/// Change one plugin's settings in the user config, or in the trusted project's.
+///
+/// `edit.path` is below the plugin's block. The write keeps the file's comments
+/// and formatting, like [`set_plugin_disabled`]. A project edit needs a project
+/// trust grant and a file the session's configuration reads: the project root's own
+/// `.servo.json` when `edit.file` is absent, or one of the discovered files.
+pub fn edit_plugin_setting(
+    sources: &Sources,
+    edit: &SettingEdit,
+) -> Result<SettingEditReport, ConfigError> {
+    let Some(first) = edit.path.first() else {
+        return Err(ConfigError::global(
+            "a setting edit names no key",
+            "name the key below the plugin's block to change",
+        ));
+    };
+    if UNEDITABLE_PLUGIN_KEYS.contains(&first.as_str()) {
+        return Err(ConfigError::global(
+            format!("`{}.{first}` cannot be changed this way", edit.plugin),
+            "use `servo plugin enable|disable` for `disabled`; the other keys are the host's",
+        ));
+    }
+    // A plugin's block is the only thing this writes. A core root named here would
+    // put core settings into a file through the plugin door, and in a project file
+    // leave one that the next load refuses.
+    if !servo_agent_sdk::Manifest::is_valid_id(&edit.plugin)
+        || schema::is_reserved_root(&edit.plugin)
+    {
+        return Err(ConfigError::global(
+            format!(
+                "`{}` is not a plugin whose settings can be edited",
+                edit.plugin
+            ),
+            "name an installed plugin; core settings are changed in the config file directly",
+        ));
+    }
+    let mut keys = vec![edit.plugin.clone()];
+    keys.extend(edit.path.iter().cloned());
+    let change = match &edit.change {
+        SettingChange::Set(value) => files::Change::Set(value.clone()),
+        SettingChange::Remove => files::Change::Remove,
+    };
+    let edited = match edit.scope {
+        ConfigScope::User => {
+            if edit.file.is_some() {
+                return Err(ConfigError::global(
+                    "a user setting edit names a file",
+                    "leave the file out; the user config is the file",
+                ));
+            }
+            files::edit_setting(user_file(sources)?, None, &keys, &change)?
+        }
+        ConfigScope::Project => {
+            let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
+            let trust = ProjectTrust::resolve(&sources.cwd, &store).map_err(trust_error)?;
+            if !trust.is_trusted() {
+                return Err(ConfigError::global(
+                    format!(
+                        "the project at {} is not trusted, so its config is not written",
+                        trust.root().as_path().display()
+                    ),
+                    "run `servo trust grant` in the project first",
+                ));
+            }
+            let discovered = files::project_files(&sources.cwd);
+            let root_file = files::repository_root(&sources.cwd)
+                .unwrap_or_else(|| sources.cwd.clone())
+                .join(files::PROJECT_FILE);
+            let file = match &edit.file {
+                Some(file) if discovered.contains(file) || *file == root_file => file.clone(),
+                Some(file) => {
+                    return Err(ConfigError::global(
+                        format!(
+                            "{} is not a project file this session reads",
+                            file.display()
+                        ),
+                        "name a `.servo.json` from the project root down to the working directory",
+                    ));
+                }
+                None => root_file,
+            };
+            let lock_dir = store.path().parent().map(|home| home.join("locks"));
+            files::edit_setting(&file, lock_dir.as_deref(), &keys, &change)?
+        }
+    };
+    Ok(SettingEditReport {
+        file: edited.path,
+        changed: edited.changed,
+    })
+}
+
 /// The user config file an edit for `sources` writes.
 fn user_file(sources: &Sources) -> Result<&Path, ConfigError> {
     sources.user_config.as_deref().ok_or_else(|| {
@@ -1325,7 +1427,7 @@ pub fn load_with_report(
 ) -> Result<(Config, Vec<ProjectTrustGate>), ConfigError> {
     let layers = read_layers(sources)?;
     let (merged, origins) = (&layers.value, &layers.origins);
-    let mut settings = extract::extract(merged, origins, &sources.env)?;
+    let mut settings = extract::extract(merged, origins, &sources.env, &layers.sources)?;
 
     // `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` can define an endpoint no file
     // mentions, so the resolver must not reject a provider name they supply.
@@ -1675,7 +1777,12 @@ pub struct SandboxSetup {
 /// Read and validate every setting needed to describe the sandbox, without a model.
 pub fn load_sandbox_config(sources: &Sources) -> Result<SandboxSetup, ConfigError> {
     let layers = read_layers(sources)?;
-    let settings = extract::extract(&layers.value, &layers.origins, &sources.env)?;
+    let settings = extract::extract(
+        &layers.value,
+        &layers.origins,
+        &sources.env,
+        &layers.sources,
+    )?;
     Ok(SandboxSetup {
         sandbox: settings.sandbox,
         plugins: settings.plugins,
@@ -1709,7 +1816,12 @@ pub fn load_prompt_config_report(
     sources: &Sources,
 ) -> Result<(PromptSetup, Vec<ProjectTrustGate>), ConfigError> {
     let layers = read_layers(sources)?;
-    let setup = prompt_setup(&layers.value, &layers.origins, &sources.env)?;
+    let setup = prompt_setup(
+        &layers.value,
+        &layers.origins,
+        &sources.env,
+        &layers.sources,
+    )?;
     Ok((setup, layers.skipped))
 }
 
@@ -1718,8 +1830,9 @@ fn prompt_setup(
     merged: &Value,
     origins: &Origins,
     env: &BTreeMap<String, String>,
+    layer_sources: &[files::LayerSource],
 ) -> Result<PromptSetup, ConfigError> {
-    let settings = extract::extract(merged, origins, env)?;
+    let settings = extract::extract(merged, origins, env, layer_sources)?;
     let mut sensitive_values = Vec::new();
     let push = |values: &mut Vec<String>, value: &str| {
         if !value.is_empty() {
@@ -1789,12 +1902,21 @@ fn prompt_setup(
 /// resolving a model or endpoint.
 pub fn load_tui_config(sources: &Sources) -> Result<TuiConfig, ConfigError> {
     let layers = read_layers(sources)?;
-    Ok(extract::extract(&layers.value, &layers.origins, &sources.env)?.tui)
+    Ok(extract::extract(
+        &layers.value,
+        &layers.origins,
+        &sources.env,
+        &layers.sources,
+    )?
+    .tui)
 }
 
 struct Layers {
     value: Value,
     origins: Origins,
+    /// Each file that was merged, in merge order, for the plugins that need what
+    /// one file said apart from the others.
+    sources: Vec<files::LayerSource>,
     skipped: Vec<ProjectTrustGate>,
 }
 
@@ -1828,9 +1950,15 @@ fn read_layers(sources: &Sources) -> Result<Layers, ConfigError> {
     let mut merged = Value::Object(Map::new());
     let mut origins = Origins::new();
 
+    let mut merged_from = Vec::new();
     if let Some(path) = &sources.user_config
         && let Some((layer, layer_origins)) = files::read_layer(path, false)?
     {
+        merged_from.push(files::LayerSource {
+            scope: ConfigScope::User,
+            path: path.clone(),
+            value: layer.clone(),
+        });
         files::merge_origins(&mut merged, layer, &mut origins, &layer_origins);
     }
 
@@ -1881,6 +2009,11 @@ fn read_layers(sources: &Sources) -> Result<Layers, ConfigError> {
 
     for mut layer in project_layers {
         narrow_project_sandbox(&mut layer.value, &merged, &origins, &layer.path)?;
+        merged_from.push(files::LayerSource {
+            scope: ConfigScope::Project,
+            path: layer.path.clone(),
+            value: layer.value.clone(),
+        });
         files::merge_origins(&mut merged, layer.value, &mut origins, &layer.origins);
     }
 
@@ -1888,11 +2021,19 @@ fn read_layers(sources: &Sources) -> Result<Layers, ConfigError> {
     // narrowed as a project is, and it may set user-only keys.
     if !sources.overrides.is_empty() {
         let (layer, layer_origins) = override_layer(&sources.overrides)?;
+        // Nearest of all, so a plugin that applies its own precedence between files
+        // sees what the command line said as the last word.
+        merged_from.push(files::LayerSource {
+            scope: ConfigScope::User,
+            path: PathBuf::from(OVERRIDE_SOURCE),
+            value: layer.clone(),
+        });
         files::merge_origins(&mut merged, layer, &mut origins, &layer_origins);
     }
     Ok(Layers {
         value: merged,
         origins,
+        sources: merged_from,
         skipped,
     })
 }
@@ -3432,10 +3573,9 @@ mod tests {
                 .cloned()
                 .expect("object")
         );
-        assert_eq!(
-            config.plugins.get("jobs"),
-            json!({"max_log_bytes": 1024}).as_object()
-        );
+        let mut jobs = config.plugins.get("jobs").cloned().expect("the jobs block");
+        jobs.remove(PLUGIN_LAYERS_KEY);
+        assert_eq!(Some(&jobs), json!({"max_log_bytes": 1024}).as_object());
     }
 
     #[test]
@@ -5351,6 +5491,1072 @@ mod tests {
         assert_eq!(
             overridden.stored_key(Some("env/m")),
             stored("kept", "provider/kept")
+        );
+    }
+
+    /// The user's config with a model and endpoint, plus `extra` top-level keys.
+    fn user_config_plus(extra: serde_json::Value) -> String {
+        let mut config: serde_json::Value =
+            serde_json::from_str(user_config_with_model()).expect("a JSON object");
+        for (key, value) in extra.as_object().expect("an object") {
+            config[key] = value.clone();
+        }
+        config.to_string()
+    }
+
+    /// The `$layers` the config layer embedded in plugin `id`'s entry.
+    fn layers_of(plugins: &BTreeMap<String, Map<String, Value>>, id: &str) -> Vec<Value> {
+        plugins
+            .get(id)
+            .unwrap_or_else(|| panic!("no `{id}` entry in {plugins:?}"))
+            .get(PLUGIN_LAYERS_KEY)
+            .and_then(Value::as_array)
+            .unwrap_or_else(|| panic!("`{id}` carries no `$layers` array"))
+            .clone()
+    }
+
+    fn layer(scope: &str, file: &Path, settings: Value) -> Value {
+        json!({
+            "scope": scope,
+            "file": file.display().to_string(),
+            "settings": settings,
+        })
+    }
+
+    #[test]
+    fn a_plugin_in_the_user_file_alone_carries_one_user_layer() {
+        let dir = tree(&[(
+            "home/config.json",
+            &user_config_plus(json!({"hello": {"mine": 1}})),
+        )]);
+        let config = load(&project_sources(&dir), None).expect("loads");
+
+        assert_eq!(
+            layers_of(&config.plugins, "hello"),
+            vec![layer(
+                "user",
+                &dir.path().join("home/config.json"),
+                json!({"mine": 1})
+            )]
+        );
+        assert_eq!(
+            config.plugins["hello"]["mine"], 1,
+            "the merged block is still there"
+        );
+    }
+
+    /// `-c` is the person's own command line and the last word, so a plugin that applies
+    /// its own precedence between files has to see it as the nearest layer, or an
+    /// override of one of its entries would be silently ignored.
+    #[test]
+    fn a_command_line_override_is_the_nearest_layer_a_plugin_reads() {
+        let dir = tree(&[(
+            "home/config.json",
+            &user_config_plus(json!({"hello": {"servers": {"a": {"url": "from-file"}}}})),
+        )]);
+        let sources = project_sources(&dir).with_override(
+            Override::parse(r#"hello.servers.b={"url":"from-flag"}"#)
+                .expect("a well-formed override"),
+        );
+
+        let config = load(&sources, None).expect("loads");
+
+        assert_eq!(
+            layers_of(&config.plugins, "hello"),
+            vec![
+                layer(
+                    "user",
+                    &dir.path().join("home/config.json"),
+                    json!({"servers": {"a": {"url": "from-file"}}})
+                ),
+                layer(
+                    "user",
+                    Path::new("-c"),
+                    json!({"servers": {"b": {"url": "from-flag"}}})
+                ),
+            ],
+            "the file first and the command line last"
+        );
+    }
+
+    /// The point of the layers: two files that define the same nested entry merge
+    /// into one entry neither wrote, and a plugin that needs to know who won reads
+    /// the layers instead.
+    #[test]
+    fn a_trusted_project_and_the_user_define_one_entry_and_both_layers_stay_whole() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &user_config_plus(json!({"hello": {
+                    "servers": {"github": {"url": "https://user.test", "timeout": 5}},
+                    "mode": "user"
+                }})),
+            ),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"hello": {"servers": {"github": {"url": "https://project.test"}, "linear": {"url": "l"}}}}"#,
+            ),
+        ]);
+        grant_project(&dir);
+        let config = load(&project_sources(&dir), None).expect("loads");
+
+        assert_eq!(
+            layers_of(&config.plugins, "hello"),
+            vec![
+                layer(
+                    "user",
+                    &dir.path().join("home/config.json"),
+                    json!({
+                        "servers": {"github": {"url": "https://user.test", "timeout": 5}},
+                        "mode": "user"
+                    })
+                ),
+                layer(
+                    "project",
+                    &dir.path().join(".servo.json"),
+                    json!({"servers": {"github": {"url": "https://project.test"}, "linear": {"url": "l"}}})
+                ),
+            ],
+            "each file's own words, unmerged, user first"
+        );
+        let merged = &config.plugins["hello"];
+        assert_eq!(
+            merged["servers"],
+            json!({
+                "github": {"url": "https://project.test", "timeout": 5},
+                "linear": {"url": "l"}
+            }),
+            "the merged block is the deep merge, which no single file wrote"
+        );
+        assert_eq!(merged["mode"], "user");
+    }
+
+    #[test]
+    fn project_files_from_the_root_down_each_add_a_layer_after_the_users() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &user_config_plus(json!({"hello": {"level": "user"}})),
+            ),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"hello": {"level": "root", "root_only": true}}"#,
+            ),
+            ("pkg/app/.servo.json", r#"{"hello": {"level": "nested"}}"#),
+            ("pkg/.keep", ""),
+        ]);
+        grant_project(&dir);
+        let cwd = dir.path().join("pkg/app");
+        let sources = Sources::new(&cwd)
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v")
+            .with_env(
+                "SERVO_HOME",
+                dir.path().join("servo-home").to_str().expect("utf8"),
+            );
+        let config = load(&sources, None).expect("loads");
+
+        assert_eq!(
+            layers_of(&config.plugins, "hello"),
+            vec![
+                layer(
+                    "user",
+                    &dir.path().join("home/config.json"),
+                    json!({"level": "user"})
+                ),
+                layer(
+                    "project",
+                    &dir.path().join(".servo.json"),
+                    json!({"level": "root", "root_only": true})
+                ),
+                layer(
+                    "project",
+                    &cwd.join(".servo.json"),
+                    json!({"level": "nested"})
+                ),
+            ],
+            "farthest from the working directory first, nearest last"
+        );
+        assert_eq!(
+            config.plugins["hello"]["level"], "nested",
+            "the nearest file wins the merge"
+        );
+        assert_eq!(config.plugins["hello"]["root_only"], true);
+    }
+
+    #[test]
+    fn skipped_untrusted_project_config_contributes_no_layer() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &user_config_plus(json!({"hello": {"mode": "user"}})),
+            ),
+            (".git/HEAD", ""),
+            (".servo.json", r#"{"hello": {"mine": 1}}"#),
+        ]);
+        let sources = project_sources(&dir).with_project_config(ProjectConfigPolicy::SkipUntrusted);
+        let (config, skipped) = load_with_report(&sources, None).expect("loads without it");
+
+        assert_eq!(skipped.len(), 1, "the project's plugin key was skipped");
+        assert_eq!(
+            layers_of(&config.plugins, "hello"),
+            vec![layer(
+                "user",
+                &dir.path().join("home/config.json"),
+                json!({"mode": "user"})
+            )]
+        );
+        assert!(
+            config.plugins["hello"].get("mine").is_none(),
+            "and its value never reached the merged block"
+        );
+    }
+
+    #[test]
+    fn ignored_untrusted_project_config_contributes_no_layer() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &user_config_plus(json!({"hello": {"mode": "user"}})),
+            ),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"hello": {"mine": 1}, "bash": {"default_timeout_s": 7}}"#,
+            ),
+        ]);
+        let sources =
+            project_sources(&dir).with_project_config(ProjectConfigPolicy::IgnoreUntrusted);
+        let (config, _) = load_with_report(&sources, None).expect("loads without it");
+
+        assert_eq!(
+            layers_of(&config.plugins, "hello"),
+            vec![layer(
+                "user",
+                &dir.path().join("home/config.json"),
+                json!({"mode": "user"})
+            )]
+        );
+    }
+
+    /// The same project once trusted does contribute, which is what makes the two
+    /// tests above about trust and not about the file.
+    #[test]
+    fn the_project_that_was_skipped_untrusted_contributes_once_trusted() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &user_config_plus(json!({"hello": {"mode": "user"}})),
+            ),
+            (".git/HEAD", ""),
+            (".servo.json", r#"{"hello": {"mine": 1}}"#),
+        ]);
+        let sources = project_sources(&dir).with_project_config(ProjectConfigPolicy::SkipUntrusted);
+        let (before, _) = load_with_report(&sources, None).expect("loads");
+        assert_eq!(layers_of(&before.plugins, "hello").len(), 1);
+
+        grant_project(&dir);
+        let (after, skipped) = load_with_report(&sources, None).expect("loads");
+
+        assert!(skipped.is_empty());
+        let scopes: Vec<&str> = layers_of(&after.plugins, "hello")
+            .iter()
+            .map(|layer| layer["scope"].as_str().expect("a scope").to_owned())
+            .map(|scope| if scope == "user" { "user" } else { "project" })
+            .collect();
+        assert_eq!(scopes, ["user", "project"]);
+    }
+
+    /// The key is the host's: whatever a file wrote under it is replaced, so a
+    /// plugin cannot be handed forged layers by a config file.
+    #[test]
+    fn a_layers_key_written_in_a_plugin_block_is_replaced_by_the_hosts() {
+        let dir = tree(&[(
+            "home/config.json",
+            &user_config_plus(json!({"hello": {"$layers": "forged", "mine": 1}})),
+        )]);
+        let config = load(&project_sources(&dir), None).expect("loads");
+
+        let carried = &config.plugins["hello"][PLUGIN_LAYERS_KEY];
+        assert!(
+            carried.is_array(),
+            "the host's value, not the forged string: {carried}"
+        );
+        assert_eq!(carried.as_array().expect("an array").len(), 1);
+        assert_eq!(carried[0]["scope"], "user");
+        assert_eq!(config.plugins["hello"]["mine"], 1);
+    }
+
+    #[test]
+    fn a_file_that_does_not_mention_a_plugin_adds_no_layer_for_it() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &user_config_plus(json!({"alpha": {"a": 1}})),
+            ),
+            (".git/HEAD", ""),
+            (".servo.json", r#"{"beta": {"b": 2}}"#),
+        ]);
+        grant_project(&dir);
+        let config = load(&project_sources(&dir), None).expect("loads");
+
+        assert_eq!(
+            layers_of(&config.plugins, "alpha"),
+            vec![layer(
+                "user",
+                &dir.path().join("home/config.json"),
+                json!({"a": 1})
+            )],
+            "the project file does not mention alpha"
+        );
+        assert_eq!(
+            layers_of(&config.plugins, "beta"),
+            vec![layer(
+                "project",
+                &dir.path().join(".servo.json"),
+                json!({"b": 2})
+            )],
+            "the user file does not mention beta"
+        );
+    }
+
+    /// An empty block is still the file saying something about the plugin, which is
+    /// different from the file not mentioning it.
+    #[test]
+    fn an_empty_block_in_a_file_is_a_layer_with_no_settings() {
+        let dir = tree(&[("home/config.json", &user_config_plus(json!({"hello": {}})))]);
+        let config = load(&project_sources(&dir), None).expect("loads");
+
+        assert_eq!(
+            layers_of(&config.plugins, "hello"),
+            vec![layer(
+                "user",
+                &dir.path().join("home/config.json"),
+                json!({})
+            )]
+        );
+    }
+
+    /// `tui` and `sandbox` are shared blocks the host reads whole; only their
+    /// host-owned keys become a plugin entry, and that entry has no layers.
+    #[test]
+    fn the_shared_tui_and_sandbox_entries_carry_no_layers() {
+        let dir = tree(&[(
+            "home/config.json",
+            &user_config_plus(json!({
+                "tui": {"disabled": false, "hook_timeout_s": 3},
+                "sandbox": {"disabled": false, "hook_timeout_s": 4}
+            })),
+        )]);
+        let config = load(&project_sources(&dir), None).expect("loads");
+
+        for id in ["tui", "sandbox"] {
+            let entry = config
+                .plugins
+                .get(id)
+                .unwrap_or_else(|| panic!("no {id} entry"));
+            assert!(
+                !entry.contains_key(PLUGIN_LAYERS_KEY),
+                "{id} is read by the host, not a plugin: {entry:?}"
+            );
+            assert!(entry.contains_key("hook_timeout_s"), "{id}: {entry:?}");
+        }
+    }
+
+    /// Core's own roots are not plugin entries at all, so they have nothing to
+    /// carry layers in.
+    #[test]
+    fn core_roots_never_become_plugin_entries_with_layers() {
+        let dir = tree(&[(
+            "home/config.json",
+            &user_config_plus(json!({"bash": {"default_timeout_s": 7}})),
+        )]);
+        let config = load(&project_sources(&dir), None).expect("loads");
+
+        assert!(!config.plugins.contains_key("bash"));
+        assert!(!config.plugins.contains_key("model"));
+    }
+
+    /// The plugin set is built from the prompt and sandbox loads as well as the
+    /// full one, so those must carry the same layers.
+    #[test]
+    fn the_prompt_and_sandbox_loads_carry_the_layers_too() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &user_config_plus(json!({"hello": {"mode": "user"}})),
+            ),
+            (".git/HEAD", ""),
+            (".servo.json", r#"{"hello": {"mine": 1}}"#),
+        ]);
+        grant_project(&dir);
+        let sources = project_sources(&dir);
+        let expected = vec![
+            layer(
+                "user",
+                &dir.path().join("home/config.json"),
+                json!({"mode": "user"}),
+            ),
+            layer(
+                "project",
+                &dir.path().join(".servo.json"),
+                json!({"mine": 1}),
+            ),
+        ];
+
+        let prompt = load_prompt_config(&sources).expect("prompt config loads");
+        assert_eq!(layers_of(&prompt.plugins, "hello"), expected);
+        let sandbox = load_sandbox_config(&sources).expect("sandbox config loads");
+        assert_eq!(layers_of(&sandbox.plugins, "hello"), expected);
+    }
+
+    #[test]
+    fn with_no_user_file_the_project_file_is_the_only_layer() {
+        let dir = tree(&[
+            (".git/HEAD", ""),
+            (".servo.json", r#"{"hello": {"mine": 1}}"#),
+        ]);
+        grant_project(&dir);
+        let sources = Sources::new(dir.path()).with_env(
+            "SERVO_HOME",
+            dir.path().join("servo-home").to_str().expect("utf8"),
+        );
+        let setup = load_sandbox_config(&sources).expect("loads without a user file");
+
+        assert_eq!(
+            layers_of(&setup.plugins, "hello"),
+            vec![layer(
+                "project",
+                &dir.path().join(".servo.json"),
+                json!({"mine": 1})
+            )]
+        );
+    }
+
+    fn setting_edit(
+        scope: ConfigScope,
+        path: &[&str],
+        change: SettingChange,
+        file: Option<PathBuf>,
+    ) -> SettingEdit {
+        SettingEdit {
+            plugin: "hello".to_owned(),
+            path: path.iter().map(|key| (*key).to_owned()).collect(),
+            change,
+            scope,
+            file,
+        }
+    }
+
+    fn set_to(value: Value) -> SettingChange {
+        SettingChange::Set(value)
+    }
+
+    /// A trusted project with a repository root at the temp dir, a user file, and
+    /// the user's servo home inside the same temp dir.
+    fn trusted_project(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let mut all = vec![
+            ("home/config.json", user_config_with_model()),
+            (".git/HEAD", ""),
+        ];
+        all.extend_from_slice(files);
+        let dir = tree(&all);
+        grant_project(&dir);
+        dir
+    }
+
+    fn read_json(path: &Path) -> Value {
+        serde_json::from_str(&fs::read_to_string(path).expect("the file is there"))
+            .expect("the file is JSON")
+    }
+
+    #[test]
+    fn a_user_edit_sets_a_nested_value_in_the_user_file() {
+        let dir = tree(&[("home/config.json", user_config_with_model())]);
+        let sources = project_sources(&dir);
+
+        let report = edit_plugin_setting(
+            &sources,
+            &setting_edit(
+                ConfigScope::User,
+                &["servers", "github"],
+                set_to(json!({"url": "https://api.github.test"})),
+                None,
+            ),
+        )
+        .expect("the edit is made");
+
+        assert_eq!(report.file, dir.path().join("home/config.json"));
+        assert!(report.changed);
+        let written = read_json(&report.file);
+        assert_eq!(
+            written["hello"],
+            json!({"servers": {"github": {"url": "https://api.github.test"}}})
+        );
+        assert_eq!(
+            written["model"]["default"], "openai/gpt-5",
+            "the rest of the file stays"
+        );
+        let config = load(&sources, None).expect("the edited config still loads");
+        assert_eq!(
+            config.plugins["hello"]["servers"]["github"]["url"],
+            "https://api.github.test"
+        );
+    }
+
+    #[test]
+    fn an_identical_second_edit_reports_no_change() {
+        let dir = tree(&[("home/config.json", user_config_with_model())]);
+        let sources = project_sources(&dir);
+        let edit = setting_edit(ConfigScope::User, &["mode"], set_to(json!("fast")), None);
+
+        let first = edit_plugin_setting(&sources, &edit).expect("first");
+        let after_first = fs::read_to_string(&first.file).expect("written");
+        let second = edit_plugin_setting(&sources, &edit).expect("second");
+
+        assert!(first.changed);
+        assert!(!second.changed, "nothing differs the second time");
+        assert_eq!(second.file, first.file);
+        assert_eq!(fs::read_to_string(&second.file).unwrap(), after_first);
+    }
+
+    #[test]
+    fn a_user_edit_may_remove_a_key_it_set() {
+        let dir = tree(&[("home/config.json", user_config_with_model())]);
+        let sources = project_sources(&dir);
+        let set = setting_edit(
+            ConfigScope::User,
+            &["servers", "github"],
+            set_to(json!(1)),
+            None,
+        );
+        edit_plugin_setting(&sources, &set).expect("set");
+
+        let remove = setting_edit(
+            ConfigScope::User,
+            &["servers", "github"],
+            SettingChange::Remove,
+            None,
+        );
+        let report = edit_plugin_setting(&sources, &remove).expect("removed");
+
+        assert!(report.changed);
+        assert_eq!(read_json(&report.file)["hello"], json!({"servers": {}}));
+    }
+
+    #[test]
+    fn removing_a_key_that_is_not_there_changes_nothing_and_creates_nothing() {
+        let dir = tree(&[]);
+        let sources = project_sources(&dir);
+        let remove = setting_edit(ConfigScope::User, &["servers"], SettingChange::Remove, None);
+
+        let report = edit_plugin_setting(&sources, &remove).expect("a no-op");
+
+        assert!(!report.changed);
+        assert_eq!(report.file, dir.path().join("home/config.json"));
+        assert!(!report.file.exists(), "a remove never creates the file");
+    }
+
+    #[test]
+    fn a_user_edit_that_names_a_file_is_refused() {
+        let dir = tree(&[("home/config.json", user_config_with_model())]);
+        let sources = project_sources(&dir);
+        let before = fs::read_to_string(dir.path().join("home/config.json")).unwrap();
+        let edit = setting_edit(
+            ConfigScope::User,
+            &["mode"],
+            set_to(json!("fast")),
+            Some(dir.path().join("home/config.json")),
+        );
+
+        let error = edit_plugin_setting(&sources, &edit).expect_err("the user config is the file");
+
+        assert_eq!(error.problem(), "a user setting edit names a file");
+        assert!(
+            error.hint().contains("leave the file out"),
+            "{}",
+            error.hint()
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("home/config.json")).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn an_edit_with_an_empty_path_is_refused() {
+        let dir = tree(&[("home/config.json", user_config_with_model())]);
+        let edit = setting_edit(ConfigScope::User, &[], set_to(json!(1)), None);
+
+        let error = edit_plugin_setting(&project_sources(&dir), &edit).expect_err("no key");
+
+        assert_eq!(error.problem(), "a setting edit names no key");
+        assert!(error.hint().contains("name the key"), "{}", error.hint());
+    }
+
+    /// Core owns `disabled` and `hook_timeout_s`, and the subprocess host owns
+    /// `command` and `args`, so no scope may write them through this door.
+    #[test]
+    fn the_keys_the_host_reserves_cannot_be_edited_in_either_scope() {
+        let dir = trusted_project(&[]);
+        let sources = project_sources(&dir);
+        for key in ["disabled", "hook_timeout_s", "command", "args"] {
+            for scope in [ConfigScope::User, ConfigScope::Project] {
+                for change in [set_to(json!(true)), SettingChange::Remove] {
+                    let edit = setting_edit(scope, &[key, "deeper"], change, None);
+                    let error = edit_plugin_setting(&sources, &edit)
+                        .expect_err("a reserved key is not for a surface to write");
+                    assert_eq!(
+                        error.problem(),
+                        format!("`hello.{key}` cannot be changed this way"),
+                        "{scope:?}"
+                    );
+                }
+            }
+        }
+        assert!(
+            !dir.path().join(".servo.json").exists(),
+            "a refused edit writes nothing"
+        );
+    }
+
+    /// Only the first key below the block is the host's: the same word deeper in is
+    /// the plugin's own setting.
+    #[test]
+    fn a_reserved_word_below_the_first_key_is_an_ordinary_setting() {
+        let dir = tree(&[("home/config.json", user_config_with_model())]);
+        let edit = setting_edit(
+            ConfigScope::User,
+            &["servers", "command"],
+            set_to(json!("gh-mcp")),
+            None,
+        );
+
+        let report = edit_plugin_setting(&project_sources(&dir), &edit).expect("allowed");
+
+        assert!(report.changed);
+        assert_eq!(
+            read_json(&report.file)["hello"]["servers"]["command"],
+            "gh-mcp"
+        );
+    }
+
+    /// KNOWN FAILING (a bug in `edit_plugin_setting`, reported with this change):
+    /// the name is taken as given, so a core root such as `permissions` is written
+    /// as if it were a plugin's block. In a project that leaves a `.servo.json` the
+    /// next load refuses ("sets permissions, which only user config may set"), and
+    /// in the user's file it edits the approval policy through the plugin door.
+    #[test]
+    fn an_edit_may_not_name_a_core_root_as_the_plugin() {
+        let dir = trusted_project(&[]);
+        let sources = project_sources(&dir);
+        for root in [
+            "model",
+            "providers",
+            "budgets",
+            "bash",
+            "experimental",
+            "telemetry",
+            "logging",
+            "trust",
+            "permissions",
+        ] {
+            let mut edit = setting_edit(
+                ConfigScope::Project,
+                &["approval", "headless"],
+                set_to(json!("always")),
+                None,
+            );
+            edit.plugin = root.to_owned();
+
+            let result = edit_plugin_setting(&sources, &edit);
+
+            assert!(
+                result.is_err(),
+                "`{root}` is core config, not a plugin's block, yet {result:?}"
+            );
+        }
+        assert!(
+            !dir.path().join(".servo.json").exists(),
+            "nothing was written"
+        );
+    }
+
+    #[test]
+    fn an_edit_may_not_name_something_that_cannot_be_a_plugin_id() {
+        let dir = trusted_project(&[]);
+        let sources = project_sources(&dir);
+        for id in ["", "Hello", "has space", "-lead", "a", "sandbox", "tui"] {
+            let mut edit = setting_edit(ConfigScope::Project, &["k"], set_to(json!(1)), None);
+            edit.plugin = id.to_owned();
+
+            let error = edit_plugin_setting(&sources, &edit).expect_err("is refused");
+
+            assert!(
+                error.to_string().contains("is not a plugin whose settings"),
+                "{id:?}"
+            );
+        }
+        assert!(
+            !dir.path().join(".servo.json").exists(),
+            "nothing was written"
+        );
+    }
+
+    #[test]
+    fn a_user_edit_without_a_user_file_location_is_refused() {
+        let dir = tree(&[]);
+        let sources = Sources::new(dir.path());
+        let edit = setting_edit(ConfigScope::User, &["mode"], set_to(json!(1)), None);
+
+        let error = edit_plugin_setting(&sources, &edit).expect_err("nowhere to write");
+
+        assert_eq!(error.problem(), "there is no user config file to edit");
+    }
+
+    #[test]
+    fn a_user_edit_refuses_a_file_that_is_not_valid_and_leaves_it_alone() {
+        let dir = tree(&[("home/config.json", "{ not json")]);
+        let edit = setting_edit(ConfigScope::User, &["mode"], set_to(json!(1)), None);
+
+        let error = edit_plugin_setting(&project_sources(&dir), &edit).expect_err("invalid file");
+
+        assert!(
+            error.problem().contains("not valid JSONC"),
+            "{}",
+            error.problem()
+        );
+        assert_eq!(
+            error.source(),
+            Some(
+                dir.path()
+                    .join("home/config.json")
+                    .to_string_lossy()
+                    .as_ref()
+            ),
+            "the error names the file"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("home/config.json")).unwrap(),
+            "{ not json"
+        );
+    }
+
+    #[test]
+    fn a_project_edit_is_refused_while_the_project_is_untrusted() {
+        let dir = tree(&[
+            ("home/config.json", user_config_with_model()),
+            (".git/HEAD", ""),
+        ]);
+        let edit = setting_edit(ConfigScope::Project, &["mode"], set_to(json!(1)), None);
+
+        let error = edit_plugin_setting(&project_sources(&dir), &edit).expect_err("untrusted");
+
+        assert!(
+            error.problem().contains("is not trusted"),
+            "{}",
+            error.problem()
+        );
+        assert!(
+            error
+                .problem()
+                .contains(&dir.path().canonicalize().unwrap().display().to_string()),
+            "the refusal names the project root: {}",
+            error.problem()
+        );
+        assert!(
+            error.hint().contains("servo trust grant"),
+            "{}",
+            error.hint()
+        );
+        assert!(
+            !dir.path().join(".servo.json").exists(),
+            "nothing was written"
+        );
+        assert!(
+            !dir.path().join("servo-home/locks").exists(),
+            "no lock was taken"
+        );
+    }
+
+    #[test]
+    fn a_project_edit_cannot_find_the_trust_store_without_a_servo_home() {
+        let dir = tree(&[
+            ("home/config.json", user_config_with_model()),
+            (".git/HEAD", ""),
+        ]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let edit = setting_edit(ConfigScope::Project, &["mode"], set_to(json!(1)), None);
+
+        let error = edit_plugin_setting(&sources, &edit).expect_err("no store to consult");
+
+        assert!(
+            error.problem().contains("trust store"),
+            "a project whose trust cannot be read is not written: {}",
+            error.problem()
+        );
+        assert!(!dir.path().join(".servo.json").exists());
+    }
+
+    #[test]
+    fn a_trusted_project_edit_without_a_file_writes_the_repository_roots_servo_json() {
+        let dir = trusted_project(&[("pkg/app/.keep", "")]);
+        let cwd = dir.path().join("pkg/app");
+        let sources = Sources::new(&cwd)
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env(
+                "SERVO_HOME",
+                dir.path().join("servo-home").to_str().expect("utf8"),
+            );
+        let edit = setting_edit(
+            ConfigScope::Project,
+            &["servers", "github"],
+            set_to(json!({"url": "https://api.github.test"})),
+            None,
+        );
+
+        let report = edit_plugin_setting(&sources, &edit).expect("trusted");
+
+        assert_eq!(
+            report.file,
+            dir.path().join(".servo.json"),
+            "the root of the repository, not the working directory"
+        );
+        assert!(report.changed);
+        assert!(!cwd.join(".servo.json").exists());
+        assert_eq!(
+            read_json(&report.file)["hello"]["servers"]["github"]["url"],
+            "https://api.github.test"
+        );
+    }
+
+    /// Outside a repository the working directory is the project, and the trust
+    /// root the grant names.
+    #[test]
+    fn outside_a_repository_the_working_directory_holds_the_project_file() {
+        let dir = tree(&[("home/config.json", user_config_with_model())]);
+        grant_project(&dir);
+        let edit = setting_edit(ConfigScope::Project, &["mode"], set_to(json!("fast")), None);
+
+        let report = edit_plugin_setting(&project_sources(&dir), &edit).expect("trusted");
+
+        assert_eq!(report.file, dir.path().join(".servo.json"));
+        assert!(report.changed);
+        assert_eq!(read_json(&report.file), json!({"hello": {"mode": "fast"}}));
+    }
+
+    #[test]
+    fn a_project_edit_may_name_a_nested_project_file_the_session_reads() {
+        let dir = trusted_project(&[
+            (".servo.json", r#"{"hello": {"level": "root"}}"#),
+            ("pkg/app/.servo.json", r#"{"hello": {"level": "nested"}}"#),
+        ]);
+        let cwd = dir.path().join("pkg/app");
+        let sources = Sources::new(&cwd)
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env(
+                "SERVO_HOME",
+                dir.path().join("servo-home").to_str().expect("utf8"),
+            );
+        let nested = cwd.join(".servo.json");
+        let edit = setting_edit(
+            ConfigScope::Project,
+            &["extra"],
+            set_to(json!(1)),
+            Some(nested.clone()),
+        );
+
+        let report = edit_plugin_setting(&sources, &edit).expect("a discovered file");
+
+        assert_eq!(report.file, nested);
+        assert_eq!(
+            read_json(&nested)["hello"],
+            json!({"level": "nested", "extra": 1})
+        );
+        assert_eq!(
+            read_json(&dir.path().join(".servo.json"))["hello"],
+            json!({"level": "root"}),
+            "the root file is untouched"
+        );
+    }
+
+    /// The root file is always an allowed target, even before it exists.
+    #[test]
+    fn a_project_edit_may_name_the_root_file_that_does_not_exist_yet() {
+        let dir = trusted_project(&[]);
+        let root_file = dir.path().join(".servo.json");
+        let edit = setting_edit(
+            ConfigScope::Project,
+            &["mode"],
+            set_to(json!("fast")),
+            Some(root_file.clone()),
+        );
+
+        let report = edit_plugin_setting(&project_sources(&dir), &edit).expect("allowed");
+
+        assert_eq!(report.file, root_file);
+        assert!(root_file.is_file());
+    }
+
+    /// A file this session would never read is not one a surface can write
+    /// through the host: another directory, another name, a directory below the
+    /// working directory, or a nested file that does not exist to be read.
+    #[test]
+    fn a_project_edit_naming_a_file_the_session_does_not_read_is_refused() {
+        let dir = trusted_project(&[
+            ("pkg/app/.servo.json", "{}"),
+            ("elsewhere/.servo.json", "{}"),
+            ("pkg/app/deeper/.servo.json", "{}"),
+            ("other.json", "{}"),
+        ]);
+        let cwd = dir.path().join("pkg/app");
+        let sources = Sources::new(&cwd)
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env(
+                "SERVO_HOME",
+                dir.path().join("servo-home").to_str().expect("utf8"),
+            );
+        let outsiders = [
+            dir.path().join("elsewhere/.servo.json"),
+            dir.path().join("other.json"),
+            cwd.join("deeper/.servo.json"),
+            dir.path().join("pkg/.servo.json"),
+            dir.path().join("home/config.json"),
+        ];
+        for file in outsiders {
+            let edit = setting_edit(
+                ConfigScope::Project,
+                &["mode"],
+                set_to(json!(1)),
+                Some(file.clone()),
+            );
+
+            let error = edit_plugin_setting(&sources, &edit)
+                .expect_err(&format!("{} is not read by the session", file.display()));
+
+            assert!(
+                error
+                    .problem()
+                    .contains("is not a project file this session reads"),
+                "{}: {}",
+                file.display(),
+                error.problem()
+            );
+            assert!(error.problem().contains(&file.display().to_string()));
+            assert!(error.hint().contains(".servo.json"), "{}", error.hint());
+        }
+        for file in [
+            dir.path().join("elsewhere/.servo.json"),
+            cwd.join("deeper/.servo.json"),
+            dir.path().join("other.json"),
+        ] {
+            assert_eq!(
+                fs::read_to_string(&file).unwrap(),
+                "{}",
+                "{} untouched",
+                file.display()
+            );
+        }
+        assert!(!dir.path().join("pkg/.servo.json").exists());
+    }
+
+    #[test]
+    fn a_project_edit_reports_what_changed_on_the_first_set_and_the_identical_second() {
+        let dir = trusted_project(&[]);
+        let sources = project_sources(&dir);
+        let edit = setting_edit(ConfigScope::Project, &["mode"], set_to(json!("fast")), None);
+
+        let first = edit_plugin_setting(&sources, &edit).expect("first");
+        let second = edit_plugin_setting(&sources, &edit).expect("second");
+
+        assert_eq!((first.changed, second.changed), (true, false));
+        assert_eq!(first.file, second.file);
+        assert_eq!(first.file, dir.path().join(".servo.json"));
+    }
+
+    /// A project file is checked in, so its lock must not appear beside it: it
+    /// lives under the user's servo home instead.
+    #[test]
+    fn a_project_edit_takes_its_lock_under_the_servo_home_and_leaves_none_in_the_repository() {
+        let dir = trusted_project(&[]);
+        let edit = setting_edit(ConfigScope::Project, &["mode"], set_to(json!("fast")), None);
+
+        edit_plugin_setting(&project_sources(&dir), &edit).expect("trusted");
+
+        assert!(
+            !dir.path().join(".servo.json.lock").exists(),
+            "no lock file beside the checked-in config"
+        );
+        let locks: Vec<String> = fs::read_dir(dir.path().join("servo-home/locks"))
+            .expect("the locks directory is under SERVO_HOME")
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(locks.len(), 1, "{locks:?}");
+        let name = locks[0].strip_suffix(".lock").expect("a .lock file");
+        assert_eq!(name.len(), 64, "named for a SHA-256 digest: {name}");
+        assert!(name.chars().all(|c| c.is_ascii_hexdigit()), "{name}");
+    }
+
+    /// The user's own file keeps the lock beside it, as the plugin toggle does.
+    #[test]
+    fn a_user_edit_keeps_its_lock_beside_the_user_file() {
+        let dir = tree(&[("home/config.json", user_config_with_model())]);
+        let edit = setting_edit(ConfigScope::User, &["mode"], set_to(json!("fast")), None);
+
+        edit_plugin_setting(&project_sources(&dir), &edit).expect("edited");
+
+        assert!(dir.path().join("home/config.json.lock").exists());
+        assert!(!dir.path().join("servo-home/locks").exists());
+    }
+
+    /// A project edit and the load that follows it are one story: what the
+    /// surface wrote is what the plugin is handed, and as a project layer.
+    #[test]
+    fn what_a_project_edit_writes_is_what_the_next_load_hands_the_plugin() {
+        let dir = trusted_project(&[]);
+        let sources = project_sources(&dir);
+        let edit = setting_edit(
+            ConfigScope::Project,
+            &["servers", "github"],
+            set_to(json!({"url": "https://api.github.test"})),
+            None,
+        );
+        edit_plugin_setting(&sources, &edit).expect("edited");
+
+        let config = load(&sources, None).expect("the edited project config loads");
+
+        assert_eq!(
+            config.plugins["hello"]["servers"]["github"]["url"],
+            "https://api.github.test"
+        );
+        assert_eq!(
+            layers_of(&config.plugins, "hello"),
+            vec![layer(
+                "project",
+                &dir.path().join(".servo.json"),
+                json!({"servers": {"github": {"url": "https://api.github.test"}}})
+            )]
+        );
+    }
+
+    #[test]
+    fn a_project_edit_refuses_a_project_file_that_is_not_valid_and_leaves_it_alone() {
+        let dir = trusted_project(&[(".servo.json", "{ \"hello\": ")]);
+        let edit = setting_edit(ConfigScope::Project, &["mode"], set_to(json!(1)), None);
+
+        let error = edit_plugin_setting(&project_sources(&dir), &edit).expect_err("invalid file");
+
+        assert!(
+            error.problem().contains("not valid JSONC"),
+            "{}",
+            error.problem()
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join(".servo.json")).unwrap(),
+            "{ \"hello\": "
         );
     }
 }

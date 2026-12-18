@@ -9,7 +9,9 @@ use std::fmt;
 
 use lexopt::prelude::*;
 use servo_agent_core::{BASH_ENV, ConfigError, ConfigOverride};
+use servo_agent_plugin_mcp::{AddRequest, McpError, parse_scope};
 use servo_agent_sdk::ApprovalPolicy;
+use servo_agent_sdk::ConfigScope;
 use servo_agent_sdk::{CommandLevel, ReasoningEffort};
 
 use crate::style;
@@ -25,6 +27,7 @@ pub(crate) enum Command {
     Trust(TrustArgs),
     Plugin(PluginArgs),
     Sandbox(SandboxArgs),
+    Mcp(McpArgs),
     Skill(SkillArgs),
     Config(ConfigArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
@@ -118,6 +121,10 @@ impl Access {
                 Some(plugin_toggle_denied())
             }
             Command::Help(topic) if topic.is_plugin_toggle() => Some(plugin_toggle_denied()),
+            Command::Mcp(McpArgs::Add(_) | McpArgs::Rm { .. } | McpArgs::Login { .. }) => {
+                Some(mcp_admin_denied())
+            }
+            Command::Help(topic) if topic.is_mcp_admin() => Some(mcp_admin_denied()),
             Command::Config(_) => Some(config_denied()),
             Command::Help(topic) if topic.is_config() => Some(config_denied()),
             _ => None,
@@ -151,6 +158,16 @@ fn plugin_toggle_denied() -> Fail {
     Fail::new(
         "`servo plugin enable|disable` is not available from a bash tool call",
         "ask a person to change plugins; `servo plugin ls` shows what is on",
+    )
+}
+
+/// The refusal for changing which MCP servers run, or logging in to one: a server
+/// is a program that runs on the host outside the sandbox, so an agent that could add
+/// one could run anything, and a login is interactive.
+fn mcp_admin_denied() -> Fail {
+    Fail::new(
+        "`servo mcp add`, `rm`, and `login` are not available from a bash tool call",
+        "ask a person to change MCP servers; `servo mcp ls` and `servo mcp tools` show what is configured",
     )
 }
 
@@ -200,6 +217,27 @@ pub(crate) enum PluginArgs {
     Ls { json: bool },
     Enable { name: String, json: bool },
     Disable { name: String, json: bool },
+}
+
+/// `servo mcp`: the MCP servers this install is configured with.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum McpArgs {
+    Ls {
+        json: bool,
+    },
+    Tools {
+        name: String,
+        json: bool,
+    },
+    /// Boxed because a request holds every flag `add` takes.
+    Add(Box<AddRequest>),
+    Rm {
+        name: String,
+        scope: ConfigScope,
+    },
+    Login {
+        name: String,
+    },
 }
 
 /// `servo skill`: the skills a session in this directory could load.
@@ -261,6 +299,12 @@ pub(crate) enum HelpTopic {
     PluginDisable,
     Sandbox,
     SandboxStatus,
+    Mcp,
+    McpLs,
+    McpTools,
+    McpAdd,
+    McpRm,
+    McpLogin,
     Skill,
     SkillLs,
     SkillLoad,
@@ -295,6 +339,12 @@ impl HelpTopic {
     /// which an agent must not invoke or read about.
     fn is_plugin_toggle(self) -> bool {
         matches!(self, Self::PluginEnable | Self::PluginDisable)
+    }
+
+    /// Whether this page documents a command that changes which MCP servers run, or
+    /// logs in to one, which an agent must not invoke or read about.
+    fn is_mcp_admin(self) -> bool {
+        matches!(self, Self::McpAdd | Self::McpRm | Self::McpLogin)
     }
 
     /// Whether this page documents reading or writing config, which an agent
@@ -495,6 +545,7 @@ fn command(parser: &mut lexopt::Parser, name: OsString) -> Result<Command, Fail>
         "sandbox" => sandbox_args(parser),
         "skill" => skill_args(parser),
         "config" => config_args(parser),
+        "mcp" => mcp_args(parser),
         "help" => help_args(parser),
         other => Err(Fail::new(
             format!("`{other}` is not a command"),
@@ -874,6 +925,187 @@ fn secret_name_args(
         SecretSub::Get => SecretArgs::Get { name },
         SecretSub::Rm => SecretArgs::Rm { name },
     }))
+}
+
+/// `servo mcp <cmd>`: listing is the default.
+fn mcp_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let Some(arg) = parser.next()? else {
+        return Ok(Command::Mcp(McpArgs::Ls { json: false }));
+    };
+    match arg {
+        Short('h') | Long("help") => Ok(Command::Help(HelpTopic::Mcp)),
+        Long("json") => mcp_ls_args(parser, true),
+        Value(value) => {
+            let sub = value
+                .into_string()
+                .map_err(|_| Fail::new("a sub-command has to be text", "see `servo mcp --help`"))?;
+            match sub.as_str() {
+                "ls" | "list" => mcp_ls_args(parser, false),
+                "tools" => mcp_tools_args(parser),
+                "add" => mcp_add_args(parser),
+                "rm" | "remove" | "delete" => mcp_rm_args(parser),
+                "login" => mcp_login_args(parser),
+                other => Err(Fail::new(
+                    format!("`mcp {other}` is not a sub-command"),
+                    "the sub-commands are `ls`, `tools`, `add`, `rm`, and `login`",
+                )),
+            }
+        }
+        other => Err(Fail::new(
+            other.unexpected().to_string(),
+            "options belong to a sub-command; see `servo mcp --help`",
+        )),
+    }
+}
+
+fn mcp_ls_args(parser: &mut lexopt::Parser, mut json: bool) -> Result<Command, Fail> {
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpLs)),
+            Long("json") => json = true,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Mcp(McpArgs::Ls { json }))
+}
+
+/// A server name given as the one bare word of `servo mcp <sub>`.
+fn mcp_name(slot: &mut Option<String>, value: OsString, sub: &str) -> Result<(), Fail> {
+    let text = value
+        .into_string()
+        .map_err(|_| Fail::new("a server name has to be text", "see `servo mcp ls`"))?;
+    if slot.replace(text).is_some() {
+        return Err(Fail::new(
+            format!("`mcp {sub}` takes one server name"),
+            "pass one name from `servo mcp ls`",
+        ));
+    }
+    Ok(())
+}
+
+fn mcp_needs_name(name: Option<String>, sub: &str) -> Result<String, Fail> {
+    name.ok_or_else(|| {
+        Fail::new(
+            format!("`mcp {sub}` needs a server name"),
+            "pass a name from `servo mcp ls`",
+        )
+    })
+}
+
+fn mcp_tools_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut name = None;
+    let mut json = false;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpTools)),
+            Long("json") => json = true,
+            Value(value) => mcp_name(&mut name, value, "tools")?,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Mcp(McpArgs::Tools {
+        name: mcp_needs_name(name, "tools")?,
+        json,
+    }))
+}
+
+fn mcp_login_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut name = None;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpLogin)),
+            Value(value) => mcp_name(&mut name, value, "login")?,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Mcp(McpArgs::Login {
+        name: mcp_needs_name(name, "login")?,
+    }))
+}
+
+fn mcp_rm_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut name = None;
+    let mut scope = None;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpRm)),
+            Long("scope") => {
+                let value = parser.value()?.into_string().map_err(|_| {
+                    Fail::new(
+                        "`--scope` takes `user` or `project`",
+                        "see `servo mcp rm --help`",
+                    )
+                })?;
+                let parsed = parse_scope(&value).map_err(mcp_fail)?;
+                if scope.replace(parsed).is_some() {
+                    return Err(Fail::new("`--scope` was given twice", "give it once"));
+                }
+            }
+            Value(value) => mcp_name(&mut name, value, "rm")?,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Mcp(McpArgs::Rm {
+        name: mcp_needs_name(name, "rm")?,
+        scope: scope.unwrap_or(ConfigScope::User),
+    }))
+}
+
+/// `servo mcp add <name> [flags] [-- <command> [args...]]`.
+///
+/// The program after `--` is cut off before the flags are read, because `lexopt`
+/// would swallow the `--` and hand the program's own flags back as options. What
+/// each flag means, and what a request needs to be valid, is the plugin's
+/// [`AddRequest`], which `/mcp add` reads the same way.
+fn mcp_add_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let raw: Vec<OsString> = parser.raw_args()?.collect();
+    let (flags, program) = match raw.iter().position(|arg| arg == "--") {
+        Some(at) => (&raw[..at], &raw[at + 1..]),
+        None => (&raw[..], &[][..]),
+    };
+    let mut inner = lexopt::Parser::from_args(flags.iter().cloned());
+    let mut name = None;
+    let mut given = Vec::new();
+    while let Some(arg) = inner.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpAdd)),
+            Long(flag) => {
+                let flag = flag.to_owned();
+                let value = inner.value()?.into_string().map_err(|_| {
+                    Fail::new(
+                        format!("`--{flag}` takes text"),
+                        "see `servo mcp add --help`",
+                    )
+                })?;
+                given.push((flag, value));
+            }
+            Value(value) => mcp_name(&mut name, value, "add")?,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let mut request = AddRequest::new(mcp_needs_name(name, "add")?);
+    for (flag, value) in given {
+        request.flag(&flag, &value).map_err(mcp_fail)?;
+    }
+    request.program(
+        program
+            .iter()
+            .map(|word| {
+                word.to_str().map(str::to_owned).ok_or_else(|| {
+                    Fail::new(
+                        "the program and its arguments have to be text",
+                        "see `servo mcp add --help`",
+                    )
+                })
+            })
+            .collect::<Result<_, _>>()?,
+    );
+    Ok(Command::Mcp(McpArgs::Add(Box::new(request))))
+}
+
+/// A plugin refusal in the command line's own shape.
+fn mcp_fail(error: McpError) -> Fail {
+    Fail::new(error.problem(), error.hint())
 }
 
 /// `servo sandbox <cmd>`: reporting status is the only command, and the default.
@@ -1375,6 +1607,12 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
         HelpTopic::PluginDisable => PLUGIN_DISABLE_HELP,
         HelpTopic::Sandbox => SANDBOX_HELP,
         HelpTopic::SandboxStatus => SANDBOX_STATUS_HELP,
+        HelpTopic::Mcp => MCP_HELP,
+        HelpTopic::McpLs => MCP_LS_HELP,
+        HelpTopic::McpTools => MCP_TOOLS_HELP,
+        HelpTopic::McpAdd => MCP_ADD_HELP,
+        HelpTopic::McpRm => MCP_RM_HELP,
+        HelpTopic::McpLogin => MCP_LOGIN_HELP,
         HelpTopic::Skill => SKILL_HELP,
         HelpTopic::SkillLs => SKILL_LS_HELP,
         HelpTopic::SkillLoad => SKILL_LOAD_HELP,
@@ -1399,9 +1637,14 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
                     "-c <key>",
                 ],
             )
-            .replace("List, enable, or disable plugins", "List plugins"),
+            .replace("List, enable, or disable plugins", "List plugins")
+            .replace(
+                "List, add, or remove MCP servers, or log in to one",
+                "List MCP servers and their tools",
+            ),
             HelpTopic::Session => without_lines(text, &["resume [id]"]),
             HelpTopic::Plugin => without_lines(text, &["enable <name>", "disable <name>"]),
+            HelpTopic::Mcp => without_lines(text, &["add <name>", "rm <name>", "login <name>"]),
             _ => text.to_owned(),
         },
     }
@@ -1434,6 +1677,7 @@ Commands:
   secret <cmd>           Store, list, and remove secrets from the OS keychain
   trust <cmd>            Show, grant, or revoke trust for this project root
   plugin <cmd>           List, enable, or disable plugins
+  mcp <cmd>              List, add, or remove MCP servers, or log in to one
   sandbox <cmd>          Show how commands would be confined
   skill <cmd>            List the skills a session here can load, or print one
   config <cmd>           Read or change the user config file
@@ -1772,6 +2016,102 @@ Options:
   --json    Print one JSON object for the resulting plugin
 ";
 
+const MCP_HELP: &str = "\
+Usage: servo mcp <cmd>
+
+The MCP servers this install is configured with. Without a command, list them.
+
+Sub-commands:
+  ls [options]             List every server with its status and tool count (alias: list)
+  tools <name> [options]   List one server's tools
+  add <name> [options]     Add a server to the config
+  rm <name> [options]      Remove a server from the config (aliases: remove, delete)
+  login <name>             Log in to a remote server with OAuth
+";
+
+const MCP_LS_HELP: &str = "\
+Usage: servo mcp ls [options]
+
+Connect to every configured server and list it with its type, scope, status, tool
+count, and the file that defines it. A definition that a nearer file overrides is
+listed as shadowed. A server that cannot be started is a row with its reason, not
+a failed command. Aliases: `list`.
+
+Options:
+  --json    Print an array of objects: name, type, scope, source, status, and,
+            where they apply, error, tools, and shadowed_by
+";
+
+const MCP_TOOLS_HELP: &str = "\
+Usage: servo mcp tools <name> [options]
+
+List the tools of one server, as `mcp-<name>` does: each tool's name and the first
+line of its description. Exits 1 when the server cannot be started or reached.
+
+Arguments:
+  <name>    A server name, as `servo mcp ls` prints it
+
+Options:
+  --json    Print an array of objects: name, title, description, and input_schema
+";
+
+const MCP_ADD_HELP: &str = "\
+Usage: servo mcp add <name> [options] -- <command> [args...]
+       servo mcp add <name> --url <url> [options]
+
+Add a server to the config, keeping the file's comments and formatting. A program
+after `--` makes a stdio server, and `--url` makes a remote one. The entry is
+checked before anything is written, and a name already defined in the target file
+is refused. The server starts with the next session, or after `/reload` in a
+running one.
+
+No option takes a secret value: store it with `servo secret set <name>`, then name
+it with `--env-secret`, `--header-secret`, or `--oauth-client-secret`.
+
+Options:
+      --scope SCOPE          Write to the `user` config (default), or to the
+                             trusted project's `.servo.json`
+      --description TEXT     The server's line in the command index
+      --env KEY=VALUE        Set an environment variable for the program
+      --env-secret KEY=SECRET
+                             Set one from a stored secret
+      --type TYPE            `stdio`, `http` (Streamable HTTP), or `sse` (legacy
+                             HTTP+SSE); `http` when --url is given
+      --url URL              The server's address
+      --header NAME=VALUE    Send a header with every request
+      --header-secret NAME=SECRET
+                             Send a header whose value is a stored secret
+      --oauth-client-id ID   Use a pre-registered OAuth client
+      --oauth-client-secret SECRET
+                             The stored secret holding that client's secret
+      --oauth-scope SCOPE    Ask for an OAuth scope (repeatable)
+      --oauth-callback-port PORT
+                             Listen for the login callback on this port
+";
+
+const MCP_RM_HELP: &str = "\
+Usage: servo mcp rm <name> [options]
+
+Remove a server from the config, keeping the file's comments and formatting. In
+project scope that is the nearest project file that defines it. When no other file
+still defines the name, its stored OAuth login is deleted too. The server stops
+with the next session, or after `/reload` in a running one. Aliases: `remove`,
+`delete`.
+
+Options:
+  --scope SCOPE    Remove from the `user` config (default), or from the project's
+                   `.servo.json`
+";
+
+const MCP_LOGIN_HELP: &str = "\
+Usage: servo mcp login <name>
+
+Log in to a remote (`http` or `sse`) server with OAuth: print the authorization
+URL, open it in the browser, and wait up to five minutes for the callback. The
+credentials are stored in the secret store as `mcp/<name>`. Refused for a stdio
+server.
+";
+
 const CONFIG_HELP: &str = "\
 Usage: servo config <cmd>
 
@@ -1877,6 +2217,11 @@ fn help_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             (HelpTopic::Plugin, "enable") => HelpTopic::PluginEnable,
             (HelpTopic::Plugin, "disable") => HelpTopic::PluginDisable,
             (HelpTopic::Sandbox, "status") => HelpTopic::SandboxStatus,
+            (HelpTopic::Mcp, "ls" | "list") => HelpTopic::McpLs,
+            (HelpTopic::Mcp, "tools") => HelpTopic::McpTools,
+            (HelpTopic::Mcp, "add") => HelpTopic::McpAdd,
+            (HelpTopic::Mcp, "rm" | "remove" | "delete") => HelpTopic::McpRm,
+            (HelpTopic::Mcp, "login") => HelpTopic::McpLogin,
             (HelpTopic::Skill, "ls") => HelpTopic::SkillLs,
             (HelpTopic::Skill, "load") => HelpTopic::SkillLoad,
             (HelpTopic::Config, "get") => HelpTopic::ConfigGet,
@@ -1903,6 +2248,7 @@ fn root_topic(name: &str) -> Option<HelpTopic> {
         "trust" => HelpTopic::Trust,
         "plugin" => HelpTopic::Plugin,
         "sandbox" => HelpTopic::Sandbox,
+        "mcp" => HelpTopic::Mcp,
         "skill" => HelpTopic::Skill,
         "config" => HelpTopic::Config,
         "help" => HelpTopic::Root,
@@ -3417,5 +3763,403 @@ mod tests {
         );
         assert!(help(HelpTopic::Root, Access::Human).contains("sandbox <cmd>"));
         assert!(help(HelpTopic::SandboxStatus, Access::Human).contains("--json"));
+    }
+
+    fn add_request(name: &str, flags: &[(&str, &str)], program: &[&str]) -> AddRequest {
+        let mut request = AddRequest::new(name);
+        for (flag, value) in flags {
+            request
+                .flag(flag, value)
+                .expect("a flag the request accepts");
+        }
+        request.program(program.iter().map(|word| (*word).to_owned()).collect());
+        request
+    }
+
+    #[test]
+    fn every_mcp_listing_form_parses_and_its_aliases_resolve() {
+        let listing = |json| Command::Mcp(McpArgs::Ls { json });
+        assert_eq!(parse_args(&["mcp"]).unwrap(), listing(false));
+        assert_eq!(parse_args(&["mcp", "ls"]).unwrap(), listing(false));
+        assert_eq!(parse_args(&["mcp", "list"]).unwrap(), listing(false));
+        assert_eq!(parse_args(&["mcp", "--json"]).unwrap(), listing(true));
+        assert_eq!(parse_args(&["mcp", "ls", "--json"]).unwrap(), listing(true));
+        assert_eq!(
+            parse_args(&["mcp", "tools", "github"]).unwrap(),
+            Command::Mcp(McpArgs::Tools {
+                name: "github".to_owned(),
+                json: false
+            })
+        );
+        assert_eq!(
+            parse_args(&["mcp", "tools", "github", "--json"]).unwrap(),
+            Command::Mcp(McpArgs::Tools {
+                name: "github".to_owned(),
+                json: true
+            })
+        );
+        assert_eq!(
+            parse_args(&["mcp", "login", "linear"]).unwrap(),
+            Command::Mcp(McpArgs::Login {
+                name: "linear".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn mcp_rm_defaults_to_the_user_scope_and_takes_every_alias() {
+        for sub in ["rm", "remove", "delete"] {
+            assert_eq!(
+                parse_args(&["mcp", sub, "github"]).unwrap(),
+                Command::Mcp(McpArgs::Rm {
+                    name: "github".to_owned(),
+                    scope: ConfigScope::User
+                }),
+                "mcp {sub}"
+            );
+        }
+        assert_eq!(
+            parse_args(&["mcp", "rm", "github", "--scope", "project"]).unwrap(),
+            Command::Mcp(McpArgs::Rm {
+                name: "github".to_owned(),
+                scope: ConfigScope::Project
+            })
+        );
+        assert_eq!(
+            parse_args(&["mcp", "rm", "--scope=project", "github"]).unwrap(),
+            Command::Mcp(McpArgs::Rm {
+                name: "github".to_owned(),
+                scope: ConfigScope::Project
+            })
+        );
+    }
+
+    #[test]
+    fn mcp_add_collects_the_flags_the_name_and_the_program_after_the_dashes() {
+        let command = parse_args(&[
+            "mcp",
+            "add",
+            "github",
+            "--scope",
+            "project",
+            "--env",
+            "MODE=ro",
+            "--env-secret=TOKEN=github-pat",
+            "--",
+            "gh-mcp",
+            "stdio",
+        ])
+        .unwrap();
+        assert_eq!(
+            command,
+            Command::Mcp(McpArgs::Add(Box::new(add_request(
+                "github",
+                &[
+                    ("scope", "project"),
+                    ("env", "MODE=ro"),
+                    ("env-secret", "TOKEN=github-pat")
+                ],
+                &["gh-mcp", "stdio"]
+            ))))
+        );
+    }
+
+    #[test]
+    fn mcp_add_reads_a_remote_server_with_its_flags_in_any_order() {
+        let command = parse_args(&[
+            "mcp",
+            "add",
+            "--url",
+            "https://mcp.example.com/mcp",
+            "linear",
+            "--header-secret",
+            "X-Api-Key=linear-key",
+            "--oauth-scope",
+            "read",
+            "--oauth-scope",
+            "write",
+        ])
+        .unwrap();
+        assert_eq!(
+            command,
+            Command::Mcp(McpArgs::Add(Box::new(add_request(
+                "linear",
+                &[
+                    ("url", "https://mcp.example.com/mcp"),
+                    ("header-secret", "X-Api-Key=linear-key"),
+                    ("oauth-scope", "read"),
+                    ("oauth-scope", "write"),
+                ],
+                &[]
+            ))))
+        );
+    }
+
+    /// Everything after `--` belongs to the program, flags and `--help` included.
+    #[test]
+    fn mcp_add_leaves_what_follows_the_dashes_to_the_program() {
+        let command = parse_args(&[
+            "mcp", "add", "x", "--", "prog", "--scope", "project", "--help", "-h", "--",
+        ])
+        .unwrap();
+        assert_eq!(
+            command,
+            Command::Mcp(McpArgs::Add(Box::new(add_request(
+                "x",
+                &[],
+                &["prog", "--scope", "project", "--help", "-h", "--"]
+            ))))
+        );
+    }
+
+    #[test]
+    fn mcp_add_without_a_program_still_parses_so_the_request_can_say_what_is_missing() {
+        let command = parse_args(&["mcp", "add", "github"]).unwrap();
+        assert_eq!(
+            command,
+            Command::Mcp(McpArgs::Add(Box::new(add_request("github", &[], &[]))))
+        );
+    }
+
+    #[test]
+    fn the_mcp_forms_refuse_what_they_cannot_read() {
+        for (argv, problem) in [
+            (&["mcp", "bogus"][..], "`mcp bogus` is not a sub-command"),
+            (&["mcp", "ls", "extra"][..], "extra"),
+            (&["mcp", "ls", "--bogus"][..], "--bogus"),
+            (&["mcp", "tools"][..], "`mcp tools` needs a server name"),
+            (&["mcp", "tools", "a", "b"][..], "one server name"),
+            (&["mcp", "rm"][..], "`mcp rm` needs a server name"),
+            (&["mcp", "rm", "a", "b"][..], "one server name"),
+            (
+                &["mcp", "rm", "a", "--scope", "global"][..],
+                "`global` is not a scope",
+            ),
+            (&["mcp", "rm", "a", "--scope"][..], "--scope"),
+            (
+                &["mcp", "rm", "a", "--scope", "user", "--scope", "user"][..],
+                "--scope",
+            ),
+            (&["mcp", "login"][..], "`mcp login` needs a server name"),
+            (&["mcp", "login", "a", "b"][..], "one server name"),
+            (&["mcp", "add"][..], "`mcp add` needs a server name"),
+            (
+                &["mcp", "add", "--", "prog"][..],
+                "`mcp add` needs a server name",
+            ),
+            (
+                &["mcp", "add", "a", "b", "--", "prog"][..],
+                "one server name",
+            ),
+            (
+                &["mcp", "add", "a", "--token", "x", "--", "p"][..],
+                "`--token` is not a flag",
+            ),
+            (
+                &["mcp", "add", "a", "--env", "NOEQUALS", "--", "p"][..],
+                "KEY=VALUE",
+            ),
+            (
+                &["mcp", "add", "a", "--scope", "global", "--", "p"][..],
+                "`global` is not a scope",
+            ),
+            (&["mcp", "add", "a", "--env"][..], "--env"),
+            (&["mcp", "add", "a", "-e", "--", "p"][..], "-e"),
+        ] {
+            let error = parse_args(argv).expect_err(&format!("{argv:?} is refused"));
+            assert!(
+                error.problem.contains(problem),
+                "{argv:?}: {} / {}",
+                error.problem,
+                error.hint
+            );
+            assert!(!error.hint.is_empty(), "{argv:?} has no hint");
+        }
+    }
+
+    #[test]
+    fn every_mcp_help_topic_is_reachable() {
+        for (argv, topic) in [
+            (&["mcp", "--help"][..], HelpTopic::Mcp),
+            (&["mcp", "-h"][..], HelpTopic::Mcp),
+            (&["mcp", "ls", "--help"][..], HelpTopic::McpLs),
+            (&["mcp", "list", "-h"][..], HelpTopic::McpLs),
+            (&["mcp", "tools", "--help"][..], HelpTopic::McpTools),
+            (&["mcp", "add", "--help"][..], HelpTopic::McpAdd),
+            (&["mcp", "add", "x", "-h"][..], HelpTopic::McpAdd),
+            (&["mcp", "rm", "--help"][..], HelpTopic::McpRm),
+            (&["mcp", "remove", "-h"][..], HelpTopic::McpRm),
+            (&["mcp", "login", "--help"][..], HelpTopic::McpLogin),
+            (&["help", "mcp"][..], HelpTopic::Mcp),
+            (&["help", "mcp", "ls"][..], HelpTopic::McpLs),
+            (&["help", "mcp", "list"][..], HelpTopic::McpLs),
+            (&["help", "mcp", "tools"][..], HelpTopic::McpTools),
+            (&["help", "mcp", "add"][..], HelpTopic::McpAdd),
+            (&["help", "mcp", "rm"][..], HelpTopic::McpRm),
+            (&["help", "mcp", "delete"][..], HelpTopic::McpRm),
+            (&["help", "mcp", "login"][..], HelpTopic::McpLogin),
+        ] {
+            assert_eq!(parse_args(argv).unwrap(), Command::Help(topic), "{argv:?}");
+        }
+        let error = parse_args(&["help", "mcp", "frobnicate"]).unwrap_err();
+        assert!(error.problem.contains("not a subject"), "{}", error.problem);
+    }
+
+    #[test]
+    fn the_index_lists_mcp_and_each_mcp_page_says_what_it_takes() {
+        let index = help(HelpTopic::Root, Access::Human);
+        assert!(index.contains("mcp <cmd>"), "{index}");
+
+        for (topic, usage) in [
+            (HelpTopic::Mcp, "Usage: servo mcp <cmd>"),
+            (HelpTopic::McpLs, "Usage: servo mcp ls [options]"),
+            (
+                HelpTopic::McpTools,
+                "Usage: servo mcp tools <name> [options]",
+            ),
+            (HelpTopic::McpAdd, "Usage: servo mcp add <name>"),
+            (HelpTopic::McpRm, "Usage: servo mcp rm <name> [options]"),
+            (HelpTopic::McpLogin, "Usage: servo mcp login <name>"),
+        ] {
+            let text = help(topic, Access::Human);
+            assert!(text.starts_with(usage), "{topic:?}: {text}");
+            assert!(text.ends_with('\n'), "{topic:?} does not end in a newline");
+        }
+        let add = help(HelpTopic::McpAdd, Access::Human);
+        for flag in [
+            "--scope",
+            "--description",
+            "--env ",
+            "--env-secret",
+            "--type",
+            "--url",
+            "--header ",
+            "--header-secret",
+            "--oauth-client-id",
+            "--oauth-client-secret",
+            "--oauth-scope",
+            "--oauth-callback-port",
+        ] {
+            assert!(add.contains(flag), "`mcp add` help is missing {flag}");
+        }
+        assert!(help(HelpTopic::McpLs, Access::Human).contains("--json"));
+        assert!(help(HelpTopic::McpTools, Access::Human).contains("--json"));
+        assert!(
+            help(HelpTopic::Mcp, Access::Human).contains("list"),
+            "an alias is shown"
+        );
+        assert!(
+            help(HelpTopic::Mcp, Access::Human).contains("delete"),
+            "an alias is shown"
+        );
+    }
+
+    #[test]
+    fn an_agent_bash_call_can_list_servers_and_their_tools() {
+        for argv in [
+            &["mcp"][..],
+            &["mcp", "ls"][..],
+            &["mcp", "list", "--json"][..],
+            &["mcp", "tools", "github"][..],
+            &["mcp", "tools", "github", "--json"][..],
+            &["mcp", "--help"][..],
+            &["mcp", "ls", "--help"][..],
+            &["mcp", "tools", "--help"][..],
+            &["help", "mcp"][..],
+            &["help", "mcp", "tools"][..],
+        ] {
+            let command = parse_args(argv).expect("a parsed command");
+            assert!(
+                Access::AgentBash.denied(&command).is_none(),
+                "{argv:?} is still available"
+            );
+        }
+    }
+
+    #[test]
+    fn an_agent_bash_call_cannot_add_remove_or_log_in_to_a_server_or_read_about_doing_so() {
+        for argv in [
+            &["mcp", "add", "x", "--", "y"][..],
+            &["mcp", "add", "x", "--url", "https://example.com/mcp"][..],
+            &["mcp", "rm", "x"][..],
+            &["mcp", "remove", "x", "--scope", "project"][..],
+            &["mcp", "login", "x"][..],
+            &["mcp", "add", "--help"][..],
+            &["mcp", "rm", "--help"][..],
+            &["mcp", "login", "--help"][..],
+            &["help", "mcp", "add"][..],
+            &["help", "mcp", "rm"][..],
+            &["help", "mcp", "login"][..],
+        ] {
+            let command = parse_args(argv).expect("a parsed command");
+            let fail = Access::AgentBash
+                .denied(&command)
+                .unwrap_or_else(|| panic!("{argv:?} should be refused"));
+            assert!(
+                fail.to_string()
+                    .contains("not available from a bash tool call"),
+                "{argv:?}: {fail}"
+            );
+            assert!(
+                !fail.hint.is_empty() && fail.hint.contains("ask a person"),
+                "{argv:?}: {}",
+                fail.hint
+            );
+            assert!(
+                Access::Human.denied(&command).is_none(),
+                "a person may run {argv:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_agent_bash_call_does_not_see_how_to_add_remove_or_log_in_in_help() {
+        let root = help(HelpTopic::Root, Access::AgentBash);
+        assert!(root.contains("mcp <cmd>"), "{root}");
+        assert!(!root.contains("add, or remove MCP"), "{root}");
+        assert!(root.contains("List MCP servers and their tools"), "{root}");
+
+        let mcp = help(HelpTopic::Mcp, Access::AgentBash);
+        assert!(mcp.contains("ls [options]"), "{mcp}");
+        assert!(mcp.contains("tools <name>"), "{mcp}");
+        for hidden in ["add <name>", "rm <name>", "login <name>"] {
+            assert!(!mcp.contains(hidden), "{hidden} shown: {mcp}");
+        }
+        assert!(mcp.ends_with('\n'), "{mcp:?}");
+
+        let human = help(HelpTopic::Mcp, Access::Human);
+        for shown in ["add <name>", "rm <name>", "login <name>"] {
+            assert!(human.contains(shown), "{shown} missing: {human}");
+        }
+        assert!(
+            help(HelpTopic::Root, Access::Human).contains("add, or remove MCP"),
+            "a person still reads the whole index"
+        );
+    }
+
+    #[test]
+    fn the_mcp_help_pages_read_as_written() {
+        let mut pages = String::new();
+        for (name, topic, access) in [
+            (
+                "root, as an agent sees it",
+                HelpTopic::Root,
+                Access::AgentBash,
+            ),
+            ("mcp", HelpTopic::Mcp, Access::Human),
+            (
+                "mcp, as an agent sees it",
+                HelpTopic::Mcp,
+                Access::AgentBash,
+            ),
+            ("mcp ls", HelpTopic::McpLs, Access::Human),
+            ("mcp tools", HelpTopic::McpTools, Access::Human),
+            ("mcp add", HelpTopic::McpAdd, Access::Human),
+            ("mcp rm", HelpTopic::McpRm, Access::Human),
+            ("mcp login", HelpTopic::McpLogin, Access::Human),
+        ] {
+            pages.push_str(&format!("=== {name} ===\n{}\n", help(topic, access)));
+        }
+        insta::assert_snapshot!(pages);
     }
 }
