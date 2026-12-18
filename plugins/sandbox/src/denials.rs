@@ -201,7 +201,8 @@ impl Watcher {
 
     fn give_up(&self, reason: &str) {
         (self.warn)(&format!(
-            "sandbox refusals cannot be read ({reason}), so no rerun will be offered this session"
+            "sandbox refusals cannot be read ({reason}), so no rerun will be offered for a \
+             refused file or direct connection this session"
         ));
     }
 

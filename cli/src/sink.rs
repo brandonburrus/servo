@@ -503,7 +503,11 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                     .iter()
                     .map(|denial| format!("{} {}", denial.operation, denial.target))
                     .collect();
-                let line = format!("warning: sandbox denied: {}", denied.join(", "));
+                // The paths are the refused command's own words.
+                let line = format!(
+                    "warning: sandbox denied: {}",
+                    servo_agent_sdk::without_escapes(&denied.join(", "))
+                );
                 let _ = writeln!(out, "{}", ink.paint_inline(Role::Warn, &line));
             }
             EventPayload::ApprovalResolved { decision, .. } => {
@@ -1363,7 +1367,10 @@ mod tests {
             kind: servo_agent_sdk::ESCALATION_KIND.to_owned(),
             detail: servo_agent_sdk::Escalation {
                 exit_code: Some(1),
-                denials: vec![servo_agent_sdk::Denial::new("file-write-create", "/opt/a")],
+                denials: vec![servo_agent_sdk::Denial::new(
+                    "file-write-create",
+                    "/opt/\u{1b}[2Ja",
+                )],
                 grant: None,
             },
         };

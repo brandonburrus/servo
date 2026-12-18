@@ -312,7 +312,11 @@ fn permissions_markdown(report: ApprovalReport, approvals: &[ApprovalRecord]) ->
             }
             _ => "no sandbox".to_owned(),
         };
-        let _ = writeln!(text, "| Granted by {by}, one run | {extent} |");
+        let _ = writeln!(
+            text,
+            "| Granted by {by}, one run | {} |",
+            crate::app::plain(&extent)
+        );
     }
     if granted == 0 {
         let _ = writeln!(text, "| Granted this session | nothing |");
@@ -347,13 +351,27 @@ impl SlashCommand for Sandbox {
             services.print("This session has no sandbox posture to report.");
             return Ok(());
         };
-        services.print(&posture_markdown(&posture));
+        // The posture is read once, at startup; what was granted since is in
+        // the log.
+        let granted = match session.snapshot().await {
+            Ok(snapshot) => snapshot
+                .approvals
+                .iter()
+                .filter(|record| {
+                    record
+                        .resolution
+                        .is_some_and(|(decision, _)| decision != ApprovalDecision::Deny)
+                })
+                .count(),
+            Err(_) => 0,
+        };
+        services.print(&posture_markdown(&posture, granted));
         Ok(())
     }
 }
 
 /// The posture as a human-readable block, shared by `/sandbox` and tests.
-fn posture_markdown(posture: &servo_agent_sdk::SandboxPosture) -> String {
+fn posture_markdown(posture: &servo_agent_sdk::SandboxPosture, granted: usize) -> String {
     let mut text = String::from("| | |\n| - | - |\n");
     let _ = writeln!(text, "| Executor | `{}` |", posture.executor);
     let _ = writeln!(
@@ -425,11 +443,10 @@ fn posture_markdown(posture: &servo_agent_sdk::SandboxPosture) -> String {
                 .join(", ")
         );
     }
-    if posture.escalation_grants > 0 {
+    if granted > 0 {
         let _ = writeln!(
             text,
-            "| Escalations granted | {} (see `/permissions`) |",
-            posture.escalation_grants
+            "| Escalations granted | {granted} (see `/permissions`) |"
         );
     }
     if let Some(broker) = &posture.egress_broker {
@@ -1600,6 +1617,29 @@ mod tests {
                 .expect("not an error");
             assert!(surface.said()[0].contains(expected), "{args}");
         }
+    }
+
+    #[test]
+    fn the_posture_names_how_many_escalations_were_granted() {
+        let posture = servo_agent_sdk::SandboxPosture {
+            executor: "macos".to_owned(),
+            available: true,
+            sandboxed: true,
+            summary: String::new(),
+            workspace: None,
+            writable_paths: Vec::new(),
+            protected_paths: Vec::new(),
+            network: servo_agent_sdk::NetworkPolicy::default(),
+            egress_broker: None,
+            hosted_boundary_outside_containment: true,
+            escalation_grants: 0,
+        };
+
+        assert!(
+            posture_markdown(&posture, 2)
+                .contains("| Escalations granted | 2 (see `/permissions`) |")
+        );
+        assert!(!posture_markdown(&posture, 0).contains("Escalations"));
     }
 
     /// A session that was never handed a posture says so rather than inventing one.

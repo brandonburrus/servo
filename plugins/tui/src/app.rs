@@ -6,6 +6,7 @@
 //! everything here can be tested without either.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
+use servo_agent_sdk::without_escapes;
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, CallId, ContentPart, Escalation, Event, EventPayload,
     NetworkGrant, ReapOutcome, StartupQuestion, ToolCallDelta, TurnId, TurnReason, Usage,
@@ -459,6 +460,14 @@ pub(crate) enum Action {
     Resolve(ApprovalId, ApprovalDecision),
 }
 
+/// The refusals an approval box names, at most.
+const NAMED_DENIALS: usize = 3;
+
+/// `text` on one line, with nothing in it a terminal would act on.
+pub(crate) fn plain(text: &str) -> String {
+    without_escapes(text).replace(['\n', '\t'], " ")
+}
+
 /// An approval request waiting in the prompt slot.
 pub(crate) struct Approval {
     id: ApprovalId,
@@ -471,23 +480,31 @@ pub(crate) struct Approval {
 
 impl Approval {
     /// Refusing comes first, so a stray `Enter` grants nothing.
+    ///
+    /// The paths are the refused command's own words: they are drawn as text,
+    /// never as instructions to the terminal, and only the first few refusals
+    /// are named so that the choices stay on screen.
     fn new(id: ApprovalId, detail: &Escalation) -> Self {
-        let denied: Vec<String> = detail
+        let mut denied: Vec<String> = detail
             .denials
             .iter()
-            .map(|denial| format!("{} {}", denial.operation, denial.target))
+            .take(NAMED_DENIALS)
+            .map(|denial| plain(&format!("{} {}", denial.operation, denial.target)))
             .collect();
+        if detail.denials.len() > NAMED_DENIALS {
+            denied.push(format!("and {} more", detail.denials.len() - NAMED_DENIALS));
+        }
         let mut choices = vec!["Deny".to_owned()];
         let mut decisions = vec![ApprovalDecision::Deny];
         if let Some(grant) = &detail.grant {
             let mut allowed = Vec::new();
             if !grant.write.is_empty() {
-                allowed.push(format!("write {}", grant.write.join(", ")));
+                allowed.push(format!("write {}", plain(&grant.write.join(", "))));
             }
             match &grant.network {
                 Some(NetworkGrant::Open) => allowed.push("network access".to_owned()),
                 Some(NetworkGrant::Hosts(hosts)) => {
-                    allowed.push(format!("connect to {}", hosts.join(", ")));
+                    allowed.push(format!("connect to {}", plain(&hosts.join(", "))));
                 }
                 None => {}
             }
@@ -2720,6 +2737,43 @@ mod tests {
             pressed(&mut app, KeyCode::Esc),
             resolve(ApprovalDecision::Deny)
         );
+    }
+
+    #[test]
+    fn a_crafted_or_long_list_of_refusals_cannot_redraw_or_crowd_out_the_choices() {
+        let mut app = app();
+        let mut denials = vec![Denial::new(
+            "file-write-create",
+            "/opt/\u{1b}[2J\u{1b}[31mout\r/a",
+        )];
+        denials.extend((0..20).map(|n| Denial::new("file-write-create", format!("/opt/{n}"))));
+        app.apply(event(EventPayload::ApprovalRequested {
+            approval_id: ApprovalId::from("apr_1"),
+            call_id: "call_1".into(),
+            kind: servo_agent_sdk::ESCALATION_KIND.to_owned(),
+            detail: Escalation {
+                exit_code: Some(1),
+                denials,
+                grant: Some(Capabilities {
+                    write: vec!["/opt/\u{1b}]0;title\u{7}x\ty".to_owned()],
+                    network: None,
+                }),
+            },
+        }));
+
+        let question = &app.approval.as_ref().expect("a box").question;
+        assert!(
+            question.detail.contains("/opt/out/a"),
+            "{:?}",
+            question.detail
+        );
+        assert!(
+            question.detail.contains("and 18 more"),
+            "{:?}",
+            question.detail
+        );
+        assert!(!question.detail.contains(char::is_control));
+        assert_eq!(question.choices[1], "Allow once: write /opt/x y");
     }
 
     #[test]
