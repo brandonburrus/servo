@@ -1,0 +1,82 @@
+---
+title: Keybinds
+description: "Reference every keyboard shortcut in the Servo terminal interface."
+order: 40
+---
+
+The terminal interface uses different keys depending on what has focus: the prompt, the transcript, the command completion list, or a picker. This page lists every built-in binding.
+
+## Prompt
+
+| Key | Action |
+|---|---|
+| `Enter` | Submit the prompt. While a turn runs, queue the line for the next turn. If the completion list is open, accept the selected command instead. |
+| `Ctrl+Enter` | Submit the prompt without accepting a selected command. |
+| `Shift+Enter` | Insert a newline. |
+| `Up` / `Down` | Move through earlier prompts when the cursor is on the first or last line; otherwise move between lines in the draft. |
+| `Left` / `Right` | Move the cursor one character. |
+| `Home` / `Ctrl+A` | Move to the start of the current line. |
+| `End` / `Ctrl+E` | Move to the end of the current line. |
+| `Backspace` | Delete the character before the cursor. |
+| `Delete` | Delete the character at the cursor. |
+| `Ctrl+W` | Delete the word before the cursor. |
+| `Esc` | Close the completion list if it is open. Otherwise interrupt a running turn, or collapse expanded output when idle. |
+| `Ctrl+C` | Interrupt a running turn. When idle, clear the draft, or exit Servo if the prompt is empty. |
+
+## Transcript
+
+| Key | Action |
+|---|---|
+| `Shift+Up` / `Shift+Down` | Scroll by half a page. |
+| `Ctrl+Shift+Up` / `Ctrl+Shift+Down` | Scroll by one row. |
+| `PageUp` / `PageDown` | Scroll by a full page. |
+| `Ctrl+U` / `Ctrl+D` | Scroll up or down by half a page. |
+| `Ctrl+B` / `Ctrl+F` | Scroll up or down by a full page. |
+| `Ctrl+Home` | Jump to the top of the transcript. |
+| `Ctrl+End` | Follow the newest output again. |
+| `Ctrl+O` | Open or close the newest expandable command output, reasoning, or reply in view. |
+
+The mouse wheel scrolls the transcript by two rows per notch.
+
+## Command completion
+
+The completion list opens when the prompt starts with `/` and the command name is not complete yet.
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` | Move through matching commands. |
+| `Tab` | Complete the line with the selected command. |
+| `Enter` | Complete the line with the selected command. Press `Enter` again to run it. |
+| `Esc` | Close the list and keep the current line. |
+
+## Picker
+
+Commands that ask you to choose from a list, such as `/resume` with no session ID, open a picker.
+
+| Key | Action |
+|---|---|
+| `Up` / `k` | Move the selection up one row. |
+| `Down` / `j` | Move the selection down one row. |
+| `Enter` / `Space` | Choose the selected row. |
+| `Esc` / `Ctrl+C` | Cancel without choosing. |
+
+## Approval question
+
+When a refused command asks to run again, the question takes the prompt's place.
+
+| Key | Action |
+|---|---|
+| `Up` | Move the selection up one row. |
+| `Down` | Move the selection down one row. |
+| `Enter` | Choose the selected row. `Deny` is selected first. Ignored for the first half second the question is up. |
+| `Esc` | Deny. |
+| `Ctrl+C` | Interrupt the running turn, which denies the request. |
+| `PageUp` / `PageDown` / `Home` / `End` | Keep their usual actions. |
+
+Other keys do nothing while the question is up.
+
+## Related
+
+- [Slash commands](/reference/slash-commands/)
+- [Interactive Sessions](/docs/interactive-sessions/)
+- [servo session](/reference/commands/session/)
