@@ -215,7 +215,9 @@ returned either way and the caller decides what a cut-off reply is worth.
 makes anyway, for a child that reads text it must not act on. A model role on another
 provider keeps that provider's own endpoint and key. If the future `spawn` returned is
 dropped before the first turn answers, the turn is interrupted rather than run to the
-end for nobody.
+end for nobody. The same holds for `ask`: dropping its future interrupts the turn it
+started and leaves the child usable, and an `ask` dropped while it waits behind a
+running turn never starts.
 
 `TurnOutcome` returns `turn_id`, `reason` (`TurnReason`), and final `text`.
 `EndReason` is `Completed`, `Interrupted`, or `Error`.
