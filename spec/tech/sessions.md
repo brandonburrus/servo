@@ -22,10 +22,12 @@ The trait has two halves: what a command in a session asks for (`spawn`, `ask`),
 frontend drives with (`send`, `subscribe`, `snapshot`, `interrupt`, `wait_idle`, `reasoning`, `set_reasoning`, `set_model`, `approval_report`,
 `resolve_approval`).
 The signatures and the rules behind them are in
-[tech/plugin-system.md](plugin-system.md#session-api). Fork, and a method that
-requests an approval (`S248`), are planned, not methods on today's handle.
+[tech/plugin-system.md](plugin-system.md#session-api). A fork a plugin drives
+(`S246`), and a method that requests an approval (`S248`), are planned, not
+methods on today's handle; a person's fork goes through `SessionManager::fork`
+([Forks](#forks)).
 
-`SessionManager` (`create`, `resume`, `list`, `models`, `close`) is handed to frontends and to
+`SessionManager` (`create`, `resume`, `list`, `models`, `fork`, `close`) is handed to frontends and to
 plugins that need top-level sessions. `servo-agent` implements it once, over the same assembly
 `servo run` goes through, so a surface and a script cannot open a session differently. `list`
 returns the sessions it read together with the diagnostics for the ones it could not, so a
@@ -147,7 +149,9 @@ Tool-call/result pairing invariant: after step 5, every assistant `tool_call` id
 A fork is a new session copied from a stored one at a finished turn (`F7`). It is
 an ordinary session in its source's working directory, with its own directory,
 log, and lock, and nothing about it is special-cased by a listing, a resume, or
-recovery. `SessionStore::fork(source, turn)` makes one.
+recovery. `SessionStore::fork(source, turn)` makes one; `servo session fork` and
+`SessionManager::fork` are that call, after the source prefix is resolved the way
+a resume resolves one.
 
 - **The cut.** Turns are counted from 1 by `turn.started`, because a turn id is
   minted from the counter message and request ids share and so is not a turn

@@ -28,6 +28,7 @@ servo session ls            # List sessions from the current directory
 servo session ls --all      # List every session across all directories
 servo session resume        # Resume the latest session
 servo session resume <id>   # Resume a specific session by ID
+servo session fork <id>     # Copy a session into a new one at its latest turn
 ```
 
 ## Resuming a session
@@ -64,6 +65,26 @@ those old sessions. Try the following prompt:
 My project has moved from <old folder> to <new folder>. Help me update my servo sessions in ~/.servo/sessions that correspond to my project.
 ```
 </Callout>
+
+## Forking a session
+
+A fork is a new session that starts as a copy of another one up to a finished
+turn, so you can try a different direction without losing the original:
+
+```sh
+servo session fork <id>            # Up to the latest finished turn
+servo session fork <id> --at 2     # Up to the end of the second turn
+```
+
+Turns are counted from 1 in the order they ran. The fork keeps the earlier
+conversation, the model and reasoning effort it was on, and any context edits,
+and leaves out the turns after the one you named. It is listed in the same
+directory with `(fork of <id> at turn <n>)` after its title, and resumes like any
+other session. The original session is not changed, and can keep running while
+you fork it.
+
+Only a session you started can be forked; a session a plugin started for its own
+work is refused.
 
 ## Switching models
 

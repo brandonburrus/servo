@@ -25,7 +25,7 @@ own options:
 | Topic | What it describes |
 |---|---|
 | `run` | The headless run command and its flags. |
-| `session` | Session listing, resuming, and inspection. |
+| `session` | Session listing, resuming, forking, and inspection. |
 | `secret` | Secret listing, storing, showing, and removal. |
 | `plugin` | Plugin listing. |
 | `sandbox` | Sandbox posture, network policy, and protected paths. |
@@ -34,6 +34,7 @@ You can drill down with the words of a subcommand:
 
 ```sh
 servo help session
+servo help session fork
 servo help session inspect
 servo help session inspect request
 servo help session inspect response

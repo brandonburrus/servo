@@ -1,0 +1,49 @@
+# Two turns, then a fork at the first: the fork is listed with where it came
+# from, and resuming it asks the model with the first turn and without the
+# second. The source is left as it was, and a turn the log does not have is
+# refused naming how many it holds.
+reply:
+  - text: "the first answer"
+  - text: "the second answer"
+  - assert:
+      body: "first question"
+      body_not: "second question"
+    text: "a different second answer"
+actions:
+  - run: ["run", "first question"]
+  - run: ["run", "-r", "second question"]
+  - run: ["session", "fork", "{session}", "--at", "1"]
+  - run: ["session", "ls"]
+  - run: ["session", "ls", "--json"]
+  - run: ["run", "--resume={fork}", "another way"]
+  - run: ["session", "fork", "{session}", "--at", "3"]
+  - run: ["session", "fork", "{session}"]
+expect:
+  requests: 3
+  processes:
+    - exit: 0
+    - exit: 0
+    - exit: 0
+      stdout_contains:
+        - "at turn 1 into"
+        - "Resume with: servo session resume"
+    - exit: 0
+      stdout_contains:
+        - "first question"
+        - "at turn 1)"
+    - exit: 0
+      stdout_contains:
+        - '"forked_from":{"session_id":'
+        - '"turn":1'
+    - exit: 0
+      stdout_contains:
+        - "a different second answer"
+    - exit: 2
+      stderr_contains:
+        - "it has no turn 3: its log holds 2 turns"
+        - "turns are counted from 1"
+    # The source's latest turn is its second; forking again makes a second
+    # fork, which is why this is the last process to name `{session}`.
+    - exit: 0
+      stdout_contains:
+        - "at turn 2 into"

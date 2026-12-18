@@ -983,6 +983,73 @@ mod tests {
         assert_eq!(resumed.base, None, "nothing replaced `core.base`");
     }
 
+    /// A fork is nobody's child, so it would run on whatever its config hosts.
+    /// That is safe only because a child, which runs on the narrower grant its
+    /// spawn recorded, is never forked: the fork of a root session comes back
+    /// with exactly what its source comes back with, and a child is refused.
+    #[test]
+    fn a_fork_resumes_on_its_sources_commands_and_a_child_is_not_forked() {
+        let (_root, store, child, open) = lineage(vec![Some(
+            serde_json::json!({"task": "go", "commands": {"only": ["delegate"]}}),
+        )]);
+        let source = open.meta();
+        let blob = open.write_blob(b"the prompt").expect("a prompt blob");
+        let root = Emitter::new(open.sink(Arc::new(DiscardEvents)));
+        let turn = servo_agent_sdk::TurnId::from("turn_1");
+        root.commit(EventPayload::UserMessage {
+            msg_id: servo_agent_sdk::MsgId::from("msg_1"),
+            content: vec![servo_agent_sdk::ContentPart::Text {
+                text: "hello".to_owned(),
+            }],
+        });
+        root.commit(EventPayload::TurnStarted {
+            turn_id: turn.clone(),
+        });
+        root.commit(EventPayload::TurnFinished {
+            turn_id: turn,
+            reason: servo_agent_sdk::TurnReason::Completed,
+            stopped_by: None,
+        });
+        drop(root);
+        // The hand-written `session.created` cites a name no blob has; point it
+        // at the one just stored so the fork has every file its log cites.
+        let path = store.dir(&source.id).expect("dir").join("events.jsonl");
+        let text = std::fs::read_to_string(&path).expect("the root log");
+        std::fs::write(&path, text.replace("sha256:00", blob.as_str())).expect("rewrite");
+
+        let forked = store.fork(&source.id, None).expect("the root forks");
+        let fork = store
+            .list(None)
+            .expect("a listing")
+            .entries
+            .into_iter()
+            .find(|meta| meta.id == forked.id)
+            .expect("the fork is listed");
+        assert_eq!((fork.parent_id.clone(), fork.depth), (None, 0));
+        assert!(
+            resumed_child(&store, &fork, &hosting())
+                .expect("nothing to read")
+                .is_none(),
+            "the fork is narrowed exactly as its source is: not at all"
+        );
+        assert!(
+            resumed_child(&store, &source, &hosting())
+                .expect("nothing to read")
+                .is_none()
+        );
+        assert!(
+            matches!(
+                store.fork(&child.id, None),
+                Err(servo_agent_core::StoreError::Fork {
+                    refusal: servo_agent_core::ForkRefusal::Child,
+                    ..
+                })
+            ),
+            "a child, which runs on a narrower grant, is never forked"
+        );
+        drop(open);
+    }
+
     #[test]
     fn a_resumed_session_nobody_spawned_keeps_every_command() {
         let root = tempfile::tempdir().expect("temp dir");

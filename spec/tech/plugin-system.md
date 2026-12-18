@@ -293,6 +293,10 @@ pub trait SessionManager: Send + Sync + 'static {
     async fn resume(&self, opts: ResumeOpts) -> Result<Opened>;
     async fn list(&self, filter: ListFilter) -> Result<Listing>;
     fn models(&self) -> Vec<String>;       // `provider/model`, for `/model`
+    /// Copy a stored session up to a finished turn into a new stored session.
+    /// The source is read without its lock; the fork is not opened. Defaults
+    /// to `Invalid` for a manager with no store.
+    async fn fork(&self, opts: ForkOpts) -> Result<Forked>;
     /// The presentation settings of the workspace at `cwd`; switching to a
     /// session in another workspace applies that destination's config.
     fn presentation(&self, cwd: &Path) -> Presentation;
@@ -330,6 +334,8 @@ pub struct ResumeOpts {
     pub model: Option<String>,
 }
 pub struct ListFilter { pub cwd: Option<PathBuf>, pub limit: Option<usize> }
+pub struct ForkOpts { pub source: String, pub turn: Option<u32> }   // id or prefix; turn from 1, None = latest finished
+pub struct Forked { pub id: SessionId, pub from: ForkedFrom, pub reason: TurnReason }
 
 #[async_trait]
 pub trait SessionHandle: Send + Sync {

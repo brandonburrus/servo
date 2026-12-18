@@ -263,31 +263,42 @@ fn write_files(action: &Action, cwd: &Path) {
 /// Where `SERVO_HOME` lands: the harness gives every process `HOME=cwd`.
 const SESSIONS: &str = ".servo/sessions";
 
-/// A scenario's file name or argument, with `{session}` replaced by the one
-/// session.
+/// A scenario's file name or argument, with `{session}`, `{child}`, or `{fork}`
+/// replaced by the one session of that kind.
 ///
 /// The id is the binary's to choose, so a scenario that needs to reach inside a
 /// session names it this way, and one that has to resume a session by id passes
 /// it as `--resume={session}`. One, not the newest: a name that promised a
 /// session where none exists yet is a mistake to report, not a lookup to guess.
 fn expand(name: &str, cwd: &Path) -> String {
-    if !name.contains("{session}") && !name.contains("{child}") {
+    let Some(placeholder) = ["{session}", "{child}", "{fork}"]
+        .into_iter()
+        .find(|placeholder| name.contains(placeholder))
+    else {
         return name.to_owned();
-    }
+    };
     let root = cwd.join(SESSIONS);
     let found: Vec<PathBuf> = std::fs::read_dir(&root)
         .unwrap_or_else(|error| panic!("reading {}: {error}", root.display()))
         .map(|entry| entry.expect("a directory entry").path())
         .filter(|path| path.is_dir())
         .filter(|path| {
-            // A child scenario holds two sessions, so the two placeholders keep
-            // them apart: `{session}` is one nothing spawned, `{child}` is one a
-            // spawn did.
-            let child = std::fs::read_to_string(path.join("meta.json"))
+            // A child or fork scenario holds more than one session, so the
+            // placeholders keep them apart: `{session}` is one a person started
+            // from nothing, `{child}` is one a spawn made, and `{fork}` is one
+            // copied from another.
+            let meta = std::fs::read_to_string(path.join("meta.json"))
                 .ok()
                 .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-                .is_some_and(|meta| !meta["parent_id"].is_null());
-            child == name.contains("{child}")
+                .unwrap_or_default();
+            let kind = if !meta["parent_id"].is_null() {
+                "{child}"
+            } else if !meta["forked_from"].is_null() {
+                "{fork}"
+            } else {
+                "{session}"
+            };
+            kind == placeholder
         })
         .collect();
     assert!(
@@ -297,11 +308,7 @@ fn expand(name: &str, cwd: &Path) -> String {
         found.len()
     );
     name.replace(
-        if name.contains("{child}") {
-            "{child}"
-        } else {
-            "{session}"
-        },
+        placeholder,
         &found[0]
             .file_name()
             .expect("a directory has a name")

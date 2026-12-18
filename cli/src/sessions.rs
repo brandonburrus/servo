@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use servo_agent_core::{ForkRefusal, SessionStore, Skipped, Sources, StoreError};
-use servo_agent_sdk::{SessionMeta, SessionStatus};
+use servo_agent_sdk::{SessionMeta, SessionStatus, TurnReason};
 
 use crate::args::Fail;
 
@@ -156,6 +156,57 @@ pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
     Ok(0)
 }
 
+/// Copy a stored session up to a finished turn into a new one, and say how to
+/// reach it.
+///
+/// The new id goes to stdout with the command that resumes it, because the fork
+/// is what this command produces: a script that forks reads the id from where it
+/// reads any answer.
+pub(crate) fn fork(id: &str, at: Option<u32>) -> Result<u8, Fail> {
+    let (store, _) = store()?;
+    let source = store.resolve(id).map_err(fail)?;
+    let forked = store.fork(&source, at).map_err(fail)?;
+    println!(
+        "{}",
+        crate::style::stdout(format_args!(
+            "Forked `{source}` at turn {}{} into `{}`.",
+            forked.from.turn,
+            ended(forked.reason),
+            forked.id
+        ))
+    );
+    println!(
+        "{}",
+        crate::style::stdout(format_args!(
+            "Resume with: `servo session resume {}`",
+            forked.id
+        ))
+    );
+    Ok(0)
+}
+
+/// How a turn that did not simply complete ended, for the line that names it.
+fn ended(reason: TurnReason) -> &'static str {
+    match reason {
+        TurnReason::Completed => "",
+        TurnReason::Interrupted => " (interrupted)",
+        TurnReason::Error => " (ended in an error)",
+        TurnReason::Stopped => " (stopped by a plugin)",
+    }
+}
+
+/// What a listing says about where a fork came from, after its title.
+///
+/// A fork starts with its source's first message, so without this the two rows
+/// would read the same. Twelve characters of the source id are enough to type
+/// back as a prefix: the first ten are its creation time to the millisecond.
+pub(crate) fn lineage(meta: &SessionMeta) -> Option<String> {
+    meta.forked_from.as_ref().map(|from| {
+        let id: String = from.session_id.as_str().chars().take(12).collect();
+        format!("(fork of {id} at turn {})", from.turn)
+    })
+}
+
 /// The listing as a table, header included: an empty one still says what the
 /// columns are.
 ///
@@ -179,7 +230,12 @@ fn table(metas: &[SessionMeta], all: bool) -> String {
             if all {
                 row.push(meta.cwd.clone());
             }
-            row.push(meta.title.clone().unwrap_or_default());
+            let title = meta.title.clone().unwrap_or_default();
+            row.push(match lineage(meta) {
+                Some(lineage) if title.is_empty() => lineage,
+                Some(lineage) => format!("{title} {lineage}"),
+                None => title,
+            });
             row.push(meta.id.to_string());
             row
         })
@@ -266,6 +322,70 @@ mod tests {
 
         let elsewhere = cwd.join("elsewhere");
         assert_eq!(absolute_home(&elsewhere).expect("resolve"), elsewhere);
+    }
+
+    #[test]
+    fn a_fork_is_listed_with_where_it_came_from() {
+        let source = meta(
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            Some("write the store"),
+            "2026-01-02T03:04:05.000Z",
+        );
+        let mut fork = meta(
+            "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            Some("write the store"),
+            "2026-01-01T00:00:00.000Z",
+        );
+        fork.forked_from = Some(servo_agent_sdk::ForkedFrom {
+            session_id: source.id.clone(),
+            turn: 2,
+            seq: 40,
+        });
+        let mut untitled = fork.clone();
+        untitled.id = SessionId::from("c");
+        untitled.title = None;
+        assert_eq!(
+            table(&[source, fork, untitled], false),
+            "LAST-ACTIVITY     STATUS  TITLE                                             ID\n\
+             2026-01-02 03:04  idle    write the store                                   01ARZ3NDEKTSV4RRFFQ69G5FAV\n\
+             2026-01-01 00:00  idle    write the store (fork of 01ARZ3NDEKTS at turn 2)  01ARZ3NDEKTSV4RRFFQ69G5FAW\n\
+             2026-01-01 00:00  idle    (fork of 01ARZ3NDEKTS at turn 2)                  c\n"
+        );
+    }
+
+    #[test]
+    fn a_turn_that_did_not_complete_is_named_in_the_fork_line() {
+        assert_eq!(ended(TurnReason::Completed), "");
+        assert_eq!(ended(TurnReason::Interrupted), " (interrupted)");
+        assert_eq!(ended(TurnReason::Error), " (ended in an error)");
+        assert_eq!(ended(TurnReason::Stopped), " (stopped by a plugin)");
+    }
+
+    #[test]
+    fn every_fork_refusal_has_a_hint() {
+        use servo_agent_core::ForkRefusal;
+        for refusal in [
+            ForkRefusal::NoFinishedTurn,
+            ForkRefusal::NoSuchTurn { asked: 3, turns: 2 },
+            ForkRefusal::Unfinished { turn: 2 },
+            ForkRefusal::Child,
+            ForkRefusal::Missing {
+                path: PathBuf::from("/s/blobs/x"),
+            },
+        ] {
+            let error = StoreError::Fork {
+                source: SessionId::from("01S"),
+                refusal,
+            };
+            let fail = fail(error);
+            let problem = fail.to_string();
+            assert!(problem.starts_with("cannot fork 01S: "), "{problem}");
+            assert!(
+                fail.message().len() > problem.len() + 3,
+                "{}",
+                fail.message()
+            );
+        }
     }
 
     #[test]
