@@ -19,8 +19,8 @@ use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, DEFAULT_API, Endpoint, KeySource, LogLevel,
     LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol, PermissionsConfig,
     ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, RESERVED_HEADERS,
-    ReasoningCapabilities, SandboxConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior,
-    TuiConfig,
+    ReasoningCapabilities, SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig,
+    TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -33,6 +33,7 @@ pub(super) struct Settings {
     pub plugins: BTreeMap<String, Map<String, Value>>,
     pub telemetry: TelemetryConfig,
     pub logging: LoggingConfig,
+    pub session: SessionConfig,
     pub trust: TrustConfig,
     pub permissions: PermissionsConfig,
 }
@@ -51,6 +52,7 @@ pub(super) fn extract(
         plugins: extract_plugins(merged),
         telemetry: extract_telemetry(merged, origins)?,
         logging: extract_logging(merged, origins, env)?,
+        session: extract_session(merged, origins)?,
         trust: extract_trust(merged, origins)?,
         permissions: extract_permissions(merged, origins)?,
     })
@@ -680,6 +682,16 @@ fn extract_logging(
     Ok(LoggingConfig {
         level,
         include_content,
+    })
+}
+
+fn extract_session(merged: &Value, origins: &Origins) -> Result<SessionConfig, ConfigError> {
+    let Some(session) = merged.get("session") else {
+        return Ok(SessionConfig::default());
+    };
+    Ok(SessionConfig {
+        auto_title: bool_field(session, "auto_title", origins, &key("session.auto_title"))?
+            .unwrap_or(SessionConfig::default().auto_title),
     })
 }
 

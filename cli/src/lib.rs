@@ -120,6 +120,14 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             "the terminal frontend is not in this build",
             "use `servo run <task>` for a headless run",
         ),
+        Command::Session(SessionArgs::Fork { id, at }) => match sessions::fork(&id, at) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Session(SessionArgs::Rename { id, name }) => match sessions::rename(&id, &name) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Session(SessionArgs::Resume { id }) => surface(
             "tui",
             started(Some(ResumeTarget::from_arg(id.as_deref()))),

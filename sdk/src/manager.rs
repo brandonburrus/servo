@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use crate::admin::{ConfigChange, ConfigEntry, PluginListing, PluginToggle};
 use crate::frontend::{CommandLevel, SlashCommand, SubmitWhileRunning, TranscriptVerbosity};
-use crate::protocol::SessionMeta;
+use crate::protocol::{ForkedFrom, SessionId, SessionMeta, TurnReason};
 use crate::session::SessionHandle;
 use crate::{EndReason, Error, Result};
 use async_trait::async_trait;
@@ -277,6 +277,45 @@ impl StartupAnswer {
     }
 }
 
+/// Which session to fork, and where.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForkOpts {
+    /// The session to copy: an id, or a prefix long enough to name it alone.
+    pub source: String,
+    /// The turn the fork ends on, counted from 1. `None` is the latest turn that
+    /// finished.
+    pub turn: Option<u32>,
+}
+
+impl ForkOpts {
+    /// A fork of `source` at its latest finished turn.
+    #[must_use]
+    pub fn new(source: impl Into<String>) -> Self {
+        Self {
+            source: source.into(),
+            turn: None,
+        }
+    }
+
+    /// The same fork, ending on `turn` instead.
+    #[must_use]
+    pub fn at(mut self, turn: u32) -> Self {
+        self.turn = Some(turn);
+        self
+    }
+}
+
+/// A session copied from another one at a finished turn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Forked {
+    /// The new session, which resumes like any other.
+    pub id: SessionId,
+    /// The session and turn it was copied from.
+    pub from: ForkedFrom,
+    /// How the turn it ends on finished.
+    pub reason: TurnReason,
+}
+
 /// What a frontend opens sessions through.
 ///
 /// One per process, shared by every frontend the frontend asks for: two sessions
@@ -311,6 +350,22 @@ pub trait SessionManager: Send + Sync + 'static {
 
     /// The model names a session can be switched to, as `provider/model`.
     fn models(&self) -> Vec<String>;
+
+    /// Copy a stored session up to a finished turn into a new one.
+    ///
+    /// The new session is stored, not opened: a frontend that wants to show it
+    /// resumes it by the id it gets back. The source is read without its lock and
+    /// never written, so a session that is running, this process's included, can
+    /// be forked. A source another session started, a turn its log does not hold,
+    /// and a turn that has not finished are refused.
+    ///
+    /// The default refuses, for a manager that has no store to fork in.
+    async fn fork(&self, opts: ForkOpts) -> Result<Forked> {
+        let _ = opts;
+        Err(Error::Invalid(
+            "this manager cannot fork sessions".to_owned(),
+        ))
+    }
 
     /// The presentation settings of the workspace at `cwd`.
     ///
@@ -464,7 +519,8 @@ mod tests {
         );
     }
 
-    /// A manager that implements only what the trait requires.
+    /// A manager with nothing of its own: every method a frontend must have, and
+    /// none of the defaulted ones.
     struct Bare;
 
     #[async_trait]
@@ -509,6 +565,30 @@ mod tests {
         refused(
             manager.config_unset("model.default").map(drop),
             "cannot change config",
+        );
+    }
+
+    #[test]
+    fn a_fork_asks_for_the_latest_finished_turn_unless_told_otherwise() {
+        assert_eq!(
+            ForkOpts::new("01ABC"),
+            ForkOpts {
+                source: "01ABC".to_owned(),
+                turn: None
+            }
+        );
+        assert_eq!(ForkOpts::new("01ABC").at(3).turn, Some(3));
+    }
+
+    #[tokio::test]
+    async fn a_manager_with_no_store_refuses_to_fork() {
+        let error = Bare
+            .fork(ForkOpts::new("01ABC"))
+            .await
+            .expect_err("nothing to fork in");
+        assert!(
+            matches!(&error, Error::Invalid(message) if message.contains("cannot fork")),
+            "{error:?}"
         );
     }
 

@@ -10,9 +10,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, CommandDoc, ConfigApply,
-    ConfigChange, ConfigEntry, CreateOpts, Error, FrontendServices, ListFilter, NetworkGrant,
-    PickItem, PluginApply, PluginContributionsListing, PluginListing, PluginToggle, ReasoningInfo,
-    ReloadReport, Result, ResumeOpts, ResumeTarget, SessionHandle, SlashCommand,
+    ConfigChange, ConfigEntry, CreateOpts, Error, ForkOpts, FrontendServices, ListFilter,
+    NetworkGrant, PickItem, PluginApply, PluginContributionsListing, PluginListing, PluginToggle,
+    ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionHandle, SessionMeta,
+    SlashCommand, TurnReason,
 };
 
 use crate::frontend::here;
@@ -23,6 +24,8 @@ pub(crate) fn builtins() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(Help),
         Arc::new(New),
         Arc::new(Resume),
+        Arc::new(Fork),
+        Arc::new(Rename),
         Arc::new(Model),
         Arc::new(Sandbox),
         Arc::new(Permissions),
@@ -79,9 +82,11 @@ impl SlashCommand for Help {
 /// reads or changes it, then the way out. A command a plugin registers is none of
 /// these, so it keeps its registered place after them rather than being sorted
 /// among them by a name this file does not own.
-const LISTED: [&str; 11] = [
+const LISTED: [&str; 13] = [
     "new",
     "resume",
+    "fork",
+    "rename",
     "model",
     "sandbox",
     "permissions",
@@ -251,6 +256,169 @@ impl SlashCommand for Resume {
             }
             Err(error) => Err(error),
         }
+    }
+}
+
+/// `/fork`: this session copied up to a finished turn, as a session of its own.
+struct Fork;
+
+#[async_trait]
+impl SlashCommand for Fork {
+    fn name(&self) -> &str {
+        "fork"
+    }
+
+    fn summary(&self) -> &str {
+        "Copy this session up to a finished turn into a new one and switch to it"
+    }
+
+    fn usage(&self) -> &str {
+        "[turn]"
+    }
+
+    fn details(&self) -> &str {
+        "With no argument the copy ends on the latest turn that finished; with a number \
+         it ends on that turn, counting from 1 in the order the turns ran. It keeps what \
+         was changed after that turn and before the next message, such as the model or \
+         a compaction, and leaves out the turns after it. This session is not changed, \
+         and `/resume` with its id comes back to it. Refused while a turn is running, \
+         because switching away would interrupt it."
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let turn = match args.trim() {
+            "" => None,
+            text => match text.parse::<u32>() {
+                Ok(turn) if turn > 0 => Some(turn),
+                _ => {
+                    services.print(
+                        "`/fork` takes a turn counted from 1, or nothing for the latest finished turn",
+                    );
+                    return Ok(());
+                }
+            },
+        };
+        // Switching to the fork closes this session, and closing it mid-turn
+        // would interrupt the turn; the person decides that with Esc.
+        if running(&*session).await {
+            services.print("This session is running a turn; interrupt it with Esc, then fork");
+            return Ok(());
+        }
+        // A session that has not finished a turn may not be stored yet, and the
+        // store would answer that it has no such session, which is true and no
+        // help: this says what the person can do about it.
+        let finished = session
+            .snapshot()
+            .await?
+            .turns
+            .iter()
+            .any(|turn| turn.reason.is_some());
+        if !finished {
+            services.print("This session has no finished turn to fork");
+            return Ok(());
+        }
+
+        // Read before anything is made: a working directory that is gone would fail
+        // the resume after the fork is stored, and the fork would be left with
+        // nothing said about it.
+        let cwd = here()?;
+        let source = session.id();
+        let opts = ForkOpts::new(source.to_string());
+        let opts = match turn {
+            Some(turn) => opts.at(turn),
+            None => opts,
+        };
+        let manager = services.manager();
+        let forked = manager.fork(opts).await?;
+        let said = format!(
+            "Forked `{source}` at turn {}{} into `{}`",
+            forked.from.turn,
+            ended(forked.reason),
+            forked.id
+        );
+        let opts = ResumeOpts::new(ResumeTarget::Id(forked.id.to_string()), cwd);
+        match manager.resume(opts).await {
+            Ok(opened) => {
+                say_warnings(services, &opened.warnings);
+                services.print(&format!(
+                    "{said}; `/resume {source}` goes back to the source"
+                ));
+                services.switch_to(opened.session).await
+            }
+            // The fork is stored whatever happened to the resume, so it is named
+            // rather than lost behind the error.
+            Err(error) => {
+                services.print(&format!("{said}, but it could not be opened: {error}"));
+                Ok(())
+            }
+        }
+    }
+}
+
+/// How a turn that did not simply complete ended, for the line that names it.
+fn ended(reason: TurnReason) -> &'static str {
+    match reason {
+        TurnReason::Completed => "",
+        TurnReason::Interrupted => " (interrupted)",
+        TurnReason::Error => " (ended in an error)",
+        TurnReason::Stopped => " (stopped by a plugin)",
+    }
+}
+
+/// What a list of sessions says about a fork, after its title: a fork starts
+/// with its source's first message, so without this the two rows read the same.
+fn lineage(meta: &SessionMeta) -> Option<String> {
+    meta.forked_from.as_ref().map(|_| "(forked)".to_owned())
+}
+
+/// `/rename`: give this session a name.
+struct Rename;
+
+#[async_trait]
+impl SlashCommand for Rename {
+    fn name(&self) -> &str {
+        "rename"
+    }
+
+    fn summary(&self) -> &str {
+        "Give this session a name"
+    }
+
+    fn usage(&self) -> &str {
+        "<name>"
+    }
+
+    fn details(&self) -> &str {
+        "The name is what `servo session ls` and `/resume` show for this session in place \
+         of the first line of its first message, and it is kept when the session is \
+         resumed. It is one line, trimmed and cut to 60 characters. Naming it again \
+         replaces the name. It works while a turn is running, and a session that has \
+         not had its first message yet has no log to name."
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let name = args.trim();
+        if name.is_empty() {
+            services.print("`/rename` takes the name to give this session: `/rename <name>`");
+            return Ok(());
+        }
+        // A name is a record in the log, not a turn, so it is not held back for
+        // the running one: a person names a session while it works.
+        match session.rename(name).await {
+            Ok(()) => services.print(&format!("The session is now named `{name}`")),
+            Err(error) => services.print(&format!("The session could not be renamed: {error}")),
+        }
+        Ok(())
     }
 }
 
@@ -478,6 +646,28 @@ fn posture_markdown(posture: &servo_agent_sdk::SandboxPosture, granted: usize) -
     text
 }
 
+/// The widest a fork's title is drawn in the picker. A row that is too long loses
+/// its end, which is where the fork mark is, and a fork starts with its source's
+/// title, so the two rows would read the same. This leaves a mark room in the 48
+/// cells a row's label has in an 80-column terminal beside the id column.
+const FORK_TITLE: usize = 36;
+
+/// What a session's row says: its title, and `(forked)` after it for a fork.
+///
+/// The title is cut here, apart from the mark, so a long one gives up its own end
+/// and not the mark's. A session that was never titled is still named by what it
+/// is rather than by the id twice.
+fn pick_label(meta: &SessionMeta) -> String {
+    let title = meta
+        .title
+        .clone()
+        .unwrap_or_else(|| "Untitled session".to_owned());
+    match lineage(meta) {
+        Some(mark) => format!("{} {mark}", crate::list::fit(&title, FORK_TITLE)),
+        None => title,
+    }
+}
+
 /// The session `name` names, or the one picked out of a list.
 async fn choose(
     services: &dyn FrontendServices,
@@ -498,11 +688,7 @@ async fn choose(
             // The title says which session this is and the id says which one it
             // is to `--resume`; a session that was never titled is still named by
             // what it is rather than by the id twice.
-            let label = meta
-                .title
-                .clone()
-                .unwrap_or_else(|| "Untitled session".to_owned());
-            PickItem::new(label)
+            PickItem::new(pick_label(meta))
                 .with_detail(format!("{} · {}", when(&meta.updated_at), meta.model))
                 .with_trailing(meta.id.to_string())
         })
@@ -1241,6 +1427,10 @@ mod tests {
         reasoning: Mutex<ReasoningInfo>,
         refuse_reasoning: bool,
         efforts: Mutex<Vec<Option<String>>>,
+        /// Whether a turn has finished, which is what a fork needs.
+        finished: bool,
+        /// The names the session was given.
+        renames: Mutex<Vec<String>>,
     }
 
     impl Fake {
@@ -1255,6 +1445,8 @@ mod tests {
                 reasoning: Mutex::new(ReasoningInfo::default()),
                 refuse_reasoning: false,
                 efforts: Mutex::new(Vec::new()),
+                finished: false,
+                renames: Mutex::new(Vec::new()),
             })
         }
 
@@ -1271,6 +1463,25 @@ mod tests {
                 reasoning: Mutex::new(ReasoningInfo::default()),
                 refuse_reasoning: false,
                 efforts: Mutex::new(Vec::new()),
+                finished: false,
+                renames: Mutex::new(Vec::new()),
+            })
+        }
+
+        /// An idle session with a turn behind it, so there is something to fork.
+        fn worked() -> Arc<Self> {
+            Arc::new(Self {
+                busy: false,
+                current: None,
+                refuse: false,
+                switches: Mutex::new(Vec::new()),
+                posture: None,
+                reload_error: false,
+                reasoning: Mutex::new(ReasoningInfo::default()),
+                refuse_reasoning: false,
+                efforts: Mutex::new(Vec::new()),
+                finished: true,
+                renames: Mutex::new(Vec::new()),
             })
         }
 
@@ -1285,6 +1496,8 @@ mod tests {
                 reasoning: Mutex::new(ReasoningInfo::default()),
                 refuse_reasoning: false,
                 efforts: Mutex::new(Vec::new()),
+                finished: false,
+                renames: Mutex::new(Vec::new()),
             })
         }
 
@@ -1301,6 +1514,8 @@ mod tests {
                 reasoning: Mutex::new(ReasoningInfo::default()),
                 refuse_reasoning: false,
                 efforts: Mutex::new(Vec::new()),
+                finished: false,
+                renames: Mutex::new(Vec::new()),
             })
         }
 
@@ -1332,6 +1547,8 @@ mod tests {
                 }),
                 refuse_reasoning: false,
                 efforts: Mutex::new(Vec::new()),
+                finished: false,
+                renames: Mutex::new(Vec::new()),
                 reload_error: false,
             })
         }
@@ -1353,6 +1570,13 @@ mod tests {
 
         fn efforts(&self) -> Vec<Option<String>> {
             self.efforts
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn renames(&self) -> Vec<String> {
+            self.renames
                 .lock()
                 .expect("the record is not poisoned")
                 .clone()
@@ -1389,6 +1613,19 @@ mod tests {
             self.posture.clone()
         }
 
+        // A session that will not take a model is one whose log will not take a
+        // record, so it refuses a name for the same reason.
+        async fn rename(&self, title: &str) -> Result<()> {
+            if self.refuse {
+                return Err(Error::Other("the session log could not be written".into()));
+            }
+            self.renames
+                .lock()
+                .expect("the record is not poisoned")
+                .push(title.to_owned());
+            Ok(())
+        }
+
         fn model(&self) -> String {
             self.current
                 .as_ref()
@@ -1401,7 +1638,14 @@ mod tests {
         // state every surface opens in: it has committed no `session.created`
         // yet, so the log names no model. What it would ask is still a fact.
         async fn snapshot(&self) -> Result<SessionSnapshot> {
-            Ok(SessionSnapshot::default())
+            let mut snapshot = SessionSnapshot::default();
+            if self.finished {
+                snapshot.turns.push(servo_agent_sdk::TurnRecord {
+                    turn_id: TurnId::new("turn_1"),
+                    reason: Some(TurnReason::Completed),
+                });
+            }
+            Ok(snapshot)
         }
 
         async fn interrupt(&self) -> Result<()> {
@@ -1516,6 +1760,9 @@ mod tests {
         created: Mutex<Vec<CreateOpts>>,
         resumed: Mutex<Vec<ResumeTarget>>,
         models: Vec<String>,
+        forked: Mutex<Vec<ForkOpts>>,
+        /// What a fork answers with when it fails; `None` forks.
+        fork_fails: Option<String>,
     }
 
     /// What a manager's next call hands back.
@@ -1568,7 +1815,16 @@ mod tests {
                 created: Mutex::new(Vec::new()),
                 resumed: Mutex::new(Vec::new()),
                 models: Vec::new(),
+                forked: Mutex::new(Vec::new()),
+                fork_fails: None,
             }
+        }
+
+        fn forked(&self) -> Vec<ForkOpts> {
+            self.forked
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
         }
 
         fn created(&self) -> Vec<CreateOpts> {
@@ -1633,6 +1889,29 @@ mod tests {
             self.models.clone()
         }
 
+        async fn fork(&self, opts: ForkOpts) -> Result<servo_agent_sdk::Forked> {
+            self.forked
+                .lock()
+                .expect("the record is not poisoned")
+                .push(opts.clone());
+            if let Some(error) = &self.fork_fails {
+                return Err(Error::Other(error.clone()));
+            }
+            Ok(servo_agent_sdk::Forked {
+                id: SessionId::new("forked"),
+                from: servo_agent_sdk::ForkedFrom {
+                    session_id: SessionId::new(opts.source),
+                    turn: opts.turn.unwrap_or(2),
+                    seq: 9,
+                },
+                reason: if opts.turn == Some(1) {
+                    TurnReason::Interrupted
+                } else {
+                    TurnReason::Completed
+                },
+            })
+        }
+
         async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
             Ok(())
         }
@@ -1651,6 +1930,7 @@ mod tests {
             api: "test".to_owned(),
             parent_id: None,
             depth: 0,
+            forked_from: None,
             status: servo_agent_sdk::SessionStatus::Idle,
             servo_version: "0.1.0".to_owned(),
         }
@@ -1958,6 +2238,8 @@ mod tests {
             vec![
                 "/new",
                 "/resume",
+                "/fork",
+                "/rename",
                 "/model",
                 "/sandbox",
                 "/permissions",
@@ -2340,6 +2622,295 @@ mod tests {
             vec!["no startup hook was run".to_owned()],
             "what went wrong starting it is said before it is shown"
         );
+    }
+
+    /// `/fork` copies this session at its latest finished turn, opens the copy,
+    /// and shows it, saying how to come back to the source.
+    #[tokio::test]
+    async fn a_fork_is_made_opened_and_shown() {
+        let manager = Arc::new(Manager::opening(&["a plugin had something to say"]));
+        let surface = Said::over(manager.clone());
+        let commands = builtins();
+        let command = named(&commands, "fork").expect("`/fork` is a command");
+
+        command
+            .run("", &surface, Fake::worked())
+            .await
+            .expect("a fork is not an error");
+
+        assert_eq!(manager.forked(), vec![ForkOpts::new("fake")]);
+        assert_eq!(
+            manager.resumed(),
+            vec![ResumeTarget::Id("forked".to_owned())],
+            "the fork is what is opened"
+        );
+        assert_eq!(surface.switched(), vec!["fake".to_owned()]);
+        assert_eq!(
+            surface.said(),
+            vec![
+                "a plugin had something to say".to_owned(),
+                "Forked `fake` at turn 2 into `forked`; `/resume fake` goes back to the source"
+                    .to_owned(),
+            ]
+        );
+    }
+
+    /// `/rename` names the session with what follows it, trimmed, and says so.
+    #[tokio::test]
+    async fn a_session_is_renamed_with_the_words_after_the_command() {
+        let surface = Said::over(Arc::new(Manager::opening(&[])));
+        let commands = builtins();
+        let command = named(&commands, "rename").expect("`/rename` is a command");
+        let session = Fake::ready();
+
+        command
+            .run("  parser rewrite ", &surface, session.clone())
+            .await
+            .expect("a rename is not an error");
+
+        assert_eq!(session.renames(), vec!["parser rewrite".to_owned()]);
+        assert_eq!(
+            surface.said(),
+            vec!["The session is now named `parser rewrite`".to_owned()]
+        );
+        assert!(surface.switched().is_empty(), "a rename keeps the session");
+    }
+
+    /// A name is a record, not a turn: it does not wait for the one that runs.
+    #[tokio::test]
+    async fn a_session_is_renamed_while_a_turn_is_running() {
+        let surface = Said::over(Arc::new(Manager::opening(&[])));
+        let commands = builtins();
+        let command = named(&commands, "rename").expect("`/rename` is a command");
+        let session = Fake::mid_turn();
+
+        command
+            .run("mid turn", &surface, session.clone())
+            .await
+            .expect("a rename is not an error");
+
+        assert_eq!(session.renames(), vec!["mid turn".to_owned()]);
+    }
+
+    /// Nothing after the command is a usage line, and nothing is renamed.
+    #[tokio::test]
+    async fn rename_with_no_name_says_how_it_is_used() {
+        let surface = Said::over(Arc::new(Manager::opening(&[])));
+        let commands = builtins();
+        let command = named(&commands, "rename").expect("`/rename` is a command");
+        let session = Fake::ready();
+
+        for args in ["", "   "] {
+            command
+                .run(args, &surface, session.clone())
+                .await
+                .expect("a missing name is not an error");
+        }
+
+        assert!(session.renames().is_empty());
+        assert_eq!(
+            surface.said(),
+            vec!["`/rename` takes the name to give this session: `/rename <name>`".to_owned(); 2]
+        );
+    }
+
+    /// A refusal is the person's to hear, with the reason the session gave.
+    #[tokio::test]
+    async fn a_name_the_session_refuses_is_reported_with_its_reason() {
+        let surface = Said::over(Arc::new(Manager::opening(&[])));
+        let commands = builtins();
+        let command = named(&commands, "rename").expect("`/rename` is a command");
+
+        command
+            .run("a name", &surface, Fake::refusing())
+            .await
+            .expect("a refusal is not an error");
+
+        assert_eq!(
+            surface.said(),
+            vec![
+                "The session could not be renamed: the session log could not be written".to_owned()
+            ]
+        );
+    }
+
+    /// A turn named on the line is the turn the fork ends on, and a turn that
+    /// did not simply complete is said to have ended the way it did.
+    #[tokio::test]
+    async fn a_fork_at_a_named_turn_says_how_that_turn_ended() {
+        let manager = Arc::new(Manager::opening(&[]));
+        let surface = Said::over(manager.clone());
+        let commands = builtins();
+        let command = named(&commands, "fork").expect("`/fork` is a command");
+
+        command
+            .run(" 1 ", &surface, Fake::worked())
+            .await
+            .expect("a fork is not an error");
+
+        assert_eq!(manager.forked(), vec![ForkOpts::new("fake").at(1)]);
+        assert_eq!(
+            surface.said(),
+            vec![
+                "Forked `fake` at turn 1 (interrupted) into `forked`; `/resume fake` goes back to the source"
+                    .to_owned()
+            ]
+        );
+    }
+
+    /// What `/fork` cannot do is said in the transcript, and nothing is forked or
+    /// switched to: a line that is not a turn, a session in the middle of one, and
+    /// a session with no finished turn.
+    #[tokio::test]
+    async fn a_fork_that_cannot_be_made_here_says_why() {
+        let commands = builtins();
+        let command = named(&commands, "fork").expect("`/fork` is a command");
+        let usage = "`/fork` takes a turn counted from 1, or nothing for the latest finished turn";
+        let cases: [(&str, Arc<Fake>, &str); 4] = [
+            ("two", Fake::worked(), usage),
+            ("0", Fake::worked(), usage),
+            (
+                "",
+                Fake::mid_turn(),
+                "This session is running a turn; interrupt it with Esc, then fork",
+            ),
+            (
+                "",
+                Fake::ready(),
+                "This session has no finished turn to fork",
+            ),
+        ];
+        for (args, session, said) in cases {
+            let manager = Arc::new(Manager::opening(&[]));
+            let surface = Said::over(manager.clone());
+            command
+                .run(args, &surface, session)
+                .await
+                .expect("a refusal is not an error");
+            assert_eq!(surface.said(), vec![said.to_owned()], "{args:?}");
+            assert!(manager.forked().is_empty(), "{args:?}");
+            assert!(surface.switched().is_empty(), "{args:?}");
+        }
+    }
+
+    /// A refused fork is the command's error, and a fork the manager made but
+    /// could not open is still named, so it is not lost behind the failure.
+    #[tokio::test]
+    async fn a_fork_the_store_refuses_or_cannot_open_is_reported() {
+        let commands = builtins();
+        let command = named(&commands, "fork").expect("`/fork` is a command");
+
+        let refusing = Arc::new(Manager {
+            fork_fails: Some("cannot fork fake: turn 3 has not finished".to_owned()),
+            ..Manager::empty()
+        });
+        let surface = Said::over(refusing.clone());
+        let error = command
+            .run("3", &surface, Fake::worked())
+            .await
+            .expect_err("a refused fork is an error");
+        assert!(
+            format!("{error}").contains("turn 3 has not finished"),
+            "{error}"
+        );
+        assert!(refusing.resumed().is_empty());
+        assert!(surface.switched().is_empty());
+
+        let unopened = Arc::new(Manager::failing(Error::Other("the disk is full".into())));
+        let surface = Said::over(unopened.clone());
+        command
+            .run("", &surface, Fake::worked())
+            .await
+            .expect("the fork was made");
+        assert_eq!(
+            surface.said(),
+            vec![
+                "Forked `fake` at turn 2 into `forked`, but it could not be opened: the disk is full"
+                    .to_owned()
+            ]
+        );
+        assert!(surface.switched().is_empty());
+    }
+
+    /// A working directory that is gone fails the resume that follows the fork, and
+    /// by then the fork is stored with nothing said about it: it is read first, so
+    /// nothing is made. The test changes the process's directory, which is only its
+    /// own because the suite runs each test in a process of its own.
+    #[tokio::test]
+    async fn a_working_directory_that_is_gone_makes_no_fork() {
+        let gone = std::env::temp_dir().join(format!("servo-fork-cwd-{}", std::process::id()));
+        std::fs::create_dir_all(&gone).expect("a directory");
+        std::env::set_current_dir(&gone).expect("move into it");
+        std::fs::remove_dir(&gone).expect("remove it");
+        let manager = Arc::new(Manager::opening(&[]));
+        let surface = Said::over(manager.clone());
+        let commands = builtins();
+        let command = named(&commands, "fork").expect("`/fork` is a command");
+
+        let result = command.run("", &surface, Fake::worked()).await;
+
+        assert!(result.is_err(), "the command reports it cannot start");
+        assert!(manager.forked().is_empty(), "no fork was made");
+        assert!(manager.resumed().is_empty());
+    }
+
+    /// A long title is cut apart from the mark, so a fork of a session with a long
+    /// title still says it is one in the room an 80-column picker gives a label.
+    #[test]
+    fn a_long_title_is_cut_before_the_fork_mark_and_not_through_it() {
+        let long = "write the whole parser again from the grammar up, lazily, in one pass";
+        let mut fork = meta("01ARZ3NDEKTSV4RRFFQ69G5FAW", Some(long));
+        fork.forked_from = Some(servo_agent_sdk::ForkedFrom {
+            session_id: SessionId::new("01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+            turn: 1,
+            seq: 10,
+        });
+
+        let label = pick_label(&fork);
+
+        assert!(label.ends_with(" (forked)"), "{label}");
+        assert!(
+            label.contains('…'),
+            "the title gave up its own end: {label}"
+        );
+        assert!(crate::list::cells(&label) <= 48, "{label}");
+
+        let source = pick_label(&meta("01ARZ3NDEKTSV4RRFFQ69G5FAV", Some(long)));
+        assert_eq!(
+            source, long,
+            "a session that is not a fork keeps its whole title"
+        );
+        assert_eq!(
+            pick_label(&meta("a", None)),
+            "Untitled session",
+            "and one with no title is still named"
+        );
+    }
+
+    /// A short title is not cut, and the mark follows it.
+    #[test]
+    fn a_short_title_keeps_all_of_itself_before_the_fork_mark() {
+        let mut fork = meta("a", Some("a title"));
+        fork.forked_from = Some(servo_agent_sdk::ForkedFrom {
+            session_id: SessionId::new("b"),
+            turn: 1,
+            seq: 1,
+        });
+        assert_eq!(pick_label(&fork), "a title (forked)");
+    }
+
+    #[test]
+    fn a_fork_is_listed_as_forked() {
+        let mut fork = meta("01ARZ3NDEKTSV4RRFFQ69G5FAW", Some("a title"));
+        fork.forked_from = Some(servo_agent_sdk::ForkedFrom {
+            session_id: SessionId::new("01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+            turn: 4,
+            seq: 30,
+        });
+        assert_eq!(lineage(&fork).as_deref(), Some("(forked)"));
+        assert_eq!(lineage(&meta("a", None)), None);
+        assert_eq!(ended(TurnReason::Error), " (ended in an error)");
+        assert_eq!(ended(TurnReason::Stopped), " (stopped by a plugin)");
     }
 
     /// A session that could not be started is the person's to hear: nothing is

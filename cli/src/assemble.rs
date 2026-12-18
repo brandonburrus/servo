@@ -655,6 +655,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     }
     session.set_session_handle(hosted_handle.clone());
     session.share_identity(&identity);
+    session.set_auto_title(prepared.config.session.auto_title);
     session.set_context_policy(prepared.plugins.context_policy());
     let installed = Arc::new(Mutex::new(Installed::of(&prepared)));
     session.set_refresher(Arc::new(CliRefresher {
@@ -1143,6 +1144,7 @@ pub(crate) mod tests {
             system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("00"),
             system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:00"),
             reasoning_effort: None,
+            forked_from: None,
         }
     }
 

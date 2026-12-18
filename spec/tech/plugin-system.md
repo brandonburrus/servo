@@ -293,6 +293,10 @@ pub trait SessionManager: Send + Sync + 'static {
     async fn resume(&self, opts: ResumeOpts) -> Result<Opened>;
     async fn list(&self, filter: ListFilter) -> Result<Listing>;
     fn models(&self) -> Vec<String>;       // `provider/model`, for `/model`
+    /// Copy a stored session up to a finished turn into a new stored session.
+    /// The source is read without its lock; the fork is not opened. Defaults
+    /// to `Invalid` for a manager with no store.
+    async fn fork(&self, opts: ForkOpts) -> Result<Forked>;
     /// The presentation settings of the workspace at `cwd`; switching to a
     /// session in another workspace applies that destination's config.
     fn presentation(&self, cwd: &Path) -> Presentation;
@@ -346,6 +350,8 @@ pub struct ResumeOpts {
     pub model: Option<String>,
 }
 pub struct ListFilter { pub cwd: Option<PathBuf>, pub limit: Option<usize> }
+pub struct ForkOpts { pub source: String, pub turn: Option<u32> }   // id or prefix; turn from 1, None = latest finished
+pub struct Forked { pub id: SessionId, pub from: ForkedFrom, pub reason: TurnReason }
 
 #[async_trait]
 pub trait SessionHandle: Send + Sync {
@@ -376,6 +382,10 @@ pub trait SessionHandle: Send + Sync {
     /// Commit a `context.edit`; refused when it names no held message or a summary
     /// has no text. Defaults to an error.
     async fn edit_context(&self, edit: ContextEdit) -> Result<()>;
+    /// Commit a `session.renamed`; refused for a name that is empty or holds a control
+    /// character, and for a session whose log has no `session.created` yet. Defaults
+    /// to an error.
+    async fn rename(&self, title: &str) -> Result<()>;
 
     // Approvals: who answers, and the answer to one pending request.
     fn approval_report(&self) -> Option<ApprovalReport>;            // default: None
@@ -440,6 +450,7 @@ pub struct ForkSpec {
 - **Only a driven session answers approvals.** `approval_report` says whether a person is asked and what the headless policy is, and `resolve_approval` answers the request it names while the asking turn waits; a request that is not pending, already answered, or given `allow_once` with no narrow grant on offer is refused. The handle a hosted command receives keeps the defaults, so a command cannot approve its own rerun.
 - **`reasoning` and `set_reasoning` mirror `set_model`.** `reasoning` reports the effort the next turn carries (the stored override or the model's configured default, absent for no control) and the configured supported levels. `set_reasoning(Some(level))` parses the level, refuses one the model does not declare or the encoder does not accept, and remembers it for the current provider/model; `set_reasoning(None)` clears the override and forgets that model's level. A change applies between turns and commits `reasoning.changed` after validation — before the first turn it updates the pending session identity instead — and selecting a level never changes the transcript. Both methods are defaulted: a log-stub or test handle reports an empty `ReasoningInfo` and refuses `set_reasoning` with `Invalid` ("this session handle cannot change reasoning effort").
 - **`context` and `edit_context` read and change what the model is shown.** The session that owns the transcript is blocked on the command that is running, so it cannot be asked: it publishes the messages an edit can name (id, `user` or `assistant`, and the bytes the message and the results of its calls add), the input tokens the last reply reported, and the model's limit into a cell its handle shares, and refreshes it before each call runs and when a turn ends. The handle a command runs with and the handle a frontend drives (which delegates to it) implement both; a child's handle does not, and answers with the default error. `context` adds the edits the log holds. `edit_context` checks the edit against what the session published, commits `context.edit`, and reports a log that could not take it; the next request carries an accepted edit. The input tokens are known only after a reply has landed: a resumed session reports none until its first reply.
+- **`rename` names the session without driving it.** It commits a `session.renamed` through the handle the session hosts, as `edit_context` commits an edit, so it does not wait for the turn that is running and works while one runs. The name crosses the session's redaction boundary like a message does, then is trimmed and cut to the title length; an empty name or one with a control character is refused, and so is a session that has not started, because its first record would be a rename ahead of `session.created`. A child's handle answers with the default error.
 - **`context_text` reads messages as text.** `context_text(ids)` renders the named messages in transcript order as `[<id> <role>]` blocks, with an assistant message followed by `called <tool>: <arguments>` and `result: <output>` lines, each piece shortened to 4000 characters; an id the session does not hold is refused. The session publishes a copy of its transcript, extended by what it appended, into the same cell as the sizes, so a plugin that summarizes reads it without asking the session.
 - **`ChildSpec` can ask a model role.** `model_role` is `Default` or `Summarizer`; with no `model` named, the child runs on the role's model from its own config (`model.summarizer`, which falls back to the default role). A role on a provider other than the child's own is prepared without the default-only `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` overrides, so it keeps its provider's endpoint and key source, the way `Config::endpoint_for_role` resolves it, and the parent's log records a role other than the default in `child.spawned{spec}`.
 - **`reload` is explicit and all-or-nothing (`S131`).** A host `SessionRefresher` re-reads config/environment and builds a fresh `PluginSet`, re-rendered prompt, hooks, command table, slash commands, provider, executor, and context policy while keeping the session's current model/provider selector. The stored reasoning effort override is kept while the refreshed model declares it, otherwise the same `session.reloaded` record clears it (`reasoning_effort_cleared`), so the reload and the withdrawal are one write; a refreshed provider that cannot carry the resulting level refuses the reload. The refresh is refused while a turn or hosted command is active. Before anything swaps, prompt bytes are stored, replacement shims are prepared, and (for a started session) `session.reloaded{system_prompt_sha256, system_prompt_blob, plugins, api, executor, reasoning_effort_cleared?}` is committed; a failure at any step rolls back prepared commands and leaves the old prompt, plugins, hooks, commands, provider, executor, and policy untouched. The active frontend stays, and `FrontendServices::replace_slash_commands` installs the rebuilt list for later input while a running command keeps its own `Arc`. A newly created dispatcher is bound and shimmed during preparation but accepts only after the commit; a failed commit removes its socket and shims. Command admission, on an existing dispatcher or a new one, opens last, once the new redaction boundary and what children inherit are installed. `ReloadReport::warnings` carries what a start on the reloaded config would have warned about (plugin warnings, the prompt budget, shadowed command names, an ignored `extra_body.reasoning_effort`) and what the reload changed under the session: a cleared effort level, and a changed sandbox executor or network policy, naming old and new as the executors report them. They are report only: a warning never refuses a reload.
