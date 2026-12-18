@@ -33,6 +33,10 @@
   `Config::resolve_role` give a summarizer on another provider its own endpoint and
   key instead of the default role's overrides.
 
+- Corrected the roadmap IDs in the unsupported `messages` api hint: it named `F13`/`S361`
+  (secrets and the planned `/provider` command) where the Anthropic Messages provider is
+  `F9`/`S23`, in the error text, `providers.md`, and `config.md`.
+
 - `/compact` can be cancelled: `SlashCommand::cancellable` (default `false`) lets a person
   cancel a slow command with Esc or Ctrl-C, the terminal surface races such a command
   against a wait that keeps drawing and drops it on a cancel (which stops the summarizer
