@@ -1,14 +1,32 @@
-//! The meter: a one-line reading of how full the context is, appended to tool
-//! results so the model sees the window fill without having to ask.
+//! The meter: a one-line reading of how full the context is, appended to a tool
+//! result when the context first reaches each 10% step from 50% up, so the model
+//! hears about a filling window without being told on every call.
 
 use async_trait::async_trait;
 use servo_agent_sdk::{Hook, HookEvent, HookOutcome, HookPoint, Result, SessionCtx};
 
-/// What the plugin keeps for a session: the input tokens the last reply reported.
-#[derive(Debug, Default)]
-struct Reading(Option<u64>);
+/// The first percentage the meter speaks at, and the width of each step after it.
+const FIRST_STEP: u64 = 50;
+const STEP: u64 = 10;
 
-/// Remembers the input tokens each reply reports.
+/// What the plugin keeps for a session.
+#[derive(Debug, Default)]
+struct Reading {
+    /// How full the window was at the last reply that reported usage, in whole
+    /// percent. `None` until a reply has reported usage against a known window.
+    percent: Option<u64>,
+    /// The highest step the model has been told about since the context last
+    /// fell below it.
+    announced: Option<u64>,
+}
+
+/// The step a percentage sits in: 50 for 50 to 59, 60 for 60 to 69, and so on.
+/// Below the first step there is none.
+fn step_of(percent: u64) -> Option<u64> {
+    (percent >= FIRST_STEP).then(|| percent / STEP * STEP)
+}
+
+/// Remembers how full each reply left the window.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RecordUsage;
 
@@ -22,9 +40,20 @@ impl Hook for RecordUsage {
         if let HookEvent::ModelResponse { reply } = event {
             // A provider that reports no usage says zero, which is not a context
             // of zero tokens: keep what the last honest reply said instead.
-            if reply.usage.input_tokens > 0 {
+            let used = reply.usage.input_tokens;
+            // No window, no percentage: `context usage` says the window is unset.
+            if let Some(window) = ctx.context_window().filter(|window| *window > 0)
+                && used > 0
+            {
+                let percent = used.saturating_mul(100) / window;
                 ctx.with_state(|reading: &mut Reading| {
-                    reading.0 = Some(reply.usage.input_tokens);
+                    reading.percent = Some(percent);
+                    // A fall re-arms the meter: dropping below a step it already
+                    // announced means the next climb past it is news again.
+                    let step = step_of(percent);
+                    if step < reading.announced {
+                        reading.announced = step;
+                    }
                 });
             }
         }
@@ -32,7 +61,8 @@ impl Hook for RecordUsage {
     }
 }
 
-/// Appends `[context: used/limit]` to a tool result.
+/// Appends `[context N%]` to a tool result when the window first reaches a new
+/// step of 10% from 50% up.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct MeterLine;
 
@@ -56,17 +86,22 @@ impl Hook for MeterLine {
         if output.binary {
             return Ok(HookOutcome::Continue);
         }
-        let Some(used) = ctx.with_state(|reading: &mut Reading| reading.0) else {
+        let Some(percent) = ctx.with_state(|reading: &mut Reading| {
+            let percent = reading.percent?;
+            let step = step_of(percent)?;
+            if reading.announced.is_some_and(|announced| announced >= step) {
+                return None;
+            }
+            reading.announced = Some(step);
+            Some(percent)
+        }) else {
             return Ok(HookOutcome::Continue);
         };
-        let limit = ctx
-            .context_window()
-            .map_or_else(|| "?".to_owned(), |window| window.to_string());
         let mut text = std::mem::take(&mut output.text);
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
-        text.push_str(&format!("[context: {used}/{limit}]"));
+        text.push_str(&format!("[context {percent}%]"));
         output.set_text(text);
         Ok(HookOutcome::Continue)
     }
@@ -135,31 +170,113 @@ mod tests {
         output
     }
 
-    #[tokio::test]
-    async fn a_result_carries_the_tokens_the_last_reply_reported_against_the_window() {
+    /// A session on an 8000 token window, so a reply's tokens read as percent / 100 * 8000.
+    fn session() -> SessionState {
         let state = SessionState::new();
         state.set_context_window(Some(8000));
+        state
+    }
+
+    #[tokio::test]
+    async fn a_result_stays_clean_below_half_the_window() {
+        let state = session();
         let ctx = ctx(&state);
-        reply(&ctx, 900).await;
+        reply(&ctx, 3999).await;
+
+        assert_eq!(metered(&ctx, output("hi")).await.text, "hi");
+    }
+
+    #[tokio::test]
+    async fn the_meter_first_speaks_at_half_the_window_as_a_percentage() {
+        let state = session();
+        let ctx = ctx(&state);
+        reply(&ctx, 4000).await;
 
         let after = metered(&ctx, output("hi")).await;
 
-        assert_eq!(after.text, "hi\n[context: 900/8000]");
+        assert_eq!(after.text, "hi\n[context 50%]");
         assert_eq!(after.output_lines, 2, "the counts follow the text");
     }
 
     #[tokio::test]
-    async fn the_newest_reply_is_the_one_measured() {
-        let state = SessionState::new();
-        state.set_context_window(Some(8000));
+    async fn a_step_is_announced_once_however_many_results_follow() {
+        let state = session();
         let ctx = ctx(&state);
-        reply(&ctx, 900).await;
-        reply(&ctx, 1500).await;
+        reply(&ctx, 4400).await;
 
+        assert_eq!(metered(&ctx, output("a")).await.text, "a\n[context 55%]");
+        assert_eq!(metered(&ctx, output("b")).await.text, "b");
+
+        reply(&ctx, 4700).await;
         assert_eq!(
-            metered(&ctx, output("hi")).await.text,
-            "hi\n[context: 1500/8000]"
+            metered(&ctx, output("c")).await.text,
+            "c",
+            "58% is still the 50% step"
         );
+    }
+
+    #[tokio::test]
+    async fn crossing_into_the_next_step_reports_the_actual_percentage() {
+        let state = session();
+        let ctx = ctx(&state);
+        reply(&ctx, 4000).await;
+        metered(&ctx, output("a")).await;
+        reply(&ctx, 5040).await;
+
+        assert_eq!(metered(&ctx, output("b")).await.text, "b\n[context 63%]");
+    }
+
+    #[tokio::test]
+    async fn jumping_over_steps_announces_once_at_the_percentage_reached() {
+        let state = session();
+        let ctx = ctx(&state);
+        reply(&ctx, 3000).await;
+        assert_eq!(metered(&ctx, output("a")).await.text, "a");
+        reply(&ctx, 6600).await;
+
+        assert_eq!(metered(&ctx, output("b")).await.text, "b\n[context 82%]");
+        assert_eq!(metered(&ctx, output("c")).await.text, "c");
+    }
+
+    #[tokio::test]
+    async fn falling_below_half_lets_the_meter_speak_again_on_the_way_back_up() {
+        let state = session();
+        let ctx = ctx(&state);
+        reply(&ctx, 6800).await;
+        assert_eq!(metered(&ctx, output("a")).await.text, "a\n[context 85%]");
+        reply(&ctx, 2000).await;
+        assert_eq!(metered(&ctx, output("b")).await.text, "b");
+        reply(&ctx, 4400).await;
+
+        assert_eq!(metered(&ctx, output("c")).await.text, "c\n[context 55%]");
+    }
+
+    #[tokio::test]
+    async fn falling_within_the_band_waits_for_the_next_step_up() {
+        let state = session();
+        let ctx = ctx(&state);
+        reply(&ctx, 6800).await;
+        metered(&ctx, output("a")).await;
+        reply(&ctx, 5000).await;
+        assert_eq!(metered(&ctx, output("b")).await.text, "b", "62% was a fall");
+        reply(&ctx, 5200).await;
+        assert_eq!(
+            metered(&ctx, output("c")).await.text,
+            "c",
+            "65% is the same step"
+        );
+        reply(&ctx, 5700).await;
+
+        assert_eq!(metered(&ctx, output("d")).await.text, "d\n[context 71%]");
+    }
+
+    #[tokio::test]
+    async fn a_context_past_the_window_reports_more_than_a_hundred_percent() {
+        let state = session();
+        let ctx = ctx(&state);
+        reply(&ctx, 8320).await;
+
+        assert_eq!(metered(&ctx, output("hi")).await.text, "hi\n[context 104%]");
     }
 
     #[tokio::test]
@@ -167,31 +284,28 @@ mod tests {
         let state = SessionState::new();
         state.set_context_window(Some(10));
         let ctx = ctx(&state);
-        reply(&ctx, 4).await;
+        reply(&ctx, 6).await;
 
         assert_eq!(
             metered(&ctx, output("hi\n")).await.text,
-            "hi\n[context: 4/10]"
+            "hi\n[context 60%]"
         );
-        assert_eq!(metered(&ctx, output("")).await.text, "[context: 4/10]");
+        reply(&ctx, 7).await;
+        assert_eq!(metered(&ctx, output("")).await.text, "[context 70%]");
     }
 
     #[tokio::test]
-    async fn an_unset_window_shows_the_tokens_and_a_question_mark() {
+    async fn an_unset_window_has_no_percentage_to_show() {
         let state = SessionState::new();
         let ctx = ctx(&state);
-        reply(&ctx, 900).await;
+        reply(&ctx, 900_000).await;
 
-        assert_eq!(
-            metered(&ctx, output("hi")).await.text,
-            "hi\n[context: 900/?]"
-        );
+        assert_eq!(metered(&ctx, output("hi")).await.text, "hi");
     }
 
     #[tokio::test]
     async fn nothing_is_added_before_a_reply_has_reported_its_usage() {
-        let state = SessionState::new();
-        state.set_context_window(Some(8000));
+        let state = session();
         let ctx = ctx(&state);
 
         assert_eq!(metered(&ctx, output("hi")).await.text, "hi");
@@ -205,11 +319,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bytes_that_are_not_text_are_left_alone() {
-        let state = SessionState::new();
-        state.set_context_window(Some(8000));
+    async fn a_reply_that_reports_no_usage_keeps_the_last_honest_reading() {
+        let state = session();
         let ctx = ctx(&state);
-        reply(&ctx, 900).await;
+        reply(&ctx, 4400).await;
+        reply(&ctx, 0).await;
+
+        assert_eq!(metered(&ctx, output("hi")).await.text, "hi\n[context 55%]");
+    }
+
+    #[tokio::test]
+    async fn bytes_that_are_not_text_are_left_alone() {
+        let state = session();
+        let ctx = ctx(&state);
+        reply(&ctx, 4400).await;
         let mut binary = output("<binary output, 900 bytes>");
         binary.binary = true;
 
@@ -221,11 +344,9 @@ mod tests {
 
     #[tokio::test]
     async fn one_sessions_reading_is_not_anothers() {
-        let first = SessionState::new();
-        let second = SessionState::new();
-        first.set_context_window(Some(8000));
-        second.set_context_window(Some(8000));
-        reply(&ctx(&first), 900).await;
+        let first = session();
+        let second = session();
+        reply(&ctx(&first), 4400).await;
 
         assert_eq!(
             metered(&ctx(&second), output("hi")).await.text,

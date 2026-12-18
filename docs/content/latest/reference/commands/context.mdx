@@ -109,7 +109,8 @@ whole transcript.
 
 - [Context plugin](/reference/built-in-plugins/context/) and its
   [meter](/reference/built-in-plugins/context/#the-meter), which appends
-  `[context: used/limit]` to tool results
+  `[context 63%]` to a tool result when the window first reaches 50%, and again at
+  each 10% step
 - [`/compact`](/reference/slash-commands/compact/), which summarizes the older
   conversation in one step with a summarizer model and commits the same
   `context.edit` event

@@ -11,7 +11,7 @@ reply:
           description: "Try the context command"
   - assert:
       last_tool_result: "no context command"
-      body_not: "\\[context: "
+      body_not: "\\[context [0-9]"
     text: "there is no context command"
 actions:
   - run: ["plugin", "disable", "context", "--json"]

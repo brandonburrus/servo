@@ -80,8 +80,8 @@ request carries an accepted edit.
 
 The model's context window is `providers.<name>.models.<id>.context_window`, a
 positive whole number of tokens, user-only like the other model-profile keys. There
-is no built-in guess: an unset window is unknown, and the meter and `context usage`
-say so. Hooks read it through the session context, so a model switch or a reload
+is no built-in guess: an unset window is unknown, so the meter (a percentage) stays
+silent and `context usage` says the window is not set. Hooks read it through the session context, so a model switch or a reload
 changes what the meter measures against.
 
 ## Alternatives Considered

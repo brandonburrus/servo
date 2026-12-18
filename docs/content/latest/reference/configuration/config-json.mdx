@@ -145,7 +145,7 @@ plugins can register more `api` factories.
 
 ### Context window
 
-`models.<id>.context_window` is the model's context window as a positive whole number of tokens, for example `200000`. The `context` plugin's `context usage` and the meter on tool results measure the session against it. When it is unset the window is unknown and Servo says so rather than guessing; zero, a negative or fractional number, and a non-number are refused at load. It follows the model: a `/model` switch or a `/reload` measures against the new model's value.
+`models.<id>.context_window` is the model's context window as a positive whole number of tokens, for example `200000`. The `context` plugin's `context usage` and the percentage meter on tool results measure the session against it. When it is unset the window is unknown and Servo says so rather than guessing; zero, a negative or fractional number, and a non-number are refused at load. It follows the model: a `/model` switch or a `/reload` measures against the new model's value.
 
 When it is unset, Servo uses the model's window from the [models.dev](https://models.dev) catalog if it has one cached. A background task refreshes the cache at most once a day into `<servo home>/cache/models-dev.json`; it never delays or fails a turn, and what it fetches is read by the next session. Offline, the last cache is used, and a model the cache does not list has an unknown window. Set `SERVO_MODELS_DEV_URL` to another catalog URL, or empty to turn the fetch off. A `context_window` in config always wins.
 

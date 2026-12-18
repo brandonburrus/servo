@@ -1,0 +1,35 @@
+# The meter through the real binary. The mock reports one prompt token per
+# request, so a window of two tokens is 50% full after the first reply: the first
+# tool result that follows carries `[context 50%]`, and the next one, still in the
+# same 10% step, carries nothing.
+reply:
+  - assert:
+      messages: 2
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo first"
+          description: "Print the first line"
+  - assert:
+      last_tool_result: "(?s)first\\n\\[context 50%\\]\\s*$"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo second"
+          description: "Print the second line"
+  - assert:
+      # Still 50% full: the model was already told, so this result ends with its
+      # own output and no meter.
+      last_tool_result: "(?s)second\\s*$"
+    text: "the meter spoke once"
+actions:
+  - run: ["run", "--json", "watch the window"]
+    write:
+      .servo/config.json: |
+        { "providers": { "mock": { "models": { "scenario": { "context_window": 2 } } } } }
+expect:
+  requests: 3
+  processes:
+    - exit: 0
+      stdout_contains:
+        - the meter spoke once

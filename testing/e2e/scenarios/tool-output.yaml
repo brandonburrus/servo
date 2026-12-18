@@ -16,4 +16,4 @@ expect:
     - exit: 0
       stdout_contains: ["the command printed a line"]
       stderr_contains:
-        - "\n$ Print a line\n> echo hi from bash\n    hi from bash\n    [context: 1/?]\n\n"
+        - "\n$ Print a line\n> echo hi from bash\n    hi from bash\n\n"

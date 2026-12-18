@@ -19,8 +19,8 @@ transcript.
   order to the messages the model is sent, both live and after a session is
   resumed, so the same log shows the model the same view.
 - A hook at `model_response` that remembers the input tokens each reply
-  reported, and a hook at `tool_after` that appends a one-line meter to tool
-  results.
+  reported, and a hook at `tool_after` that appends a one-line meter to a tool
+  result when the window reaches each 10% step from 50%.
 
 The host selects the registered context policy with the highest plugin priority,
 and falls back to the `identity` view of `core` when there is none. That is why
@@ -50,11 +50,26 @@ Each accepted edit is a `context.edit` event in the session log. See
 
 ## The meter
 
-Once a reply has reported its token usage, each text tool result ends with a line
-such as `[context: 900/8000]`: the input tokens the last request used, over the
-model's window. When the window is not configured the limit is `?`. A resumed
-session shows no meter until its first reply. The line is part of the result the
-model reads and the log records.
+A text tool result ends with a line such as `[context 63%]`: how full the model's
+window was at the last reply, in whole percent. The meter speaks the first time the
+window reaches 50% and again at each 10% step above it (60%, 70%, and so on), so
+the model hears about a filling window once per step instead of on every call. The
+line shows the percentage actually reached, so the call that crosses 60% may read
+`[context 63%]`.
+
+- A step is announced once. Later results in the same step carry nothing, and a jump
+  over several steps is announced once.
+- When the window shrinks, for example after a compaction, the meter re-arms. A fall
+  below 50% silences it, and a fall to a lower step makes the next climb past that
+  step news again.
+- Over the window it reads above 100%.
+- While the window size is unknown there is no percentage, so the meter stays
+  silent.
+- A resumed session shows no meter until its first reply, and results that are not
+  text are left alone.
+
+The line is part of the result the model reads and the log records. `context usage`
+reports exact tokens at any time.
 
 The window comes from `providers.<name>.models.<id>.context_window`, or from the
 cached models.dev catalog when that is unset. See

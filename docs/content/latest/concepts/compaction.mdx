@@ -122,13 +122,15 @@ Compaction gives up two things in exchange for room.
 
 The `context` plugin gives the model two ways to see how full the window is.
 
-- The meter. Once a reply has reported its token usage, each text tool result ends
-  with a line such as `[context: 900/8000]`: the input tokens the last request
-  used, over the model's window. The model reads it as part of the result, so it
-  can notice the window filling while it works. A new session shows no meter until
-  its first reply, and neither does the first turn after a resume.
+- The meter. A text tool result ends with a line such as `[context 63%]`: how full
+  the window was at the last reply. It appears the first time the window reaches
+  50% and again at each 10% step above that, then stays quiet until the next step,
+  so the model hears about a filling window without being told on every call. If
+  the window shrinks, for example after a compaction, the meter speaks again as it
+  climbs back. A new session shows no meter until its first reply, and neither
+  does the first turn after a resume.
 - `context usage`. The [`context`](/reference/commands/context/) command prints the
-  same figures, then one row per message: its id, role, size in bytes, and whether
+  exact tokens used against the window, then one row per message: its id, role, size in bytes, and whether
   an edit has pinned it or taken it out of view.
 
 ### Setting the context window
@@ -137,7 +139,8 @@ Both measure against the model's context window. Set
 `providers.<name>.models.<id>.context_window` in your user config, or use a model
 the [models.dev](https://models.dev) catalog lists. Servo caches that catalog in
 the background and uses it when you set nothing. If the window is still unknown,
-the meter shows `?` for the limit and `context usage` says the window is not set.
+the meter has no percentage to show and stays silent, and `context usage` says the
+window is not set.
 
 ## Editing what the model is sent
 

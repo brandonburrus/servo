@@ -10,10 +10,10 @@ use servo_agent_sdk::{
 };
 use tokio::io::AsyncWriteExt;
 
-const SUMMARY: &str = "Manage your context window, the conversation history sent to you with \
-     every request. Tool results end with a meter like `[context: 900/8000]` (tokens used out \
-     of the limit). As it nears the limit, run `context usage` to list messages by id, then \
-     drop, summarize, or pin them. Nothing is deleted; only what you are sent changes.";
+const SUMMARY: &str = "The context window is the conversation history sent to you with every \
+     request. A tool result ending in a meter like `[context 60%]` means it is that full; the \
+     meter appears at 50% and at each 10% after. Then run `context usage` to list messages by \
+     id, and drop, summarize, or pin them. Nothing is deleted.";
 
 const HELP: &str = "usage: context [usage]
        context drop <id>...
@@ -23,10 +23,11 @@ const HELP: &str = "usage: context [usage]
 
 context manages your context window: the conversation sent to you with every request,
 made up of the user's messages, your replies, and your command results. The window is
-the most the model can read at once, counted in tokens. Once a reply has reported its
-token usage, each text tool result ends with a meter line such as `[context: 900/8000]`:
-the tokens the last request used, over the window (`?` when the window is unknown). As
-the meter nears the window, trim what you no longer need.
+the most the model can read at once, counted in tokens. When the window is half full, a
+tool result ends with a meter line such as `[context 60%]`: the percent of the window the
+last request used. The meter appears the first time the window reaches 50% and again at
+each 10% step above that, and stays quiet in between and while the window size is
+unknown. As the meter rises, trim what you no longer need.
 
 usage      show the tokens the last request used, the window, and every message
            by id with its size. Bare `context` does the same.
@@ -420,14 +421,16 @@ mod tests {
         for needed in [
             "context window",
             "meter",
-            "[context: 900/8000]",
+            "[context 60%]",
             "Nothing is deleted",
+            "50%",
         ] {
             assert!(spec.summary.contains(needed), "summary lacks {needed:?}");
         }
         for needed in [
             "counted in tokens",
             "meter line",
+            "each 10% step",
             "pin",
             "drop",
             "summarize",

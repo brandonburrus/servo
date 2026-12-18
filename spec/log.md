@@ -6,7 +6,7 @@
   `context.edit` is a committed event folded onto `SessionSnapshot.edits`; the SDK's
   `core.edits` policy applies it live and after a resume; the removable
   `servo-agent-plugin-context` plugin adds `context usage|drop|summarize|pin|unpin`
-  and a `[context: used/limit]` meter on tool results; `SessionHandle::context` and
+  and a `[context <percent>%]` meter on tool results (first reached at 50%, then every 10%); `SessionHandle::context` and
   `edit_context` let a command read and edit the context; and
   `providers.<name>.models.<id>.context_window` states the model's window. Host
   context-policy selection now takes the highest manifest priority instead of
