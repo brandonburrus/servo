@@ -226,6 +226,12 @@ pub struct ModelRequest {
     /// control. Absent means the model's own default or no control at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// Whether the encoder marks this request for a provider whose prompt cache
+    /// only caches where it is told to. It is an input to the encoding, like the
+    /// effort: the session sets it from the model's `caching.mode`, and the
+    /// record of the request keeps it, so the same bytes can be built again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cache_markers: bool,
 }
 
 /// A reply the model gave, in servo's own shape: what `model.response` records,
@@ -351,6 +357,7 @@ mod tests {
             tools: Vec::new(),
             params,
             reasoning_effort: None,
+            cache_markers: false,
         };
         let body = serde_json::to_string(&request).unwrap();
         let effort = body.find("effort").unwrap();
@@ -422,6 +429,35 @@ mod tests {
         assert!(serde_json::from_value::<ReasoningEffort>(serde_json::json!("")).is_err());
     }
 
+    /// A request that asks for no markers serializes exactly as it did before the
+    /// field existed, and a record from before it reads as asking for none.
+    #[test]
+    fn cache_markers_are_absent_when_off_and_default_to_off() {
+        let mut request = ModelRequest {
+            system_prompt: "sys".to_owned(),
+            messages: vec![Message::user("hi")],
+            tools: Vec::new(),
+            params: Map::new(),
+            reasoning_effort: None,
+            cache_markers: false,
+        };
+        let json = serde_json::to_value(&request).unwrap();
+        assert!(json.get("cache_markers").is_none(), "{json}");
+        assert!(
+            !serde_json::from_value::<ModelRequest>(json)
+                .unwrap()
+                .cache_markers
+        );
+
+        request.cache_markers = true;
+        let json = serde_json::to_value(&request).unwrap();
+        assert_eq!(json["cache_markers"], true);
+        assert_eq!(
+            serde_json::from_value::<ModelRequest>(json).unwrap(),
+            request
+        );
+    }
+
     #[test]
     fn request_effort_is_optional_and_round_trips() {
         let mut request = ModelRequest {
@@ -430,6 +466,7 @@ mod tests {
             tools: Vec::new(),
             params: Map::new(),
             reasoning_effort: Some(ReasoningEffort::parse("high").unwrap()),
+            cache_markers: false,
         };
         let json = serde_json::to_value(&request).unwrap();
         assert_eq!(json["reasoning_effort"], "high");

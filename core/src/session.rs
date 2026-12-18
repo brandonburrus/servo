@@ -30,7 +30,7 @@ mod escalation;
 pub(crate) use escalation::Approvals;
 
 use crate::child::{ModelSelector, ReasoningSelector, SharedContext};
-use crate::config::ReasoningProfile;
+use crate::config::{CacheMode, ReasoningProfile};
 use crate::dispatch::{CallScope, Dispatcher};
 use crate::events::{Emitter, SinkError};
 use crate::fold::{fold, tool_result_text};
@@ -1903,6 +1903,7 @@ impl Session {
             },
             params: self.settings.params.clone(),
             reasoning_effort: self.effective_effort().cloned(),
+            cache_markers: self.settings.reasoning.caching == CacheMode::Markers,
         };
         // The ids the request cites are the session's, not the request's: they name
         // the transcript the round was built from, so a hook that changes what is
@@ -2002,6 +2003,7 @@ impl Session {
                     encoder_version: provider.encoder_version(),
                     model: settings.model.clone(),
                     reasoning_effort: request.reasoning_effort.clone(),
+                    cache_markers: request.cache_markers,
                     message_ids,
                     messages_blob,
                     tools_blob,
@@ -4569,6 +4571,91 @@ mod tests {
             .is_empty(),
             "the provider never answered"
         );
+    }
+
+    fn marked_by(profile_mode: crate::config::CacheMode) -> SessionSettings {
+        let mut set = settings(&std::env::temp_dir());
+        set.reasoning.caching = profile_mode;
+        set
+    }
+
+    fn recorded_markers(keeps: &Keeps) -> Vec<bool> {
+        committed_of(keeps, on_request)
+            .into_iter()
+            .map(|payload| match payload {
+                servo_agent_sdk::EventPayload::ModelRequest { cache_markers, .. } => cache_markers,
+                other => panic!("a request was expected: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// The mode the model's profile declares decides whether the request is marked,
+    /// and the record keeps the fact so the bytes can be built again.
+    #[tokio::test]
+    async fn a_model_declared_as_marked_is_asked_with_markers_and_the_record_says_so() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut session = session_with_settings(
+            &cwd,
+            &keeps,
+            marked_by(crate::config::CacheMode::Markers),
+            provider.clone(),
+        );
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        assert!(provider.asked()[0].cache_markers);
+        assert_eq!(recorded_markers(&keeps), [true]);
+    }
+
+    #[tokio::test]
+    async fn the_prefix_and_none_modes_ask_without_markers() {
+        for mode in [
+            crate::config::CacheMode::Prefix,
+            crate::config::CacheMode::None,
+        ] {
+            let cwd = std::env::temp_dir();
+            let keeps = Keeps::default();
+            let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+            let mut session =
+                session_with_settings(&cwd, &keeps, marked_by(mode), provider.clone());
+            session
+                .send("hello", &CancellationToken::new())
+                .await
+                .expect("the turn runs");
+            assert!(!provider.asked()[0].cache_markers, "{mode:?}");
+            assert_eq!(recorded_markers(&keeps), [false], "{mode:?}");
+        }
+    }
+
+    /// What is recorded is what was sent: a `model.request` hook that turns the
+    /// markers off leaves a record without them, or a replay would add them back.
+    #[tokio::test]
+    async fn a_hook_that_turns_markers_off_leaves_a_record_that_says_they_were_off() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut set = marked_by(crate::config::CacheMode::Markers);
+        set.hooks = vec![pointed(
+            "unmarker",
+            servo_agent_sdk::HookPoint::ModelRequest,
+            |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                let servo_agent_sdk::HookEvent::ModelRequest { request } = event else {
+                    panic!("asked at another point");
+                };
+                request.cache_markers = false;
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        )];
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        assert!(!provider.asked()[0].cache_markers);
+        assert_eq!(recorded_markers(&keeps), [false]);
     }
 
     /// A `model.request` hook that asks for a level the model declares still

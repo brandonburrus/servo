@@ -110,6 +110,43 @@ pub struct ModelCapabilities {
     pub reasoning: Option<ReasoningCapabilities>,
 }
 
+/// How an endpoint's prompt cache is fed, declared by the person who configures
+/// the endpoint and never guessed per request.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CacheMode {
+    /// The provider caches the longest shared prefix by itself: nothing extra is
+    /// sent. The default, and what every endpoint that caches automatically wants.
+    #[default]
+    Prefix,
+    /// The provider caches only where it is told to, so the encoder marks the
+    /// request with `cache_control` breakpoints.
+    Markers,
+    /// The endpoint has no prompt cache worth reasoning about: no markers, and
+    /// nothing Servo says about what a change does to a cache.
+    None,
+}
+
+impl CacheMode {
+    /// The value this mode is written as in config.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Prefix => "prefix",
+            Self::Markers => "markers",
+            Self::None => "none",
+        }
+    }
+
+    /// Every mode, in the order the config error lists them.
+    pub const ALL: [Self; 3] = [Self::Prefix, Self::Markers, Self::None];
+
+    /// The mode a config value names, or `None` for anything else.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.as_str() == value)
+    }
+}
+
 /// One configured model profile.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModelProfile {
@@ -119,14 +156,16 @@ pub struct ModelProfile {
     pub capabilities: Option<ModelCapabilities>,
     /// The model's context window in tokens.
     pub context_window: Option<u64>,
+    /// How this model's prompt cache is fed, overriding the endpoint's.
+    pub caching: Option<CacheMode>,
 }
 
-/// What the config says about one resolved model: its reasoning levels and its
-/// context window.
+/// What the config says about one resolved model: its reasoning levels, its
+/// context window, and how its prompt cache is fed.
 ///
-/// Both are read once per resolution and travel together everywhere a model is
-/// resolved (start, switch, reload, child), which is why the window rides here
-/// rather than in a second profile type.
+/// All of it is read once per resolution and travels together everywhere a model
+/// is resolved (start, switch, reload, child), which is why the window and the
+/// cache mode ride here rather than in a second profile type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReasoningProfile {
     /// Levels the model accepts, in declared order.
@@ -136,6 +175,9 @@ pub struct ReasoningProfile {
     /// The model's context window in tokens, when the config states it. There
     /// is no built-in guess: an unstated window is unknown.
     pub context_window: Option<u64>,
+    /// How the model's prompt cache is fed: the model's own setting, else its
+    /// endpoint's, else [`CacheMode::Prefix`].
+    pub caching: CacheMode,
 }
 
 impl ReasoningProfile {
@@ -191,6 +233,8 @@ pub struct ProviderConfig {
     pub capabilities: ProviderCapabilities,
     /// Per-model profiles keyed by wire model id.
     pub models: BTreeMap<String, ModelProfile>,
+    /// How this endpoint's prompt cache is fed, unless a model says otherwise.
+    pub caching: Option<CacheMode>,
 }
 
 // A header value, a body value, or a base URL may carry a session token, so the
@@ -207,6 +251,7 @@ impl fmt::Debug for ProviderConfig {
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
             .field("capabilities", &self.capabilities)
             .field("models", &self.models)
+            .field("caching", &self.caching)
             .finish()
     }
 }
@@ -222,6 +267,7 @@ impl Default for ProviderConfig {
             headers: BTreeMap::new(),
             capabilities: ProviderCapabilities::default(),
             models: BTreeMap::new(),
+            caching: None,
         }
     }
 }
@@ -680,10 +726,15 @@ impl Config {
         let context_window = profile
             .and_then(|profile| profile.context_window)
             .or_else(cataloged);
+        let caching = profile
+            .and_then(|profile| profile.caching)
+            .or(provider.caching)
+            .unwrap_or_default();
         ReasoningProfile {
             supported,
             default,
             context_window,
+            caching,
         }
     }
 
@@ -1940,6 +1991,191 @@ mod tests {
             error.problem(),
             "sets providers.openai.models.gpt-5.context_window, which only user config may set"
         );
+    }
+
+    fn caching_config(provider: serde_json::Value, model: serde_json::Value) -> Config {
+        let mut openai = json!({
+            "base_url": "https://api.openai.com/v1",
+            "api_key_env": "K",
+            "models": {"gpt-5": model}
+        });
+        for (key, value) in provider.as_object().expect("an object") {
+            openai[key] = value.clone();
+        }
+        config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {"openai": openai}
+        }))
+        .expect("loads")
+    }
+
+    fn caching_mode(config: &Config) -> CacheMode {
+        config.reasoning_profile(&config.model).caching
+    }
+
+    #[test]
+    fn a_model_with_no_caching_setting_is_fed_by_prefix() {
+        let config = caching_config(json!({}), json!({}));
+        assert_eq!(caching_mode(&config), CacheMode::Prefix);
+    }
+
+    #[test]
+    fn an_endpoint_sets_the_mode_for_its_models_and_a_model_overrides_it() {
+        let endpoint = caching_config(json!({"caching": {"mode": "markers"}}), json!({}));
+        assert_eq!(caching_mode(&endpoint), CacheMode::Markers);
+
+        let overridden = caching_config(
+            json!({"caching": {"mode": "markers"}}),
+            json!({"caching": {"mode": "none"}}),
+        );
+        assert_eq!(caching_mode(&overridden), CacheMode::None);
+
+        let model_only = caching_config(json!({}), json!({"caching": {"mode": "markers"}}));
+        assert_eq!(caching_mode(&model_only), CacheMode::Markers);
+
+        // An empty block states nothing, so the endpoint's setting stands.
+        let empty = caching_config(
+            json!({"caching": {"mode": "markers"}}),
+            json!({"caching": {}}),
+        );
+        assert_eq!(caching_mode(&empty), CacheMode::Markers);
+    }
+
+    #[test]
+    fn a_model_the_config_does_not_name_inherits_the_endpoints_mode() {
+        let config = config_from(json!({
+            "model": {"default": "openai/gpt-6"},
+            "providers": {"openai": {
+                "base_url": "https://api.openai.com/v1",
+                "api_key_env": "K",
+                "caching": {"mode": "none"},
+                "models": {"gpt-5": {"caching": {"mode": "markers"}}}
+            }}
+        }))
+        .expect("loads");
+        assert_eq!(caching_mode(&config), CacheMode::None);
+    }
+
+    #[test]
+    fn an_unknown_cache_mode_names_the_key_and_the_modes() {
+        for (provider, model, key) in [
+            (
+                json!({"caching": {"mode": "auto"}}),
+                json!({}),
+                "providers.openai.caching.mode",
+            ),
+            (
+                json!({}),
+                json!({"caching": {"mode": "Markers"}}),
+                "providers.openai.models.gpt-5.caching.mode",
+            ),
+        ] {
+            let mut openai = json!({
+                "base_url": "https://api.openai.com/v1",
+                "api_key_env": "K",
+                "models": {"gpt-5": model}
+            });
+            for (name, value) in provider.as_object().expect("an object") {
+                openai[name] = value.clone();
+            }
+            let error = config_from(json!({
+                "model": {"default": "openai/gpt-5"},
+                "providers": {"openai": openai}
+            }))
+            .expect_err("an unknown mode is refused");
+            let said = format!("{} {}", error.problem(), error.hint());
+            assert!(
+                said.contains(key) && said.contains("prefix, markers, none"),
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cache_mode_must_be_a_string() {
+        let error = config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {"openai": {
+                "base_url": "https://api.openai.com/v1",
+                "api_key_env": "K",
+                "caching": {"mode": true}
+            }}
+        }))
+        .expect_err("a boolean is not a mode");
+        assert!(
+            error.problem().contains("providers.openai.caching.mode"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn cache_rates_are_still_refused_with_a_hint_to_pricing() {
+        for (provider, model) in [
+            (json!({"caching": {"read_per_mtok": 1.0}}), json!({})),
+            (json!({}), json!({"caching": {"write_per_mtok": 1.0}})),
+        ] {
+            let mut openai = json!({
+                "base_url": "https://api.openai.com/v1",
+                "api_key_env": "K",
+                "models": {"gpt-5": model}
+            });
+            for (name, value) in provider.as_object().expect("an object") {
+                openai[name] = value.clone();
+            }
+            let error = config_from(json!({
+                "model": {"default": "openai/gpt-5"},
+                "providers": {"openai": openai}
+            }))
+            .expect_err("cache rates are not read yet");
+            assert!(
+                error.problem().contains("which this build does not read")
+                    && error.hint().contains("F12 / S31"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_project_cannot_set_a_cache_mode_on_an_endpoint_or_a_model() {
+        for (project, key) in [
+            (
+                json!({"providers": {"openai": {"caching": {"mode": "markers"}}}}),
+                "providers.openai.caching",
+            ),
+            (
+                json!({"providers": {"openai": {"models": {"gpt-5": {"caching": {"mode": "none"}}}}}}),
+                "providers.openai.models.gpt-5.caching",
+            ),
+        ] {
+            let dir = tree(&[
+                (
+                    "home/config.json",
+                    &json!({
+                        "model": {"default": "openai/gpt-5"},
+                        "providers": {"openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "K"}}
+                    })
+                    .to_string(),
+                ),
+                (".servo.json", &project.to_string()),
+            ]);
+            let sources = Sources::new(dir.path())
+                .with_user_config(dir.path().join("home/config.json"))
+                .with_env("K", "sk-test");
+            let error = load(&sources, None).expect_err("a project may not set caching");
+            assert_eq!(
+                error.problem(),
+                format!("sets {key}, which only user config may set")
+            );
+        }
+    }
+
+    #[test]
+    fn every_cache_mode_round_trips_through_its_config_value() {
+        for mode in CacheMode::ALL {
+            assert_eq!(CacheMode::parse(mode.as_str()), Some(mode));
+        }
+        assert_eq!(CacheMode::parse(""), None);
+        assert_eq!(CacheMode::default(), CacheMode::Prefix);
     }
 
     #[test]

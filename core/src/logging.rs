@@ -1624,6 +1624,7 @@ mod tests {
                 system_prompt_sha256: Sha256Hex::new("a".repeat(64)),
                 body_sha256: Sha256Hex::new("b".repeat(64)),
                 body_len: 12,
+                cache_markers: false,
             },
         );
         handle.observe(

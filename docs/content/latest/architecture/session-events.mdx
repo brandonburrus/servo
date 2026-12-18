@@ -92,7 +92,8 @@ A normal turn follows a fixed event sequence:
 2. `model.request` records the exact request recipe. It contains the provider
    and API names, encoder version, wire model ID, `message_ids` the transcript
    held, tool list reference, params, post-hook `reasoning_effort` when one is
-   asked for, prompt hash, and the encoded body's SHA-256 and length.
+   asked for, whether the request was marked for the provider's prompt cache,
+   prompt hash, and the encoded body's SHA-256 and length.
 3. The model streams `model.delta` events (while redaction is active, text and
    reasoning stream as safe redacted prefixes; tool-call id and name metadata
    is streamed as it arrives while argument fragments are buffered and emitted

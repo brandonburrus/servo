@@ -191,7 +191,7 @@ impl ReplayError {
             }
             Self::Unencodable { .. } => "the recorded inputs cannot be encoded by this build",
             Self::Mismatch { .. } => {
-                "the inputs the record carries do not reproduce its bytes: the log, the blobs, or the encoder's configured `extra_body` differ from what the request was sent with"
+                "the inputs the record carries do not reproduce its bytes: the log, the blobs, or the encoder's configured `extra_body` differ from what the request was sent with, or a newer build wrote an input this one does not know"
             }
         }
     }
@@ -322,6 +322,7 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         tools_blob,
         params,
         reasoning_effort,
+        cache_markers,
         system_prompt_sha256,
         body_sha256,
         body_len,
@@ -379,6 +380,7 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         tools,
         params: params.clone(),
         reasoning_effort: reasoning_effort.clone(),
+        cache_markers: *cache_markers,
     };
     // The one input the recipe does not carry: the endpoint's `extra_body` is
     // merged by the encoder, and the record names the request's own `params` only.
@@ -564,6 +566,7 @@ mod tests {
         cited: Vec<String>,
         params: Map<String, Value>,
         reasoning_effort: Option<servo_agent_sdk::ReasoningEffort>,
+        cache_markers: bool,
         sha: Option<Sha256Hex>,
         len: Option<u64>,
         api: String,
@@ -585,6 +588,7 @@ mod tests {
                 cited: cited.iter().map(|id| (*id).to_owned()).collect(),
                 params: Map::new(),
                 reasoning_effort: None,
+                cache_markers: false,
                 sha: None,
                 len: None,
                 api: crate::DEFAULT_API.to_owned(),
@@ -728,6 +732,7 @@ mod tests {
                 tools: recipe.tools.clone(),
                 params: recipe.params.clone(),
                 reasoning_effort: recipe.reasoning_effort.clone(),
+                cache_markers: recipe.cache_markers,
             };
             let wire = encoder().encode(&request).expect("the request encodes");
             let messages_blob = recipe
@@ -767,6 +772,7 @@ mod tests {
                     .unwrap_or_else(|| sha256_hex(recipe.prompt.as_bytes())),
                 body_sha256: recipe.sha.unwrap_or_else(|| sha256_hex(body)),
                 body_len: recipe.len.unwrap_or(body.len() as u64),
+                cache_markers: recipe.cache_markers,
             });
         }
 
@@ -828,6 +834,7 @@ mod tests {
                 tools: ToolDefinition::bash(),
                 params: Map::new(),
                 reasoning_effort: None,
+                cache_markers: false,
             })
             .expect("encodes");
         assert_eq!(replayed.body, expected.body);
@@ -855,6 +862,52 @@ mod tests {
         assert_eq!(replayed.encoder_version, 4);
         let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
         assert_eq!(body["reasoning_effort"], "high");
+    }
+
+    #[test]
+    fn a_request_recorded_with_markers_replays_with_them() {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "list the tree");
+        let seq = seeded.record(Recipe {
+            cache_markers: true,
+            ..Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"])
+        });
+
+        let replayed = seeded.replay(seq).expect("the record replays");
+        assert!(replayed.verified());
+        let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
+        assert_eq!(
+            body["messages"][1]["content"][0]["cache_control"]["type"],
+            "ephemeral"
+        );
+    }
+
+    /// The flag is what makes the bytes reproducible: a record whose fingerprint
+    /// is of a marked body but which does not say so cannot be rebuilt, and the
+    /// replay refuses it instead of returning bytes that were never sent.
+    #[test]
+    fn a_marked_body_recorded_without_the_flag_does_not_replay() {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "list the tree");
+        let messages = vec![user("list the tree")];
+        let sent = encoder()
+            .encode(&ModelRequest {
+                system_prompt: PROMPT.to_owned(),
+                messages: messages.clone(),
+                tools: ToolDefinition::bash(),
+                params: Map::new(),
+                reasoning_effort: None,
+                cache_markers: true,
+            })
+            .expect("encodes");
+        let seq = seeded.record(Recipe {
+            sha: Some(sha256_hex(&sent.body)),
+            len: Some(sent.body.len() as u64),
+            ..Recipe::new(PROMPT, messages, &["msg_1"])
+        });
+
+        let error = seeded.replay(seq).expect_err("the bytes cannot be rebuilt");
+        assert!(matches!(error, ReplayError::Mismatch { .. }), "{error:?}");
     }
 
     /// The prompt is read from the blob the record cites, not from

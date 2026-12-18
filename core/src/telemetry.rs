@@ -1797,6 +1797,7 @@ mod tests {
             body_sha256: sha(),
             body_len: 12,
             reasoning_effort: None,
+            cache_markers: false,
         }
     }
 

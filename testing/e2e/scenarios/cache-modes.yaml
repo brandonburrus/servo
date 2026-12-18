@@ -1,0 +1,36 @@
+# Each cache mode through the real binary, one process each: by default the
+# provider caches by prefix and the request carries nothing extra, `markers`
+# puts breakpoints on it, and `none` is the same bytes as the default. The
+# mode is read from the user config, so it is rewritten between the runs. No
+# session log holds a marker in any of them: they exist on the wire only.
+reply:
+  - assert:
+      body_not: "cache_control"
+    text: "by prefix"
+  - assert:
+      body: "\"cache_control\":\\{\"type\":\"ephemeral\"\\}"
+    text: "by markers"
+  - assert:
+      body_not: "cache_control"
+    text: "by none"
+actions:
+  - run: ["run", "--json", "ask by prefix"]
+  - run: ["run", "--json", "ask by markers"]
+    write:
+      .servo/config.json: |
+        { "providers": { "mock": { "models": { "scenario": { "caching": { "mode": "markers" } } } } } }
+  - run: ["run", "--json", "ask by none"]
+    write:
+      .servo/config.json: |
+        { "providers": { "mock": { "caching": { "mode": "none" } } } }
+expect:
+  requests: 3
+  session_log_absent:
+    - cache_control
+  processes:
+    - exit: 0
+      stdout_contains: ["by prefix"]
+    - exit: 0
+      stdout_contains: ["by markers"]
+    - exit: 0
+      stdout_contains: ["by none"]

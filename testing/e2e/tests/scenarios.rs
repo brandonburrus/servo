@@ -67,6 +67,11 @@ fn every_request_extends_the_one_before_it_across_tool_rounds_and_a_resume() {
 }
 
 #[test]
+fn each_cache_mode_sends_what_it_promises_and_no_log_keeps_a_marker() {
+    common::run("cache-modes");
+}
+
+#[test]
 fn the_meter_speaks_once_when_the_window_reaches_half_full() {
     common::run("context-meter");
 }
