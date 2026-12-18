@@ -11,6 +11,7 @@ export const pageIcons: Record<string, IconName> = {
   'concepts/secrets': 'key-round',
   'concepts/configuration-and-trust': 'settings',
   'concepts/sandboxing': 'scan-box',
+  'concepts/compaction': 'arrows-to-axis-dashed-horizontal',
   'architecture/agent-loop': 'bot',
   'architecture/session-events': 'square-asterisk',
   'architecture/session-storage': 'file-database',
