@@ -209,8 +209,7 @@ impl PluginSet {
                 continue;
             }
             let mut registry = Registry::new(manifest.id).with_priority(manifest.priority);
-            let scoped =
-                PluginConfig::new(scoped_settings(settings, manifest.id)).with_host(host.clone());
+            let scoped = plugin_config(settings, manifest.id, host);
             plugin.register(&mut registry, &scoped).map_err(|error| {
                 PluginError::new(
                     format!("the `{}` plugin could not register: {error}", manifest.id),
@@ -1700,6 +1699,17 @@ fn check_configured_ids(
 /// derives its own type with `deny_unknown_fields` would otherwise refuse a config
 /// that is valid.
 const RESERVED: &[&str] = &["disabled", "hook_timeout_s", "command", "args"];
+
+/// What plugin `id` is handed when it registers: its own settings and where the set is
+/// being built.
+///
+/// For a caller that runs one plugin's code outside a full set, such as a command
+/// that answers from a single plugin, so it reads the settings exactly as the
+/// session's own load does.
+#[must_use]
+pub fn plugin_config(settings: &PluginSettings, id: &str, host: &HostContext) -> PluginConfig {
+    PluginConfig::new(scoped_settings(settings, id)).with_host(host.clone())
+}
 
 /// The plugin's own settings: its top-level block minus the keys the host reserved.
 fn scoped_settings(settings: &PluginSettings, id: &str) -> Map<String, Value> {
@@ -3209,6 +3219,27 @@ mod tests {
         PluginSet::load_for_administration_in(&plugins, &settings("{}"), &[], "servo", &host)
             .unwrap();
         assert_eq!(*seen.lock().unwrap(), [host.clone(), host]);
+    }
+
+    #[test]
+    fn a_plugin_config_is_the_block_without_the_hosts_keys_and_with_the_context() {
+        let host = HostContext::new().with_cwd("/work");
+        let config = plugin_config(
+            &settings(r#"{"seats": {"disabled": false, "hook_timeout_s": 3, "rows": 4}}"#),
+            "seats",
+            &host,
+        );
+        assert_eq!(
+            Value::Object(config.settings().clone()),
+            serde_json::json!({ "rows": 4 })
+        );
+        assert_eq!(config.host(), &host);
+    }
+
+    #[test]
+    fn a_plugin_with_no_block_gets_empty_settings() {
+        let config = plugin_config(&settings("{}"), "seats", &HostContext::default());
+        assert!(config.settings().is_empty());
     }
 
     #[test]

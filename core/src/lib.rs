@@ -70,7 +70,7 @@ pub use logging::{
 };
 pub use plugins::{
     CorePlugin, Installed, PluginError, PluginSet, PluginSettings, RedactionBoundary,
-    SUMMARY_MAX_WORDS,
+    SUMMARY_MAX_WORDS, plugin_config,
 };
 pub use prompt::{
     BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, INDEX_ORDER, IndexEntry, Prompt,
