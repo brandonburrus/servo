@@ -64,6 +64,12 @@ contract additively so a plugin can read the workspace it is registered for.
   comes from the workspace. When another plugin's command holds the same spelling,
   the yielding one is dropped with a warning instead of refusing startup. Two
   commands that do not yield, or two that both yield, are still a conflict.
+- **Kinds of command:** `SlashCommand::kind` (default `None`) lets a surface mark
+  a command and list those of one kind in a table of their own, and
+  `FrontendServices::warn` lets a command give a warning the surface draws as its
+  own. `CommandDoc` gains a `kind` field, which is a break for a frontend that
+  builds one as a struct literal, so it is now `#[non_exhaustive]` with
+  `CommandDoc::new` and `with_*` methods, and a later field is not a break.
 - **Sending a turn:** `FrontendServices::submit` queues a turn for the session
   once the command returns, with the same bookkeeping as a typed line. A command
   that fails sends nothing. The default refuses, for a surface with no turn to

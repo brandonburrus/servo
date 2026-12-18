@@ -1835,21 +1835,11 @@ mod tests {
     }
 
     fn doc(name: &str, usage: &str, summary: &str) -> CommandDoc {
-        CommandDoc {
-            name: name.to_owned(),
-            usage: usage.to_owned(),
-            summary: summary.to_owned(),
-            details: String::new(),
-            aliases: Vec::new(),
-            kind: None,
-        }
+        CommandDoc::new(name, summary).with_usage(usage)
     }
 
     fn skill(name: &str, usage: &str, summary: &str) -> CommandDoc {
-        CommandDoc {
-            kind: Some("Skill".to_owned()),
-            ..doc(name, usage, summary)
-        }
+        doc(name, usage, summary).with_kind(Some("Skill".to_owned()))
     }
 
     fn rendered_rows(said: &str, width: usize) -> Vec<String> {

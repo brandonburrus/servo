@@ -567,17 +567,18 @@ fn adopted(mut app: App, commands: &[Arc<dyn SlashCommand>], level: CommandLevel
 pub(crate) fn listed(commands: &[Arc<dyn SlashCommand>]) -> Vec<CommandDoc> {
     commands
         .iter()
-        .map(|command| CommandDoc {
-            name: command.name().to_owned(),
-            usage: command.usage().to_owned(),
-            kind: command.kind().map(str::to_owned),
-            summary: command.summary().to_owned(),
-            details: command.details().to_owned(),
-            aliases: command
-                .aliases()
-                .iter()
-                .map(|alias| (*alias).to_owned())
-                .collect(),
+        .map(|command| {
+            CommandDoc::new(command.name(), command.summary())
+                .with_usage(command.usage())
+                .with_kind(command.kind().map(str::to_owned))
+                .with_details(command.details())
+                .with_aliases(
+                    command
+                        .aliases()
+                        .iter()
+                        .map(|alias| (*alias).to_owned())
+                        .collect(),
+                )
         })
         .collect()
 }

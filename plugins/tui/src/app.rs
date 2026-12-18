@@ -211,11 +211,22 @@ impl Tool {
 
 /// The skill a user turn loads, when the turn is one a slash command sent.
 ///
-/// The turn opens with a `<skill name="...">` line, which is what the skills plugin
-/// sends and what a stored session holds, so a resumed one reads the same way.
+/// The turn is the whole of what the skills plugin sends and what a stored session
+/// holds, so a resumed one reads the same way: a `<skill name="...">` line, the
+/// skill, a closing `</skill>` line, and then nothing or the `ARGUMENTS:` the person
+/// typed. All of it has to be there. Words that only begin the same way are the
+/// person's own, and are drawn as they wrote them.
+///
+/// This is the shape of the text and not a record that a command sent it, which the
+/// log does not keep, so a person who types that whole shape hides their own words
+/// from themselves and from no one else: the model is sent them as written.
 pub(crate) fn skill_turn(text: &str) -> Option<&str> {
-    let name = text.strip_prefix("<skill name=\"")?.split_once("\">\n")?.0;
-    is_skill_name(name).then_some(name)
+    let (name, rest) = text.strip_prefix("<skill name=\"")?.split_once("\">\n")?;
+    if !is_skill_name(name) {
+        return None;
+    }
+    let (_, after) = rest.rsplit_once("\n</skill>")?;
+    (after.is_empty() || after.starts_with("\n\nARGUMENTS: ")).then_some(name)
 }
 
 /// Whether `name` is spelled the way a skill's name is: lowercase letters, digits,
@@ -3696,22 +3707,45 @@ mod tests {
     /// naming something no skill is called, are the person's own words.
     #[test]
     fn only_a_turn_that_opens_with_a_well_formed_skill_tag_is_a_skill() {
-        assert_eq!(skill_turn("<skill name=\"fix\">\nbody"), Some("fix"));
-        assert_eq!(skill_turn("<skill name=\"a-b-2\">\nbody"), Some("a-b-2"));
+        assert_eq!(
+            skill_turn("<skill name=\"fix\">\nbody\n</skill>"),
+            Some("fix")
+        );
+        assert_eq!(
+            skill_turn("<skill name=\"a-b-2\">\nbody\n</skill>\n\nARGUMENTS: 12 now"),
+            Some("a-b-2")
+        );
         for text in [
-            "please run <skill name=\"fix\">\nbody",
-            "<skill name=\"Fix\">\nbody",
-            "<skill name=\"\">\nbody",
-            "<skill name=\"fix\"> inline",
+            "please run <skill name=\"fix\">\nbody\n</skill>",
+            "<skill name=\"Fix\">\nbody\n</skill>",
+            "<skill name=\"\">\nbody\n</skill>",
+            "<skill name=\"fix\"> inline\n</skill>",
             "<skill name=\"fix\">",
-            "<skill name=\"fix>\nbody",
-            &format!("<skill name=\"{}\">\nbody", "a".repeat(65)),
+            "<skill name=\"fix>\nbody\n</skill>",
+            &format!("<skill name=\"{}\">\nbody\n</skill>", "a".repeat(65)),
+            // Opens like one and never closes, or has more after it than a command
+            // sends: the person's own words.
+            "<skill name=\"fix\">\nbody",
+            "<skill name=\"fix\">\nbody\n</skill>\nand then I want this too",
+            "<skill name=\"fix\">\nbody\n</skill> trailing",
+            "<skill name=\"fix\">\nbody\n</skill>\n\nARGUMENTS:",
         ] {
             assert_eq!(skill_turn(text), None, "{text}");
         }
         let mut app = app();
-        app.replay([user_said("<skill name=\"Fix\">\nbody")], &[]);
+        app.replay([user_said("<skill name=\"Fix\">\nbody\n</skill>")], &[]);
         assert!(matches!(app.blocks[0], Block::User { .. }));
+        let mut typed = self::app();
+        typed.replay(
+            [user_said(
+                "<skill name=\"fix\">\nwhat I typed, never closed",
+            )],
+            &[],
+        );
+        assert!(
+            matches!(&typed.blocks[0], Block::User { text, .. } if text.contains("what I typed")),
+            "a message that only opens the way a skill's does is drawn as written"
+        );
     }
 
     /// The model loads a skill by running `skill load <name>`; only that whole

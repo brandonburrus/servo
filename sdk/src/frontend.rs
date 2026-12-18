@@ -391,7 +391,12 @@ pub trait FrontendServices: Send + Sync {
 /// It is the command's own answers gathered once, because a listing is written
 /// from the list the loop routes against: a command that exists is a command that
 /// is described, in the one place both are read from.
+///
+/// A frontend builds one with [`CommandDoc::new`] and the `with_*` methods, not as
+/// a struct literal: the struct is `#[non_exhaustive]` so that a field added later,
+/// as `kind` was, does not stop a frontend from compiling.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CommandDoc {
     /// The name, without the slash.
     pub name: String,
@@ -408,6 +413,48 @@ pub struct CommandDoc {
 }
 
 impl CommandDoc {
+    /// A command called `name` with a one-line `summary`, taking no arguments and
+    /// having no aliases, details, or kind.
+    #[must_use]
+    pub fn new(name: impl Into<String>, summary: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            usage: String::new(),
+            kind: None,
+            summary: summary.into(),
+            details: String::new(),
+            aliases: Vec::new(),
+        }
+    }
+
+    /// The arguments it takes, as [`SlashCommand::usage`] gives them.
+    #[must_use]
+    pub fn with_usage(mut self, usage: impl Into<String>) -> Self {
+        self.usage = usage.into();
+        self
+    }
+
+    /// What kind of command it is, as [`SlashCommand::kind`] gives it.
+    #[must_use]
+    pub fn with_kind(mut self, kind: Option<String>) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    /// What it does in full, as [`SlashCommand::details`] gives it.
+    #[must_use]
+    pub fn with_details(mut self, details: impl Into<String>) -> Self {
+        self.details = details.into();
+        self
+    }
+
+    /// The other spellings it answers to.
+    #[must_use]
+    pub fn with_aliases(mut self, aliases: Vec<String>) -> Self {
+        self.aliases = aliases;
+        self
+    }
+
     /// The name as it is typed, with the arguments it takes: `/resume [session-id]`.
     #[must_use]
     pub fn spelled(&self) -> String {
@@ -483,6 +530,30 @@ mod tests {
         ) -> Result<()> {
             Ok(())
         }
+    }
+
+    /// A doc is built from its name and summary, and each `with_*` sets its own field
+    /// and leaves the rest.
+    #[test]
+    fn a_command_doc_is_built_up_from_a_name_and_a_summary() {
+        let bare = CommandDoc::new("review", "Reviews");
+        assert_eq!(bare.spelled(), "/review");
+        assert_eq!(
+            (bare.kind.as_deref(), bare.aliases.is_empty()),
+            (None, true)
+        );
+        let doc = CommandDoc::new("review", "Reviews")
+            .with_usage("[pr]")
+            .with_kind(Some("Skill".to_owned()))
+            .with_details("In full.")
+            .with_aliases(vec!["rv".to_owned()]);
+        assert_eq!(doc.spelled(), "/review [pr]");
+        assert_eq!(doc.kind.as_deref(), Some("Skill"));
+        assert_eq!(
+            (doc.details.as_str(), doc.aliases.as_slice()),
+            ("In full.", ["rv".to_owned()].as_slice())
+        );
+        assert_eq!(doc.summary, "Reviews");
     }
 
     /// A command is an ordinary one unless it names a kind.
