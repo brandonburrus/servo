@@ -191,9 +191,8 @@ fn inspect_prompt(json: bool) -> ExitCode {
     let app::Rendered { prompt, plugins } = rendered;
     let commands = plugins.index();
     let tools = vec![servo_agent_sdk::bash_tool_schema()];
-    for warning in plugins.warnings() {
-        eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
-    }
+    // Plugin load warnings are for the surfaces that start sessions; this only
+    // reports the prompt, which none of them are part of.
     if json {
         match serde_json::to_string_pretty(&inspect::report(&prompt, &tools, &commands)) {
             Ok(text) => {

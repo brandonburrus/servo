@@ -205,6 +205,28 @@ fn a_trusted_projects_skills_load_win_names_and_report_what_was_left_out() {
     );
 }
 
+/// A shadowed or invalid skill is reported when a session starts and by
+/// `servo skill ls`; `session inspect` shows the prompt and says nothing of it.
+#[test]
+fn inspecting_the_prompt_does_not_repeat_the_skill_warnings() {
+    let world = world();
+    let grant = world.servo(&["trust", "grant"]);
+    assert_eq!(grant.status.code(), Some(0), "{grant:?}");
+
+    for args in [
+        &["session", "inspect", "--system-prompt"][..],
+        &["session", "inspect", "--system-prompt", "--json"][..],
+    ] {
+        let out = world.servo(args);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert!(text(&out.stderr).is_empty(), "{out:?}");
+        assert!(
+            text(&out.stdout).contains("- local: A skill only the project has."),
+            "the skills still reach the prompt: {out:?}"
+        );
+    }
+}
+
 /// `servo skill load` prints what the model is given, in the contracted shape.
 #[test]
 fn skill_load_prints_the_body_the_path_and_the_other_files() {
