@@ -45,7 +45,7 @@ pub(super) fn edit_key_if<E: From<ConfigError>>(
         return Ok(unchanged(path));
     }
     let target = target(path)?;
-    let _lock = files::lock_config(&target)?;
+    let _lock = files::lock_config(&target, None)?;
     // Asked again under the lock: another process may have written since.
     let Some((text, settings)) = candidate(path, key, value)? else {
         return Ok(unchanged(path));
@@ -75,7 +75,7 @@ pub(super) fn replace_if<E: From<ConfigError>>(
         return Ok(unchanged(path));
     }
     let target = target(path)?;
-    let _lock = files::lock_config(&target)?;
+    let _lock = files::lock_config(&target, None)?;
     if read_text(path)?.as_deref() != expected {
         return Err(ConfigError::file(
             path,

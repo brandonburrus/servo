@@ -95,6 +95,7 @@ pub trait SessionManager: Send + Sync + 'static {
     fn slash_commands(
         &self, session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<dyn SlashCommand>>>;
+    fn edit_plugin_setting(&self, edit: &SettingEdit) -> Result<SettingEditReport>;
 }
 ```
 
@@ -276,6 +277,56 @@ end for nobody.
 
 `TurnOutcome` returns `turn_id`, `reason` (`TurnReason`), and final `text`.
 `EndReason` is `Completed`, `Interrupted`, or `Error`.
+
+### Plugin setting edits
+
+`edit_plugin_setting` lets a surface change one key below a plugin's block in the
+user's config, or in the trusted project's `.servo.json`, without disturbing the
+file's comments or formatting. A slash command reaches it through
+`FrontendServices::manager`. The host owns the write because it knows where each
+file is, which project is trusted, and how to edit a file in place. The default
+refuses every edit with `this manager cannot change plugin settings`, so a manager
+that cannot write files reports no change rather than a false one.
+
+```rust
+pub struct SettingEdit {
+    pub plugin: String,
+    pub path: Vec<String>,
+    pub change: SettingChange,
+    pub scope: ConfigScope,
+    pub file: Option<PathBuf>,
+}
+
+pub enum SettingChange {
+    Set(serde_json::Value),
+    Remove,
+}
+
+pub struct SettingEditReport {
+    pub file: PathBuf,
+    pub changed: bool,
+}
+```
+
+| `SettingEdit` field | Meaning |
+|---|---|
+| `plugin` | The plugin whose block changes. It must be a valid plugin id and not a core root; core settings are changed in the config file directly. |
+| `path` | The keys below the plugin's block, never empty: `["servers", "github"]` addresses `<plugin>.servers.github`. |
+| `change` | `Set(value)` stores the value, replacing whatever is at the path. `Remove` deletes the key, and a key that is not there is not an error. |
+| `scope` | `ConfigScope::User` for the user config, or `ConfigScope::Project` for a project file. |
+| `file` | For `Project`, the project file to edit, which must be one the session's configuration reads. `None` writes the project root's `.servo.json`, creating it when absent. Always `None` for `User`. |
+
+`SettingEditReport` names the file that was written and whether its content
+changed; writing the value that is already there reports `changed: false`.
+
+The write is refused for `disabled`, `hook_timeout_s`, `command`, and `args` as the
+first key in the path (the host owns the first two and reserves the others), and
+for a project that is not trusted, with a hint to run `servo trust grant`. A project
+write takes its lock under `<SERVO_HOME>/locks/`, so no lock file lands in the
+repository. The change reaches a running session on its next reload. The CLI's
+manager calls `servo_agent_core::edit_plugin_setting`, which `servo mcp` also calls
+directly. [`servo mcp`](/reference/commands/mcp/) and
+[`/mcp`](/reference/slash-commands/mcp/) are the plugin commands built on it.
 
 ## Related
 

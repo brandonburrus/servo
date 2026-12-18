@@ -29,6 +29,7 @@ sequenceDiagram
     P->>R: add commands / hooks / prompts / frontends / providers / executors / policies / external commands
   end
   CLI->>R: validate (names, duplicate ids, selected provider/executor ids)
+  CLI->>R: fill the SecretsHandle with the build's secret store
   R-->>CLI: frozen Registry (Arc)
   CLI->>S: create/resume session with Registry
   S->>P: hooks.session_start(...)
@@ -38,7 +39,7 @@ sequenceDiagram
   S->>P: hooks.session_end(...)
 ```
 
-- The registry is **frozen** per `PluginSet`: at startup and again on an explicit session reload (`S131`). `Plugin::register` must therefore tolerate being called again; a reload builds a fresh plugin set and swaps it only after the whole refresh succeeds. Plugins cannot add contributions between turns. Dynamic sets, such as MCP tools discovered after connect, live *inside* one command (`mcp-<server>`), not as new commands.
+- The registry is **frozen** per `PluginSet`: at startup and again on an explicit session reload (`S131`). `Plugin::register` must therefore tolerate being called again; a reload builds a fresh plugin set and swaps it only after the whole refresh succeeds. Plugins cannot add contributions between turns. Dynamic sets, such as the tools an MCP server reports after it connects, live *inside* one command (`mcp-<server>`), not as new commands: the `mcp` plugin registers one command per configured server, and a reload registers them again.
 - Plugin state lives in the plugin struct (shared across sessions in the process) or in per-session state obtained through `SessionCtx::with_state`. That is a type map keyed by plugin id, created lazily.
 
 ### What the host enforces at startup
@@ -69,12 +70,20 @@ pub trait Plugin: Send + Sync + 'static {
     fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>;
 }
 
-/// Top-level `<id>` object, deserializable into the plugin's own config type, and
-/// where the set is being built.
-pub struct PluginConfig { /* serde_json::Map, HostContext */ }
+/// Top-level `<id>` object, deserializable into the plugin's own config type, with
+/// each configuration file's own block and where the set is being built.
+pub struct PluginConfig { /* serde_json::Map, the per-file layers, HostContext */ }
 impl PluginConfig {
     pub fn parse<T: DeserializeOwned + Default>(&self) -> Result<T>;
+    pub fn layers(&self) -> &[SettingsLayer];   // each file's own block, user file first, nearest last
     pub fn host(&self) -> &HostContext;
+}
+
+pub enum ConfigScope { User, Project }
+pub struct SettingsLayer {
+    pub scope: ConfigScope,
+    pub file: PathBuf,                          // the file that supplied it
+    pub settings: Map<String, Value>,           // the plugin's block in that file, host-reserved keys removed
 }
 
 /// The session's workspace: cwd, project root and whether it is trusted, the
@@ -94,6 +103,7 @@ impl Registry {
     pub fn frontend(&mut self, f: Arc<dyn Frontend>);
     pub fn secret_store(&mut self, s: Arc<dyn SecretStore>);
     pub fn redactor(&mut self, r: Arc<dyn Redactor>);
+    pub fn secrets(&self) -> SecretsHandle;     // the build's secret store; empty inside `register`
     pub fn warning(&mut self, message: impl Into<String>);
 }
 ```
@@ -126,6 +136,8 @@ pub struct CommandSpec {
 pub trait Command: Send + Sync {
     fn spec(&self) -> CommandSpec;
     async fn invoke(&self, inv: Invocation, io: CommandIo) -> Result<i32>;  // exit code
+    /// Answer a lone `--help`/`-h` from something only known now. Default: `Ok(None)`.
+    async fn help(&self, inv: Invocation, io: CommandIo) -> Result<Option<i32>>;
 }
 
 pub struct Invocation {
@@ -139,7 +151,7 @@ pub struct Invocation {
 pub struct CommandIo { /* stdout(), stderr(): AsyncWrite streaming back over the socket */ }
 ```
 
-- `--help` and `-h` as the **only** argument are answered by the core from `spec().help`. `invoke` never sees them.
+- `--help` and `-h` as the **only** argument are answered by the core, and `invoke` never sees them. The core asks the command's `help` first: `Ok(None)`, the default, leaves the answer to `spec().help` printed with exit code 0; `Ok(Some(code))` says the command wrote its own help to `io` and exits with `code`. A command that returns `Ok(None)` must not have written anything. The `mcp-<server>` commands override it, because their help lists the tools the server reports once connected.
 - `name` is checked at startup against `^[a-z][a-z0-9-]{1,31}$`. It is a program name the model types and an index line, so a plugin that installs anything else fails the load rather than putting an unusable shim on `PATH`.
 - The host collapses runs of whitespace in a summary before it renders the index, so a summary may be wrapped in the source and still be one line. The word count is taken after collapsing.
 - Two plugins may not install one name. Registration order would settle it silently, which reads as "the wrong command ran", so it is a startup error naming both plugins.
@@ -208,6 +220,10 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 - **One plugin's bad value is not the session's.** A default value is built outside the lock and then inserted, and every lock read recovers a poisoned guard, so a `Default` that panics costs that one `with_state` call and leaves the rest of the map usable.
 
 **Config shape:** a plugin is configured under a top-level entry keyed by its id, with no `plugin` or `plugins` wrapper. The host reserves `disabled` and `hook_timeout_s` in every entry; an external plugin will use host-owned `command` and `args` in the same top-level shape (no TOML `[[external]]` table), but until the subprocess host ships (`F53`/`S142`) entries setting either field are rejected with a hint naming that ownership. Project config may set plugin entries only after the project is trusted (`F37`, [ADR-0017](../adr/0017-project-trust-store.md)); an untrusted project's gated keys are refused headlessly, asked about in the TUI's startup question box, or skipped per `trust.deny_behavior`, and the project's plugin block is shape-validated only once trust applies.
+
+**Settings per file.** `PluginConfig::settings()` is the merged answer, and core merges objects key by key, so two files that define the same entry under a plugin's block produce one entry neither wrote. A plugin that applies its own precedence between files reads `layers()` instead: each config file's own block for the plugin, the user file first and the nearest project file last, with the host-reserved keys (`disabled`, `hook_timeout_s`, `command`, `args`) removed as they are from the merged block. The `mcp` plugin does this so the nearest definition of a server wins whole. Core carries the layers inside the merged plugin settings under the host-reserved key `$layers` and strips it before the plugin reads its settings; `servo_agent_core::plugin_config(&PluginSettings, id, host)` builds a plugin's `PluginConfig` that way, layers included, for a surface that reads a plugin's configuration without loading the plugin set. A `PluginConfig` made with `PluginConfig::new`, as a unit test does, has no layers, which is not the same as no settings.
+
+**Editing a plugin's settings.** `SessionManager::edit_plugin_setting` (see [Session API](#session-api)) writes one key below a plugin's block, with the same JSONC-preserving, locked, atomic writer as enable and disable. User scope edits the user config. Project scope edits a `.servo.json` the session's configuration reads, or the project root's when none is named, and only for a trusted project: an untrusted one is refused with the `servo trust grant` hint. The write is refused before the file is touched when the first key below the block is one the host owns (`disabled`, `hook_timeout_s`, `command`, `args`). A project file's lock sits under `<SERVO_HOME>/locks/<sha256 of the path>.lock`, so no lock file lands in the repository. Core exposes the same operation as `servo_agent_core::edit_plugin_setting(&Sources, &SettingEdit)` for the CLI.
 
 **Administration and enable/disable (`S355`/`S356`).** Core owns the shared listing, refusal, validation, JSONC writer, and applicability logic used by `servo plugin ls|enable|disable` and the TUI `/plugin` command. A listing includes every contribution kind — commands, hooks, prompts, slash commands, frontends, secret stores, redactors, executors, providers, context policies, and external commands — and is built from the installed plugin list, so a disabled plugin is still named with nothing under it. Enabling removes `<id>.disabled`; disabling writes `<id>.disabled = true` as a surgical JSONC edit that preserves comments, formatting, trailing commas, and unrelated settings, writes atomically via temp+rename in the same directory (following a symlinked config to its target, so the link survives), creates missing dirs/files as `0700`/`0600`, and preserves an existing file mode. The read-modify-write holds an exclusive lock on `<config>.lock`, as the trust store does, so concurrent edits cannot drop each other; an edit that changes nothing takes no lock and creates nothing. Unknown and required plugins are refused before touching disk; disabling is also refused for the active frontend or a provider api or executor id the running session uses (a context policy is not held: the host falls back to the next one at the next reload), and for the secret store while a provider in use (the session's, the configured default, or a summarizer or decision role) reads its key from it, naming the cost. In a live session, what the session uses is what its start or its last `/reload` installed, so an edit to the config releases nothing until a reload; the store is also held while the config as it reads now needs it for the next run. Candidate plugin-set validation runs before the write, on the config as it reads under the same lock the write is made under, so two concurrent edits that are each valid alone cannot combine into a config that does not load; a post-write reload failure says the file was written. A successful toggle reports whether it applies after `/reload` (a plugin without a frontend) or in the next session (a plugin that owns a frontend).
 
@@ -294,6 +310,7 @@ pub struct FrontendStart {
 ```
 
 - **Secret store and redactor:** at most one enabled plugin may contribute each; a second is a startup error naming both plugins. The host treats values as opaque through `SecretValue` (redacted `Debug`, explicit `expose_secret`, no `Display`/`Serialize`). The host redaction boundary uses those contributions at loop boundaries even without a hook, so a contributed redactor is not optional advice: prompts are redacted before storage and hashing, user input and tool metadata/errors before commit, model requests and streamed deltas before encoding/display, replies before persistence/display, tool results regardless of hook cancellation, and child spawn specs before logging. A child inherits the parent boundary's known values before its own prompt is redacted, so a parent credential is scrubbed without another keychain read. The `secrets` plugin also runs hooks at `SessionStart`, `UserMessage`, `ModelRequest`, and `ToolAfter`. Redaction never includes a value, prefix, or surrounding line in diagnostics; only the `[redacted]` marker and count appear. With `secrets.disabled: true` or the plugin absent, its contributions are skipped: no keychain storage or retrieval, no `api_key_secret`/default keychain provider resolution (startup fails with an error naming the plugin when a provider needs it), no `servo secret` operations, no redaction hooks, and an inert host boundary. A live session is the exception: a `/reload` onto a set with no redactor keeps the one the session had, with every value it knew, and children spawned afterwards inherit both, so disabling the plugin never exposes what the session already protected. Telemetry's credential sanitizer remains independent and still applies to traces; `SERVO_BASH` remains an implicit guardrail, not containment, and the real boundary is the executor/sandbox (`F35`, keychain access controls).
+- **Reading secrets from another plugin.** `Registry::secrets()` returns a `SecretsHandle`, and `SecretsHandle::store()` gives the build's `SecretStore`, if any. A plugin registers before the plugin that owns the store may have, and reads a value only later, when a command runs or a connection opens, so the host fills the handle once every enabled plugin has registered: `store()` is `None` inside `register`, and afterwards when no enabled plugin contributed a store (the `secrets` plugin is disabled or not linked). A plugin keeps a clone of the handle and reads through it. A reload builds a fresh set and a fresh handle.
 - **Prompt contributions** are rendered once per session (tech spec A5). A block is tagged `<plugin>.<id>`, and that tag is how the budget breakdown names it. The base prompt and the command index are core contributions, so they appear as `core.base` and `core.index`.
 - **Order is `order()`, then `Manifest::priority`, then plugin list order.** The index is a core contribution at order 100, so a plugin block below it renders between the base prompt and the index, and one above it renders before the closing line. Within order 100 the index sorts at `i32::MAX` priority, so a plugin that also asks for 100 renders above it rather than between the heading and its own lines. Ties keep static list order, which is the order the plugins were registered in. The closing line always renders last: it is attributed to `core.base` and no order can get a block under it.
 - **The index is built from the registered commands**, one line per command `- <name>: <summary>`, ordered by `Manifest::priority` ascending and then by name. The host collapses whitespace in a summary, so a summary may be wrapped in the source and still be one index line. A block that renders nothing leaves no separator behind.
@@ -323,6 +340,9 @@ pub trait SessionManager: Send + Sync + 'static {
     /// installs them, and `None` keeps the frontend's own.
     fn slash_commands(&self, session: &Arc<dyn SessionHandle>)
         -> Option<Vec<Arc<dyn SlashCommand>>>;
+    /// Change one plugin setting in the user's config or the trusted project's.
+    /// Default: refuses with `Invalid`. The change reaches a session on its next reload.
+    fn edit_plugin_setting(&self, edit: &SettingEdit) -> Result<SettingEditReport>;
     /// The user config file only (`F89`): every leaf, one key, or a write that
     /// validates the whole candidate file first and says when a running servo
     /// applies it. Each defaults to a refusal for a manager without config access.
@@ -332,6 +352,16 @@ pub trait SessionManager: Send + Sync + 'static {
     fn config_unset(&self, key: &str) -> Result<ConfigChange>;
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
 }
+
+pub struct SettingEdit {
+    pub plugin: String,                    // the plugin whose block changes
+    pub path: Vec<String>,                 // keys below the plugin's block; never empty
+    pub change: SettingChange,
+    pub scope: ConfigScope,
+    pub file: Option<PathBuf>,             // project scope: a project file the config reads; None is the root's `.servo.json`
+}
+pub enum SettingChange { Set(Value), Remove }   // removing an absent key is not an error
+pub struct SettingEditReport { pub file: PathBuf, pub changed: bool }
 
 pub struct ConfigEntry { pub key: String, pub value: serde_json::Value }  // key as typed
 pub struct ConfigChange {
@@ -458,6 +488,7 @@ pub struct ForkSpec {
 ```
 
 - **The manager is one per process.** A frontend opens, resumes, lists, and closes sessions through it, and it is what makes "two sessions at once" two sessions rather than two harnesses. A frontend that wants to replace the session it is showing calls `close` on the old one after the new one is open, so a switch never leaves the owner with nothing.
+- **`edit_plugin_setting` is how a surface changes a plugin's settings.** A plugin cannot write config itself: the host knows where each file is, which project is trusted, and how to edit a file without disturbing its comments. `/mcp add` and `/mcp rm` call it, and `servo mcp add` and `rm` call the core function it wraps. It reports the file written (or that would have been) and whether its content changed.
 - **The manager keeps a closer, not a session.** A handle cannot end the session it names — that is what makes it safe to hand to a plugin — so `open` hands the manager the way to end it, keyed by the id the handle reports, and `close` is how a session ends. Closing one this manager did not open is an error rather than a silent success, and the same goes for a session that has already ended.
 - **`models()` names what the config resolves, not a catalogue.** No part of the config holds a switchable-model table, so the list is the one `-m` would resolve, and `/model` takes a `provider/model` a person types, resolved by `set_model` the same way. A config that will not load leaves the list empty: the failure belongs to whoever asks for a session, not to a listing nobody asked to run.
 - **A handle is the only way to drive a session, and `send`/`wait_idle` split the two halves of a turn.** `send` returns as soon as the turn is queued, so a surface can paint the prompt it was given without waiting for a reply; `wait_idle` is the answer as one string and reports the turn that ended, including an interrupted or failed one. `subscribe` is the live view: events committed since `since`, then everything as it happens, so a surface that missed nothing gets no duplicate and one that was away learns how much it missed. A `Lagged` notice counts what the log could not give back, so a surface told it dropped nothing has dropped nothing. Every event carries the moment the session handed it to the stream, because a surface that measures arrival-to-render would otherwise time its own queue as if it were the session's; an event read back out of the log carries none, because a replay never waited anywhere.
@@ -511,7 +542,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `compaction` | servo-agent-plugin-compaction | `compaction` context policy, `/compact`, optional `ModelResponse` and `TurnStart` hooks |
 | `context_files` | servo-agent-plugin-context-files | Prompt contributions `context_files.files` and `context_files.rules`; `ModelRequest`/`ToolBefore`/`ToolAfter` hooks attaching nested context files and glob rules |
 | `skills` | servo-agent-plugin-skills | `skill` command (installed only when a skill exists), the `skills.index` prompt block, and one yielding slash command per skill |
-| `mcp` | servo-plugin-mcp | `mcp-<server>` commands |
+| `mcp` | servo-agent-plugin-mcp | `mcp-<server>` commands (one per configured server), session lifecycle hooks that start and stop the connections, `/mcp` slash command ([MCP client](mcp.md)) |
 | `context` | servo-agent-plugin-context | `context` command (`usage`, `drop`, `summarize`, `pin`, `unpin`), `core.edits` context policy, `ModelResponse` usage hook and `ToolAfter` meter hook |
 | `agents` | servo-plugin-agents | `agent` command (subagents) |
 | `btw` | servo-plugin-btw | `/btw` slash command |
@@ -567,11 +598,12 @@ Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-p
 
 ## Adapters
 
-- **MCP:**
-  - `mcp-<server>` with no arguments or `--help` lists tools with one-line descriptions.
-  - `mcp-<server> <tool> --help` prints the tool's input JSON Schema and description.
+- **MCP:** the `mcp` plugin, specified in [mcp.md](mcp.md).
+  - Each server in the top-level `mcp` entry becomes one command, `mcp-<server>`, so the index grows by one line per server and its tools are subcommands.
+  - `mcp-<server>` with no arguments or `--help` lists tools with one-line descriptions; `mcp-<server> <tool> --help` prints the tool's description and input JSON Schema.
   - Invocation is `--json '<object>'`, `--json -` (stdin), or `--<prop> value` flags for top-level scalar properties.
-  - Results print text content as-is and non-text content as JSON. MCP errors exit 1.
+  - Text content prints as-is and other content as compact JSON with binary payloads elided. An error result or a failed connection exits 1; a usage error exits 2.
+  - Transports are stdio, Streamable HTTP, and legacy SSE, with OAuth for remote servers. Servers run on the host, outside the executor and its sandbox; configuration scope and project trust are the boundary ([ADR-0025](../adr/0025-mcp-client.md)).
 - **External (subprocess) plugins:**
   - Declared in config as a top-level entry keyed by plugin id with host-reserved `command` and `args` fields (rejected with a `F53`/`S142` hint until the subprocess host exists), matching the JSONC config shape rather than a TOML `[[external]]` table.
   - Spawned once per Servo process. After `initialize`, the plugin's manifest is mapped onto the same registry calls, so external plugins can contribute commands, hooks, prompt contributions, and slash commands. Providers, executors, and frontends stay in-process only.

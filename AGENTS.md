@@ -38,12 +38,13 @@ refactor, and needs an ADR in `spec/adr/`.
   `scripts/okf/LICENSE`), which stay unmodified. Plugins may depend only on the
   SDK (`task deps:rule` enforces this).
 - **Names are prefixed `servo-agent`.** `servo` is Mozilla's on crates.io, so the
-  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The ten
+  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The eleven
   crates named in `spec/adr/0013-publish-the-secrets-plugin.md`,
   `spec/adr/0016-publish-the-sandbox-plugin.md`,
   `spec/adr/0020-publish-the-context-and-compaction-plugins.md`,
-  `spec/adr/0022-publish-the-context-files-plugin.md`, and
-  `spec/adr/0024-publish-the-skills-plugin.md` set `publish = true`;
+  `spec/adr/0022-publish-the-context-files-plugin.md`,
+  `spec/adr/0024-publish-the-skills-plugin.md`, and
+  `spec/adr/0026-publish-the-mcp-plugin.md` set `publish = true`;
   everything else, including the test-only crates, stays `publish = false`.
 - **Releases use the `release` skill.** Cut every release with `/release`
   (`.claude/skills/release/SKILL.md`); never publish crates, push a release tag,
@@ -73,6 +74,7 @@ refactor, and needs an ADR in `spec/adr/`.
 | `plugins/compaction/` | `servo-agent-plugin-compaction` | `/compact`, the `compaction` policy, optional automatic compaction |
 | `plugins/context/` | `servo-agent-plugin-context` | `context` command, `core.edits` policy registration, usage and meter hooks |
 | `plugins/jobs/` | `servo-agent-plugin-jobs` | Background job commands |
+| `plugins/mcp/` | `servo-agent-plugin-mcp` | MCP client: `mcp-<server>` commands and the `/mcp` slash command |
 | `plugins/sandbox/` | `servo-agent-plugin-sandbox` | Host-process sandbox executors (macOS containment) |
 | `plugins/secrets/` | `servo-agent-plugin-secrets` | Keychain secret store and secret-redaction hooks |
 | `plugins/context-files/` | `servo-agent-plugin-context-files` | Repository context files and rule files |

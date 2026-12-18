@@ -66,7 +66,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
-`headless`, `secrets`, `tui`, `sandbox`, `context_files`, and `skills`.
+`headless`, `secrets`, `context`, `compaction`, `tui`, `sandbox`, `context_files`, `skills`, and `mcp`.
 
 ## `model`
 
@@ -407,7 +407,54 @@ accept no plugin-owned settings. `context_files` declares its own settings
 `sandbox` is a shared block: the host owns
 `mode` and `network`, the plugin reads `disabled` and `hook_timeout_s`, and the
 plugin declares no settings of its own. The same split applies to `tui`, where
-the host owns rendering keys.
+the host owns rendering keys. `mcp` owns one setting, `servers`, described below.
+
+Commands that edit configuration write user config. One writer may also write a
+project file: the plugin settings writer behind `servo mcp add` and `servo mcp rm`
+with `--scope project`, and behind `/mcp add` and `/mcp rm`. It writes the trusted
+project's `.servo.json`, creating it at the project root when it is absent, and
+removes an entry from the nearest project file that defines it. It refuses an
+untrusted project with a hint to run `servo trust grant`, refuses a file the
+session's configuration does not read, and refuses `disabled`, `hook_timeout_s`,
+`command`, and `args` as the first key under a plugin's block. Its lock file goes
+under `<SERVO_HOME>/locks/`, so none lands in the repository. No other command
+writes a project file.
+
+### `mcp`
+
+`mcp` configures the [MCP client plugin](/reference/built-in-plugins/mcp/).
+
+| Key | User-only | Type | Default | Meaning |
+|---|---|---|---|---|
+| `servers` | No | object keyed by server name | `{}` | The MCP servers to connect to. Each entry is a `stdio`, `http`, or `sse` server; the [plugin reference](/reference/built-in-plugins/mcp/#settings) lists every entry key. |
+
+```jsonc title="~/.servo/config.json"
+{
+  "mcp": {
+    "servers": {
+      "github": {
+        "command": "github-mcp-server",
+        "args": ["stdio"],
+        "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": { "secret": "github-pat" } }
+      },
+      "linear": { "type": "http", "url": "https://mcp.linear.app/mcp" }
+    }
+  }
+}
+```
+
+A value in an entry's `env` or `headers`, and `oauth.client_secret`, may be a
+secret reference, `{ "secret": "<name>" }`, in place of a string. Use a reference
+for anything secret, so the value stays in the keychain and out of the file.
+
+`servers` follows its own precedence rather than the merge described above.
+Objects merge key by key, which would build a server that neither file wrote, so
+the plugin reads each file's `mcp` block on its own. When a name is defined in
+more than one file, the definition in the file nearest the working directory wins
+whole, a project file beats the user file, and the definitions that lose are
+reported as `shadowed`. Project entries need the project to be trusted. Each
+file's block is validated on its own, and an error names the file and key path,
+such as `mcp.servers.github.command`.
 
 ## `context_files`
 

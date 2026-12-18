@@ -47,6 +47,7 @@ pub(crate) const VERBS: &[Verb] = &[
     verb(HelpTopic::Root, "trust", &[], HelpTopic::Trust),
     verb(HelpTopic::Root, "plugin", &[], HelpTopic::Plugin),
     verb(HelpTopic::Root, "sandbox", &[], HelpTopic::Sandbox),
+    verb(HelpTopic::Root, "mcp", &[], HelpTopic::Mcp),
     verb(HelpTopic::Root, "skill", &[], HelpTopic::Skill),
     verb(HelpTopic::Root, "config", &[], HelpTopic::Config),
     verb(HelpTopic::Root, "help", &[], HelpTopic::Root),
@@ -83,6 +84,11 @@ pub(crate) const VERBS: &[Verb] = &[
     verb(HelpTopic::Plugin, "enable", &[], HelpTopic::PluginEnable),
     verb(HelpTopic::Plugin, "disable", &[], HelpTopic::PluginDisable),
     verb(HelpTopic::Sandbox, "status", &[], HelpTopic::SandboxStatus),
+    verb(HelpTopic::Mcp, "ls", LIST, HelpTopic::McpLs),
+    verb(HelpTopic::Mcp, "tools", &[], HelpTopic::McpTools),
+    verb(HelpTopic::Mcp, "add", &[], HelpTopic::McpAdd),
+    verb(HelpTopic::Mcp, "rm", REMOVE, HelpTopic::McpRm),
+    verb(HelpTopic::Mcp, "login", &[], HelpTopic::McpLogin),
     verb(HelpTopic::Skill, "ls", LIST, HelpTopic::SkillLs),
     verb(HelpTopic::Skill, "load", &[], HelpTopic::SkillLoad),
     verb(HelpTopic::Config, "get", &[], HelpTopic::ConfigGet),
@@ -146,6 +152,12 @@ mod tests {
             }
         }
         gaps
+    }
+
+    /// A page's text with its line breaks and runs of spaces collapsed, so a sentence
+    /// that wraps still reads as one.
+    fn unwrapped(page: &str) -> String {
+        page.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     /// How a help row names its aliases: `(alias: list)`, `(aliases: remove, delete)`.
@@ -287,7 +299,8 @@ mod tests {
                 }
             }
             if !verb.aliases.is_empty()
-                && !args::help(verb.topic, Access::Human).contains(&alias_line(verb.aliases))
+                && !unwrapped(&args::help(verb.topic, Access::Human))
+                    .contains(&alias_line(verb.aliases))
             {
                 problems.push(format!("`{label}`'s own page does not carry its aliases"));
             }

@@ -66,6 +66,15 @@ Literal entry denies keep protected paths and their writable ancestors from bein
 replaced even when they sit inside a writable path. Host-side session and audit
 files are opened without following symlinks.
 
+`.servo.json` files from the project root to the working directory, and
+anywhere under the working directory, are write-protected so a sandboxed
+command cannot add project configuration that Servo would later act on outside
+the sandbox. The project root is the nearest directory holding `.git`; outside a
+repository, only the working directory counts. The files are protected whether
+or not they exist yet, and only that exact name: `x.servo.json` is unaffected.
+Moving a whole directory that already holds one into the working directory is
+not stopped.
+
 Everything else is denied unless the profile allows it. In particular, a
 command cannot write outside the workspace, session directory, and temporary
 paths, and outbound network access is governed by `sandbox.network`. The
@@ -328,6 +337,12 @@ covers proxy variables and the log location.
   confidentiality boundary for the rest of your home directory.
 - Hosted plugin commands that the harness invokes over its hosted boundary run
   outside this containment. `servo sandbox status` and `/sandbox` report this.
+- MCP servers run on the host, outside the sandbox. A stdio server is a program
+  Servo starts with your user's rights and environment, and requests to a remote
+  server leave from the host instead of through the egress broker, so
+  `sandbox.network` governs neither. A server runs because it is in your user
+  config or in a project you trusted; [MCP servers](/docs/concepts/mcp/) explains
+  that boundary.
 - A [rerun approval](#approve-a-rerun-of-a-refused-command) covers one run.
   Change the policy in configuration to grant broader access to every command.
 - `SERVO_BASH`, which hides `servo secret` from model-started commands, is a
@@ -342,3 +357,4 @@ covers proxy variables and the log location.
 - [`/permissions`](/reference/slash-commands/permissions/) shows the approval policy and what has been granted.
 - [Configuration](/reference/configuration/config-json/#sandbox) defines every `sandbox` key and project narrowing rule.
 - [Secrets](/docs/concepts/secrets/) explains keychain storage and how the sandbox relates to credential handling.
+- [MCP servers](/docs/concepts/mcp/) explains why configured servers run outside the sandbox and what gates them.

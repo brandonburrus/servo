@@ -115,6 +115,29 @@
 
 ## 2026-12-17
 
+- Added the MCP client (`F50`, `S134`-`S136`, `S241`, `S306`-`S308`, `S357`,
+  `S465`-`S467`, [ADR-0025](adr/0025-mcp-client.md),
+  [ADR-0026](adr/0026-publish-the-mcp-plugin.md), [MCP client](tech/mcp.md)): the
+  `mcp` plugin (`servo-agent-plugin-mcp`) turns each server in the top-level
+  `mcp.servers` map, which replaces the config spec's array placeholder, into one
+  `mcp-<server>` command with the server's tools as subcommands. It connects over
+  stdio, Streamable HTTP, and legacy SSE through `rmcp`, and runs the OAuth flow
+  for remote servers, keeping credentials in the secret `mcp/<server>`. Servers
+  run on the host, outside the sandbox: user config and a trusted project's config
+  are the boundary, and the nearest definition of a name wins whole. Four additive
+  SDK seams carry it (`Command::help`, `PluginConfig::layers`,
+  `Registry::secrets`, `SessionManager::edit_plugin_setting`). The `add` and `rm`
+  verbs of `servo mcp` and `/mcp` may write a trusted project's `.servo.json`
+  (amending [ADR-0011](adr/0011-config-shape-and-trust.md)), and the `macos`
+  executor write-protects every `.servo.json` under the working directory and from
+  the project root down to it (amending
+  [ADR-0015](adr/0015-macos-containment-policy-and-egress.md)). That protection is
+  defense in depth with a known limit: a sandboxed command can build a directory
+  tree outside the workspace and rename it in, as it can with the `.git`
+  protections. `servo-agent-plugin-mcp` becomes the eleventh published crate, and
+  `scripts/publish-crates.sh` and the release skill gain it. Updated the plugin
+  system, config, extensions, and agent loop specs, the architecture, the ADR
+  index, and the roadmap.
 - Implemented skills (`F49`, `S133`, `S240`, `S305`, `S463`, `S460`,
   [ADR-0024](adr/0024-publish-the-skills-plugin.md)): the `skills` plugin finds
   `SKILL.md` directories per the Agent Skills specification in configurable

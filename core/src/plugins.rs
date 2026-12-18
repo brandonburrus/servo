@@ -19,10 +19,10 @@ use std::sync::{Arc, RwLock};
 use serde_json::{Map, Value};
 use servo_agent_sdk::PluginRef;
 use servo_agent_sdk::{
-    API_VERSION, CommandSpec, ContentPart, Contributions, Error, HostContext, Manifest, Message,
-    ModelRequest, Plugin, PluginConfig, Redactor, RegisteredCommand, RegisteredContextPolicy,
-    RegisteredExternalCommand, RegisteredHook, RegisteredProvider, Registry, Result, SecretStore,
-    StreamRedaction, ToolCall,
+    API_VERSION, CommandSpec, ConfigScope, ContentPart, Contributions, Error, HostContext,
+    Manifest, Message, ModelRequest, Plugin, PluginConfig, Redactor, RegisteredCommand,
+    RegisteredContextPolicy, RegisteredExternalCommand, RegisteredHook, RegisteredProvider,
+    Registry, Result, SecretStore, SecretsHandle, SettingsLayer, StreamRedaction, ToolCall,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -197,6 +197,7 @@ impl PluginSet {
         let mut installed = Vec::with_capacity(manifests.len());
         let mut dormant_frontends = Vec::new();
         let mut contributions = Contributions::default();
+        let secrets = SecretsHandle::new();
         for ((plugin, manifest), on) in plugins.iter().zip(&manifests).zip(decided) {
             if !on {
                 if !runnable && owns_frontend(plugin.as_ref(), manifest) {
@@ -208,7 +209,9 @@ impl PluginSet {
                 });
                 continue;
             }
-            let mut registry = Registry::new(manifest.id).with_priority(manifest.priority);
+            let mut registry = Registry::new(manifest.id)
+                .with_priority(manifest.priority)
+                .with_secrets(secrets.clone());
             let scoped = plugin_config(settings, manifest.id, host);
             plugin.register(&mut registry, &scoped).map_err(|error| {
                 PluginError::new(
@@ -237,6 +240,14 @@ impl PluginSet {
         check_providers(&contributions)?;
         check_context_policies(&contributions)?;
         check_external_commands(&contributions, program, runnable)?;
+        // Every plugin has registered, so the handle can name the store the build
+        // actually has. A plugin kept a clone to read stored values later.
+        secrets.provide(
+            contributions
+                .secret_stores()
+                .first()
+                .map(|registered| registered.store_arc()),
+        );
         let mut warnings = summary_warnings(&contributions);
         warnings.extend(builtin_warnings(&contributions));
         warnings.extend(
@@ -1700,24 +1711,54 @@ fn check_configured_ids(
 /// that is valid.
 const RESERVED: &[&str] = &["disabled", "hook_timeout_s", "command", "args"];
 
-/// What plugin `id` is handed when it registers: its own settings and where the set is
-/// being built.
+/// What plugin `id` is handed when it registers: its top-level block minus the keys
+/// the host reserved, what each config file said about it on its own, and where the
+/// set is being built.
 ///
-/// For a caller that runs one plugin's code outside a full set, such as a command
-/// that answers from a single plugin, so it reads the settings exactly as the
-/// session's own load does.
+/// Public so a caller that runs one plugin's code outside a full set, such as a
+/// command that answers from a single plugin or an administration command, reads the
+/// settings exactly as the session's own load does.
 #[must_use]
 pub fn plugin_config(settings: &PluginSettings, id: &str, host: &HostContext) -> PluginConfig {
-    PluginConfig::new(scoped_settings(settings, id)).with_host(host.clone())
-}
-
-/// The plugin's own settings: its top-level block minus the keys the host reserved.
-fn scoped_settings(settings: &PluginSettings, id: &str) -> Map<String, Value> {
     let mut scoped = settings.get(id).cloned().unwrap_or_default();
+    let layers = scoped
+        .remove(crate::config::PLUGIN_LAYERS_KEY)
+        .map(|layers| settings_layers(&layers))
+        .unwrap_or_default();
     for key in RESERVED {
         scoped.remove(*key);
     }
-    scoped
+    PluginConfig::new(scoped)
+        .with_layers(layers)
+        .with_host(host.clone())
+}
+
+/// The per-file blocks the config layer embedded, with the reserved keys removed
+/// from each as they are from the merged block.
+fn settings_layers(layers: &Value) -> Vec<SettingsLayer> {
+    let Some(layers) = layers.as_array() else {
+        return Vec::new();
+    };
+    layers
+        .iter()
+        .filter_map(|layer| {
+            let scope = match layer.get("scope")?.as_str()? {
+                "user" => ConfigScope::User,
+                "project" => ConfigScope::Project,
+                _ => return None,
+            };
+            let file = layer.get("file")?.as_str()?.into();
+            let mut settings = layer.get("settings")?.as_object()?.clone();
+            for key in RESERVED.iter().chain(&[crate::config::PLUGIN_LAYERS_KEY]) {
+                settings.remove(*key);
+            }
+            Some(SettingsLayer {
+                scope,
+                file,
+                settings,
+            })
+        })
+        .collect()
 }
 
 /// Whether this plugin runs, refusing to disable one the build needs.
@@ -1783,6 +1824,7 @@ impl Plugin for CorePlugin {
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
+    use serde_json::json;
     use servo_agent_sdk::PromptEnv;
     use servo_agent_sdk::{
         Command, CommandIo, CommandSpec, Error, Frontend, FrontendServices, FrontendStart,
@@ -3055,6 +3097,419 @@ mod tests {
         )
         .expect("loads without core");
         assert!(set.secret_store().is_none());
+    }
+
+    /// What a plugin saw while it registered, and kept for after.
+    #[derive(Default)]
+    struct Seen {
+        settings: std::sync::Mutex<Option<Map<String, Value>>>,
+        layers: std::sync::Mutex<Vec<SettingsLayer>>,
+        kept: std::sync::Mutex<Option<SecretsHandle>>,
+        store_while_registering: std::sync::Mutex<Option<bool>>,
+    }
+
+    impl Seen {
+        fn settings(&self) -> Map<String, Value> {
+            self.settings
+                .lock()
+                .unwrap()
+                .clone()
+                .expect("the plugin registered")
+        }
+
+        fn layers(&self) -> Vec<SettingsLayer> {
+            self.layers.lock().unwrap().clone()
+        }
+
+        fn kept(&self) -> SecretsHandle {
+            self.kept
+                .lock()
+                .unwrap()
+                .clone()
+                .expect("the plugin registered")
+        }
+    }
+
+    /// A plugin that writes down what the host handed it, the way one that reads a
+    /// stored credential later has to keep the handle from `register`.
+    struct Watcher {
+        id: &'static str,
+        seen: Arc<Seen>,
+    }
+
+    impl Watcher {
+        fn new(id: &'static str) -> (Self, Arc<Seen>) {
+            let seen = Arc::new(Seen::default());
+            (
+                Self {
+                    id,
+                    seen: Arc::clone(&seen),
+                },
+                seen,
+            )
+        }
+    }
+
+    impl Plugin for Watcher {
+        fn manifest(&self) -> Manifest {
+            Manifest::new(self.id, "0.0.1", "a plugin that watches what it is given")
+        }
+
+        fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+            *self.seen.settings.lock().unwrap() = Some(config.settings().clone());
+            *self.seen.layers.lock().unwrap() = config.layers().to_vec();
+            let handle = registry.secrets();
+            *self.seen.store_while_registering.lock().unwrap() = Some(handle.store().is_some());
+            *self.seen.kept.lock().unwrap() = Some(handle);
+            Ok(())
+        }
+    }
+
+    fn watcher(id: &'static str) -> (Arc<dyn Plugin>, Arc<Seen>) {
+        let (plugin, seen) = Watcher::new(id);
+        (Arc::new(plugin), seen)
+    }
+
+    fn test_plugin(plugin: TestPlugin) -> Arc<dyn Plugin> {
+        Arc::new(plugin)
+    }
+
+    /// The case the handle exists for: the plugin that reads secrets registers
+    /// before the plugin that owns the store, and still ends up able to read them.
+    #[test]
+    fn a_plugin_registered_before_the_store_reaches_it_through_its_handle_afterwards() {
+        let (mcp, seen) = watcher("mcp");
+        let plugins = vec![mcp, test_plugin(TestPlugin::new("core").with_store())];
+
+        PluginSet::load(&plugins, &settings("{}"), &[], "servo").expect("loads");
+
+        assert_eq!(
+            *seen.store_while_registering.lock().unwrap(),
+            Some(false),
+            "nothing is behind the handle while the set is still registering"
+        );
+        let store = seen
+            .kept()
+            .store()
+            .expect("the host filled the handle after registration");
+        assert_eq!(store.id(), "test-store");
+        assert_eq!(
+            store
+                .get("known")
+                .unwrap()
+                .expect("the entry exists")
+                .expose_secret(),
+            "stored-secret",
+            "it is the contributed store, not a stand-in"
+        );
+    }
+
+    #[test]
+    fn a_build_without_a_secret_store_leaves_every_handle_empty() {
+        let (first, first_seen) = watcher("mcp");
+        let (second, second_seen) = watcher("other_mcp");
+        let plugins = vec![first, second, test_plugin(TestPlugin::new("core"))];
+
+        PluginSet::load(&plugins, &settings("{}"), &[], "servo").expect("loads");
+
+        assert!(first_seen.kept().store().is_none());
+        assert!(second_seen.kept().store().is_none());
+    }
+
+    #[test]
+    fn a_disabled_secrets_plugin_gives_the_handle_no_store() {
+        let (mcp, seen) = watcher("mcp");
+        let plugins = vec![mcp, test_plugin(TestPlugin::new("core").with_store())];
+
+        PluginSet::load(
+            &plugins,
+            &settings(r#"{"core": {"disabled": true}}"#),
+            &[],
+            "servo",
+        )
+        .expect("loads without core");
+
+        assert!(
+            seen.kept().store().is_none(),
+            "a plugin that is off contributes no store, so there is none to read"
+        );
+    }
+
+    #[test]
+    fn every_registered_plugin_is_handed_the_same_handle() {
+        let (first, first_seen) = watcher("mcp");
+        let (second, second_seen) = watcher("other_mcp");
+        let plugins = vec![
+            test_plugin(TestPlugin::new("core").with_store()),
+            first,
+            second,
+        ];
+
+        PluginSet::load(&plugins, &settings("{}"), &[], "servo").expect("loads");
+
+        // Registered after the store's plugin, so they could have seen it already:
+        // the handle is still empty then, because it is filled after all of them.
+        assert_eq!(
+            *first_seen.store_while_registering.lock().unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            *second_seen.store_while_registering.lock().unwrap(),
+            Some(false)
+        );
+        assert_eq!(first_seen.kept().store().unwrap().id(), "test-store");
+        assert_eq!(second_seen.kept().store().unwrap().id(), "test-store");
+    }
+
+    /// A reload builds a new set, and the old set's plugins keep the old handle:
+    /// what a session was built with is not changed by the next load.
+    #[test]
+    fn each_load_gets_its_own_handle() {
+        let (first, first_seen) = watcher("mcp");
+        PluginSet::load(
+            &[first, test_plugin(TestPlugin::new("core").with_store())],
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .expect("the first load");
+        let (second, second_seen) = watcher("mcp");
+        PluginSet::load(
+            &[second, test_plugin(TestPlugin::new("core").with_store())],
+            &settings(r#"{"core": {"disabled": true}}"#),
+            &[],
+            "servo",
+        )
+        .expect("the second load");
+
+        assert!(
+            first_seen.kept().store().is_some(),
+            "the first set keeps its store"
+        );
+        assert!(
+            second_seen.kept().store().is_none(),
+            "the second set has none"
+        );
+    }
+
+    /// A load that is refused is a set nobody runs, so its handle is never filled.
+    #[test]
+    fn a_load_that_is_refused_never_fills_the_handle() {
+        let (mcp, seen) = watcher("mcp");
+        let plugins = vec![
+            mcp,
+            test_plugin(TestPlugin::new("core").with_store()),
+            test_plugin(TestPlugin::new("jobs").with_store()),
+        ];
+
+        let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
+
+        assert!(
+            error.problem().contains("both install a secret store"),
+            "{error}"
+        );
+        assert!(seen.kept().store().is_none());
+    }
+
+    #[test]
+    fn a_plugin_sees_its_layers_and_never_the_hosts_layers_key() {
+        let (mcp, seen) = watcher("mcp");
+        let entries = settings(
+            r#"{"mcp": {
+                "mode": "fast",
+                "disabled": false,
+                "hook_timeout_s": 3,
+                "$layers": [
+                    {"scope": "user", "file": "/home/u/.servo/config.json",
+                     "settings": {"mode": "slow", "disabled": false, "hook_timeout_s": 9,
+                                  "command": "x", "args": ["y"], "kept": 1}},
+                    {"scope": "project", "file": "/repo/.servo.json",
+                     "settings": {"mode": "fast"}}
+                ]
+            }}"#,
+        );
+
+        PluginSet::load(&[mcp], &entries, &[], "servo").expect("loads");
+
+        assert_eq!(
+            Value::Object(seen.settings()),
+            json!({"mode": "fast"}),
+            "the merged block lost the host's reserved keys and the layers"
+        );
+        assert_eq!(
+            seen.layers(),
+            vec![
+                SettingsLayer {
+                    scope: ConfigScope::User,
+                    file: "/home/u/.servo/config.json".into(),
+                    settings: json!({"mode": "slow", "kept": 1})
+                        .as_object()
+                        .cloned()
+                        .unwrap(),
+                },
+                SettingsLayer {
+                    scope: ConfigScope::Project,
+                    file: "/repo/.servo.json".into(),
+                    settings: json!({"mode": "fast"}).as_object().cloned().unwrap(),
+                },
+            ],
+            "each layer lost the reserved keys too, and kept its own order"
+        );
+    }
+
+    #[test]
+    fn a_plugin_with_no_layers_key_or_no_block_gets_no_layers() {
+        let (mcp, seen) = watcher("mcp");
+        PluginSet::load(
+            &[mcp],
+            &settings(r#"{"mcp": {"mode": "fast"}}"#),
+            &[],
+            "servo",
+        )
+        .expect("loads");
+        assert!(seen.layers().is_empty());
+        assert_eq!(Value::Object(seen.settings()), json!({"mode": "fast"}));
+
+        let (bare, bare_seen) = watcher("mcp");
+        PluginSet::load(&[bare], &settings("{}"), &[], "servo").expect("loads");
+        assert!(bare_seen.layers().is_empty());
+        assert!(bare_seen.settings().is_empty());
+    }
+
+    #[test]
+    fn layers_that_are_not_an_array_are_ignored() {
+        for layers in ["\"forged\"", "5", "null", "{\"scope\": \"user\"}"] {
+            let (mcp, seen) = watcher("mcp");
+            let entries = settings(&format!(r#"{{"mcp": {{"mode": 1, "$layers": {layers}}}}}"#));
+
+            PluginSet::load(&[mcp], &entries, &[], "servo").expect("loads");
+
+            assert!(seen.layers().is_empty(), "{layers}");
+            assert_eq!(
+                Value::Object(seen.settings()),
+                json!({"mode": 1}),
+                "{layers}"
+            );
+        }
+    }
+
+    /// A layer the host did not write well is skipped alone: the ones around it
+    /// still arrive, in order.
+    #[test]
+    fn a_malformed_layer_is_skipped_and_the_others_are_kept() {
+        let (mcp, seen) = watcher("mcp");
+        let entries = settings(
+            r#"{"mcp": {"$layers": [
+                {"scope": "global", "file": "/a", "settings": {"x": 1}},
+                {"scope": "user", "file": "/b", "settings": {"x": 2}},
+                {"file": "/c", "settings": {"x": 3}},
+                {"scope": "project", "settings": {"x": 4}},
+                {"scope": "project", "file": 5, "settings": {"x": 5}},
+                {"scope": "project", "file": "/f"},
+                {"scope": "project", "file": "/g", "settings": [1]},
+                {"scope": 7, "file": "/h", "settings": {"x": 8}},
+                "not an object",
+                null,
+                {"scope": "project", "file": "/i", "settings": {}}
+            ]}}"#,
+        );
+
+        PluginSet::load(&[mcp], &entries, &[], "servo").expect("loads");
+
+        let kept: Vec<(ConfigScope, String)> = seen
+            .layers()
+            .iter()
+            .map(|layer| (layer.scope, layer.file.display().to_string()))
+            .collect();
+        assert_eq!(
+            kept,
+            vec![
+                (ConfigScope::User, "/b".to_owned()),
+                (ConfigScope::Project, "/i".to_owned())
+            ]
+        );
+        assert!(
+            seen.layers()[1].settings.is_empty(),
+            "an empty block is still a layer"
+        );
+    }
+
+    /// A configuration file to the plugin that reads it: what `load_sandbox_config`
+    /// embeds is what `register` is handed, as scopes and files, by way of the real
+    /// loader rather than hand-built layers.
+    #[test]
+    fn a_forged_layers_key_inside_a_layer_is_stripped_like_the_reserved_keys() {
+        let layers = json!([{
+            "scope": "user",
+            "file": "/home/me/config.json",
+            "settings": { "keep": 1, "$layers": "forged", "disabled": true }
+        }]);
+
+        let parsed = settings_layers(&layers);
+
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(
+            Value::Object(parsed[0].settings.clone()),
+            json!({ "keep": 1 })
+        );
+    }
+
+    #[test]
+    fn a_plugin_is_handed_the_layers_of_the_files_that_were_really_read() {
+        use crate::config::{Sources, load_sandbox_config};
+        use crate::trust::{ProjectRoot, TRUST_FILE, TrustStore};
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let user = dir.path().join("home/config.json");
+        let project = dir.path().join(".servo.json");
+        std::fs::create_dir_all(dir.path().join("home")).unwrap();
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+        std::fs::write(
+            &user,
+            r#"{"mcp": {"servers": {"a": {"url": "user"}}, "disabled": false}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            &project,
+            r#"{"mcp": {"servers": {"a": {"url": "project"}, "b": {"url": "b"}}}}"#,
+        )
+        .unwrap();
+        TrustStore::at(dir.path().join("servo-home").join(TRUST_FILE))
+            .grant(&ProjectRoot::resolve(dir.path()).expect("root"))
+            .expect("grant");
+        let sources = Sources::new(dir.path()).with_user_config(&user).with_env(
+            "SERVO_HOME",
+            dir.path().join("servo-home").to_str().expect("utf8"),
+        );
+        let setup = load_sandbox_config(&sources).expect("the config loads");
+        let (mcp, seen) = watcher("mcp");
+
+        PluginSet::load(&[mcp], &setup.plugins, &[], "servo").expect("loads");
+
+        assert_eq!(
+            Value::Object(seen.settings()),
+            json!({"servers": {"a": {"url": "project"}, "b": {"url": "b"}}}),
+            "the merged answer"
+        );
+        let layers = seen.layers();
+        assert_eq!(layers.len(), 2);
+        assert_eq!(
+            (layers[0].scope, layers[0].file.clone()),
+            (ConfigScope::User, user)
+        );
+        assert_eq!(
+            Value::Object(layers[0].settings.clone()),
+            json!({"servers": {"a": {"url": "user"}}}),
+            "the user's own words, without the host's `disabled`"
+        );
+        assert_eq!(
+            (layers[1].scope, layers[1].file.clone()),
+            (ConfigScope::Project, project)
+        );
+        assert_eq!(
+            Value::Object(layers[1].settings.clone()),
+            json!({"servers": {"a": {"url": "project"}, "b": {"url": "b"}}})
+        );
     }
 
     #[test]

@@ -1,0 +1,32 @@
+//! MCP client plugin.
+
+mod admin;
+mod args;
+mod client;
+mod command;
+mod config;
+mod connection;
+mod error;
+mod http;
+mod oauth;
+mod plugin;
+mod remote;
+mod render;
+mod slash;
+mod sse;
+mod stdio;
+#[cfg(test)]
+mod testing;
+
+pub use admin::{
+    Row, RowStatus, ToolInfo, add_edit, forget_login, login, overview, remove_edit, tools,
+};
+pub use config::{
+    Entry, MAX_NAME_LEN, OAuthConfig, Resolved, ServerDef, Shadowed, Transport, ValueSource,
+    is_valid_name, is_valid_secret_name, parse_server, resolve,
+};
+pub use error::{Kind, McpError};
+pub use plugin::plugin;
+pub use slash::{
+    AddRequest, forget_removed_login, login_report, parse_scope, status_text, tool_listing,
+};
