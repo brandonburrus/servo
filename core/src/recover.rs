@@ -547,6 +547,7 @@ mod tests {
             content: vec![ContentPart::Text {
                 text: "run it".to_owned(),
             }],
+            steered: false,
         }
     }
 
@@ -617,6 +618,7 @@ mod tests {
             system_prompt_sha256: Sha256Hex::new("abc"),
             system_prompt_blob: BlobRef::new("sha256:abc"),
             reasoning_effort: None,
+            forked_from: None,
         }
     }
 
@@ -1438,7 +1440,7 @@ mod tests {
         );
     }
 
-    /// Pins an approximation, not an ideal (ADR-0021, Consequences). The blame is
+    /// Pins an approximation, not an ideal (ADR-0027, Consequences). The blame is
     /// by an open `command.invoked` with the call's id, not by what the command
     /// is, so a hosted command that never delegated, here `hello`, is blamed on an
     /// older session below that the kill left interrupted, stopped or unsettled,

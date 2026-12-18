@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0021: Resuming a session settles the work its descendants left running"
+title: "ADR-0027: Resuming a session settles the work its descendants left running"
 description: The session that is resumed stops, records, and closes the orphaned work of every session below it, and "latest" never picks a child.
 tags: [spec, adr, sessions, recovery]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-18T00:00:00Z" }
 ---
 
-# ADR-0021: Resuming a session settles the work its descendants left running
+# ADR-0027: Resuming a session settles the work its descendants left running
 
 **Status**: Proposed
 **Date**: 2026-12-18

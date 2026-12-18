@@ -902,6 +902,7 @@ async fn a_model_response_blob_records_reasoning_and_the_effective_finish() {
                 input_tokens: 3,
                 output_tokens: 5,
                 cached_tokens: None,
+                cache_write_tokens: None,
             },
         },
     ];

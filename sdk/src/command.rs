@@ -125,7 +125,8 @@ impl CommandSpec {
 ///
 /// `--help` and `-h` as the only argument never reach [`invoke`](Command::invoke):
 /// the host answers them from [`CommandSpec::help`], so the help text and the help
-/// output cannot drift apart.
+/// output cannot drift apart, unless the command overrides [`help`](Command::help)
+/// because its help is only known at run time.
 #[async_trait]
 pub trait Command: Send + Sync {
     /// The name, summary, and help text. Called once, when the command registers;
@@ -134,6 +135,17 @@ pub trait Command: Send + Sync {
 
     /// Run the command. The return value is the process exit code.
     async fn invoke(&self, invocation: Invocation, io: CommandIo) -> Result<i32>;
+
+    /// Answer a lone `--help` or `-h` from something only known now, such as the
+    /// tools a server reports once connected.
+    ///
+    /// The host asks every command, and `Ok(None)` (the default) leaves the answer to
+    /// [`CommandSpec::help`], printed with exit code 0. `Ok(Some(code))` says the
+    /// command wrote its own help to `io` and exits with `code`. A command that
+    /// returns `Ok(None)` must not have written anything, or the output doubles.
+    async fn help(&self, _invocation: Invocation, _io: CommandIo) -> Result<Option<i32>> {
+        Ok(None)
+    }
 }
 
 /// What a caller asked for: the argv after the program name, and where from.
@@ -324,6 +336,43 @@ mod tests {
         assert_eq!(Echo.invoke(invocation, io).await.unwrap(), 0);
         assert_eq!(out.text(), "hi\n");
         assert_eq!(err.text(), "");
+    }
+
+    /// A command whose `invoke` would write, so a help that wrongly ran it shows up
+    /// as output the default promises not to produce.
+    #[tokio::test]
+    async fn a_command_that_does_not_override_help_leaves_the_answer_to_the_spec() {
+        for flag in ["--help", "-h"] {
+            let out = Capture::default();
+            let err = Capture::default();
+            let io = CommandIo::new(out.clone(), err.clone());
+            let invocation = Invocation::new(vec![flag.to_owned()], PathBuf::from("/tmp"));
+
+            let answer = Echo
+                .help(invocation, io)
+                .await
+                .expect("the default cannot fail");
+
+            assert_eq!(answer, None, "{flag} defers to CommandSpec::help");
+            assert_eq!(out.text(), "", "{flag} writes nothing to stdout");
+            assert_eq!(err.text(), "", "{flag} writes nothing to stderr");
+        }
+    }
+
+    /// The default `help` is asked with whatever the host built, so it must stay
+    /// silent for an invocation that carries more than the flag too.
+    #[tokio::test]
+    async fn the_default_help_ignores_the_rest_of_the_invocation() {
+        let out = Capture::default();
+        let io = CommandIo::new(out.clone(), Capture::default());
+        let invocation = Invocation::new(
+            vec!["--help".to_owned(), "extra".to_owned()],
+            PathBuf::from("/tmp"),
+        )
+        .with_stdin(b"piped".to_vec());
+
+        assert_eq!(Echo.help(invocation, io).await.unwrap(), None);
+        assert_eq!(out.text(), "");
     }
 
     #[test]

@@ -1,0 +1,9 @@
+---
+source: cli/src/mcp.rs
+expression: table(&sample_rows())
+---
+NAME    TYPE   SCOPE    STATUS                                                          TOOLS  SOURCE
+github  stdio  user     ready                                                           12     /home/me/.servo/config.json
+linear  http   user     needs login                                                     -      /home/me/.servo/config.json
+broken  stdio  project  failed: mcp server `broken` could not be reached: no such file  -      /repo/.servo.json
+demo    stdio  user     shadowed by /repo/.servo.json                                   -      /home/me/.servo/config.json

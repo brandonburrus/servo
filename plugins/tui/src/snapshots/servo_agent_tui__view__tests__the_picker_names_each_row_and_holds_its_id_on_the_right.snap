@@ -25,4 +25,4 @@ expression: "drawn_at(&view, 80, 24)"
 │ run the tests                                                              → │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5                                j+k move  Enter choose  Esc close
+claude-sonnet-5                                j+k Move  Enter Choose  Esc Close

@@ -1,7 +1,7 @@
 //! The plugin contract: what a plugin is, and the registry it registers into.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
@@ -15,7 +15,7 @@ use crate::manifest::Manifest;
 use crate::prompt::PromptContribution;
 use crate::provider::ProviderFactory;
 use crate::sandbox::ExecutorFactory;
-use crate::secrets::{Redactor, SecretStore};
+use crate::secrets::{Redactor, SecretStore, SecretsHandle};
 use crate::{Error, Result};
 
 /// One compiled-in plugin.
@@ -36,20 +36,183 @@ pub trait Plugin: Send + Sync + 'static {
     fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()>;
 }
 
+/// Where a plugin set is being built: the session's workspace and the homes the
+/// host resolved, handed to every plugin as it registers.
+///
+/// A set is built for one workspace, and for a resumed or child session that is
+/// not the directory the process started in, so a plugin that read the process's
+/// own working directory would answer for the wrong session. Every location is
+/// optional: a set built only to list or toggle plugins describes no session, and a
+/// plugin given no location contributes as if nothing were there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HostContext {
+    cwd: Option<PathBuf>,
+    project_root: Option<PathBuf>,
+    project_trusted: bool,
+    home: Option<PathBuf>,
+    servo_home: Option<PathBuf>,
+}
+
+impl HostContext {
+    /// A context that names no location and trusts no project.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The directory the session runs in, which its config layers were read from.
+    #[must_use]
+    pub fn with_cwd(mut self, cwd: impl Into<PathBuf>) -> Self {
+        self.cwd = Some(cwd.into());
+        self
+    }
+
+    /// The project the session runs in, and whether project-scoped contributions
+    /// may register from it.
+    ///
+    /// The root is the trust identity: the nearest ancestor of the working
+    /// directory holding `.git`, or the directory itself outside a repository.
+    /// `trusted` is false whenever the host is not honouring that project's
+    /// config, so a plugin reading repository content treats it as untrusted then
+    /// too.
+    #[must_use]
+    pub fn with_project(mut self, root: impl Into<PathBuf>, trusted: bool) -> Self {
+        self.project_root = Some(root.into());
+        self.project_trusted = trusted;
+        self
+    }
+
+    /// The user's home directory.
+    #[must_use]
+    pub fn with_home(mut self, home: impl Into<PathBuf>) -> Self {
+        self.home = Some(home.into());
+        self
+    }
+
+    /// Servo's own home: `$SERVO_HOME`, or `~/.servo`.
+    #[must_use]
+    pub fn with_servo_home(mut self, servo_home: impl Into<PathBuf>) -> Self {
+        self.servo_home = Some(servo_home.into());
+        self
+    }
+
+    /// The directory the session runs in.
+    #[must_use]
+    pub fn cwd(&self) -> Option<&Path> {
+        self.cwd.as_deref()
+    }
+
+    /// The project root, when the host resolved one.
+    #[must_use]
+    pub fn project_root(&self) -> Option<&Path> {
+        self.project_root.as_deref()
+    }
+
+    /// Whether the project's own content may register contributions.
+    #[must_use]
+    pub fn project_trusted(&self) -> bool {
+        self.project_trusted
+    }
+
+    /// The user's home directory.
+    #[must_use]
+    pub fn home(&self) -> Option<&Path> {
+        self.home.as_deref()
+    }
+
+    /// Servo's home directory.
+    #[must_use]
+    pub fn servo_home(&self) -> Option<&Path> {
+        self.servo_home.as_deref()
+    }
+}
+
 /// The top-level `<id>` object from config, handed to the plugin that owns the id.
 ///
 /// Core reserves its own keys inside that object (`disabled`, `hook_timeout_s`)
 /// and removes them before this is built, so everything here is the plugin's own.
+/// The [`HostContext`] the set is being built for travels with it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginConfig {
     settings: Map<String, Value>,
+    layers: Vec<SettingsLayer>,
+    host: HostContext,
+}
+
+/// Where a configuration file sits in the lookup order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfigScope {
+    /// The user's own configuration file.
+    User,
+    /// A `.servo.json` in the project, admitted by project trust.
+    Project,
+}
+
+impl ConfigScope {
+    /// The word surfaces print for the scope: `user` or `project`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Project => "project",
+        }
+    }
+}
+
+/// One configuration file's own settings for a plugin, before layers are merged.
+///
+/// Core merges objects key by key, so two files that define the same entry under a
+/// plugin's block produce one entry neither file wrote. A plugin that must apply
+/// its own precedence, such as naming which file won, reads these instead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingsLayer {
+    /// Whether the file is the user's or a project's.
+    pub scope: ConfigScope,
+    /// The file that supplied the settings.
+    pub file: PathBuf,
+    /// The plugin's block in that file, minus the keys the host reserves.
+    pub settings: Map<String, Value>,
 }
 
 impl PluginConfig {
     /// Wrap the settings a config layer provided for one plugin.
     #[must_use]
     pub fn new(settings: Map<String, Value>) -> Self {
-        Self { settings }
+        Self {
+            settings,
+            layers: Vec::new(),
+            host: HostContext::default(),
+        }
+    }
+
+    /// Attach the per-file settings the host read, farthest from the working
+    /// directory first: the user's file, then each project file down to the
+    /// directory.
+    #[must_use]
+    pub fn with_layers(mut self, layers: Vec<SettingsLayer>) -> Self {
+        self.layers = layers;
+        self
+    }
+
+    /// Each file's own settings for this plugin, nearest last. Empty when the host
+    /// supplied none, which is not the same as no settings: [`settings`](Self::settings)
+    /// is always the merged answer.
+    #[must_use]
+    pub fn layers(&self) -> &[SettingsLayer] {
+        &self.layers
+    }
+
+    /// The same settings, for a set built in `host`.
+    #[must_use]
+    pub fn with_host(mut self, host: HostContext) -> Self {
+        self.host = host;
+        self
+    }
+
+    /// Where the set this plugin is registering into is being built.
+    #[must_use]
+    pub fn host(&self) -> &HostContext {
+        &self.host
     }
 
     /// Everything configured for the plugin, as written.
@@ -103,6 +266,7 @@ impl PluginConfig {
 pub struct Registry {
     plugin: String,
     priority: i32,
+    secrets: SecretsHandle,
     contributions: Contributions,
 }
 
@@ -113,8 +277,28 @@ impl Registry {
         Self {
             plugin: plugin.into(),
             priority: 0,
+            secrets: SecretsHandle::new(),
             contributions: Contributions::default(),
         }
+    }
+
+    /// Give the plugin the handle the host fills with the build's secret store once
+    /// every plugin has registered. A registry made without one holds an empty
+    /// handle, as a build with no secret store does.
+    #[must_use]
+    pub fn with_secrets(mut self, secrets: SecretsHandle) -> Self {
+        self.secrets = secrets;
+        self
+    }
+
+    /// The build's secret store, reachable once registration is over.
+    ///
+    /// A plugin that resolves a stored value when a command runs keeps a clone of
+    /// this; calling [`SecretsHandle::store`] inside `register` finds nothing, because
+    /// the plugin that owns the store may not have registered yet.
+    #[must_use]
+    pub fn secrets(&self) -> SecretsHandle {
+        self.secrets.clone()
     }
 
     /// Tag what this plugin adds with the priority its manifest declares.
@@ -296,6 +480,19 @@ impl Registry {
             });
     }
 
+    /// Report something a person should be told about this plugin's
+    /// contributions without failing the build: a configured item it skipped, or
+    /// two sources it had to choose between.
+    ///
+    /// The host prints it with the startup warnings and carries it into a reload's
+    /// report, prefixed with the plugin's id, so a plugin never has to print.
+    pub fn warning(&mut self, message: impl Into<String>) {
+        self.contributions.warnings.push(PluginWarning {
+            plugin: self.plugin.clone(),
+            message: message.into(),
+        });
+    }
+
     /// What was registered, for the host to freeze.
     #[must_use]
     pub fn into_contributions(self) -> Contributions {
@@ -321,6 +518,7 @@ pub struct Contributions {
     providers: Vec<RegisteredProvider>,
     context_policies: Vec<RegisteredContextPolicy>,
     external_commands: Vec<RegisteredExternalCommand>,
+    warnings: Vec<PluginWarning>,
 }
 
 impl Contributions {
@@ -338,6 +536,7 @@ impl Contributions {
             providers,
             context_policies,
             external_commands,
+            warnings,
         } = registry.contributions;
         self.commands.extend(commands);
         self.prompts.extend(prompts);
@@ -350,6 +549,7 @@ impl Contributions {
         self.providers.extend(providers);
         self.context_policies.extend(context_policies);
         self.external_commands.extend(external_commands);
+        self.warnings.extend(warnings);
     }
 
     /// Every command, in the order the plugins registered them.
@@ -382,6 +582,21 @@ impl Contributions {
     #[must_use]
     pub fn slash_commands(&self) -> &[RegisteredSlashCommand] {
         &self.slash_commands
+    }
+
+    /// Keep only the slash commands `keep` accepts.
+    ///
+    /// For the host, which settles name conflicts before the set is frozen: a
+    /// command that [yields](crate::SlashCommand::yields) to another plugin's
+    /// spelling is taken out here rather than routed.
+    pub fn retain_slash_commands(&mut self, keep: impl FnMut(&RegisteredSlashCommand) -> bool) {
+        self.slash_commands.retain(keep);
+    }
+
+    /// Every warning a plugin reported while registering, in registration order.
+    #[must_use]
+    pub fn warnings(&self) -> &[PluginWarning] {
+        &self.warnings
     }
 
     /// Every secret store, in the order the plugins registered them.
@@ -419,6 +634,15 @@ impl Contributions {
     pub fn external_commands(&self) -> &[RegisteredExternalCommand] {
         &self.external_commands
     }
+}
+
+/// A warning a plugin reported through [`Registry::warning`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginWarning {
+    /// The reporting plugin's id.
+    pub plugin: String,
+    /// What it said, one line.
+    pub message: String,
 }
 
 /// An external executable command's declaration, independent of the host.
@@ -803,6 +1027,7 @@ impl fmt::Debug for RegisteredRedactor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SlashCommand;
     use crate::protocol::PromptEnv;
     use serde::Deserialize;
 
@@ -880,11 +1105,191 @@ mod tests {
         );
     }
 
+    fn object(value: Value) -> Map<String, Value> {
+        value.as_object().cloned().expect("a JSON object")
+    }
+
+    fn layer(scope: ConfigScope, file: &str, settings: Value) -> SettingsLayer {
+        SettingsLayer {
+            scope,
+            file: PathBuf::from(file),
+            settings: object(settings),
+        }
+    }
+
+    #[test]
+    fn a_scope_is_named_for_the_word_surfaces_print() {
+        assert_eq!(ConfigScope::User.as_str(), "user");
+        assert_eq!(ConfigScope::Project.as_str(), "project");
+    }
+
+    #[test]
+    fn a_config_given_layers_returns_them_nearest_last_beside_the_merged_settings() {
+        let user = layer(
+            ConfigScope::User,
+            "/home/u/.servo/config.json",
+            serde_json::json!({ "root": "/user" }),
+        );
+        let project = layer(
+            ConfigScope::Project,
+            "/repo/.servo.json",
+            serde_json::json!({ "watchers": 2 }),
+        );
+        let config = PluginConfig::new(object(
+            serde_json::json!({ "root": "/user", "watchers": 2 }),
+        ))
+        .with_layers(vec![user.clone(), project.clone()]);
+
+        assert_eq!(config.layers(), [user, project], "the order given is kept");
+        assert_eq!(
+            config.settings(),
+            &object(serde_json::json!({ "root": "/user", "watchers": 2 })),
+            "settings stay the merged answer"
+        );
+    }
+
+    /// The doc on `layers` is explicit that empty means the host supplied none, not
+    /// that the plugin has no settings.
+    #[test]
+    fn a_config_the_host_gave_no_layers_has_none_but_keeps_its_settings() {
+        let config = PluginConfig::new(object(serde_json::json!({ "root": "/repo" })));
+        assert!(config.layers().is_empty());
+        assert_eq!(config.settings().len(), 1);
+        assert!(PluginConfig::default().layers().is_empty());
+    }
+
+    #[test]
+    fn attaching_layers_again_replaces_the_earlier_ones() {
+        let first = layer(ConfigScope::User, "/u.json", serde_json::json!({}));
+        let second = layer(ConfigScope::Project, "/p.json", serde_json::json!({}));
+        let config = PluginConfig::default()
+            .with_layers(vec![first])
+            .with_layers(vec![second.clone()]);
+
+        assert_eq!(config.layers(), [second]);
+        let cleared = config.with_layers(Vec::new());
+        assert!(cleared.layers().is_empty());
+    }
+
+    /// A layer is context about where settings came from, not a setting: a plugin
+    /// that reads none must not be told it was given some.
+    #[test]
+    fn layers_do_not_count_as_settings() {
+        let config = PluginConfig::default().with_layers(vec![layer(
+            ConfigScope::User,
+            "/u.json",
+            serde_json::json!({ "root": "/repo" }),
+        )]);
+
+        config
+            .expect_no_settings()
+            .expect("no merged settings were given");
+        assert_eq!(config.parse::<Settings>().unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn two_configs_are_equal_only_when_settings_and_layers_both_match() {
+        let settings = object(serde_json::json!({ "root": "/repo" }));
+        let a = layer(
+            ConfigScope::User,
+            "/u.json",
+            serde_json::json!({ "root": "/repo" }),
+        );
+        let with = PluginConfig::new(settings.clone()).with_layers(vec![a.clone()]);
+
+        assert_eq!(
+            with,
+            PluginConfig::new(settings.clone()).with_layers(vec![a])
+        );
+        assert_ne!(
+            with,
+            PluginConfig::new(settings.clone()),
+            "the same settings without the layers is a different config"
+        );
+        let elsewhere = layer(
+            ConfigScope::Project,
+            "/u.json",
+            serde_json::json!({ "root": "/repo" }),
+        );
+        assert_ne!(
+            with,
+            PluginConfig::new(settings).with_layers(vec![elsewhere]),
+            "the same file under another scope is a different layer"
+        );
+    }
+
+    /// A store that only names itself: the registry tests never read a value.
+    struct NamedStore(&'static str);
+
+    impl SecretStore for NamedStore {
+        fn id(&self) -> &str {
+            self.0
+        }
+
+        fn get(&self, _: &str) -> Result<Option<crate::secrets::SecretValue>> {
+            Ok(None)
+        }
+
+        fn set(&self, _: &str, _: &crate::secrets::SecretValue) -> Result<()> {
+            Ok(())
+        }
+
+        fn remove(&self, _: &str) -> Result<bool> {
+            Ok(false)
+        }
+
+        fn list(&self) -> Result<Vec<crate::secrets::SecretEntry>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[test]
+    fn a_registry_built_without_a_handle_holds_an_empty_one() {
+        let registry = Registry::new("mcp");
+        assert!(registry.secrets().store().is_none());
+    }
+
+    #[test]
+    fn a_registry_given_a_handle_shares_it_with_the_host_and_its_plugin() {
+        let handle = SecretsHandle::new();
+        let registry = Registry::new("mcp").with_secrets(handle.clone());
+        let kept_by_the_plugin = registry.secrets();
+        assert!(
+            kept_by_the_plugin.store().is_none(),
+            "nothing is behind the handle while the set registers"
+        );
+
+        handle.provide(Some(Arc::new(NamedStore("keychain"))));
+
+        assert_eq!(
+            kept_by_the_plugin.store().expect("the host filled it").id(),
+            "keychain"
+        );
+        assert_eq!(
+            registry.secrets().store().expect("same handle").id(),
+            "keychain"
+        );
+    }
+
+    /// The host builds one registry per plugin around one handle, so what one
+    /// plugin kept must name the same store as what the next plugin kept.
+    #[test]
+    fn registries_built_around_one_handle_all_see_the_store_the_host_provides() {
+        let handle = SecretsHandle::new();
+        let first = Registry::new("core").with_secrets(handle.clone());
+        let second = Registry::new("mcp").with_secrets(handle.clone());
+
+        handle.provide(Some(Arc::new(NamedStore("keychain"))));
+
+        assert_eq!(first.secrets().store().unwrap().id(), "keychain");
+        assert_eq!(second.secrets().store().unwrap().id(), "keychain");
+    }
+
     #[test]
     fn the_host_reads_the_tags_it_adds() {
         let mut first = Registry::new("core");
         first.prompt(block(0, "base"));
-        let mut second = Registry::new("agents-md");
+        let mut second = Registry::new("agents_md");
         second.prompt(block(150, "agents"));
         second.prompt(block(200, "skills"));
 
@@ -897,7 +1302,7 @@ mod tests {
             .iter()
             .map(RegisteredPrompt::plugin)
             .collect();
-        assert_eq!(tags, ["core", "agents-md", "agents-md"]);
+        assert_eq!(tags, ["core", "agents_md", "agents_md"]);
         let orders: Vec<i32> = contributions
             .prompts()
             .iter()
@@ -961,5 +1366,133 @@ mod tests {
     #[test]
     fn the_empty_set_is_the_default() {
         assert!(Contributions::default().prompts().is_empty());
+    }
+
+    #[test]
+    fn a_host_context_names_nothing_until_it_is_told() {
+        let host = HostContext::new();
+        assert_eq!(host.cwd(), None);
+        assert_eq!(host.project_root(), None);
+        assert!(!host.project_trusted(), "no project is trusted by default");
+        assert_eq!(host.home(), None);
+        assert_eq!(host.servo_home(), None);
+    }
+
+    #[test]
+    fn a_host_context_reports_what_it_was_given() {
+        let host = HostContext::new()
+            .with_cwd("/repo/sub")
+            .with_project("/repo", true)
+            .with_home("/home/u")
+            .with_servo_home("/home/u/.servo");
+        assert_eq!(host.cwd(), Some(Path::new("/repo/sub")));
+        assert_eq!(host.project_root(), Some(Path::new("/repo")));
+        assert!(host.project_trusted());
+        assert_eq!(host.home(), Some(Path::new("/home/u")));
+        assert_eq!(host.servo_home(), Some(Path::new("/home/u/.servo")));
+    }
+
+    #[test]
+    fn the_host_context_travels_with_the_plugin_settings() {
+        let config = PluginConfig::new(
+            serde_json::json!({ "root": "/repo" })
+                .as_object()
+                .cloned()
+                .unwrap(),
+        )
+        .with_host(HostContext::new().with_cwd("/work"));
+        assert_eq!(config.host().cwd(), Some(Path::new("/work")));
+        assert_eq!(
+            config.parse::<Settings>().unwrap().root,
+            "/repo",
+            "the context is not part of the plugin's own settings"
+        );
+        assert_eq!(PluginConfig::default().host(), &HostContext::default());
+    }
+
+    #[test]
+    fn a_warning_is_tagged_with_the_plugin_that_reported_it() {
+        let mut first = Registry::new("skills");
+        first.warning("skipped `x`");
+        first.warning("skipped `y`");
+        let mut second = Registry::new("jobs");
+        second.warning("slow disk");
+
+        let mut contributions = Contributions::default();
+        contributions.add(first);
+        contributions.add(second);
+
+        let said: Vec<(&str, &str)> = contributions
+            .warnings()
+            .iter()
+            .map(|warning| (warning.plugin.as_str(), warning.message.as_str()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("skills", "skipped `x`"),
+                ("skills", "skipped `y`"),
+                ("jobs", "slow disk")
+            ],
+            "registration order is kept across plugins"
+        );
+    }
+
+    #[test]
+    fn a_set_with_no_warnings_reports_none() {
+        assert!(Contributions::default().warnings().is_empty());
+    }
+
+    struct Named(&'static str);
+
+    #[async_trait::async_trait]
+    impl SlashCommand for Named {
+        fn name(&self) -> &str {
+            self.0
+        }
+
+        fn summary(&self) -> &str {
+            "does nothing"
+        }
+
+        async fn run(
+            &self,
+            _: &str,
+            _: &dyn crate::FrontendServices,
+            _: Arc<dyn crate::SessionHandle>,
+        ) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn slash_commands_can_be_filtered_out_of_the_set() {
+        let mut registry = Registry::new("skills");
+        registry.slash_command(Arc::new(Named("keep")));
+        registry.slash_command(Arc::new(Named("drop")));
+        let mut contributions = registry.into_contributions();
+
+        contributions.retain_slash_commands(|registered| registered.command().name() != "drop");
+
+        let names: Vec<&str> = contributions
+            .slash_commands()
+            .iter()
+            .map(|registered| registered.command().name())
+            .collect();
+        assert_eq!(names, ["keep"]);
+    }
+
+    #[test]
+    fn filtering_every_slash_command_leaves_an_empty_set() {
+        let mut registry = Registry::new("skills");
+        registry.slash_command(Arc::new(Named("only")));
+        let mut contributions = registry.into_contributions();
+        contributions.retain_slash_commands(|_| false);
+        assert!(contributions.slash_commands().is_empty());
+    }
+
+    #[test]
+    fn a_slash_command_does_not_yield_unless_it_says_so() {
+        assert!(!Named("plain").yields());
     }
 }

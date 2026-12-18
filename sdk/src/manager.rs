@@ -10,9 +10,11 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::admin::{PluginListing, PluginToggle};
-use crate::frontend::{CommandLevel, SlashCommand, TranscriptVerbosity};
-use crate::protocol::SessionMeta;
+use crate::admin::{
+    ConfigChange, ConfigEntry, PluginListing, PluginToggle, SettingEdit, SettingEditReport,
+};
+use crate::frontend::{CommandLevel, SlashCommand, SubmitWhileRunning, TranscriptVerbosity};
+use crate::protocol::{ForkedFrom, SessionId, SessionMeta, TurnReason};
 use crate::session::SessionHandle;
 use crate::{EndReason, Error, Result};
 use async_trait::async_trait;
@@ -186,6 +188,8 @@ pub struct Presentation {
     pub commands: CommandLevel,
     /// How much working the transcript folds into a summary.
     pub transcript: TranscriptVerbosity,
+    /// What a line sent while a turn runs does by default.
+    pub submit_while_running: SubmitWhileRunning,
 }
 
 /// A question the manager needs a frontend to ask before it can open a session.
@@ -232,6 +236,8 @@ pub struct StartupAnswer {
     pub command_level: Option<CommandLevel>,
     /// The transcript verbosity the surface should show, when it changed.
     pub transcript: Option<TranscriptVerbosity>,
+    /// What a line sent while a turn runs should do, when it changed.
+    pub submit_while_running: Option<SubmitWhileRunning>,
 }
 
 impl fmt::Debug for StartupAnswer {
@@ -242,6 +248,7 @@ impl fmt::Debug for StartupAnswer {
             .field("commands", &self.commands.as_ref().map(Vec::len))
             .field("command_level", &self.command_level)
             .field("transcript", &self.transcript)
+            .field("submit_while_running", &self.submit_while_running)
             .finish()
     }
 }
@@ -256,6 +263,7 @@ impl StartupAnswer {
             commands: None,
             command_level: None,
             transcript: None,
+            submit_while_running: None,
         }
     }
 
@@ -268,8 +276,48 @@ impl StartupAnswer {
             commands: None,
             command_level: None,
             transcript: None,
+            submit_while_running: None,
         }
     }
+}
+
+/// Which session to fork, and where.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForkOpts {
+    /// The session to copy: an id, or a prefix long enough to name it alone.
+    pub source: String,
+    /// The turn the fork ends on, counted from 1. `None` is the latest turn that
+    /// finished.
+    pub turn: Option<u32>,
+}
+
+impl ForkOpts {
+    /// A fork of `source` at its latest finished turn.
+    #[must_use]
+    pub fn new(source: impl Into<String>) -> Self {
+        Self {
+            source: source.into(),
+            turn: None,
+        }
+    }
+
+    /// The same fork, ending on `turn` instead.
+    #[must_use]
+    pub fn at(mut self, turn: u32) -> Self {
+        self.turn = Some(turn);
+        self
+    }
+}
+
+/// A session copied from another one at a finished turn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Forked {
+    /// The new session, which resumes like any other.
+    pub id: SessionId,
+    /// The session and turn it was copied from.
+    pub from: ForkedFrom,
+    /// How the turn it ends on finished.
+    pub reason: TurnReason,
 }
 
 /// What a frontend opens sessions through.
@@ -307,6 +355,22 @@ pub trait SessionManager: Send + Sync + 'static {
 
     /// The model names a session can be switched to, as `provider/model`.
     fn models(&self) -> Vec<String>;
+
+    /// Copy a stored session up to a finished turn into a new one.
+    ///
+    /// The new session is stored, not opened: a frontend that wants to show it
+    /// resumes it by the id it gets back. The source is read without its lock and
+    /// never written, so a session that is running, this process's included, can
+    /// be forked. A source another session started, a turn its log does not hold,
+    /// and a turn that has not finished are refused.
+    ///
+    /// The default refuses, for a manager that has no store to fork in.
+    async fn fork(&self, opts: ForkOpts) -> Result<Forked> {
+        let _ = opts;
+        Err(Error::Invalid(
+            "this manager cannot fork sessions".to_owned(),
+        ))
+    }
 
     /// The presentation settings of the workspace at `cwd`.
     ///
@@ -380,6 +444,78 @@ pub trait SessionManager: Send + Sync + 'static {
         self.set_plugin_enabled(name, enabled)
     }
 
+    /// Change one plugin's settings in the user's config, or in the trusted project's.
+    ///
+    /// The file is edited in place with its comments and formatting kept. A project
+    /// edit is refused for a project that is not trusted, and for a file the
+    /// session's configuration does not read. The change reaches a session on its
+    /// next reload.
+    fn edit_plugin_setting(&self, edit: &SettingEdit) -> Result<SettingEditReport> {
+        let _ = edit;
+        Err(Error::Invalid(
+            "this manager cannot change plugin settings".to_owned(),
+        ))
+    }
+
+    /// Every leaf the user config file holds, sorted by key.
+    ///
+    /// The user file only: project files, the environment, and `-c` are not
+    /// shown, because this is what a `set` or `unset` would change.
+    fn config_list(&self) -> Result<Vec<ConfigEntry>> {
+        Err(Error::Invalid("this manager cannot read config".to_owned()))
+    }
+
+    /// The value the user config file holds at `key`, or `None` when it sets
+    /// nothing there. A key this build does not read is refused.
+    fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>> {
+        let _ = key;
+        Err(Error::Invalid("this manager cannot read config".to_owned()))
+    }
+
+    /// Set `key` in the user config to `value`: JSON when it parses as JSON,
+    /// otherwise the text itself as a string. The candidate file is validated
+    /// before it is written, and a refusal leaves the file untouched.
+    fn config_set(&self, key: &str, value: &str) -> Result<ConfigChange> {
+        let _ = (key, value);
+        Err(Error::Invalid(
+            "this manager cannot change config".to_owned(),
+        ))
+    }
+
+    /// Remove `key` from the user config, validated like
+    /// [`SessionManager::config_set`].
+    fn config_unset(&self, key: &str) -> Result<ConfigChange> {
+        let _ = key;
+        Err(Error::Invalid(
+            "this manager cannot change config".to_owned(),
+        ))
+    }
+
+    /// [`SessionManager::config_set`] for a running session, so that turning a
+    /// plugin off through `<id>.disabled` is refused for what this session is
+    /// using, as [`SessionManager::set_plugin_enabled_for_session`] refuses it.
+    /// Any other key is the plain write.
+    fn config_set_for_session(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        key: &str,
+        value: &str,
+    ) -> Result<ConfigChange> {
+        let _ = session;
+        self.config_set(key, value)
+    }
+
+    /// [`SessionManager::config_unset`] for a running session; see
+    /// [`SessionManager::config_set_for_session`].
+    fn config_unset_for_session(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        key: &str,
+    ) -> Result<ConfigChange> {
+        let _ = session;
+        self.config_unset(key)
+    }
+
     /// End a session and stop driving it.
     ///
     /// The handle stays valid for reading, but it sends nothing more. A frontend
@@ -390,6 +526,8 @@ pub trait SessionManager: Send + Sync + 'static {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::admin::SettingChange;
+    use crate::plugin::ConfigScope;
 
     #[test]
     fn a_resume_target_reads_the_argument_it_was_given() {
@@ -398,6 +536,111 @@ mod tests {
         assert_eq!(
             ResumeTarget::from_arg(Some(" 5a1b")),
             ResumeTarget::Id("5a1b".to_owned())
+        );
+    }
+
+    /// A manager with nothing of its own: every method a frontend must have, and
+    /// none of the defaulted ones.
+    struct Bare;
+
+    #[async_trait]
+    impl SessionManager for Bare {
+        async fn create(&self, _opts: CreateOpts) -> Result<Opened> {
+            Err(Error::Invalid("bare".to_owned()))
+        }
+
+        async fn resume(&self, _opts: ResumeOpts) -> Result<Opened> {
+            Err(Error::Invalid("bare".to_owned()))
+        }
+
+        async fn list(&self, _filter: ListFilter) -> Result<Listing> {
+            Err(Error::Invalid("bare".to_owned()))
+        }
+
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn edit(scope: ConfigScope, change: SettingChange) -> SettingEdit {
+        SettingEdit {
+            plugin: "mcp".to_owned(),
+            path: vec!["servers".to_owned(), "github".to_owned()],
+            change,
+            scope,
+            file: None,
+        }
+    }
+
+    /// A manager that does not override the edit has no way to write a file, so it
+    /// refuses rather than reporting a change it did not make.
+    #[test]
+    fn a_manager_that_does_not_edit_settings_refuses_every_edit() {
+        let manager = Bare;
+        for scope in [ConfigScope::User, ConfigScope::Project] {
+            for change in [
+                SettingChange::Set(serde_json::json!({ "command": "gh-mcp" })),
+                SettingChange::Remove,
+            ] {
+                let error = manager
+                    .edit_plugin_setting(&edit(scope, change))
+                    .expect_err("the default writes nothing");
+                assert!(
+                    matches!(&error, Error::Invalid(message)
+                        if message == "this manager cannot change plugin settings"),
+                    "{scope:?}: {error}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_manager_without_config_access_refuses_every_config_operation() {
+        let manager = Bare;
+        let refused = |result: Result<()>, word: &str| match result {
+            Err(Error::Invalid(message)) => assert!(message.contains(word), "{message}"),
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        refused(manager.config_list().map(drop), "cannot read config");
+        refused(
+            manager.config_get("model.default").map(drop),
+            "cannot read config",
+        );
+        refused(
+            manager.config_set("model.default", "a/b").map(drop),
+            "cannot change config",
+        );
+        refused(
+            manager.config_unset("model.default").map(drop),
+            "cannot change config",
+        );
+    }
+
+    #[test]
+    fn a_fork_asks_for_the_latest_finished_turn_unless_told_otherwise() {
+        assert_eq!(
+            ForkOpts::new("01ABC"),
+            ForkOpts {
+                source: "01ABC".to_owned(),
+                turn: None
+            }
+        );
+        assert_eq!(ForkOpts::new("01ABC").at(3).turn, Some(3));
+    }
+
+    #[tokio::test]
+    async fn a_manager_with_no_store_refuses_to_fork() {
+        let error = Bare
+            .fork(ForkOpts::new("01ABC"))
+            .await
+            .expect_err("nothing to fork in");
+        assert!(
+            matches!(&error, Error::Invalid(message) if message.contains("cannot fork")),
+            "{error:?}"
         );
     }
 

@@ -97,6 +97,7 @@ tasks:
       # package's `fixtures` feature does not unify into the production binary.
       - cargo build -p servo-agent --bin servo
       - cargo build -p servo-agent-e2e --bin servo-fixture
+      - cargo build -p servo-agent-plugin-mcp --example mcp_fixture
       - cargo nextest run -p servo-agent-e2e --no-fail-fast --no-tests=pass
       - task: test:doctests
 
@@ -137,9 +138,12 @@ tasks:
       # The suite drives real binaries, and selecting one package does not build
       # another package's binary. `servo-fixture` is the test-only binary the
       # hosted-command scenarios and TUI fixture tests invoke; no published
-      # crate links the fixture plugin.
+      # crate links the fixture plugin. `mcp_fixture` is the MCP plugin's stdio
+      # test server, an example of that crate rather than a binary of this one,
+      # which the MCP scenarios configure as a real server.
       - cargo build -p servo-agent --bin servo
       - cargo build -p servo-agent-e2e --bin servo-fixture
+      - cargo build -p servo-agent-plugin-mcp --example mcp_fixture
       - cargo nextest run -p servo-agent-e2e --no-tests=pass
 
   coverage:run:

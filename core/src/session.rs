@@ -5,13 +5,14 @@
 //! again with the results in the transcript. Nothing here branches on the model,
 //! the provider, or the frontend, and nothing runs a loop of its own.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use servo_agent_sdk::Media;
 use servo_agent_sdk::{
     ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy, EndReason,
     Error, HookEvent, IdentityContextPolicy, NetworkPolicy, Provider, Reaped, RegisteredCommand,
@@ -29,8 +30,9 @@ mod escalation;
 
 pub(crate) use escalation::Approvals;
 
+use crate::attachment::Attachment;
 use crate::child::{ModelSelector, ReasoningSelector, SharedContext};
-use crate::config::ReasoningProfile;
+use crate::config::{CacheMode, PARTS_CAPABILITIES_HINT, Part, ReasoningProfile};
 use crate::dispatch::{CallScope, Dispatcher};
 use crate::events::{Emitter, SinkError};
 use crate::fold::{fold, tool_result_text};
@@ -40,6 +42,7 @@ use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::Prompt;
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{Outcome, OutputTap, Shell, ShellCall, Stop};
+use crate::steer::Steering;
 
 /// The version of the `events.jsonl` shape this core writes.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -50,11 +53,19 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// `Debug` keeps [`SessionSettings`] debuggable without hiding the store.
 pub trait BlobStore: Send + Sync + fmt::Debug {
     fn write(&self, bytes: &[u8]) -> Result<BlobRef>;
+
+    /// The bytes `blob` names, for an attachment a resumed session sends again.
+    fn read(&self, blob: &BlobRef) -> Result<Vec<u8>>;
 }
 
 impl BlobStore for crate::OpenSession {
     fn write(&self, bytes: &[u8]) -> Result<BlobRef> {
         self.write_blob(bytes)
+            .map_err(|error| Error::Other(error.to_string()))
+    }
+
+    fn read(&self, blob: &BlobRef) -> Result<Vec<u8>> {
+        self.read_blob(blob)
             .map_err(|error| Error::Other(error.to_string()))
     }
 }
@@ -114,6 +125,17 @@ pub trait Providers: Send + Sync + fmt::Debug {
         let (provider, choice, reasoning) = self.resolve(spec)?;
         let values = self.redaction_values(spec);
         Ok((provider, choice, reasoning, values))
+    }
+
+    /// The provider the summarizer role asks: `model.summarizer`, which is the
+    /// default model when none is set.
+    ///
+    /// A host that has no roles has no summarizer, so the default refuses, and a
+    /// session built on one is never titled.
+    fn resolve_summarizer(&self) -> Result<ResolvedProvider> {
+        Err(Error::Invalid(
+            "this host has no summarizer role".to_owned(),
+        ))
     }
 }
 
@@ -478,6 +500,16 @@ pub struct Session {
     shell: Shell,
     emitter: Emitter,
     transcript: Vec<(MsgId, Message)>,
+    /// The bytes of every attachment this session has sent or read back, by blob,
+    /// so a round that cites one does not read the store again.
+    ///
+    /// Held for the session's life: one that attaches many large files holds them
+    /// all, up to `MAX_BYTES` each. A resumed session fills it a round at a time
+    /// and only for what the request cites.
+    media: Mutex<Media>,
+    /// Whether this turn already said it left attachments out of a request, so a
+    /// turn of many rounds says it once.
+    degrade_noted: AtomicBool,
     /// The ids a `user.message` or `model.response` committed: the ones a reader
     /// of the log can resolve, and so the only ones a request may cite. A tool
     /// message carries its `tool_call_id` instead and is not among them.
@@ -548,8 +580,17 @@ pub struct Session {
     /// Whether the last reply ended at the output token limit, which a caller
     /// waiting for the whole answer needs to know.
     last_reply_truncated: bool,
+    /// The user messages that were steered into a turn rather than opening one,
+    /// which the log says and the transcript does not.
+    steered: BTreeSet<MsgId>,
     /// The host's explicit reload entry point, when one was installed.
     refresher: Option<Arc<dyn SessionRefresher>>,
+    /// Whether the first message of this session is sent to the summarizer for a
+    /// title. See [`Session::set_auto_title`].
+    auto_title: bool,
+    /// Input steered into the turn that is running, left by the task that drives
+    /// this session and read by the turn at its next round boundary.
+    steering: Steering,
 }
 
 impl fmt::Debug for Session {
@@ -591,6 +632,8 @@ impl Session {
             shell,
             emitter,
             transcript: Vec::new(),
+            media: Mutex::new(Media::default()),
+            degrade_noted: AtomicBool::new(false),
             logged: Vec::new(),
             identity,
             announced: false,
@@ -608,7 +651,10 @@ impl Session {
             last_input_tokens: None,
             tools_disabled: false,
             last_reply_truncated: false,
+            steered: BTreeSet::new(),
             refresher: None,
+            auto_title: false,
+            steering: Steering::default(),
         }
     }
 
@@ -702,6 +748,17 @@ impl Session {
                 reasoning_by_model.remove(&current_key);
             }
         }
+        let cache_note = (settings.reasoning.caching != CacheMode::None)
+            .then(|| {
+                resume_cache_causes(
+                    &log.events,
+                    recorded.as_ref(),
+                    &prompt_sha256,
+                    &settings.api,
+                    provider.encoder_version(),
+                )
+            })
+            .and_then(|causes| cache_reset_note(&causes));
         emitter.commit(EventPayload::SessionResumed {
             recovered_events: recovery.last_seq + recovery.repair.len() as u64,
             dropped_bytes,
@@ -715,6 +772,12 @@ impl Session {
         if retained != after_resume || withdrawn {
             emitter.commit(EventPayload::ReasoningChanged {
                 reasoning_effort: retained,
+            });
+        }
+        if let Some(message) = cache_note {
+            emitter.commit(EventPayload::Warning {
+                code: "prompt_cache".to_owned(),
+                message,
             });
         }
 
@@ -741,6 +804,19 @@ impl Session {
                     .map(servo_agent_sdk::Event::transient),
             )
             .collect();
+        // Which messages were steered into a turn is the log's to say: the folded
+        // transcript keeps them as the user messages they are.
+        let steered: BTreeSet<MsgId> = repaired
+            .iter()
+            .filter_map(|event| match &event.payload {
+                EventPayload::UserMessage {
+                    msg_id,
+                    steered: true,
+                    ..
+                } => Some(msg_id.clone()),
+                _ => None,
+            })
+            .collect();
         let snapshot = fold(repaired);
 
         let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], true);
@@ -755,6 +831,8 @@ impl Session {
             shell,
             emitter,
             transcript: Vec::new(),
+            media: Mutex::new(Media::default()),
+            degrade_noted: AtomicBool::new(false),
             logged: Vec::new(),
             identity,
             announced: false,
@@ -772,8 +850,12 @@ impl Session {
             last_input_tokens: None,
             tools_disabled: false,
             last_reply_truncated: false,
+            steered: BTreeSet::new(),
             refresher: None,
+            auto_title: false,
+            steering: Steering::default(),
         };
+        session.steered = steered;
         for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
             match id {
                 Some(id) => {
@@ -999,6 +1081,7 @@ impl Session {
                 last_input_tokens: self.last_input_tokens,
                 limit: self.settings.reasoning.context_window,
                 edits: Vec::new(),
+                prompt_cache: self.settings.reasoning.caching != CacheMode::None,
             });
         }
     }
@@ -1044,6 +1127,7 @@ impl Session {
                 id: id.clone(),
                 role,
                 bytes,
+                steered: self.steered.contains(id),
             });
         }
         entries
@@ -1194,8 +1278,58 @@ impl Session {
         self.approvals = Arc::new(Approvals::new(report));
     }
 
+    /// Title this session from its first message.
+    ///
+    /// When on, the first message of a session that starts from nothing is sent
+    /// to the summarizer role, which answers with a few words, and the answer is
+    /// committed as a generated `session.renamed`. The request runs beside the
+    /// turn and never waits for it or holds it up, and it is best effort: a model
+    /// that cannot be reached, or answers with nothing, leaves the first line of
+    /// the message as the title. A resumed or forked session already has a
+    /// transcript, so it is never titled again, and a person's own name is never
+    /// replaced by it.
+    ///
+    /// Off for a session that is not built from a host with a summarizer role.
+    pub fn set_auto_title(&mut self, on: bool) {
+        self.auto_title = on;
+    }
+
+    /// Start the title request for the first message, once, without waiting for
+    /// it.
+    fn title_from(&mut self, prompt: &str) {
+        if !std::mem::take(&mut self.auto_title) || self.settings.depth > 0 {
+            return;
+        }
+        let Some(providers) = self.settings.providers.clone() else {
+            return;
+        };
+        let emitter = self.emitter.clone();
+        let identity = self.identity.clone();
+        let prompt = prompt.to_owned();
+        tokio::spawn(async move {
+            // A title that cannot be had is not an event: the session is fine and
+            // the first line of its first message is still its title.
+            let Ok(title) = crate::titler::generate(&*providers, &prompt).await else {
+                return;
+            };
+            // The record that names the session is in the log before a name can
+            // follow it, and a session that has ended takes no more.
+            if identity.written() && emitter.failure().is_none() {
+                emitter.commit(EventPayload::SessionRenamed {
+                    title,
+                    generated: true,
+                });
+            }
+        });
+    }
+
     pub(crate) fn approvals(&self) -> Arc<Approvals> {
         Arc::clone(&self.approvals)
+    }
+
+    /// Where the task that drives this session leaves input for the running turn.
+    pub(crate) fn steering(&self) -> Steering {
+        self.steering.clone()
     }
 
     /// Install the host's redaction boundary.
@@ -1366,6 +1500,17 @@ impl Session {
             self.settings.dispatcher.clone_from(&fresh);
         }
         let before = self.info();
+        // What this reload does to the provider's prompt cache is decided by what
+        // it replaces, so it is read before the replacement.
+        let mut cache_causes = Vec::new();
+        if self.prompt_sha256 != prompt_sha256 {
+            cache_causes.push("the system prompt changed".to_owned());
+        }
+        if (self.settings.reasoning.caching == CacheMode::Markers)
+            != (refresh.reasoning.caching == CacheMode::Markers)
+        {
+            cache_causes.push("the cache markers were turned on or off".to_owned());
+        }
         self.prompt = refresh.prompt;
         self.prompt_sha256 = prompt_sha256;
         self.provider = refresh.provider;
@@ -1412,6 +1557,11 @@ impl Session {
             ));
         }
         report.warnings.extend(confinement);
+        if self.settings.reasoning.caching != CacheMode::None
+            && let Some(note) = cache_reset_note(&cache_causes)
+        {
+            report.warnings.push(note);
+        }
         drop(settling);
         // Last, with the new wiring all in place. A session that has not started
         // owes nobody an end, and announces whatever it holds when it does.
@@ -1455,8 +1605,23 @@ impl Session {
     /// and is not an error. A turn whose record lost an event is an error too,
     /// whatever else it did: the log is the session.
     pub async fn send(&mut self, input: &str, cancel: &CancellationToken) -> Result<Turn> {
+        self.send_with(input, Vec::new(), cancel).await
+    }
+
+    /// Take one user message with files attached to it.
+    ///
+    /// Each file is checked and stored before anything is recorded, so a file
+    /// that cannot be taken (empty, too large, not an image or a PDF, or a kind
+    /// the model is declared not to accept) refuses the whole message and leaves
+    /// the log as it was.
+    pub async fn send_with(
+        &mut self,
+        input: &str,
+        attachments: Vec<Attachment>,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
         let turn_id = TurnId::from(self.mint("turn"));
-        self.send_as(turn_id, input, cancel).await
+        self.send_as_with(turn_id, input, attachments, cancel).await
     }
 
     /// Take one user message as the turn `turn_id` names.
@@ -1470,9 +1635,28 @@ impl Session {
         input: &str,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
+        self.send_as_with(turn_id, input, Vec::new(), cancel).await
+    }
+
+    /// [`send_as`](Self::send_as) with files attached, as
+    /// [`send_with`](Self::send_with) takes them.
+    pub async fn send_as_with(
+        &mut self,
+        turn_id: TurnId,
+        input: &str,
+        attachments: Vec<Attachment>,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
+        // Before the turn is open or `session.created` is written: a refusal here
+        // must leave nothing behind but a blob no record cites.
+        let attachments = self.prepare_attachments(attachments)?;
         self.ensure_created();
+        // Open from the first moment the turn is running, start hooks included,
+        // so an input that arrives while they run is steered rather than queued.
+        // The task that drives the session closes it when the turn is over.
+        self.steering.open(turn_id.clone());
         self.announce_start().await;
-        let outcome = self.run_turn(turn_id, input, cancel).await;
+        let outcome = self.run_turn(turn_id, input, attachments, cancel).await;
         if let Some(error) = self.emitter.failure() {
             return Err(store_error(error));
         }
@@ -1753,13 +1937,198 @@ impl Session {
         }
     }
 
+    /// Commit `text` as a message from the person and add it to the transcript.
+    ///
+    /// The one place a person's words enter the log, so the message that opens a
+    /// turn and one steered into it are redacted and recorded alike. `steered` says
+    /// only which of the two it was: the model reads both the same way. What comes
+    /// back is the text as it was recorded, after redaction.
+    ///
+    /// `attachments` are the stored files that came with it. They go first, ahead
+    /// of the text, which is how the model reads them and how an endpoint expects
+    /// them; redaction is a text pass and never reads them.
+    fn record_user_message(
+        &mut self,
+        mut text: String,
+        attachments: Vec<ContentPart>,
+        steered: bool,
+    ) -> String {
+        if let Some(pass) = self.redaction.pass() {
+            pass.text(&mut text);
+        }
+        let msg_id = MsgId::from(self.mint("msg"));
+        let mut content = attachments;
+        content.push(ContentPart::Text { text: text.clone() });
+        self.emitter.commit(EventPayload::UserMessage {
+            msg_id: msg_id.clone(),
+            content: content.clone(),
+            steered,
+        });
+        if steered {
+            self.steered.insert(msg_id.clone());
+        }
+        self.logged.push(msg_id.clone());
+        self.transcript.push((msg_id, Message::User { content }));
+        text
+    }
+
+    /// Check each attachment, then store it and keep its bytes for the requests
+    /// that will cite it.
+    ///
+    /// All are checked before any is stored: a message with one bad file is
+    /// refused whole rather than sent short.
+    fn prepare_attachments(&self, attachments: Vec<Attachment>) -> Result<Vec<ContentPart>> {
+        if attachments.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut kinds = Vec::with_capacity(attachments.len());
+        for attachment in &attachments {
+            let kind = attachment
+                .kind()
+                .map_err(|error| Error::Invalid(error.to_string()))?;
+            if !self.settings.reasoning.accepts(kind.part()) {
+                return Err(Error::Invalid(self.settings.reasoning.part_refusal(
+                    &self.settings.provider,
+                    &self.settings.model,
+                    kind.part(),
+                )));
+            }
+            kinds.push(kind);
+        }
+        let Some(store) = &self.settings.blobs else {
+            return Err(Error::Invalid(
+                "this session has no blob store, so it cannot keep an attachment".to_owned(),
+            ));
+        };
+        let mut held = self
+            .media
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut parts = Vec::with_capacity(kinds.len());
+        for (attachment, kind) in attachments.into_iter().zip(kinds) {
+            let blob = store.write(attachment.bytes()).map_err(|error| {
+                Error::Other(format!(
+                    "attachment `{}` could not be stored: {error}",
+                    attachment.name()
+                ))
+            })?;
+            parts.push(kind.content_part(blob.clone(), attachment.name()));
+            held.insert(blob, attachment.into_bytes());
+        }
+        Ok(parts)
+    }
+
+    /// Put into `request` the note that stands in for each attachment the model
+    /// is declared not to take, and say which kinds that was.
+    ///
+    /// The log keeps the attachment, so a session moved back to a model that takes
+    /// it sends it again; only this request goes without. Done to the final
+    /// request, so what `messages_blob` records is what was sent.
+    fn leave_out_refused_attachments(&self, messages: &mut [Message]) -> BTreeSet<Part> {
+        let mut left_out = BTreeSet::new();
+        for message in messages {
+            let Message::User { content } = message else {
+                continue;
+            };
+            for part in content {
+                let Some((kind, _)) = attachment_of(part) else {
+                    continue;
+                };
+                if self.settings.reasoning.accepts(kind) {
+                    continue;
+                }
+                let note = omitted_note(part, &self.settings.model);
+                *part = ContentPart::Text { text: note };
+                left_out.insert(kind);
+            }
+        }
+        left_out
+    }
+
+    /// The bytes behind every attachment `messages` cite.
+    ///
+    /// Read from the store the first time a resumed session cites one, and checked
+    /// against its own name then: a blob that no longer hashes to its reference
+    /// must not be sent as though it did.
+    fn load_media(&self, messages: &[Message]) -> Result<Media> {
+        let mut held = self
+            .media
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for message in messages {
+            let Message::User { content } = message else {
+                continue;
+            };
+            for part in content {
+                let Some((_, blob)) = attachment_of(part) else {
+                    continue;
+                };
+                if held.get(blob).is_some() {
+                    continue;
+                }
+                let store = self.settings.blobs.as_ref().ok_or_else(|| {
+                    Error::Other(format!(
+                        "attachment {blob} cannot be read back: this session has no blob store"
+                    ))
+                })?;
+                let bytes = store.read(blob).map_err(|error| {
+                    Error::Other(format!("attachment {blob} could not be read: {error}"))
+                })?;
+                if blob.as_str().strip_prefix("sha256:") != Some(sha256_hex(&bytes).as_str()) {
+                    return Err(Error::Other(format!(
+                        "attachment {blob} does not match its hash; the stored copy was changed"
+                    )));
+                }
+                held.insert(blob.clone(), bytes);
+            }
+        }
+        Ok(held.clone())
+    }
+
+    /// Take the input steered into this turn since the last round, one message
+    /// each and in the order it arrived.
+    ///
+    /// Returns the verdict of a `user_message` hook that refused one, which ends
+    /// the turn the way it ends one at its start: nothing is committed for the
+    /// refused input, and what was left behind it stays in the inbox for the task
+    /// that drives the session to queue. Input left alone because the turn was
+    /// cancelled is requeued the same way.
+    async fn deliver_steering(&mut self, cancel: &CancellationToken) -> Option<Verdict> {
+        while !cancel.is_cancelled() {
+            let mut text = self.steering.pop()?;
+            if self.hooks.has(HookPoint::UserMessage) {
+                let typed = text.clone();
+                let verdict = self
+                    .hooks
+                    .run(HookEvent::UserMessage { input: &mut text }, Some(cancel))
+                    .await;
+                // A cancel that landed while the hooks ran leaves the chain
+                // answering `Continue` for hooks that never finished, so the input
+                // cannot be committed as though they had: it goes back as typed,
+                // for the task that drives the session to run as a turn of its own,
+                // hooks and all.
+                if cancel.is_cancelled() {
+                    self.steering.restore(typed);
+                    return None;
+                }
+                if verdict.is_stop() {
+                    return Some(verdict);
+                }
+            }
+            self.record_user_message(text, Vec::new(), true);
+        }
+        None
+    }
+
     async fn run_turn(
         &mut self,
         turn_id: TurnId,
         input: &str,
+        attachments: Vec<ContentPart>,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         self.last_reply_truncated = false;
+        self.degrade_noted.store(false, Ordering::Relaxed);
         // A turn can be stopped before it begins. Stopping it before its input is
         // committed is what keeps the log a valid conversation: an input with no
         // reply is one the next request would have to explain, and a plugin that
@@ -1792,17 +2161,15 @@ impl Session {
             }
         }
 
-        if let Some(pass) = self.redaction.pass() {
-            pass.text(&mut text);
+        // A transcript that is empty is a session that starts here: a resume or a
+        // fork brings its history with it and keeps the title it has.
+        let first = self.transcript.is_empty();
+        let text = self.record_user_message(text, attachments, false);
+        if first {
+            self.title_from(&text);
+        } else {
+            self.auto_title = false;
         }
-
-        let msg_id = MsgId::from(self.mint("msg"));
-        self.emitter.commit(EventPayload::UserMessage {
-            msg_id: msg_id.clone(),
-            content: vec![ContentPart::Text { text: text.clone() }],
-        });
-        self.logged.push(msg_id.clone());
-        self.transcript.push((msg_id, Message::user(&text)));
 
         self.turn_started(&turn_id);
 
@@ -1811,6 +2178,17 @@ impl Session {
             // must not be extended with a request built on top of the hole.
             if let Some(error) = self.emitter.failure() {
                 return Err(store_error(error));
+            }
+
+            // The boundary between rounds: the first request has the opening
+            // message to read, and every later one has the results of the calls
+            // before it. Steered input lands here and nowhere in between, so a
+            // reply's calls are never split by words the model has not seen.
+            if let Some(verdict) = self.deliver_steering(cancel).await {
+                self.turn_finished(&turn_id, TurnReason::Stopped, stopped_by(&verdict));
+                return Ok(Turn {
+                    reason: TurnReason::Stopped,
+                });
             }
 
             let reply = match self.round(&turn_id, cancel).await {
@@ -1869,6 +2247,11 @@ impl Session {
             };
 
             let finish = finish_of(&reply);
+            // Decided before the reply is committed, because committing it is what
+            // makes it the turn's last: from the moment the inbox is shut an input
+            // queues instead, and until then one already accepted is read before
+            // the turn may end. A reply with calls is never the last.
+            let last = reply.calls().is_empty() && self.steering.close_if_empty();
             let calls = self.record_response(reply, false, &turn_id, cancel).await?;
 
             // A cancel that arrived while the reply was being recorded — a
@@ -1884,12 +2267,21 @@ impl Session {
             }
 
             if calls.is_empty() {
+                // Set from every reply with no calls, not only a cut one: a reply
+                // that hit the limit can be followed by another in the same turn when
+                // steered input arrived, and the answer is the last one.
+                self.last_reply_truncated = finish.is_length();
                 if finish.is_length() {
-                    self.last_reply_truncated = true;
                     self.emitter.commit(EventPayload::Warning {
                         code: "truncated".to_owned(),
                         message: "the reply hit the output token limit".to_owned(),
                     });
+                }
+                if !last {
+                    // Input was steered in while the model answered. The answer is
+                    // committed and the turn goes on, so the words are answered
+                    // inside the turn they were steered into.
+                    continue;
                 }
                 self.turn_finished(&turn_id, TurnReason::Completed, None);
                 return Ok(Turn {
@@ -1927,6 +2319,8 @@ impl Session {
             },
             params: self.settings.params.clone(),
             reasoning_effort: self.effective_effort().cloned(),
+            cache_markers: self.settings.reasoning.caching == CacheMode::Markers,
+            media: servo_agent_sdk::Media::default(),
         };
         // The ids the request cites are the session's, not the request's: they name
         // the transcript the round was built from, so a hook that changes what is
@@ -1959,6 +2353,37 @@ impl Session {
                 // Nothing was asked of the model, so nothing was said.
                 said: Reply::default(),
             };
+        }
+        // After the hooks and the redaction, so a hook that rewrote the messages is
+        // answered for too, and before the request is recorded, so what
+        // `messages_blob` holds is what goes out.
+        let left_out = self.leave_out_refused_attachments(&mut request.messages);
+        if !left_out.is_empty() && !self.degrade_noted.swap(true, Ordering::Relaxed) {
+            self.emitter.commit(EventPayload::Warning {
+                code: ATTACHMENTS_WARNING.to_owned(),
+                message: format!(
+                    "{} attachments already in this conversation were left out of the request: \
+                     provider `{}` model `{}` is declared not to accept them. They stay in the \
+                     log and are sent again to a model that takes them",
+                    left_out
+                        .iter()
+                        .map(|part| part.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" and "),
+                    self.settings.provider,
+                    self.settings.model,
+                ),
+            });
+        }
+        match self.load_media(&request.messages) {
+            Ok(media) => request.media = media,
+            Err(error) => {
+                return Round::Failed {
+                    error,
+                    // Nothing was asked of the model, so nothing was said.
+                    said: Reply::default(),
+                };
+            }
         }
         // The record names the hash of the text about to be sent, so a hook that
         // replaced the prompt leaves a hash whose bytes were never written: the
@@ -2026,6 +2451,7 @@ impl Session {
                     encoder_version: provider.encoder_version(),
                     model: settings.model.clone(),
                     reasoning_effort: request.reasoning_effort.clone(),
+                    cache_markers: request.cache_markers,
                     message_ids,
                     messages_blob,
                     tools_blob,
@@ -2168,6 +2594,23 @@ impl Session {
                     status: redacted.status(),
                     message: redacted.to_string(),
                 });
+                // An endpoint that refuses a request carrying a file, for a model
+                // nobody said refuses files, is most likely telling us the model
+                // cannot read it. Said once, where the person can act on it.
+                if self.settings.reasoning.parts.is_none()
+                    && matches!(redacted.status(), Some(400 | 415 | 422))
+                    && request.messages.iter().any(carries_attachment)
+                {
+                    emitter.commit(EventPayload::Warning {
+                        code: ATTACHMENTS_WARNING.to_owned(),
+                        message: format!(
+                            "the endpoint refused a request that carried an attachment; if \
+                             `{}` cannot read images or PDFs, {PARTS_CAPABILITIES_HINT} so \
+                             servo refuses them before sending",
+                            self.settings.model
+                        ),
+                    });
+                }
                 let said = Reply {
                     req_id: last_req(&last),
                     ..partial
@@ -2705,6 +3148,59 @@ pub(crate) fn blob_ref(hash: &Sha256Hex) -> BlobRef {
     BlobRef::new(format!("sha256:{hash}"))
 }
 
+/// The sentence that says a provider's prompt cache starts cold, from the causes
+/// found, or nothing when there are none.
+fn cache_reset_note(causes: &[String]) -> Option<String> {
+    (!causes.is_empty()).then(|| {
+        format!(
+            "{}, so the provider's prompt cache is invalidated in full and the next request \
+             is a cache miss",
+            causes.join(" and ")
+        )
+    })
+}
+
+/// Why a resumed session's first request cannot read the cache its last one wrote.
+///
+/// Both are compared with what the log says the last request was built from: the
+/// prompt hash the session last recorded (not the request's own, which a hook may
+/// have rewritten), and the encoder version of the last `model.request` for the
+/// same api. A log with no request has cached nothing, so it has nothing to lose.
+fn resume_cache_causes(
+    events: &[servo_agent_sdk::Event],
+    recorded: Option<&servo_agent_sdk::SessionInfo>,
+    prompt_sha256: &Sha256Hex,
+    api: &str,
+    encoder_version: u32,
+) -> Vec<String> {
+    let last_request = events.iter().rev().find_map(|event| match &event.payload {
+        EventPayload::ModelRequest {
+            api,
+            encoder_version,
+            ..
+        } => Some((api.as_str(), *encoder_version)),
+        _ => None,
+    });
+    let Some((last_api, last_version)) = last_request else {
+        return Vec::new();
+    };
+    let mut causes = Vec::new();
+    if recorded.is_some_and(|info| &info.system_prompt_sha256 != prompt_sha256) {
+        causes.push(
+            "the system prompt differs from the one the last request sent, as a new day, a \
+             plugin, or a config change makes it"
+                .to_owned(),
+        );
+    }
+    if last_api == api && last_version != encoder_version {
+        causes.push(format!(
+            "the encoder is version {encoder_version}, not the {last_version} that wrote the \
+             last request"
+        ));
+    }
+    causes
+}
+
 /// What `session.created` says about a session.
 ///
 /// Built from the settings rather than from the session, so the handle a command
@@ -2793,6 +3289,7 @@ pub(crate) fn identity_of(settings: &SessionSettings, prompt_sha256: &Sha256Hex)
         system_prompt_sha256: prompt_sha256.clone(),
         system_prompt_blob: blob_ref(prompt_sha256),
         reasoning_effort: settings.reasoning_effort.clone(),
+        forked_from: None,
     }
 }
 
@@ -2983,6 +3480,36 @@ fn leftover_of(reaped: &[Reaped], unsettled: bool) -> Option<crate::recover::Lef
             Reaped::Gone => Leftover::Ended,
         })
         .min_by_key(rank)
+}
+
+/// The `warning` code for what attachments did to a request.
+const ATTACHMENTS_WARNING: &str = "attachments";
+
+/// The kind of input a part is and the blob it cites, when it is an attachment.
+fn attachment_of(part: &ContentPart) -> Option<(Part, &BlobRef)> {
+    match part {
+        ContentPart::Image { blob, .. } => Some((Part::Image, blob)),
+        ContentPart::Document { blob, .. } => Some((Part::Pdf, blob)),
+        _ => None,
+    }
+}
+
+/// Whether a message from the person holds an attachment.
+fn carries_attachment(message: &Message) -> bool {
+    matches!(message, Message::User { content } if content.iter().any(|part| attachment_of(part).is_some()))
+}
+
+/// What the model is told in place of an attachment it is declared not to take.
+fn omitted_note(part: &ContentPart, model: &str) -> String {
+    let (label, plural, name) = match part {
+        ContentPart::Document { name, .. } => ("PDF", "PDFs", Some(name.as_str())),
+        ContentPart::Image { name, .. } => ("image", "images", name.as_deref()),
+        _ => ("attachment", "attachments", None),
+    };
+    match name {
+        Some(name) => format!("[{label} {name} omitted: model {model} does not accept {plural}]"),
+        None => format!("[{label} omitted: model {model} does not accept {plural}]"),
+    }
 }
 
 fn last_req(slot: &Mutex<Option<ReqId>>) -> ReqId {
@@ -4649,6 +5176,91 @@ mod tests {
         );
     }
 
+    fn marked_by(profile_mode: crate::config::CacheMode) -> SessionSettings {
+        let mut set = settings(&std::env::temp_dir());
+        set.reasoning.caching = profile_mode;
+        set
+    }
+
+    fn recorded_markers(keeps: &Keeps) -> Vec<bool> {
+        committed_of(keeps, on_request)
+            .into_iter()
+            .map(|payload| match payload {
+                servo_agent_sdk::EventPayload::ModelRequest { cache_markers, .. } => cache_markers,
+                other => panic!("a request was expected: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// The mode the model's profile declares decides whether the request is marked,
+    /// and the record keeps the fact so the bytes can be built again.
+    #[tokio::test]
+    async fn a_model_declared_as_marked_is_asked_with_markers_and_the_record_says_so() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut session = session_with_settings(
+            &cwd,
+            &keeps,
+            marked_by(crate::config::CacheMode::Markers),
+            provider.clone(),
+        );
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        assert!(provider.asked()[0].cache_markers);
+        assert_eq!(recorded_markers(&keeps), [true]);
+    }
+
+    #[tokio::test]
+    async fn the_prefix_and_none_modes_ask_without_markers() {
+        for mode in [
+            crate::config::CacheMode::Prefix,
+            crate::config::CacheMode::None,
+        ] {
+            let cwd = std::env::temp_dir();
+            let keeps = Keeps::default();
+            let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+            let mut session =
+                session_with_settings(&cwd, &keeps, marked_by(mode), provider.clone());
+            session
+                .send("hello", &CancellationToken::new())
+                .await
+                .expect("the turn runs");
+            assert!(!provider.asked()[0].cache_markers, "{mode:?}");
+            assert_eq!(recorded_markers(&keeps), [false], "{mode:?}");
+        }
+    }
+
+    /// What is recorded is what was sent: a `model.request` hook that turns the
+    /// markers off leaves a record without them, or a replay would add them back.
+    #[tokio::test]
+    async fn a_hook_that_turns_markers_off_leaves_a_record_that_says_they_were_off() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut set = marked_by(crate::config::CacheMode::Markers);
+        set.hooks = vec![pointed(
+            "unmarker",
+            servo_agent_sdk::HookPoint::ModelRequest,
+            |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                let servo_agent_sdk::HookEvent::ModelRequest { request } = event else {
+                    panic!("asked at another point");
+                };
+                request.cache_markers = false;
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        )];
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        assert!(!provider.asked()[0].cache_markers);
+        assert_eq!(recorded_markers(&keeps), [false]);
+    }
+
     /// A `model.request` hook that asks for a level the model declares still
     /// cannot make the provider carry it: its refusal ends the round before the
     /// request is recorded or the provider is asked.
@@ -5332,6 +5944,10 @@ mod tests {
 
     impl super::BlobStore for FailingBlobs {
         fn write(&self, _bytes: &[u8]) -> super::Result<servo_agent_sdk::BlobRef> {
+            Err(super::Error::Other("the disk is full".to_owned()))
+        }
+
+        fn read(&self, _blob: &servo_agent_sdk::BlobRef) -> super::Result<Vec<u8>> {
             Err(super::Error::Other("the disk is full".to_owned()))
         }
     }
@@ -7882,6 +8498,7 @@ mod tests {
             servo_agent_sdk::EventPayload::UserMessage {
                 msg_id: MsgId::from("msg_1"),
                 content: Vec::new(),
+                steered: false,
             },
         )]);
         let keeps = Keeps::default();
@@ -7957,6 +8574,324 @@ mod tests {
             "and so does the endpoint"
         );
         assert_eq!(*dropped_bytes, 17, "a torn tail is said out loud");
+    }
+
+    /// Two scripted replies that differ in nothing but what the provider says its
+    /// prompt cache did with them: the same words, the same calls, the same
+    /// prompt size.
+    fn cache_script(
+        read: Option<u64>,
+        written: Option<u64>,
+    ) -> Vec<Vec<super::Result<ModelDelta>>> {
+        let with = |mut deltas: Vec<super::Result<ModelDelta>>| {
+            if let Some(Ok(ModelDelta::Finish { usage, .. })) = deltas.last_mut() {
+                *usage = Usage {
+                    input_tokens: 120,
+                    output_tokens: 4,
+                    cached_tokens: read,
+                    cache_write_tokens: written,
+                };
+            }
+            deltas
+        };
+        vec![
+            with(running("echo one")),
+            with(saying("first turn done", FinishReason::STOP)),
+            with(running("echo two")),
+            with(saying("second turn done", FinishReason::STOP)),
+        ]
+    }
+
+    /// Run two turns, each with one tool call, and return what the model was
+    /// asked each round and the kinds of event the log holds, in order.
+    async fn two_turns(
+        script: Vec<Vec<super::Result<ModelDelta>>>,
+    ) -> (Vec<ModelRequest>, Vec<String>, Vec<Usage>) {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let provider = Plays::new(script);
+        let mut session = session_with(cwd.path(), &keeps, provider.clone());
+        for task in ["one", "two"] {
+            session
+                .send(task, &CancellationToken::new())
+                .await
+                .expect("the turn runs");
+        }
+        let events = committed(&keeps);
+        let kinds = events
+            .iter()
+            .map(|event| {
+                serde_json::to_value(&event.payload).expect("an event serializes")["type"]
+                    .as_str()
+                    .expect("an event has a type")
+                    .to_owned()
+            })
+            .collect();
+        let usages = events
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_agent_sdk::EventPayload::ModelResponse { usage, .. } => Some(usage),
+                _ => None,
+            })
+            .collect();
+        (provider.asked(), kinds, usages)
+    }
+
+    /// A miss changes cost and latency, never what the model reads: whether the
+    /// provider reports its cache hit, missed, wrote, or said nothing, the next
+    /// request, the events, and the tool calls are the same.
+    #[tokio::test]
+    async fn what_the_model_reads_does_not_depend_on_whether_the_cache_hit() {
+        let hit = two_turns(cache_script(Some(110), Some(10))).await;
+        let miss = two_turns(cache_script(Some(0), Some(120))).await;
+        let silent = two_turns(cache_script(None, None)).await;
+
+        assert_eq!(hit.0.len(), 4, "every round asked the model once");
+        assert_eq!(hit.0, miss.0, "a miss changed a request");
+        assert_eq!(
+            hit.0, silent.0,
+            "a provider with no report changed a request"
+        );
+        assert_eq!(hit.1, miss.1, "a miss changed the events");
+        assert_eq!(hit.1, silent.1);
+
+        // The reports themselves did differ, and reached the log as reported, or
+        // this proved nothing.
+        assert_eq!(hit.2[0].cached_tokens, Some(110));
+        assert_eq!(hit.2[0].cache_write_tokens, Some(10));
+        assert_eq!(miss.2[0].cached_tokens, Some(0));
+        assert_eq!(silent.2[0].cached_tokens, None);
+        assert_ne!(hit.2, miss.2);
+    }
+
+    /// What a resume says about the provider's prompt cache: the session first runs
+    /// on `first` (and asks one question when `ask` is set, so the log holds a
+    /// request), then resumes on `second` in the cache mode given.
+    async fn resume_cache_warnings(
+        first: &str,
+        second: &str,
+        mode: crate::config::CacheMode,
+        ask: bool,
+    ) -> Vec<String> {
+        let cwd = std::env::temp_dir();
+        let shell = || Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd));
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(&cwd),
+            reload_prompt(first),
+            Plays::new([saying("done", FinishReason::STOP)]),
+            shell(),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        if ask {
+            session
+                .send("hello", &CancellationToken::new())
+                .await
+                .expect("the first turn runs");
+        }
+        let stored = crate::recover::StoredLog::new(committed(&keeps));
+        drop(session);
+
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.reasoning.caching = mode;
+        let _resumed = Session::resume(
+            set,
+            reload_prompt(second),
+            Plays::new([]),
+            shell(),
+            Emitter::new(Arc::new(keeps.clone())),
+            &stored,
+            ResumeFindings::default(),
+        );
+        committed_of(&keeps, |payload| {
+            matches!(
+                payload,
+                servo_agent_sdk::EventPayload::Warning { code, .. } if code == "prompt_cache"
+            )
+        })
+        .into_iter()
+        .map(|payload| match payload {
+            servo_agent_sdk::EventPayload::Warning { message, .. } => message,
+            other => panic!("a warning was expected: {other:?}"),
+        })
+        .collect()
+    }
+
+    #[tokio::test]
+    async fn a_resume_on_the_same_prompt_says_nothing_about_the_cache() {
+        let said =
+            resume_cache_warnings("base", "base", crate::config::CacheMode::Prefix, true).await;
+        assert!(said.is_empty(), "{said:?}");
+    }
+
+    #[tokio::test]
+    async fn a_resume_on_another_prompt_says_the_cache_starts_cold() {
+        let said = resume_cache_warnings(
+            "base",
+            "base, a day later",
+            crate::config::CacheMode::Prefix,
+            true,
+        )
+        .await;
+        let [message] = &said[..] else {
+            panic!("one warning: {said:?}");
+        };
+        assert!(
+            message.contains("system prompt differs")
+                && message.contains("invalidated in full")
+                && message.contains("cache miss"),
+            "{message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_resume_says_the_same_in_markers_mode_and_nothing_in_none_mode() {
+        let marked =
+            resume_cache_warnings("base", "other", crate::config::CacheMode::Markers, true).await;
+        assert_eq!(marked.len(), 1, "{marked:?}");
+        let silent =
+            resume_cache_warnings("base", "other", crate::config::CacheMode::None, true).await;
+        assert!(silent.is_empty(), "{silent:?}");
+    }
+
+    #[tokio::test]
+    async fn a_resume_with_no_request_in_the_log_has_no_cache_to_lose() {
+        let said =
+            resume_cache_warnings("base", "other", crate::config::CacheMode::Prefix, false).await;
+        assert!(said.is_empty(), "{said:?}");
+    }
+
+    #[test]
+    fn a_new_encoder_version_is_a_cause_only_for_the_same_api() {
+        let request = |api: &str, encoder_version: u32| servo_agent_sdk::Event {
+            seq: Some(1),
+            ts: None,
+            payload: servo_agent_sdk::EventPayload::ModelRequest {
+                turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+                req_id: servo_agent_sdk::ReqId::from("req_1"),
+                attempt: 1,
+                provider: "test".to_owned(),
+                api: api.to_owned(),
+                encoder_version,
+                model: "m".to_owned(),
+                reasoning_effort: None,
+                cache_markers: false,
+                message_ids: Vec::new(),
+                messages_blob: None,
+                tools_blob: None,
+                params: serde_json::Map::new(),
+                system_prompt_sha256: crate::hash::sha256_hex(b"p"),
+                body_sha256: crate::hash::sha256_hex(b"b"),
+                body_len: 1,
+            },
+        };
+        let prompt = crate::hash::sha256_hex(b"p");
+        let causes = |events: &[servo_agent_sdk::Event], api: &str, version: u32| {
+            super::resume_cache_causes(events, None, &prompt, api, version)
+        };
+        let log = [request("chat_completions", 3)];
+        let moved = causes(&log, "chat_completions", 4);
+        assert_eq!(moved.len(), 1, "{moved:?}");
+        assert!(
+            moved[0].contains("version 4") && moved[0].contains("not the 3"),
+            "{moved:?}"
+        );
+        assert!(causes(&log, "chat_completions", 3).is_empty());
+        assert!(
+            causes(&log, "messages", 9).is_empty(),
+            "another dialect has no version to compare"
+        );
+        assert!(causes(&[], "chat_completions", 4).is_empty());
+        assert_eq!(super::cache_reset_note(&[]), None);
+    }
+
+    /// The warnings a reload from `(old, old_mode)` to `(new, new_mode)` reports.
+    async fn reload_cache_warnings(
+        old: &str,
+        old_mode: crate::config::CacheMode,
+        new: &str,
+        new_mode: crate::config::CacheMode,
+    ) -> Vec<String> {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let mut set = settings(cwd.path());
+        set.reasoning.caching = old_mode;
+        let mut session = Session::start(
+            set,
+            reload_prompt(old),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(DiscardEvents)),
+        );
+        let path = cwd.path().to_path_buf();
+        let new = new.to_owned();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&path, reload_prompt(&new));
+            fresh.reasoning.caching = new_mode;
+            Ok(fresh)
+        })));
+        session
+            .reload()
+            .await
+            .expect("the reload succeeds")
+            .warnings
+    }
+
+    #[tokio::test]
+    async fn a_reload_that_changes_the_prompt_says_the_cache_is_invalidated_in_full() {
+        use crate::config::CacheMode::Prefix;
+        let warnings = reload_cache_warnings("before", Prefix, "after", Prefix).await;
+        let [note] = &warnings[..] else {
+            panic!("one warning: {warnings:?}");
+        };
+        assert!(
+            note.starts_with("the system prompt changed, so")
+                && note.contains("invalidated in full"),
+            "{note}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reload_that_renders_the_same_prompt_leaves_the_cache_alone() {
+        use crate::config::CacheMode::Prefix;
+        let warnings = reload_cache_warnings("same", Prefix, "same", Prefix).await;
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[tokio::test]
+    async fn turning_markers_on_or_off_rewrites_every_message_and_the_reload_says_so() {
+        use crate::config::CacheMode::{Markers, None, Prefix};
+        let on = reload_cache_warnings("same", Prefix, "same", Markers).await;
+        assert!(
+            on.len() == 1 && on[0].starts_with("the cache markers were turned on or off"),
+            "{on:?}"
+        );
+        let off = reload_cache_warnings("same", Markers, "same", None).await;
+        assert_eq!(
+            off.len(),
+            0,
+            "the new mode is none, so nothing is said: {off:?}"
+        );
+        let off_loud = reload_cache_warnings("same", Markers, "same", Prefix).await;
+        assert_eq!(off_loud.len(), 1, "{off_loud:?}");
+        let both = reload_cache_warnings("a", Prefix, "b", Markers).await;
+        assert!(
+            both.len() == 1
+                && both[0].starts_with("the system prompt changed and the cache markers"),
+            "{both:?}"
+        );
+        let between_quiet_modes = reload_cache_warnings("same", Prefix, "same", None).await;
+        assert!(between_quiet_modes.is_empty(), "{between_quiet_modes:?}");
+    }
+
+    #[tokio::test]
+    async fn a_reload_to_none_says_nothing_even_when_the_prompt_changed() {
+        use crate::config::CacheMode::{None, Prefix};
+        let warnings = reload_cache_warnings("before", Prefix, "after", None).await;
+        assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     /// A session in a log line names the conversation and what answers it, which is
@@ -8067,6 +9002,13 @@ mod tests {
         }
     }
 
+    impl Captures {
+        /// Put `bytes` in the store the way a session that stored them earlier did.
+        fn write_for_test(&self, bytes: &[u8]) -> super::Result<servo_agent_sdk::BlobRef> {
+            super::BlobStore::write(self, bytes)
+        }
+    }
+
     impl super::BlobStore for Captures {
         fn write(&self, bytes: &[u8]) -> super::Result<servo_agent_sdk::BlobRef> {
             let hash = crate::hash::sha256_hex(bytes);
@@ -8076,6 +9018,16 @@ mod tests {
                 .expect("no test poisons the lock")
                 .insert(hex.clone(), bytes.to_vec());
             Ok(servo_agent_sdk::BlobRef::new(format!("sha256:{hex}")))
+        }
+
+        fn read(&self, blob: &servo_agent_sdk::BlobRef) -> super::Result<Vec<u8>> {
+            let hex = blob.as_str().strip_prefix("sha256:").unwrap_or_default();
+            self.0
+                .lock()
+                .expect("no test poisons the lock")
+                .get(hex)
+                .cloned()
+                .ok_or_else(|| super::Error::Other(format!("no blob {blob}")))
         }
     }
 
@@ -8672,6 +9624,673 @@ mod tests {
         assert_eq!(message, "HTTP 400: rejected [redacted]");
     }
 
+    // --- files attached to a message ---
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    const PDF: &[u8] = b"%PDF-1.7\n%%EOF\n";
+
+    fn blob_of(bytes: &[u8]) -> servo_agent_sdk::BlobRef {
+        servo_agent_sdk::BlobRef::new(format!("sha256:{}", crate::hash::sha256_hex(bytes)))
+    }
+
+    /// A session over a blob store the test can read back, on a model the config
+    /// declares to take `parts` (undeclared when `None`).
+    fn attaching(
+        cwd: &Path,
+        keeps: &Keeps,
+        captures: &Arc<Captures>,
+        provider: Arc<Plays>,
+        parts: Option<&[super::Part]>,
+    ) -> Session {
+        let mut config = settings(cwd);
+        config.blobs = Some(captures.clone() as Arc<dyn super::BlobStore>);
+        config.reasoning.parts = parts.map(|declared| declared.iter().copied().collect());
+        session_with_settings(cwd, keeps, config, provider)
+    }
+
+    fn png_part() -> servo_agent_sdk::ContentPart {
+        servo_agent_sdk::ContentPart::Image {
+            media_type: "image/png".to_owned(),
+            blob: blob_of(PNG),
+            name: Some("shot.png".to_owned()),
+        }
+    }
+
+    fn text_part(text: &str) -> servo_agent_sdk::ContentPart {
+        servo_agent_sdk::ContentPart::Text {
+            text: text.to_owned(),
+        }
+    }
+
+    fn sent_user_messages(keeps: &Keeps) -> Vec<Vec<servo_agent_sdk::ContentPart>> {
+        committed_of(keeps, |payload| {
+            matches!(payload, servo_agent_sdk::EventPayload::UserMessage { .. })
+        })
+        .into_iter()
+        .filter_map(|payload| match payload {
+            servo_agent_sdk::EventPayload::UserMessage { content, .. } => Some(content),
+            _ => None,
+        })
+        .collect()
+    }
+
+    fn attachment_warnings(keeps: &Keeps) -> Vec<String> {
+        committed_of(keeps, on_warning)
+            .into_iter()
+            .filter_map(|payload| match payload {
+                servo_agent_sdk::EventPayload::Warning { code, message }
+                    if code == "attachments" =>
+                {
+                    Some(message)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The store a session writes an attachment to is the one it reads it back
+    /// from, by the reference the write returned.
+    #[test]
+    fn an_open_session_reads_back_the_blob_it_wrote() {
+        use super::BlobStore as _;
+        let home = tempfile::tempdir().expect("temp dir");
+        let store = crate::store::SessionStore::at(home.path().join("sessions"));
+        let open = store
+            .create(crate::store::NewSession {
+                cwd: "/work".to_owned(),
+                model: "test".to_owned(),
+                provider: "test".to_owned(),
+                api: "chat_completions".to_owned(),
+                servo_version: "0.0.0".to_owned(),
+            })
+            .expect("create");
+
+        let blob = open.write(PNG).expect("the blob is written");
+        assert_eq!(blob, blob_of(PNG));
+        assert_eq!(open.read(&blob).expect("the blob is read"), PNG);
+        let missing = servo_agent_sdk::BlobRef::new(format!("sha256:{}", "0".repeat(64)));
+        assert!(open.read(&missing).is_err());
+        let invalid = servo_agent_sdk::BlobRef::new("sha256:../elsewhere");
+        assert!(open.read(&invalid).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_file_attached_to_a_message_is_stored_recorded_and_sent() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("a picture", FinishReason::STOP)]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+
+        session
+            .send_with(
+                "what is this?",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(
+            sent_user_messages(&keeps),
+            vec![vec![png_part(), text_part("what is this?")]],
+            "the file goes first, then the words"
+        );
+        assert_eq!(captures.bytes(&blob_of(PNG)), PNG);
+        let asked = provider.asked();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].media.get(&blob_of(PNG)), Some(PNG));
+        assert_eq!(
+            asked[0].messages[0],
+            Message::User {
+                content: vec![png_part(), text_part("what is this?")]
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pdf_is_recorded_as_a_document_with_its_name() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("read it", FinishReason::STOP)]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+
+        session
+            .send_with(
+                "summarize",
+                vec![crate::Attachment::new("spec.pdf", PDF.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(
+            sent_user_messages(&keeps),
+            vec![vec![
+                servo_agent_sdk::ContentPart::Document {
+                    media_type: "application/pdf".to_owned(),
+                    blob: blob_of(PDF),
+                    name: "spec.pdf".to_owned(),
+                },
+                text_part("summarize"),
+            ]]
+        );
+        assert_eq!(provider.asked()[0].media.get(&blob_of(PDF)), Some(PDF));
+    }
+
+    /// A message is refused whole: no file of it is kept, nothing is recorded, and
+    /// the model is never asked.
+    #[tokio::test]
+    async fn a_message_with_an_unusable_file_is_refused_before_anything_is_recorded() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("unreached", FinishReason::STOP)]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+
+        let error = session
+            .send_with(
+                "look",
+                vec![
+                    crate::Attachment::new("shot.png", PNG.to_vec()),
+                    crate::Attachment::new("notes.txt", b"just words".to_vec()),
+                ],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("a text file is not an attachment");
+
+        assert!(
+            matches!(&error, super::Error::Invalid(message) if message.contains("notes.txt")),
+            "{error:?}"
+        );
+        assert!(committed(&keeps).is_empty(), "nothing is recorded");
+        assert!(
+            captures
+                .0
+                .lock()
+                .expect("no test poisons the lock")
+                .is_empty(),
+            "the valid file was not kept either"
+        );
+        assert!(provider.asked().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_kind_the_model_is_declared_not_to_take_refuses_the_message() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("unreached", FinishReason::STOP)]);
+        let mut session = attaching(
+            &cwd,
+            &keeps,
+            &captures,
+            provider.clone(),
+            Some(&[super::Part::Image]),
+        );
+
+        let error = session
+            .send_with(
+                "read",
+                vec![crate::Attachment::new("spec.pdf", PDF.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("the model does not take a pdf");
+
+        assert!(
+            matches!(
+                &error,
+                super::Error::Invalid(message)
+                    if message.contains("declared not to accept pdf")
+                        && message.contains("capabilities.parts")
+            ),
+            "{error:?}"
+        );
+        assert!(committed(&keeps).is_empty());
+        assert!(provider.asked().is_empty());
+
+        // The kind it does take goes through.
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut session = attaching(
+            &cwd,
+            &Keeps::default(),
+            &captures,
+            provider,
+            Some(&[super::Part::Image]),
+        );
+        session
+            .send_with(
+                "look",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("an image is declared");
+    }
+
+    #[tokio::test]
+    async fn a_session_with_no_blob_store_cannot_keep_a_file() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut session = session_with(&cwd, &keeps, Plays::new([]));
+
+        let error = session
+            .send_with(
+                "look",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("nowhere to keep it");
+
+        assert!(
+            matches!(&error, super::Error::Invalid(message) if message.contains("no blob store")),
+            "{error:?}"
+        );
+        assert!(committed(&keeps).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_file_the_store_cannot_take_refuses_the_message_naming_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut config = settings(&cwd);
+        config.blobs = Some(Arc::new(FailingBlobs));
+        let mut session = session_with_settings(&cwd, &keeps, config, Plays::new([]));
+
+        let error = session
+            .send_with(
+                "look",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("the disk is full");
+
+        assert!(
+            matches!(&error, super::Error::Other(message) if message.contains("shot.png") && message.contains("disk is full")),
+            "{error:?}"
+        );
+        assert!(committed(&keeps).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_message_with_no_file_is_recorded_exactly_as_it_was_before_files_existed() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("hi", FinishReason::STOP)]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+
+        session
+            .send("just words", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(
+            sent_user_messages(&keeps),
+            vec![vec![text_part("just words")]]
+        );
+        assert!(provider.asked()[0].media.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_file_from_an_earlier_turn_is_sent_again_with_the_next_one() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([
+            saying("a picture", FinishReason::STOP),
+            saying("still a picture", FinishReason::STOP),
+        ]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+        let cancel = CancellationToken::new();
+        session
+            .send_with(
+                "what is this?",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &cancel,
+            )
+            .await
+            .expect("the first turn runs");
+        session
+            .send("and its colors?", &cancel)
+            .await
+            .expect("the second turn runs");
+
+        let asked = provider.asked();
+        assert_eq!(asked.len(), 2);
+        assert_eq!(asked[1].media.get(&blob_of(PNG)), Some(PNG));
+        assert_eq!(
+            asked[1].messages[0],
+            Message::User {
+                content: vec![png_part(), text_part("what is this?")]
+            }
+        );
+    }
+
+    /// A resumed session starts with the references and none of the bytes, and
+    /// reads each back from the store the first round that cites it.
+    #[tokio::test]
+    async fn a_resumed_session_reads_an_attachment_back_from_the_store() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        captures
+            .write_for_test(PNG)
+            .expect("the file is in the store");
+        let provider = Plays::new([saying("still a picture", FinishReason::STOP)]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+        let earlier = MsgId::from("msg_1");
+        session.transcript.push((
+            earlier.clone(),
+            Message::User {
+                content: vec![png_part(), text_part("what is this?")],
+            },
+        ));
+        session.logged.push(earlier);
+
+        session
+            .send("and its colors?", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(provider.asked()[0].media.get(&blob_of(PNG)), Some(PNG));
+        assert!(
+            session
+                .media
+                .lock()
+                .expect("no test poisons the lock")
+                .get(&blob_of(PNG))
+                .is_some(),
+            "kept, so the next round does not read it again"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_attachment_whose_stored_copy_changed_is_not_sent() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        captures.0.lock().expect("no test poisons the lock").insert(
+            crate::hash::sha256_hex(PNG).as_str().to_owned(),
+            b"not the picture".to_vec(),
+        );
+        let provider = Plays::new([saying("unreached", FinishReason::STOP)]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+        let earlier = MsgId::from("msg_1");
+        session.transcript.push((
+            earlier.clone(),
+            Message::User {
+                content: vec![png_part(), text_part("what is this?")],
+            },
+        ));
+        session.logged.push(earlier);
+
+        let error = session
+            .send("and its colors?", &CancellationToken::new())
+            .await
+            .expect_err("the stored bytes are not the image");
+
+        assert!(
+            error.to_string().contains("does not match its hash"),
+            "{error}"
+        );
+        assert!(
+            provider.asked().is_empty(),
+            "nothing was asked of the model"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_attachment_the_store_no_longer_holds_fails_the_round_naming_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("unreached", FinishReason::STOP)]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+        let earlier = MsgId::from("msg_1");
+        session.transcript.push((
+            earlier.clone(),
+            Message::User {
+                content: vec![png_part(), text_part("what is this?")],
+            },
+        ));
+        session.logged.push(earlier);
+
+        let error = session
+            .send("and its colors?", &CancellationToken::new())
+            .await
+            .expect_err("the file is gone");
+
+        assert!(error.to_string().contains(blob_of(PNG).as_str()), "{error}");
+        assert!(provider.asked().is_empty());
+    }
+
+    /// A model switched to one declared not to take images still has the picture
+    /// in its history. It reads a note where the picture was, the log keeps the
+    /// picture, and the person is told once however many rounds the turn takes.
+    #[tokio::test]
+    async fn an_attachment_a_model_cannot_take_is_left_out_with_a_note_and_one_warning() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([
+            saying("a picture", FinishReason::STOP),
+            running("true"),
+            saying("no picture here", FinishReason::STOP),
+        ]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+        let cancel = CancellationToken::new();
+        session
+            .send_with(
+                "what is this?",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &cancel,
+            )
+            .await
+            .expect("the first turn runs");
+        // `/model` moved the session to one that takes text only.
+        session.settings.reasoning.parts = Some(std::collections::BTreeSet::new());
+
+        session
+            .send("and now?", &cancel)
+            .await
+            .expect("the second turn runs");
+
+        let asked = provider.asked();
+        assert_eq!(asked.len(), 3, "one round, then two");
+        let note = "[image shot.png omitted: model test does not accept images]";
+        for request in &asked[1..] {
+            assert_eq!(
+                request.messages[0],
+                Message::User {
+                    content: vec![text_part(note), text_part("what is this?")]
+                },
+                "the note stands where the picture was"
+            );
+        }
+        // The log still holds the picture.
+        assert_eq!(
+            sent_user_messages(&keeps)[0],
+            vec![png_part(), text_part("what is this?")]
+        );
+        assert_eq!(
+            session.messages()[0],
+            Message::User {
+                content: vec![png_part(), text_part("what is this?")]
+            }
+        );
+        let warnings = attachment_warnings(&keeps);
+        assert_eq!(warnings.len(), 1, "once for the turn: {warnings:?}");
+        assert!(warnings[0].contains("image"), "{}", warnings[0]);
+        assert!(warnings[0].contains("`test`"), "{}", warnings[0]);
+
+        // What the record cites is what was sent: the note, not the picture.
+        let requests = committed_of(&keeps, |payload| {
+            matches!(payload, servo_agent_sdk::EventPayload::ModelRequest { .. })
+        });
+        let Some(servo_agent_sdk::EventPayload::ModelRequest {
+            messages_blob: Some(blob),
+            ..
+        }) = requests.last()
+        else {
+            panic!("the last request cites the list it sent: {requests:?}");
+        };
+        let stored: Vec<Message> =
+            serde_json::from_slice(&captures.bytes(blob)).expect("the list is stored");
+        assert_eq!(
+            stored[0],
+            Message::User {
+                content: vec![text_part(note), text_part("what is this?")]
+            }
+        );
+    }
+
+    /// A PDF is left out the same way, by its own name for the kind.
+    #[tokio::test]
+    async fn a_pdf_a_model_cannot_take_is_left_out_naming_pdfs() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut session = attaching(
+            &cwd,
+            &keeps,
+            &captures,
+            provider.clone(),
+            Some(&[super::Part::Image]),
+        );
+        let earlier = MsgId::from("msg_1");
+        session.transcript.push((
+            earlier.clone(),
+            Message::User {
+                content: vec![
+                    servo_agent_sdk::ContentPart::Document {
+                        media_type: "application/pdf".to_owned(),
+                        blob: blob_of(PDF),
+                        name: "spec.pdf".to_owned(),
+                    },
+                    text_part("read it"),
+                ],
+            },
+        ));
+        session.logged.push(earlier);
+
+        session
+            .send("and?", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(
+            provider.asked()[0].messages[0],
+            Message::User {
+                content: vec![
+                    text_part("[PDF spec.pdf omitted: model test does not accept PDFs]"),
+                    text_part("read it")
+                ]
+            }
+        );
+        assert_eq!(attachment_warnings(&keeps).len(), 1);
+    }
+
+    /// An endpoint that turns a request away, for a model nobody said refuses
+    /// files, is most likely saying it cannot read this one; the person is told
+    /// where to say so.
+    #[tokio::test]
+    async fn a_refusal_of_a_file_the_config_never_declared_points_at_the_declaration() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([vec![Err(super::Error::Status {
+            status: 400,
+            message: "image input is not supported".to_owned(),
+            retry_after_ms: None,
+        })]]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider, None);
+
+        session
+            .send_with(
+                "look",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("the endpoint refused");
+
+        let warnings = attachment_warnings(&keeps);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("capabilities.parts"),
+            "{}",
+            warnings[0]
+        );
+        assert!(warnings[0].contains("`test`"), "{}", warnings[0]);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_says_nothing_about_files_when_none_was_sent_or_the_config_declared_them() {
+        let cwd = std::env::temp_dir();
+        let refused = || {
+            Plays::new([vec![Err(super::Error::Status {
+                status: 400,
+                message: "bad request".to_owned(),
+                retry_after_ms: None,
+            })]])
+        };
+
+        // A file went out, but the config said the model takes it: the hint would
+        // send the person to a declaration that is already there.
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let mut session = attaching(
+            &cwd,
+            &keeps,
+            &captures,
+            refused(),
+            Some(&[super::Part::Image]),
+        );
+        session
+            .send_with(
+                "look",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("the endpoint refused");
+        assert!(attachment_warnings(&keeps).is_empty());
+
+        // No file went out: the refusal is about something else.
+        let keeps = Keeps::default();
+        let mut session = attaching(&cwd, &keeps, &captures, refused(), None);
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect_err("the endpoint refused");
+        assert!(attachment_warnings(&keeps).is_empty());
+
+        // A status that is not about the request's content.
+        let keeps = Keeps::default();
+        let provider = Plays::new([vec![Err(super::Error::Status {
+            status: 401,
+            message: "bad key".to_owned(),
+            retry_after_ms: None,
+        })]]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider, None);
+        session
+            .send_with(
+                "look",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("the endpoint refused");
+        assert!(attachment_warnings(&keeps).is_empty());
+    }
+
     #[tokio::test]
     async fn original_and_post_hook_arguments_run_while_recorded_copies_are_redacted() {
         let cwd = tempfile::tempdir().expect("temp dir");
@@ -8967,7 +10586,18 @@ mod tests {
         let mut session = session_with_settings(cwd, keeps, set, Arc::new(UnusedProvider));
         let cwd = cwd.to_path_buf();
         session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
-            let mut fresh = refresh(&cwd, reload_prompt("after"));
+            // The prompt the session started with, so these tests see only what the
+            // reload does to the model's profile and not the cache note a changed
+            // prompt adds.
+            let mut fresh = refresh(
+                &cwd,
+                crate::prompt::render(
+                    &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                    &servo_agent_sdk::Contributions::default(),
+                    &[],
+                    SYSTEM_PROMPT_WARN_LIMIT,
+                ),
+            );
             fresh.reasoning = reloaded.clone();
             fresh.provider = Arc::clone(&provider);
             Ok(fresh)
@@ -9049,7 +10679,9 @@ mod tests {
         let host: Vec<String> = host.iter().map(|line| (*line).to_owned()).collect();
         let (name, network) = (after.0, after.1);
         session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
-            let mut fresh = refresh(&path, reload_prompt("after"));
+            // The prompt stays the same: a reload that changes it also warns about
+            // the cache, which is not what these tests are about.
+            let mut fresh = refresh(&path, reload_prompt("before"));
             fresh.shell = shell(Posed(name, network.clone()), &path);
             fresh.warnings.clone_from(&host);
             Ok(fresh)
@@ -9901,6 +11533,541 @@ mod tests {
         assert_eq!(seen.model_errors, ["connect: no route"]);
     }
 
+    /// What the task that drives a session does when a frontend steers: leave the
+    /// input in the inbox. A hook does it here, at the point the test names, so the
+    /// input arrives at a moment of the turn the test chooses.
+    struct Steered {
+        session: Session,
+        /// What each offer was told: the turn that will read it, or `None` once
+        /// the inbox was shut and a frontend would have had to queue it.
+        answers: Arc<Mutex<Vec<Option<servo_agent_sdk::TurnId>>>>,
+    }
+
+    fn steered_at(
+        cwd: &Path,
+        keeps: &Keeps,
+        provider: Arc<dyn Provider>,
+        point: servo_agent_sdk::HookPoint,
+        inputs: &'static [&'static str],
+        hooks: Vec<servo_agent_sdk::RegisteredHook>,
+    ) -> Steered {
+        let inbox: Arc<std::sync::OnceLock<crate::steer::Steering>> = Arc::default();
+        let answers: Arc<Mutex<Vec<Option<servo_agent_sdk::TurnId>>>> = Arc::default();
+        let offered = std::sync::atomic::AtomicBool::new(false);
+        let (seat, told) = (Arc::clone(&inbox), Arc::clone(&answers));
+        let steerer = pointed(
+            "steerer",
+            point,
+            move |_: &mut servo_agent_sdk::HookEvent<'_>| {
+                if !offered.swap(true, std::sync::atomic::Ordering::SeqCst)
+                    && let Some(steering) = seat.get()
+                {
+                    for input in inputs {
+                        let answer = steering.offer((*input).to_owned()).ok();
+                        told.lock().expect("no test poisons the lock").push(answer);
+                    }
+                }
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        );
+        let mut all = vec![steerer];
+        all.extend(hooks);
+        let session = session_watched(cwd, keeps, provider, all);
+        inbox
+            .set(session.steering())
+            .expect("the inbox is seated once");
+        Steered { session, answers }
+    }
+
+    /// The type of each committed event, in order, without the identity record
+    /// every session opens its log with.
+    fn kinds(keeps: &Keeps) -> Vec<String> {
+        committed(keeps)
+            .into_iter()
+            .map(|event| {
+                serde_json::to_value(&event.payload).expect("an event serializes")["type"]
+                    .as_str()
+                    .expect("an event names its type")
+                    .to_owned()
+            })
+            .filter(|kind| kind != "session.created")
+            .collect()
+    }
+
+    /// The text and the `steered` flag of each user message the log committed.
+    fn said_by_the_person(keeps: &Keeps) -> Vec<(String, bool)> {
+        committed_of(keeps, on_input)
+            .into_iter()
+            .map(|payload| {
+                let servo_agent_sdk::EventPayload::UserMessage {
+                    content, steered, ..
+                } = payload
+                else {
+                    unreachable!("filtered to user messages");
+                };
+                let [servo_agent_sdk::ContentPart::Text { text }] = &content[..] else {
+                    panic!("one text part: {content:?}");
+                };
+                (text.clone(), steered)
+            })
+            .collect()
+    }
+
+    /// Input left while the model is being asked is read before the turn can end,
+    /// even when the reply being written would have been the last: it is answered
+    /// inside the turn it was steered into rather than becoming a turn of its own.
+    #[tokio::test]
+    async fn input_steered_while_the_model_answers_is_answered_inside_the_same_turn() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            saying("first", FinishReason::STOP),
+            saying("second", FinishReason::STOP),
+        ]);
+        let Steered {
+            mut session,
+            answers,
+        } = steered_at(
+            &cwd,
+            &keeps,
+            provider.clone(),
+            servo_agent_sdk::HookPoint::ModelRequest,
+            &["use the v2 api"],
+            Vec::new(),
+        );
+
+        let turn = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        assert!(
+            answers.lock().unwrap()[0].is_some(),
+            "the inbox was open, so the offer was taken"
+        );
+        assert_eq!(
+            kinds(&keeps),
+            [
+                "user.message",
+                "turn.started",
+                "model.request",
+                "model.response",
+                "user.message",
+                "model.request",
+                "model.response",
+                "turn.finished",
+            ],
+            "one turn, two rounds, and the steered message between them"
+        );
+        assert_eq!(
+            said_by_the_person(&keeps),
+            [
+                ("hello".to_owned(), false),
+                ("use the v2 api".to_owned(), true)
+            ]
+        );
+        let asked = provider.asked();
+        let [
+            Message::User { .. },
+            Message::Assistant { content, .. },
+            Message::User { content: steered },
+        ] = &asked[1].messages[..]
+        else {
+            panic!("the second request: {:?}", asked[1].messages);
+        };
+        assert_eq!(content, "first");
+        assert_eq!(
+            steered,
+            &[servo_agent_sdk::ContentPart::Text {
+                text: "use the v2 api".to_owned()
+            }],
+            "the model reads the steered words on its next request"
+        );
+    }
+
+    /// Steered input lands between rounds, after every call of the reply before it
+    /// has its result, so a reply's calls are never split by words the model has
+    /// not seen.
+    #[tokio::test]
+    async fn steered_input_waits_for_the_results_of_the_calls_before_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([running("true"), saying("done", FinishReason::STOP)]);
+        let Steered { mut session, .. } = steered_at(
+            &cwd,
+            &keeps,
+            provider.clone(),
+            servo_agent_sdk::HookPoint::ToolBefore,
+            &["and then run the tests"],
+            Vec::new(),
+        );
+
+        let turn = session
+            .send("build it", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        assert_eq!(
+            kinds(&keeps),
+            [
+                "user.message",
+                "turn.started",
+                "model.request",
+                "model.response",
+                "tool.started",
+                "tool.finished",
+                "user.message",
+                "model.request",
+                "model.response",
+                "turn.finished",
+            ],
+            "the steered message follows the call's result and precedes the next request"
+        );
+        let asked = provider.asked();
+        assert!(
+            matches!(
+                &asked[1].messages[..],
+                [
+                    Message::User { .. },
+                    Message::Assistant { .. },
+                    Message::Tool { .. },
+                    Message::User { .. }
+                ]
+            ),
+            "{:?}",
+            asked[1].messages
+        );
+    }
+
+    /// A reply with no calls is the turn's last once it is decided: an input that
+    /// arrives after that point is refused, so the frontend queues it instead of
+    /// the turn finishing with words it never read.
+    #[tokio::test]
+    async fn input_offered_once_the_last_reply_is_decided_is_refused() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("only", FinishReason::STOP)]);
+        let Steered {
+            mut session,
+            answers,
+        } = steered_at(
+            &cwd,
+            &keeps,
+            provider.clone(),
+            servo_agent_sdk::HookPoint::ModelResponse,
+            &["too late"],
+            Vec::new(),
+        );
+
+        let turn = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        assert_eq!(
+            *answers.lock().unwrap(),
+            [None],
+            "the inbox was already shut when the reply was being recorded"
+        );
+        assert_eq!(committed_of(&keeps, on_request).len(), 1, "no second round");
+        assert_eq!(said_by_the_person(&keeps), [("hello".to_owned(), false)]);
+        assert!(
+            session.steering().close().is_empty(),
+            "a refused input is not left behind in the inbox"
+        );
+    }
+
+    /// Steered words are the person's words, so they cross the same redaction
+    /// boundary as the message that opened the turn.
+    #[tokio::test]
+    async fn steered_input_is_redacted_before_the_log_and_the_model_see_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            saying("first", FinishReason::STOP),
+            saying("second", FinishReason::STOP),
+        ]);
+        let Steered {
+            mut session,
+            answers: _,
+        } = steered_at(
+            &cwd,
+            &keeps,
+            provider.clone(),
+            servo_agent_sdk::HookPoint::ModelRequest,
+            &["the key is session-secret"],
+            Vec::new(),
+        );
+        session.set_redaction(test_redaction());
+
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(
+            said_by_the_person(&keeps)[1],
+            ("the key is [redacted]".to_owned(), true)
+        );
+        let sent = serde_json::to_string(&provider.asked()[1].messages).unwrap();
+        assert!(!sent.contains("session-secret"), "{sent}");
+    }
+
+    /// A `user_message` hook that refuses a steered input ends the turn the way it
+    /// ends one at its start: nothing is committed for the refused words, and what
+    /// was waiting behind them is left for the frontend's task to queue.
+    #[tokio::test]
+    async fn a_hook_that_refuses_steered_input_stops_the_turn_and_leaves_the_rest() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("first", FinishReason::STOP)]);
+        let gate = pointed(
+            "gate",
+            servo_agent_sdk::HookPoint::UserMessage,
+            |event: &mut servo_agent_sdk::HookEvent<'_>| match event {
+                servo_agent_sdk::HookEvent::UserMessage { input }
+                    if input.contains("forbidden") =>
+                {
+                    Ok(servo_agent_sdk::HookOutcome::Stop {
+                        reason: "not allowed".to_owned(),
+                    })
+                }
+                _ => Ok(servo_agent_sdk::HookOutcome::Continue),
+            },
+        );
+        let Steered {
+            mut session,
+            answers: _,
+        } = steered_at(
+            &cwd,
+            &keeps,
+            provider,
+            servo_agent_sdk::HookPoint::ModelRequest,
+            &["fine", "forbidden", "after"],
+            vec![gate],
+        );
+
+        let turn = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("a stopped turn is not a failure");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Stopped);
+        assert_eq!(
+            said_by_the_person(&keeps),
+            [("hello".to_owned(), false), ("fine".to_owned(), true)],
+            "the refused input and the one behind it were not committed"
+        );
+        let closing = committed_of(&keeps, on_closing);
+        let [
+            servo_agent_sdk::EventPayload::TurnFinished {
+                reason, stopped_by, ..
+            },
+        ] = &closing[..]
+        else {
+            panic!("one ending: {closing:?}");
+        };
+        assert_eq!(*reason, servo_agent_sdk::TurnReason::Stopped);
+        assert_eq!(
+            stopped_by,
+            &Some(servo_agent_sdk::StoppedBy {
+                plugin: "gate".to_owned(),
+                reason: "not allowed".to_owned()
+            })
+        );
+        assert_eq!(
+            session.steering().close(),
+            ["after"],
+            "what waited behind the refused input is still there to be queued"
+        );
+    }
+
+    /// The answer is the last reply, so whether it was cut off is the last reply's
+    /// to say: a reply the limit cut off is followed by another when steered input
+    /// arrived, and the flag does not outlive it.
+    #[tokio::test]
+    async fn only_the_last_reply_of_a_steered_turn_says_whether_it_was_cut_off() {
+        for (replies, cut) in [
+            (
+                [
+                    saying("cut off", FinishReason::LENGTH),
+                    saying("done", FinishReason::STOP),
+                ],
+                false,
+            ),
+            (
+                [
+                    saying("fine", FinishReason::STOP),
+                    saying("cut off", FinishReason::LENGTH),
+                ],
+                true,
+            ),
+        ] {
+            let cwd = std::env::temp_dir();
+            let keeps = Keeps::default();
+            let Steered { mut session, .. } = steered_at(
+                &cwd,
+                &keeps,
+                Plays::new(replies),
+                servo_agent_sdk::HookPoint::ModelRequest,
+                &["keep going"],
+                Vec::new(),
+            );
+
+            let turn = session
+                .send("hello", &CancellationToken::new())
+                .await
+                .expect("the turn runs");
+
+            assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+            assert_eq!(session.last_reply_truncated(), cut);
+        }
+    }
+
+    /// A cancel that lands while a `user_message` hook runs leaves the hook
+    /// unfinished, so the input is not committed as though it had: it goes back as
+    /// it was typed, for the turn that follows to run through the hooks properly.
+    #[tokio::test]
+    async fn steered_input_whose_hook_was_cancelled_is_restored_not_committed() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        let gate = pointed(
+            "gate",
+            servo_agent_sdk::HookPoint::UserMessage,
+            move |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                if let servo_agent_sdk::HookEvent::UserMessage { input } = event
+                    && input.contains("steer me")
+                {
+                    input.push_str(" (rewritten)");
+                    trigger.cancel();
+                }
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        );
+        let Steered { mut session, .. } = steered_at(
+            &cwd,
+            &keeps,
+            Plays::new([saying("first", FinishReason::STOP)]),
+            servo_agent_sdk::HookPoint::ModelRequest,
+            &["steer me"],
+            vec![gate],
+        );
+
+        let turn = session
+            .send("hello", &cancel)
+            .await
+            .expect("an interrupted turn is not a failure");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
+        assert_eq!(said_by_the_person(&keeps), [("hello".to_owned(), false)]);
+        assert_eq!(
+            session.steering().close(),
+            ["steer me"],
+            "the words as they were typed, not as the unfinished hook left them"
+        );
+    }
+
+    /// Which messages were steered in is something the log says and the transcript
+    /// does not, so the context a command reads has to carry it: a caller looking for
+    /// where the last turn began must not stop at one, live or after a resume.
+    #[tokio::test]
+    async fn a_steered_message_is_marked_in_the_context_live_and_after_a_resume() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let Steered { mut session, .. } = steered_at(
+            cwd.path(),
+            &keeps,
+            Plays::new([
+                saying("first", FinishReason::STOP),
+                saying("second", FinishReason::STOP),
+            ]),
+            servo_agent_sdk::HookPoint::ModelRequest,
+            &["use the v2 api"],
+            Vec::new(),
+        );
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let marks = |session: &Session| -> Vec<(&'static str, bool)> {
+            session
+                .context_entries()
+                .into_iter()
+                .map(|entry| (entry.role, entry.steered))
+                .collect()
+        };
+        let expected = [
+            ("user", false),
+            ("assistant", false),
+            ("user", true),
+            ("assistant", false),
+        ];
+        assert_eq!(marks(&session), expected, "live");
+
+        let resumed = Session::resume(
+            settings(cwd.path()),
+            reload_prompt("resumed"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(Keeps::default())),
+            &crate::recover::StoredLog::new(committed(&keeps)),
+            ResumeFindings::default(),
+        );
+        assert_eq!(marks(&resumed), expected, "after a resume");
+    }
+
+    /// A turn that is cancelled does not read what was steered into it: the words
+    /// stay in the inbox, uncommitted, for the task that drives the session to
+    /// queue as a turn of their own.
+    #[tokio::test]
+    async fn input_a_cancelled_turn_never_read_stays_in_the_inbox() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        // At the reply rather than the request: the hook chain does not call a
+        // plugin once the turn is cancelled, so cancelling at the request would
+        // stop the input being left at all.
+        let canceller = pointed(
+            "canceller",
+            servo_agent_sdk::HookPoint::ModelResponse,
+            move |_: &mut servo_agent_sdk::HookEvent<'_>| {
+                trigger.cancel();
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        );
+        let provider = Plays::new([saying("first", FinishReason::STOP)]);
+        let Steered {
+            mut session,
+            answers: _,
+        } = steered_at(
+            &cwd,
+            &keeps,
+            provider,
+            servo_agent_sdk::HookPoint::ModelRequest,
+            &["left unread"],
+            vec![canceller],
+        );
+
+        let turn = session
+            .send("hello", &cancel)
+            .await
+            .expect("an interrupted turn is not a failure");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
+        assert_eq!(said_by_the_person(&keeps), [("hello".to_owned(), false)]);
+        assert_eq!(session.steering().close(), ["left unread"]);
+    }
+
     /// What an edit of a message removes is what it counts: an assistant message
     /// that made a call is sized with the call's arguments and its result, and the
     /// result has no entry of its own.
@@ -9950,6 +12117,7 @@ mod tests {
                     input_tokens,
                     output_tokens: 1,
                     cached_tokens: None,
+                    cache_write_tokens: None,
                 },
             }),
         ]
@@ -10126,6 +12294,243 @@ mod tests {
             .expect("turn");
 
         assert_eq!(*seen.lock().unwrap(), [Some(100), Some(300)]);
+    }
+
+    /// A host whose summarizer role is one scripted provider.
+    #[derive(Debug)]
+    struct Summarizing(Arc<Plays>);
+
+    impl super::Providers for Summarizing {
+        fn resolve(&self, _spec: &str) -> super::Result<super::ResolvedProvider> {
+            Err(servo_agent_sdk::Error::Invalid(
+                "only the summarizer is asked".to_owned(),
+            ))
+        }
+
+        fn resolve_summarizer(&self) -> super::Result<super::ResolvedProvider> {
+            Ok((
+                Arc::clone(&self.0) as Arc<dyn Provider>,
+                super::ModelChoice {
+                    provider: "test".to_owned(),
+                    model: "small".to_owned(),
+                    api: "chat_completions".to_owned(),
+                },
+                crate::config::ReasoningProfile::default(),
+            ))
+        }
+    }
+
+    /// The generated names the log holds, in order.
+    fn generated(keeps: &Keeps) -> Vec<String> {
+        keeps
+            .events()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_agent_sdk::EventPayload::SessionRenamed {
+                    title,
+                    generated: true,
+                } => Some(title),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The title request runs beside the turn, so a test waits for it to land.
+    async fn until_titled(keeps: &Keeps) {
+        for _ in 0..200 {
+            if !generated(keeps).is_empty() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("no title was committed: {:?}", keeps.events());
+    }
+
+    /// The first message goes to the summarizer, whose few words become the title
+    /// in the log, and the main model is never shown the request for it.
+    #[tokio::test]
+    async fn the_first_message_is_titled_by_the_summarizer() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let main = Plays::new([saying("the answer", FinishReason::STOP)]);
+        let summarizer = Plays::new([saying("Parser rewrite", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+        let mut session = session_with_settings(&cwd, &keeps, set, main.clone());
+        session.set_auto_title(true);
+
+        session
+            .send("rewrite the parser to be lazy", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        until_titled(&keeps).await;
+
+        assert_eq!(generated(&keeps), vec!["Parser rewrite".to_owned()]);
+        let asked = summarizer.asked();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].system_prompt, crate::titler::SYSTEM_PROMPT);
+        assert!(asked[0].tools.is_empty());
+        assert_eq!(
+            main.asked().len(),
+            1,
+            "the turn is asked once, by its own model"
+        );
+        assert!(
+            !main.asked()[0]
+                .system_prompt
+                .contains("You write short titles"),
+            "the main model is not the title's"
+        );
+    }
+
+    /// Only the first message of a session is sent: the second is part of a
+    /// conversation that already has its name.
+    #[tokio::test]
+    async fn only_the_first_message_is_titled() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let main = Plays::new([
+            saying("one", FinishReason::STOP),
+            saying("two", FinishReason::STOP),
+        ]);
+        let summarizer = Plays::new([
+            saying("First title", FinishReason::STOP),
+            saying("Second title", FinishReason::STOP),
+        ]);
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+        let mut session = session_with_settings(&cwd, &keeps, set, main);
+        session.set_auto_title(true);
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        until_titled(&keeps).await;
+        session
+            .send("second", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        assert_eq!(generated(&keeps), vec!["First title".to_owned()]);
+        assert_eq!(summarizer.asked().len(), 1);
+    }
+
+    /// Without the setting, no request is made and nothing is recorded.
+    #[tokio::test]
+    async fn a_session_that_is_not_asked_to_title_makes_no_request() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let summarizer = Plays::new([saying("A title", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+        let mut session = session_with_settings(
+            &cwd,
+            &keeps,
+            set,
+            Plays::new([saying("one", FinishReason::STOP)]),
+        );
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        assert!(generated(&keeps).is_empty());
+        assert!(summarizer.asked().is_empty());
+    }
+
+    /// A session a plugin started is not one a person will look for in a list.
+    #[tokio::test]
+    async fn a_child_session_is_not_titled() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let summarizer = Plays::new([saying("A title", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.depth = 1;
+        set.parent_id = Some("sess_parent".into());
+        set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+        let mut session = session_with_settings(
+            &cwd,
+            &keeps,
+            set,
+            Plays::new([saying("one", FinishReason::STOP)]),
+        );
+        session.set_auto_title(true);
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        assert!(summarizer.asked().is_empty());
+    }
+
+    /// A summarizer that fails costs the session nothing: the turn is answered
+    /// and no record of the failure is made.
+    #[tokio::test]
+    async fn a_summarizer_that_fails_leaves_the_session_untitled_and_the_turn_whole() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let summarizer = Plays::new([vec![Err(servo_agent_sdk::Error::Other(
+            "the endpoint is down".to_owned(),
+        ))]]);
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+        let mut session = session_with_settings(
+            &cwd,
+            &keeps,
+            set,
+            Plays::new([saying("the answer", FinishReason::STOP)]),
+        );
+        session.set_auto_title(true);
+
+        let turn = session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        for _ in 0..100 {
+            if !summarizer.asked().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        assert!(generated(&keeps).is_empty());
+        assert!(
+            keeps.events().iter().all(|event| !matches!(
+                event.payload,
+                servo_agent_sdk::EventPayload::Warning { .. }
+            )),
+            "a title is not worth a warning"
+        );
+    }
+
+    /// A host with no summarizer role never titles, and says nothing.
+    #[tokio::test]
+    async fn a_host_with_no_summarizer_never_titles() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut session = session_with_settings(
+            &cwd,
+            &keeps,
+            settings(&cwd),
+            Plays::new([saying("one", FinishReason::STOP)]),
+        );
+        session.set_auto_title(true);
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        assert!(generated(&keeps).is_empty());
     }
 
     /// A session that states no window reports none, rather than a default a

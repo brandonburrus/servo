@@ -559,7 +559,9 @@ impl LocalLogHandle {
                     reasoning_effort.as_ref().map(|effort| effort.as_str()),
                 ),
             ),
-            EventPayload::UserMessage { msg_id, content } => {
+            EventPayload::UserMessage {
+                msg_id, content, ..
+            } => {
                 let parts = content.len();
                 let mut fields = fields()
                     .string("msg_id", msg_id.as_str())
@@ -569,12 +571,21 @@ impl LocalLogHandle {
                         .iter()
                         .filter_map(|part| match part {
                             ContentPart::Text { text } => Some(text.as_str()),
-                            ContentPart::Image { .. } => None,
+                            _ => None,
                         })
                         .collect();
                     fields = fields.string("content", &text.join("\n"));
                 }
                 (LogLevel::Info, "user.message", fields)
+            }
+            // A name is something a person typed, so it is a count unless content
+            // is allowed, as a user message is.
+            EventPayload::SessionRenamed { title, .. } => {
+                let mut fields = fields().uint("chars", title.chars().count() as u64);
+                if self.include_content {
+                    fields = fields.string("title", title);
+                }
+                (LogLevel::Info, "session.renamed", fields)
             }
             EventPayload::ContextEdit { op, msg_ids, .. } => (
                 LogLevel::Info,
@@ -1240,6 +1251,7 @@ mod tests {
                 input_tokens: 1,
                 output_tokens: 1,
                 cached_tokens: None,
+                cache_write_tokens: None,
             },
             latency_ms: 5,
             raw_blob: BlobRef::new("blob_test"),
@@ -1540,6 +1552,7 @@ mod tests {
                 input_tokens: 10,
                 output_tokens: 5,
                 cached_tokens: Some(2),
+                cache_write_tokens: None,
             },
             latency_ms: 20,
             raw_blob: BlobRef::new("blob_1"),
@@ -1550,6 +1563,7 @@ mod tests {
             content: vec![ContentPart::Text {
                 text: "private prompt".to_owned(),
             }],
+            steered: false,
         };
         handle.observe(&session(), &response);
         handle.observe(&session(), &user);
@@ -1578,6 +1592,24 @@ mod tests {
     }
 
     #[test]
+    fn a_rename_is_logged_as_a_length_unless_content_is_allowed() {
+        let renamed = EventPayload::SessionRenamed {
+            title: "private name".to_owned(),
+            generated: false,
+        };
+        let (dir, _clock, _log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
+        handle.observe(&session(), &renamed);
+        let text = read_log(&dir);
+        assert!(text.contains("session.renamed"), "{text}");
+        assert!(text.contains("chars=12"), "{text}");
+        assert!(!text.contains("private name"), "leaked the name: {text}");
+
+        let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+        handle.observe(&session(), &renamed);
+        assert!(read_log(&dir).contains("title=\"private name\""));
+    }
+
+    #[test]
     fn session_event_never_records_cwd_or_prompt_blobs() {
         let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
         handle.observe(
@@ -1597,6 +1629,7 @@ mod tests {
                 system_prompt_sha256: Sha256Hex::new("a".repeat(64)),
                 system_prompt_blob: BlobRef::new("blob_prompt"),
                 reasoning_effort: None,
+                forked_from: None,
             },
         );
         let text = read_log(&dir);
@@ -1629,6 +1662,7 @@ mod tests {
                 system_prompt_sha256: Sha256Hex::new("a".repeat(64)),
                 system_prompt_blob: BlobRef::new("sha256:abc"),
                 reasoning_effort: Some(high.clone()),
+                forked_from: None,
             },
         );
         handle.observe(
@@ -1662,6 +1696,7 @@ mod tests {
                 system_prompt_sha256: Sha256Hex::new("a".repeat(64)),
                 body_sha256: Sha256Hex::new("b".repeat(64)),
                 body_len: 12,
+                cache_markers: false,
             },
         );
         handle.observe(

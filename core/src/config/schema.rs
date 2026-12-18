@@ -26,11 +26,12 @@ pub(crate) const CORE_ROOTS: &[&str] = &[
     "logging",
     "trust",
     "permissions",
+    "session",
 ];
 
 /// Roots reserved for planned core slices so a plugin cannot claim them later.
 /// They are rejected today with hints instead of being mistaken for plugin ids.
-pub(crate) const PLANNED_CORE_ROOTS: &[&str] = &["session", "theme"];
+pub(crate) const PLANNED_CORE_ROOTS: &[&str] = &["theme"];
 
 /// Removed or renamed roots that get their relocation hint instead of a plugin
 /// lookup.
@@ -81,17 +82,25 @@ static PROVIDER: Node = Node::Object(&[
     ("headers", Node::Map(&Node::String)),
     (
         "capabilities",
-        Node::Object(&[("reasoning", Node::Object(&[("efforts", Node::Strings)]))]),
+        Node::Object(&[
+            ("reasoning", Node::Object(&[("efforts", Node::Strings)])),
+            ("parts", Node::Strings),
+        ]),
     ),
+    ("caching", Node::Object(&[("mode", Node::String)])),
     (
         "models",
         Node::Map(&Node::Object(&[
             (
                 "capabilities",
-                Node::Object(&[("reasoning", Node::Object(&[("efforts", Node::Strings)]))]),
+                Node::Object(&[
+                    ("reasoning", Node::Object(&[("efforts", Node::Strings)])),
+                    ("parts", Node::Strings),
+                ]),
             ),
             ("default_reasoning_effort", Node::String),
             ("context_window", Node::Integer),
+            ("caching", Node::Object(&[("mode", Node::String)])),
         ])),
     ),
 ]);
@@ -104,6 +113,7 @@ static PLUGIN: Node =
 static TUI: Node = Node::Object(&[
     ("bash_verbosity", Node::String),
     ("transcript_verbosity", Node::String),
+    ("submit_while_running", Node::String),
     ("disabled", Node::Bool),
     ("hook_timeout_s", Node::Integer),
 ]);
@@ -149,9 +159,113 @@ static TELEMETRY: Node = Node::Object(&[(
 
 static LOGGING: Node = Node::Object(&[("level", Node::String), ("include_content", Node::Bool)]);
 
+static SESSION: Node = Node::Object(&[("auto_title", Node::Bool)]);
+
 static TRUST: Node = Node::Object(&[("deny_behavior", Node::String)]);
 static PERMISSIONS: Node =
     Node::Object(&[("approval", Node::Object(&[("headless", Node::String)]))]);
+
+/// Every provider, keyed by name.
+static PROVIDERS: Node = Node::Map(&PROVIDER);
+
+/// Where a key a person typed lands: in a core block, or in the block of the
+/// plugin whose id is its first segment.
+#[derive(Debug, PartialEq, Eq)]
+pub enum KeyOwner {
+    /// A key core reads, under one of its own roots.
+    Core,
+    /// A key under a plugin/built-in entry; the id is the caller's to look up,
+    /// and the plugin owns everything below `disabled` and `hook_timeout_s`.
+    Plugin(String),
+}
+
+/// Whether `key` names a place in the config this build reads.
+///
+/// The walk follows the same tree [`check_layer`] does, so a key it accepts is a
+/// key a file may set, and a misspelled one is refused with the keys that block
+/// does accept.
+pub fn locate(key: &[String]) -> Result<KeyOwner, ConfigError> {
+    let Some((root, rest)) = key.split_first() else {
+        return Err(ConfigError::global(
+            "no key was named",
+            "name a key such as `model.default`",
+        ));
+    };
+    let node = match root.as_str() {
+        "model" => &MODEL,
+        "providers" => &PROVIDERS,
+        "budgets" => &BUDGETS,
+        "bash" => &BASH,
+        "sandbox" => &SANDBOX,
+        "tui" => &TUI,
+        "telemetry" => &TELEMETRY,
+        "logging" => &LOGGING,
+        "trust" => &TRUST,
+        "permissions" => &PERMISSIONS,
+        // Opaque by design: nothing inside it is validated.
+        "experimental" => return Ok(KeyOwner::Core),
+        other if is_reserved_root(other) => return Err(not_a_key(key, &[])),
+        _ => {
+            locate_in(&PLUGIN, rest, key, 1)?;
+            return Ok(KeyOwner::Plugin(root.clone()));
+        }
+    };
+    locate_in(node, rest, key, 1)?;
+    Ok(KeyOwner::Core)
+}
+
+/// Walk `rest` down from `node`; `depth` is how much of `key` is already walked.
+fn locate_in(
+    node: &Node,
+    rest: &[String],
+    key: &[String],
+    depth: usize,
+) -> Result<(), ConfigError> {
+    let Some((segment, rest)) = rest.split_first() else {
+        return Ok(());
+    };
+    let child = match node {
+        Node::Object(fields) => match fields.iter().find(|(name, _)| name == segment) {
+            Some((_, child)) => child,
+            None => {
+                let names: Vec<&str> = fields.iter().map(|(name, _)| *name).collect();
+                return Err(not_a_key(&key[..=depth], &names));
+            }
+        },
+        Node::OpenObject(reserved) => match reserved.iter().find(|(name, _)| name == segment) {
+            Some((_, child)) => child,
+            None => return Ok(()),
+        },
+        Node::Map(inner) => inner,
+        Node::String | Node::Integer | Node::Bool | Node::Strings => {
+            return Err(not_a_key(&key[..=depth], &[]));
+        }
+    };
+    locate_in(child, rest, key, depth + 1)
+}
+
+/// The refusal for a key this build does not read; `accepted` names the keys its
+/// parent block does take, when it has a fixed set.
+fn not_a_key(key: &[String], accepted: &[&str]) -> ConfigError {
+    let shown = super::keys::display(key);
+    let parent = super::keys::display(&key[..key.len() - 1]);
+    let hint = match removed_hint(&key.join(".")) {
+        Some(hint) => hint.to_owned(),
+        None if accepted.is_empty() => {
+            "check its spelling; a key this build does not read would silently do nothing"
+                .to_owned()
+        }
+        None => format!(
+            "use one of: {}",
+            accepted
+                .iter()
+                .map(|name| join(&parent, name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    ConfigError::global(format!("`{shown}` is not a key this build reads"), hint)
+}
 
 /// Check one user layer against the shape this build reads.
 ///
@@ -293,6 +407,7 @@ fn check_project_security(
                             "api",
                             "headers",
                             "capabilities",
+                            "caching",
                         ] {
                             if provider.contains_key(key) {
                                 return Err(user_only_error(
@@ -309,6 +424,7 @@ fn check_project_security(
                                         "capabilities",
                                         "default_reasoning_effort",
                                         "context_window",
+                                        "caching",
                                     ] {
                                         if profile.contains_key(key) {
                                             return Err(user_only_error(
@@ -416,6 +532,7 @@ fn walk_root(
             "tui" => &TUI,
             "telemetry" => &TELEMETRY,
             "logging" => &LOGGING,
+            "session" => &SESSION,
             "trust" => &TRUST,
             "permissions" => &PERMISSIONS,
             "experimental" => {
@@ -636,7 +753,6 @@ fn removed_hint(path: &str) -> Option<&'static str> {
                  `tui.components.statusline`, each with `left`, `center`, and `right` segment \
                  arrays; the old title_left/status_left keys are gone",
             ),
-            "submit_while_running" => Some("submit-while-running is planned for F92 / S297"),
             "title_left" | "status_left" => Some(
                 "this key was replaced by `tui.components.titleline` / \
                  `tui.components.statusline`, each with `left`, `center`, and `right` arrays",
@@ -678,36 +794,38 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              `rules: [{ command, decision }]`; only `permissions.approval.headless` is read",
         ),
         "session" => Some(
-            "session settings are planned for F101 / S342; `session.storage_limit` is a size \
-             string with SI/IEC units such as \"32GiB\", \"10MB\", or \"100KiB\" (S443), and \
-             bare byte numbers are rejected",
+            "`session.auto_title` is the only session setting this build reads; \
+             `session.storage_limit` is planned for S443 as a size string with SI/IEC units \
+             such as \"32GiB\", \"10MB\", or \"100KiB\", and other session settings are planned \
+             for F101 / S342",
         ),
         "providers" if segments.contains(&"capabilities") => Some(
-            "provider/model capabilities beyond reasoning are planned for F112 / S421 / S424 / \
-             S425: roles, parts, request params, and reasoning echo; F87 reads only explicitly \
-             declared capabilities.reasoning.efforts and never sniffs the endpoint",
+            "provider/model capabilities beyond reasoning efforts and parts are planned for \
+             F112 / S421 / S424 / S425: roles, request params, and reasoning echo; this build \
+             reads only explicitly declared capabilities.reasoning.efforts and \
+             capabilities.parts and never sniffs the endpoint",
         ),
         "providers" if last == "credential" => Some(
             "credential references are planned for F13 / S362; use api_key_env or \
              api_key_secret for now",
         ),
         "providers" if last == "pricing" => Some(
-            "explicit pricing and model profiles are planned for F12 / S31; models.dev price \
-             inference and caching is planned for F118 / S447",
+            "explicit pricing is planned for F12 / S31; models.dev price inference is planned \
+             for F118 / S447",
         ),
-        "providers" if last == "caching" => Some(
-            "caching configuration is planned for F102 / S348; model profiles are planned for \
-             F12 / F102",
+        "providers" if matches!(last, "read_per_mtok" | "write_per_mtok") => Some(
+            "cache rates are planned for F12 / S31 beside explicit pricing, and override \
+             models.dev inference (F118 / S447); `caching` reads only `mode` today",
         ),
         "providers" if segments.contains(&"models") => Some(
-            "per-model profiles are planned for F12 / F102, with \
-             default_reasoning_effort owned by F87 / S277 / S278 / S301; explicit pricing for \
-             F12 / S31 and cache pricing for F102 / S349 override models.dev inference \
+            "a model profile reads `default_reasoning_effort` (F87), `context_window` (F10), \
+             `capabilities.reasoning.efforts` (F87), and `caching.mode` (F102); explicit \
+             pricing is planned for F12 / S31 and overrides models.dev inference \
              (F118 / S447)",
         ),
         _ if last == "pricing" => Some(
-            "explicit pricing is planned for F12 / S31; cache pricing for F102 / S349; \
-             models.dev inference and caching for F118 / S447",
+            "explicit pricing, with cache rates, is planned for F12 / S31; models.dev \
+             inference is planned for F118 / S447",
         ),
         _ if last == "api_key" => Some(
             "the key is read from a variable or the keychain; use `api_key_env` or \
@@ -729,6 +847,103 @@ mod tests {
 
     fn user(value: Value) -> Result<(), ConfigError> {
         check_layer(&value, Path::new("/home/u/.servo/config.json"), false)
+    }
+
+    fn located(key: &str) -> Result<KeyOwner, ConfigError> {
+        locate(&super::super::keys::parse(key).expect("a well-formed key"))
+    }
+
+    #[test]
+    fn a_key_core_reads_is_located_in_core() {
+        for key in [
+            "model",
+            "model.default",
+            "providers",
+            "providers.openai",
+            "providers.openai.base_url",
+            "providers.openai.headers.x-route",
+            "providers.openai.extra_body.anything.deep",
+            r#"providers.openai.models."gpt-4.1".context_window"#,
+            "providers.openai.capabilities.reasoning.efforts",
+            "sandbox.network.allow",
+            "tui.bash_verbosity",
+            "telemetry.otlp.endpoint",
+            "logging.level",
+            "trust.deny_behavior",
+            "permissions.approval.headless",
+            "budgets.system_prompt_warn_limit",
+            "bash.env_strip",
+            "experimental.whatever.below",
+        ] {
+            assert_eq!(located(key).unwrap(), KeyOwner::Core, "{key}");
+        }
+    }
+
+    #[test]
+    fn a_key_under_any_other_root_belongs_to_that_plugin() {
+        for (key, id) in [
+            ("compaction", "compaction"),
+            ("compaction.auto", "compaction"),
+            ("compaction.disabled", "compaction"),
+            ("hello.deep.setting", "hello"),
+        ] {
+            assert_eq!(
+                located(key).unwrap(),
+                KeyOwner::Plugin(id.to_owned()),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_this_build_does_not_read_is_refused_with_what_its_block_takes() {
+        let typo = located("tui.bash_verbosty").unwrap_err();
+        assert_eq!(
+            typo.problem(),
+            "`tui.bash_verbosty` is not a key this build reads"
+        );
+        assert!(
+            typo.hint().contains("tui.bash_verbosity"),
+            "{}",
+            typo.hint()
+        );
+        assert!(
+            typo.hint().contains("tui.transcript_verbosity"),
+            "{}",
+            typo.hint()
+        );
+        let root = located("modle").map(|_| ());
+        assert!(
+            root.is_ok(),
+            "an unknown root is a plugin id for the caller to check"
+        );
+        let under_scalar = located("model.default.x").unwrap_err();
+        assert_eq!(
+            under_scalar.problem(),
+            "`model.default.x` is not a key this build reads"
+        );
+        assert!(
+            under_scalar.hint().contains("spelling"),
+            "{}",
+            under_scalar.hint()
+        );
+        let plugin_control = located("compaction.disabled.x").unwrap_err();
+        assert!(plugin_control.problem().contains("compaction.disabled.x"));
+        let planned = located("session.storage_limit").unwrap_err();
+        assert!(planned.problem().contains("`session.storage_limit`"));
+        let relocated = located("tui.keybinds").unwrap_err();
+        assert!(
+            relocated.hint().contains("keybinds.json"),
+            "{}",
+            relocated.hint()
+        );
+        let dotted = located(r#"providers.o.models."m.1".nope"#).unwrap_err();
+        assert!(
+            dotted
+                .problem()
+                .contains(r#"`providers.o.models."m.1".nope`"#)
+        );
+        assert!(locate(&[]).unwrap_err().problem().contains("no key"));
     }
 
     #[test]
@@ -798,6 +1013,44 @@ mod tests {
             error.problem(),
             "sets providers.openai.models.gpt-5.capabilities, which only user config may set"
         );
+    }
+
+    #[test]
+    fn parts_are_user_layer_only_and_the_planned_hint_no_longer_lists_them() {
+        user(json!({
+            "providers": {
+                "openai": {
+                    "capabilities": {"parts": ["text", "image"]},
+                    "models": {"gpt-5": {"capabilities": {"parts": ["pdf"]}}}
+                }
+            }
+        }))
+        .expect("parts are accepted in user config");
+
+        let error = check(json!({
+            "providers": {"openai": {"capabilities": {"parts": ["image"]}}}
+        }))
+        .expect_err("project provider parts are forbidden");
+        assert_eq!(
+            error.problem(),
+            "sets providers.openai.capabilities, which only user config may set"
+        );
+
+        let error = check(json!({
+            "providers": {"openai": {"models": {"gpt-5": {"capabilities": {"parts": ["image"]}}}}}
+        }))
+        .expect_err("project model parts are forbidden");
+        assert_eq!(
+            error.problem(),
+            "sets providers.openai.models.gpt-5.capabilities, which only user config may set"
+        );
+
+        let error = user(json!({
+            "providers": {"openai": {"capabilities": {"roles": ["default"]}}}
+        }))
+        .expect_err("roles stay deferred");
+        assert!(error.hint().contains("F112"), "{}", error.hint());
+        assert!(!error.hint().contains("parts,"), "{}", error.hint());
     }
 
     #[test]
@@ -873,17 +1126,20 @@ mod tests {
 
     #[test]
     fn planned_tui_keys_are_rejected_with_their_owner_hint() {
-        user(json!({ "tui": { "bash_verbosity": "command", "disabled": false, "hook_timeout_s": 5 } }))
-            .expect("current TUI keys are accepted");
+        user(json!({ "tui": {
+            "bash_verbosity": "command",
+            "disabled": false,
+            "hook_timeout_s": 5,
+            "submit_while_running": "queue"
+        } }))
+        .expect("current TUI keys are accepted");
 
-        for (key, owner) in [("components", "titleline"), ("submit_while_running", "F92")] {
-            let error = user(json!({ "tui": { key: {} } })).expect_err("planned TUI key");
-            assert_eq!(
-                error.problem(),
-                format!("sets tui.{key}, which this build does not read")
-            );
-            assert!(error.hint().contains(owner), "{}", error.hint());
-        }
+        let error = user(json!({ "tui": { "components": {} } })).expect_err("planned TUI key");
+        assert_eq!(
+            error.problem(),
+            "sets tui.components, which this build does not read"
+        );
+        assert!(error.hint().contains("titleline"), "{}", error.hint());
         let unknown = user(json!({ "tui": { "layout": "compact" } })).expect_err("unknown TUI key");
         assert!(
             unknown.hint().contains("tui.bash_verbosity"),
@@ -894,13 +1150,13 @@ mod tests {
 
     #[test]
     fn roots_after_providers_are_still_validated() {
-        let planned = user(json!({ "providers": {}, "session": {} }))
+        let planned = user(json!({ "providers": {}, "theme": "dark" }))
             .expect_err("a planned root after providers is still rejected");
         assert_eq!(
             planned.problem(),
-            "sets session, which this build does not read"
+            "sets theme, which this build does not read"
         );
-        assert!(planned.hint().contains("F101"), "{}", planned.hint());
+        assert!(planned.hint().contains("S75"), "{}", planned.hint());
 
         let unknown = user(json!({ "providers": {}, "tui": { "layout": "compact" } }))
             .expect_err("an unknown TUI key after providers is still rejected");

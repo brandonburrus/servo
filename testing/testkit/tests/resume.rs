@@ -5,12 +5,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_agent_core::{
-    DiscardEvents, Emitter, LocalExecutor, NewSession, Prompt, ResumeFindings, RetryPolicy,
-    SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, SessionStore, Shell, ShellSettings,
-    StoredLog, fold, render,
+    Children, DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor,
+    NewSession, Prompt, ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session,
+    SessionSettings, SessionStore, Shell, ShellSettings, StoredLog, fold, render,
 };
-use servo_agent_sdk::{CallId, Event, EventPayload, Message, PromptEnv, TurnReason};
-use servo_agent_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
+use servo_agent_sdk::{
+    CallId, Delivery, EndReason, Event, EventPayload, Message, PromptEnv, TurnReason,
+};
+use servo_agent_testkit::{
+    FakeSession, RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply,
+};
 use tokio_util::sync::CancellationToken;
 
 fn tempdir(name: &str) -> PathBuf {
@@ -430,4 +434,234 @@ async fn a_resumed_session_does_not_reissue_an_id() {
     turns.sort();
     turns.dedup();
     assert_eq!(turns.len(), count, "turn ids are unique: {turns:?}");
+}
+
+/// Words steered into a turn are in the log where the model read them, so a
+/// session resumed from that log reads the same conversation, and the next
+/// request carries it ahead of whatever the person says next.
+#[tokio::test]
+async fn a_resumed_session_reads_steered_input_where_the_live_turn_did() {
+    let dir = tempdir("steered");
+    let cwd = dir.clone();
+    let store = SessionStore::at(dir.join("home"));
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let provider = ScriptedProvider::new([
+        Script::Gated(text_reply("first"), Arc::clone(&gate)),
+        Script::Deltas(text_reply("second")),
+    ]);
+    let open = Arc::new(
+        store
+            .create(NewSession {
+                cwd: cwd.display().to_string(),
+                model: "test-model".to_owned(),
+                provider: "test".to_owned(),
+                api: "chat_completions".to_owned(),
+                servo_version: "0.0.0".to_owned(),
+            })
+            .expect("a new session"),
+    );
+    let id = open.meta().id;
+    let fanout = Fanout::new(
+        open.append_only(),
+        Arc::new(DiscardEvents),
+        FANOUT_CAPACITY,
+        Vec::new(),
+    );
+    let session = Session::start(
+        settings(&cwd, "test-model"),
+        prompt(&cwd),
+        provider.clone(),
+        shell(&cwd),
+        Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
+    );
+    let started = servo_agent_core::start(
+        session,
+        Arc::new(FakeSession::new()),
+        Children::new(),
+        fanout,
+    );
+
+    let first = started.session.send("hello").await.expect("it starts");
+    let delivery = started
+        .session
+        .steer("use the v2 api")
+        .await
+        .expect("the session takes it");
+    assert_eq!(delivery, Delivery::Steered(first));
+    gate.notify_one();
+    started.session.wait_idle().await.expect("the turn ends");
+    // What the model read on the round that carried the steered words.
+    let live = provider.requests()[1].messages.clone();
+    started
+        .closer
+        .close(EndReason::Completed)
+        .await
+        .expect("the session ends");
+    drop(started);
+    drop(open);
+
+    let open = Arc::new(store.open(&id).expect("the stored session"));
+    let log = open.events();
+    assert!(
+        log.iter().any(|event| matches!(
+            &event.payload,
+            EventPayload::UserMessage { steered: true, .. }
+        )),
+        "the log says which message was steered in"
+    );
+    let provider = ScriptedProvider::always(Script::Deltas(text_reply("third")));
+    let shell = shell(&cwd);
+    let reconciled = shell.reconcile();
+    let mut resumed = Session::resume(
+        settings(&cwd, "test-model"),
+        prompt(&cwd),
+        provider.clone(),
+        shell,
+        Emitter::new(open.sink(Arc::new(DiscardEvents))),
+        &open.log(),
+        ResumeFindings {
+            left_behind: reconciled.reaped,
+            unsettled: !reconciled.failed.is_empty(),
+            ..ResumeFindings::default()
+        },
+    );
+
+    let transcript = resumed.messages();
+    assert_eq!(
+        &transcript[..live.len()],
+        &live[..],
+        "the resumed conversation opens with exactly what the model read when it was steered"
+    );
+    assert_eq!(
+        transcript,
+        fold(log.iter().cloned()).messages,
+        "and it is what the folded log says"
+    );
+    resumed
+        .send("and again", &CancellationToken::new())
+        .await
+        .expect("a turn after resuming");
+    let asked = provider.requests();
+    assert_eq!(
+        &asked[0].messages[..transcript.len()],
+        &transcript[..],
+        "the next request carries the steered words ahead of the new input"
+    );
+    assert_eq!(asked[0].messages.len(), transcript.len() + 1);
+}
+
+#[tokio::test]
+async fn a_fork_resumes_on_the_transcript_up_to_its_turn() {
+    let dir = tempdir("fork");
+    let cwd = dir.clone();
+    let store = SessionStore::at(dir.join("home"));
+    let arguments = listing_call(&dir);
+
+    // Two turns on a stored session: the first runs a command, the second does not.
+    let provider = ScriptedProvider::new([
+        Script::Deltas(tool_calls_reply(&[("call_1", "bash", &arguments)])),
+        Script::Deltas(text_reply("done")),
+        Script::Deltas(text_reply("second answer")),
+    ]);
+    let open = Arc::new(
+        store
+            .create(NewSession {
+                cwd: cwd.display().to_string(),
+                model: "test-model".to_owned(),
+                provider: "test".to_owned(),
+                api: "chat_completions".to_owned(),
+                servo_version: "0.0.0".to_owned(),
+            })
+            .expect("a new session"),
+    );
+    let source = open.meta().id;
+    open.write_blob(prompt(&cwd).text().as_bytes())
+        .expect("the prompt is stored");
+    let mut settings_with_blobs = settings(&cwd, "test-model");
+    settings_with_blobs.blobs = Some(Arc::clone(&open) as Arc<dyn servo_agent_core::BlobStore>);
+    let mut session = Session::start(
+        settings_with_blobs,
+        prompt(&cwd),
+        provider,
+        shell(&cwd),
+        Emitter::new(open.sink(Arc::new(DiscardEvents))),
+    );
+    session
+        .send("say hello", &CancellationToken::new())
+        .await
+        .expect("the first turn");
+    let after_first = session.messages();
+    session
+        .send("second question", &CancellationToken::new())
+        .await
+        .expect("the second turn");
+    drop(session);
+    drop(open);
+    let source_log = std::fs::read(store.dir(&source).expect("dir").join("events.jsonl"))
+        .expect("the source log");
+
+    let forked = store.fork(&source, Some(1)).expect("a fork at turn 1");
+    assert_eq!(
+        std::fs::read(store.dir(&source).expect("dir").join("events.jsonl"))
+            .expect("the source log"),
+        source_log,
+        "forking wrote nothing to the source"
+    );
+
+    // The fork opens on its own and continues from the end of turn 1.
+    let open = Arc::new(store.open(&forked.id).expect("the fork"));
+    let kept = open.events().len();
+    let provider = ScriptedProvider::always(Script::Deltas(text_reply("branched")));
+    let shell = shell(&cwd);
+    let reconciled = shell.reconcile();
+    let mut resumed = Session::resume(
+        settings(&cwd, "test-model"),
+        prompt(&cwd),
+        provider.clone(),
+        shell,
+        Emitter::new(open.sink(Arc::new(DiscardEvents))),
+        &open.log(),
+        ResumeFindings {
+            left_behind: reconciled.reaped,
+            unsettled: !reconciled.failed.is_empty(),
+            ..ResumeFindings::default()
+        },
+    );
+    assert_eq!(resumed.messages(), after_first, "the transcript of turn 1");
+    resumed
+        .send("another way", &CancellationToken::new())
+        .await
+        .expect("a turn on the fork");
+    let sent = &provider.requests()[0].messages;
+    assert_eq!(sent.len(), after_first.len() + 1);
+    assert_eq!(&sent[..after_first.len()], after_first.as_slice());
+    assert!(
+        !sent.contains(&Message::user("second question")),
+        "the turn after the fork point is not the fork's"
+    );
+    drop(resumed);
+    drop(open);
+
+    // The fork's log numbers on from what it kept, and mints no id it already
+    // holds, so a context edit naming a message still names one message.
+    let log = store.committed(&forked.id).expect("the fork's log");
+    let seqs: Vec<u64> = log.iter().filter_map(|event| event.seq).collect();
+    assert_eq!(seqs, (1..=log.len() as u64).collect::<Vec<_>>());
+    let mut ids: Vec<String> = log
+        .iter()
+        .filter_map(|event| match &event.payload {
+            EventPayload::UserMessage { msg_id, .. } => Some(msg_id.to_string()),
+            EventPayload::ModelResponse { msg_id, .. } => Some(msg_id.to_string()),
+            _ => None,
+        })
+        .collect();
+    let count = ids.len();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), count, "no message id was minted twice");
+    assert!(log.len() > kept);
+    assert!(matches!(
+        log[kept].payload,
+        EventPayload::SessionResumed { .. }
+    ));
 }

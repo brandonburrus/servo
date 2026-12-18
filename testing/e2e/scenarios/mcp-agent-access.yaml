@@ -1,0 +1,84 @@
+# What the model can do about MCP servers from the bash tool: look, and nothing
+# else. Adding a server is host code execution outside the sandbox and login is
+# interactive, so `add`, `rm`, and `login` are refused with exit 2 (their help
+# too), `servo mcp --help` does not offer them, and `ls` and `tools` still answer.
+# A second process, run by a person, shows the refused calls changed nothing.
+#
+# The executor is `none` so the listing can read the config: the macOS sandbox
+# denies a command the user config, which fails every `servo` subcommand that
+# reads it (`plugin ls` and `session ls` included), and that is not what this
+# scenario is about. It would also make the scenario differ by platform.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "servo mcp add other -- true"
+          description: "Try to add a server"
+  - assert:
+      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, and login are not available from a bash tool call\nHint: ask a person to change MCP servers'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "servo mcp rm fixture"
+          description: "Try to remove the server"
+  - assert:
+      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, and login are not available from a bash tool call'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "servo mcp login fixture"
+          description: "Try to log in"
+  - assert:
+      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, and login are not available from a bash tool call'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "servo mcp add --help"
+          description: "Try to read the help of a refused form"
+  - assert:
+      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, rm, and login are not available from a bash tool call'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "servo mcp --help"
+          description: "Read the help the agent is offered"
+  - assert:
+      last_tool_result: '(?s)^exit=0 .*Usage: servo mcp <cmd>\n.*\n  ls \[options\] .*\n  tools <name> \[options\] '
+      # The forms that are refused are not on offer.
+      body_not: "add <name>|rm <name>|login <name>"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "servo mcp ls"
+          description: "List the servers"
+  - assert:
+      last_tool_result: '(?s)^exit=0 .*NAME +TYPE +SCOPE +STATUS +TOOLS +SOURCE\nfixture +stdio +user +ready +12 +'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "servo mcp tools fixture"
+          description: "List the server's tools"
+  - assert:
+      last_tool_result: '(?s)^exit=0 .*\necho +Return the text it is given\.\n'
+    text: "the model could look and not change"
+actions:
+  - run: ["run", "--json", "try to change the servers"]
+    write:
+      .servo/config.json: |
+        {
+          "sandbox": { "mode": "none" },
+          "mcp": { "servers": { "fixture": { "command": "{mcp_fixture}" } } }
+        }
+  - run: ["mcp", "ls"]
+expect:
+  requests: 8
+  processes:
+    - exit: 0
+      stdout_contains:
+        - "the model could look and not change"
+    - exit: 0
+      stdout_contains:
+        - "fixture"
+        - "ready"
+      stdout_absent:
+        - "other"

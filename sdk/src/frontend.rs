@@ -27,6 +27,58 @@ pub struct FrontendStart {
     pub commands: CommandLevel,
     /// How much of a session's working a surface folds into a summary.
     pub transcript: TranscriptVerbosity,
+    /// What a line sent while a turn runs does by default.
+    pub submit_while_running: SubmitWhileRunning,
+}
+
+/// What a line sent while a turn is running does: join that turn, or wait for the
+/// next one.
+///
+/// The surface's one setting for it. `Steer` is the default because a person who
+/// types over a running turn is usually correcting it, and the words are worth
+/// more to the model before the turn is over than after.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SubmitWhileRunning {
+    /// Deliver it to the running turn ([`SessionHandle::steer`]).
+    #[default]
+    Steer,
+    /// Hold it for the next turn ([`SessionHandle::send`]).
+    Queue,
+}
+
+impl SubmitWhileRunning {
+    /// Every mode.
+    pub const ALL: [Self; 2] = [Self::Steer, Self::Queue];
+
+    /// The mode a config value names, or `None` when it names no mode.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.as_str() == name)
+    }
+
+    /// The name config and an error message spell this mode with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Steer => "steer",
+            Self::Queue => "queue",
+        }
+    }
+
+    /// The other mode, which is what the alternate submit key does.
+    #[must_use]
+    pub fn inverse(self) -> Self {
+        match self {
+            Self::Steer => Self::Queue,
+            Self::Queue => Self::Steer,
+        }
+    }
+}
+
+impl fmt::Display for SubmitWhileRunning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// How much of a session's working the terminal surface shows.
@@ -195,6 +247,31 @@ pub trait SlashCommand: Send + Sync + 'static {
         &[]
     }
 
+    /// Whether this command gives way when another plugin's command already
+    /// holds one of its spellings.
+    ///
+    /// A command is normally claimed by name, and two plugins claiming one name
+    /// stop the build from starting. A command whose names come from the
+    /// workspace rather than the build, such as one per skill file in a
+    /// repository, cannot be known to be free: a file called `help` must not be
+    /// able to stop every session. Such a command returns `true`, and the host
+    /// drops it with a warning instead of refusing. Two commands that both yield
+    /// to nothing but each other are still a conflict.
+    fn yields(&self) -> bool {
+        false
+    }
+
+    /// What kind of command this is, for a list that sets one kind apart: `Skill`.
+    ///
+    /// A singular noun, capitalised. A surface may mark the command with it where
+    /// commands are completed, and list the commands of one kind in a table of
+    /// their own, headed by the kind in the plural. `None`, the default, is an
+    /// ordinary command, and every command a build ships is that unless it says
+    /// otherwise.
+    fn kind(&self) -> Option<&str> {
+        None
+    }
+
     /// One line for `/help`.
     fn summary(&self) -> &str;
 
@@ -213,6 +290,20 @@ pub trait SlashCommand: Send + Sync + 'static {
     /// refuses. Empty when the summary is all there is to say.
     fn details(&self) -> &str {
         ""
+    }
+
+    /// Whether a person may cancel the command with Esc or Ctrl-C while it runs.
+    ///
+    /// A frontend awaits a command, so one that waits on something slow (a child
+    /// session, a request) would otherwise hold the surface until it is done. A
+    /// command that answers `true` is dropped when the person cancels, mid-`await`:
+    /// it must commit nothing until it has finished, so that being dropped leaves
+    /// things as they were, and it must not read keys of its own (`ask` and `pick`
+    /// are for commands that wait on the person). The frontend says the command was
+    /// cancelled and that nothing changed. Defaults to `false`: the command runs to
+    /// the end, as every command did before this existed.
+    fn cancellable(&self) -> bool {
+        false
     }
 
     /// Run it against the session the frontend is showing.
@@ -236,6 +327,31 @@ pub trait FrontendServices: Send + Sync {
     /// It is rendered the way a reply is, and it is not logged: a slash command
     /// talks to the person, not to the model.
     fn print(&self, markdown: &str);
+
+    /// Tell the person something to look twice at, where the command carried on.
+    ///
+    /// Plain text, bare of any `warning:` label: the surface draws it the way it
+    /// draws every other warning, so what a command says reads the same as what
+    /// the surface said when it opened. The default prints it with a label, for a
+    /// surface that has no style of its own for one.
+    fn warn(&self, message: &str) {
+        self.print(&format!("Warning: {message}"));
+    }
+
+    /// Send `text` to the model as the next turn, once the command has returned.
+    ///
+    /// This is how a command hands the model something a person asked for, such as
+    /// a skill they invoked by name: the turn is queued the way a typed line is,
+    /// so the surface shows it in order and keeps track of it. It is not sent
+    /// while the command is still running, and a command that returns an error
+    /// sends nothing. The default refuses, for a surface that has no turn to
+    /// start.
+    fn submit(&self, text: String) -> Result<()> {
+        let _ = text;
+        Err(crate::Error::Invalid(
+            "this surface cannot send a turn from a command".to_owned(),
+        ))
+    }
 
     /// Ask one question and return what was typed.
     async fn ask(&self, question: &str) -> Result<String>;
@@ -275,12 +391,19 @@ pub trait FrontendServices: Send + Sync {
 /// It is the command's own answers gathered once, because a listing is written
 /// from the list the loop routes against: a command that exists is a command that
 /// is described, in the one place both are read from.
+///
+/// A frontend builds one with [`CommandDoc::new`] and the `with_*` methods, not as
+/// a struct literal: the struct is `#[non_exhaustive]` so that a field added later,
+/// as `kind` was, does not stop a frontend from compiling.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CommandDoc {
     /// The name, without the slash.
     pub name: String,
     /// The arguments it takes, without the name: `[session-id]`.
     pub usage: String,
+    /// What kind of command it is, when it is not an ordinary one.
+    pub kind: Option<String>,
     /// One line, for the listing.
     pub summary: String,
     /// What it does in full, for `/help <name>`.
@@ -290,6 +413,48 @@ pub struct CommandDoc {
 }
 
 impl CommandDoc {
+    /// A command called `name` with a one-line `summary`, taking no arguments and
+    /// having no aliases, details, or kind.
+    #[must_use]
+    pub fn new(name: impl Into<String>, summary: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            usage: String::new(),
+            kind: None,
+            summary: summary.into(),
+            details: String::new(),
+            aliases: Vec::new(),
+        }
+    }
+
+    /// The arguments it takes, as [`SlashCommand::usage`] gives them.
+    #[must_use]
+    pub fn with_usage(mut self, usage: impl Into<String>) -> Self {
+        self.usage = usage.into();
+        self
+    }
+
+    /// What kind of command it is, as [`SlashCommand::kind`] gives it.
+    #[must_use]
+    pub fn with_kind(mut self, kind: Option<String>) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    /// What it does in full, as [`SlashCommand::details`] gives it.
+    #[must_use]
+    pub fn with_details(mut self, details: impl Into<String>) -> Self {
+        self.details = details.into();
+        self
+    }
+
+    /// The other spellings it answers to.
+    #[must_use]
+    pub fn with_aliases(mut self, aliases: Vec<String>) -> Self {
+        self.aliases = aliases;
+        self
+    }
+
     /// The name as it is typed, with the arguments it takes: `/resume [session-id]`.
     #[must_use]
     pub fn spelled(&self) -> String {
@@ -303,5 +468,159 @@ impl CommandDoc {
 impl fmt::Debug for dyn FrontendServices {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FrontendServices").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_sent_while_a_turn_runs_steers_unless_told_otherwise() {
+        assert_eq!(SubmitWhileRunning::default(), SubmitWhileRunning::Steer);
+    }
+
+    #[test]
+    fn every_submit_mode_is_named_by_its_config_value() {
+        for mode in SubmitWhileRunning::ALL {
+            assert_eq!(SubmitWhileRunning::parse(mode.as_str()), Some(mode));
+            assert_eq!(mode.to_string(), mode.as_str());
+        }
+    }
+
+    #[test]
+    fn a_name_that_is_not_a_submit_mode_parses_to_nothing() {
+        for name in ["", "Steer", "queued", "interrupt"] {
+            assert_eq!(SubmitWhileRunning::parse(name), None, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn the_alternate_submit_does_the_other_thing_and_twice_is_the_same() {
+        assert_eq!(
+            SubmitWhileRunning::Steer.inverse(),
+            SubmitWhileRunning::Queue
+        );
+        assert_eq!(
+            SubmitWhileRunning::Queue.inverse(),
+            SubmitWhileRunning::Steer
+        );
+        for mode in SubmitWhileRunning::ALL {
+            assert_eq!(mode.inverse().inverse(), mode);
+        }
+    }
+
+    struct Plain;
+
+    #[async_trait]
+    impl SlashCommand for Plain {
+        fn name(&self) -> &str {
+            "plain"
+        }
+
+        fn summary(&self) -> &str {
+            "does nothing"
+        }
+
+        async fn run(
+            &self,
+            _args: &str,
+            _services: &dyn FrontendServices,
+            _session: Arc<dyn SessionHandle>,
+        ) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A doc is built from its name and summary, and each `with_*` sets its own field
+    /// and leaves the rest.
+    #[test]
+    fn a_command_doc_is_built_up_from_a_name_and_a_summary() {
+        let bare = CommandDoc::new("review", "Reviews");
+        assert_eq!(bare.spelled(), "/review");
+        assert_eq!(
+            (bare.kind.as_deref(), bare.aliases.is_empty()),
+            (None, true)
+        );
+        let doc = CommandDoc::new("review", "Reviews")
+            .with_usage("[pr]")
+            .with_kind(Some("Skill".to_owned()))
+            .with_details("In full.")
+            .with_aliases(vec!["rv".to_owned()]);
+        assert_eq!(doc.spelled(), "/review [pr]");
+        assert_eq!(doc.kind.as_deref(), Some("Skill"));
+        assert_eq!(
+            (doc.details.as_str(), doc.aliases.as_slice()),
+            ("In full.", ["rv".to_owned()].as_slice())
+        );
+        assert_eq!(doc.summary, "Reviews");
+    }
+
+    /// A command is an ordinary one unless it names a kind.
+    #[test]
+    fn a_slash_command_has_no_kind_unless_it_names_one() {
+        assert_eq!(Plain.kind(), None);
+    }
+
+    /// A command runs to the end unless it says a person may cancel it.
+    #[test]
+    fn a_slash_command_cannot_be_cancelled_unless_it_says_so() {
+        assert!(!Plain.cancellable());
+    }
+
+    /// A surface that implements only what the trait requires, and remembers what
+    /// it was asked to print.
+    #[derive(Default)]
+    struct Bare {
+        printed: std::sync::Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl FrontendServices for Bare {
+        fn print(&self, markdown: &str) {
+            self.printed.lock().unwrap().push(markdown.to_owned());
+        }
+
+        async fn ask(&self, _: &str) -> Result<String> {
+            Ok(String::new())
+        }
+
+        async fn pick(&self, _: &str, _: Vec<PickItem>) -> Result<Option<usize>> {
+            Ok(None)
+        }
+
+        fn manager(&self) -> Arc<dyn SessionManager> {
+            unreachable!("the test never asks for the manager")
+        }
+
+        async fn switch_to(&self, _: Arc<dyn SessionHandle>) -> Result<()> {
+            Ok(())
+        }
+
+        fn slash_docs(&self) -> Vec<CommandDoc> {
+            Vec::new()
+        }
+
+        fn quit(&self) {}
+    }
+
+    /// A surface with no style for a warning still says it is one.
+    #[test]
+    fn a_surface_with_no_warning_style_prints_it_with_a_label() {
+        let surface = Bare::default();
+        surface.warn("the config is odd");
+        assert_eq!(
+            *surface.printed.lock().unwrap(),
+            ["Warning: the config is odd"]
+        );
+    }
+
+    #[test]
+    fn a_surface_that_cannot_start_a_turn_refuses_to_submit() {
+        let error = Bare::default().submit("hello".to_owned()).unwrap_err();
+        assert!(
+            matches!(&error, crate::Error::Invalid(message) if message.contains("cannot send a turn")),
+            "{error}"
+        );
     }
 }

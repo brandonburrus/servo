@@ -9,7 +9,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
 
 # ADR-0009: Record a reaped command in the log, and say so in the interrupted result
 
-**Status**: Proposed, amended by [ADR-0021](0021-settle-descendants-on-resume.md)
+**Status**: Proposed, amended by [ADR-0027](0027-settle-descendants-on-resume.md)
 **Date**: 2026-12-09
 **Deciders**: @brandonburrus
 
@@ -25,7 +25,7 @@ Two separate questions follow: where does the *record* live, and what does the *
 
 Two artifacts, because they answer different readers.
 
-**The log gets an event**, committed by `Session::resume` after `session.resumed` (a `reasoning.changed` can sit between the two) and before the first new `user.message`. The session's own records come first, and the records for the groups of the sessions below it follow, each naming its session ([ADR-0021](0021-settle-descendants-on-resume.md)):
+**The log gets an event**, committed by `Session::resume` after `session.resumed` (a `reasoning.changed` can sit between the two) and before the first new `user.message`. The session's own records come first, and the records for the groups of the sessions below it follow, each naming its session ([ADR-0027](0027-settle-descendants-on-resume.md)):
 
 ```json
 {"seq":12,"ts":"…","type":"command.reaped","pid":4711,"outcome":"stopped"}
@@ -50,7 +50,7 @@ A call that never started keeps an empty result: nothing ran, so nothing is clai
 
 **The note has to survive the renderer.** `fold::tool_result_text` used to return `"interrupted by user"` alone for any interrupted result and drop the output with it, which would have made all of the above invisible to the model. It now keeps the interrupt line and appends whatever output there was, so a recovered note and the partial output of a command cancelled by the person both reach the transcript; an interrupt with no output still renders as the line alone, which is what an unstarted call produces.
 
-**An ambiguous set of verdicts reads as its weakest member.** Unsettled records survive resumes, so a later resume can find records from different turns, and a record carries no call or turn identity to say which. When more than one survives, "this command was stopped" cannot be attributed, so the result reads the weakest verdict available, ordered as a stopped verdict, then a group that had already ended, then one that could not be confirmed stopped: uncertainty outranks an absence, so a gone record beside an unverified one does not become "its process was gone". A single survivor, which is the normal case because a settled record is deleted, reads the same either way. Binding a verdict to a specific turn needs a call id or turn id in the record, which is a change to the executor trait, and is left for a future ADR. [ADR-0021](0021-settle-descendants-on-resume.md) attributes the work of a session below this one by the call id on an unfinished `command.invoked` instead, so this limitation still holds for a session's own groups only.
+**An ambiguous set of verdicts reads as its weakest member.** Unsettled records survive resumes, so a later resume can find records from different turns, and a record carries no call or turn identity to say which. When more than one survives, "this command was stopped" cannot be attributed, so the result reads the weakest verdict available, ordered as a stopped verdict, then a group that had already ended, then one that could not be confirmed stopped: uncertainty outranks an absence, so a gone record beside an unverified one does not become "its process was gone". A single survivor, which is the normal case because a settled record is deleted, reads the same either way. Binding a verdict to a specific turn needs a call id or turn id in the record, which is a change to the executor trait, and is left for a future ADR. [ADR-0027](0027-settle-descendants-on-resume.md) attributes the work of a session below this one by the call id on an unfinished `command.invoked` instead, so this limitation still holds for a session's own groups only.
 
 ## Alternatives Considered
 
@@ -89,4 +89,4 @@ A call that never started keeps an empty result: nothing ran, so nothing is clai
 
 ## Related
 
-[Tech spec: Resume and recovery](../tech/sessions.md#resume-and-recovery) · [Event schema](../tech/protocols.md#event-schema) · [ADR-0008](0008-reconcile-an-orphaned-command.md) · [ADR-0021](0021-settle-descendants-on-resume.md)
+[Tech spec: Resume and recovery](../tech/sessions.md#resume-and-recovery) · [Event schema](../tech/protocols.md#event-schema) · [ADR-0008](0008-reconcile-an-orphaned-command.md) · [ADR-0027](0027-settle-descendants-on-resume.md)

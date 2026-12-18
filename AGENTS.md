@@ -38,10 +38,13 @@ refactor, and needs an ADR in `spec/adr/`.
   `scripts/okf/LICENSE`), which stay unmodified. Plugins may depend only on the
   SDK (`task deps:rule` enforces this).
 - **Names are prefixed `servo-agent`.** `servo` is Mozilla's on crates.io, so the
-  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The eight
+  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The eleven
   crates named in `spec/adr/0013-publish-the-secrets-plugin.md`,
-  `spec/adr/0016-publish-the-sandbox-plugin.md`, and
-  `spec/adr/0020-publish-the-context-and-compaction-plugins.md` set `publish = true`;
+  `spec/adr/0016-publish-the-sandbox-plugin.md`,
+  `spec/adr/0020-publish-the-context-and-compaction-plugins.md`,
+  `spec/adr/0022-publish-the-context-files-plugin.md`,
+  `spec/adr/0024-publish-the-skills-plugin.md`, and
+  `spec/adr/0026-publish-the-mcp-plugin.md` set `publish = true`;
   everything else, including the test-only crates, stays `publish = false`.
 - **Releases use the `release` skill.** Cut every release with `/release`
   (`.claude/skills/release/SKILL.md`); never publish crates, push a release tag,
@@ -71,8 +74,11 @@ refactor, and needs an ADR in `spec/adr/`.
 | `plugins/compaction/` | `servo-agent-plugin-compaction` | `/compact`, the `compaction` policy, optional automatic compaction |
 | `plugins/context/` | `servo-agent-plugin-context` | `context` command, `core.edits` policy registration, usage and meter hooks |
 | `plugins/jobs/` | `servo-agent-plugin-jobs` | Background job commands |
+| `plugins/mcp/` | `servo-agent-plugin-mcp` | MCP client: `mcp-<server>` commands and the `/mcp` slash command |
 | `plugins/sandbox/` | `servo-agent-plugin-sandbox` | Host-process sandbox executors (macOS containment) |
 | `plugins/secrets/` | `servo-agent-plugin-secrets` | Keychain secret store and secret-redaction hooks |
+| `plugins/context-files/` | `servo-agent-plugin-context-files` | Repository context files and rule files |
+| `plugins/skills/` | `servo-agent-plugin-skills` | Agent skills: the `skill` command, per-skill slash commands, the prompt index |
 | `testing/fixture-plugin/` | `servo-agent-fixture-plugin` | Test-only plugin installed only by the E2E fixture binary |
 | `testing/testkit/` | `servo-agent-testkit` | In-process fakes |
 | `testing/e2e/` | `servo-agent-e2e` | Real-binary end-to-end tests and the `servo-fixture` test binary |
@@ -122,7 +128,11 @@ never edited after archiving.
 `task build:musl` needs `zig` (`brew install zig`) and a rustup-managed
 toolchain with the musl targets installed; Homebrew `rust` has no cross-target
 std, so a failure here usually means `~/.cargo/bin` is not first on `PATH`; that
-shell needs `PATH="$HOME/.cargo/bin:$PATH" task build:musl`.
+shell needs `PATH="$HOME/.cargo/bin:$PATH" task build:musl`. `task coverage` has
+the same shadowing problem (it needs rustup's `llvm-tools-preview` and stops at a
+precondition otherwise), so run it as `PATH="$HOME/.cargo/bin:$PATH" task coverage`.
+`task docs:check` needs `npm ci` in `docs/` once per checkout; `node_modules` is
+gitignored.
 
 ## Conventions
 
@@ -131,6 +141,12 @@ shell needs `PATH="$HOME/.cargo/bin:$PATH" task build:musl`.
   be hidden from agent help and refused for agent bash-tool calls (`SERVO_BASH`).
   Sensitive command output must be redacted before the model sees it.
   `SERVO_BASH` is an implicit guardrail, not the security boundary.
+- **Command spellings.** A new CLI verb is declared first in `cli/src/verbs.rs`
+  (name, aliases, help page); the parser and `servo help` resolve through that table.
+  A verb that lists carries `ls` and `list`, one that removes a stored item carries
+  `rm`, `remove`, and `delete`, and its help row and page name each alias. The
+  inventory test in that file fails otherwise. A slash command's sub-verbs are not
+  in the table, so add the spellings to its `details()` and its own tests.
 - Rust 2024 edition, pinned in `rust-toolchain.toml`. `unsafe_code` is forbidden
   workspace-wide; if a crate ever needs it, that is an ADR.
 - `todo!()` and `unimplemented!()` are denied by clippy. Land a compiling stub or

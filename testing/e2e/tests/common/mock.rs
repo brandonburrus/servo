@@ -100,6 +100,25 @@ impl Mock {
         self.lock().requests.clone()
     }
 
+    /// Answer a request for a session title with `title` instead of nothing.
+    ///
+    /// The summarizer is the default model on this endpoint, so a title request
+    /// arrives beside the turns a scenario scripts. It is answered here, off the
+    /// script and out of every count, so a scenario's replies belong to its turns;
+    /// by default the answer is empty, which is no title, so a listing keeps the
+    /// first message and does not depend on how fast the answer landed.
+    #[must_use]
+    pub fn answering_titles(self, title: &str) -> Self {
+        self.lock().title = Some(title.to_owned());
+        self
+    }
+
+    /// Every title request the endpoint received, in order.
+    #[must_use]
+    pub fn titles(&self) -> Vec<Value> {
+        self.lock().titles.clone()
+    }
+
     /// Every request assertion that failed, in order.
     #[must_use]
     pub fn failures(&self) -> Vec<String> {
@@ -127,6 +146,24 @@ struct Script {
     replies: VecDeque<Reply>,
     requests: Vec<Value>,
     failures: Vec<String>,
+    /// What a title request is answered with, when a test wants one.
+    title: Option<String>,
+    titles: Vec<Value>,
+}
+
+/// The opening of the instructions servo gives the summarizer for a title
+/// (`titler::SYSTEM_PROMPT`), which is how a title request is told from a turn.
+const TITLE_REQUEST: &str = "You write short titles for conversations";
+
+/// Whether this request is servo asking for a session title.
+fn asks_for_a_title(request: &Value) -> bool {
+    request
+        .get("messages")
+        .and_then(Value::as_array)
+        .and_then(|messages| messages.first())
+        .and_then(|message| message.get("content"))
+        .and_then(Value::as_str)
+        .is_some_and(|content| content.starts_with(TITLE_REQUEST))
 }
 
 /// One request: record it, check it, then answer it.
@@ -144,6 +181,25 @@ async fn handle(
                 .push(format!("request {number} was not json: {body}"));
             return failure(StatusCode::BAD_REQUEST, "the request was not json");
         };
+        if asks_for_a_title(&request) {
+            state.titles.push(request.clone());
+            let streamed = request
+                .get("stream")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let title = Reply {
+                assert: Assert::default(),
+                text: Some(state.title.clone().unwrap_or_default()),
+                tool_calls: Vec::new(),
+                status: None,
+                retry_after_s: None,
+                delay_ms: 0,
+                usage: None,
+            };
+            drop(state);
+            return respond(&title, streamed);
+        }
+        let previous = state.requests.last().cloned();
         state.requests.push(request.clone());
         let Some(reply) = state.replies.pop_front() else {
             state
@@ -151,7 +207,12 @@ async fn handle(
                 .push(format!("request {number} arrived with no reply left"));
             return failure(StatusCode::INTERNAL_SERVER_ERROR, "no reply left");
         };
-        for problem in reply.assert.check(&request, &headers) {
+        let problems = reply
+            .assert
+            .check(&request, &headers)
+            .into_iter()
+            .chain(reply.assert.check_extension(previous.as_ref(), &request));
+        for problem in problems {
             state.failures.push(format!("request {number}: {problem}"));
         }
         (reply, request)
@@ -187,6 +248,10 @@ fn respond(reply: &Reply, streamed: bool) -> Response {
     } else {
         "tool_calls"
     };
+    let usage = reply
+        .usage
+        .clone()
+        .unwrap_or_else(|| json!({"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}));
     if !streamed {
         let tool_calls: Vec<Value> = reply
             .tool_calls
@@ -213,7 +278,7 @@ fn respond(reply: &Reply, streamed: bool) -> Response {
                 },
                 "finish_reason": finish_reason,
             }],
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            "usage": usage,
         });
         return (
             [(header::CONTENT_TYPE, "application/json")],
@@ -244,7 +309,7 @@ fn respond(reply: &Reply, streamed: bool) -> Response {
     // has to read without a delta in it.
     events.push(json!({
         "choices": [],
-        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        "usage": usage,
     }));
     let mut body = String::new();
     for event in events {
@@ -356,6 +421,49 @@ impl Assert {
     }
 }
 
+impl Assert {
+    /// What stops `request` from being the previous request plus more, when the
+    /// scenario says it must be.
+    ///
+    /// Parsed values are compared rather than bytes because the mock only keeps
+    /// what it parsed. That is enough here: the encoder writes sorted keys, so two
+    /// equal values are the same bytes.
+    fn check_extension(&self, previous: Option<&Value>, request: &Value) -> Vec<String> {
+        if !self.extends_previous {
+            return Vec::new();
+        }
+        let Some(previous) = previous else {
+            return vec![
+                "extends_previous needs an earlier request, and this is the first".to_owned(),
+            ];
+        };
+        let mut problems = Vec::new();
+        if previous["tools"] != request["tools"] {
+            problems.push("the tool schema changed since the previous request".to_owned());
+        }
+        let before = previous["messages"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        let now = request["messages"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        if let Some(index) = before.iter().zip(now).position(|(was, is)| was != is) {
+            problems.push(format!(
+                "message {index} changed since the previous request: was {}, is {}",
+                before[index], now[index]
+            ));
+        }
+        if now.len() <= before.len() {
+            problems.push(format!(
+                "expected more than the previous request's {} messages, got {}",
+                before.len(),
+                now.len()
+            ));
+        }
+        problems
+    }
+}
+
 /// Whether `text` matches `pattern`, or why the pattern cannot be asked.
 ///
 /// The error is returned rather than folded into `false`, because `false` is a
@@ -418,6 +526,74 @@ mod tests {
                 )
                 .len(),
             1
+        );
+    }
+
+    fn extends() -> Assert {
+        Assert {
+            extends_previous: true,
+            ..Assert::default()
+        }
+    }
+
+    fn request(tools: &str, messages: &[&str]) -> serde_json::Value {
+        let messages: Vec<_> = messages
+            .iter()
+            .map(|content| serde_json::json!({"role": "user", "content": content}))
+            .collect();
+        serde_json::json!({"tools": [tools], "messages": messages})
+    }
+
+    #[test]
+    fn a_request_that_only_adds_messages_extends_the_previous_one() {
+        let previous = request("bash", &["system", "one"]);
+        let next = request("bash", &["system", "one", "two"]);
+        assert!(extends().check_extension(Some(&previous), &next).is_empty());
+    }
+
+    #[test]
+    fn an_assertion_nobody_asked_for_checks_nothing() {
+        let previous = request("bash", &["system", "one"]);
+        let unrelated = request("other", &["different"]);
+        let unasked = Assert::default();
+        assert!(
+            unasked
+                .check_extension(Some(&previous), &unrelated)
+                .is_empty()
+        );
+        assert!(unasked.check_extension(None, &unrelated).is_empty());
+    }
+
+    #[test]
+    fn a_changed_earlier_message_names_the_first_one_that_differs() {
+        let previous = request("bash", &["system", "one", "two"]);
+        let next = request("bash", &["system", "ONE", "TWO", "three"]);
+        let problems = extends().check_extension(Some(&previous), &next);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].starts_with("message 1 changed"), "{problems:?}");
+    }
+
+    #[test]
+    fn a_changed_tool_schema_and_a_request_that_adds_nothing_are_both_reported() {
+        let previous = request("bash", &["system", "one"]);
+        let next = request("other", &["system", "one"]);
+        let problems = extends().check_extension(Some(&previous), &next);
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems[0].contains("tool schema"), "{problems:?}");
+        assert!(
+            problems[1].contains("more than the previous"),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn extends_previous_on_the_first_request_is_reported_not_passed() {
+        let first = request("bash", &["system"]);
+        let problems = extends().check_extension(None, &first);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].contains("needs an earlier request"),
+            "{problems:?}"
         );
     }
 

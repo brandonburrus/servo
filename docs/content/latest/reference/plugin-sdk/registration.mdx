@@ -20,14 +20,15 @@ impl Manifest {
 
 | Field | Rule |
 |---|---|
-| `id` | `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, 2 to 32 characters. |
+| `id` | `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`, 2 to 32 characters: lower-case words joined by underscores, because the id is also the plugin's top-level config key. |
 | `version` | The plugin's own version string; use `env!("CARGO_PKG_VERSION")`. |
 | `description` | One sentence naming what the plugin adds. |
 | `api_version` | `API_VERSION` (`1`). |
 
 A plugin id that collides with an installed plugin or a built-in fails at
 startup rather than replacing it. Plugin manifest ids are also config block
-names.
+names. Command names, slash command names, and frontend ids are a separate shape
+and stay hyphenated.
 
 ## Plugin contract
 
@@ -43,9 +44,43 @@ pub trait Plugin: Send + Sync + 'static {
 
 | Method | Use |
 |---|---|
-| `settings()` | The raw settings object. |
+| `settings()` | The raw settings object, merged across every configuration file. |
+| `layers()` | Each configuration file's own settings for the plugin, as `SettingsLayer` values, in the order the host read them: the user file first, then each project file down to the working directory, so the nearest is last. Empty when the host supplied none, which is not the same as the plugin having no settings. |
 | `parse::<T>()` | Deserialize the block into a `serde::Deserialize + Default` type. |
-| `expect_no_settings()` | Reject any leftover key. Use it when the plugin has no settings. |
+| `expect_no_settings()` | Reject any leftover key. Use it when the plugin has no settings. Layers do not count as settings. |
+| `host()` | The `HostContext` the set is being built for. |
+
+Core merges objects key by key, so two files that define the same entry under a
+plugin's block produce one entry that neither file wrote. A plugin that applies its
+own precedence, such as letting the nearest file's entry win whole or naming the
+file that won, reads `layers()` instead of `settings()`:
+
+```rust
+pub enum ConfigScope {
+    User,
+    Project,
+}
+
+pub struct SettingsLayer {
+    pub scope: ConfigScope,
+    pub file: PathBuf,
+    pub settings: Map<String, Value>,
+}
+```
+
+`ConfigScope::as_str()` returns `user` or `project`. `file` is the file that
+supplied the layer, and `settings` is the plugin's block in that file without the
+keys the host reserves (`disabled`, `hook_timeout_s`, `command`, and `args`).
+Project layers appear only for a trusted project. The host attaches layers with
+`PluginConfig::with_layers(layers)`, which a test can use the same way.
+
+`HostContext` says where the session is: `cwd()`, `project_root()`,
+`project_trusted()`, `home()`, and `servo_home()`. Each location is optional, and
+a plugin given none should contribute as if nothing were there. Read the
+workspace from it, never from the process: a resumed or child session runs
+somewhere other than where the process started. `project_trusted()` is the trust
+store's answer for the project root; register content from the project's own
+files only when it is true.
 
 ## Registry
 
@@ -60,11 +95,14 @@ impl Registry {
     pub fn frontend(&mut self, frontend: Arc<dyn Frontend>);
     pub fn slash_command(&mut self, command: Arc<dyn SlashCommand>);
     pub fn secret_store(&mut self, store: Arc<dyn SecretStore>);
+    pub fn secrets(&self) -> SecretsHandle;
+    pub fn with_secrets(self, secrets: SecretsHandle) -> Self;
     pub fn redactor(&mut self, redactor: Arc<dyn Redactor>);
     pub fn executor(&mut self, factory: Arc<dyn ExecutorFactory>);
     pub fn provider(&mut self, factory: Arc<dyn ProviderFactory>);
     pub fn context_policy(&mut self, policy: Arc<dyn ContextPolicy>);
     pub fn external_command(&mut self, spec: CommandSpec, program: PathBuf);
+    pub fn warning(&mut self, message: impl Into<String>);
     pub fn into_contributions(self) -> Contributions;
 }
 ```
@@ -76,6 +114,12 @@ names and aliases, frontend ids, secret stores, redactors, executor ids, provide
 refused when the set is frozen, naming both plugins. `Plugin::register` is called
 again on an explicit `/reload`, so it must be safe to repeat and must not rely on
 being called once per process.
+
+`warning` reports something about this plugin's contributions without failing
+startup, such as a configured item it skipped. The host prints it with the other
+startup warnings as ``the `<id>` plugin: <message>``, and a reload carries it
+into its report. Keep it to one line per kind of problem; a plugin's own listing
+is the place for detail.
 
 A provider factory registers the `api` id that `providers.*.api` selects:
 
@@ -135,6 +179,30 @@ when it cannot; `servo sandbox status` and session startup surface that reason.
 `create` receives the session's workspace, session directory, home, temp
 directory, effective network policy, and optional audit path and sink. See
 [Providers](/reference/plugin-sdk/providers/) for the executor itself.
+
+### Reading secrets after registration
+
+A plugin registers before the secrets plugin may have, so asking for the secret
+store inside `register` finds nothing. `Registry::secrets()` returns a
+`SecretsHandle` for the plugin to keep and read later, when a command runs or a
+connection opens:
+
+```rust
+impl SecretsHandle {
+    pub fn new() -> Self;
+    pub fn store(&self) -> Option<Arc<dyn SecretStore>>;
+    pub fn provide(&self, store: Option<Arc<dyn SecretStore>>);
+}
+```
+
+The host calls `provide` once, after every plugin has registered, and ignores a
+second call. `store()` returns `None` when no enabled plugin contributed a store, or
+while the set is still registering. A reload builds a fresh set and a fresh handle,
+so a plugin that registers again keeps the new one. `Registry::with_secrets` gives
+a registry the handle the host fills; a registry made without one holds an
+empty handle, as a build with no secret store does. `SecretStore::get(name)`
+returns the stored value as a `SecretValue`, or `None`; the value prints as
+`<redacted>` under `Debug`, and `expose_secret()` is the explicit read.
 
 ## Related
 

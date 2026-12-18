@@ -440,7 +440,7 @@ fn lock(
         Resume::Id(id) => store.resolve(id).map_err(missing)?,
         Resume::Latest => {
             let (id, bypassed) = store.latest_in(here).map_err(missing)?;
-            skipped.extend(bypassed.iter().map(sessions::skipped_line));
+            skipped.extend(bypassed.iter().map(sessions::skipped_message));
             id
         }
     };
@@ -930,6 +930,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     }
     session.set_session_handle(hosted_handle.clone());
     session.share_identity(&identity);
+    session.set_auto_title(prepared.config.session.auto_title);
     session.set_context_policy(prepared.plugins.context_policy());
     let installed = Arc::new(Mutex::new(Installed::of(&prepared)));
     session.set_refresher(Arc::new(CliRefresher {
@@ -1343,7 +1344,7 @@ pub(crate) mod tests {
         prepared_with(dir, CONFIG)
     }
 
-    fn prepared_with(dir: &std::path::Path, config: &str) -> Prepared {
+    pub(crate) fn prepared_with(dir: &std::path::Path, config: &str) -> Prepared {
         let config_path = dir.join("config.json");
         fs::write(&config_path, config).expect("write the config");
         let user_config = config_path.clone();
@@ -1425,12 +1426,13 @@ pub(crate) mod tests {
             system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("00"),
             system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:00"),
             reasoning_effort: None,
+            forked_from: None,
         }
     }
 
     /// A model whose provider declares the levels `low`, `medium`, and `high`,
     /// and whose default is `medium`.
-    const LEVELS: &str = r#"{
+    pub(crate) const LEVELS: &str = r#"{
         "model": {"default": "openai/gpt-5"},
         "providers": {
             "openai": {
@@ -2348,6 +2350,7 @@ pub(crate) mod tests {
             EventPayload::UserMessage {
                 msg_id: MsgId::from("msg_1"),
                 content: Vec::new(),
+                steered: false,
             },
             turn_started(),
             EventPayload::ModelResponse {

@@ -1,0 +1,45 @@
+# `servo config edit` hands a draft to `$EDITOR`: a valid edit is written back
+# and reported key by key, an editor that exits nonzero leaves the config alone,
+# and a draft that does not validate is refused and kept.
+reply: []
+actions:
+  - run: ["config", "edit"]
+    env: { EDITOR: "sh edit-good.sh" }
+    write:
+      .servo/config.json: |
+        {
+          "tui": { "bash_verbosity": "output" }
+        }
+      edit-good.sh: |
+        printf '{\n  "tui": { "transcript_verbosity": "full" },\n  "bash": { "default_timeout_s": 9 }\n}\n' > "$1"
+      edit-quit.sh: |
+        printf '{ "bash": { "default_timeout_s": 1 } }' > "$1"
+        exit 1
+      edit-bad.sh: |
+        printf '{ "tui": { "bash_verbosity": 5 } }' > "$1"
+  - run: ["config", "edit"]
+    env: { EDITOR: "sh edit-quit.sh" }
+  - run: ["config", "edit"]
+    env: { EDITOR: "sh edit-bad.sh" }
+  - run: ["config", "list", "--json"]
+expect:
+  requests: 0
+  processes:
+    - exit: 0
+      stdout_contains:
+        - "Wrote "
+        - "Applies: after /reload (bash.default_timeout_s)"
+        - "Applies: next session (tui.bash_verbosity, tui.transcript_verbosity)"
+    - exit: 2
+      stderr_contains:
+        - "Error: the editor exited with status 1"
+        - "was not changed"
+    - exit: 2
+      stderr_contains:
+        - "sets tui.bash_verbosity to a number, where a string is expected"
+        - "your edit is kept in "
+    - exit: 0
+      stdout_contains:
+        - '{"key":"bash.default_timeout_s","value":9}'
+        - '{"key":"tui.transcript_verbosity","value":"full"}'
+      stdout_absent: ["bash_verbosity"]

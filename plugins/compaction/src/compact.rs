@@ -36,6 +36,8 @@ pub(crate) enum Outcome {
         summary_bytes: usize,
         /// The input tokens the last request used, when a reply has reported them.
         tokens_before: Option<u64>,
+        /// Whether to say what the edit does to the provider's prompt cache.
+        prompt_cache: bool,
     },
 }
 
@@ -54,6 +56,7 @@ impl Outcome {
                 removed_bytes,
                 summary_bytes,
                 tokens_before,
+                prompt_cache,
             } => {
                 // Four bytes a token is the usual rough rule, and it is only a rough
                 // one: the real number is the next reply's `input_tokens`.
@@ -66,11 +69,16 @@ impl Outcome {
                 let before = tokens_before
                     .map(|tokens| format!(" The last request used {tokens} tokens.",))
                     .unwrap_or_default();
+                let cache = if *prompt_cache {
+                    " The provider's prompt cache is invalidated from the first replaced \
+                     message on, so the next request is a cache miss from there."
+                } else {
+                    ""
+                };
                 format!(
                     "compacted {replaced} messages{folded} into one summary, freeing roughly \
-                     {saved} tokens.{before} The last turn and pinned messages are kept as they were. \
-                     The provider's prompt cache is invalidated from the first replaced message \
-                     on, so the next request is a cache miss from there."
+                     {saved} tokens.{before} The last turn and pinned messages are kept as they \
+                     were.{cache}"
                 )
             }
         }
@@ -79,8 +87,8 @@ impl Outcome {
 
 /// Summarize everything before the last turn that is not pinned, and replace it.
 ///
-/// The last turn is the last user message and what followed it: it stays as it is,
-/// and so do pinned messages. Summaries an earlier compaction left are read in as
+/// The last turn is the last user message that opened a turn and what followed it,
+/// steered messages included: it stays as it is, and so do pinned messages. Summaries an earlier compaction left are read in as
 /// part of the input and replaced by the new one, so a session's older context stays
 /// one summary however often it is compacted. Nothing is committed unless the summarizer answered,
 /// so a failure leaves the session exactly as it was.
@@ -94,7 +102,14 @@ pub(crate) async fn compact(session: &dyn SessionHandle) -> Result<Outcome, Stri
         .context()
         .await
         .map_err(|error| format!("the context could not be read: {error}"))?;
-    let Some(last_turn) = info.entries.iter().rposition(|entry| entry.role == "user") else {
+    // A message steered into a turn sits inside it, so it is not where the last turn
+    // began: stopping at it would summarize the request and the work that came
+    // before it, from the turn this keeps verbatim.
+    let Some(last_turn) = info
+        .entries
+        .iter()
+        .rposition(|entry| entry.role == "user" && !entry.steered)
+    else {
         return Ok(Outcome::Nothing);
     };
     let pinned = pinned_ids(&info.edits);
@@ -189,6 +204,7 @@ pub(crate) async fn compact(session: &dyn SessionHandle) -> Result<Outcome, Stri
         removed_bytes,
         summary_bytes: summary.len(),
         tokens_before: info.last_input_tokens,
+        prompt_cache: info.prompt_cache,
     })
 }
 
@@ -238,6 +254,7 @@ pub(crate) mod fake {
             id: id.into(),
             role,
             bytes,
+            steered: false,
         }
     }
 
@@ -255,6 +272,7 @@ pub(crate) mod fake {
             last_input_tokens: Some(7000),
             limit: Some(8000),
             edits: Vec::new(),
+            prompt_cache: false,
         }
     }
 
@@ -350,7 +368,7 @@ pub(crate) mod fake {
 
 #[cfg(test)]
 mod tests {
-    use servo_agent_sdk::ContextEdit;
+    use servo_agent_sdk::{ContextEdit, ContextInfo};
 
     use super::fake::{Fake, Summarizer, conversation, entry};
     use super::*;
@@ -377,6 +395,7 @@ mod tests {
                 removed_bytes: 1900,
                 summary_bytes: "the build was fixed".len(),
                 tokens_before: Some(7000),
+                prompt_cache: false,
             }
         );
         assert_eq!(
@@ -387,6 +406,54 @@ mod tests {
             )],
             "one edit, naming the older messages, never the last turn"
         );
+    }
+
+    /// q1 a1 | q2 a2 q3(steered) a3: the last turn began at `msg_3`, and the message
+    /// steered into it does not move that.
+    fn steered_conversation() -> ContextInfo {
+        let mut info = conversation();
+        info.entries = vec![
+            entry("msg_1", "user", 100),
+            entry("msg_2", "assistant", 900),
+            entry("msg_3", "user", 100),
+            entry("msg_4", "assistant", 800),
+            ContextEntry {
+                steered: true,
+                ..entry("msg_5", "user", 50)
+            },
+            entry("msg_6", "assistant", 60),
+        ];
+        info
+    }
+
+    /// The turn this keeps verbatim begins at the message that opened it. A message
+    /// steered in later is part of it, so the request that opened the turn and the
+    /// work before the steering are not summarized away.
+    #[tokio::test]
+    async fn a_message_steered_into_the_last_turn_does_not_start_it() {
+        let session = Fake::new(steered_conversation(), answers("the build was fixed"));
+
+        compact(&*session).await.expect("compacts");
+
+        assert_eq!(
+            *session.edits.lock().unwrap(),
+            [ContextEdit::summarize(
+                ids(&["msg_1", "msg_2"]),
+                "the build was fixed"
+            )],
+            "the opening request and what came before the steering stay as they were"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_turn_with_only_steered_messages_after_its_opener_has_nothing_older() {
+        let mut info = steered_conversation();
+        info.entries.drain(..2);
+        let session = Fake::new(info, answers("summary"));
+
+        assert_eq!(compact(&*session).await.unwrap(), Outcome::Nothing);
+        assert!(session.specs.lock().unwrap().is_empty());
+        assert!(session.edits.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -612,6 +679,36 @@ mod tests {
     }
 
     #[test]
+    fn an_endpoint_with_no_prompt_cache_hears_nothing_about_one() {
+        let report = Outcome::Compacted {
+            replaced: 4,
+            merged: 0,
+            removed_bytes: 4_000,
+            summary_bytes: 400,
+            tokens_before: Some(7000),
+            prompt_cache: false,
+        }
+        .describe();
+        assert!(report.contains("compacted 4 messages"), "{report}");
+        assert!(!report.contains("cache"), "{report}");
+        assert!(report.ends_with("kept as they were."), "{report}");
+    }
+
+    #[tokio::test]
+    async fn the_outcome_carries_whether_the_session_speaks_of_a_cache() {
+        for held in [true, false] {
+            let mut context = conversation();
+            context.prompt_cache = held;
+            let session = Fake::new(context, answers("a summary"));
+            let outcome = compact(&*session).await.expect("compacts");
+            assert!(
+                matches!(outcome, Outcome::Compacted { prompt_cache, .. } if prompt_cache == held),
+                "{outcome:?}"
+            );
+        }
+    }
+
+    #[test]
     fn the_report_says_what_was_replaced_roughly_what_it_saved_and_the_cache_cost() {
         let report = Outcome::Compacted {
             replaced: 4,
@@ -619,12 +716,16 @@ mod tests {
             removed_bytes: 4_000,
             summary_bytes: 400,
             tokens_before: Some(7000),
+            prompt_cache: true,
         }
         .describe();
         assert!(report.contains("compacted 4 messages"), "{report}");
         assert!(report.contains("roughly 900 tokens"), "{report}");
         assert!(report.contains("7000 tokens"), "{report}");
-        assert!(report.contains("cache"), "{report}");
+        assert!(
+            report.contains("prompt cache is invalidated from the first replaced message on"),
+            "{report}"
+        );
 
         let no_usage = Outcome::Compacted {
             replaced: 1,
@@ -632,6 +733,7 @@ mod tests {
             removed_bytes: 10,
             summary_bytes: 50,
             tokens_before: None,
+            prompt_cache: false,
         }
         .describe();
         assert!(

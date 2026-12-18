@@ -24,6 +24,7 @@ servo-agent-plugin-secrets = { workspace = true, features = ["fixtures"] }
 
 [dev-dependencies]
 axum.workspace = true
+base64.workspace = true
 insta.workspace = true
 portable-pty.workspace = true
 regex.workspace = true

@@ -13,13 +13,16 @@ A plugin adds a command by implementing the `Command` trait and registering it w
 pub trait Command: Send + Sync {
     fn spec(&self) -> CommandSpec;
     async fn invoke(&self, invocation: Invocation, io: CommandIo) -> Result<i32>;
+    async fn help(&self, invocation: Invocation, io: CommandIo) -> Result<Option<i32>> {
+        Ok(None)
+    }
 }
 ```
 
 `CommandSpec::new(name, summary, help)` requires a name matching
 `^[a-z][a-z0-9-]{1,31}$` (2 to 32 characters). The summary is at most 60 words
-and one line. `--help` and `-h` are answered by the host from the spec; the
-plugin never sees them.
+and one line. A lone `--help` or `-h` is answered by the host from the spec
+unless the command overrides `help` (see [Help computed when asked](#help-computed-when-asked)).
 
 `CommandSpec` also carries `env_allowlist`; build it with
 `CommandSpec::new(...).with_env_allowlist(["MY_VAR"])`. The host forwards
@@ -39,6 +42,28 @@ shim forwards it.
 Hosted commands run through the session's dispatcher socket, so they write to
 the shim's stdout and stderr as they go and record `command.invoked` and
 `command.finished` in the event log.
+
+## Help computed when asked
+
+`Command::help` lets a command answer a lone `--help` or `-h` itself, for help that
+depends on something it only learns at run time, such as the tools an MCP server
+reports once connected. The host asks every command, with the `Invocation` and
+`CommandIo` an `invoke` would have received:
+
+- `Ok(None)`, the default, leaves the answer to the spec's static help, which the
+  host prints with exit code 0.
+- `Ok(Some(code))` says the command wrote its own help to `io`, and the call exits
+  with `code`. A command that returns `Ok(None)` must not have written anything, or
+  the output doubles.
+- `Err` fails the call the way a failed `invoke` does. It does not fall back to the
+  spec's text.
+
+`help` runs on the same task as `invoke` would, so the session that hosts the
+command is in scope for it. Only a lone flag reaches `help`: `--help` or `-h` beside
+any other argument, such as `<tool> --help`, is an ordinary call to `invoke`. The
+call is recorded as `command.invoked` and `command.finished` with the exit code it
+ended with, whichever side chose it. External executable commands cannot override
+`help`; the host answers theirs from the spec.
 
 ## External executable commands
 

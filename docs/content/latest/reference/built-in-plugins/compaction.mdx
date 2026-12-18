@@ -36,9 +36,14 @@ The provider's prompt cache is invalidated from the first replaced message on, s
 the next request is a cache miss from there.
 ```
 
+The cache sentence is left out for a model whose
+[`caching.mode`](/reference/configuration/config-json/#prompt-caching) is `none`.
+
 - The tokens freed are an estimate (four bytes a token). The next reply's
   `input_tokens` is the real figure.
 - With nothing older to replace, it says `nothing to compact` and asks no model.
+- `Esc` or `Ctrl+C` cancels it while the summarizer is working; nothing is changed and the
+  summarizer is stopped.
 - If the summarizer fails, answers with nothing, is interrupted, or is cut off, nothing
   is changed and the command says so, so no turn is discarded to make room.
 - `context usage` lists the edits it commits.

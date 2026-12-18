@@ -227,17 +227,34 @@ pub fn command_for(name: &str, cwd: &Path, base_url: &str) -> Command {
     command
 }
 
+/// The MCP stdio fixture server, an example of the plugin crate rather than a
+/// binary of this one, so it lives under `target/<profile>/examples`.
+pub const MCP_FIXTURE: &str = "mcp_fixture";
+
 /// The binary under test.
 ///
 /// Cargo points `CARGO_BIN_EXE_*` only at a crate's own binaries, so the shared
 /// `cargo nextest run` (which builds the workspace) is what puts this here.
-/// `SERVO_BIN` overrides the plain binary and `SERVO_FIXTURE_BIN` the fixture
-/// build. Both are for a run that only built one package.
+/// `SERVO_BIN` overrides the plain binary, `SERVO_FIXTURE_BIN` the fixture
+/// build, and `SERVO_MCP_FIXTURE_BIN` the MCP fixture server. All three are for
+/// a run that only built one package.
 pub fn binary(name: &str) -> PathBuf {
-    let override_var = if name == "servo" {
-        "SERVO_BIN"
-    } else {
-        "SERVO_FIXTURE_BIN"
+    let (override_var, directory, build) = match name {
+        "servo" => (
+            "SERVO_BIN",
+            "debug",
+            "cargo build -p servo-agent --bin servo",
+        ),
+        MCP_FIXTURE => (
+            "SERVO_MCP_FIXTURE_BIN",
+            "debug/examples",
+            "cargo build -p servo-agent-plugin-mcp --example mcp_fixture",
+        ),
+        _ => (
+            "SERVO_FIXTURE_BIN",
+            "debug",
+            "cargo build -p servo-agent-e2e --bin servo-fixture",
+        ),
     };
     if let Some(path) = std::env::var_os(override_var) {
         return PathBuf::from(path);
@@ -246,10 +263,10 @@ pub fn binary(name: &str) -> PathBuf {
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
         PathBuf::from,
     );
-    let binary = target.join("debug").join(name);
+    let binary = target.join(directory).join(name);
     assert!(
         binary.exists(),
-        "{} does not exist; build it first (`cargo build -p servo-agent -p servo-agent-e2e`, or run the suite with `task test:e2e`)",
+        "{} does not exist; build it first (`{build}`, or run the suite with `task test:e2e`)",
         binary.display()
     );
     binary
@@ -284,22 +301,40 @@ fn write_files(action: &Action, cwd: &Path) {
 /// Where `SERVO_HOME` lands: the harness gives every process `HOME=cwd`.
 const SESSIONS: &str = ".servo/sessions";
 
-/// The placeholders a scenario can name a session by, and how many spawns below a
-/// session someone started each one is.
-const PLACEHOLDERS: [(&str, u64); 3] = [("{session}", 0), ("{child}", 1), ("{grandchild}", 2)];
+/// The placeholders a scenario can name a session by.
+const PLACEHOLDERS: [&str; 4] = ["{session}", "{child}", "{grandchild}", "{fork}"];
+
+/// The placeholder that names a stored session, from its `meta.json`.
+///
+/// How far below a session someone started it is (`depth`) tells `{session}`,
+/// `{child}`, and `{grandchild}` apart, and a fork, which is at depth 0 too but
+/// was copied from another session, is the one `{fork}` names. A session at a depth
+/// no placeholder names matches none of them.
+fn placeholder_of(meta: &serde_json::Value) -> &'static str {
+    if !meta["forked_from"].is_null() {
+        return "{fork}";
+    }
+    match meta["depth"].as_u64().unwrap_or(0) {
+        0 => "{session}",
+        1 => "{child}",
+        2 => "{grandchild}",
+        _ => "",
+    }
+}
 
 /// A scenario's file name, argument or expected text, with each placeholder
 /// replaced by the one session it names.
 ///
 /// The id is the binary's to choose, so a scenario that needs to reach inside a
 /// session, or to say which one a line is about, names it this way: `{session}`
-/// is one nothing spawned, `{child}` is one spawned from it, and `{grandchild}` one
-/// spawned from that. A resume that has to resume a session by id passes it as
-/// `--resume={session}`. One, not the newest: a name that promised a session where
-/// none exists yet is a mistake to report, not a lookup to guess.
+/// is one nothing spawned and nothing copied, `{child}` is one spawned from it,
+/// `{grandchild}` one spawned from that, and `{fork}` one `session fork` made. A
+/// resume that has to resume a session by id passes it as `--resume={session}`.
+/// One, not the newest: a name that promised a session where none exists yet is a
+/// mistake to report, not a lookup to guess.
 fn expand(name: &str, cwd: &Path) -> String {
     let mut expanded = name.to_owned();
-    for (placeholder, depth) in PLACEHOLDERS {
+    for placeholder in PLACEHOLDERS {
         if !expanded.contains(placeholder) {
             continue;
         }
@@ -311,8 +346,9 @@ fn expand(name: &str, cwd: &Path) -> String {
             .filter(|path| {
                 let meta = std::fs::read_to_string(path.join("meta.json"))
                     .ok()
-                    .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
-                meta.is_some_and(|meta| meta["depth"].as_u64().unwrap_or(0) == depth)
+                    .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                    .unwrap_or_default();
+                placeholder_of(&meta) == placeholder
             })
             .collect();
         assert!(

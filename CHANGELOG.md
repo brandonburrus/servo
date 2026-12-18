@@ -7,6 +7,101 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
+### Added
+
+- Steer a message into a turn that is already running. A line typed over a
+  running turn now waits under `Steering Messages` and the model reads it at the
+  turn's next step, after the command or reply in progress. `Ctrl+Enter` (or
+  `Alt+Enter`, `Option+Enter` on macOS, in a terminal that cannot send
+  `Ctrl+Enter`) queues it for the next turn instead. On terminals that report
+  held modifier keys the send arrow reads `Steer` or `Queue`, and turns to
+  `Queue` while you hold `Ctrl` or `Option`. Compaction keeps a steered message
+  with the turn it joined.
+- Fork a session at a finished turn to try another direction without losing the
+  original. `/fork [turn]` copies the session up to that turn and switches to the
+  copy, and `servo session fork <id> [--at <turn>]` does the same from a shell. A
+  fork keeps the earlier conversation, model, effort, and context edits, carries
+  its own copy of the files its log cites, and shows `(forked)` after its title in
+  `servo session ls` and the `/resume` picker. The session you fork is not
+  changed and may keep running.
+- Name a session. `/rename <name>` (also while a turn runs) and
+  `servo session rename <id> <name>` give a session a name that replaces the first
+  line of its first message in listings. A name is kept across resumes and forks,
+  and renaming does not change which session a bare resume opens.
+- New sessions are titled from their first message: it is sent once to the
+  `summarizer` model (the default model when unset) for a few words, without
+  delaying the first turn, and a name you give is never replaced. Set
+  `session.auto_title` to `false` to turn it off.
+- `servo config list|get|set|unset|edit` and `/config` read and write your user
+  config file key by key. A write keeps your comments, key order, and file mode,
+  refuses a value the next start would reject (writing nothing), and says when
+  the change applies: after `/reload`, next session, or on restart. `edit` opens
+  the whole file in `$VISUAL` or `$EDITOR` with the same checks. They never touch
+  a project `.servo.json`, and a command the model runs through `bash` cannot use
+  them.
+- `-c <key>=<value>` before any command overrides a config key for that run only,
+  including user-only keys. It is repeatable, never written to a file, still
+  applies after `/reload`, and sits above the environment and below dedicated
+  flags such as `-m`. It is refused for commands the model runs through `bash`.
+
+### Changed
+
+- `Enter` pressed while a turn runs now steers the line into that turn instead of
+  queueing it for the next one. Set `tui.submit_while_running` (user-only) to
+  `"queue"` to keep the old behavior and swap the two keys.
+- `servo sandbox status` names where a config error came from: the file, an
+  environment variable, or `-c`.
+
+### Fixed
+
+- The error for a provider configured with `"api": "messages"` now points at the
+  roadmap item that will deliver the Anthropic Messages provider (F9), not at
+  unrelated ones.
+
+## [0.5.0] - 2026-12-18
+
+### Added
+
+- The model can manage its own context window with a new `context` command it
+  runs through `bash`: `context usage` reports the tokens used against the
+  model's window and lists every message, and `context drop`, `summarize`,
+  `pin`, and `unpin` leave messages out of what the model is sent, replace them
+  with a summary, or protect them. Nothing is deleted: the session log keeps
+  every message, and a resumed session shows the model the same view.
+- Tool results carry a `[context <percent>%]` meter once the window is half full
+  and at each further 10%, as a warning from 90%.
+- `providers.<name>.models.<id>.context_window` states a model's context
+  window in tokens (user-only). When it is unset, Servo uses the window from a
+  cached [models.dev](https://models.dev) catalog, refreshed in the background
+  at most once a day without delaying a turn. `SERVO_MODELS_DEV_URL` points the
+  fetch at another catalog, or turns it off when empty.
+- `/compact` summarizes the older conversation to free the context window. The
+  last turn and pinned messages stay as they were, a failed summary changes
+  nothing, and `Esc` or `Ctrl+C` cancels it while it runs. The summary is written
+  by `model.summarizer`, or the default model when that is unset.
+- Optional automatic compaction: set `compaction.auto` to `true` to compact
+  before a turn when the last reply came within `compaction.auto_threshold_percent`
+  (default 80) of the model's window.
+- Repository instructions reach the model. The new `context_files` plugin puts
+  `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `CONTEXT.md`, and
+  `.github/copilot-instructions.md` from the workspace root in the system prompt,
+  and attaches a subdirectory's context file to the output of the first command
+  that touches it. Cursor `*.mdc` rule files (always, by glob, described, or
+  manual) and Copilot `*.instructions.md` files are read too. Configure it under
+  `context_files`: `files`, `read_nested`, `max_context_read_tokens`,
+  `max_context_read_lines`, `rule_files`, and `instruction_files`. Context files
+  load even when the project is not trusted, and a project `.servo.json` can set
+  the `context_files` block only once the project is trusted.
+- `context`, `compaction`, and `context_files` can each be turned off with
+  `servo plugin disable` or `<name>.disabled: true` in user config.
+
+### Changed
+
+- Disabling the plugin that supplies the context policy in use is no longer
+  refused: the session falls back to the next available policy.
+
 ## [0.4.1] - 2026-12-18
 
 ### Added
@@ -265,7 +360,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/brandonburrus/servo/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/brandonburrus/servo/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/brandonburrus/servo/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/brandonburrus/servo/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/brandonburrus/servo/compare/v0.2.1...v0.3.0

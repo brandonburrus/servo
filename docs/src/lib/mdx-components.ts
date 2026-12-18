@@ -3,6 +3,9 @@ import Block from '../components/Block.astro';
 import Callout from '../components/Callout.astro';
 import Steps from '../components/Steps.astro';
 import KeyValues from '../components/KeyValues.astro';
+import FileTree from '../components/FileTree.astro';
+import Folder from '../components/Folder.astro';
+import File from '../components/File.astro';
 import TuiMock from '../components/TuiMock.astro';
 import TuiTurn from '../components/TuiTurn.astro';
 import TuiReply from '../components/TuiReply.astro';
@@ -15,6 +18,9 @@ export const mdxComponents = {
   Callout,
   Steps,
   KeyValues,
+  FileTree,
+  Folder,
+  File,
   TuiMock,
   TuiTurn,
   TuiReply,

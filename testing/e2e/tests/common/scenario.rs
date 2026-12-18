@@ -36,6 +36,13 @@ impl Scenario {
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("reading {}: {error}", path.display()));
         let text = text.replace("{version}", env!("CARGO_PKG_VERSION"));
+        // Only a scenario that names the MCP fixture server needs it built.
+        let text = if text.contains("{mcp_fixture}") {
+            let server = super::harness::binary(super::harness::MCP_FIXTURE);
+            text.replace("{mcp_fixture}", &server.display().to_string())
+        } else {
+            text
+        };
         serde_saphyr::from_str(&text)
             .unwrap_or_else(|error| panic!("parsing {}: {error}", path.display()))
     }
@@ -63,6 +70,11 @@ pub struct Reply {
     /// Hold the answer back, so an interrupt has something to land in.
     #[serde(default)]
     pub delay_ms: u64,
+    /// The `usage` object the endpoint sends, spelled the way that endpoint spells
+    /// it, in place of the default of one token each way. For a scenario about
+    /// what the client reads out of it.
+    #[serde(default)]
+    pub usage: Option<serde_json::Value>,
 }
 
 /// Assertions on the request a reply answers.
@@ -85,6 +97,12 @@ pub struct Assert {
     pub body_not: Option<String>,
     /// The exact `Authorization` header the request must carry.
     pub authorization: Option<String>,
+    /// Whether the request must be the previous request with more after it: the
+    /// same tool schema and the same messages, in the same order, byte for byte
+    /// once parsed. This is what a provider's prompt cache reads, so a request
+    /// that fails it starts the cache cold. It needs an earlier request.
+    #[serde(default)]
+    pub extends_previous: bool,
 }
 
 /// One call the assistant asks for.

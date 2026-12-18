@@ -5,13 +5,17 @@
 //! is [`crate::view`]'s business and the terminal is [`crate::terminal`]'s, so
 //! everything here can be tested without either.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode, MouseEvent, MouseEventKind,
+};
 use servo_agent_sdk::without_escapes;
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, CallId, ContentPart, Escalation, Event, EventPayload,
     NetworkGrant, ReapOutcome, StartupQuestion, ToolCallDelta, TurnId, TurnReason, Usage,
 };
-use servo_agent_sdk::{CommandLevel, StreamItem, TranscriptVerbosity, TurnOutcome};
+use servo_agent_sdk::{
+    CommandLevel, Delivery, StreamItem, SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
+};
 use std::borrow::Cow;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -65,6 +69,47 @@ pub(crate) enum NoteKind {
     Warning,
 }
 
+/// The kind of file a turn carried, which is the word the transcript draws for it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum AttachmentKind {
+    Image,
+    Pdf,
+    /// A document of a kind the surface has no word for. The log can hold one
+    /// that a later build wrote, and it is drawn as what it is rather than
+    /// passed off as a PDF.
+    Document,
+}
+
+/// A file a person's message carried, as the transcript names it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Attachment {
+    pub(crate) kind: AttachmentKind,
+    /// What the log called it, usually the file name. An image may have none.
+    pub(crate) name: Option<String>,
+}
+
+impl Attachment {
+    /// The attachment a part of a message is, when it is one.
+    fn of(part: &ContentPart) -> Option<Self> {
+        match part {
+            ContentPart::Image { name, .. } => Some(Self {
+                kind: AttachmentKind::Image,
+                name: name.clone(),
+            }),
+            ContentPart::Document {
+                media_type, name, ..
+            } => Some(Self {
+                kind: match media_type.as_str() {
+                    "application/pdf" => AttachmentKind::Pdf,
+                    _ => AttachmentKind::Document,
+                },
+                name: Some(name.clone()),
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// One piece of the transcript.
 pub(crate) enum Block {
     /// What the person asked for, and what became of it.
@@ -74,6 +119,9 @@ pub(crate) enum Block {
         /// the alert tone on its `◆`, so the mark cannot promise success over the
         /// failure printed under it.
         ran: bool,
+        /// The files the message carried, in the order it was sent. A line the
+        /// surface typed itself carries none.
+        attachments: Vec<Attachment>,
     },
     /// What the model thought, what it said, whether it is still saying it, and
     /// how long it spent thinking.
@@ -100,6 +148,13 @@ pub(crate) enum Block {
     },
     /// A command, its tail, and how it ended.
     Tool(Tool),
+    /// A skill the person loaded with its slash command.
+    ///
+    /// The turn that command sent is the whole of the skill's text, which the
+    /// model needs and the reader does not: this is the one line they get instead,
+    /// the way a finished thought is one line and not the reasoning. A skill the
+    /// model loads itself is a [`Block::Tool`] that [`Tool::skill_load`] reads.
+    Skill { name: String },
     /// Markdown a slash command printed.
     ///
     /// It is drawn the way a reply is and is not part of the conversation: a
@@ -174,6 +229,58 @@ pub(crate) enum ToolState {
     Ok,
     Failed,
     Stopped,
+}
+
+impl Tool {
+    /// The skill this command loaded, when loading one is all it did.
+    ///
+    /// The model loads a skill by running `skill load <name>`, and what that
+    /// prints is the skill's text. Only the whole command is read that way: a line
+    /// that does anything else besides, or names something that is not a skill's
+    /// name, is an ordinary command, so what it printed is never hidden by a guess.
+    /// A call still being written is never read, because half a name is a name.
+    pub(crate) fn skill_load(&self) -> Option<&str> {
+        if self.state == ToolState::Composing {
+            return None;
+        }
+        let mut words = self.command.split_whitespace();
+        let (Some("skill"), Some("load"), Some(name), None) =
+            (words.next(), words.next(), words.next(), words.next())
+        else {
+            return None;
+        };
+        is_skill_name(name).then_some(name)
+    }
+}
+
+/// The skill a user turn loads, when the turn is one a slash command sent.
+///
+/// The turn is the whole of what the skills plugin sends and what a stored session
+/// holds, so a resumed one reads the same way: a `<skill name="...">` line, the
+/// skill, a closing `</skill>` line, and then nothing or the `ARGUMENTS:` the person
+/// typed. All of it has to be there. Words that only begin the same way are the
+/// person's own, and are drawn as they wrote them.
+///
+/// This is the shape of the text and not a record that a command sent it, which the
+/// log does not keep, so a person who types that whole shape hides their own words
+/// from themselves and from no one else: the model is sent them as written.
+pub(crate) fn skill_turn(text: &str) -> Option<&str> {
+    let (name, rest) = text.strip_prefix("<skill name=\"")?.split_once("\">\n")?;
+    if !is_skill_name(name) {
+        return None;
+    }
+    let (_, after) = rest.rsplit_once("\n</skill>")?;
+    (after.is_empty() || after.starts_with("\n\nARGUMENTS: ")).then_some(name)
+}
+
+/// Whether `name` is spelled the way a skill's name is: lowercase letters, digits,
+/// and single hyphens between them, at most 64 characters.
+fn is_skill_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 /// A run of transcript blocks the condensed view treats as one thing.
@@ -256,6 +363,7 @@ pub(crate) fn groupable(block: &Block) -> bool {
             tool.state,
             ToolState::Composing | ToolState::Running | ToolState::Ok
         ),
+        Block::Skill { .. } => true,
         _ => false,
     }
 }
@@ -321,6 +429,25 @@ pub(crate) fn carried_thought(block: &Block) -> Option<Duration> {
     }
 }
 
+/// What a folded stretch of work adds up to.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) struct Summary {
+    /// How long the model thought.
+    pub(crate) thought: Option<Duration>,
+    /// How many commands finished cleanly, not counting the ones that loaded a
+    /// skill.
+    pub(crate) commands: usize,
+    /// How many skills were loaded, by the person or by the model.
+    pub(crate) skills: usize,
+}
+
+impl Summary {
+    /// Whether there is anything to say.
+    fn says_something(&self) -> bool {
+        self.thought.is_some() || self.commands > 0 || self.skills > 0
+    }
+}
+
 /// What a folded work group adds up to, including a trailing prose reply's
 /// closed thought when the answer follows the group.
 pub(crate) fn group_summary_stats(
@@ -328,37 +455,41 @@ pub(crate) fn group_summary_stats(
     busy: bool,
     turn_start: usize,
     unit: Unit,
-) -> Option<(Option<Duration>, usize)> {
+) -> Option<Summary> {
     let Unit::Group { start, end } = unit else {
         return None;
     };
     let normal = group_normal_start(blocks, busy, turn_start, unit);
-    let (mut thought, commands) = summary_stats(blocks.get(start..normal)?).unwrap_or((None, 0));
+    let mut summary = summary_stats(blocks.get(start..normal)?).unwrap_or_default();
     if normal == end
         && let Some(extra) = blocks.get(end).and_then(carried_thought)
     {
-        thought = Some(thought.unwrap_or_default() + extra);
+        summary.thought = Some(summary.thought.unwrap_or_default() + extra);
     }
-    (thought.is_some() || commands > 0).then_some((thought, commands))
+    summary.says_something().then_some(summary)
 }
 
-/// What a folded stretch of blocks adds up to: how long was thought, and how
-/// many commands finished cleanly.
-pub(crate) fn summary_stats(blocks: &[Block]) -> Option<(Option<Duration>, usize)> {
+/// What a folded stretch of blocks adds up to: how long was thought, how many
+/// commands finished cleanly, and how many skills were loaded.
+pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
     let mut thought = Duration::ZERO;
-    let mut commands = 0usize;
+    let mut summary = Summary::default();
     for block in blocks {
         match block {
             Block::Reply {
                 thought: Some(wait),
                 ..
             } if *wait >= crate::view::THOUGHT_FLOOR => thought += *wait,
-            Block::Tool(tool) if tool.state == ToolState::Ok => commands += 1,
+            Block::Tool(tool) if tool.state == ToolState::Ok => match tool.skill_load() {
+                Some(_) => summary.skills += 1,
+                None => summary.commands += 1,
+            },
+            Block::Skill { .. } => summary.skills += 1,
             _ => {}
         }
     }
-    let thought = (!thought.is_zero()).then_some(thought);
-    (thought.is_some() || commands > 0).then_some((thought, commands))
+    summary.thought = (!thought.is_zero()).then_some(thought);
+    summary.says_something().then_some(summary)
 }
 
 /// Whether a block is one `Ctrl+O` can open.
@@ -443,13 +574,26 @@ impl Status {
     }
 }
 
+/// A line steered into a turn, waiting for the turn to commit it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SteeredLine {
+    /// The turn the session said took it. A turn that is already finishing while
+    /// the next one starts is told apart from it by this, not by arrival order.
+    pub(crate) turn: TurnId,
+    /// What was typed, which the committed message may differ from once redaction
+    /// and hooks have been through it.
+    pub(crate) text: String,
+}
+
 /// What a keypress asked the surface to do next.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     /// Nothing beyond a redraw.
     None,
-    /// Send this line.
+    /// Send this line: as the turn that runs next, or as a turn to start now.
     Send(String),
+    /// Deliver this line to the turn that is running.
+    Steer(String),
     /// Run this `/name` line here rather than sending it.
     Slash(String),
     /// Stop the turn that is running.
@@ -663,6 +807,16 @@ pub(crate) struct App {
     pub(crate) committed: bool,
     /// Turns sent that have not started yet, newest last.
     pub(crate) queued: Vec<String>,
+    /// Lines steered into a turn that it has not committed yet, oldest first, each
+    /// with the turn the session said took it. A line leaves this list when its
+    /// `user.message` arrives, and what its turn ends without reading is queued by
+    /// the session as turns of its own.
+    pub(crate) steering: Vec<SteeredLine>,
+    /// What `Enter` does with a line sent while a turn runs.
+    pub(crate) submit_while_running: SubmitWhileRunning,
+    /// The Ctrl and Alt keys the terminal says are down right now, which only a
+    /// terminal that reports a modifier key on its own ever fills in.
+    pub(crate) held: Vec<ModifierKeyCode>,
     /// How much of each command the transcript shows before it is expanded.
     pub(crate) commands: CommandLevel,
     /// How much of the session's working the transcript folds into a summary.
@@ -696,6 +850,11 @@ pub(crate) struct App {
     pub(crate) approval: Option<Approval>,
     /// Which startup choice the reader is on.
     pub(crate) startup_pick: usize,
+    /// Where the warnings the session opened with sit in the transcript.
+    ///
+    /// They are news until the person starts working and clutter after, so the
+    /// first line they send takes them off the screen.
+    startup_warnings: std::ops::Range<usize>,
     /// The turn whose events are the ones arriving.
     turn: Option<TurnId>,
     /// The first block that belongs to the turn in flight.
@@ -768,6 +927,9 @@ impl App {
             command: None,
             committed: false,
             queued: Vec::new(),
+            steering: Vec::new(),
+            submit_while_running: SubmitWhileRunning::default(),
+            held: Vec::new(),
             commands: CommandLevel::default(),
             transcript: TranscriptVerbosity::default(),
             expanded_group: None,
@@ -778,6 +940,7 @@ impl App {
             startup: None,
             approval: None,
             startup_pick: 0,
+            startup_warnings: 0..0,
             turn: None,
             turn_start: 0,
             quit: false,
@@ -1091,18 +1254,41 @@ impl App {
         for item in items {
             self.apply(item);
         }
+        let first = self.blocks.len();
         for warning in warnings {
             self.push_block(Block::Note {
                 kind: NoteKind::Warning,
                 text: warning.clone(),
             });
         }
+        self.startup_warnings = first..self.blocks.len();
         // A log that ends with nothing in flight is a session at rest, whatever
         // the last event left the status saying.
         if !self.status.busy() || matches!(self.status, Status::Working) {
             self.status = Status::Idle;
         }
         self.mark(0);
+    }
+
+    /// Take the warnings the session opened with off the screen, because the person
+    /// has started working and what was said before they did is no longer news.
+    ///
+    /// Only the blocks the replay put there go, and only while they are still
+    /// warnings: the range is a note of where they were, not a claim about what is
+    /// there now.
+    pub(crate) fn clear_startup_warnings(&mut self) {
+        let range = std::mem::take(&mut self.startup_warnings);
+        for at in range.rev() {
+            if matches!(
+                self.blocks.get(at),
+                Some(Block::Note {
+                    kind: NoteKind::Warning,
+                    ..
+                })
+            ) {
+                self.remove_block(at);
+            }
+        }
     }
 
     /// Fold one stream item in.
@@ -1167,17 +1353,34 @@ impl App {
                 self.effort = None;
                 true
             }
-            EventPayload::UserMessage { content, .. } => {
+            EventPayload::UserMessage {
+                content, steered, ..
+            } => {
                 let text = content
                     .iter()
                     .filter_map(|part| match part {
                         ContentPart::Text { text } => Some(text.as_str()),
-                        ContentPart::Image { .. } => None,
+                        _ => None,
                     })
                     .collect::<Vec<_>>()
                     .join(" ");
-                if !text.trim().is_empty() {
-                    self.push_block(Block::User { text, ran: true });
+                let attachments: Vec<Attachment> =
+                    content.iter().filter_map(Attachment::of).collect();
+                if steered {
+                    self.committed_steer(&text);
+                }
+                if let Some(name) = skill_turn(&text) {
+                    self.push_block(Block::Skill {
+                        name: name.to_owned(),
+                    });
+                } else if !text.trim().is_empty() || !attachments.is_empty() {
+                    // A message of files alone is still a turn: dropping it
+                    // would leave the reply that answers it with nothing above.
+                    self.push_block(Block::User {
+                        text,
+                        ran: true,
+                        attachments,
+                    });
                 }
                 self.reply = None;
                 true
@@ -1537,6 +1740,18 @@ impl App {
                 stopped_by,
             } => {
                 self.approval = None;
+                // What the turn did not read, the session runs next as turns of
+                // their own, ahead of what was queued behind it. The dock says the
+                // same: those lines are queued now, in the order they were typed.
+                // Only this turn's: a line the next turn has already taken is that
+                // turn's to read, and this `turn.finished` may be still on its way
+                // to a surface the session has moved past.
+                let (unread, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.steering)
+                    .into_iter()
+                    .partition(|line| line.turn == turn_id);
+                self.steering = others;
+                self.queued
+                    .splice(0..0, unread.into_iter().map(|line| line.text));
                 // Queued turns are counted by their own `TurnStarted`, so finishing
                 // one must not decrement another turn's place in the queue. A turn
                 // that started before this one finished is already streaming, and
@@ -1909,7 +2124,11 @@ impl App {
     }
 
     /// Turn what is in the field into the next action, leaving the field empty.
-    fn submit(&mut self) -> Action {
+    ///
+    /// `alternate` is the key that does the other thing than the setting says. It
+    /// only matters while a turn runs: with nothing running there is no turn to
+    /// steer, so both keys start one.
+    fn submit(&mut self, alternate: bool) -> Action {
         if self.input.is_empty() {
             return Action::None;
         }
@@ -1919,7 +2138,14 @@ impl App {
         if line.starts_with('/') {
             return Action::Slash(line);
         }
-        Action::Send(line)
+        let mode = match alternate {
+            true => self.submit_while_running.inverse(),
+            false => self.submit_while_running,
+        };
+        match self.status.busy() && mode == SubmitWhileRunning::Steer {
+            true => Action::Steer(line),
+            false => Action::Send(line),
+        }
     }
 
     /// Send what is in the line, if anything is.
@@ -1929,12 +2155,70 @@ impl App {
     /// state of the next one.
     pub(crate) fn sent(&mut self, line: String) {
         self.history.push(&line).ok();
+        self.queue(line);
+    }
+
+    /// A turn a command sent for the person, shown in the dock as the line they
+    /// typed to run it.
+    ///
+    /// The line is already in recall from [`App::slashed`], and what the session
+    /// receives can be far longer than anything typed (a whole skill), so the dock
+    /// names the command and the transcript shows the turn once it starts.
+    pub(crate) fn sent_by_command(&mut self, line: String) {
+        self.queue(line);
+    }
+
+    fn queue(&mut self, line: String) {
         self.queued.push(line);
         // The session owes a turn from the moment it is accepted. Nothing else
         // says so until its `TurnStarted` arrives, and until then ctrl-c would
         // quit the surface instead of stopping the turn.
         if !self.status.busy() {
             self.status = Status::Thinking;
+        }
+    }
+
+    /// Book a line `steer` was handed where the session says it went.
+    ///
+    /// A turn that had already decided its last reply, or none running at all,
+    /// cannot take a line, and the session queues it instead: it waits in the dock
+    /// a sent line does.
+    pub(crate) fn delivered(&mut self, line: String, delivery: &Delivery) {
+        match delivery {
+            Delivery::Steered(turn) => self.steered(line, turn.clone()),
+            Delivery::Queued(_) => self.sent(line),
+        }
+    }
+
+    /// A line the running turn took: it waits in the steering dock until the turn
+    /// commits it, which can be a whole model round away.
+    ///
+    /// Unlike [`App::sent`] it starts nothing, so the status is the running
+    /// turn's own and stays that way.
+    pub(crate) fn steered(&mut self, line: String, turn: TurnId) {
+        self.history.push(&line).ok();
+        self.steering.push(SteeredLine { turn, text: line });
+    }
+
+    /// Take the line a committed steered message answers out of the dock.
+    ///
+    /// The message belongs to the turn that is running, so only that turn's lines
+    /// are candidates: a line another turn took is not this message's to clear.
+    /// Among them the one with the same words goes first, and the oldest otherwise,
+    /// because the committed words have been through redaction and hooks and the
+    /// line in the dock is what was typed.
+    fn committed_steer(&mut self, text: &str) {
+        let Some(turn) = self.turn.clone() else {
+            return;
+        };
+        let mine = |line: &SteeredLine| line.turn == turn;
+        let at = self
+            .steering
+            .iter()
+            .position(|line| mine(line) && line.text == text)
+            .or_else(|| self.steering.iter().position(mine));
+        if let Some(at) = at {
+            self.steering.remove(at);
         }
     }
 
@@ -2021,6 +2305,7 @@ impl App {
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,
+            attachments: Vec::new(),
         });
     }
 
@@ -2087,13 +2372,53 @@ impl App {
         // would leave the dock above the field promising turns the session has
         // given up on.
         self.queued.clear();
+        self.steering.clear();
     }
 
     /// What a keypress does.
     pub(crate) fn key(&mut self, key: KeyEvent) -> Action {
+        self.track_modifiers(&key);
         // Typing, moving the cursor, and paging change no block, so the transcript
         // the view keeps stays good: only the handlers that change one say so.
         self.handle(key)
+    }
+
+    /// Whether Ctrl or Alt is down: the keys that turn `Enter` into the alternate
+    /// submit, so the send control can show what it would do now.
+    pub(crate) fn alternate_held(&self) -> bool {
+        !self.held.is_empty()
+    }
+
+    /// Follow the Ctrl and Alt keys going down and up.
+    fn track_modifiers(&mut self, key: &KeyEvent) {
+        match key.code {
+            KeyCode::Modifier(
+                code @ (ModifierKeyCode::LeftControl
+                | ModifierKeyCode::RightControl
+                | ModifierKeyCode::LeftAlt
+                | ModifierKeyCode::RightAlt),
+            ) => {
+                // The event says which key moved and the kind says which way: the
+                // modifiers it carries are no help on a release, because they name
+                // the key that was just let go.
+                self.held.retain(|held| *held != code);
+                if key.kind != KeyEventKind::Release {
+                    self.held.push(code);
+                }
+            }
+            KeyCode::Modifier(_) => {}
+            // Any other key says what is down as it is pressed, which corrects a
+            // release the terminal never sent: the window lost focus with a key
+            // held, say, and the control would otherwise stay on the other mode.
+            _ if key.kind != KeyEventKind::Release
+                && !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                self.held.clear();
+            }
+            _ => {}
+        }
     }
 
     fn handle(&mut self, key: KeyEvent) -> Action {
@@ -2275,20 +2600,22 @@ impl App {
                 self.input.insert(&ch.to_string());
                 Action::None
             }
-            // One key starts a new line: the shift-enter. `Alt+Enter` and `Ctrl+J`
-            // were newlines too and are not any more, and `Alt+Enter` reaches no
-            // arm at all rather than reaching the send below, so a mistyped
-            // modifier cannot hand a half-written line to the model.
+            // One key starts a new line: the shift-enter. `Ctrl+J` was a newline too
+            // and is not any more: it reaches no arm, so a mistyped key cannot hand
+            // a half-written line to the model.
             KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => {
                 self.input.insert("\n");
                 Action::None
             }
-            // The alternate submit. The session contract has one way in — a line
-            // sent while a turn runs waits in the dock — so this is the queue
-            // side of the pair rather than a second path, and `ctrl` is only
-            // distinguishable on a terminal that reports the modifier.
-            KeyCode::Enter if ctrl => self.submit(),
-            KeyCode::Enter if key.modifiers.is_empty() => self.submit(),
+            // The alternate submit: with a turn running, the other of steering and
+            // queueing than the setting chose. `ctrl` is only distinguishable on a
+            // terminal that reports the modifier, which is why `alt` does it too: it
+            // reaches the surface as an escape and an Enter on terminals that cannot
+            // tell Ctrl+Enter from Enter, and a terminal that can still sends it.
+            KeyCode::Enter if ctrl || key.modifiers.contains(KeyModifiers::ALT) => {
+                self.submit(true)
+            }
+            KeyCode::Enter if key.modifiers.is_empty() => self.submit(false),
             KeyCode::Backspace => {
                 self.input.backspace();
                 Action::None
@@ -3452,6 +3779,249 @@ mod tests {
         );
     }
 
+    fn user_said(text: &str) -> StreamItem {
+        event(EventPayload::UserMessage {
+            msg_id: MsgId::from("m1".to_owned()),
+            content: vec![ContentPart::Text {
+                text: text.to_owned(),
+            }],
+            steered: false,
+        })
+    }
+
+    fn skill_load_run(id: &str, command: &str, exit_code: i32) -> [StreamItem; 2] {
+        let mut start = started_payload(id);
+        if let EventPayload::ToolStarted { command: said, .. } = &mut start {
+            *said = command.to_owned();
+        }
+        [
+            event(start),
+            finished(id, Some(exit_code), "the skill's whole text\n"),
+        ]
+    }
+
+    /// The turn a skill's slash command sends is the whole of the skill, and the
+    /// transcript keeps one block saying which, in the live stream and in a replay.
+    #[test]
+    fn a_turn_that_loads_a_skill_is_one_skill_block() {
+        let mut app = app();
+        app.replay(
+            [
+                user_said("<skill name=\"fix\">\nDo the fix.\n</skill>\n\nARGUMENTS: 12"),
+                user_said("<skill name=\"fix\">\nbody\n</skill>"),
+            ],
+            &[],
+        );
+        let skills: Vec<&str> = app
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Skill { name } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(skills, ["fix", "fix"]);
+        assert!(
+            !app.blocks
+                .iter()
+                .any(|block| matches!(block, Block::User { .. })),
+            "the skill's text is not drawn as the person's own words"
+        );
+    }
+
+    /// Only a turn that opens with the tag is one: words that mention it, and a tag
+    /// naming something no skill is called, are the person's own words.
+    #[test]
+    fn only_a_turn_that_opens_with_a_well_formed_skill_tag_is_a_skill() {
+        assert_eq!(
+            skill_turn("<skill name=\"fix\">\nbody\n</skill>"),
+            Some("fix")
+        );
+        assert_eq!(
+            skill_turn("<skill name=\"a-b-2\">\nbody\n</skill>\n\nARGUMENTS: 12 now"),
+            Some("a-b-2")
+        );
+        for text in [
+            "please run <skill name=\"fix\">\nbody\n</skill>",
+            "<skill name=\"Fix\">\nbody\n</skill>",
+            "<skill name=\"\">\nbody\n</skill>",
+            "<skill name=\"fix\"> inline\n</skill>",
+            "<skill name=\"fix\">",
+            "<skill name=\"fix>\nbody\n</skill>",
+            &format!("<skill name=\"{}\">\nbody\n</skill>", "a".repeat(65)),
+            // Opens like one and never closes, or has more after it than a command
+            // sends: the person's own words.
+            "<skill name=\"fix\">\nbody",
+            "<skill name=\"fix\">\nbody\n</skill>\nand then I want this too",
+            "<skill name=\"fix\">\nbody\n</skill> trailing",
+            "<skill name=\"fix\">\nbody\n</skill>\n\nARGUMENTS:",
+        ] {
+            assert_eq!(skill_turn(text), None, "{text}");
+        }
+        let mut app = app();
+        app.replay([user_said("<skill name=\"Fix\">\nbody\n</skill>")], &[]);
+        assert!(matches!(app.blocks[0], Block::User { .. }));
+        let mut typed = self::app();
+        typed.replay(
+            [user_said(
+                "<skill name=\"fix\">\nwhat I typed, never closed",
+            )],
+            &[],
+        );
+        assert!(
+            matches!(&typed.blocks[0], Block::User { text, .. } if text.contains("what I typed")),
+            "a message that only opens the way a skill's does is drawn as written"
+        );
+    }
+
+    /// The model loads a skill by running `skill load <name>`; only that whole
+    /// command is read as one, and only once it has finished being written.
+    #[test]
+    fn only_the_whole_skill_load_command_is_a_skill_load() {
+        let mut app = app();
+        for item in skill_load_run("c1", "ls", 0) {
+            app.apply(item);
+        }
+        let mut read = |command: &str, state| {
+            let Some(Block::Tool(tool)) = app.blocks.last_mut() else {
+                panic!("a command block");
+            };
+            tool.command = command.to_owned();
+            tool.state = state;
+            tool.skill_load().map(str::to_owned)
+        };
+        assert_eq!(
+            read("skill load fix", ToolState::Ok).as_deref(),
+            Some("fix")
+        );
+        assert_eq!(
+            read("  skill   load   fix  ", ToolState::Running).as_deref(),
+            Some("fix")
+        );
+        for command in [
+            "skill load fix && ls",
+            "skill load",
+            "skill load Fix",
+            "skill load fix extra",
+            "skill ls",
+            "echo skill load fix",
+            "skill load fix; skill load other",
+            "skill load $(whoami)",
+        ] {
+            assert_eq!(read(command, ToolState::Ok), None, "{command}");
+        }
+        assert_eq!(
+            read("skill load fix", ToolState::Composing),
+            None,
+            "half a name is not a name"
+        );
+    }
+
+    /// A group counts a skill the model loaded as a skill and not as a command, and
+    /// a skill a person loaded the same, so `loaded 2 skills` is both.
+    #[test]
+    fn a_group_counts_the_skills_loaded_apart_from_the_commands_run() {
+        let mut app = app();
+        app.replay([user_said("<skill name=\"fix\">\nbody\n</skill>")], &[]);
+        app.apply(started("c1"));
+        app.apply(finished("c1", Some(0), "ok\n"));
+        for item in skill_load_run("c2", "skill load other", 0) {
+            app.apply(item);
+        }
+        for item in skill_load_run("c3", "skill load missing", 1) {
+            app.apply(item);
+        }
+        let stats = summary_stats(&app.blocks[..3]).expect("something to say");
+        assert_eq!((stats.commands, stats.skills), (1, 2), "{stats:?}");
+        assert!(
+            groupable(&app.blocks[0]) && groupable(&app.blocks[2]),
+            "a skill block joins the working group"
+        );
+        assert!(
+            !groupable(&app.blocks[3]),
+            "a skill load that failed is news, like any failed command"
+        );
+        assert_eq!(
+            summary_stats(&app.blocks[3..]).map(|s| (s.commands, s.skills)),
+            None,
+            "and counts as neither"
+        );
+    }
+
+    fn warnings_in(app: &App) -> Vec<&str> {
+        app.blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Note {
+                    kind: NoteKind::Warning,
+                    text,
+                } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What a session opened with is said above the first line the person sends and
+    /// gone once they send it, leaving what the replay showed and what they did.
+    #[test]
+    fn the_warnings_a_session_opened_with_go_when_the_first_line_is_sent() {
+        let mut app = app();
+        app.replay(
+            [started("c1"), finished("c1", Some(0), "ok")],
+            &[
+                "the session was started by a newer build".to_owned(),
+                "a second".to_owned(),
+            ],
+        );
+        assert_eq!(warnings_in(&app).len(), 2);
+        let before = app.blocks.len();
+        app.dirty = usize::MAX;
+        app.clear_startup_warnings();
+        assert!(warnings_in(&app).is_empty(), "both are gone");
+        assert_eq!(app.blocks.len(), before - 2, "and nothing else with them");
+        assert_eq!(tools(&app).len(), 1, "the replayed command stays");
+        assert_eq!(
+            app.dirty,
+            before - 2,
+            "the view rebuilds from where they were"
+        );
+
+        app.warning("raised mid-session");
+        app.clear_startup_warnings();
+        assert_eq!(
+            warnings_in(&app),
+            ["raised mid-session"],
+            "only once, only theirs"
+        );
+    }
+
+    /// A line printed before the first one is sent stays, and so does a warning the
+    /// session raised after it opened: the surface took note of where the opening
+    /// ones are, not of every warning there is.
+    #[test]
+    fn only_the_opening_warnings_are_cleared() {
+        let mut app = app();
+        app.replay([], &["opening".to_owned()]);
+        app.said("`/help` output");
+        app.warning("raised later");
+        app.clear_startup_warnings();
+        assert_eq!(warnings_in(&app), ["raised later"]);
+        assert!(
+            app.blocks
+                .iter()
+                .any(|block| matches!(block, Block::Output(_)))
+        );
+    }
+
+    #[test]
+    fn a_session_that_opened_clean_has_nothing_to_clear() {
+        let mut app = app();
+        app.replay([], &[]);
+        app.warning("raised later");
+        app.clear_startup_warnings();
+        assert_eq!(warnings_in(&app), ["raised later"]);
+    }
+
     /// A provider may use one id twice; the second result belongs to the second
     /// block, and the first keeps the one it was given.
     #[test]
@@ -4090,6 +4660,35 @@ mod tests {
         assert_eq!(tools[1].output, "second");
     }
 
+    /// A turn a command sent for the person waits in the dock as the line that
+    /// ran the command, and recall already has that line from `slashed`.
+    #[test]
+    fn a_turn_sent_by_a_command_is_docked_as_its_line_and_not_recalled_twice() {
+        let mut app = app();
+        app.slashed("/review the diff");
+        app.sent_by_command("/review the diff".to_owned());
+        assert_eq!(app.queued, ["/review the diff"]);
+        assert!(
+            matches!(app.status, Status::Thinking),
+            "the session owes a turn from the moment it is sent"
+        );
+        assert_eq!(
+            app.history.entries(),
+            ["/review the diff"],
+            "the line is in recall once, from the command, not again from the turn"
+        );
+    }
+
+    #[test]
+    fn a_turn_sent_by_a_command_while_one_runs_leaves_the_status_alone() {
+        let mut app = app();
+        app.apply(started("t1"));
+        let before = app.status.busy();
+        app.sent_by_command("/review".to_owned());
+        assert!(before && app.status.busy());
+        assert_eq!(app.queued, ["/review"]);
+    }
+
     #[test]
     fn a_line_sent_mid_reply_does_not_split_it() {
         let mut app = app();
@@ -4108,24 +4707,147 @@ mod tests {
         assert_eq!(app.input.text(), "first\n");
     }
 
-    /// The newline is the shift-enter and nothing else: the alt-enter that used
-    /// to start one reaches no arm and so neither opens a line nor sends the one
-    /// being written, and the ctrl-j that did the same is unbound.
+    /// The newline is the shift-enter and nothing else: the ctrl-j that used to
+    /// start one reaches no arm and so neither opens a line nor sends the one
+    /// being written.
     #[test]
-    fn neither_alt_enter_nor_ctrl_j_starts_a_new_line() {
+    fn ctrl_j_does_not_start_a_new_line() {
         let mut app = app();
         app.input.insert("first");
-        let keys = [
-            KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT),
-            KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL),
-        ];
-        for key in keys {
-            assert!(
-                app.key(key) == Action::None,
-                "a removed newline key neither sends nor does anything else"
+        assert!(
+            app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL)) == Action::None,
+            "a removed newline key neither sends nor does anything else"
+        );
+        assert_eq!(app.input.text(), "first", "the line is left as it was");
+    }
+
+    /// The terminals that cannot tell Ctrl+Enter from Enter send Alt+Enter as an
+    /// escape and an Enter, so that is the alternate submit they can reach: it does
+    /// what Ctrl+Enter does under each setting, and is never a newline.
+    #[test]
+    fn alt_enter_is_the_alternate_submit_where_ctrl_enter_cannot_be_sent() {
+        for (mode, steers) in [
+            (SubmitWhileRunning::Steer, false),
+            (SubmitWhileRunning::Queue, true),
+        ] {
+            let mut app = app();
+            app.submit_while_running = mode;
+            app.status = Status::Working;
+            app.input.insert("and then the docs");
+            let expected = match steers {
+                true => Action::Steer("and then the docs".to_owned()),
+                false => Action::Send("and then the docs".to_owned()),
+            };
+            assert_eq!(
+                app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+                expected,
+                "{mode}"
             );
-            assert_eq!(app.input.text(), "first", "the line is left as it was");
+            assert_eq!(app.input.text(), "", "the field is emptied either way");
         }
+    }
+
+    fn modifier(code: ModifierKeyCode, kind: KeyEventKind) -> KeyEvent {
+        KeyEvent::new_with_kind(KeyCode::Modifier(code), KeyModifiers::NONE, kind)
+    }
+
+    /// A terminal that reports a modifier key on its own says when Ctrl or Option goes
+    /// down and when it comes up, and the app follows it: that is what lets the send
+    /// control show the other mode while the key is held.
+    #[test]
+    fn a_held_ctrl_or_alt_is_followed_until_it_is_let_go() {
+        for code in [
+            ModifierKeyCode::LeftControl,
+            ModifierKeyCode::RightControl,
+            ModifierKeyCode::LeftAlt,
+            ModifierKeyCode::RightAlt,
+        ] {
+            let mut app = app();
+            assert!(!app.alternate_held());
+            app.key(modifier(code, KeyEventKind::Press));
+            assert!(app.alternate_held(), "{code:?} is down");
+            app.key(modifier(code, KeyEventKind::Release));
+            assert!(!app.alternate_held(), "{code:?} is up");
+        }
+    }
+
+    #[test]
+    fn the_alternate_stays_held_until_every_key_that_holds_it_is_up() {
+        let mut app = app();
+        app.key(modifier(ModifierKeyCode::LeftAlt, KeyEventKind::Press));
+        app.key(modifier(ModifierKeyCode::LeftControl, KeyEventKind::Press));
+        app.key(modifier(ModifierKeyCode::LeftAlt, KeyEventKind::Release));
+        assert!(app.alternate_held(), "Ctrl is still down");
+        app.key(modifier(
+            ModifierKeyCode::LeftControl,
+            KeyEventKind::Release,
+        ));
+        assert!(!app.alternate_held());
+    }
+
+    /// Shift is the newline key, not the alternate submit, so holding it changes
+    /// nothing about what `Enter` does.
+    #[test]
+    fn shift_is_not_the_alternate() {
+        let mut app = app();
+        app.key(modifier(ModifierKeyCode::LeftShift, KeyEventKind::Press));
+        assert!(!app.alternate_held());
+    }
+
+    /// A key typed while Ctrl is down says so in its own modifiers, and that is not
+    /// a release.
+    #[test]
+    fn a_key_typed_with_the_modifier_down_leaves_it_held() {
+        let mut app = app();
+        app.key(modifier(ModifierKeyCode::LeftControl, KeyEventKind::Press));
+        app.key(KeyEvent::new_with_kind(
+            KeyCode::Char('a'),
+            KeyModifiers::CONTROL,
+            KeyEventKind::Press,
+        ));
+        assert!(app.alternate_held());
+    }
+
+    /// A terminal can lose the release: the window lost focus with the key down. The
+    /// next key typed says no modifier is down, so the control goes back instead of
+    /// staying on the other mode.
+    #[test]
+    fn a_plain_key_corrects_a_release_the_terminal_never_sent() {
+        let mut app = app();
+        app.key(modifier(ModifierKeyCode::LeftAlt, KeyEventKind::Press));
+        app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert!(!app.alternate_held());
+    }
+
+    /// The release of an ordinary key carries no news about the modifiers.
+    #[test]
+    fn the_release_of_an_ordinary_key_does_not_move_the_held_keys() {
+        let mut app = app();
+        app.key(modifier(ModifierKeyCode::LeftAlt, KeyEventKind::Press));
+        app.key(KeyEvent::new_with_kind(
+            KeyCode::Char('a'),
+            KeyModifiers::NONE,
+            KeyEventKind::Release,
+        ));
+        assert!(app.alternate_held());
+    }
+
+    #[test]
+    fn alt_enter_with_nothing_running_starts_a_turn() {
+        let mut app = app();
+        app.input.insert("hello");
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+            Action::Send("hello".to_owned())
+        );
+    }
+
+    #[test]
+    fn alt_enter_on_an_empty_field_asks_for_nothing_and_adds_no_line() {
+        let mut app = app();
+        app.status = Status::Working;
+        assert!(app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)) == Action::None);
+        assert_eq!(app.input.text(), "");
     }
 
     #[test]
@@ -4135,9 +4857,393 @@ mod tests {
         let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
         assert!(
             action == Action::Send("and then the budget".to_owned()),
-            "the queue submit is still a send"
+            "with nothing running there is nothing to steer, so it starts a turn"
         );
         assert_eq!(app.input.text(), "");
+    }
+
+    /// What a key does to a line typed over a running turn, under each setting:
+    /// `Enter` is the setting and `Ctrl+Enter` is the other one.
+    #[test]
+    fn enter_follows_the_setting_while_a_turn_runs_and_ctrl_enter_does_the_other_thing() {
+        let cases = [
+            (SubmitWhileRunning::Steer, KeyModifiers::NONE, true),
+            (SubmitWhileRunning::Steer, KeyModifiers::CONTROL, false),
+            (SubmitWhileRunning::Queue, KeyModifiers::NONE, false),
+            (SubmitWhileRunning::Queue, KeyModifiers::CONTROL, true),
+        ];
+        for (mode, modifiers, steers) in cases {
+            let mut app = app();
+            app.submit_while_running = mode;
+            app.status = Status::Working;
+            app.input.insert("use the v2 api");
+            let expected = match steers {
+                true => Action::Steer("use the v2 api".to_owned()),
+                false => Action::Send("use the v2 api".to_owned()),
+            };
+            assert_eq!(
+                app.key(KeyEvent::new(KeyCode::Enter, modifiers)),
+                expected,
+                "{mode} with {modifiers:?}"
+            );
+            assert_eq!(app.input.text(), "", "the field is emptied either way");
+        }
+    }
+
+    /// With no turn running there is no turn to steer: whichever key and whichever
+    /// setting, the line starts one.
+    #[test]
+    fn an_idle_surface_sends_whatever_the_setting_and_the_key() {
+        for mode in SubmitWhileRunning::ALL {
+            for modifiers in [KeyModifiers::NONE, KeyModifiers::CONTROL] {
+                let mut app = app();
+                app.submit_while_running = mode;
+                app.input.insert("hello");
+                assert_eq!(
+                    app.key(KeyEvent::new(KeyCode::Enter, modifiers)),
+                    Action::Send("hello".to_owned()),
+                    "{mode} with {modifiers:?}"
+                );
+            }
+        }
+    }
+
+    /// A slash line is the surface's, whatever is running and whichever key sent
+    /// it: it is never handed to the session to steer.
+    #[test]
+    fn a_slash_line_is_never_steered() {
+        for modifiers in [KeyModifiers::NONE, KeyModifiers::CONTROL] {
+            let mut app = app();
+            app.status = Status::Working;
+            app.input.insert("/help");
+            assert_eq!(
+                app.key(KeyEvent::new(KeyCode::Enter, modifiers)),
+                Action::Slash("/help".to_owned()),
+                "{modifiers:?}"
+            );
+        }
+    }
+
+    fn user_message(text: &str, steered: bool) -> StreamItem {
+        event(EventPayload::UserMessage {
+            msg_id: MsgId::from("m2".to_owned()),
+            content: vec![ContentPart::Text {
+                text: text.to_owned(),
+            }],
+            steered,
+        })
+    }
+
+    fn user_blocks(app: &App) -> Vec<&str> {
+        app.blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::User { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn turn_id(id: &str) -> TurnId {
+        TurnId::from(id.to_owned())
+    }
+
+    /// The words of the lines waiting in the steering dock, oldest first.
+    fn waiting(app: &App) -> Vec<&str> {
+        app.steering.iter().map(|line| line.text.as_str()).collect()
+    }
+
+    fn started_turn(app: &mut App, id: &str) {
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: turn_id(id),
+        }));
+    }
+
+    fn finished_turn(app: &mut App, id: &str, reason: TurnReason) {
+        app.apply(event(EventPayload::TurnFinished {
+            turn_id: turn_id(id),
+            reason,
+            stopped_by: None,
+        }));
+    }
+
+    #[test]
+    fn a_steered_line_waits_in_its_own_dock_and_starts_nothing() {
+        let mut app = app();
+        app.status = Status::Working;
+        app.steered("use the v2 api".to_owned(), turn_id("t1"));
+        assert_eq!(waiting(&app), ["use the v2 api"]);
+        assert!(app.queued.is_empty(), "it is not a turn waiting to run");
+        assert!(
+            matches!(app.status, Status::Working),
+            "the running turn's own state is untouched"
+        );
+    }
+
+    /// The session answers where a line went: into the turn, or behind it because
+    /// the turn could not take it. The dock a line waits in follows the answer, and
+    /// a steered line remembers which turn took it.
+    #[test]
+    fn a_line_waits_in_the_dock_the_session_says_it_went_to() {
+        let mut app = app();
+        app.delivered("steered".to_owned(), &Delivery::Steered(turn_id("t1")));
+        app.delivered("queued".to_owned(), &Delivery::Queued(turn_id("t2")));
+        assert_eq!(waiting(&app), ["steered"]);
+        assert_eq!(app.steering[0].turn, turn_id("t1"));
+        assert_eq!(app.queued, ["queued"]);
+    }
+
+    /// A line leaves the dock when the turn that took it commits a steered message,
+    /// and the message is drawn where the turn read it. The words match first,
+    /// because they are what the dock holds, and the oldest line goes when they
+    /// do not, because the log holds what redaction and hooks left of them.
+    #[test]
+    fn a_committed_steered_message_leaves_the_dock_and_joins_the_transcript() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        app.steered("first".to_owned(), turn_id("t1"));
+        app.steered("second".to_owned(), turn_id("t1"));
+        app.apply(user_message("second", true));
+        assert_eq!(
+            waiting(&app),
+            ["first"],
+            "the same words went, not the oldest"
+        );
+        app.apply(user_message("first, after redaction", true));
+        assert!(
+            waiting(&app).is_empty(),
+            "no words matched, so the oldest went"
+        );
+        assert_eq!(user_blocks(&app), ["second", "first, after redaction"]);
+    }
+
+    /// A steered message belongs to the turn that is running, so a line another
+    /// turn took is not the one it answers, whatever order they were typed in.
+    #[test]
+    fn a_steered_message_does_not_clear_a_line_another_turn_took() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        app.steered("for the next turn".to_owned(), turn_id("t2"));
+        app.apply(user_message("something else", true));
+        assert_eq!(waiting(&app), ["for the next turn"]);
+        assert_eq!(user_blocks(&app), ["something else"]);
+    }
+
+    #[test]
+    fn a_message_that_opens_a_turn_leaves_the_steering_dock_alone() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        app.steered("waiting".to_owned(), turn_id("t1"));
+        app.apply(user_message("a new turn", false));
+        assert_eq!(waiting(&app), ["waiting"]);
+        assert_eq!(user_blocks(&app), ["a new turn"]);
+    }
+
+    /// A `user.message` as the core writes one that carries files: the files
+    /// first, in the order they were sent, then the words.
+    fn user_message_of(content: Vec<ContentPart>, steered: bool) -> StreamItem {
+        event(EventPayload::UserMessage {
+            msg_id: MsgId::from("m3".to_owned()),
+            content,
+            steered,
+        })
+    }
+
+    fn image(name: Option<&str>) -> ContentPart {
+        ContentPart::Image {
+            media_type: "image/png".to_owned(),
+            blob: BlobRef::new("sha256:img"),
+            name: name.map(str::to_owned),
+        }
+    }
+
+    fn document(media_type: &str, name: &str) -> ContentPart {
+        ContentPart::Document {
+            media_type: media_type.to_owned(),
+            blob: BlobRef::new("sha256:doc"),
+            name: name.to_owned(),
+        }
+    }
+
+    fn words(text: &str) -> ContentPart {
+        ContentPart::Text {
+            text: text.to_owned(),
+        }
+    }
+
+    fn attachment(kind: AttachmentKind, name: Option<&str>) -> Attachment {
+        Attachment {
+            kind,
+            name: name.map(str::to_owned),
+        }
+    }
+
+    /// The words and files of every turn the transcript holds, in order.
+    fn turns(app: &App) -> Vec<(&str, &[Attachment])> {
+        app.blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::User {
+                    text, attachments, ..
+                } => Some((text.as_str(), attachments.as_slice())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A live or resumed session shows what was submitted: the turn carries each
+    /// file in the order it was sent, and the words are only the words.
+    #[test]
+    fn a_message_with_files_becomes_a_turn_that_carries_them_in_order() {
+        let message = || {
+            user_message_of(
+                vec![
+                    image(Some("shot.png")),
+                    document("application/pdf", "spec.pdf"),
+                    image(None),
+                    words("compare these"),
+                ],
+                false,
+            )
+        };
+        let expected = [
+            attachment(AttachmentKind::Image, Some("shot.png")),
+            attachment(AttachmentKind::Pdf, Some("spec.pdf")),
+            attachment(AttachmentKind::Image, None),
+        ];
+
+        let mut live = app();
+        live.apply(message());
+        assert_eq!(turns(&live), [("compare these", expected.as_slice())]);
+
+        let mut resumed = self::app();
+        resumed.replay([message()], &[]);
+        assert_eq!(turns(&resumed), [("compare these", expected.as_slice())]);
+    }
+
+    /// Files with no words are still a turn, with or without the empty text part
+    /// a writer may leave after them, so the reply that answers them is not
+    /// drawn over nothing.
+    #[test]
+    fn a_message_of_files_alone_is_still_a_turn() {
+        for content in [
+            vec![image(Some("shot.png"))],
+            vec![image(Some("shot.png")), words("")],
+            vec![image(Some("shot.png")), words("  \n")],
+        ] {
+            let mut app = app();
+            app.apply(user_message_of(content.clone(), false));
+            let turns = turns(&app);
+            assert_eq!(turns.len(), 1, "{content:?}");
+            assert!(turns[0].0.trim().is_empty(), "{content:?}");
+            assert_eq!(
+                turns[0].1,
+                [attachment(AttachmentKind::Image, Some("shot.png"))],
+                "{content:?}"
+            );
+        }
+    }
+
+    /// A message with neither words nor files has nothing to draw, as before, and
+    /// one with words alone is the turn it always was.
+    #[test]
+    fn a_text_only_message_is_unchanged_and_an_empty_one_still_draws_nothing() {
+        let mut app = app();
+        app.apply(user_message("just words", false));
+        app.apply(user_message_of(vec![words("   ")], false));
+        app.apply(user_message_of(Vec::new(), false));
+        assert_eq!(turns(&app), [("just words", [].as_slice())]);
+    }
+
+    /// The log decides what a document is: only a PDF is called one.
+    #[test]
+    fn a_document_that_is_not_a_pdf_is_not_drawn_as_one() {
+        let mut app = app();
+        app.apply(user_message_of(
+            vec![document("text/plain", "notes.txt"), words("read")],
+            false,
+        ));
+        assert_eq!(
+            turns(&app)[0].1,
+            [attachment(AttachmentKind::Document, Some("notes.txt"))]
+        );
+    }
+
+    /// The steering dock matches on the words alone, so a steered message that
+    /// carried files leaves it exactly as one without them does.
+    #[test]
+    fn a_steered_message_with_files_leaves_the_dock_by_its_words() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        app.steered("first".to_owned(), turn_id("t1"));
+        app.steered("second".to_owned(), turn_id("t1"));
+        app.apply(user_message_of(
+            vec![image(Some("shot.png")), words("second")],
+            true,
+        ));
+        assert_eq!(waiting(&app), ["first"], "the same words went");
+        assert_eq!(
+            turns(&app),
+            [(
+                "second",
+                [attachment(AttachmentKind::Image, Some("shot.png"))].as_slice()
+            )]
+        );
+    }
+
+    /// Lines the turn ended without reading are queued by the session as turns of
+    /// their own, ahead of what was already queued, and the dock says so.
+    #[test]
+    fn lines_a_turn_never_read_move_to_the_front_of_the_queue_when_it_ends() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        app.sent("queued before".to_owned());
+        app.steered("never read".to_owned(), turn_id("t1"));
+        app.steered("also never read".to_owned(), turn_id("t1"));
+        finished_turn(&mut app, "t1", TurnReason::Interrupted);
+        assert!(app.steering.is_empty());
+        assert_eq!(
+            app.queued,
+            ["never read", "also never read", "queued before"],
+            "the steered lines run first, in the order they were typed"
+        );
+        assert!(
+            matches!(app.status, Status::Working),
+            "turns are owed, so the surface stays busy until they start"
+        );
+    }
+
+    /// The session may have started the next turn before this surface has read the
+    /// last one's ending, and a line steered into that turn is its own to read.
+    #[test]
+    fn only_the_lines_of_the_turn_that_ended_are_queued() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        app.steered("for the turn ending".to_owned(), turn_id("t1"));
+        app.steered("for the turn already running".to_owned(), turn_id("t2"));
+        finished_turn(&mut app, "t1", TurnReason::Completed);
+        assert_eq!(app.queued, ["for the turn ending"]);
+        assert_eq!(waiting(&app), ["for the turn already running"]);
+    }
+
+    #[test]
+    fn a_turn_that_read_every_steered_line_leaves_nothing_to_requeue() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        app.steered("read".to_owned(), turn_id("t1"));
+        app.apply(user_message("read", true));
+        finished_turn(&mut app, "t1", TurnReason::Completed);
+        assert!(app.steering.is_empty());
+        assert!(app.queued.is_empty());
+        assert!(matches!(app.status, Status::Idle));
+    }
+
+    #[test]
+    fn a_turn_nothing_will_start_is_not_owed_a_steered_line_either() {
+        let mut app = app();
+        app.steered("waiting".to_owned(), turn_id("t1"));
+        app.unreported();
+        assert!(app.steering.is_empty());
     }
 
     #[test]
@@ -5302,6 +6408,7 @@ last line\n",
             system_prompt_sha256: Sha256Hex::new("abc"),
             system_prompt_blob: BlobRef::new("sha256:abc"),
             reasoning_effort: None,
+            forked_from: None,
         }));
         assert!(
             app.committed,
@@ -5492,6 +6599,7 @@ last line\n",
             .map(|at| Block::User {
                 text: format!("line {at}"),
                 ran: true,
+                attachments: Vec::new(),
             })
             .chain(std::iter::once(Block::Reply {
                 text: "done".to_owned(),
@@ -5533,6 +6641,7 @@ last line\n",
         app.blocks.push(Block::User {
             text: "arrived later".to_owned(),
             ran: true,
+            attachments: Vec::new(),
         });
         draw(&mut app);
         let unseen = app.unseen;
@@ -5762,7 +6871,11 @@ last line\n",
         );
         assert_eq!(
             group_summary_stats(&app.blocks, app.status.busy(), app.turn_start, unit),
-            Some((Some(Duration::from_millis(6_576)), 5))
+            Some(Summary {
+                thought: Some(Duration::from_millis(6_576)),
+                commands: 5,
+                skills: 0,
+            })
         );
         assert!(matches!(
             app.blocks.last(),

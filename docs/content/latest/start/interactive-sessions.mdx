@@ -16,7 +16,7 @@ servo
 
 Type a task and press `Enter`. A good first prompt asks for a read-only overview of the project folder, such as where the tests live.
 
-As Servo works, completed commands and their output appear in the transcript according to your `tui.bash_verbosity` setting, and `tui.transcript_verbosity` controls whether consecutive thoughts and working commands fold into one summary row (the default `condensed`) or each draw as a block (`full`). The current action stays visible, and the model's reply streams in until the turn finishes.
+As Servo works, completed commands and their output appear in the transcript according to your `tui.bash_verbosity` setting, and `tui.transcript_verbosity` controls whether consecutive thoughts, working commands, and loaded skills fold into one summary row (the default `condensed`) or each draw as a block (`full`). The current action stays visible, and the model's reply streams in until the turn finishes.
 
 <TuiMock
   cwd="~/projects/todo-api"
@@ -47,7 +47,7 @@ As Servo works, completed commands and their output appear in the transcript acc
 
 ## While a turn runs
 
-You can keep typing while a turn runs. Pressing `Enter` queues your message above the input instead of interrupting the current turn. Queued messages wait until the turn ends.
+You can keep typing while a turn runs. Pressing `Enter` steers your message into the running turn instead of interrupting it: the message waits under `Steering Messages` above the input, and the model reads it at the turn's next step, after the command or reply in progress. In a terminal that reports held modifier keys (kitty, WezTerm, Ghostty and recent iTerm2), the send arrow says `Steer`, and turns to `Queue` in orange while you hold `Ctrl` or `Option`; other terminals show a plain arrow. Press `Ctrl+Enter` (or `Alt+Enter`, `Option+Enter` on macOS, in a terminal that cannot send `Ctrl+Enter`) to queue the message instead, under `Queued Messages`, where it waits until the turn ends and then runs as a turn of its own. Set `tui.submit_while_running` to `"queue"` to swap the two keys.
 
 While the transcript follows the newest output, a streaming block that grows lifts the transcript and leaves the rows above it in place when it folds, so the screen does not bounce. Scroll up to freeze earlier output; scrolling back to the bottom or pressing `Ctrl+End` follows the newest output again.
 
@@ -77,6 +77,16 @@ servo session resume
 ```
 
 Without an ID, this opens the most recent session you started in the current directory; a session a plugin spawned is never picked. Run `servo session ls` to list the session IDs and titles in that directory, spawned sessions included.
+
+## Fork a session
+
+To try a different direction without losing the conversation you have, type `/fork` in the terminal interface. Servo copies the session up to the latest finished turn, opens the copy, and switches to it. `/fork 2` ends the copy at the second turn instead. The original is not changed, and `/resume` with its ID switches back.
+
+A fork is listed in `servo session ls` and the `/resume` picker with `(forked)` after its title, and it resumes like any other session. See [/fork](/reference/slash-commands/fork/) for when it is refused, or [Forking a session](/docs/concepts/sessions/#forking-a-session) for forking from the command line.
+
+## Name a session
+
+A new session is titled from its first message by your `summarizer` model (the default model when none is set), so `servo session ls` shows a few words rather than the whole line. To choose the title yourself, type `/rename <name>`, for example `/rename parser rewrite`. The name replaces the first message in `servo session ls` and the `/resume` picker, and it works while a turn is running. See [/rename](/reference/slash-commands/rename/).
 
 ## Next
 

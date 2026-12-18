@@ -201,6 +201,7 @@ fn used(mut deltas: Vec<ModelDelta>) -> Vec<ModelDelta> {
                 input_tokens: 1234,
                 output_tokens: 5,
                 cached_tokens: None,
+                cache_write_tokens: None,
             };
         }
     }

@@ -1,0 +1,1141 @@
+//! Server definitions: the config shape, its validation, and which file wins.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use serde_json::{Map, Value, json};
+use servo_agent_sdk::{CommandSpec, ConfigScope, PluginConfig};
+use url::Url;
+
+use crate::error::McpError;
+
+/// The longest server name: `mcp-<name>` is a command name, and those stop at 32.
+pub const MAX_NAME_LEN: usize = 28;
+
+/// The most words a server's description may spend on its index line.
+const MAX_DESCRIPTION_WORDS: usize = 60;
+
+/// Headers the transports set themselves, so a config cannot set them.
+const OWNED_HEADERS: &[&str] = &[
+    "accept",
+    "content-type",
+    "mcp-session-id",
+    "mcp-protocol-version",
+    "last-event-id",
+];
+
+/// A value written in config: a plain string, or a reference to a stored secret.
+///
+/// Secret values never live in config. A reference is resolved from the secret
+/// store when the server connects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ValueSource {
+    /// Used as written.
+    Plain(String),
+    /// The name of a stored secret.
+    Secret(String),
+}
+
+impl ValueSource {
+    fn to_json(&self) -> Value {
+        match self {
+            Self::Plain(value) => Value::String(value.clone()),
+            Self::Secret(name) => json!({ "secret": name }),
+        }
+    }
+}
+
+/// A pre-registered OAuth client, for servers that do not register clients themselves.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OAuthConfig {
+    /// The registered client id.
+    pub client_id: Option<String>,
+    /// The name of the stored secret holding the client secret.
+    pub client_secret: Option<String>,
+    /// Scopes to request, in addition to what the server's challenge names.
+    pub scopes: Vec<String>,
+    /// The loopback port the login callback listens on, instead of an ephemeral one.
+    pub callback_port: Option<u16>,
+}
+
+/// How to reach a server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Transport {
+    /// A program Servo starts, speaking MCP on its standard input and output.
+    Stdio {
+        /// The program, resolved on `PATH`.
+        command: String,
+        /// Its arguments, passed unchanged.
+        args: Vec<String>,
+        /// Variables added to its environment.
+        env: BTreeMap<String, ValueSource>,
+    },
+    /// Streamable HTTP.
+    Http {
+        /// The MCP endpoint.
+        url: Url,
+        /// Headers sent with every request.
+        headers: BTreeMap<String, ValueSource>,
+        /// A pre-registered OAuth client, when the server needs one.
+        oauth: Option<OAuthConfig>,
+    },
+    /// The legacy HTTP+SSE transport (protocol 2024-11-05).
+    Sse {
+        /// The SSE stream's URL.
+        url: Url,
+        /// Headers sent with every request.
+        headers: BTreeMap<String, ValueSource>,
+        /// A pre-registered OAuth client, when the server needs one.
+        oauth: Option<OAuthConfig>,
+    },
+}
+
+impl Transport {
+    /// The word config and listings use for the transport: `stdio`, `http`, or `sse`.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Stdio { .. } => "stdio",
+            Self::Http { .. } => "http",
+            Self::Sse { .. } => "sse",
+        }
+    }
+
+    /// The URL of a remote server.
+    #[must_use]
+    pub fn url(&self) -> Option<&Url> {
+        match self {
+            Self::Stdio { .. } => None,
+            Self::Http { url, .. } | Self::Sse { url, .. } => Some(url),
+        }
+    }
+}
+
+/// One configured server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerDef {
+    /// The name, which is also the command's: `mcp-<name>`.
+    pub name: String,
+    /// How to reach it.
+    pub transport: Transport,
+    /// The command's index line, when the config gives one.
+    pub description: Option<String>,
+}
+
+impl ServerDef {
+    /// The command this server is reached through.
+    #[must_use]
+    pub fn command_name(&self) -> String {
+        format!("mcp-{}", self.name)
+    }
+
+    /// The index line for the command.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        self.description.clone().unwrap_or_else(|| {
+            format!(
+                "Call tools on the {0} MCP server; run mcp-{0} to list them.",
+                self.name
+            )
+        })
+    }
+
+    /// The entry as config writes it, for `servo mcp add`.
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        let mut entry = Map::new();
+        match &self.transport {
+            Transport::Stdio { command, args, env } => {
+                entry.insert("command".into(), Value::String(command.clone()));
+                if !args.is_empty() {
+                    entry.insert("args".into(), json!(args));
+                }
+                if !env.is_empty() {
+                    entry.insert("env".into(), sources_json(env));
+                }
+            }
+            Transport::Http {
+                url,
+                headers,
+                oauth,
+            }
+            | Transport::Sse {
+                url,
+                headers,
+                oauth,
+            } => {
+                entry.insert("type".into(), Value::String(self.transport.kind().into()));
+                entry.insert("url".into(), Value::String(url.to_string()));
+                if !headers.is_empty() {
+                    entry.insert("headers".into(), sources_json(headers));
+                }
+                if let Some(oauth) = oauth {
+                    entry.insert("oauth".into(), oauth_json(oauth));
+                }
+            }
+        }
+        if let Some(description) = &self.description {
+            entry.insert("description".into(), Value::String(description.clone()));
+        }
+        Value::Object(entry)
+    }
+}
+
+fn sources_json(sources: &BTreeMap<String, ValueSource>) -> Value {
+    Value::Object(
+        sources
+            .iter()
+            .map(|(key, source)| (key.clone(), source.to_json()))
+            .collect(),
+    )
+}
+
+fn oauth_json(oauth: &OAuthConfig) -> Value {
+    let mut entry = Map::new();
+    if let Some(client_id) = &oauth.client_id {
+        entry.insert("client_id".into(), Value::String(client_id.clone()));
+    }
+    if let Some(secret) = &oauth.client_secret {
+        entry.insert("client_secret".into(), json!({ "secret": secret }));
+    }
+    if !oauth.scopes.is_empty() {
+        entry.insert("scopes".into(), json!(oauth.scopes));
+    }
+    if let Some(port) = oauth.callback_port {
+        entry.insert("callback_port".into(), json!(port));
+    }
+    Value::Object(entry)
+}
+
+/// Whether `name` can be a server's name.
+///
+/// Lower-case words joined by single hyphens, short enough that `mcp-<name>` is a
+/// command name.
+#[must_use]
+pub fn is_valid_name(name: &str) -> bool {
+    name.len() <= MAX_NAME_LEN
+        && CommandSpec::is_valid_name(&format!("mcp-{name}"))
+        && name.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+        && !name.ends_with('-')
+        && !name.contains("--")
+}
+
+/// Whether `name` could be the name of a stored secret, as the store spells them.
+#[must_use]
+pub fn is_valid_secret_name(name: &str) -> bool {
+    (1..=200).contains(&name.len())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'))
+        && !name.starts_with('/')
+        && !name.ends_with('/')
+        && !name.contains("//")
+}
+
+/// Where a problem is, for the message that names it.
+struct Where<'a> {
+    file: &'a str,
+    server: &'a str,
+}
+
+impl Where<'_> {
+    fn error(&self, key: &str, problem: impl std::fmt::Display, hint: &str) -> McpError {
+        let place = if self.file.is_empty() {
+            String::new()
+        } else {
+            format!("{}: ", self.file)
+        };
+        let path = if key.is_empty() {
+            format!("mcp.servers.{}", self.server)
+        } else {
+            format!("mcp.servers.{}.{key}", self.server)
+        };
+        McpError::config(format!("{place}`{path}` {problem}"), hint)
+    }
+}
+
+/// Parse and validate one entry of `mcp.servers`.
+///
+/// `file` is only for the message, and may be empty.
+pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, McpError> {
+    let at = Where { file, server: name };
+    if !is_valid_name(name) {
+        return Err(McpError::config(
+            format!(
+                "{}the mcp server name `{name}` is not usable",
+                if file.is_empty() {
+                    String::new()
+                } else {
+                    format!("{file}: ")
+                }
+            ),
+            format!(
+                "use lower-case words joined by hyphens, at most {MAX_NAME_LEN} characters, such as `github`"
+            ),
+        ));
+    }
+    let Some(entry) = entry.as_object() else {
+        return Err(at.error(
+            "",
+            "must be an object",
+            "write it as `{ \"command\": ... }`",
+        ));
+    };
+    let kind = match entry.get("type") {
+        None => "stdio",
+        Some(Value::String(kind)) if matches!(kind.as_str(), "stdio" | "http" | "sse") => {
+            kind.as_str()
+        }
+        Some(_) => {
+            return Err(at.error(
+                "type",
+                "must be \"stdio\", \"http\", or \"sse\"",
+                "`http` is Streamable HTTP, and `sse` is the older HTTP+SSE transport",
+            ));
+        }
+    };
+    let accepted: &[&str] = match kind {
+        "stdio" => &["type", "command", "args", "env", "description"],
+        _ => &["type", "url", "headers", "oauth", "description"],
+    };
+    for key in entry.keys() {
+        if !accepted.contains(&key.as_str()) {
+            let problem = if is_remote_only(key) && kind == "stdio" {
+                "applies only to `http` and `sse` servers".to_owned()
+            } else if is_stdio_only(key) {
+                "applies only to `stdio` servers".to_owned()
+            } else {
+                "is not a key an mcp server takes".to_owned()
+            };
+            return Err(at.error(
+                key,
+                problem,
+                &format!("a `{kind}` server takes {}", accepted.join(", ")),
+            ));
+        }
+    }
+    let description = match entry.get("description") {
+        None => None,
+        Some(Value::String(text)) if !text.trim().is_empty() => {
+            if text.split_whitespace().count() > MAX_DESCRIPTION_WORDS {
+                return Err(at.error(
+                    "description",
+                    format!("is over {MAX_DESCRIPTION_WORDS} words"),
+                    "it is the command's index line; keep it to one short sentence",
+                ));
+            }
+            Some(text.trim().to_owned())
+        }
+        Some(_) => {
+            return Err(at.error(
+                "description",
+                "must be a non-empty string",
+                "describe in a sentence when to reach for the server",
+            ));
+        }
+    };
+    let transport = match kind {
+        "stdio" => Transport::Stdio {
+            command: required_string(&at, entry, "command")?,
+            args: string_list(&at, entry, "args")?,
+            env: sources(&at, entry, "env", |name| {
+                CommandSpec::is_valid_env_name(name)
+                    .then_some(())
+                    .ok_or("is not a valid environment variable name")
+            })?,
+        },
+        kind => {
+            let url = remote_url(&at, entry)?;
+            let headers = sources(&at, entry, "headers", valid_header_name)?;
+            let oauth = entry
+                .get("oauth")
+                .map(|oauth| parse_oauth(&at, oauth))
+                .transpose()?;
+            if kind == "http" {
+                Transport::Http {
+                    url,
+                    headers,
+                    oauth,
+                }
+            } else {
+                Transport::Sse {
+                    url,
+                    headers,
+                    oauth,
+                }
+            }
+        }
+    };
+    Ok(ServerDef {
+        name: name.to_owned(),
+        transport,
+        description,
+    })
+}
+
+fn is_stdio_only(key: &str) -> bool {
+    matches!(key, "command" | "args" | "env")
+}
+
+fn is_remote_only(key: &str) -> bool {
+    matches!(key, "url" | "headers" | "oauth")
+}
+
+fn required_string(
+    at: &Where<'_>,
+    entry: &Map<String, Value>,
+    key: &str,
+) -> Result<String, McpError> {
+    match entry.get(key) {
+        Some(Value::String(text)) if !text.trim().is_empty() => Ok(text.clone()),
+        Some(_) => Err(at.error(key, "must be a non-empty string", "check its spelling")),
+        None => Err(at.error(key, "is required", &format!("add `{key}` to the entry"))),
+    }
+}
+
+fn string_list(
+    at: &Where<'_>,
+    entry: &Map<String, Value>,
+    key: &str,
+) -> Result<Vec<String>, McpError> {
+    let Some(value) = entry.get(key) else {
+        return Ok(Vec::new());
+    };
+    let items = value
+        .as_array()
+        .ok_or_else(|| at.error(key, "must be an array of strings", "write `[\"a\", \"b\"]`"))?;
+    items
+        .iter()
+        .map(|item| {
+            item.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| at.error(key, "must hold only strings", "quote every item"))
+        })
+        .collect()
+}
+
+fn valid_header_name(name: &str) -> Result<(), &'static str> {
+    if http::HeaderName::from_bytes(name.as_bytes()).is_err() {
+        return Err("is not a valid header name");
+    }
+    if OWNED_HEADERS.contains(&name.to_ascii_lowercase().as_str()) {
+        return Err("is set by the transport and cannot be configured");
+    }
+    Ok(())
+}
+
+/// An object of name to value-or-secret, each name checked by `name_ok`.
+fn sources(
+    at: &Where<'_>,
+    entry: &Map<String, Value>,
+    key: &str,
+    name_ok: impl Fn(&str) -> Result<(), &'static str>,
+) -> Result<BTreeMap<String, ValueSource>, McpError> {
+    let Some(value) = entry.get(key) else {
+        return Ok(BTreeMap::new());
+    };
+    let object = value
+        .as_object()
+        .ok_or_else(|| at.error(key, "must be an object", "map each name to a string"))?;
+    let mut found = BTreeMap::new();
+    for (name, value) in object {
+        let entry_key = format!("{key}.{name}");
+        if let Err(problem) = name_ok(name) {
+            return Err(at.error(&entry_key, problem, "rename it"));
+        }
+        let source = match value {
+            Value::String(text) => ValueSource::Plain(text.clone()),
+            Value::Object(reference) => {
+                ValueSource::Secret(secret_reference(at, &entry_key, reference)?)
+            }
+            _ => {
+                return Err(at.error(
+                    &entry_key,
+                    "must be a string or a secret reference",
+                    "write a string, or `{ \"secret\": \"name\" }`",
+                ));
+            }
+        };
+        found.insert(name.clone(), source);
+    }
+    Ok(found)
+}
+
+fn secret_reference(
+    at: &Where<'_>,
+    key: &str,
+    reference: &Map<String, Value>,
+) -> Result<String, McpError> {
+    let name = match (reference.len(), reference.get("secret")) {
+        (1, Some(Value::String(name))) => name,
+        _ => {
+            return Err(at.error(
+                key,
+                "must be a string or `{ \"secret\": \"name\" }`",
+                "a secret reference has the one key `secret`",
+            ));
+        }
+    };
+    if !is_valid_secret_name(name) {
+        return Err(at.error(
+            key,
+            format!("names the secret `{name}`, which is not a valid secret name"),
+            "secret names are letters, digits, and `. _ / -`, up to 200 characters",
+        ));
+    }
+    Ok(name.clone())
+}
+
+fn remote_url(at: &Where<'_>, entry: &Map<String, Value>) -> Result<Url, McpError> {
+    let text = required_string(at, entry, "url")?;
+    let url = Url::parse(&text).map_err(|error| {
+        at.error(
+            "url",
+            format!("is not a URL: {error}"),
+            "write an absolute http or https URL",
+        )
+    })?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err(at.error(
+            "url",
+            "must be an http or https URL with a host",
+            "write an absolute http or https URL",
+        ));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(at.error(
+            "url",
+            "must not carry a user name or password",
+            "put credentials in `headers` as a secret reference",
+        ));
+    }
+    Ok(url)
+}
+
+fn parse_oauth(at: &Where<'_>, oauth: &Value) -> Result<OAuthConfig, McpError> {
+    let Some(oauth) = oauth.as_object() else {
+        return Err(at.error(
+            "oauth",
+            "must be an object",
+            "write `{ \"client_id\": ... }`",
+        ));
+    };
+    const KEYS: &[&str] = &["client_id", "client_secret", "scopes", "callback_port"];
+    for key in oauth.keys() {
+        if !KEYS.contains(&key.as_str()) {
+            return Err(at.error(
+                &format!("oauth.{key}"),
+                "is not a key `oauth` takes",
+                &format!("`oauth` takes {}", KEYS.join(", ")),
+            ));
+        }
+    }
+    let client_id = match oauth.get("client_id") {
+        None => None,
+        Some(Value::String(id)) if !id.trim().is_empty() => Some(id.clone()),
+        Some(_) => {
+            return Err(at.error(
+                "oauth.client_id",
+                "must be a non-empty string",
+                "use the id the server's operator gave you",
+            ));
+        }
+    };
+    let client_secret = match oauth.get("client_secret") {
+        None => None,
+        Some(Value::Object(reference)) => {
+            Some(secret_reference(at, "oauth.client_secret", reference)?)
+        }
+        Some(_) => {
+            return Err(at.error(
+                "oauth.client_secret",
+                "must be a secret reference",
+                "store the secret with `servo secret set` and write `{ \"secret\": \"name\" }`",
+            ));
+        }
+    };
+    if client_secret.is_some() && client_id.is_none() {
+        return Err(at.error(
+            "oauth.client_secret",
+            "needs `oauth.client_id` beside it",
+            "add the client id the secret belongs to",
+        ));
+    }
+    let scopes = string_list(
+        &Where {
+            file: at.file,
+            server: at.server,
+        },
+        &Map::from_iter([(
+            "oauth.scopes".to_owned(),
+            oauth.get("scopes").cloned().unwrap_or(Value::Null),
+        )])
+        .into_iter()
+        .filter(|(_, value)| !value.is_null())
+        .collect(),
+        "oauth.scopes",
+    )?;
+    let callback_port = match oauth.get("callback_port") {
+        None => None,
+        Some(value) => match value.as_u64().and_then(|port| u16::try_from(port).ok()) {
+            Some(port) if port >= 1024 => Some(port),
+            _ => {
+                return Err(at.error(
+                    "oauth.callback_port",
+                    "must be a port from 1024 to 65535",
+                    "pick a port the server's registered redirect URI allows",
+                ));
+            }
+        },
+    };
+    Ok(OAuthConfig {
+        client_id,
+        client_secret,
+        scopes,
+        callback_port,
+    })
+}
+
+/// A server that is in effect, and where it came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// The definition that won.
+    pub def: ServerDef,
+    /// Whether the winning file is the user's or a project's.
+    pub scope: ConfigScope,
+    /// The winning file. Empty when the settings did not come from a file.
+    pub file: PathBuf,
+}
+
+/// A definition that lost to a nearer file's definition of the same name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shadowed {
+    /// The server name both files define.
+    pub name: String,
+    /// Whether the losing file is the user's or a project's.
+    pub scope: ConfigScope,
+    /// The losing file.
+    pub file: PathBuf,
+    /// The file whose definition is in effect.
+    pub by: PathBuf,
+}
+
+/// Every server in effect, and every definition that lost.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Resolved {
+    /// The servers in effect, by name.
+    pub servers: BTreeMap<String, Entry>,
+    /// The definitions that lost, in the order they were read.
+    pub shadowed: Vec<Shadowed>,
+}
+
+/// Read each file's `mcp` block on its own and apply the precedence: the file
+/// nearest the working directory wins whole, and a project file beats the user's.
+///
+/// Definitions are never merged field by field. Core's merged settings would build a
+/// server that neither file wrote, so only the per-file layers are read; when the
+/// host supplied none (a plugin built by hand in a test), the merged settings stand
+/// in as one user layer.
+pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
+    let stand_in;
+    let layers = if config.layers().is_empty() && !config.settings().is_empty() {
+        stand_in = [servo_agent_sdk::SettingsLayer {
+            scope: ConfigScope::User,
+            file: PathBuf::new(),
+            settings: config.settings().clone(),
+        }];
+        &stand_in[..]
+    } else {
+        config.layers()
+    };
+    let mut resolved = Resolved::default();
+    for layer in layers {
+        let file = layer.file.display().to_string();
+        for key in layer.settings.keys() {
+            if key != "servers" {
+                return Err(McpError::config(
+                    format!(
+                        "{}`mcp.{key}` is not a key the mcp plugin takes",
+                        if file.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{file}: ")
+                        }
+                    ),
+                    "the plugin takes `servers`, an object of servers by name",
+                ));
+            }
+        }
+        let Some(servers) = layer.settings.get("servers") else {
+            continue;
+        };
+        let Some(servers) = servers.as_object() else {
+            return Err(McpError::config(
+                format!(
+                    "{}`mcp.servers` must be an object of servers by name",
+                    if file.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{file}: ")
+                    }
+                ),
+                "write `\"servers\": { \"name\": { ... } }`",
+            ));
+        };
+        for (name, entry) in servers {
+            let def = parse_server(name, entry, &file)?;
+            let entry = Entry {
+                def,
+                scope: layer.scope,
+                file: layer.file.clone(),
+            };
+            if let Some(lost) = resolved.servers.insert(name.clone(), entry) {
+                resolved.shadowed.push(Shadowed {
+                    name: name.clone(),
+                    scope: lost.scope,
+                    file: lost.file,
+                    by: layer.file.clone(),
+                });
+            }
+        }
+    }
+    Ok(resolved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use servo_agent_sdk::SettingsLayer;
+
+    fn parse(entry: Value) -> Result<ServerDef, McpError> {
+        parse_server("github", &entry, "config.json")
+    }
+
+    fn layer(scope: ConfigScope, file: &str, settings: Value) -> SettingsLayer {
+        SettingsLayer {
+            scope,
+            file: file.into(),
+            settings: settings.as_object().cloned().expect("an object"),
+        }
+    }
+
+    fn problem(result: Result<ServerDef, McpError>) -> String {
+        result.expect_err("is refused").problem().to_owned()
+    }
+
+    #[test]
+    fn a_stdio_server_parses_with_args_env_and_a_secret_reference() {
+        let def = parse(json!({
+            "command": "github-mcp-server",
+            "args": ["stdio"],
+            "env": { "TOKEN": { "secret": "github-pat" }, "MODE": "ro" },
+            "description": "GitHub issues and pull requests."
+        }))
+        .expect("parses");
+        assert_eq!(
+            def.transport,
+            Transport::Stdio {
+                command: "github-mcp-server".into(),
+                args: vec!["stdio".into()],
+                env: BTreeMap::from([
+                    ("MODE".into(), ValueSource::Plain("ro".into())),
+                    ("TOKEN".into(), ValueSource::Secret("github-pat".into())),
+                ]),
+            }
+        );
+        assert_eq!(def.summary(), "GitHub issues and pull requests.");
+        assert_eq!(def.command_name(), "mcp-github");
+    }
+
+    #[test]
+    fn a_remote_server_parses_with_headers_and_a_preregistered_oauth_client() {
+        let def = parse(json!({
+            "type": "http",
+            "url": "https://mcp.example.com/mcp",
+            "headers": { "X-Api-Key": { "secret": "key" } },
+            "oauth": {
+                "client_id": "abc",
+                "client_secret": { "secret": "client-secret" },
+                "scopes": ["read", "write"],
+                "callback_port": 8123
+            }
+        }))
+        .expect("parses");
+        let Transport::Http {
+            url,
+            headers,
+            oauth,
+        } = def.transport
+        else {
+            panic!("an http server");
+        };
+        assert_eq!(url.as_str(), "https://mcp.example.com/mcp");
+        assert_eq!(headers["X-Api-Key"], ValueSource::Secret("key".into()));
+        assert_eq!(
+            oauth,
+            Some(OAuthConfig {
+                client_id: Some("abc".into()),
+                client_secret: Some("client-secret".into()),
+                scopes: vec!["read".into(), "write".into()],
+                callback_port: Some(8123),
+            })
+        );
+    }
+
+    #[test]
+    fn an_sse_server_is_a_remote_server_of_its_own_kind() {
+        let def = parse(json!({ "type": "sse", "url": "http://localhost:9000/sse" })).unwrap();
+        assert_eq!(def.transport.kind(), "sse");
+        assert_eq!(
+            def.transport.url().map(Url::as_str),
+            Some("http://localhost:9000/sse")
+        );
+    }
+
+    #[test]
+    fn the_default_summary_names_the_server_and_how_to_list_its_tools() {
+        let def = parse(json!({ "command": "x" })).unwrap();
+        assert_eq!(
+            def.summary(),
+            "Call tools on the github MCP server; run mcp-github to list them."
+        );
+    }
+
+    #[test]
+    fn an_entry_round_trips_through_its_config_form() {
+        for entry in [
+            json!({ "command": "run", "args": ["a"], "env": { "K": "v", "S": { "secret": "s" } }, "description": "d" }),
+            json!({ "type": "http", "url": "https://h.example/mcp", "headers": { "A": "b" } }),
+            json!({ "type": "sse", "url": "https://h.example/sse", "oauth": { "client_id": "i", "scopes": ["x"], "callback_port": 4000 } }),
+        ] {
+            let def = parse(entry.clone()).expect("parses");
+            assert_eq!(parse(def.to_json()).expect("reparses"), def);
+        }
+    }
+
+    #[test]
+    fn names_are_lower_case_words_that_fit_a_command_name() {
+        assert!(is_valid_name("github"));
+        assert!(is_valid_name("my-server2"));
+        assert!(is_valid_name(&"a".repeat(MAX_NAME_LEN)));
+        assert!(!is_valid_name(&"a".repeat(MAX_NAME_LEN + 1)));
+        for bad in ["", "GitHub", "1abc", "a--b", "a-", "-a", "a_b", "a b"] {
+            assert!(!is_valid_name(bad), "{bad:?} is refused");
+        }
+    }
+
+    #[test]
+    fn a_bad_server_name_is_refused_with_the_rule() {
+        let error = parse_server("Bad_Name", &json!({ "command": "x" }), "config.json")
+            .expect_err("refused");
+        assert!(error.problem().contains("`Bad_Name`"));
+        assert!(error.hint().contains("lower-case"));
+    }
+
+    #[test]
+    fn secret_names_follow_the_store_spelling() {
+        assert!(is_valid_secret_name("github-pat"));
+        assert!(is_valid_secret_name("mcp/github"));
+        for bad in ["", "/a", "a/", "a//b", "a b", &"x".repeat(201)] {
+            assert!(!is_valid_secret_name(bad), "{bad:?} is refused");
+        }
+    }
+
+    #[test]
+    fn a_missing_command_is_refused_with_the_key_path() {
+        let message = problem(parse(json!({ "args": [] })));
+        assert!(message.contains("config.json: `mcp.servers.github.command` is required"));
+    }
+
+    #[test]
+    fn a_key_for_the_other_transport_is_refused_by_name() {
+        let message = problem(parse(json!({ "command": "x", "url": "https://h.example" })));
+        assert!(message.contains("`mcp.servers.github.url`"));
+        assert!(message.contains("only to `http` and `sse`"));
+        let message = problem(parse(
+            json!({ "type": "http", "url": "https://h.example", "command": "x" }),
+        ));
+        assert!(message.contains("only to `stdio`"));
+    }
+
+    #[test]
+    fn an_unknown_key_is_refused_and_the_accepted_keys_are_listed() {
+        let error = parse(json!({ "command": "x", "colour": "red" })).expect_err("refused");
+        assert!(error.problem().contains("`mcp.servers.github.colour`"));
+        assert!(error.hint().contains("command, args, env"));
+    }
+
+    #[test]
+    fn an_unknown_transport_type_is_refused() {
+        let message = problem(parse(
+            json!({ "type": "websocket", "url": "https://h.example" }),
+        ));
+        assert!(message.contains("`mcp.servers.github.type`"));
+    }
+
+    #[test]
+    fn a_url_must_be_an_absolute_http_or_https_url_without_credentials() {
+        for (url, expect) in [
+            ("not a url", "is not a URL"),
+            ("ftp://h.example/x", "http or https"),
+            ("https://user:pw@h.example/x", "user name or password"),
+        ] {
+            let message = problem(parse(json!({ "type": "http", "url": url })));
+            assert!(message.contains(expect), "{url}: {message}");
+        }
+    }
+
+    #[test]
+    fn headers_the_transport_owns_are_refused_in_any_case() {
+        for name in [
+            "Accept",
+            "content-type",
+            "Mcp-Session-Id",
+            "MCP-PROTOCOL-VERSION",
+            "Last-Event-Id",
+        ] {
+            let message = problem(parse(json!({
+                "type": "http", "url": "https://h.example", "headers": { name: "x" }
+            })));
+            assert!(
+                message.contains("set by the transport"),
+                "{name}: {message}"
+            );
+        }
+        let message = problem(parse(json!({
+            "type": "http", "url": "https://h.example", "headers": { "bad header": "x" }
+        })));
+        assert!(message.contains("not a valid header name"));
+    }
+
+    #[test]
+    fn an_environment_name_must_be_a_variable_name() {
+        let message = problem(parse(json!({ "command": "x", "env": { "1BAD": "v" } })));
+        assert!(message.contains("`mcp.servers.github.env.1BAD`"));
+    }
+
+    #[test]
+    fn a_value_must_be_a_string_or_a_one_key_secret_reference() {
+        for value in [
+            json!(5),
+            json!({ "secret": "ok", "extra": 1 }),
+            json!({ "nope": "x" }),
+            json!({ "secret": 3 }),
+        ] {
+            let message = problem(parse(json!({ "command": "x", "env": { "K": value } })));
+            assert!(message.contains("string or"), "{message}");
+        }
+        let message = problem(parse(
+            json!({ "command": "x", "env": { "K": { "secret": "bad name" } } }),
+        ));
+        assert!(message.contains("not a valid secret name"));
+    }
+
+    #[test]
+    fn args_must_be_an_array_of_strings() {
+        assert!(
+            problem(parse(json!({ "command": "x", "args": "a" }))).contains("array of strings")
+        );
+        assert!(
+            problem(parse(json!({ "command": "x", "args": ["a", 1] }))).contains("only strings")
+        );
+    }
+
+    #[test]
+    fn a_description_is_one_short_non_empty_string() {
+        assert!(problem(parse(json!({ "command": "x", "description": "" }))).contains("non-empty"));
+        assert!(problem(parse(json!({ "command": "x", "description": 4 }))).contains("non-empty"));
+        let long = "word ".repeat(61);
+        assert!(
+            problem(parse(json!({ "command": "x", "description": long })))
+                .contains("over 60 words")
+        );
+        let ok = "word ".repeat(60);
+        assert!(parse(json!({ "command": "x", "description": ok })).is_ok());
+    }
+
+    #[test]
+    fn an_oauth_block_takes_only_its_keys_and_a_secret_reference_for_the_secret() {
+        let remote =
+            |oauth: Value| json!({ "type": "http", "url": "https://h.example", "oauth": oauth });
+        assert!(
+            problem(parse(remote(json!({ "colour": 1 }))))
+                .contains("`mcp.servers.github.oauth.colour`")
+        );
+        assert!(
+            problem(parse(remote(
+                json!({ "client_id": "a", "client_secret": "plain" })
+            )))
+            .contains("secret reference")
+        );
+        assert!(
+            problem(parse(remote(json!({ "client_secret": { "secret": "s" } }))))
+                .contains("`oauth.client_id`")
+        );
+        assert!(problem(parse(remote(json!({ "client_id": "" })))).contains("non-empty"));
+        assert!(problem(parse(remote(json!(3)))).contains("must be an object"));
+    }
+
+    #[test]
+    fn the_callback_port_is_an_unprivileged_port() {
+        let remote = |port: Value| {
+            json!({
+                "type": "http", "url": "https://h.example", "oauth": { "callback_port": port }
+            })
+        };
+        for bad in [
+            json!(80),
+            json!(1023),
+            json!(70000),
+            json!("8000"),
+            json!(-1),
+        ] {
+            assert!(problem(parse(remote(bad))).contains("1024 to 65535"));
+        }
+        assert!(parse(remote(json!(1024))).is_ok());
+        assert!(parse(remote(json!(65535))).is_ok());
+    }
+
+    #[test]
+    fn the_oauth_scopes_must_be_strings() {
+        let message = problem(parse(json!({
+            "type": "http", "url": "https://h.example", "oauth": { "scopes": [1] }
+        })));
+        assert!(message.contains("only strings"));
+    }
+
+    #[test]
+    fn an_entry_that_is_not_an_object_is_refused() {
+        assert!(problem(parse(json!("github-mcp-server"))).contains("must be an object"));
+    }
+
+    #[test]
+    fn the_nearest_file_wins_whole_and_the_loser_is_reported() {
+        let config = PluginConfig::new(Map::new()).with_layers(vec![
+            layer(
+                ConfigScope::User,
+                "/home/me/.servo/config.json",
+                json!({ "servers": {
+                    "github": { "command": "user-gh", "env": { "A": "1" } },
+                    "only-user": { "command": "u" }
+                } }),
+            ),
+            layer(
+                ConfigScope::Project,
+                "/repo/.servo.json",
+                json!({ "servers": { "github": { "command": "project-gh" } } }),
+            ),
+            layer(
+                ConfigScope::Project,
+                "/repo/pkg/.servo.json",
+                json!({ "servers": { "github": { "command": "nested-gh" } } }),
+            ),
+        ]);
+        let resolved = resolve(&config).expect("resolves");
+        let github = &resolved.servers["github"];
+        assert_eq!(github.file, PathBuf::from("/repo/pkg/.servo.json"));
+        assert_eq!(github.scope, ConfigScope::Project);
+        assert!(
+            matches!(&github.def.transport, Transport::Stdio { command, env, .. }
+            if command == "nested-gh" && env.is_empty()),
+            "no field of an earlier file survives"
+        );
+        assert!(resolved.servers.contains_key("only-user"));
+        assert_eq!(
+            resolved.shadowed,
+            vec![
+                Shadowed {
+                    name: "github".into(),
+                    scope: ConfigScope::User,
+                    file: "/home/me/.servo/config.json".into(),
+                    by: "/repo/.servo.json".into(),
+                },
+                Shadowed {
+                    name: "github".into(),
+                    scope: ConfigScope::Project,
+                    file: "/repo/.servo.json".into(),
+                    by: "/repo/pkg/.servo.json".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_layer_without_servers_adds_nothing() {
+        let config = PluginConfig::new(Map::new()).with_layers(vec![layer(
+            ConfigScope::User,
+            "c.json",
+            json!({}),
+        )]);
+        assert_eq!(resolve(&config).expect("resolves"), Resolved::default());
+    }
+
+    #[test]
+    fn merged_settings_stand_in_as_one_user_layer_when_the_host_gave_no_layers() {
+        let settings = json!({ "servers": { "github": { "command": "x" } } });
+        let config = PluginConfig::new(settings.as_object().cloned().unwrap());
+        let resolved = resolve(&config).expect("resolves");
+        assert_eq!(resolved.servers["github"].scope, ConfigScope::User);
+        assert!(resolved.servers["github"].file.as_os_str().is_empty());
+    }
+
+    #[test]
+    fn no_settings_at_all_is_no_servers() {
+        assert_eq!(
+            resolve(&PluginConfig::default()).unwrap(),
+            Resolved::default()
+        );
+    }
+
+    #[test]
+    fn an_unknown_key_under_mcp_is_refused_naming_the_file() {
+        let config = PluginConfig::new(Map::new()).with_layers(vec![layer(
+            ConfigScope::User,
+            "/home/me/.servo/config.json",
+            json!({ "serverz": {} }),
+        )]);
+        let error = resolve(&config).expect_err("refused");
+        assert!(
+            error
+                .problem()
+                .starts_with("/home/me/.servo/config.json: `mcp.serverz`")
+        );
+    }
+
+    #[test]
+    fn servers_that_is_not_an_object_is_refused() {
+        let config = PluginConfig::new(Map::new()).with_layers(vec![layer(
+            ConfigScope::User,
+            "c.json",
+            json!({ "servers": [] }),
+        )]);
+        assert!(
+            resolve(&config)
+                .unwrap_err()
+                .problem()
+                .contains("object of servers")
+        );
+    }
+
+    #[test]
+    fn an_invalid_entry_in_any_layer_fails_the_whole_resolution() {
+        let config = PluginConfig::new(Map::new()).with_layers(vec![
+            layer(
+                ConfigScope::User,
+                "u.json",
+                json!({ "servers": { "ok": { "command": "x" } } }),
+            ),
+            layer(
+                ConfigScope::Project,
+                "/repo/.servo.json",
+                json!({ "servers": { "bad": {} } }),
+            ),
+        ]);
+        let error = resolve(&config).expect_err("refused");
+        assert!(
+            error
+                .problem()
+                .starts_with("/repo/.servo.json: `mcp.servers.bad.command`")
+        );
+    }
+}

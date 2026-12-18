@@ -1,0 +1,50 @@
+# One turn, then a name: the listing shows the name where the first message
+# was, the session still resumes, and the model's next request is unchanged by
+# the name. A name that is nothing, or no session, is refused with a hint, and
+# a name past the length a title is shown at is cut.
+reply:
+  - text: "the first answer"
+  - assert:
+      body: "first question"
+      body_not: "parser rewrite"
+    text: "the second answer"
+actions:
+  - run: ["run", "first question"]
+  - run: ["session", "rename", "{session}", "parser", "rewrite"]
+  - run: ["session", "ls"]
+  - run: ["run", "--resume={session}", "another way"]
+  - run: ["session", "ls", "--json"]
+  - run: ["session", "rename", "{session}"]
+  - run: ["session", "rename", "{session}", "   "]
+  - run: ["session", "rename", "0000nosuchsession", "a name"]
+  - run: ["session", "rename", "{session}", "a very long name that goes on and on past the length a listing shows a title at"]
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+    - exit: 0
+      stdout_contains:
+        - "Renamed "
+        - " to parser rewrite."
+    - exit: 0
+      stdout_contains:
+        - "parser rewrite"
+    - exit: 0
+      stdout_contains:
+        - "the second answer"
+    - exit: 0
+      stdout_contains:
+        - '"title":"parser rewrite"'
+    - exit: 2
+      stderr_contains:
+        - "session rename needs a name"
+    - exit: 2
+      stderr_contains:
+        - "a name needs at least one character besides spaces"
+        - "give a name of one line"
+    - exit: 2
+      stderr_contains:
+        - "0000nosuchsession"
+    - exit: 0
+      stdout_contains:
+        - "on and on past the length a list…"

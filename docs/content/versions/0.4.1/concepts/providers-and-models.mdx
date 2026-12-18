@@ -1,0 +1,122 @@
+---
+title: Models and Providers
+description: "How Servo connects to a model provider, resolves model names, and handles failures and switches."
+order: 20
+---
+
+Servo does not include a model. It sends each session to a provider you
+configure in your own settings. The built-in `core` plugin registers the
+`chat_completions` provider factory, which speaks OpenAI-compatible Chat
+Completions; plugins can register other `api` factories through `Registry::provider`.
+
+## Provider entries
+
+Choose a name for each provider and put an entry under `providers` in your user
+config:
+
+```jsonc title="~/.servo/config.json"
+{
+  "providers": {
+    "openai": {
+      "api": "chat_completions",
+      "base_url": "https://api.openai.com/v1",
+      "api_key_secret": "provider/openai"
+    },
+    "gateway": {
+      "base_url": "https://gateway.example.com/v1",
+      "api_key_env": "GATEWAY_API_KEY",
+      "headers": { "x-project": "servo" },
+      "extra_body": { "parallel_tool_calls": false },
+      "capabilities": {
+        "reasoning": { "efforts": ["low", "medium", "high"] }
+      },
+      "models": {
+        "gpt-5": { "default_reasoning_effort": "medium" }
+      }
+    }
+  }
+}
+```
+
+The provider name is yours to choose. Names such as `openai`, `github`, and
+`local` are labels for connections and do not select a different client. The
+fields control the request:
+
+- `base_url` is the endpoint root, including its API prefix. Servo appends the Chat Completions path to it.
+- `api_key_env` names the environment variable that holds the key; `api_key_secret` names a logical secret stored through `servo secret`, defaulting to `provider/<name>` when neither key source is set. Setting both is an error, and never put the key itself in config.
+- `api` is optional and defaults to `chat_completions`. After plugins load, every configured provider's `api` must match an enabled provider factory; an unknown id fails with a hint naming the registered ids.
+- `headers` and `extra_body` add fields to every request for gateways and proxies. Setting an encoder header such as `authorization` or `content-type` is an error. A canonical reasoning effort overrides `extra_body.reasoning_effort` and request params; when no effort is set, any configured `reasoning_effort` is removed from the body.
+- `capabilities.reasoning.efforts` declares the reasoning levels the endpoint accepts, and `models.<id>` sets a per-model `default_reasoning_effort` or overrides the declared levels. These keys are user-only.
+
+You can use [secrets](/docs/concepts/secrets/) to store provider API keys in the
+OS keychain instead of putting them in config or an environment variable. Store
+the key, then reference its name from `api_key_secret`:
+
+```sh
+servo secret set provider/openai
+```
+
+When neither `api_key_env` nor `api_key_secret` is set, Servo uses the secret
+`provider/<name>`, so `provider/openai` is the default for a provider named
+`openai`. The [`servo secret`](/reference/commands/secret/) command manages
+stored entries.
+
+Every explicit model role is validated at startup, including its provider,
+endpoint, and credential source. Every configured provider's `api` is validated
+against the enabled plugin registrations, even one you do not select. `SERVO_BASE_URL` and
+`SERVO_API_KEY_ENV` override the resolved provider's `base_url` and key source
+for a run; `SERVO_API_KEY_ENV` always names an environment variable. The
+[config.json reference](/reference/configuration/config-json/) lists every
+provider field.
+
+## Reasoning effort
+
+Reasoning levels are free-form single tokens declared in user config under
+`providers.<name>.capabilities.reasoning.efforts` or per model under
+`providers.<name>.models.<id>.capabilities.reasoning.efforts`. A model's
+declaration overrides the provider's even when empty. Servo never sniffs
+endpoint capabilities, so an undeclared model supports no levels and refuses any
+effort choice.
+
+The session asks for a level in this order: an explicit override from `servo run
+--effort` / `--thinking` or the TUI `/effort` command, then the model's
+`default_reasoning_effort`, then none. The encoder writes the canonical effort to
+the request body. Before the session or request is built, the level is checked
+against the model's declared levels and the selected encoder; an undeclared
+level is refused, names the supported levels, and changes nothing.
+
+The TUI status row follows this model+effort ordering. Levels set with the TUI
+`/effort` command are remembered per provider and model, so switching with
+`/model` restores the level that model remembers and otherwise applies its
+configured default.
+
+## Failures and retries
+
+A request can fail because of network trouble, an HTTP error, or a stream that
+stops early. Servo records each failed attempt with its error kind, status, and
+message. Retries add `model.retry` events with the attempt number and delay, so
+every attempt stays in the record.
+
+If the model still fails, the turn ends with an error. The session remains valid
+and can be inspected or resumed. The failed turn and every retry stay in its
+history.
+
+## Switching models
+
+`/model` shows the model and switches it between turns while keeping the
+conversation. A running turn has to finish or be interrupted first. Servo
+records the change, and later requests use the new model while the earlier
+conversation stays in the session. Each provider and model remembers the
+reasoning-effort level set for it: the switch restores that model's remembered
+level when it declares the level, and otherwise uses its configured default.
+
+<Callout type="warning" label="Switching models causes a cache loss">
+When switching between models, you will incur the cost of a cache loss due to the entire session needing to be
+sent to the model being switched to.
+</Callout>
+
+## Where to go next
+
+- [Set up a provider](/docs/setup-provider/) configures and checks your first connection.
+- [Sessions](/docs/concepts/sessions/) explains how turns and model changes are stored.
+- [config.json reference](/reference/configuration/config-json/) covers every provider and model key.
