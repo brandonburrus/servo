@@ -1438,6 +1438,47 @@ mod tests {
         );
     }
 
+    /// Pins an approximation, not an ideal (ADR-0021, Consequences). The blame is
+    /// by an open `command.invoked` with the call's id, not by what the command
+    /// is, so a hosted command that never delegated, here `hello`, is blamed on an
+    /// older session below that the kill left interrupted, stopped or unsettled,
+    /// and the call's own "may have finished" is dropped. Refining it means
+    /// recording the call on `child.spawned`, which is a protocol change: when that
+    /// lands, this test is the one to change on purpose.
+    #[test]
+    fn a_hosted_command_that_did_not_delegate_is_still_blamed_on_older_sessions_below_it() {
+        let mut events = inside_a_hosted_command();
+        events[3] = committed(
+            4,
+            EventPayload::CommandInvoked {
+                call_id: Some(CallId::from("call_a")),
+                invocation_id: InvocationId::from("inv_1"),
+                name: "hello".to_owned(),
+                argv: Vec::new(),
+            },
+        );
+        let unblamed = note_with(&events, Some(Leftover::Ended), &[]);
+        assert!(unblamed.contains("may have finished"), "{unblamed}");
+
+        let older = [left_stopped("c1")];
+        let blamed = note_with(&events, Some(Leftover::Ended), &older);
+
+        assert_eq!(blamed, STOPPED);
+        assert!(!blamed.contains("may have finished"), "{blamed}");
+        let interrupted = note_with(&events, Some(Leftover::Ended), &[child("c1")]);
+        assert_eq!(interrupted, CLOSED, "an interrupted session is blamed too");
+        let unsettled = Descendant {
+            interrupted: false,
+            unsettled: true,
+            ..child("c1")
+        };
+        assert_eq!(
+            note_with(&events, Some(Leftover::Ended), &[unsettled]),
+            UNKNOWN,
+            "so is one that could not be settled"
+        );
+    }
+
     /// The command has to be the running call's: one another call hosted, or one
     /// that had already ended, is not what the shell was waiting on.
     #[test]

@@ -57,6 +57,10 @@ expect:
     - exit: 0                     # a signal death is reported as 128 + signal
       stdout_contains: ["the answer"]
       stderr_contains: ["- Print a line"]
+      quiet: beats.txt            # the same, checked as soon as THIS process has
+                                  # exited, before the next one starts: for a
+                                  # command that a later process would stop, so
+                                  # it shows this one stopped it
   events:                         # in order, in the `--json` stream
     - type: turn.started
     - type: turn.finished

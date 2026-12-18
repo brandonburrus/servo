@@ -199,6 +199,11 @@ fn a_resume_settles_every_level_below_it_not_only_the_child() {
 }
 
 #[test]
+fn a_resume_that_cannot_load_its_config_has_already_stopped_what_a_child_left_running() {
+    common::run("child-crash-bad-config");
+}
+
+#[test]
 fn the_version_prints_without_a_workspace_or_a_reachable_endpoint() {
     common::run("version");
 }

@@ -39,19 +39,33 @@ pub fn run(name: &str) {
     let mock = Mock::start(scenario.reply);
 
     let mut finished = Vec::new();
-    for action in &scenario.actions {
+    let mut problems = Vec::new();
+    for (index, action) in scenario.actions.iter().enumerate() {
         finished.push(spawn(action, scratch.path(), &mock));
+        // Before the next process starts, which may be the one that stops it.
+        if let Some(name) = scenario
+            .expect
+            .processes
+            .get(index)
+            .and_then(|process| process.quiet.as_ref())
+        {
+            problems.extend(check_quiet(
+                scratch.path(),
+                name,
+                &format!("process {} exited", index + 1),
+            ));
+        }
     }
     let failures = mock.failures();
     let requests = mock.requests().len();
 
-    let problems = check(
+    problems.extend(check(
         &scenario.expect,
         &finished,
         &failures,
         requests,
         scratch.path(),
-    );
+    ));
     if !problems.is_empty() {
         let report: String = problems
             .iter()
@@ -329,7 +343,7 @@ fn check(
     let mut problems: Vec<String> = failures.to_vec();
 
     if let Some(name) = &expect.quiet {
-        problems.extend(check_quiet(cwd, name));
+        problems.extend(check_quiet(cwd, name, "every process exited"));
     }
     problems.extend(check_session_logs(cwd, &expect.session_log_absent));
 
@@ -421,8 +435,8 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Nothing is writing to `name` any more.
-fn check_quiet(cwd: &Path, name: &str) -> Vec<String> {
+/// Nothing is writing to `name` any more, as of `since`.
+fn check_quiet(cwd: &Path, name: &str, since: &str) -> Vec<String> {
     let path = cwd.join(name);
     let before = match std::fs::metadata(&path) {
         Ok(meta) => meta.len(),
@@ -438,7 +452,7 @@ fn check_quiet(cwd: &Path, name: &str) -> Vec<String> {
         return Vec::new();
     }
     vec![format!(
-        "`{name}` grew from {before} to {after} bytes after every process exited, so a command that outlived its process is still running"
+        "`{name}` grew from {before} to {after} bytes after {since}, so a command that outlived its process is still running"
     )]
 }
 

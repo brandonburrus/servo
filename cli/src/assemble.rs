@@ -1903,6 +1903,41 @@ pub(crate) mod tests {
         assert_eq!(bottom.reaped, [Reaped::Stopped { pid: 6 }]);
     }
 
+    /// A session whose log will not read has nothing to repair, so the resume gives
+    /// its lock back at once instead of holding a session it can never close until
+    /// the resume ends. What can be read below it is still held for its repair.
+    #[test]
+    fn a_session_whose_log_cannot_be_read_is_let_go_at_once() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+        let grandchild = logged(&store, Some(&child), vec![turn_started()]);
+        link(&store, &child, &grandchild);
+        let log = store
+            .dir(&child)
+            .expect("a path")
+            .join(servo_agent_core::EVENTS_FILE);
+        let mut written = fs::read(&log).expect("the log");
+        written.extend_from_slice(b"{\"seq\":99,\"type\":\"not.an.event\"}\n");
+        fs::write(&log, written).expect("corrupt it");
+
+        let below = settle_below(&store, &root, &mut Vec::new());
+
+        assert!(
+            store.lock_only(&child).is_ok(),
+            "nothing is left to repair in it, so another process may take it"
+        );
+        assert!(
+            matches!(
+                store.lock_only(&grandchild),
+                Err(StoreError::SessionLocked { .. })
+            ),
+            "what can be read below it is held until it is closed"
+        );
+        drop(below);
+    }
+
     /// Whoever settled a session holds it until the resume has written what it
     /// found; a second resume in the meantime is told so.
     #[test]
@@ -2020,6 +2055,41 @@ pub(crate) mod tests {
         assert!(below.unlisted, "not claimed settled");
         assert_eq!(recovery.len(), 1, "{recovery:?}");
         assert!(recovery[0].contains("255"), "{recovery:?}");
+    }
+
+    /// A session whose own commands were stopped and whose log was read is still
+    /// not settled when the sessions it started cannot be looked for: it is the
+    /// one that has to say so, because the pass above it listed it without trouble.
+    #[test]
+    fn a_session_whose_children_could_not_be_looked_for_is_not_called_settled() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+        let grandchild = logged(&store, Some(&child), vec![turn_started()]);
+        link(&store, &child, &grandchild);
+
+        // The child sits at the deepest level, which cannot start a child, so
+        // its log naming one is as far as the pass goes.
+        let mut recovery = Vec::new();
+        let below = super::walk(
+            &store,
+            &root,
+            super::DEEPEST,
+            &mut std::collections::BTreeSet::new(),
+            &mut recovery,
+        );
+
+        assert!(!below.unlisted, "the root's own children were listed");
+        let [node] = &below.nodes[..] else {
+            panic!("the child is still reported: {}", below.nodes.len());
+        };
+        assert!(node.interrupted, "its own log was read");
+        assert!(node.open.is_some(), "and is held for the repair");
+        assert!(node.children.is_empty(), "what it names is not followed");
+        assert!(node.unsettled, "what that left running is not known");
+        assert_eq!(recovery.len(), 1, "{recovery:?}");
+        assert!(recovery[0].contains(child.as_str()), "{recovery:?}");
     }
 
     /// Once the resumed session has said what it found, the log of the session

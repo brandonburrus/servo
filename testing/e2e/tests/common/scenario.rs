@@ -244,6 +244,12 @@ pub struct ProcessExpect {
     /// a value that did not reach stdout.
     #[serde(default)]
     pub stderr_absent: Vec<String>,
+    /// A file under the scratch directory that must have stopped changing once
+    /// this process exited, checked before the next one starts. `Expect::quiet`
+    /// only holds at the end, where a later process may be what stopped the
+    /// command, so this is the one that shows a process stopped it itself.
+    #[serde(default)]
+    pub quiet: Option<String>,
 }
 
 /// One event the log must carry.
