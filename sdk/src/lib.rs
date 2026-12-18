@@ -52,7 +52,7 @@ pub use admin::{
 pub use command::{Command, CommandIo, CommandSpec, Invocation};
 pub use context::{
     ContextEntry, ContextInfo, ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy,
-    IDENTITY_CONTEXT_POLICY_ID, IdentityContextPolicy, pinned_ids, removed_ids,
+    IDENTITY_CONTEXT_POLICY_ID, IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
 };
 pub use error::{Error, Result};
 pub use executor::{

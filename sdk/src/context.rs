@@ -232,6 +232,46 @@ impl ContextEdit {
     }
 }
 
+/// A summary the model is still shown, and the messages it stands in for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Summary {
+    /// The messages this summary replaces now: those no later edit has taken over.
+    pub ids: Vec<MsgId>,
+    /// What the summary says.
+    pub text: String,
+}
+
+/// The summaries still in force, in the order they were committed.
+///
+/// A later summary over the same messages supersedes an earlier one, so a summary
+/// whose every message has been taken over is gone, and one that kept only some of
+/// its messages lists just those.
+#[must_use]
+pub fn summaries(edits: &[ContextEdit]) -> Vec<Summary> {
+    let fates = fates(edits);
+    edits
+        .iter()
+        .enumerate()
+        .filter_map(|(index, edit)| {
+            let text = edit
+                .text
+                .as_ref()
+                .filter(|_| edit.op == ContextOp::Summarize)?;
+            let mut ids: Vec<MsgId> = Vec::new();
+            for id in &edit.msg_ids {
+                let held = matches!(fates.get(id), Some(Fate::Summarized(by)) if *by == index);
+                if held && !ids.contains(id) {
+                    ids.push(id.clone());
+                }
+            }
+            (!ids.is_empty()).then(|| Summary {
+                ids,
+                text: text.clone(),
+            })
+        })
+        .collect()
+}
+
 /// The messages the edits take out of the model's view, by a drop or a summary.
 #[must_use]
 pub fn removed_ids(edits: &[ContextEdit]) -> BTreeSet<MsgId> {
@@ -440,6 +480,76 @@ mod tests {
         ];
         assert_eq!(removed_ids(&edits), [id(1), id(2)].into_iter().collect());
         assert!(removed_ids(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_summaries_in_force_are_those_no_later_edit_has_taken_over() {
+        let edits = vec![
+            ContextEdit::summarize(vec![id(1), id(2)], "first"),
+            ContextEdit::summarize(vec![id(3)], "second"),
+            // Takes over the first summary's messages and one more.
+            ContextEdit::summarize(vec![id(1), id(2), id(4)], "third"),
+            ContextEdit::drop_messages(vec![id(3)]),
+        ];
+
+        assert_eq!(
+            summaries(&edits),
+            [Summary {
+                ids: vec![id(1), id(2), id(4)],
+                text: "third".to_owned()
+            }],
+            "the first was superseded and the second's message was dropped"
+        );
+
+        let partial = vec![
+            ContextEdit::summarize(vec![id(1), id(2)], "first"),
+            ContextEdit::summarize(vec![id(2)], "second"),
+        ];
+        assert_eq!(
+            summaries(&partial),
+            [
+                Summary {
+                    ids: vec![id(1)],
+                    text: "first".to_owned()
+                },
+                Summary {
+                    ids: vec![id(2)],
+                    text: "second".to_owned()
+                },
+            ]
+        );
+        assert!(summaries(&[]).is_empty());
+    }
+
+    /// The compaction design rests on this: one summarize edit over the old
+    /// messages and the new ones leaves a single summary in the view.
+    #[test]
+    fn a_summary_over_the_old_and_the_new_messages_is_the_only_one_shown() {
+        let merged = view(vec![
+            ContextEdit::summarize(vec![id(1), id(2)], "first"),
+            ContextEdit::summarize(vec![id(1), id(2), id(3)], "merged"),
+        ]);
+        assert_eq!(merged, ["[summary of earlier context]\nmerged", "a2"]);
+    }
+
+    /// A message pinned after it was summarized keeps the summary it was already
+    /// under: the merge leaves a pinned message out of its ids, so the old summary
+    /// is still shown for it beside the new one.
+    #[test]
+    fn a_message_pinned_under_an_old_summary_stays_under_it_when_the_rest_is_merged() {
+        let merged = view(vec![
+            ContextEdit::summarize(vec![id(1), id(2)], "first"),
+            ContextEdit::pin(vec![id(2)]),
+            ContextEdit::summarize(vec![id(1), id(2), id(3)], "merged"),
+        ]);
+        assert_eq!(
+            merged,
+            [
+                "[summary of earlier context]\nmerged",
+                "[summary of earlier context]\nfirst",
+                "a2"
+            ]
+        );
     }
 
     #[test]
