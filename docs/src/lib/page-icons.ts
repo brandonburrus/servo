@@ -43,6 +43,7 @@ export const pageIcons: Record<string, IconName> = {
   'reference/built-in-plugins': 'package',
   'reference/built-in-plugins/core': 'cog',
   'reference/built-in-plugins/headless': 'terminal',
+  'reference/built-in-plugins/context': 'gallery-vertical-end',
   'reference/built-in-plugins/compaction': 'arrows-to-axis-dashed-horizontal',
   'reference/built-in-plugins/secrets': 'key-round',
   'reference/built-in-plugins/tui': 'square-terminal',
