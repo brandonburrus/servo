@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-18
+
+### Added
+
+- Approve a rerun of a command the sandbox refused. When a command fails
+  because the sandbox refused something, the terminal interface asks what to do
+  and lists what was refused: `Deny` (selected first), `Allow once` with only the
+  named access added, or `Run once without the sandbox`. The whole command runs
+  again at most once, and an approval never carries over to a later command. The
+  narrow choice is not offered for protected paths, Git directories, file reads,
+  or deny rules. Detection reads macOS sandbox refusals from the system log; when
+  that is unavailable, Servo warns with code `sandbox.audit` and offers no
+  rerun.
+- Choose how runs with nobody to ask answer that question with
+  `permissions.approval.headless` (`never` by default, or `always`) or
+  `servo run --approve never|always`. `always` reruns once with the narrow grant
+  and never unsandboxed. The setting is user-only, and `--approve always` is
+  refused from a `bash` tool call.
+- `/permissions` shows who is asked, the headless policy, and every rerun the
+  session was allowed.
+- A sandboxed command in a linked Git worktree can commit: Servo allows writes
+  to the worktree's own Git directory and the repository's `objects`, `refs`,
+  `logs`, and `packed-refs`. Other worktrees' configuration and pointers stay
+  protected, so `git worktree add`, `git worktree remove`, and `git gc` in a
+  linked worktree are refused and need an unsandboxed rerun.
+
+### Changed
+
+- **Breaking:** session event logs that record approvals cannot be opened by
+  earlier versions.
+- `sandbox.network.mode = "open"` now allows host name lookups.
+- `servo run` shows `warning: sandbox denied: …` when a command fails on a
+  refusal, and then whether it is rerun.
+
+### Fixed
+
+- `/help` no longer splits a command's usage across table columns when it
+  contains a `|`, as `/plugin` does.
+
 ## [0.4.0] - 2026-12-18
 
 ### Added
@@ -226,7 +265,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/brandonburrus/servo/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/brandonburrus/servo/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/brandonburrus/servo/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/brandonburrus/servo/compare/v0.2.0...v0.2.1
