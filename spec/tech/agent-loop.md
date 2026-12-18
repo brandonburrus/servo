@@ -39,6 +39,8 @@ flowchart TB
 
 - Each session is a tokio task owning its state; the session actor (`core/src/actor.rs`). All mutation goes through its mailbox (`send`, `ask`, `interrupt`, `set_model`, `end`). The task owns the `Session` for as long as any handle on it exists, which is what lets a handle be `Send + Sync` without a mutex over a session the running turn is inside of.
   - A `send` while a turn runs queues and returns, so a person can type ahead; the queue drains one turn at a time.
+  - A `steer` while a turn runs delivers the input to that turn instead of queueing it, and answers `Delivery::Steered` with the turn's id. The turn owns an inbox that is open from the moment the task picks it up until it decides its last reply; the task offers the input to it, and an inbox that is shut hands the input back, so the same call answers `Delivery::Queued` with a turn of its own. A `steer` on an idle session is that second case. The two answers are one atomic decision rather than a check followed by a send, so there is no moment at which an accepted input is never read.
+  - Input accepted by a turn that ends before reading it, because it was interrupted, failed, or stopped, is not lost: the task takes what is left in the inbox and queues it as turns of its own, in the order it arrived and ahead of the turns queued behind the one that ended. They are counted before the ending turn's count is released, so a `wait_idle` is never told the session is idle between the two. A close drops them with the rest of the queue.
   - `set_model` waits for the turn to end, because switching mid-turn would change the model under a request already sent.
   - An `ask` is answered by the turn it starts: its answer when the turn finished, its error when it did not. A turn that failed after the model had already said something is a failed turn, so the text it stopped at is not handed back as an answer the asker could take for one.
   - `interrupt` cancels the turn in flight and is a no-op when nothing is running, so a cancel key lands the same way whatever the session was doing.
@@ -73,6 +75,12 @@ on user input:
   emit user.message
   emit turn.started
   turn:
+    deliver steered input, one message at a time, in arrival order:
+      hooks.user_message(&mut input)  -> Continue | Stop(reason)
+        (Stop commits nothing for that input and ends the turn stopped; what waited
+         behind it stays in the inbox for the task to queue. A cancel that lands
+         while the hooks run puts the input back as typed instead of committing it)
+      emit user.message{steered: true}
     messages = context_policy.view(conversation)
     req = ModelRequest{ system_prompt, messages, tools:[bash], params,
                         reasoning_effort: Option<ReasoningEffort> }
@@ -83,10 +91,16 @@ on user input:
     resp = retry(provider.send(wire)) streaming deltas to broadcast (not persisted;
       a delta is text, a reasoning step, or a tool call being written — a surface
       draws all three so a turn that has produced nothing yet is still moving)
+    last = resp.tool_calls is empty and the steering inbox could be closed empty
+      (decided before the reply is committed, so that committing it is what makes it
+       the last: an input offered after this point queues as a turn of its own, and
+       one accepted before it keeps the turn going. A reply with calls is never last.)
     hooks.model_response(&resp)     (read-only, before the reply is committed)
     emit model.response{text, reasoning?, tool_calls, usage, raw_blob}
     (a reply that breaks off commits the text it did produce, then fails the turn)
-    if resp.tool_calls is empty: emit turn.finished(completed); return
+    if resp.tool_calls is empty:
+      if last: emit turn.finished(completed); return
+      goto turn    (the steered input accepted before the decision is answered in this turn)
     for call in resp.tool_calls (sequential, in order):
       args = parse(call)          -> on error: tool result "invalid arguments: …"
       hooks.tool_before(&mut call) -> Continue | Deny(reason)

@@ -5,7 +5,7 @@
 //! again with the results in the transcript. Nothing here branches on the model,
 //! the provider, or the frontend, and nothing runs a loop of its own.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -30,7 +30,7 @@ mod escalation;
 pub(crate) use escalation::Approvals;
 
 use crate::child::{ModelSelector, ReasoningSelector, SharedContext};
-use crate::config::ReasoningProfile;
+use crate::config::{CacheMode, ReasoningProfile};
 use crate::dispatch::{CallScope, Dispatcher};
 use crate::events::{Emitter, SinkError};
 use crate::fold::{fold, tool_result_text};
@@ -40,6 +40,7 @@ use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::Prompt;
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{Outcome, OutputTap, Shell, ShellCall, Stop};
+use crate::steer::Steering;
 
 /// The version of the `events.jsonl` shape this core writes.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -114,6 +115,17 @@ pub trait Providers: Send + Sync + fmt::Debug {
         let (provider, choice, reasoning) = self.resolve(spec)?;
         let values = self.redaction_values(spec);
         Ok((provider, choice, reasoning, values))
+    }
+
+    /// The provider the summarizer role asks: `model.summarizer`, which is the
+    /// default model when none is set.
+    ///
+    /// A host that has no roles has no summarizer, so the default refuses, and a
+    /// session built on one is never titled.
+    fn resolve_summarizer(&self) -> Result<ResolvedProvider> {
+        Err(Error::Invalid(
+            "this host has no summarizer role".to_owned(),
+        ))
     }
 }
 
@@ -528,8 +540,17 @@ pub struct Session {
     /// Whether the last reply ended at the output token limit, which a caller
     /// waiting for the whole answer needs to know.
     last_reply_truncated: bool,
+    /// The user messages that were steered into a turn rather than opening one,
+    /// which the log says and the transcript does not.
+    steered: BTreeSet<MsgId>,
     /// The host's explicit reload entry point, when one was installed.
     refresher: Option<Arc<dyn SessionRefresher>>,
+    /// Whether the first message of this session is sent to the summarizer for a
+    /// title. See [`Session::set_auto_title`].
+    auto_title: bool,
+    /// Input steered into the turn that is running, left by the task that drives
+    /// this session and read by the turn at its next round boundary.
+    steering: Steering,
 }
 
 impl fmt::Debug for Session {
@@ -588,7 +609,10 @@ impl Session {
             last_input_tokens: None,
             tools_disabled: false,
             last_reply_truncated: false,
+            steered: BTreeSet::new(),
             refresher: None,
+            auto_title: false,
+            steering: Steering::default(),
         }
     }
 
@@ -682,6 +706,17 @@ impl Session {
                 reasoning_by_model.remove(&current_key);
             }
         }
+        let cache_note = (settings.reasoning.caching != CacheMode::None)
+            .then(|| {
+                resume_cache_causes(
+                    &log.events,
+                    recorded.as_ref(),
+                    &prompt_sha256,
+                    &settings.api,
+                    provider.encoder_version(),
+                )
+            })
+            .and_then(|causes| cache_reset_note(&causes));
         emitter.commit(EventPayload::SessionResumed {
             recovered_events: recovery.last_seq + recovery.repair.len() as u64,
             dropped_bytes,
@@ -695,6 +730,12 @@ impl Session {
         if retained != after_resume || withdrawn {
             emitter.commit(EventPayload::ReasoningChanged {
                 reasoning_effort: retained,
+            });
+        }
+        if let Some(message) = cache_note {
+            emitter.commit(EventPayload::Warning {
+                code: "prompt_cache".to_owned(),
+                message,
             });
         }
 
@@ -716,6 +757,19 @@ impl Session {
                     .cloned()
                     .map(servo_agent_sdk::Event::transient),
             )
+            .collect();
+        // Which messages were steered into a turn is the log's to say: the folded
+        // transcript keeps them as the user messages they are.
+        let steered: BTreeSet<MsgId> = repaired
+            .iter()
+            .filter_map(|event| match &event.payload {
+                EventPayload::UserMessage {
+                    msg_id,
+                    steered: true,
+                    ..
+                } => Some(msg_id.clone()),
+                _ => None,
+            })
             .collect();
         let snapshot = fold(repaired);
 
@@ -748,8 +802,12 @@ impl Session {
             last_input_tokens: None,
             tools_disabled: false,
             last_reply_truncated: false,
+            steered: BTreeSet::new(),
             refresher: None,
+            auto_title: false,
+            steering: Steering::default(),
         };
+        session.steered = steered;
         for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
             match id {
                 Some(id) => {
@@ -975,6 +1033,7 @@ impl Session {
                 last_input_tokens: self.last_input_tokens,
                 limit: self.settings.reasoning.context_window,
                 edits: Vec::new(),
+                prompt_cache: self.settings.reasoning.caching != CacheMode::None,
             });
         }
     }
@@ -1020,6 +1079,7 @@ impl Session {
                 id: id.clone(),
                 role,
                 bytes,
+                steered: self.steered.contains(id),
             });
         }
         entries
@@ -1170,8 +1230,58 @@ impl Session {
         self.approvals = Arc::new(Approvals::new(report));
     }
 
+    /// Title this session from its first message.
+    ///
+    /// When on, the first message of a session that starts from nothing is sent
+    /// to the summarizer role, which answers with a few words, and the answer is
+    /// committed as a generated `session.renamed`. The request runs beside the
+    /// turn and never waits for it or holds it up, and it is best effort: a model
+    /// that cannot be reached, or answers with nothing, leaves the first line of
+    /// the message as the title. A resumed or forked session already has a
+    /// transcript, so it is never titled again, and a person's own name is never
+    /// replaced by it.
+    ///
+    /// Off for a session that is not built from a host with a summarizer role.
+    pub fn set_auto_title(&mut self, on: bool) {
+        self.auto_title = on;
+    }
+
+    /// Start the title request for the first message, once, without waiting for
+    /// it.
+    fn title_from(&mut self, prompt: &str) {
+        if !std::mem::take(&mut self.auto_title) || self.settings.depth > 0 {
+            return;
+        }
+        let Some(providers) = self.settings.providers.clone() else {
+            return;
+        };
+        let emitter = self.emitter.clone();
+        let identity = self.identity.clone();
+        let prompt = prompt.to_owned();
+        tokio::spawn(async move {
+            // A title that cannot be had is not an event: the session is fine and
+            // the first line of its first message is still its title.
+            let Ok(title) = crate::titler::generate(&*providers, &prompt).await else {
+                return;
+            };
+            // The record that names the session is in the log before a name can
+            // follow it, and a session that has ended takes no more.
+            if identity.written() && emitter.failure().is_none() {
+                emitter.commit(EventPayload::SessionRenamed {
+                    title,
+                    generated: true,
+                });
+            }
+        });
+    }
+
     pub(crate) fn approvals(&self) -> Arc<Approvals> {
         Arc::clone(&self.approvals)
+    }
+
+    /// Where the task that drives this session leaves input for the running turn.
+    pub(crate) fn steering(&self) -> Steering {
+        self.steering.clone()
     }
 
     /// Install the host's redaction boundary.
@@ -1342,6 +1452,17 @@ impl Session {
             self.settings.dispatcher.clone_from(&fresh);
         }
         let before = self.info();
+        // What this reload does to the provider's prompt cache is decided by what
+        // it replaces, so it is read before the replacement.
+        let mut cache_causes = Vec::new();
+        if self.prompt_sha256 != prompt_sha256 {
+            cache_causes.push("the system prompt changed".to_owned());
+        }
+        if (self.settings.reasoning.caching == CacheMode::Markers)
+            != (refresh.reasoning.caching == CacheMode::Markers)
+        {
+            cache_causes.push("the cache markers were turned on or off".to_owned());
+        }
         self.prompt = refresh.prompt;
         self.prompt_sha256 = prompt_sha256;
         self.provider = refresh.provider;
@@ -1388,6 +1509,11 @@ impl Session {
             ));
         }
         report.warnings.extend(confinement);
+        if self.settings.reasoning.caching != CacheMode::None
+            && let Some(note) = cache_reset_note(&cache_causes)
+        {
+            report.warnings.push(note);
+        }
         drop(settling);
         // Last, with the new wiring all in place. A session that has not started
         // owes nobody an end, and announces whatever it holds when it does.
@@ -1447,6 +1573,10 @@ impl Session {
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         self.ensure_created();
+        // Open from the first moment the turn is running, start hooks included,
+        // so an input that arrives while they run is steered rather than queued.
+        // The task that drives the session closes it when the turn is over.
+        self.steering.open(turn_id.clone());
         self.announce_start().await;
         let outcome = self.run_turn(turn_id, input, cancel).await;
         if let Some(error) = self.emitter.failure() {
@@ -1729,6 +1859,65 @@ impl Session {
         }
     }
 
+    /// Commit `text` as a message from the person and add it to the transcript.
+    ///
+    /// The one place a person's words enter the log, so the message that opens a
+    /// turn and one steered into it are redacted and recorded alike. `steered` says
+    /// only which of the two it was: the model reads both the same way. What comes
+    /// back is the text as it was recorded, after redaction.
+    fn record_user_message(&mut self, mut text: String, steered: bool) -> String {
+        if let Some(pass) = self.redaction.pass() {
+            pass.text(&mut text);
+        }
+        let msg_id = MsgId::from(self.mint("msg"));
+        self.emitter.commit(EventPayload::UserMessage {
+            msg_id: msg_id.clone(),
+            content: vec![ContentPart::Text { text: text.clone() }],
+            steered,
+        });
+        if steered {
+            self.steered.insert(msg_id.clone());
+        }
+        self.logged.push(msg_id.clone());
+        self.transcript.push((msg_id, Message::user(&text)));
+        text
+    }
+
+    /// Take the input steered into this turn since the last round, one message
+    /// each and in the order it arrived.
+    ///
+    /// Returns the verdict of a `user_message` hook that refused one, which ends
+    /// the turn the way it ends one at its start: nothing is committed for the
+    /// refused input, and what was left behind it stays in the inbox for the task
+    /// that drives the session to queue. Input left alone because the turn was
+    /// cancelled is requeued the same way.
+    async fn deliver_steering(&mut self, cancel: &CancellationToken) -> Option<Verdict> {
+        while !cancel.is_cancelled() {
+            let mut text = self.steering.pop()?;
+            if self.hooks.has(HookPoint::UserMessage) {
+                let typed = text.clone();
+                let verdict = self
+                    .hooks
+                    .run(HookEvent::UserMessage { input: &mut text }, Some(cancel))
+                    .await;
+                // A cancel that landed while the hooks ran leaves the chain
+                // answering `Continue` for hooks that never finished, so the input
+                // cannot be committed as though they had: it goes back as typed,
+                // for the task that drives the session to run as a turn of its own,
+                // hooks and all.
+                if cancel.is_cancelled() {
+                    self.steering.restore(typed);
+                    return None;
+                }
+                if verdict.is_stop() {
+                    return Some(verdict);
+                }
+            }
+            self.record_user_message(text, true);
+        }
+        None
+    }
+
     async fn run_turn(
         &mut self,
         turn_id: TurnId,
@@ -1768,17 +1957,15 @@ impl Session {
             }
         }
 
-        if let Some(pass) = self.redaction.pass() {
-            pass.text(&mut text);
+        // A transcript that is empty is a session that starts here: a resume or a
+        // fork brings its history with it and keeps the title it has.
+        let first = self.transcript.is_empty();
+        let text = self.record_user_message(text, false);
+        if first {
+            self.title_from(&text);
+        } else {
+            self.auto_title = false;
         }
-
-        let msg_id = MsgId::from(self.mint("msg"));
-        self.emitter.commit(EventPayload::UserMessage {
-            msg_id: msg_id.clone(),
-            content: vec![ContentPart::Text { text: text.clone() }],
-        });
-        self.logged.push(msg_id.clone());
-        self.transcript.push((msg_id, Message::user(&text)));
 
         self.turn_started(&turn_id);
 
@@ -1787,6 +1974,17 @@ impl Session {
             // must not be extended with a request built on top of the hole.
             if let Some(error) = self.emitter.failure() {
                 return Err(store_error(error));
+            }
+
+            // The boundary between rounds: the first request has the opening
+            // message to read, and every later one has the results of the calls
+            // before it. Steered input lands here and nowhere in between, so a
+            // reply's calls are never split by words the model has not seen.
+            if let Some(verdict) = self.deliver_steering(cancel).await {
+                self.turn_finished(&turn_id, TurnReason::Stopped, stopped_by(&verdict));
+                return Ok(Turn {
+                    reason: TurnReason::Stopped,
+                });
             }
 
             let reply = match self.round(&turn_id, cancel).await {
@@ -1845,6 +2043,11 @@ impl Session {
             };
 
             let finish = finish_of(&reply);
+            // Decided before the reply is committed, because committing it is what
+            // makes it the turn's last: from the moment the inbox is shut an input
+            // queues instead, and until then one already accepted is read before
+            // the turn may end. A reply with calls is never the last.
+            let last = reply.calls().is_empty() && self.steering.close_if_empty();
             let calls = self.record_response(reply, false, &turn_id, cancel).await?;
 
             // A cancel that arrived while the reply was being recorded — a
@@ -1860,12 +2063,21 @@ impl Session {
             }
 
             if calls.is_empty() {
+                // Set from every reply with no calls, not only a cut one: a reply
+                // that hit the limit can be followed by another in the same turn when
+                // steered input arrived, and the answer is the last one.
+                self.last_reply_truncated = finish.is_length();
                 if finish.is_length() {
-                    self.last_reply_truncated = true;
                     self.emitter.commit(EventPayload::Warning {
                         code: "truncated".to_owned(),
                         message: "the reply hit the output token limit".to_owned(),
                     });
+                }
+                if !last {
+                    // Input was steered in while the model answered. The answer is
+                    // committed and the turn goes on, so the words are answered
+                    // inside the turn they were steered into.
+                    continue;
                 }
                 self.turn_finished(&turn_id, TurnReason::Completed, None);
                 return Ok(Turn {
@@ -1903,6 +2115,7 @@ impl Session {
             },
             params: self.settings.params.clone(),
             reasoning_effort: self.effective_effort().cloned(),
+            cache_markers: self.settings.reasoning.caching == CacheMode::Markers,
         };
         // The ids the request cites are the session's, not the request's: they name
         // the transcript the round was built from, so a hook that changes what is
@@ -2002,6 +2215,7 @@ impl Session {
                     encoder_version: provider.encoder_version(),
                     model: settings.model.clone(),
                     reasoning_effort: request.reasoning_effort.clone(),
+                    cache_markers: request.cache_markers,
                     message_ids,
                     messages_blob,
                     tools_blob,
@@ -2681,6 +2895,59 @@ pub(crate) fn blob_ref(hash: &Sha256Hex) -> BlobRef {
     BlobRef::new(format!("sha256:{hash}"))
 }
 
+/// The sentence that says a provider's prompt cache starts cold, from the causes
+/// found, or nothing when there are none.
+fn cache_reset_note(causes: &[String]) -> Option<String> {
+    (!causes.is_empty()).then(|| {
+        format!(
+            "{}, so the provider's prompt cache is invalidated in full and the next request \
+             is a cache miss",
+            causes.join(" and ")
+        )
+    })
+}
+
+/// Why a resumed session's first request cannot read the cache its last one wrote.
+///
+/// Both are compared with what the log says the last request was built from: the
+/// prompt hash the session last recorded (not the request's own, which a hook may
+/// have rewritten), and the encoder version of the last `model.request` for the
+/// same api. A log with no request has cached nothing, so it has nothing to lose.
+fn resume_cache_causes(
+    events: &[servo_agent_sdk::Event],
+    recorded: Option<&servo_agent_sdk::SessionInfo>,
+    prompt_sha256: &Sha256Hex,
+    api: &str,
+    encoder_version: u32,
+) -> Vec<String> {
+    let last_request = events.iter().rev().find_map(|event| match &event.payload {
+        EventPayload::ModelRequest {
+            api,
+            encoder_version,
+            ..
+        } => Some((api.as_str(), *encoder_version)),
+        _ => None,
+    });
+    let Some((last_api, last_version)) = last_request else {
+        return Vec::new();
+    };
+    let mut causes = Vec::new();
+    if recorded.is_some_and(|info| &info.system_prompt_sha256 != prompt_sha256) {
+        causes.push(
+            "the system prompt differs from the one the last request sent, as a new day, a \
+             plugin, or a config change makes it"
+                .to_owned(),
+        );
+    }
+    if last_api == api && last_version != encoder_version {
+        causes.push(format!(
+            "the encoder is version {encoder_version}, not the {last_version} that wrote the \
+             last request"
+        ));
+    }
+    causes
+}
+
 /// What `session.created` says about a session.
 ///
 /// Built from the settings rather than from the session, so the handle a command
@@ -2769,6 +3036,7 @@ pub(crate) fn identity_of(settings: &SessionSettings, prompt_sha256: &Sha256Hex)
         system_prompt_sha256: prompt_sha256.clone(),
         system_prompt_blob: blob_ref(prompt_sha256),
         reasoning_effort: settings.reasoning_effort.clone(),
+        forked_from: None,
     }
 }
 
@@ -4569,6 +4837,91 @@ mod tests {
             .is_empty(),
             "the provider never answered"
         );
+    }
+
+    fn marked_by(profile_mode: crate::config::CacheMode) -> SessionSettings {
+        let mut set = settings(&std::env::temp_dir());
+        set.reasoning.caching = profile_mode;
+        set
+    }
+
+    fn recorded_markers(keeps: &Keeps) -> Vec<bool> {
+        committed_of(keeps, on_request)
+            .into_iter()
+            .map(|payload| match payload {
+                servo_agent_sdk::EventPayload::ModelRequest { cache_markers, .. } => cache_markers,
+                other => panic!("a request was expected: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// The mode the model's profile declares decides whether the request is marked,
+    /// and the record keeps the fact so the bytes can be built again.
+    #[tokio::test]
+    async fn a_model_declared_as_marked_is_asked_with_markers_and_the_record_says_so() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut session = session_with_settings(
+            &cwd,
+            &keeps,
+            marked_by(crate::config::CacheMode::Markers),
+            provider.clone(),
+        );
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        assert!(provider.asked()[0].cache_markers);
+        assert_eq!(recorded_markers(&keeps), [true]);
+    }
+
+    #[tokio::test]
+    async fn the_prefix_and_none_modes_ask_without_markers() {
+        for mode in [
+            crate::config::CacheMode::Prefix,
+            crate::config::CacheMode::None,
+        ] {
+            let cwd = std::env::temp_dir();
+            let keeps = Keeps::default();
+            let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+            let mut session =
+                session_with_settings(&cwd, &keeps, marked_by(mode), provider.clone());
+            session
+                .send("hello", &CancellationToken::new())
+                .await
+                .expect("the turn runs");
+            assert!(!provider.asked()[0].cache_markers, "{mode:?}");
+            assert_eq!(recorded_markers(&keeps), [false], "{mode:?}");
+        }
+    }
+
+    /// What is recorded is what was sent: a `model.request` hook that turns the
+    /// markers off leaves a record without them, or a replay would add them back.
+    #[tokio::test]
+    async fn a_hook_that_turns_markers_off_leaves_a_record_that_says_they_were_off() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut set = marked_by(crate::config::CacheMode::Markers);
+        set.hooks = vec![pointed(
+            "unmarker",
+            servo_agent_sdk::HookPoint::ModelRequest,
+            |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                let servo_agent_sdk::HookEvent::ModelRequest { request } = event else {
+                    panic!("asked at another point");
+                };
+                request.cache_markers = false;
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        )];
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        assert!(!provider.asked()[0].cache_markers);
+        assert_eq!(recorded_markers(&keeps), [false]);
     }
 
     /// A `model.request` hook that asks for a level the model declares still
@@ -7593,6 +7946,325 @@ mod tests {
         assert_eq!(*dropped_bytes, 17, "a torn tail is said out loud");
     }
 
+    /// Two scripted replies that differ in nothing but what the provider says its
+    /// prompt cache did with them: the same words, the same calls, the same
+    /// prompt size.
+    fn cache_script(
+        read: Option<u64>,
+        written: Option<u64>,
+    ) -> Vec<Vec<super::Result<ModelDelta>>> {
+        let with = |mut deltas: Vec<super::Result<ModelDelta>>| {
+            if let Some(Ok(ModelDelta::Finish { usage, .. })) = deltas.last_mut() {
+                *usage = Usage {
+                    input_tokens: 120,
+                    output_tokens: 4,
+                    cached_tokens: read,
+                    cache_write_tokens: written,
+                };
+            }
+            deltas
+        };
+        vec![
+            with(running("echo one")),
+            with(saying("first turn done", FinishReason::STOP)),
+            with(running("echo two")),
+            with(saying("second turn done", FinishReason::STOP)),
+        ]
+    }
+
+    /// Run two turns, each with one tool call, and return what the model was
+    /// asked each round and the kinds of event the log holds, in order.
+    async fn two_turns(
+        script: Vec<Vec<super::Result<ModelDelta>>>,
+    ) -> (Vec<ModelRequest>, Vec<String>, Vec<Usage>) {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let provider = Plays::new(script);
+        let mut session = session_with(cwd.path(), &keeps, provider.clone());
+        for task in ["one", "two"] {
+            session
+                .send(task, &CancellationToken::new())
+                .await
+                .expect("the turn runs");
+        }
+        let events = committed(&keeps);
+        let kinds = events
+            .iter()
+            .map(|event| {
+                serde_json::to_value(&event.payload).expect("an event serializes")["type"]
+                    .as_str()
+                    .expect("an event has a type")
+                    .to_owned()
+            })
+            .collect();
+        let usages = events
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_agent_sdk::EventPayload::ModelResponse { usage, .. } => Some(usage),
+                _ => None,
+            })
+            .collect();
+        (provider.asked(), kinds, usages)
+    }
+
+    /// A miss changes cost and latency, never what the model reads: whether the
+    /// provider reports its cache hit, missed, wrote, or said nothing, the next
+    /// request, the events, and the tool calls are the same.
+    #[tokio::test]
+    async fn what_the_model_reads_does_not_depend_on_whether_the_cache_hit() {
+        let hit = two_turns(cache_script(Some(110), Some(10))).await;
+        let miss = two_turns(cache_script(Some(0), Some(120))).await;
+        let silent = two_turns(cache_script(None, None)).await;
+
+        assert_eq!(hit.0.len(), 4, "every round asked the model once");
+        assert_eq!(hit.0, miss.0, "a miss changed a request");
+        assert_eq!(
+            hit.0, silent.0,
+            "a provider with no report changed a request"
+        );
+        assert_eq!(hit.1, miss.1, "a miss changed the events");
+        assert_eq!(hit.1, silent.1);
+
+        // The reports themselves did differ, and reached the log as reported, or
+        // this proved nothing.
+        assert_eq!(hit.2[0].cached_tokens, Some(110));
+        assert_eq!(hit.2[0].cache_write_tokens, Some(10));
+        assert_eq!(miss.2[0].cached_tokens, Some(0));
+        assert_eq!(silent.2[0].cached_tokens, None);
+        assert_ne!(hit.2, miss.2);
+    }
+
+    /// What a resume says about the provider's prompt cache: the session first runs
+    /// on `first` (and asks one question when `ask` is set, so the log holds a
+    /// request), then resumes on `second` in the cache mode given.
+    async fn resume_cache_warnings(
+        first: &str,
+        second: &str,
+        mode: crate::config::CacheMode,
+        ask: bool,
+    ) -> Vec<String> {
+        let cwd = std::env::temp_dir();
+        let shell = || Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd));
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(&cwd),
+            reload_prompt(first),
+            Plays::new([saying("done", FinishReason::STOP)]),
+            shell(),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        if ask {
+            session
+                .send("hello", &CancellationToken::new())
+                .await
+                .expect("the first turn runs");
+        }
+        let stored = crate::recover::StoredLog::new(committed(&keeps));
+        drop(session);
+
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.reasoning.caching = mode;
+        let _resumed = Session::resume(
+            set,
+            reload_prompt(second),
+            Plays::new([]),
+            shell(),
+            Emitter::new(Arc::new(keeps.clone())),
+            &stored,
+            Vec::new(),
+            false,
+        );
+        committed_of(&keeps, |payload| {
+            matches!(
+                payload,
+                servo_agent_sdk::EventPayload::Warning { code, .. } if code == "prompt_cache"
+            )
+        })
+        .into_iter()
+        .map(|payload| match payload {
+            servo_agent_sdk::EventPayload::Warning { message, .. } => message,
+            other => panic!("a warning was expected: {other:?}"),
+        })
+        .collect()
+    }
+
+    #[tokio::test]
+    async fn a_resume_on_the_same_prompt_says_nothing_about_the_cache() {
+        let said =
+            resume_cache_warnings("base", "base", crate::config::CacheMode::Prefix, true).await;
+        assert!(said.is_empty(), "{said:?}");
+    }
+
+    #[tokio::test]
+    async fn a_resume_on_another_prompt_says_the_cache_starts_cold() {
+        let said = resume_cache_warnings(
+            "base",
+            "base, a day later",
+            crate::config::CacheMode::Prefix,
+            true,
+        )
+        .await;
+        let [message] = &said[..] else {
+            panic!("one warning: {said:?}");
+        };
+        assert!(
+            message.contains("system prompt differs")
+                && message.contains("invalidated in full")
+                && message.contains("cache miss"),
+            "{message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_resume_says_the_same_in_markers_mode_and_nothing_in_none_mode() {
+        let marked =
+            resume_cache_warnings("base", "other", crate::config::CacheMode::Markers, true).await;
+        assert_eq!(marked.len(), 1, "{marked:?}");
+        let silent =
+            resume_cache_warnings("base", "other", crate::config::CacheMode::None, true).await;
+        assert!(silent.is_empty(), "{silent:?}");
+    }
+
+    #[tokio::test]
+    async fn a_resume_with_no_request_in_the_log_has_no_cache_to_lose() {
+        let said =
+            resume_cache_warnings("base", "other", crate::config::CacheMode::Prefix, false).await;
+        assert!(said.is_empty(), "{said:?}");
+    }
+
+    #[test]
+    fn a_new_encoder_version_is_a_cause_only_for_the_same_api() {
+        let request = |api: &str, encoder_version: u32| servo_agent_sdk::Event {
+            seq: Some(1),
+            ts: None,
+            payload: servo_agent_sdk::EventPayload::ModelRequest {
+                turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+                req_id: servo_agent_sdk::ReqId::from("req_1"),
+                attempt: 1,
+                provider: "test".to_owned(),
+                api: api.to_owned(),
+                encoder_version,
+                model: "m".to_owned(),
+                reasoning_effort: None,
+                cache_markers: false,
+                message_ids: Vec::new(),
+                messages_blob: None,
+                tools_blob: None,
+                params: serde_json::Map::new(),
+                system_prompt_sha256: crate::hash::sha256_hex(b"p"),
+                body_sha256: crate::hash::sha256_hex(b"b"),
+                body_len: 1,
+            },
+        };
+        let prompt = crate::hash::sha256_hex(b"p");
+        let causes = |events: &[servo_agent_sdk::Event], api: &str, version: u32| {
+            super::resume_cache_causes(events, None, &prompt, api, version)
+        };
+        let log = [request("chat_completions", 3)];
+        let moved = causes(&log, "chat_completions", 4);
+        assert_eq!(moved.len(), 1, "{moved:?}");
+        assert!(
+            moved[0].contains("version 4") && moved[0].contains("not the 3"),
+            "{moved:?}"
+        );
+        assert!(causes(&log, "chat_completions", 3).is_empty());
+        assert!(
+            causes(&log, "messages", 9).is_empty(),
+            "another dialect has no version to compare"
+        );
+        assert!(causes(&[], "chat_completions", 4).is_empty());
+        assert_eq!(super::cache_reset_note(&[]), None);
+    }
+
+    /// The warnings a reload from `(old, old_mode)` to `(new, new_mode)` reports.
+    async fn reload_cache_warnings(
+        old: &str,
+        old_mode: crate::config::CacheMode,
+        new: &str,
+        new_mode: crate::config::CacheMode,
+    ) -> Vec<String> {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let mut set = settings(cwd.path());
+        set.reasoning.caching = old_mode;
+        let mut session = Session::start(
+            set,
+            reload_prompt(old),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(DiscardEvents)),
+        );
+        let path = cwd.path().to_path_buf();
+        let new = new.to_owned();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&path, reload_prompt(&new));
+            fresh.reasoning.caching = new_mode;
+            Ok(fresh)
+        })));
+        session
+            .reload()
+            .await
+            .expect("the reload succeeds")
+            .warnings
+    }
+
+    #[tokio::test]
+    async fn a_reload_that_changes_the_prompt_says_the_cache_is_invalidated_in_full() {
+        use crate::config::CacheMode::Prefix;
+        let warnings = reload_cache_warnings("before", Prefix, "after", Prefix).await;
+        let [note] = &warnings[..] else {
+            panic!("one warning: {warnings:?}");
+        };
+        assert!(
+            note.starts_with("the system prompt changed, so")
+                && note.contains("invalidated in full"),
+            "{note}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reload_that_renders_the_same_prompt_leaves_the_cache_alone() {
+        use crate::config::CacheMode::Prefix;
+        let warnings = reload_cache_warnings("same", Prefix, "same", Prefix).await;
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[tokio::test]
+    async fn turning_markers_on_or_off_rewrites_every_message_and_the_reload_says_so() {
+        use crate::config::CacheMode::{Markers, None, Prefix};
+        let on = reload_cache_warnings("same", Prefix, "same", Markers).await;
+        assert!(
+            on.len() == 1 && on[0].starts_with("the cache markers were turned on or off"),
+            "{on:?}"
+        );
+        let off = reload_cache_warnings("same", Markers, "same", None).await;
+        assert_eq!(
+            off.len(),
+            0,
+            "the new mode is none, so nothing is said: {off:?}"
+        );
+        let off_loud = reload_cache_warnings("same", Markers, "same", Prefix).await;
+        assert_eq!(off_loud.len(), 1, "{off_loud:?}");
+        let both = reload_cache_warnings("a", Prefix, "b", Markers).await;
+        assert!(
+            both.len() == 1
+                && both[0].starts_with("the system prompt changed and the cache markers"),
+            "{both:?}"
+        );
+        let between_quiet_modes = reload_cache_warnings("same", Prefix, "same", None).await;
+        assert!(between_quiet_modes.is_empty(), "{between_quiet_modes:?}");
+    }
+
+    #[tokio::test]
+    async fn a_reload_to_none_says_nothing_even_when_the_prompt_changed() {
+        use crate::config::CacheMode::{None, Prefix};
+        let warnings = reload_cache_warnings("before", Prefix, "after", None).await;
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
     /// A session in a log line names the conversation and what answers it, which is
     /// what a person reading a crash needs, and its counter begins at one when
     /// nothing has started it.
@@ -8601,7 +9273,18 @@ mod tests {
         let mut session = session_with_settings(cwd, keeps, set, Arc::new(UnusedProvider));
         let cwd = cwd.to_path_buf();
         session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
-            let mut fresh = refresh(&cwd, reload_prompt("after"));
+            // The prompt the session started with, so these tests see only what the
+            // reload does to the model's profile and not the cache note a changed
+            // prompt adds.
+            let mut fresh = refresh(
+                &cwd,
+                crate::prompt::render(
+                    &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                    &servo_agent_sdk::Contributions::default(),
+                    &[],
+                    SYSTEM_PROMPT_WARN_LIMIT,
+                ),
+            );
             fresh.reasoning = reloaded.clone();
             fresh.provider = Arc::clone(&provider);
             Ok(fresh)
@@ -8683,7 +9366,9 @@ mod tests {
         let host: Vec<String> = host.iter().map(|line| (*line).to_owned()).collect();
         let (name, network) = (after.0, after.1);
         session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
-            let mut fresh = refresh(&path, reload_prompt("after"));
+            // The prompt stays the same: a reload that changes it also warns about
+            // the cache, which is not what these tests are about.
+            let mut fresh = refresh(&path, reload_prompt("before"));
             fresh.shell = shell(Posed(name, network.clone()), &path);
             fresh.warnings.clone_from(&host);
             Ok(fresh)
@@ -9535,6 +10220,542 @@ mod tests {
         assert_eq!(seen.model_errors, ["connect: no route"]);
     }
 
+    /// What the task that drives a session does when a frontend steers: leave the
+    /// input in the inbox. A hook does it here, at the point the test names, so the
+    /// input arrives at a moment of the turn the test chooses.
+    struct Steered {
+        session: Session,
+        /// What each offer was told: the turn that will read it, or `None` once
+        /// the inbox was shut and a frontend would have had to queue it.
+        answers: Arc<Mutex<Vec<Option<servo_agent_sdk::TurnId>>>>,
+    }
+
+    fn steered_at(
+        cwd: &Path,
+        keeps: &Keeps,
+        provider: Arc<dyn Provider>,
+        point: servo_agent_sdk::HookPoint,
+        inputs: &'static [&'static str],
+        hooks: Vec<servo_agent_sdk::RegisteredHook>,
+    ) -> Steered {
+        let inbox: Arc<std::sync::OnceLock<crate::steer::Steering>> = Arc::default();
+        let answers: Arc<Mutex<Vec<Option<servo_agent_sdk::TurnId>>>> = Arc::default();
+        let offered = std::sync::atomic::AtomicBool::new(false);
+        let (seat, told) = (Arc::clone(&inbox), Arc::clone(&answers));
+        let steerer = pointed(
+            "steerer",
+            point,
+            move |_: &mut servo_agent_sdk::HookEvent<'_>| {
+                if !offered.swap(true, std::sync::atomic::Ordering::SeqCst)
+                    && let Some(steering) = seat.get()
+                {
+                    for input in inputs {
+                        let answer = steering.offer((*input).to_owned()).ok();
+                        told.lock().expect("no test poisons the lock").push(answer);
+                    }
+                }
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        );
+        let mut all = vec![steerer];
+        all.extend(hooks);
+        let session = session_watched(cwd, keeps, provider, all);
+        inbox
+            .set(session.steering())
+            .expect("the inbox is seated once");
+        Steered { session, answers }
+    }
+
+    /// The type of each committed event, in order, without the identity record
+    /// every session opens its log with.
+    fn kinds(keeps: &Keeps) -> Vec<String> {
+        committed(keeps)
+            .into_iter()
+            .map(|event| {
+                serde_json::to_value(&event.payload).expect("an event serializes")["type"]
+                    .as_str()
+                    .expect("an event names its type")
+                    .to_owned()
+            })
+            .filter(|kind| kind != "session.created")
+            .collect()
+    }
+
+    /// The text and the `steered` flag of each user message the log committed.
+    fn said_by_the_person(keeps: &Keeps) -> Vec<(String, bool)> {
+        committed_of(keeps, on_input)
+            .into_iter()
+            .map(|payload| {
+                let servo_agent_sdk::EventPayload::UserMessage {
+                    content, steered, ..
+                } = payload
+                else {
+                    unreachable!("filtered to user messages");
+                };
+                let [servo_agent_sdk::ContentPart::Text { text }] = &content[..] else {
+                    panic!("one text part: {content:?}");
+                };
+                (text.clone(), steered)
+            })
+            .collect()
+    }
+
+    /// Input left while the model is being asked is read before the turn can end,
+    /// even when the reply being written would have been the last: it is answered
+    /// inside the turn it was steered into rather than becoming a turn of its own.
+    #[tokio::test]
+    async fn input_steered_while_the_model_answers_is_answered_inside_the_same_turn() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            saying("first", FinishReason::STOP),
+            saying("second", FinishReason::STOP),
+        ]);
+        let Steered {
+            mut session,
+            answers,
+        } = steered_at(
+            &cwd,
+            &keeps,
+            provider.clone(),
+            servo_agent_sdk::HookPoint::ModelRequest,
+            &["use the v2 api"],
+            Vec::new(),
+        );
+
+        let turn = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        assert!(
+            answers.lock().unwrap()[0].is_some(),
+            "the inbox was open, so the offer was taken"
+        );
+        assert_eq!(
+            kinds(&keeps),
+            [
+                "user.message",
+                "turn.started",
+                "model.request",
+                "model.response",
+                "user.message",
+                "model.request",
+                "model.response",
+                "turn.finished",
+            ],
+            "one turn, two rounds, and the steered message between them"
+        );
+        assert_eq!(
+            said_by_the_person(&keeps),
+            [
+                ("hello".to_owned(), false),
+                ("use the v2 api".to_owned(), true)
+            ]
+        );
+        let asked = provider.asked();
+        let [
+            Message::User { .. },
+            Message::Assistant { content, .. },
+            Message::User { content: steered },
+        ] = &asked[1].messages[..]
+        else {
+            panic!("the second request: {:?}", asked[1].messages);
+        };
+        assert_eq!(content, "first");
+        assert_eq!(
+            steered,
+            &[servo_agent_sdk::ContentPart::Text {
+                text: "use the v2 api".to_owned()
+            }],
+            "the model reads the steered words on its next request"
+        );
+    }
+
+    /// Steered input lands between rounds, after every call of the reply before it
+    /// has its result, so a reply's calls are never split by words the model has
+    /// not seen.
+    #[tokio::test]
+    async fn steered_input_waits_for_the_results_of_the_calls_before_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([running("true"), saying("done", FinishReason::STOP)]);
+        let Steered { mut session, .. } = steered_at(
+            &cwd,
+            &keeps,
+            provider.clone(),
+            servo_agent_sdk::HookPoint::ToolBefore,
+            &["and then run the tests"],
+            Vec::new(),
+        );
+
+        let turn = session
+            .send("build it", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        assert_eq!(
+            kinds(&keeps),
+            [
+                "user.message",
+                "turn.started",
+                "model.request",
+                "model.response",
+                "tool.started",
+                "tool.finished",
+                "user.message",
+                "model.request",
+                "model.response",
+                "turn.finished",
+            ],
+            "the steered message follows the call's result and precedes the next request"
+        );
+        let asked = provider.asked();
+        assert!(
+            matches!(
+                &asked[1].messages[..],
+                [
+                    Message::User { .. },
+                    Message::Assistant { .. },
+                    Message::Tool { .. },
+                    Message::User { .. }
+                ]
+            ),
+            "{:?}",
+            asked[1].messages
+        );
+    }
+
+    /// A reply with no calls is the turn's last once it is decided: an input that
+    /// arrives after that point is refused, so the frontend queues it instead of
+    /// the turn finishing with words it never read.
+    #[tokio::test]
+    async fn input_offered_once_the_last_reply_is_decided_is_refused() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("only", FinishReason::STOP)]);
+        let Steered {
+            mut session,
+            answers,
+        } = steered_at(
+            &cwd,
+            &keeps,
+            provider.clone(),
+            servo_agent_sdk::HookPoint::ModelResponse,
+            &["too late"],
+            Vec::new(),
+        );
+
+        let turn = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        assert_eq!(
+            *answers.lock().unwrap(),
+            [None],
+            "the inbox was already shut when the reply was being recorded"
+        );
+        assert_eq!(committed_of(&keeps, on_request).len(), 1, "no second round");
+        assert_eq!(said_by_the_person(&keeps), [("hello".to_owned(), false)]);
+        assert!(
+            session.steering().close().is_empty(),
+            "a refused input is not left behind in the inbox"
+        );
+    }
+
+    /// Steered words are the person's words, so they cross the same redaction
+    /// boundary as the message that opened the turn.
+    #[tokio::test]
+    async fn steered_input_is_redacted_before_the_log_and_the_model_see_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            saying("first", FinishReason::STOP),
+            saying("second", FinishReason::STOP),
+        ]);
+        let Steered {
+            mut session,
+            answers: _,
+        } = steered_at(
+            &cwd,
+            &keeps,
+            provider.clone(),
+            servo_agent_sdk::HookPoint::ModelRequest,
+            &["the key is session-secret"],
+            Vec::new(),
+        );
+        session.set_redaction(test_redaction());
+
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(
+            said_by_the_person(&keeps)[1],
+            ("the key is [redacted]".to_owned(), true)
+        );
+        let sent = serde_json::to_string(&provider.asked()[1].messages).unwrap();
+        assert!(!sent.contains("session-secret"), "{sent}");
+    }
+
+    /// A `user_message` hook that refuses a steered input ends the turn the way it
+    /// ends one at its start: nothing is committed for the refused words, and what
+    /// was waiting behind them is left for the frontend's task to queue.
+    #[tokio::test]
+    async fn a_hook_that_refuses_steered_input_stops_the_turn_and_leaves_the_rest() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("first", FinishReason::STOP)]);
+        let gate = pointed(
+            "gate",
+            servo_agent_sdk::HookPoint::UserMessage,
+            |event: &mut servo_agent_sdk::HookEvent<'_>| match event {
+                servo_agent_sdk::HookEvent::UserMessage { input }
+                    if input.contains("forbidden") =>
+                {
+                    Ok(servo_agent_sdk::HookOutcome::Stop {
+                        reason: "not allowed".to_owned(),
+                    })
+                }
+                _ => Ok(servo_agent_sdk::HookOutcome::Continue),
+            },
+        );
+        let Steered {
+            mut session,
+            answers: _,
+        } = steered_at(
+            &cwd,
+            &keeps,
+            provider,
+            servo_agent_sdk::HookPoint::ModelRequest,
+            &["fine", "forbidden", "after"],
+            vec![gate],
+        );
+
+        let turn = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("a stopped turn is not a failure");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Stopped);
+        assert_eq!(
+            said_by_the_person(&keeps),
+            [("hello".to_owned(), false), ("fine".to_owned(), true)],
+            "the refused input and the one behind it were not committed"
+        );
+        let closing = committed_of(&keeps, on_closing);
+        let [
+            servo_agent_sdk::EventPayload::TurnFinished {
+                reason, stopped_by, ..
+            },
+        ] = &closing[..]
+        else {
+            panic!("one ending: {closing:?}");
+        };
+        assert_eq!(*reason, servo_agent_sdk::TurnReason::Stopped);
+        assert_eq!(
+            stopped_by,
+            &Some(servo_agent_sdk::StoppedBy {
+                plugin: "gate".to_owned(),
+                reason: "not allowed".to_owned()
+            })
+        );
+        assert_eq!(
+            session.steering().close(),
+            ["after"],
+            "what waited behind the refused input is still there to be queued"
+        );
+    }
+
+    /// The answer is the last reply, so whether it was cut off is the last reply's
+    /// to say: a reply the limit cut off is followed by another when steered input
+    /// arrived, and the flag does not outlive it.
+    #[tokio::test]
+    async fn only_the_last_reply_of_a_steered_turn_says_whether_it_was_cut_off() {
+        for (replies, cut) in [
+            (
+                [
+                    saying("cut off", FinishReason::LENGTH),
+                    saying("done", FinishReason::STOP),
+                ],
+                false,
+            ),
+            (
+                [
+                    saying("fine", FinishReason::STOP),
+                    saying("cut off", FinishReason::LENGTH),
+                ],
+                true,
+            ),
+        ] {
+            let cwd = std::env::temp_dir();
+            let keeps = Keeps::default();
+            let Steered { mut session, .. } = steered_at(
+                &cwd,
+                &keeps,
+                Plays::new(replies),
+                servo_agent_sdk::HookPoint::ModelRequest,
+                &["keep going"],
+                Vec::new(),
+            );
+
+            let turn = session
+                .send("hello", &CancellationToken::new())
+                .await
+                .expect("the turn runs");
+
+            assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+            assert_eq!(session.last_reply_truncated(), cut);
+        }
+    }
+
+    /// A cancel that lands while a `user_message` hook runs leaves the hook
+    /// unfinished, so the input is not committed as though it had: it goes back as
+    /// it was typed, for the turn that follows to run through the hooks properly.
+    #[tokio::test]
+    async fn steered_input_whose_hook_was_cancelled_is_restored_not_committed() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        let gate = pointed(
+            "gate",
+            servo_agent_sdk::HookPoint::UserMessage,
+            move |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                if let servo_agent_sdk::HookEvent::UserMessage { input } = event
+                    && input.contains("steer me")
+                {
+                    input.push_str(" (rewritten)");
+                    trigger.cancel();
+                }
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        );
+        let Steered { mut session, .. } = steered_at(
+            &cwd,
+            &keeps,
+            Plays::new([saying("first", FinishReason::STOP)]),
+            servo_agent_sdk::HookPoint::ModelRequest,
+            &["steer me"],
+            vec![gate],
+        );
+
+        let turn = session
+            .send("hello", &cancel)
+            .await
+            .expect("an interrupted turn is not a failure");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
+        assert_eq!(said_by_the_person(&keeps), [("hello".to_owned(), false)]);
+        assert_eq!(
+            session.steering().close(),
+            ["steer me"],
+            "the words as they were typed, not as the unfinished hook left them"
+        );
+    }
+
+    /// Which messages were steered in is something the log says and the transcript
+    /// does not, so the context a command reads has to carry it: a caller looking for
+    /// where the last turn began must not stop at one, live or after a resume.
+    #[tokio::test]
+    async fn a_steered_message_is_marked_in_the_context_live_and_after_a_resume() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let Steered { mut session, .. } = steered_at(
+            cwd.path(),
+            &keeps,
+            Plays::new([
+                saying("first", FinishReason::STOP),
+                saying("second", FinishReason::STOP),
+            ]),
+            servo_agent_sdk::HookPoint::ModelRequest,
+            &["use the v2 api"],
+            Vec::new(),
+        );
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let marks = |session: &Session| -> Vec<(&'static str, bool)> {
+            session
+                .context_entries()
+                .into_iter()
+                .map(|entry| (entry.role, entry.steered))
+                .collect()
+        };
+        let expected = [
+            ("user", false),
+            ("assistant", false),
+            ("user", true),
+            ("assistant", false),
+        ];
+        assert_eq!(marks(&session), expected, "live");
+
+        let resumed = Session::resume(
+            settings(cwd.path()),
+            reload_prompt("resumed"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(Keeps::default())),
+            &crate::recover::StoredLog::new(committed(&keeps)),
+            Vec::new(),
+            false,
+        );
+        assert_eq!(marks(&resumed), expected, "after a resume");
+    }
+
+    /// A turn that is cancelled does not read what was steered into it: the words
+    /// stay in the inbox, uncommitted, for the task that drives the session to
+    /// queue as a turn of their own.
+    #[tokio::test]
+    async fn input_a_cancelled_turn_never_read_stays_in_the_inbox() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        // At the reply rather than the request: the hook chain does not call a
+        // plugin once the turn is cancelled, so cancelling at the request would
+        // stop the input being left at all.
+        let canceller = pointed(
+            "canceller",
+            servo_agent_sdk::HookPoint::ModelResponse,
+            move |_: &mut servo_agent_sdk::HookEvent<'_>| {
+                trigger.cancel();
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        );
+        let provider = Plays::new([saying("first", FinishReason::STOP)]);
+        let Steered {
+            mut session,
+            answers: _,
+        } = steered_at(
+            &cwd,
+            &keeps,
+            provider,
+            servo_agent_sdk::HookPoint::ModelRequest,
+            &["left unread"],
+            vec![canceller],
+        );
+
+        let turn = session
+            .send("hello", &cancel)
+            .await
+            .expect("an interrupted turn is not a failure");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
+        assert_eq!(said_by_the_person(&keeps), [("hello".to_owned(), false)]);
+        assert_eq!(session.steering().close(), ["left unread"]);
+    }
+
     /// What an edit of a message removes is what it counts: an assistant message
     /// that made a call is sized with the call's arguments and its result, and the
     /// result has no entry of its own.
@@ -9584,6 +10805,7 @@ mod tests {
                     input_tokens,
                     output_tokens: 1,
                     cached_tokens: None,
+                    cache_write_tokens: None,
                 },
             }),
         ]
@@ -9760,6 +10982,243 @@ mod tests {
             .expect("turn");
 
         assert_eq!(*seen.lock().unwrap(), [Some(100), Some(300)]);
+    }
+
+    /// A host whose summarizer role is one scripted provider.
+    #[derive(Debug)]
+    struct Summarizing(Arc<Plays>);
+
+    impl super::Providers for Summarizing {
+        fn resolve(&self, _spec: &str) -> super::Result<super::ResolvedProvider> {
+            Err(servo_agent_sdk::Error::Invalid(
+                "only the summarizer is asked".to_owned(),
+            ))
+        }
+
+        fn resolve_summarizer(&self) -> super::Result<super::ResolvedProvider> {
+            Ok((
+                Arc::clone(&self.0) as Arc<dyn Provider>,
+                super::ModelChoice {
+                    provider: "test".to_owned(),
+                    model: "small".to_owned(),
+                    api: "chat_completions".to_owned(),
+                },
+                crate::config::ReasoningProfile::default(),
+            ))
+        }
+    }
+
+    /// The generated names the log holds, in order.
+    fn generated(keeps: &Keeps) -> Vec<String> {
+        keeps
+            .events()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_agent_sdk::EventPayload::SessionRenamed {
+                    title,
+                    generated: true,
+                } => Some(title),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The title request runs beside the turn, so a test waits for it to land.
+    async fn until_titled(keeps: &Keeps) {
+        for _ in 0..200 {
+            if !generated(keeps).is_empty() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("no title was committed: {:?}", keeps.events());
+    }
+
+    /// The first message goes to the summarizer, whose few words become the title
+    /// in the log, and the main model is never shown the request for it.
+    #[tokio::test]
+    async fn the_first_message_is_titled_by_the_summarizer() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let main = Plays::new([saying("the answer", FinishReason::STOP)]);
+        let summarizer = Plays::new([saying("Parser rewrite", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+        let mut session = session_with_settings(&cwd, &keeps, set, main.clone());
+        session.set_auto_title(true);
+
+        session
+            .send("rewrite the parser to be lazy", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        until_titled(&keeps).await;
+
+        assert_eq!(generated(&keeps), vec!["Parser rewrite".to_owned()]);
+        let asked = summarizer.asked();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].system_prompt, crate::titler::SYSTEM_PROMPT);
+        assert!(asked[0].tools.is_empty());
+        assert_eq!(
+            main.asked().len(),
+            1,
+            "the turn is asked once, by its own model"
+        );
+        assert!(
+            !main.asked()[0]
+                .system_prompt
+                .contains("You write short titles"),
+            "the main model is not the title's"
+        );
+    }
+
+    /// Only the first message of a session is sent: the second is part of a
+    /// conversation that already has its name.
+    #[tokio::test]
+    async fn only_the_first_message_is_titled() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let main = Plays::new([
+            saying("one", FinishReason::STOP),
+            saying("two", FinishReason::STOP),
+        ]);
+        let summarizer = Plays::new([
+            saying("First title", FinishReason::STOP),
+            saying("Second title", FinishReason::STOP),
+        ]);
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+        let mut session = session_with_settings(&cwd, &keeps, set, main);
+        session.set_auto_title(true);
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        until_titled(&keeps).await;
+        session
+            .send("second", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        assert_eq!(generated(&keeps), vec!["First title".to_owned()]);
+        assert_eq!(summarizer.asked().len(), 1);
+    }
+
+    /// Without the setting, no request is made and nothing is recorded.
+    #[tokio::test]
+    async fn a_session_that_is_not_asked_to_title_makes_no_request() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let summarizer = Plays::new([saying("A title", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+        let mut session = session_with_settings(
+            &cwd,
+            &keeps,
+            set,
+            Plays::new([saying("one", FinishReason::STOP)]),
+        );
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        assert!(generated(&keeps).is_empty());
+        assert!(summarizer.asked().is_empty());
+    }
+
+    /// A session a plugin started is not one a person will look for in a list.
+    #[tokio::test]
+    async fn a_child_session_is_not_titled() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let summarizer = Plays::new([saying("A title", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.depth = 1;
+        set.parent_id = Some("sess_parent".into());
+        set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+        let mut session = session_with_settings(
+            &cwd,
+            &keeps,
+            set,
+            Plays::new([saying("one", FinishReason::STOP)]),
+        );
+        session.set_auto_title(true);
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        assert!(summarizer.asked().is_empty());
+    }
+
+    /// A summarizer that fails costs the session nothing: the turn is answered
+    /// and no record of the failure is made.
+    #[tokio::test]
+    async fn a_summarizer_that_fails_leaves_the_session_untitled_and_the_turn_whole() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let summarizer = Plays::new([vec![Err(servo_agent_sdk::Error::Other(
+            "the endpoint is down".to_owned(),
+        ))]]);
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+        let mut session = session_with_settings(
+            &cwd,
+            &keeps,
+            set,
+            Plays::new([saying("the answer", FinishReason::STOP)]),
+        );
+        session.set_auto_title(true);
+
+        let turn = session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        for _ in 0..100 {
+            if !summarizer.asked().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        assert!(generated(&keeps).is_empty());
+        assert!(
+            keeps.events().iter().all(|event| !matches!(
+                event.payload,
+                servo_agent_sdk::EventPayload::Warning { .. }
+            )),
+            "a title is not worth a warning"
+        );
+    }
+
+    /// A host with no summarizer role never titles, and says nothing.
+    #[tokio::test]
+    async fn a_host_with_no_summarizer_never_titles() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut session = session_with_settings(
+            &cwd,
+            &keeps,
+            settings(&cwd),
+            Plays::new([saying("one", FinishReason::STOP)]),
+        );
+        session.set_auto_title(true);
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        assert!(generated(&keeps).is_empty());
     }
 
     /// A session that states no window reports none, rather than a default a

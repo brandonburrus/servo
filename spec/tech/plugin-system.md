@@ -70,11 +70,13 @@ pub trait Plugin: Send + Sync + 'static {
     fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>;
 }
 
-/// Top-level `<id>` object, deserializable into the plugin's own config type.
-pub struct PluginConfig { /* serde_json::Map, plus the per-file layers */ }
+/// Top-level `<id>` object, deserializable into the plugin's own config type, with
+/// each configuration file's own block and where the set is being built.
+pub struct PluginConfig { /* serde_json::Map, the per-file layers, HostContext */ }
 impl PluginConfig {
     pub fn parse<T: DeserializeOwned + Default>(&self) -> Result<T>;
     pub fn layers(&self) -> &[SettingsLayer];   // each file's own block, user file first, nearest last
+    pub fn host(&self) -> &HostContext;
 }
 
 pub enum ConfigScope { User, Project }
@@ -83,6 +85,10 @@ pub struct SettingsLayer {
     pub file: PathBuf,                          // the file that supplied it
     pub settings: Map<String, Value>,           // the plugin's block in that file, host-reserved keys removed
 }
+
+/// The session's workspace: cwd, project root and whether it is trusted, the
+/// user's home, and Servo's home. Every part is optional.
+pub struct HostContext { /* opaque */ }
 
 pub struct Registry { /* opaque */ }
 impl Registry {
@@ -98,12 +104,21 @@ impl Registry {
     pub fn secret_store(&mut self, s: Arc<dyn SecretStore>);
     pub fn redactor(&mut self, r: Arc<dyn Redactor>);
     pub fn secrets(&self) -> SecretsHandle;     // the build's secret store; empty inside `register`
+    pub fn warning(&mut self, message: impl Into<String>);
 }
 ```
 
-**Built now:** `command`, `external_command`, `hook`, `prompt`, `slash_command`, `provider`, `executor`, `context_policy`, `frontend`, `secret_store`, and `redactor`, plus `with_priority`, `plugin_id`, and `into_contributions`. Provider factories are keyed by `api`, executor factories by `sandbox.mode`, context policies by id, and external commands by command name; duplicate ids and duplicate names are rejected at startup naming both plugins. A configured `providers.*.api` or `sandbox.mode` is validated against the enabled registrations after structural config loading, and the error names the configured key and the registered ids. Context-policy selection stays host code: the host takes the policy of the enabled plugin with the highest `Manifest::priority` (a tie keeps the first registration) and uses `identity` only when no other policy is registered; there is no `context.policy` config key ([ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)).
+**Built now:** `command`, `external_command`, `hook`, `prompt`, `slash_command`, `provider`, `executor`, `context_policy`, `frontend`, `secret_store`, `redactor`, and `warning`, plus `with_priority`, `plugin_id`, and `into_contributions`. Provider factories are keyed by `api`, executor factories by `sandbox.mode`, context policies by id, and external commands by command name; duplicate ids and duplicate names are rejected at startup naming both plugins. A configured `providers.*.api` or `sandbox.mode` is validated against the enabled registrations after structural config loading, and the error names the configured key and the registered ids. Context-policy selection stays host code: the host takes the policy of the enabled plugin with the highest `Manifest::priority` (a tie keeps the first registration) and uses `identity` only when no other policy is registered; there is no `context.policy` config key ([ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)).
 
 **Names are checked once, at startup.** A slash command's name and every one of its aliases share one namespace across the whole build, because that is what a person types; a name, an alias, and another command's spelling collide as one error naming both plugins. Frontend IDs share a separate namespace. Each surface is a command rather than a flag or config key: bare `servo` and `servo session resume` request `tui`, `servo app` requests the desktop surface, and `servo web` requests the web surface. A `--frontend` option and a config key were both rejected, because a surface that does not exist is then a parse error instead of a runtime refusal. Frontend IDs reuse the command-name shape, because a surface is named on a command line and one vocabulary for what can be named is easier to hold. Slash spellings are not held to it: a spelling is only ever typed after a `/` and never resolved on `PATH`, so it has no reason to be shaped like a program. Its shape is the character set a person can type — lower case letters, digits, and hyphens, 1-32 characters, starting with a letter — which is why `q` is not a command name but `/q` is a spelling `/quit` carries. Each of these refuses startup with a problem and a how-to-fix line, the way two commands with one name already do.
+
+**A plugin reads the workspace through `PluginConfig::host()`, never the process's.** A set is built for one session's workspace, which for a resumed or child session is not the directory the process started in, so the host builds a `HostContext` from the same config sources the session is built from and every plugin registers with it: the working directory, the project root and whether the project is trusted (the store's answer; anything that stops it being read is untrusted), the user's home (the `HOME` the session was started with, never the account's), and Servo's home. `PluginSet::load_in` and `load_for_administration_in` take one; `load` and `load_for_administration` pass an empty one, and `plugin_config(settings, id, host)` builds what plugin `id` registers with, for a caller that runs one plugin outside a full set. A plugin that reads project content registers it only when `project_trusted()` holds ([ADR-0017](../adr/0017-project-trust-store.md)).
+
+**A plugin reports what it skipped with `Registry::warning`.** The host prints it with the startup warnings as ``the `<id>` plugin: <message>`` and carries it into a reload's report, so a plugin never prints. One line per kind of problem, not per item: detail belongs in the plugin's own listing.
+
+**A slash command whose name comes from the workspace yields.** `SlashCommand::yields` (default `false`) marks it. When a command that does not yield already holds one of its spellings, the yielding one is dropped with a warning instead of refusing startup, whichever plugin registered first; a file in a repository must not be able to stop the build or take a built-in away. Two commands that both yield, or neither, are still the error above.
+
+**A slash command sends a turn with `FrontendServices::submit(text)`.** The turn is queued once the command returns, the way a typed line is: the TUI docks it as the line that ran the command, leaves recall alone (the command's own line is already there), and sends nothing when the command failed. The default refuses, for a surface with no turn to start.
 
 Each contribution is tagged with the registering plugin's id and with its `Manifest::priority`; `Registry::with_priority` is what the host sets the latter with, so a plugin never states its own. The prompt budget breakdown uses the id tag, and ordering uses both; `servo plugin ls` reads the same tags, so a contribution is listed under the plugin that registered it. That listing reads the installed list the registry was built from, not the registry, which is why a plugin the settings disabled is named there with nothing under it.
 
@@ -206,7 +221,7 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 
 **Config shape:** a plugin is configured under a top-level entry keyed by its id, with no `plugin` or `plugins` wrapper. The host reserves `disabled` and `hook_timeout_s` in every entry; an external plugin will use host-owned `command` and `args` in the same top-level shape (no TOML `[[external]]` table), but until the subprocess host ships (`F53`/`S142`) entries setting either field are rejected with a hint naming that ownership. Project config may set plugin entries only after the project is trusted (`F37`, [ADR-0017](../adr/0017-project-trust-store.md)); an untrusted project's gated keys are refused headlessly, asked about in the TUI's startup question box, or skipped per `trust.deny_behavior`, and the project's plugin block is shape-validated only once trust applies.
 
-**Settings per file.** `PluginConfig::settings()` is the merged answer, and core merges objects key by key, so two files that define the same entry under a plugin's block produce one entry neither wrote. A plugin that applies its own precedence between files reads `layers()` instead: each config file's own block for the plugin, the user file first and the nearest project file last, with the host-reserved keys (`disabled`, `hook_timeout_s`, `command`, `args`) removed as they are from the merged block. The `mcp` plugin does this so the nearest definition of a server wins whole. Core carries the layers inside the merged plugin settings under the host-reserved key `$layers` and strips it before the plugin reads its settings; `servo_agent_core::plugin_config(&PluginSettings, id)` builds a plugin's `PluginConfig` that way for a surface that reads a plugin's configuration without loading the plugin set. A `PluginConfig` built without a host has no layers, which is not the same as no settings.
+**Settings per file.** `PluginConfig::settings()` is the merged answer, and core merges objects key by key, so two files that define the same entry under a plugin's block produce one entry neither wrote. A plugin that applies its own precedence between files reads `layers()` instead: each config file's own block for the plugin, the user file first and the nearest project file last, with the host-reserved keys (`disabled`, `hook_timeout_s`, `command`, `args`) removed as they are from the merged block. The `mcp` plugin does this so the nearest definition of a server wins whole. Core carries the layers inside the merged plugin settings under the host-reserved key `$layers` and strips it before the plugin reads its settings; `servo_agent_core::plugin_config(&PluginSettings, id, host)` builds a plugin's `PluginConfig` that way, layers included, for a surface that reads a plugin's configuration without loading the plugin set. A `PluginConfig` made with `PluginConfig::new`, as a unit test does, has no layers, which is not the same as no settings.
 
 **Editing a plugin's settings.** `SessionManager::edit_plugin_setting` (see [Session API](#session-api)) writes one key below a plugin's block, with the same JSONC-preserving, locked, atomic writer as enable and disable. User scope edits the user config. Project scope edits a `.servo.json` the session's configuration reads, or the project root's when none is named, and only for a trusted project: an untrusted one is refused with the `servo trust grant` hint. The write is refused before the file is touched when the first key below the block is one the host owns (`disabled`, `hook_timeout_s`, `command`, `args`). A project file's lock sits under `<SERVO_HOME>/locks/<sha256 of the path>.lock`, so no lock file lands in the repository. Core exposes the same operation as `servo_agent_core::edit_plugin_setting(&Sources, &SettingEdit)` for the CLI.
 
@@ -223,7 +238,7 @@ pub struct PromptEnv {
     pub os: String,              // std::env::consts::OS, e.g. "macos"
     pub arch: String,            // std::env::consts::ARCH, e.g. "aarch64"
     pub workspace_root: String,  // the root commands run in
-    pub date: String,            // YYYY-MM-DD, the day the session started
+    pub date: String,            // YYYY-MM-DD, the day the prompt was rendered
 }
 
 pub trait PromptContribution: Send + Sync {
@@ -236,6 +251,8 @@ pub trait PromptContribution: Send + Sync {
 pub trait SlashCommand: Send + Sync + 'static {
     fn name(&self) -> &str;                // without the slash
     fn aliases(&self) -> &[&str] { &[] }   // other spellings that route here
+    fn yields(&self) -> bool { false }     // give way to another plugin's spelling
+    fn kind(&self) -> Option<&str> { None } // `Skill`: listed in a table of its own
     fn summary(&self) -> &str;             // shown in /help
     fn cancellable(&self) -> bool { false } // a person may cancel it while it runs
     async fn run(&self, args: &str, services: &dyn FrontendServices,
@@ -298,9 +315,9 @@ pub struct FrontendStart {
 - **Order is `order()`, then `Manifest::priority`, then plugin list order.** The index is a core contribution at order 100, so a plugin block below it renders between the base prompt and the index, and one above it renders before the closing line. Within order 100 the index sorts at `i32::MAX` priority, so a plugin that also asks for 100 renders above it rather than between the heading and its own lines. Ties keep static list order, which is the order the plugins were registered in. The closing line always renders last: it is attributed to `core.base` and no order can get a block under it.
 - **The index is built from the registered commands**, one line per command `- <name>: <summary>`, ordered by `Manifest::priority` ascending and then by name. The host collapses whitespace in a summary, so a summary may be wrapped in the source and still be one index line. A block that renders nothing leaves no separator behind.
 - **Separators are attributed to the block they introduce**, so the per-contribution byte counts add up to the prompt's size exactly.
-- **`PromptEnv` is the whole vocabulary a contribution may render.** Every field is fixed for the session's lifetime: the prompt is built once and hashed into `session.created`, so a contribution that rendered a clock or a live metric would make two identical sessions differ and defeat provider prompt caching. Anything time-varying belongs in a tool result or a user message.
+- **`PromptEnv` is the whole vocabulary a contribution may render.** Every field is fixed while a process holds the session: the prompt is built at start, resume, and `/reload`, and hashed into `session.created` (or the `session.resumed` or `session.reloaded` that rendered it again, so `date` is the day of the latest render), so a contribution that rendered a clock or a live metric would make two identical sessions differ and defeat provider prompt caching. Anything time-varying belongs in a tool result or a user message.
 - **A slash command can say it is cancellable.** A frontend awaits a command, so a command that waits on something slow holds the surface. `cancellable()` (default `false`) lets a person cancel it with Esc or Ctrl-C: the frontend drops the command where it waits, which releases what it held (a child it spawned stops, per the abandoned-spawn rule above), and says the command was cancelled and nothing was changed. The contract on the command: commit nothing until finished, and read no keys of its own. The terminal surface keeps drawing on its tick while it waits and ignores every other key typed meanwhile (not queued, not applied to the prompt). Only `/compact` is cancellable today.
-- **Slash commands** are frontend-agnostic. `FrontendServices` gives them `print(markdown)`, `ask(question) -> answer` for free text, `pick(title, items: Vec<PickItem>) -> Option<usize>` for a choice, `manager()`, `switch_to(session)`, `slash_commands()`, `slash_aliases()`, and `quit()`; `open_view(view)` is planned with canvases. `PickItem` is a label, an optional second line, and an optional `trailing` column drawn at the right edge and dimmed — the id of what the label names, added with `with_trailing()` and defaulted to absent, so a frontend that draws nothing there still compiles. A pick is interactive wherever the frontend can be: it draws the list, moves it with `j`/`k` and Up/Down, takes the row on `Enter` or Space, and answers `None` on Esc, so a command offers rows rather than asking for a number to be typed. `slash_aliases()` is the other spellings each command answers to, by the command's own name, because routing wants an alias collapsed onto the command while a listing wants it named on that command's row. Each frontend implements those its own way. A command prints to the person, not to the model, so nothing it shows is committed to the log. The TUI's built-ins (`/help`, `/new`, `/resume`, `/model`, `/sandbox`, `/reload`, `/plugin`, `/quit`, with `/exit` and `/q` aliases of `/quit`) are registered by the TUI plugin itself. `/system-prompt` is planned.
+- **Slash commands** are frontend-agnostic. `FrontendServices` gives them `print(markdown)`, `warn(message)` for a bare-text warning the surface draws in its own warning style (the default prints it with a `Warning:` label), `ask(question) -> answer` for free text, `pick(title, items: Vec<PickItem>) -> Option<usize>` for a choice, `manager()`, `switch_to(session)`, `slash_commands()`, `slash_aliases()`, and `quit()`; `open_view(view)` is planned with canvases. `PickItem` is a label, an optional second line, and an optional `trailing` column drawn at the right edge and dimmed — the id of what the label names, added with `with_trailing()` and defaulted to absent, so a frontend that draws nothing there still compiles. A pick is interactive wherever the frontend can be: it draws the list, moves it with `j`/`k` and Up/Down, takes the row on `Enter` or Space, and answers `None` on Esc, so a command offers rows rather than asking for a number to be typed. `slash_aliases()` is the other spellings each command answers to, by the command's own name, because routing wants an alias collapsed onto the command while a listing wants it named on that command's row. Each frontend implements those its own way. A command prints to the person, not to the model, so nothing it shows is committed to the log. The TUI's built-ins (`/help`, `/new`, `/resume`, `/model`, `/sandbox`, `/reload`, `/plugin`, `/quit`, with `/exit` and `/q` aliases of `/quit`) are registered by the TUI plugin itself. `/system-prompt` is planned.
 - **Context policy:** the host selects one registered `ContextPolicy` per session and threads it into the request-building point. The default is the identity view. Selection takes the policy of the enabled plugin with the highest `Manifest::priority` (the opposite of hooks and prompt blocks, because a policy that wraps another must outrank it), keeps the first registration on a tie, and falls back to `identity` when no other policy is registered; it stays host code with no `context.policy` config key. The selected policy is installed at session start and for a child, and swapped on `/reload` with the rest of the session wiring. Policies compose by wrapping explicitly, not through the registry. The edit-applying policy `core.edits` (`EditContextPolicy`) is in the SDK so a plugin can wrap it: an auto-compaction policy, for example, delegates to it. It applies the committed `context.edit` records to the folded view ([protocols](protocols.md#fold-to-messages)).
 
 ## Session API
@@ -312,6 +329,10 @@ pub trait SessionManager: Send + Sync + 'static {
     async fn resume(&self, opts: ResumeOpts) -> Result<Opened>;
     async fn list(&self, filter: ListFilter) -> Result<Listing>;
     fn models(&self) -> Vec<String>;       // `provider/model`, for `/model`
+    /// Copy a stored session up to a finished turn into a new stored session.
+    /// The source is read without its lock; the fork is not opened. Defaults
+    /// to `Invalid` for a manager with no store.
+    async fn fork(&self, opts: ForkOpts) -> Result<Forked>;
     /// The presentation settings of the workspace at `cwd`; switching to a
     /// session in another workspace applies that destination's config.
     fn presentation(&self, cwd: &Path) -> Presentation;
@@ -322,6 +343,13 @@ pub trait SessionManager: Send + Sync + 'static {
     /// Change one plugin setting in the user's config or the trusted project's.
     /// Default: refuses with `Invalid`. The change reaches a session on its next reload.
     fn edit_plugin_setting(&self, edit: &SettingEdit) -> Result<SettingEditReport>;
+    /// The user config file only (`F89`): every leaf, one key, or a write that
+    /// validates the whole candidate file first and says when a running servo
+    /// applies it. Each defaults to a refusal for a manager without config access.
+    fn config_list(&self) -> Result<Vec<ConfigEntry>>;
+    fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>>;
+    fn config_set(&self, key: &str, value: &str) -> Result<ConfigChange>;  // value: JSON, else text
+    fn config_unset(&self, key: &str) -> Result<ConfigChange>;
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
 }
 
@@ -334,6 +362,15 @@ pub struct SettingEdit {
 }
 pub enum SettingChange { Set(Value), Remove }   // removing an absent key is not an error
 pub struct SettingEditReport { pub file: PathBuf, pub changed: bool }
+
+pub struct ConfigEntry { pub key: String, pub value: serde_json::Value }  // key as typed
+pub struct ConfigChange {
+    pub key: String,
+    pub config_path: Option<String>,
+    pub changed: bool,                     // false: the file already held that state
+    pub apply: ConfigApply,
+}
+pub enum ConfigApply { Reload, NextSession, Restart }  // "after /reload", "next session", "restart"
 
 pub struct Presentation {
     pub commands: CommandLevel,            // how much of a command the surface shows
@@ -362,6 +399,8 @@ pub struct ResumeOpts {
     pub model: Option<String>,
 }
 pub struct ListFilter { pub cwd: Option<PathBuf>, pub limit: Option<usize> }
+pub struct ForkOpts { pub source: String, pub turn: Option<u32> }   // id or prefix; turn from 1, None = latest finished
+pub struct Forked { pub id: SessionId, pub from: ForkedFrom, pub reason: TurnReason }
 
 #[async_trait]
 pub trait SessionHandle: Send + Sync {
@@ -378,6 +417,7 @@ pub trait SessionHandle: Send + Sync {
 
     // What a frontend drives a session with.
     async fn send(&self, input: &str) -> Result<TurnId>;
+    async fn steer(&self, input: &str) -> Result<Delivery>;       // default: send, reported Queued
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
     async fn snapshot(&self) -> Result<SessionSnapshot>;
     async fn interrupt(&self) -> Result<()>;
@@ -391,6 +431,10 @@ pub trait SessionHandle: Send + Sync {
     /// Commit a `context.edit`; refused when it names no held message or a summary
     /// has no text. Defaults to an error.
     async fn edit_context(&self, edit: ContextEdit) -> Result<()>;
+    /// Commit a `session.renamed`; refused for a name that is empty or holds a control
+    /// character, and for a session whose log has no `session.created` yet. Defaults
+    /// to an error.
+    async fn rename(&self, title: &str) -> Result<()>;
 
     // Approvals: who answers, and the answer to one pending request.
     fn approval_report(&self) -> Option<ApprovalReport>;            // default: None
@@ -415,6 +459,10 @@ pub enum StreamItem {
 }
 pub type EventStream = BoxStream<'static, StreamItem>;
 pub struct TurnOutcome { pub turn_id: TurnId, pub reason: TurnReason, pub text: String }
+pub enum Delivery {
+    Steered(TurnId),   // into the running turn, committed at its next round boundary
+    Queued(TurnId),    // a turn of its own: the session was idle, or the turn had decided its last reply
+}
 pub struct ModelInfo { pub provider: String, pub model: String, pub api: String }
 pub struct ReasoningInfo { pub effort: Option<String>, pub supported: Vec<String> }
 
@@ -444,6 +492,7 @@ pub struct ForkSpec {
 - **The manager keeps a closer, not a session.** A handle cannot end the session it names — that is what makes it safe to hand to a plugin — so `open` hands the manager the way to end it, keyed by the id the handle reports, and `close` is how a session ends. Closing one this manager did not open is an error rather than a silent success, and the same goes for a session that has already ended.
 - **`models()` names what the config resolves, not a catalogue.** No part of the config holds a switchable-model table, so the list is the one `-m` would resolve, and `/model` takes a `provider/model` a person types, resolved by `set_model` the same way. A config that will not load leaves the list empty: the failure belongs to whoever asks for a session, not to a listing nobody asked to run.
 - **A handle is the only way to drive a session, and `send`/`wait_idle` split the two halves of a turn.** `send` returns as soon as the turn is queued, so a surface can paint the prompt it was given without waiting for a reply; `wait_idle` is the answer as one string and reports the turn that ended, including an interrupted or failed one. `subscribe` is the live view: events committed since `since`, then everything as it happens, so a surface that missed nothing gets no duplicate and one that was away learns how much it missed. A `Lagged` notice counts what the log could not give back, so a surface told it dropped nothing has dropped nothing. Every event carries the moment the session handed it to the stream, because a surface that measures arrival-to-render would otherwise time its own queue as if it were the session's; an event read back out of the log carries none, because a replay never waited anywhere.
+- **`steer` is `send` for the turn that is running, and says which one it did (`F88`).** The input joins the running turn instead of waiting behind it: it is committed as a `user.message` with `steered: true` at the turn's next round boundary (before the first request, or after the results of every call of the reply before it, never between two of a reply's calls), so the model reads it on its next request and the turn does not restart. It passes the same redaction boundary and the `UserMessage` hook as any other input; a hook that `Stop`s a steered input ends the turn `stopped` with nothing committed for it, and a cancel that lands while the hooks run restores the input as typed to the front of the inbox instead of committing it, so it runs as a turn of its own with every hook. `Delivery::Steered` names the running turn. Once that turn has decided its last reply (a reply with no calls, with nothing already waiting), or when the session is idle, there is nothing to steer and the input is queued as a turn of its own and reported `Delivery::Queued`; one accepted before that point keeps the turn going, so it is answered in the turn it was steered into. Input a turn ends without reading (interrupted, failed, or stopped) runs next as a turn of its own, ahead of turns queued behind it, rather than being lost. The default method sends and reports `Queued`, which is honest for a handle that cannot steer; a handle for the session a command runs inside refuses it with `Error::Reentrant` like `send`.
 - **A closed session is over for everything watching it.** `close` waits for the teardown and returns its result, including a log that could not be finished; the turns queued behind the one that was running never run; `wait_idle` reports the session ended instead of the turn it ended on; and every `subscribe` stream ends. A stream that waited on events a finished session can no longer send would be a surface hanging on a session that is gone.
 - **`interrupt` on an idle session is not an error.** A cancel key and a signal both land here without knowing what the session was doing, so it is a no-op rather than a race for the caller to lose.
 - **`set_model` reads the same names `-m` does** and reports the resolved `provider/model/api`, because a switch may cross encoders and the transcript is Servo's own.
@@ -451,6 +500,7 @@ pub struct ForkSpec {
 - **Only a driven session answers approvals.** `approval_report` says whether a person is asked and what the headless policy is, and `resolve_approval` answers the request it names while the asking turn waits; a request that is not pending, already answered, or given `allow_once` with no narrow grant on offer is refused. The handle a hosted command receives keeps the defaults, so a command cannot approve its own rerun.
 - **`reasoning` and `set_reasoning` mirror `set_model`.** `reasoning` reports the effort the next turn carries (the stored override or the model's configured default, absent for no control) and the configured supported levels. `set_reasoning(Some(level))` parses the level, refuses one the model does not declare or the encoder does not accept, and remembers it for the current provider/model; `set_reasoning(None)` clears the override and forgets that model's level. A change applies between turns and commits `reasoning.changed` after validation — before the first turn it updates the pending session identity instead — and selecting a level never changes the transcript. Both methods are defaulted: a log-stub or test handle reports an empty `ReasoningInfo` and refuses `set_reasoning` with `Invalid` ("this session handle cannot change reasoning effort").
 - **`context` and `edit_context` read and change what the model is shown.** The session that owns the transcript is blocked on the command that is running, so it cannot be asked: it publishes the messages an edit can name (id, `user` or `assistant`, and the bytes the message and the results of its calls add), the input tokens the last reply reported, and the model's limit into a cell its handle shares, and refreshes it before each call runs and when a turn ends. The handle a command runs with and the handle a frontend drives (which delegates to it) implement both; a child's handle does not, and answers with the default error. `context` adds the edits the log holds. `edit_context` checks the edit against what the session published, commits `context.edit`, and reports a log that could not take it; the next request carries an accepted edit. The input tokens are known only after a reply has landed: a resumed session reports none until its first reply.
+- **`rename` names the session without driving it.** It commits a `session.renamed` through the handle the session hosts, as `edit_context` commits an edit, so it does not wait for the turn that is running and works while one runs. The name crosses the session's redaction boundary like a message does, then is trimmed and cut to the title length; an empty name or one with a control character is refused, and so is a session that has not started, because its first record would be a rename ahead of `session.created`. A child's handle answers with the default error.
 - **`context_text` reads messages as text.** `context_text(ids)` renders the named messages in transcript order as `[<id> <role>]` blocks, with an assistant message followed by `called <tool>: <arguments>` and `result: <output>` lines, each piece shortened to 4000 characters; an id the session does not hold is refused. The session publishes a copy of its transcript, extended by what it appended, into the same cell as the sizes, so a plugin that summarizes reads it without asking the session.
 - **`ChildSpec` can ask a model role.** `model_role` is `Default` or `Summarizer`; with no `model` named, the child runs on the role's model from its own config (`model.summarizer`, which falls back to the default role). A role on a provider other than the child's own is prepared without the default-only `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` overrides, so it keeps its provider's endpoint and key source, the way `Config::endpoint_for_role` resolves it, and the parent's log records a role other than the default in `child.spawned{spec}`.
 - **`reload` is explicit and all-or-nothing (`S131`).** A host `SessionRefresher` re-reads config/environment and builds a fresh `PluginSet`, re-rendered prompt, hooks, command table, slash commands, provider, executor, and context policy while keeping the session's current model/provider selector. The stored reasoning effort override is kept while the refreshed model declares it, otherwise the same `session.reloaded` record clears it (`reasoning_effort_cleared`), so the reload and the withdrawal are one write; a refreshed provider that cannot carry the resulting level refuses the reload. The refresh is refused while a turn or hosted command is active. Before anything swaps, prompt bytes are stored, replacement shims are prepared, and (for a started session) `session.reloaded{system_prompt_sha256, system_prompt_blob, plugins, api, executor, reasoning_effort_cleared?}` is committed; a failure at any step rolls back prepared commands and leaves the old prompt, plugins, hooks, commands, provider, executor, and policy untouched. The active frontend stays, and `FrontendServices::replace_slash_commands` installs the rebuilt list for later input while a running command keeps its own `Arc`. A newly created dispatcher is bound and shimmed during preparation but accepts only after the commit; a failed commit removes its socket and shims. Command admission, on an existing dispatcher or a new one, opens last, once the new redaction boundary and what children inherit are installed. `ReloadReport::warnings` carries what a start on the reloaded config would have warned about (plugin warnings, the prompt budget, shadowed command names, an ignored `extra_body.reasoning_effort`) and what the reload changed under the session: a cleared effort level, and a changed sandbox executor or network policy, naming old and new as the executors report them. They are report only: a warning never refuses a reload.
@@ -491,7 +541,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `sandbox` | servo-agent-plugin-sandbox | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection, and per-spawn grants (`F36`) |
 | `compaction` | servo-agent-plugin-compaction | `compaction` context policy, `/compact`, optional `ModelResponse` and `TurnStart` hooks |
 | `context_files` | servo-agent-plugin-context-files | Prompt contributions `context_files.files` and `context_files.rules`; `ModelRequest`/`ToolBefore`/`ToolAfter` hooks attaching nested context files and glob rules |
-| `skills` | servo-plugin-skills | `skill` command, per-skill index lines via a prompt contribution |
+| `skills` | servo-agent-plugin-skills | `skill` command (installed only when a skill exists), the `skills.index` prompt block, and one yielding slash command per skill |
 | `mcp` | servo-agent-plugin-mcp | `mcp-<server>` commands (one per configured server), session lifecycle hooks that start and stop the connections, `/mcp` slash command ([MCP client](mcp.md)) |
 | `context` | servo-agent-plugin-context | `context` command (`usage`, `drop`, `summarize`, `pin`, `unpin`), `core.edits` context policy, `ModelResponse` usage hook and `ToolAfter` meter hook |
 | `agents` | servo-plugin-agents | `agent` command (subagents) |
@@ -537,8 +587,8 @@ context unpin <id>...                   withdraw a pin
 ### `compaction` plugin
 
 - **What it adds.** The `compaction` context policy (delegating to `core.edits`, at manifest priority 100 so the host selects it over the `context` plugin's policy), the `/compact` slash command, and, only when `compaction.auto` is true, a `ModelResponse` hook that remembers each reply's input tokens and a `TurnStart` hook that compacts. It declares a 120s hook timeout. Settings: `auto` (default `false`) and `auto_threshold_percent` (1 to 100, default `80`); anything else, or a value out of range, stops the build naming the key.
-- **The algorithm** (`/compact` and auto share it). The last turn is the last user message and what followed it. The messages before it that are not pinned and not already dropped or summarized are read with `context_text`; the summaries still in force over older messages (`servo_agent_sdk::summaries`, restricted to unpinned messages before the last turn) are read in beside them, marked `[earlier summary]`. A child on the `summarizer` model role writes one summary, and one `context.edit` `summarize` names the new messages and the old summaries' messages, so the later summary supersedes the earlier and a session keeps one summary of everything before the last turn; a pinned message is never named, and a summary with nothing new since is not compacted again. The child is started with `ChildSpec::without_tools`: its requests carry no tool and a call it makes anyway is refused and never runs, which is the boundary against instructions inside the untrusted text it reads (the one-tool invariant holds: it is the session's one tool, not offered to this child). An empty answer, a failed or interrupted child, an answer cut off at the output limit (`Spawned::end`), or a refused edit commits nothing and is reported; when there is nothing new to replace it says so and starts no child.
-- **Reporting.** Both paths say how many messages one summary replaced and roughly how many tokens that freed (the replaced bytes less the summary's, at four bytes a token; the next reply's `input_tokens` is the real figure), what the last request used, and that the provider's prompt cache is invalidated from the first replaced message on (`S351`). `/compact` prints it; auto commits it as a `warning` with code `compaction`.
+- **The algorithm** (`/compact` and auto share it). The last turn is the last user message that opened a turn and what followed it: a message steered into a turn (`ContextEntry::steered`) sits inside it and does not start it, so steering never moves what is kept verbatim. The messages before it that are not pinned and not already dropped or summarized are read with `context_text`; the summaries still in force over older messages (`servo_agent_sdk::summaries`, restricted to unpinned messages before the last turn) are read in beside them, marked `[earlier summary]`. A child on the `summarizer` model role writes one summary, and one `context.edit` `summarize` names the new messages and the old summaries' messages, so the later summary supersedes the earlier and a session keeps one summary of everything before the last turn; a pinned message is never named, and a summary with nothing new since is not compacted again. The child is started with `ChildSpec::without_tools`: its requests carry no tool and a call it makes anyway is refused and never runs, which is the boundary against instructions inside the untrusted text it reads (the one-tool invariant holds: it is the session's one tool, not offered to this child). An empty answer, a failed or interrupted child, an answer cut off at the output limit (`Spawned::end`), or a refused edit commits nothing and is reported; when there is nothing new to replace it says so and starts no child.
+- **Reporting.** Both paths say how many messages one summary replaced and roughly how many tokens that freed (the replaced bytes less the summary's, at four bytes a token; the next reply's `input_tokens` is the real figure), what the last request used, and, unless the model's `caching.mode` is `none`, that the provider's prompt cache is invalidated from the first replaced message on (`S351`). `/compact` prints it; auto commits it as a `warning` with code `compaction`.
 - **Auto trigger.** At `TurnStart`, with a usage reading, a known window, and a handle, it compacts when `input_tokens * 100 >= window * auto_threshold_percent`. No reading yet (a first turn, or the first after a resume) skips silently; an unknown window warns once per session and skips; a summarizer error warns and the turn runs on the context it had. The hook never returns `Stop`. In a child session it does nothing, because a child's hooks have no session handle. After a compaction applies, the stored reading is cleared until a reply measures the compacted context, so a reply that reports no usage cannot trigger another on the old figure; a failed compaction keeps it.
 - **Pinned messages** are never replaced and the resulting edits are listed by `context usage` (`S30`).
 
@@ -553,7 +603,7 @@ Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-p
   - `mcp-<server>` with no arguments or `--help` lists tools with one-line descriptions; `mcp-<server> <tool> --help` prints the tool's description and input JSON Schema.
   - Invocation is `--json '<object>'`, `--json -` (stdin), or `--<prop> value` flags for top-level scalar properties.
   - Text content prints as-is and other content as compact JSON with binary payloads elided. An error result or a failed connection exits 1; a usage error exits 2.
-  - Transports are stdio, Streamable HTTP, and legacy SSE, with OAuth for remote servers. Servers run on the host, outside the executor and its sandbox; configuration scope and project trust are the boundary ([ADR-0023](../adr/0023-mcp-client.md)).
+  - Transports are stdio, Streamable HTTP, and legacy SSE, with OAuth for remote servers. Servers run on the host, outside the executor and its sandbox; configuration scope and project trust are the boundary ([ADR-0025](../adr/0025-mcp-client.md)).
 - **External (subprocess) plugins:**
   - Declared in config as a top-level entry keyed by plugin id with host-reserved `command` and `args` fields (rejected with a `F53`/`S142` hint until the subprocess host exists), matching the JSONC config shape rather than a TOML `[[external]]` table.
   - Spawned once per Servo process. After `initialize`, the plugin's manifest is mapped onto the same registry calls, so external plugins can contribute commands, hooks, prompt contributions, and slash commands. Providers, executors, and frontends stay in-process only.

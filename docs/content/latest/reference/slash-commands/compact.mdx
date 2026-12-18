@@ -57,6 +57,9 @@ The provider's prompt cache is invalidated from the first replaced message on, s
 the next request is a cache miss from there.
 ```
 
+The cache sentence is left out for a model whose
+[`caching.mode`](/reference/configuration/config-json/#prompt-caching) is `none`.
+
 The freed figure is an estimate at four bytes a token. The next reply's
 `input_tokens` is the real number.
 

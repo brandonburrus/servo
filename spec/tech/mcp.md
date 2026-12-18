@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-17T00:00:00Z" }
 # MCP client
 
 **Status**: Draft for review · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F50`) · **Decisions**: [ADR-0001](../adr/0001-single-bash-tool-progressive-disclosure.md), [ADR-0023](../adr/0023-mcp-client.md), [ADR-0024](../adr/0024-publish-the-mcp-plugin.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F50`) · **Decisions**: [ADR-0001](../adr/0001-single-bash-tool-progressive-disclosure.md), [ADR-0025](../adr/0025-mcp-client.md), [ADR-0026](../adr/0026-publish-the-mcp-plugin.md)
 
 The `mcp` plugin (`servo-agent-plugin-mcp`) connects Servo to Model Context
 Protocol servers. Each configured server becomes one command, `mcp-<server>`,
@@ -22,7 +22,7 @@ never sees an MCP tool schema until it asks for one.
 The plugin speaks MCP through `rmcp`, the official Rust SDK, and negotiates any
 protocol revision from `2024-11-05` through `2026-07-28`. Servers run on the
 host, outside the executor and its sandbox; the trust boundary is the
-configuration that names them ([ADR-0023](../adr/0023-mcp-client.md)).
+configuration that names them ([ADR-0025](../adr/0025-mcp-client.md)).
 
 ## Configuration
 
@@ -98,6 +98,10 @@ wins whole: a project file nearer the working directory beats a farther one, and
 any project file beats user config. Definitions are never merged field by field.
 Every losing definition is reported as `shadowed` with the file that won, by
 `servo mcp ls` and `/mcp ls`.
+
+A `-c` override on the command line is the nearest layer of all, in user scope with
+the source `-c`: it wins whole for a name it defines, so it must give a complete
+server entry rather than one field of an existing one.
 
 The plugin reads each layer through `PluginConfig::layers()` rather than the
 merged settings, because core merges objects key by key and a merge would build a
@@ -313,7 +317,7 @@ and `tools` stay available.
 
 ## Containment
 
-Servers run outside the executor ([ADR-0023](../adr/0023-mcp-client.md)): a
+Servers run outside the executor ([ADR-0025](../adr/0025-mcp-client.md)): a
 stdio server can do anything its user can, and remote traffic leaves from the
 host rather than through the egress broker, so `sandbox.network` does not
 apply to it. A stdio server also inherits Servo's environment, as any program a

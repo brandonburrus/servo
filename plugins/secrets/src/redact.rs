@@ -1249,6 +1249,7 @@ mod tests {
             ],
             tools: Vec::new(),
             params: serde_json::Map::new(),
+            cache_markers: false,
         };
         request_hook
             .call(
@@ -1519,6 +1520,7 @@ mod tests {
             }],
             tools: Vec::new(),
             params: serde_json::Map::new(),
+            cache_markers: false,
         };
         hook.call(
             &mut HookEvent::ModelRequest {

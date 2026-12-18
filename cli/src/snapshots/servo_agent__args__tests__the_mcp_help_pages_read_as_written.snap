@@ -3,14 +3,15 @@ source: cli/src/args.rs
 expression: pages
 ---
 === root, as an agent sees it ===
-Usage: servo [command]
+Usage: servo [options] [command]
 
 Commands:
   run <task|->           Run one task headlessly and exit
-  session <cmd>          List, resume, or inspect a session
+  session <cmd>          List, resume, fork, or inspect a session
   plugin <cmd>           List plugins
   mcp <cmd>              List MCP servers and their tools
   sandbox <cmd>          Show how commands would be confined
+  skill <cmd>            List the skills a session here can load, or print one
   help [command]         Show this text, or one command's
 
 Options:

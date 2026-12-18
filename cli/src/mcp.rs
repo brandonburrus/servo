@@ -56,8 +56,10 @@ fn load(sources: &Sources) -> Result<Loaded, Fail> {
         .clone()
         .with_project_config(ProjectConfigPolicy::SkipUntrusted);
     let (setup, skipped) = load_prompt_config_report(&sources).map_err(app::fail_from)?;
-    let resolved = resolve(&plugin_config(&setup.plugins, "mcp")).map_err(|error| fail(&error))?;
-    let set = plugins::load_unvalidated(&setup).map_err(app::fail_plugin)?;
+    let host = app::host_context(&sources);
+    let resolved =
+        resolve(&plugin_config(&setup.plugins, "mcp", &host)).map_err(|error| fail(&error))?;
+    let set = plugins::load_unvalidated(&setup, &sources).map_err(app::fail_plugin)?;
     let secrets = SecretsHandle::new();
     secrets.provide(set.secret_store());
     Ok(Loaded {

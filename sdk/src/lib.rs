@@ -46,8 +46,9 @@ pub use futures::stream::BoxStream;
 pub use tokio_util::sync::CancellationToken;
 
 pub use admin::{
-    HookListing, PluginApply, PluginContributionsListing, PluginListing, PluginPromptListing,
-    PluginRuntimeView, PluginToggle, SettingChange, SettingEdit, SettingEditReport,
+    ConfigApply, ConfigChange, ConfigEntry, HookListing, PluginApply, PluginContributionsListing,
+    PluginListing, PluginPromptListing, PluginRuntimeView, PluginToggle, SettingChange,
+    SettingEdit, SettingEditReport,
 };
 pub use command::{Command, CommandIo, CommandSpec, Invocation};
 pub use context::{
@@ -60,23 +61,23 @@ pub use executor::{
 };
 pub use frontend::{
     CommandDoc, CommandLevel, Frontend, FrontendServices, FrontendStart, PickItem, SlashCommand,
-    TranscriptVerbosity,
+    SubmitWhileRunning, TranscriptVerbosity,
 };
 pub use hooks::{
     BashCall, BashOutput, EndReason, Hook, HookEvent, HookOutcome, RegisteredHook, SessionCtx,
     SessionState, WarnFn,
 };
 pub use manager::{
-    CreateOpts, ListFilter, Listing, Opened, Presentation, ResumeOpts, ResumeTarget,
-    SessionManager, StartupAnswer, StartupQuestion,
+    CreateOpts, ForkOpts, Forked, ListFilter, Listing, Opened, Presentation, ResumeOpts,
+    ResumeTarget, SessionManager, StartupAnswer, StartupQuestion,
 };
 pub use manifest::{API_VERSION, Manifest};
 pub use palette::{Paint, Palette, Role, Tone};
 pub use plugin::{
-    ConfigScope, Contributions, ExternalCommand, Plugin, PluginConfig, RegisteredCommand,
-    RegisteredContextPolicy, RegisteredExecutor, RegisteredExternalCommand, RegisteredFrontend,
-    RegisteredPrompt, RegisteredProvider, RegisteredRedactor, RegisteredSecretStore,
-    RegisteredSlashCommand, Registry, SettingsLayer,
+    ConfigScope, Contributions, ExternalCommand, HostContext, Plugin, PluginConfig, PluginWarning,
+    RegisteredCommand, RegisteredContextPolicy, RegisteredExecutor, RegisteredExternalCommand,
+    RegisteredFrontend, RegisteredPrompt, RegisteredProvider, RegisteredRedactor,
+    RegisteredSecretStore, RegisteredSlashCommand, Registry, SettingsLayer,
 };
 #[cfg(unix)]
 pub use process::ProcessExecutor;
@@ -91,6 +92,7 @@ pub use secrets::{
     Redaction, Redactor, SecretEntry, SecretStore, SecretValue, SecretsHandle, StreamRedaction,
 };
 pub use session::{
-    ApprovalReport, ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, EventStream, ModelInfo, ModelRole,
-    ReasoningInfo, ReloadReport, ReplyEnd, SessionHandle, Spawned, StreamItem, TurnOutcome,
+    ApprovalReport, ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, Delivery, EventStream, ModelInfo,
+    ModelRole, ReasoningInfo, ReloadReport, ReplyEnd, SessionHandle, Spawned, StreamItem,
+    TurnOutcome,
 };

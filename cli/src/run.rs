@@ -76,7 +76,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // The newest session may be one the store could not read, and continuing an
     // older conversation without a word would look like the newest one resumed.
     for line in &skipped {
-        eprintln!("{line}");
+        eprintln!("{}", style::stderr(format_args!("warning: {line}")));
     }
     // What the reconciliation could not settle is a command that may still be
     // writing to this workspace. It is said here rather than inside the pass so a
@@ -831,6 +831,7 @@ mod tests {
                     content: vec![servo_agent_sdk::ContentPart::Text {
                         text: "hello".to_owned(),
                     }],
+                    steered: false,
                 },
             ))
             .expect("publish the index");

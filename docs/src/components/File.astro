@@ -1,0 +1,54 @@
+---
+import Icon from './Icon.astro';
+
+interface Props {
+  name: string;
+  /** A short dim remark after the name, such as `required`. */
+  note?: string;
+  /** Draw attention to the file the surrounding prose is about. */
+  highlight?: boolean;
+  /** An icon name, when the extension's own is not the one wanted. */
+  icon?: string;
+}
+
+const { name, note, highlight = false, icon } = Astro.props;
+
+// The icon says what kind of file it is at a glance, so it follows the extension.
+const byExtension: Record<string, string> = {
+  md: 'file-text',
+  mdx: 'file-text',
+  txt: 'file-text',
+  sh: 'file-terminal',
+  bash: 'file-terminal',
+  zsh: 'file-terminal',
+  js: 'file-code',
+  mjs: 'file-code',
+  ts: 'file-code',
+  py: 'file-code',
+  rs: 'file-code',
+  go: 'file-code',
+  rb: 'file-code',
+  json: 'file-json',
+  jsonc: 'file-json',
+  yaml: 'file-cog',
+  yml: 'file-cog',
+  toml: 'file-cog',
+  png: 'file-image',
+  jpg: 'file-image',
+  jpeg: 'file-image',
+  gif: 'file-image',
+  webp: 'file-image',
+  svg: 'file-image',
+};
+const extension = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
+const glyph = icon ?? byExtension[extension] ?? 'file';
+---
+
+<li class:list={['ft-item', 'ft-file', { 'ft-highlight': highlight }]}>
+  <span class="ft-row">
+    <span class="ft-chevron"></span>
+    <span class="ft-icon"><Icon name={glyph} size={15} /></span>
+    <span class="ft-name">{name}</span>
+    {note && <span class="ft-note">{note}</span>}
+  </span>
+</li>

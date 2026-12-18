@@ -12,7 +12,7 @@ mod common;
 
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use common::harness;
@@ -24,7 +24,7 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 /// How long the surface has to reach a state before the test calls it stuck.
 /// The corner of the status row that is there as soon as the surface has drawn, and
 /// stays there: what a test waits for when it means "the surface is up".
-const SETTLED: &str = "Shift+Enter newline";
+const SETTLED: &str = "Shift+Enter Newline";
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -32,7 +32,8 @@ const PATIENCE: Duration = Duration::from_secs(20);
 struct Surface {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     master: Box<dyn portable_pty::MasterPty + Send>,
-    keys: Box<dyn Write + Send>,
+    /// Shared with the reader, which answers the terminal queries a surface makes.
+    keys: Arc<Mutex<Box<dyn Write + Send>>>,
     seen: mpsc::Receiver<String>,
     screen: Screen,
 }
@@ -62,6 +63,14 @@ impl Surface {
         Self::start_env(binary, cwd, home, args, mock, |_| {})
     }
 
+    /// [`Surface::start`], in a terminal that speaks the kitty keyboard protocol:
+    /// it answers the surface's query for enhanced keys, so the surface asks it to
+    /// report every key, and a test can then send the escape codes such a terminal
+    /// sends for a modifier going down and up.
+    fn start_kitty(home: &Path, mock: &Mock) -> Self {
+        Self::launch("servo", home, home, &[], mock, |_| {}, true)
+    }
+
     /// [`Surface::start_with`], with the environment adjusted before the spawn.
     fn start_env(
         binary: &str,
@@ -70,6 +79,23 @@ impl Surface {
         args: &[&str],
         mock: &Mock,
         env: impl FnOnce(&mut CommandBuilder),
+    ) -> Self {
+        Self::launch(binary, cwd, home, args, mock, env, false)
+    }
+
+    /// Start `binary` under a pty, in a terminal that answers the keyboard query
+    /// when `kitty` is set and does not otherwise.
+    // `start_env`'s arguments and the one more that says which terminal this is; a
+    // struct would only rename them at two call sites.
+    #[allow(clippy::too_many_arguments)]
+    fn launch(
+        binary: &str,
+        cwd: &Path,
+        home: &Path,
+        args: &[&str],
+        mock: &Mock,
+        env: impl FnOnce(&mut CommandBuilder),
+        kitty: bool,
     ) -> Self {
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -102,9 +128,10 @@ impl Surface {
             .spawn_command(command)
             .expect("the binary starts under a pty");
         let mut reader = pair.master.try_clone_reader().expect("a reader");
-        let keys = pair.master.take_writer().expect("a writer");
+        let keys = Arc::new(Mutex::new(pair.master.take_writer().expect("a writer")));
 
         let (send, seen) = mpsc::channel();
+        let answering = Arc::clone(&keys);
         std::thread::spawn(move || {
             let mut buffer = [0u8; 4096];
             let mut carry = Vec::new();
@@ -115,6 +142,14 @@ impl Surface {
                 let Some(text) = decode(&mut carry, &buffer[..read]) else {
                     continue;
                 };
+                // The query is `CSI ? u` followed by a device-attributes request: a
+                // terminal that speaks the protocol answers the first with its flags,
+                // and every terminal answers the second.
+                if kitty && text.contains("\u{1b}[?u") {
+                    let mut keys = answering.lock().expect("the key writer");
+                    let _ = keys.write_all(b"\x1b[?0u\x1b[?62c");
+                    let _ = keys.flush();
+                }
                 if send.send(text).is_err() {
                     break;
                 }
@@ -132,10 +167,10 @@ impl Surface {
 
     /// Type at the surface, the way a keyboard does.
     fn type_at(&mut self, text: &str) {
-        self.keys
-            .write_all(text.as_bytes())
+        let mut keys = self.keys.lock().expect("the key writer");
+        keys.write_all(text.as_bytes())
             .expect("the pty takes the keys");
-        self.keys.flush().expect("the pty flushes");
+        keys.flush().expect("the pty flushes");
     }
 
     /// Read until `wanted` has appeared, or fail saying what did.
@@ -252,6 +287,7 @@ fn slow_reply() -> Reply {
         status: None,
         retry_after_s: None,
         delay_ms: 5_000,
+        usage: None,
     }
 }
 
@@ -297,6 +333,7 @@ fn a_resume_typed_in_another_project_reads_the_settings_of_its_own() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
+        usage: None,
     }]);
     let mut first = Surface::start_in(&stored, &home, &["run", "--json", "hi"], &mock);
     assert_eq!(
@@ -351,6 +388,7 @@ fn a_typed_line_gets_a_streamed_reply_and_ctrl_c_leaves() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
+        usage: None,
     }]);
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_for(SETTLED);
@@ -375,14 +413,15 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     // The turn is drawn as a sent turn while the reply is still being written,
     // which is what says it is in flight: the surface has no idle word for it.
     surface.wait_for("\u{25c6} ask something slow");
-    // The queue key is the status row's word for a turn still running. Waiting on
-    // a key hint that is up either way — `Ctrl+O output` is — returns before the
+    // The alternate-submit key is the status row's word for a turn still running (the
+    // harness terminal cannot tell Ctrl+Enter from Enter, so it names Alt+Enter). Waiting on
+    // a key hint that is up either way — `Ctrl+O Expand` is — returns before the
     // turn has even started, which measures typing a key and not stopping one.
-    surface.wait_for("Ctrl+Enter");
+    surface.wait_for(&alternate_key());
 
     let asked = Instant::now();
     surface.type_at("\u{3}");
-    surface.wait_until_gone("Ctrl+Enter");
+    surface.wait_until_gone(&alternate_key());
     assert!(
         asked.elapsed() < Duration::from_secs(2),
         "the turn took {:?} to stop",
@@ -391,6 +430,277 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
+}
+
+/// The key the status row names for the alternate submit on a terminal that cannot
+/// send Ctrl+Enter, which is what the harness's terminal is: a Mac keyboard calls
+/// Alt Option.
+fn alternate_key() -> String {
+    format!(
+        "{}+Enter",
+        if cfg!(target_os = "macos") {
+            "Option"
+        } else {
+            "Alt"
+        }
+    )
+}
+
+/// A reply that asks for one command.
+fn running(command: &str) -> Reply {
+    Reply {
+        assert: Assert::default(),
+        text: None,
+        tool_calls: vec![common::scenario::ToolCall {
+            name: "bash".to_owned(),
+            arguments: serde_json::json!({
+                "command": command,
+                "description": "Wait for the build",
+            }),
+        }],
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+        usage: None,
+    }
+}
+
+/// A reply that says something and stops.
+fn saying(text: &str) -> Reply {
+    Reply {
+        assert: Assert::default(),
+        text: Some(text.to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+        usage: None,
+    }
+}
+
+/// The role and the words of the last message a request carried.
+fn last_message(request: &serde_json::Value) -> (String, String) {
+    let last = request["messages"]
+        .as_array()
+        .and_then(|messages| messages.last())
+        .expect("a request carries messages");
+    (
+        last["role"].as_str().unwrap_or("?").to_owned(),
+        last["content"].as_str().unwrap_or_default().to_owned(),
+    )
+}
+
+/// The whole steering journey, against the real binary and a scripted model: a
+/// line typed while a command runs says on the field what `Enter` will do, waits
+/// in its own dock once sent, and reaches the model on its next request inside the
+/// same turn, after the command's result.
+#[test]
+fn a_line_typed_over_a_running_turn_steers_it_by_default() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![running("sleep 3"), saying("the v2 api is in")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("start the build\r");
+    surface.wait_for("Executing");
+    surface.type_at("use the v2 api");
+    surface.wait_for("use the v2 api");
+    assert!(
+        !surface.screen.text().contains("Steer \u{2192}"),
+        "a terminal that cannot report a held modifier gets the arrow alone"
+    );
+    surface.type_at("\r");
+    surface.wait_for("Steering Messages");
+
+    surface.wait_for("the v2 api is in");
+    surface.wait_until_gone("Steering Messages");
+    surface.wait_for("\u{25c6} use the v2 api");
+    surface.wait_for(SETTLED);
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2, "one turn, two rounds");
+    let before = &requests[1]["messages"].as_array().expect("messages");
+    assert_eq!(
+        before[before.len() - 2]["role"],
+        "tool",
+        "the steered words follow the command's result"
+    );
+    assert_eq!(
+        last_message(&requests[1]),
+        ("user".to_owned(), "use the v2 api".to_owned())
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// The same line, with the setting asking for the queue: the field says `Queue`,
+/// the line waits under the queue's heading and runs as a turn of its own, and the
+/// running turn's next request never carries it.
+#[test]
+fn a_line_typed_over_a_running_turn_queues_when_the_config_says_to() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    std::fs::create_dir_all(scratch.path().join(".servo")).expect("a config directory");
+    std::fs::write(
+        scratch.path().join(".servo/config.json"),
+        r#"{"tui": {"submit_while_running": "queue"}}"#,
+    )
+    .expect("a user config");
+    let mock = Mock::start(vec![
+        running("sleep 3"),
+        saying("first answer"),
+        saying("second answer"),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("start the build\r");
+    surface.wait_for("Executing");
+    surface.type_at("then update the docs");
+    surface.wait_for("then update the docs");
+    assert!(
+        !surface.screen.text().contains("Queue \u{2192}"),
+        "a terminal that cannot report a held modifier gets the arrow alone"
+    );
+    surface.type_at("\r");
+    surface.wait_for("Queued Messages");
+
+    surface.wait_for("second answer");
+    surface.wait_for(SETTLED);
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 3, "two turns, the first with two rounds");
+    assert_eq!(
+        last_message(&requests[1]).0,
+        "tool",
+        "the running turn did not read the queued line"
+    );
+    assert_eq!(
+        last_message(&requests[2]),
+        ("user".to_owned(), "then update the docs".to_owned())
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A terminal that cannot send Ctrl+Enter still reaches the alternate submit:
+/// Alt+Enter is an escape and an Enter. With `Enter` steering, it queues the line
+/// instead, and the status row names it before it is pressed.
+#[test]
+fn alt_enter_queues_a_line_when_enter_steers() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        running("sleep 3"),
+        saying("first answer"),
+        saying("second answer"),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("start the build\r");
+    surface.wait_for("Executing");
+    surface.type_at("then update the docs");
+    surface.wait_for(&format!("{} Queue", alternate_key()));
+    surface.type_at("\u{1b}\r");
+    surface.wait_for("Queued Messages");
+
+    surface.wait_for("second answer");
+    surface.wait_for(SETTLED);
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 3, "two turns, the first with two rounds");
+    assert_eq!(
+        last_message(&requests[1]).0,
+        "tool",
+        "the running turn did not read the queued line"
+    );
+    assert_eq!(
+        last_message(&requests[2]),
+        ("user".to_owned(), "then update the docs".to_owned())
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// In a terminal that speaks the kitty keyboard protocol the surface asks for every
+/// key, so it hears a modifier go down and up on its own. The send control then
+/// follows the key: with Option or Ctrl held the line does the other thing, and the
+/// word and the tone say so. `Ctrl+Enter` arrives as its own key there and queues.
+#[test]
+fn the_arrow_follows_the_held_modifier_where_the_terminal_reports_it() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        running("sleep 3"),
+        saying("first answer"),
+        saying("second answer"),
+    ]);
+    let mut surface = Surface::start_kitty(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("start the build\r");
+    surface.wait_for("Executing");
+    surface.type_at("then update the docs");
+    surface.wait_for("Steer \u{2192}");
+    surface.wait_for("Ctrl+Enter Queue");
+
+    // The left Alt key down (modifiers 3: alt) and up (modifiers 1, event type 3).
+    surface.type_at("\u{1b}[57443;3u");
+    surface.wait_for("Queue \u{2192}");
+    surface.type_at("\u{1b}[57443;1:3u");
+    surface.wait_until_gone("Queue \u{2192}");
+    surface.wait_for("Steer \u{2192}");
+
+    // The left Ctrl key down, and then Enter with it held: Ctrl+Enter is a key of its
+    // own in this terminal, and it queues.
+    surface.type_at("\u{1b}[57442;5u");
+    surface.wait_for("Queue \u{2192}");
+    surface.type_at("\u{1b}[13;5u");
+    surface.wait_for("Queued Messages");
+    surface.type_at("\u{1b}[57442;1:3u");
+
+    surface.wait_for("second answer");
+    surface.wait_for(SETTLED);
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 3, "two turns, the first with two rounds");
+    assert_eq!(
+        last_message(&requests[1]).0,
+        "tool",
+        "the running turn did not read the queued line"
+    );
+    assert_eq!(
+        last_message(&requests[2]),
+        ("user".to_owned(), "then update the docs".to_owned())
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Reporting every key sends the keys that type text as escape codes too. A shifted
+/// character arrives as the key and the character it makes, and the field gets the
+/// character, so typing still works in a terminal that reports keys in full.
+#[test]
+fn a_shifted_character_still_types_where_the_terminal_reports_every_key() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start_kitty(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("hello");
+    // Shift+1 is key 49 with the shifted character 33, and Shift+a key 97 with 65.
+    surface.type_at("\u{1b}[49:33;2u\u{1b}[97:65;2u");
+    surface.wait_for("hello!A");
+
+    surface.type_at("\u{3}");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
 }
 
 /// A line that opens with `/` belongs to the surface: the command the build
@@ -410,6 +720,372 @@ fn a_slash_command_runs_in_the_surface_and_is_not_a_turn() {
         0,
         "a slash command is not sent to the model"
     );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A skill is a slash command: it is listed by `/help`, and typing its name sends
+/// the skill, then the arguments, to the model as the next turn.
+#[test]
+fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let dir = scratch.path().join(".servo/skills/demo");
+    std::fs::create_dir_all(&dir).expect("a skill directory");
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: demo\ndescription: Demonstrates a skill.\n---\n\nDo the demo steps.\n",
+    )
+    .expect("a skill file");
+    let mock = Mock::start(vec![Reply {
+        assert: Assert::default(),
+        text: Some("The demo ran.".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+        usage: None,
+    }]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    // The command list the field opens says which of its rows is a skill.
+    surface.type_at("/de");
+    surface.wait_for("[Skill] Demonstrates a skill.");
+    surface.type_at("\u{7f}\u{7f}\u{7f}");
+    surface.wait_until_gone("[Skill] Demonstrates a skill.");
+
+    // `/help` lists skills in a table of their own, where the heading says what
+    // they are and the rows need not.
+    surface.type_at("/help\r");
+    surface.wait_for("Skills");
+    surface.wait_for("Demonstrates a skill.");
+    surface.wait_for(SETTLED);
+    assert_eq!(mock.received(), 0, "listing skills is not a turn");
+    let help = surface.screen.text();
+    assert!(
+        !help.contains("[args]"),
+        "no placeholder for a skill with no hint:\n{help}"
+    );
+    assert!(
+        !help.contains("[Skill]"),
+        "the table does not repeat the kind:\n{help}"
+    );
+
+    surface.type_at("/demo fix the bug\r");
+    surface.wait_for("The demo ran.");
+    surface.wait_for(SETTLED);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    // The model was given the whole skill; the person is shown one line saying
+    // a skill was loaded, and what they typed.
+    let shown = surface.screen.text();
+    assert!(shown.contains("/demo fix the bug"), "{shown}");
+    assert!(shown.contains("Loaded 1 skill"), "{shown}");
+    assert!(
+        !shown.contains("Do the demo steps.") && !shown.contains("Full skill path"),
+        "the skill's text is not dumped into the transcript:\n{shown}"
+    );
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1, "one command, one turn");
+    let user = requests[0]["messages"]
+        .as_array()
+        .and_then(|messages| messages.iter().rfind(|message| message["role"] == "user"))
+        .expect("a user message")
+        .to_string();
+    assert!(user.contains("Do the demo steps."), "{user}");
+    assert!(user.contains("Full skill path: "), "{user}");
+    assert!(user.contains("ARGUMENTS: fix the bug"), "{user}");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A skill the model loads with `skill load` is one line saying so, in place of the
+/// command and the skill's text, and a group that loaded one says how many.
+#[test]
+fn a_skill_the_model_loads_is_one_line_and_not_its_text() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let dir = scratch.path().join(".servo/skills/demo");
+    std::fs::create_dir_all(&dir).expect("a skill directory");
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: demo\ndescription: Demonstrates a skill.\n---\n\nDo the demo steps.\n",
+    )
+    .expect("a skill file");
+    let mock = Mock::start(vec![
+        Reply {
+            assert: Assert::default(),
+            text: None,
+            tool_calls: vec![common::scenario::ToolCall {
+                name: "bash".to_owned(),
+                arguments: serde_json::json!({
+                    "command": "skill load demo",
+                    "description": "Load the demo skill",
+                }),
+            }],
+            status: None,
+            retry_after_s: None,
+            delay_ms: 0,
+            usage: None,
+        },
+        Reply {
+            assert: Assert::default(),
+            text: Some("Loaded and done.".to_owned()),
+            tool_calls: Vec::new(),
+            status: None,
+            retry_after_s: None,
+            delay_ms: 0,
+            usage: None,
+        },
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("use the demo skill\r");
+    surface.wait_for("Loaded and done.");
+    surface.wait_for(SETTLED);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let shown = surface.screen.text();
+    assert!(shown.contains("Loaded 1 skill"), "{shown}");
+    assert!(
+        !shown.contains("Do the demo steps.") && !shown.contains("skill load demo"),
+        "neither the skill's text nor the command that printed it:\n{shown}"
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// The frontmatter that says who may invoke a skill shapes the slash commands: a
+/// hint is what `/help` shows after the name, a skill only the model may load is not
+/// typed, and a skill held back from the model is still sent when its name is.
+#[test]
+fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let skills = scratch.path().join(".servo/skills");
+    for (name, extra) in [
+        ("fix", "argument-hint: [issue-number]"),
+        ("quiet", "user-invocable: false"),
+        ("deploy", "disable-model-invocation: true"),
+    ] {
+        let dir = skills.join(name);
+        std::fs::create_dir_all(&dir).expect("a skill directory");
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!(
+                "---\nname: {name}\ndescription: The {name} skill. It does a great many things \
+                 that no single row of a list could say in full.\n{extra}\n---\n\nBody of {name}.\n"
+            ),
+        )
+        .expect("a skill file");
+    }
+    let mock = Mock::start(vec![Reply {
+        assert: Assert::default(),
+        text: Some("Deployed.".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+        usage: None,
+    }]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/help\r");
+    surface.wait_for("/fix [issue-number]");
+    surface.wait_for("/deploy");
+    surface.wait_for(SETTLED);
+    // Each skill is one row of the list, its description cut where the row ends.
+    let help = surface.screen.text();
+    assert!(
+        !help.contains("[args]"),
+        "no placeholder is made up:\n{help}"
+    );
+    let rows: Vec<&str> = help.lines().collect();
+    for command in ["/deploy", "/fix [issue-number]"] {
+        let at = rows
+            .iter()
+            .position(|row| row.contains(&format!("│ {command} ")))
+            .unwrap_or_else(|| panic!("`{command}` has a row:\n{help}"));
+        assert!(
+            rows[at].contains("│ The ") && rows[at].contains('…') && !rows[at].contains("[Skill]"),
+            "{command} is cut and not tagged: {}",
+            rows[at]
+        );
+        let next = rows[at + 1].trim_start();
+        assert!(
+            next.starts_with("│ /") || next.starts_with('╰'),
+            "{command} stays on one line, but the next row is {next:?}:\n{help}"
+        );
+    }
+    surface.type_at("/quiet\r");
+    surface.wait_for("there is no `/quiet`");
+    surface.wait_for(SETTLED);
+    assert_eq!(mock.received(), 0);
+
+    surface.type_at("/deploy now\r");
+    surface.wait_for("Deployed.");
+    surface.wait_for(SETTLED);
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1);
+    let sent = requests[0].to_string();
+    assert!(
+        sent.contains("Body of deploy."),
+        "a person may run it: {sent}"
+    );
+    assert!(sent.contains("ARGUMENTS: now"), "{sent}");
+    assert!(
+        sent.contains("- quiet: The quiet skill.") && sent.contains("- fix: The fix skill."),
+        "the prompt names the skills the model may load: {sent}"
+    );
+    assert!(
+        !sent.contains("The deploy skill."),
+        "and not the one held back from it: {sent}"
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// What the session says as it opens is news until the person starts working:
+/// the first line they send takes it off the screen.
+#[test]
+fn a_startup_warning_clears_when_the_first_line_is_sent() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    for dir in [".servo/skills/twin", ".agents/skills/twin"] {
+        let dir = scratch.path().join(dir);
+        std::fs::create_dir_all(&dir).expect("a skill directory");
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: twin\ndescription: Two homes, one name.\n---\n\nBody.\n",
+        )
+        .expect("a skill file");
+    }
+    let mock = Mock::start(vec![Reply {
+        assert: Assert::default(),
+        text: Some("Hello back.".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+        usage: None,
+    }]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for("share a name");
+    surface.wait_for(SETTLED);
+
+    // A command is not the first line: the warning is still there to be read
+    // after one, which is what a person looking into it would type. The command
+    // is a short one so the warning stays on a 24-row screen until it is cleared.
+    surface.type_at("/permissions\r");
+    surface.wait_for("A refused command asks");
+    assert!(
+        surface.screen.text().contains("share a name"),
+        "a command does not clear it:\n{}",
+        surface.screen.text()
+    );
+
+    surface.type_at("hello\r");
+    surface.wait_for("Hello back.");
+    assert!(
+        !surface.screen.text().contains("share a name"),
+        "the first line sent took it away:\n{}",
+        surface.screen.text()
+    );
+    surface.wait_for(SETTLED);
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// What the surface said as it opened is about the process, so a session started
+/// from inside it does not say it again.
+#[test]
+fn a_new_session_does_not_repeat_the_warnings_the_surface_opened_with() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    for dir in [".servo/skills/twin", ".agents/skills/twin"] {
+        let dir = scratch.path().join(dir);
+        std::fs::create_dir_all(&dir).expect("a skill directory");
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: twin\ndescription: Two homes, one name.\n---\n\nBody.\n",
+        )
+        .expect("a skill file");
+    }
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for("share a name");
+    surface.wait_for(SETTLED);
+
+    // Keys are handled in order, so once the second command has answered the
+    // first has finished replacing the session.
+    surface.type_at("/new\r");
+    surface.type_at("/permissions\r");
+    surface.wait_for("A refused command asks");
+    assert!(
+        !surface.screen.text().contains("share a name"),
+        "the new session said it again:\n{}",
+        surface.screen.text()
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A command that has a warning to give shows it as the surface shows every
+/// other warning, with the `!` mark and no label of its own, and not as the plain
+/// Markdown of a command's output.
+#[test]
+fn a_warning_from_a_command_is_drawn_as_a_warning() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let dead = scratch.path().join(".servo/sessions/20260101-120000-dead");
+    std::fs::create_dir_all(&dead).expect("a session directory");
+    std::fs::write(dead.join("events.jsonl"), "this is not an event\n").expect("a broken log");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/resume\r");
+    surface.wait_for("skipped 20260101-120000-dead");
+    let screen = surface.screen.text();
+    let row = screen
+        .lines()
+        .find(|row| row.contains("skipped 20260101-120000-dead"))
+        .expect("a row for the warning");
+    assert!(
+        row.trim_start().starts_with('!'),
+        "the warning has the warning's mark: {row:?}\n{screen}"
+    );
+    assert!(
+        !row.contains("warning:"),
+        "and does not label itself a second time: {row:?}"
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A skill whose name is a command the build already has gives way to it: the
+/// command still runs, and no turn is sent.
+#[test]
+fn a_skill_named_like_a_command_does_not_take_its_name() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let dir = scratch.path().join(".servo/skills/help");
+    std::fs::create_dir_all(&dir).expect("a skill directory");
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: help\ndescription: Not the help command.\n---\n\nSKILL BODY\n",
+    )
+    .expect("a skill file");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/help\r");
+    surface.wait_for("Show this help message");
+    surface.wait_for(SETTLED);
+    assert_eq!(mock.received(), 0, "/help is still the help command");
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -446,6 +1122,9 @@ fn reload_and_plugin_work_from_the_surface() {
     assert!(written().contains("\"disabled\""), "{}", written());
 
     surface.type_at("/reload\r");
+    // The plugin's block left the prompt, and a prompt another request did not
+    // send is a prompt the provider's cache has not seen.
+    surface.wait_for("the system prompt changed");
     surface.type_at("/fixture-thing gone\r");
     surface.wait_for("there is no `/fixture-thing`");
     surface.wait_for(SETTLED);
@@ -476,6 +1155,59 @@ fn reload_and_plugin_work_from_the_surface() {
     surface.type_at("/quit\r");
     assert_eq!(surface.wait_for_exit(), 0);
     assert_eq!(mock.received(), 0, "reload and plugin are surface commands");
+}
+
+/// `/config` reads and writes the user config from the surface: a set is written
+/// with the file's comments kept and says when it applies, a refused value
+/// leaves the file alone, and an unset takes the key back out. None of it is a
+/// model turn.
+#[test]
+fn config_reads_and_writes_the_user_file_from_the_surface() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let config = scratch.path().join(".servo/config.json");
+    std::fs::create_dir_all(config.parent().expect("a parent")).expect("a servo home");
+    std::fs::write(&config, "{\n  // the person's own note\n}\n").expect("a config");
+    let written = || std::fs::read_to_string(&config).expect("the user config");
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    // Each step waits for text no earlier step printed.
+    surface.type_at("/config set tui.transcript_verbosity full\r");
+    surface.wait_for("Applies: next session");
+    surface.wait_for(SETTLED);
+    assert!(
+        written().contains("\"transcript_verbosity\": \"full\""),
+        "{}",
+        written()
+    );
+    assert!(
+        written().contains("// the person's own note"),
+        "{}",
+        written()
+    );
+
+    surface.type_at("/config set bash.default_timeout_s 45\r");
+    surface.wait_for("Applies: after /reload");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/config get bash.default_timeout_s\r");
+    surface.wait_for("is set to 45");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/config set bash.max_timeout_s soon\r");
+    surface.wait_for("whole number");
+    surface.wait_for(SETTLED);
+    assert!(!written().contains("soon"), "{}", written());
+
+    surface.type_at("/config unset tui.transcript_verbosity\r");
+    surface.wait_for("Removed tui.transcript_verbosity");
+    surface.wait_for(SETTLED);
+    assert!(!written().contains("transcript_verbosity"), "{}", written());
+
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert_eq!(mock.received(), 0, "config is a surface command");
 }
 
 /// `/plugin` refuses the same disable the CLI does: the session's provider key is
@@ -546,7 +1278,9 @@ fn help_lists_the_commands_this_build_has() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/help\r");
-    surface.wait_for("/model");
+    // A row near the end of the listing: the table is taller than the surface,
+    // so the first rows have scrolled above it by the time it settles.
+    surface.wait_for("/help [command]");
     surface.wait_for("/fixture-thing");
     // The alias suffix is the table's second column, so waiting on it waits for
     // the listing itself rather than for a name the completion list also shows.
@@ -572,6 +1306,7 @@ fn a_switched_surface_still_completes() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
+        usage: None,
     }]);
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_for(SETTLED);
@@ -616,7 +1351,7 @@ fn a_tui_prompt_can_grant_trust_for_an_untrusted_project() {
     surface.wait_for("Trust this project and load its config?");
     // The question box's hints replace the prompt's. One row of them can arrive
     // in several reads, so wait for its last words before reading the screen.
-    surface.wait_for("Esc decline");
+    surface.wait_for("Esc Decline");
     assert!(
         !surface.screen.text().contains(SETTLED) && !surface.screen.text().contains("→"),
         "the prompt inbox is replaced, not shown beside the question: {}",
@@ -814,6 +1549,7 @@ fn a_child_of_a_no_config_surface_skips_the_untrusted_project_config() {
             status: None,
             retry_after_s: None,
             delay_ms: 0,
+            usage: None,
         },
         Reply {
             assert: Assert::default(),
@@ -822,6 +1558,7 @@ fn a_child_of_a_no_config_surface_skips_the_untrusted_project_config() {
             status: None,
             retry_after_s: None,
             delay_ms: 0,
+            usage: None,
         },
         Reply {
             assert: Assert::default(),
@@ -830,6 +1567,7 @@ fn a_child_of_a_no_config_surface_skips_the_untrusted_project_config() {
             status: None,
             retry_after_s: None,
             delay_ms: 0,
+            usage: None,
         },
     ]);
 
@@ -879,6 +1617,7 @@ fn a_reasoning_level_chosen_at_the_surface_is_sent_and_remembered() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
+        usage: None,
     };
     let mock = Mock::start(vec![at_high("first reply"), at_high("second reply")]);
 
@@ -945,6 +1684,7 @@ fn a_reasoning_level_outlives_a_reload_until_the_config_drops_it() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
+        usage: None,
     };
     let mock = Mock::start(vec![
         at("high", "first reply"),
@@ -988,12 +1728,12 @@ fn changing_the_reasoning_level_is_refused_during_a_turn() {
     surface.wait_for(SETTLED);
 
     surface.type_at("ask something slow\r");
-    surface.wait_for("Ctrl+Enter");
+    surface.wait_for(&alternate_key());
     surface.type_at("/effort low\r");
     surface.wait_for("This session is running a turn");
 
     surface.type_at("\u{3}");
-    surface.wait_until_gone("Ctrl+Enter");
+    surface.wait_until_gone(&alternate_key());
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 3);
 }
@@ -1016,6 +1756,7 @@ fn a_reload_without_the_redactor_keeps_the_key_out_of_the_session_and_its_childr
         status: None,
         retry_after_s: None,
         delay_ms: 0,
+        usage: None,
     };
     let delegate = common::scenario::ToolCall {
         name: "bash".to_owned(),
@@ -1072,6 +1813,7 @@ fn asserting(text: &str, assert: Assert) -> Reply {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
+        usage: None,
     }
 }
 
@@ -1461,6 +2203,7 @@ fn a_plugin_toggle_is_checked_against_the_sessions_own_workspace() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
+        usage: None,
     }]);
     two_providers(home, &mock);
     let (needy, plain) = (home.join("needy"), home.join("plain"));
@@ -1633,6 +2376,7 @@ fn a_reload_to_another_key_variable_keeps_withholding_the_old_one() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
+        usage: None,
     };
     let withheld = Some("old=withheld new=withheld");
     let mock = Mock::start(vec![
@@ -1707,6 +2451,7 @@ fn a_refused_command_is_answered_at_the_surface() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
+        usage: None,
     };
     let says = |text: &str, result: &str| Reply {
         assert: Assert {
@@ -1718,6 +2463,7 @@ fn a_refused_command_is_answered_at_the_surface() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
+        usage: None,
     };
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let mock = Mock::start(vec![
@@ -1849,7 +2595,10 @@ fn a_server_added_in_the_surface_starts_after_a_reload_and_is_gone_after_its_rem
     assert!(config.contains("\"added\""), "{config}");
 
     surface.type_at("/reload\r");
-    surface.wait_for("Reloaded");
+    // The reload report now lists every plugin and slash command, long enough that its
+    // `Reloaded` heading has scrolled off by the time the screen is read, so the wait is
+    // on a line of the body.
+    surface.wait_for("The system prompt was re-rendered");
     surface.wait_for(SETTLED);
     surface.type_at("/mcp ls\r");
     surface.wait_for("│ added │ stdio │ user  │ ready  │ 12");
@@ -1876,4 +2625,136 @@ fn a_server_added_in_the_surface_starts_after_a_reload_and_is_gone_after_its_rem
     );
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// `/rename` between turns names the session in its log and its index, and the
+/// name is still there when the session is resumed.
+#[test]
+fn a_rename_is_kept_in_the_log_and_survives_a_resume() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![says("first answer"), says("second answer")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "first question", "first answer");
+    let session = only_session(scratch.path());
+
+    surface.type_at("/rename parser rewrite\r");
+    surface.wait_for("The session is now named");
+    surface.wait_for(SETTLED);
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    let dir = scratch.path().join(".servo/sessions").join(&session);
+    let log = std::fs::read_to_string(dir.join("events.jsonl")).expect("the log");
+    assert!(
+        log.contains(r#""type":"session.renamed","title":"parser rewrite""#),
+        "{log}"
+    );
+    let meta = std::fs::read_to_string(dir.join("meta.json")).expect("the index");
+    assert!(meta.contains(r#""title": "parser rewrite""#), "{meta}");
+
+    let mut resumed = Surface::start_in(
+        scratch.path(),
+        scratch.path(),
+        &["session", "resume", &session],
+        &mock,
+    );
+    resumed.wait_for(SETTLED);
+    turn(&mut resumed, "second question", "second answer");
+    resumed.type_at("\u{3}");
+    assert_eq!(resumed.wait_for_exit(), 0);
+    let meta = std::fs::read_to_string(dir.join("meta.json")).expect("the index");
+    assert!(
+        meta.contains(r#""title": "parser rewrite""#),
+        "a resumed session keeps its name: {meta}"
+    );
+}
+
+/// A name is a record, not a turn: typed while a reply is still being written it
+/// lands at once, inside the turn, and the turn is neither held nor stopped by it.
+#[test]
+fn a_session_is_renamed_while_a_turn_is_running() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![slow_reply()]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("ask something slow\r");
+    surface.wait_for(&alternate_key());
+    surface.type_at("/rename mid turn\r");
+    surface.wait_for("The session is now named");
+    surface.wait_for(&alternate_key());
+    surface.type_at("\u{3}");
+    surface.wait_until_gone(&alternate_key());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
+
+    let session = only_session(scratch.path());
+    let log = std::fs::read_to_string(
+        scratch
+            .path()
+            .join(".servo/sessions")
+            .join(session)
+            .join("events.jsonl"),
+    )
+    .expect("the log");
+    let at = |needle: &str| {
+        log.find(needle)
+            .unwrap_or_else(|| panic!("no {needle}: {log}"))
+    };
+    assert!(
+        at(r#""type":"turn.started""#) < at(r#""type":"session.renamed""#)
+            && at(r#""type":"session.renamed""#) < at(r#""type":"turn.finished""#),
+        "the name landed inside the turn: {log}"
+    );
+}
+
+/// `/fork` at an earlier turn switches the surface to a copy that ends there: the
+/// next prompt is asked with the first exchange and without the second, and the
+/// source keeps everything it had and none of what the fork was asked after.
+#[test]
+fn a_fork_switches_to_a_session_that_ends_at_the_turn_it_named() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        says("first answer"),
+        says("second answer"),
+        asserting(
+            "the fork's answer",
+            body("first question", Some("second question")),
+        ),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "first question", "first answer");
+    turn(&mut surface, "second question", "second answer");
+    let source = only_session(scratch.path());
+
+    surface.type_at("/fork 1\r");
+    surface.wait_for("at turn 1 into");
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "another way", "the fork's answer");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    let root = scratch.path().join(".servo/sessions");
+    let source_log =
+        std::fs::read_to_string(root.join(&source).join("events.jsonl")).expect("the source");
+    assert!(source_log.contains("second question"), "{source_log}");
+    assert!(!source_log.contains("another way"), "{source_log}");
+    let forks: Vec<String> = std::fs::read_dir(&root)
+        .expect("the store")
+        .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path().join("events.jsonl")).ok())
+        .filter(|log| log.contains(r#""forked_from""#))
+        .collect();
+    assert_eq!(forks.len(), 1, "one fork");
+    assert!(forks[0].contains("another way"), "{}", forks[0]);
+    assert!(!forks[0].contains("second question"), "{}", forks[0]);
+    assert!(
+        forks[0].contains(&format!(
+            r#""forked_from":{{"session_id":"{source}","turn":1"#
+        )),
+        "{}",
+        forks[0]
+    );
 }

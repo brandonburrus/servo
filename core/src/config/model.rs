@@ -191,6 +191,7 @@ mod tests {
                         headers: BTreeMap::new(),
                         capabilities: ProviderCapabilities::default(),
                         models: BTreeMap::<String, ModelProfile>::new(),
+                        caching: None,
                     },
                 )
             })

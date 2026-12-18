@@ -14,6 +14,7 @@ through the interactive terminal session surface.
 
 | Option | Meaning |
 |---|---|
+| `-c <key>=<value>` | Set a config key for this invocation only; repeatable, and placed before the command. Never written to a file. See [one-run overrides](/reference/commands/config/#one-run-overrides-with--c). |
 | `-h`, `--help` | Print the root help, or the help for the command it follows. |
 | `-V`, `--version` | Print the package version and the target triple (`SERVO_TARGET`, set by the build script and compiled in). |
 
@@ -22,11 +23,13 @@ through the interactive terminal session surface.
 | Command | Action |
 |---|---|
 | [`servo run`](/reference/commands/run/) | Run one task headlessly and exit |
-| [`servo session`](/reference/commands/session/) | List, resume, or inspect stored sessions |
+| [`servo session`](/reference/commands/session/) | List, resume, fork, rename, or inspect stored sessions |
 | [`servo secret`](/reference/commands/secret/) | Store, list, show, and remove secrets from the OS keychain |
 | [`servo plugin`](/reference/commands/plugin/) | List the plugins this build installs, or enable or disable one |
 | [`servo mcp`](/reference/commands/mcp/) | List, add, or remove MCP servers, see their tools, or log in to one |
 | [`servo sandbox`](/reference/commands/sandbox/) | Show how commands would be confined in this directory |
+| [`servo skill`](/reference/commands/skill/) | List the skills a session here could load, or print one |
+| [`servo config`](/reference/commands/config/) | List, read, set, unset, or edit keys in the user config file |
 | [`servo help`](/reference/help/) | Show root help, or the help for one command |
 
 ## Related

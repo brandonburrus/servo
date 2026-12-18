@@ -105,7 +105,11 @@ that message's size includes its results.
   removed.
 
 Each prints what it did, for example `dropped msg_4: the model no longer sees them;
-the log keeps them`. Naming a pinned message in `drop` or `summarize` is refused,
+the log keeps them`. A `drop` or a `summarize` also says that the provider's prompt
+cache is invalidated from the earliest message it names, unless the model's
+[`caching.mode`](/reference/configuration/config-json/#prompt-caching) is `none`:
+messages after that point are sent at full price again, so an edit near the end
+costs less than one near the start. Naming a pinned message in `drop` or `summarize` is refused,
 and the message says to unpin it first.
 
 ### Exit status

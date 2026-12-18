@@ -36,6 +36,7 @@ fn slow_reply() -> Reply {
         status: None,
         retry_after_s: None,
         delay_ms: 20_000,
+        usage: None,
     }
 }
 
@@ -269,6 +270,36 @@ fn the_fixture_plugin_reaches_the_prompt_and_the_index() {
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 
+/// A prompt over `budgets.system_prompt_warn_limit` says so once: the report
+/// carries the line, and a second copy on stderr shows up twice in a terminal.
+#[test]
+fn an_over_budget_prompt_warns_once_in_the_human_report() {
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let config = scratch.path().join(".servo");
+    std::fs::create_dir_all(&config).expect("a servo home");
+    std::fs::write(
+        config.join("config.json"),
+        r#"{"budgets": {"system_prompt_warn_limit": 1}}"#,
+    )
+    .expect("a config");
+    let mock = Mock::start(Vec::new());
+    let output = harness::command_for("servo-fixture", scratch.path(), &mock.base_url())
+        .args(["session", "inspect", "--system-prompt"])
+        .output()
+        .expect("the inspection runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "stderr was {stderr:?}");
+    let said = format!("{stdout}{stderr}");
+    assert_eq!(
+        said.matches("over budgets.system_prompt_warn_limit of 1")
+            .count(),
+        1,
+        "stdout was {stdout:?}, stderr was {stderr:?}"
+    );
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
 #[test]
 fn a_stored_response_is_inspected_and_its_parsed_reply_verified() {
     let scratch = tempfile::tempdir().expect("a scratch directory");
@@ -279,6 +310,7 @@ fn a_stored_response_is_inspected_and_its_parsed_reply_verified() {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
+        usage: None,
     }]);
 
     let run = harness::command(scratch.path(), &mock.base_url())
@@ -355,4 +387,102 @@ fn a_stored_response_is_inspected_and_its_parsed_reply_verified() {
     assert_eq!(report["response"]["finish_reason"], "stop");
     assert_eq!(report["response"]["interrupted"], false);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
+/// Every file under `dir`, so a test can say what none of them may hold.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files.extend(files_under(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files
+}
+
+/// Markers are an input to the bytes and never part of the transcript: the log
+/// records only that they were asked for, and the replay builds them again.
+#[test]
+fn a_marked_request_replays_with_its_markers_and_the_log_never_stores_them() {
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    std::fs::create_dir_all(scratch.path().join(".servo")).expect("the servo home");
+    std::fs::write(
+        scratch.path().join(".servo/config.json"),
+        r#"{ "providers": { "mock": { "models": { "scenario": { "caching": { "mode": "markers" } } } } } }"#,
+    )
+    .expect("the user config");
+    let mock = Mock::start(vec![Reply {
+        assert: Assert {
+            body: Some(r#""cache_control":\{"type":"ephemeral"\}"#.to_owned()),
+            ..Assert::default()
+        },
+        text: Some("marked answer".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+        usage: None,
+    }]);
+
+    let run = harness::command(scratch.path(), &mock.base_url())
+        .args(["run", "--json", "answer once"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("the turn runs");
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "stderr was {:?}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+
+    let session = only_session(scratch.path());
+    let id = session
+        .file_name()
+        .expect("a directory has a name")
+        .to_string_lossy()
+        .into_owned();
+    let log = std::fs::read_to_string(session.join("events.jsonl")).expect("the log");
+    let request: serde_json::Value = log
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .find(|event: &serde_json::Value| event["type"] == "model.request")
+        .expect("the log recorded the request");
+    assert_eq!(request["cache_markers"], true, "{request}");
+
+    let inspected = harness::command(scratch.path(), &mock.base_url())
+        .args([
+            "session",
+            "inspect",
+            "request",
+            &id,
+            &request["seq"].as_u64().expect("a seq").to_string(),
+        ])
+        .output()
+        .expect("the inspection runs");
+    let stdout = String::from_utf8_lossy(&inspected.stdout);
+    assert_eq!(inspected.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains("the replayed bytes match the record"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(r#""cache_control":{"type":"ephemeral"}"#),
+        "{stdout}"
+    );
+
+    for file in files_under(&session) {
+        let bytes = std::fs::read(&file).expect("a session file");
+        assert!(
+            !bytes
+                .windows(b"cache_control".len())
+                .any(|window| window == b"cache_control"),
+            "{} holds a marker, which belongs on the wire only",
+            file.display()
+        );
+    }
 }

@@ -19,10 +19,10 @@ use std::sync::{Arc, RwLock};
 use serde_json::{Map, Value};
 use servo_agent_sdk::PluginRef;
 use servo_agent_sdk::{
-    API_VERSION, CommandSpec, ConfigScope, ContentPart, Contributions, Error, Manifest, Message,
-    ModelRequest, Plugin, PluginConfig, Redactor, RegisteredCommand, RegisteredContextPolicy,
-    RegisteredExternalCommand, RegisteredHook, RegisteredProvider, Registry, Result, SecretStore,
-    SecretsHandle, SettingsLayer, StreamRedaction, ToolCall,
+    API_VERSION, CommandSpec, ConfigScope, ContentPart, Contributions, Error, HostContext,
+    Manifest, Message, ModelRequest, Plugin, PluginConfig, Redactor, RegisteredCommand,
+    RegisteredContextPolicy, RegisteredExternalCommand, RegisteredHook, RegisteredProvider,
+    Registry, Result, SecretStore, SecretsHandle, SettingsLayer, StreamRedaction, ToolCall,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -120,7 +120,28 @@ impl PluginSet {
         required: &[&str],
         program: &str,
     ) -> std::result::Result<Self, PluginError> {
-        Self::load_checking(plugins, settings, required, program, true)
+        Self::load_in(
+            plugins,
+            settings,
+            required,
+            program,
+            &HostContext::default(),
+        )
+    }
+
+    /// [`load`](Self::load) for the session whose workspace is `host`.
+    ///
+    /// Every plugin registers with that context, so one that contributes from the
+    /// workspace (skills in a repository, say) reads the session's directory and
+    /// trust rather than the process's.
+    pub fn load_in(
+        plugins: &[Arc<dyn Plugin>],
+        settings: &PluginSettings,
+        required: &[&str],
+        program: &str,
+        host: &HostContext,
+    ) -> std::result::Result<Self, PluginError> {
+        Self::load_checking(plugins, settings, required, program, true, host)
     }
 
     /// [`load`](Self::load) for the commands that repair a config.
@@ -133,7 +154,25 @@ impl PluginSet {
         required: &[&str],
         program: &str,
     ) -> std::result::Result<Self, PluginError> {
-        Self::load_checking(plugins, settings, required, program, false)
+        Self::load_for_administration_in(
+            plugins,
+            settings,
+            required,
+            program,
+            &HostContext::default(),
+        )
+    }
+
+    /// [`load_for_administration`](Self::load_for_administration) for the session
+    /// whose workspace is `host`.
+    pub fn load_for_administration_in(
+        plugins: &[Arc<dyn Plugin>],
+        settings: &PluginSettings,
+        required: &[&str],
+        program: &str,
+        host: &HostContext,
+    ) -> std::result::Result<Self, PluginError> {
+        Self::load_checking(plugins, settings, required, program, false, host)
     }
 
     fn load_checking(
@@ -142,6 +181,7 @@ impl PluginSet {
         required: &[&str],
         program: &str,
         runnable: bool,
+        host: &HostContext,
     ) -> std::result::Result<Self, PluginError> {
         let manifests = collect(plugins)?;
         check_configured_ids(&manifests, settings)?;
@@ -172,7 +212,7 @@ impl PluginSet {
             let mut registry = Registry::new(manifest.id)
                 .with_priority(manifest.priority)
                 .with_secrets(secrets.clone());
-            let scoped = plugin_config(settings, manifest.id);
+            let scoped = plugin_config(settings, manifest.id, host);
             plugin.register(&mut registry, &scoped).map_err(|error| {
                 PluginError::new(
                     format!("the `{}` plugin could not register: {error}", manifest.id),
@@ -193,6 +233,7 @@ impl PluginSet {
         check_command_names(&contributions, program)?;
         check_executors(&contributions)?;
         check_frontends(&contributions)?;
+        let yielded = drop_yielding_slash_commands(&mut contributions);
         check_slash_commands(&contributions)?;
         check_secret_stores(&contributions)?;
         check_redactors(&contributions)?;
@@ -209,6 +250,13 @@ impl PluginSet {
         );
         let mut warnings = summary_warnings(&contributions);
         warnings.extend(builtin_warnings(&contributions));
+        warnings.extend(
+            contributions
+                .warnings()
+                .iter()
+                .map(|warning| format!("the `{}` plugin: {}", warning.plugin, warning.message)),
+        );
+        warnings.extend(yielded);
 
         Ok(Self {
             installed,
@@ -359,7 +407,7 @@ impl PluginSet {
                     .collect();
                 let hint = if api == "messages" {
                     "the Anthropic-compatible `messages` encoder is planned with the Anthropic \
-                     provider plugin (F13 / S361); this build implements chat_completions only"
+                     provider plugin (F9 / S23); this build implements chat_completions only"
                         .to_owned()
                 } else if known.is_empty() {
                     "no provider plugins are enabled".to_owned()
@@ -830,6 +878,48 @@ fn check_frontends(contributions: &Contributions) -> std::result::Result<(), Plu
 ///
 /// A person types `/resume`; whichever plugin registered the spelling has to be the
 /// one that runs, so a name, an alias, and another command's name cannot collide.
+/// Take out the slash commands that give way to another plugin's spelling, and
+/// say which.
+///
+/// A command that [yields](servo_agent_sdk::SlashCommand::yields) takes its names
+/// from the workspace, so it cannot promise they are free. If a command that does
+/// not yield already holds one of its spellings, the yielding one is dropped here
+/// and reported, so [`check_slash_commands`] only sees real conflicts: two
+/// commands the build itself claimed the same name for, or two that both yield.
+fn drop_yielding_slash_commands(contributions: &mut Contributions) -> Vec<String> {
+    let mut held: Vec<(String, String)> = Vec::new();
+    for registered in contributions.slash_commands() {
+        let command = registered.command();
+        if command.yields() {
+            continue;
+        }
+        let spellings = std::iter::once(command.name()).chain(command.aliases().iter().copied());
+        for spelling in spellings {
+            held.push((spelling.to_owned(), registered.plugin().to_owned()));
+        }
+    }
+    let mut warnings = Vec::new();
+    contributions.retain_slash_commands(|registered| {
+        let command = registered.command();
+        if !command.yields() {
+            return true;
+        }
+        let spellings = std::iter::once(command.name()).chain(command.aliases().iter().copied());
+        for spelling in spellings {
+            if let Some((_, owner)) = held.iter().find(|(held, _)| held == spelling) {
+                warnings.push(format!(
+                    "`/{spelling}` from the `{}` plugin yields to the `{owner}` plugin's command \
+                     of that name, so it is not available as a slash command",
+                    registered.plugin()
+                ));
+                return false;
+            }
+        }
+        true
+    });
+    warnings
+}
+
 fn check_slash_commands(contributions: &Contributions) -> std::result::Result<(), PluginError> {
     // Every spelling ever claimed, with the command it reaches.
     let mut seen: Vec<(String, &str)> = Vec::new();
@@ -1621,13 +1711,15 @@ fn check_configured_ids(
 /// that is valid.
 const RESERVED: &[&str] = &["disabled", "hook_timeout_s", "command", "args"];
 
-/// What the plugin is handed: its top-level block minus the keys the host
-/// reserved, and what each config file said about it on its own.
+/// What plugin `id` is handed when it registers: its top-level block minus the keys
+/// the host reserved, what each config file said about it on its own, and where the
+/// set is being built.
 ///
-/// Public so an administration command can read a plugin's configuration the way the
-/// plugin will, without loading the whole plugin set.
+/// Public so a caller that runs one plugin's code outside a full set, such as a
+/// command that answers from a single plugin or an administration command, reads the
+/// settings exactly as the session's own load does.
 #[must_use]
-pub fn plugin_config(settings: &PluginSettings, id: &str) -> PluginConfig {
+pub fn plugin_config(settings: &PluginSettings, id: &str, host: &HostContext) -> PluginConfig {
     let mut scoped = settings.get(id).cloned().unwrap_or_default();
     let layers = scoped
         .remove(crate::config::PLUGIN_LAYERS_KEY)
@@ -1636,7 +1728,9 @@ pub fn plugin_config(settings: &PluginSettings, id: &str) -> PluginConfig {
     for key in RESERVED {
         scoped.remove(*key);
     }
-    PluginConfig::new(scoped).with_layers(layers)
+    PluginConfig::new(scoped)
+        .with_layers(layers)
+        .with_host(host.clone())
 }
 
 /// The per-file blocks the config layer embedded, with the reserved keys removed
@@ -1750,6 +1844,9 @@ mod tests {
         commands: Vec<(&'static str, &'static str)>,
         frontends: Vec<&'static str>,
         slash: Vec<(&'static str, &'static [&'static str])>,
+        /// Slash commands that give way to another plugin's spelling.
+        yielding: Vec<&'static str>,
+        warnings: Vec<&'static str>,
         store: bool,
         redactor: bool,
         provider: Option<&'static str>,
@@ -1766,6 +1863,8 @@ mod tests {
                 commands: Vec::new(),
                 frontends: Vec::new(),
                 slash: Vec::new(),
+                yielding: Vec::new(),
+                warnings: Vec::new(),
                 store: false,
                 redactor: false,
                 provider: None,
@@ -1806,6 +1905,16 @@ mod tests {
 
         fn with_slash(mut self, name: &'static str, aliases: &'static [&'static str]) -> Self {
             self.slash.push((name, aliases));
+            self
+        }
+
+        fn with_yielding_slash(mut self, name: &'static str) -> Self {
+            self.yielding.push(name);
+            self
+        }
+
+        fn with_warning(mut self, message: &'static str) -> Self {
+            self.warnings.push(message);
             self
         }
 
@@ -1857,7 +1966,21 @@ mod tests {
                 registry.frontend(Arc::new(Surface { id }));
             }
             for (name, aliases) in &self.slash {
-                registry.slash_command(Arc::new(Typed { name, aliases }));
+                registry.slash_command(Arc::new(Typed {
+                    name,
+                    aliases,
+                    yields: false,
+                }));
+            }
+            for name in &self.yielding {
+                registry.slash_command(Arc::new(Typed {
+                    name,
+                    aliases: &[],
+                    yields: true,
+                }));
+            }
+            for message in &self.warnings {
+                registry.warning(*message);
             }
             if self.store {
                 registry.secret_store(Arc::new(TestStore));
@@ -2032,6 +2155,7 @@ mod tests {
     struct Typed {
         name: &'static str,
         aliases: &'static [&'static str],
+        yields: bool,
     }
 
     #[async_trait]
@@ -2042,6 +2166,10 @@ mod tests {
 
         fn aliases(&self) -> &[&str] {
             self.aliases
+        }
+
+        fn yields(&self) -> bool {
+            self.yields
         }
 
         fn summary(&self) -> &str {
@@ -3420,6 +3548,163 @@ mod tests {
         );
     }
 
+    fn slash_names(set: &PluginSet) -> Vec<String> {
+        set.contributions()
+            .slash_commands()
+            .iter()
+            .map(|registered| registered.command().name().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_yielding_command_that_is_not_in_the_way_is_installed() {
+        let plugins = arced(vec![
+            TestPlugin::new("core").with_slash("help", &[]),
+            TestPlugin::new("skills").with_yielding_slash("review"),
+        ]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
+        assert_eq!(slash_names(&set), ["help", "review"]);
+        assert!(set.warnings().is_empty(), "{:?}", set.warnings());
+    }
+
+    #[test]
+    fn a_yielding_command_gives_way_to_a_name_and_says_so() {
+        let plugins = arced(vec![
+            TestPlugin::new("core").with_slash("help", &[]),
+            TestPlugin::new("skills")
+                .with_yielding_slash("help")
+                .with_yielding_slash("review"),
+        ]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo")
+            .expect("a yielded name is not a conflict");
+        assert_eq!(slash_names(&set), ["help", "review"]);
+        let said = set.warnings().join("\n");
+        assert!(
+            said.contains("`/help` from the `skills` plugin yields to the `core` plugin"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_yielding_command_gives_way_to_an_alias_too() {
+        let plugins = arced(vec![
+            TestPlugin::new("core").with_slash("quit", &["q"]),
+            TestPlugin::new("skills").with_yielding_slash("q"),
+        ]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
+        assert_eq!(slash_names(&set), ["quit"]);
+        assert!(set.warnings().join("\n").contains("`/q`"));
+    }
+
+    #[test]
+    fn a_yielding_command_does_not_win_when_it_registers_first() {
+        let plugins = arced(vec![
+            TestPlugin::new("skills").with_yielding_slash("help"),
+            TestPlugin::new("core").with_slash("help", &[]),
+        ]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
+        assert_eq!(
+            slash_names(&set),
+            ["help"],
+            "the command the build owns is the one that stays, whatever the load order"
+        );
+    }
+
+    #[test]
+    fn two_commands_that_both_yield_are_still_a_conflict() {
+        let plugins = arced(vec![
+            TestPlugin::new("skills").with_yielding_slash("review"),
+            TestPlugin::new("other").with_yielding_slash("review"),
+        ]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
+        assert!(
+            error.problem().contains("`/review` reaches a command"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn two_commands_that_do_not_yield_are_still_a_conflict() {
+        let plugins = arced(vec![
+            TestPlugin::new("core").with_slash("help", &[]),
+            TestPlugin::new("jobs").with_slash("help", &[]),
+        ]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
+        assert!(
+            error.problem().contains("`/help` reaches a command"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_plugin_warning_is_reported_with_its_plugin_named() {
+        let plugins = arced(vec![
+            TestPlugin::new("skills").with_warning("skipped `/tmp/x`: no description"),
+        ]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
+        assert_eq!(
+            set.warnings(),
+            ["the `skills` plugin: skipped `/tmp/x`: no description"]
+        );
+    }
+
+    /// A plugin that keeps the context it was registered with, so a test can see
+    /// what the host handed it.
+    struct Spy(Arc<std::sync::Mutex<Vec<HostContext>>>);
+
+    impl Plugin for Spy {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("spy", "0.0.1", "records its host context")
+        }
+
+        fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+            self.0.lock().unwrap().push(config.host().clone());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_plugin_registers_with_the_context_the_set_was_built_for() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(Spy(Arc::clone(&seen)))];
+        let host = HostContext::new()
+            .with_cwd("/work/sub")
+            .with_project("/work", true);
+        PluginSet::load_in(&plugins, &settings("{}"), &[], "servo", &host).unwrap();
+        PluginSet::load_for_administration_in(&plugins, &settings("{}"), &[], "servo", &host)
+            .unwrap();
+        assert_eq!(*seen.lock().unwrap(), [host.clone(), host]);
+    }
+
+    #[test]
+    fn a_plugin_config_is_the_block_without_the_hosts_keys_and_with_the_context() {
+        let host = HostContext::new().with_cwd("/work");
+        let config = plugin_config(
+            &settings(r#"{"seats": {"disabled": false, "hook_timeout_s": 3, "rows": 4}}"#),
+            "seats",
+            &host,
+        );
+        assert_eq!(
+            Value::Object(config.settings().clone()),
+            serde_json::json!({ "rows": 4 })
+        );
+        assert_eq!(config.host(), &host);
+    }
+
+    #[test]
+    fn a_plugin_with_no_block_gets_empty_settings() {
+        let config = plugin_config(&settings("{}"), "seats", &HostContext::default());
+        assert!(config.settings().is_empty());
+    }
+
+    #[test]
+    fn a_set_loaded_without_a_context_gives_plugins_an_empty_one() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(Spy(Arc::clone(&seen)))];
+        PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
+        assert_eq!(*seen.lock().unwrap(), [HostContext::default()]);
+    }
+
     #[test]
     fn a_slash_command_can_carry_aliases_of_its_own() {
         let plugins = arced(vec![TestPlugin::new("core").with_slash("model", &["mode"])]);
@@ -3550,7 +3835,8 @@ mod tests {
         assert!(
             bad_api.problem().contains("`x`")
                 && bad_api.problem().contains("`messages`")
-                && bad_api.hint().contains("F13"),
+                && bad_api.hint().contains("F9 / S23")
+                && !bad_api.hint().contains("F13"),
             "{bad_api}"
         );
         let bad_executor = set

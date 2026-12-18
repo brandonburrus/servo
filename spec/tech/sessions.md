@@ -22,10 +22,12 @@ The trait has two halves: what a command in a session asks for (`spawn`, `ask`),
 frontend drives with (`send`, `subscribe`, `snapshot`, `interrupt`, `wait_idle`, `reasoning`, `set_reasoning`, `set_model`, `approval_report`,
 `resolve_approval`).
 The signatures and the rules behind them are in
-[tech/plugin-system.md](plugin-system.md#session-api). Fork, and a method that
-requests an approval (`S248`), are planned, not methods on today's handle.
+[tech/plugin-system.md](plugin-system.md#session-api). A fork a plugin drives
+(`S246`), and a method that requests an approval (`S248`), are planned, not
+methods on today's handle; a person's fork goes through `SessionManager::fork`
+([Forks](#forks)).
 
-`SessionManager` (`create`, `resume`, `list`, `models`, `close`) is handed to frontends and to
+`SessionManager` (`create`, `resume`, `list`, `models`, `fork`, `close`) is handed to frontends and to
 plugins that need top-level sessions. `servo-agent` implements it once, over the same assembly
 `servo run` goes through, so a surface and a script cannot open a session differently. `list`
 returns the sessions it read together with the diagnostics for the ones it could not, so a
@@ -66,7 +68,7 @@ How later features map onto the API (validation of "zero loop changes"):
   logs/servo.log.YYYY-MM-DD       # active file plus up to six dated archives kept
   sessions/<ulid>/
     meta.json                     # id, cwd, title, created_at, updated_at, model, provider, api,
-                                  # parent_id, depth, status, servo_version
+                                  # parent_id, depth, forked_from, status, servo_version
     events.jsonl                  # append-only event log (authoritative)
     lock                          # flock held by the owning process
     dropped                       # the offset and length of the torn tail the count
@@ -100,6 +102,8 @@ How later features map onto the API (validation of "zero loop changes"):
 - `meta.json` is a cache rewritten atomically (write temp, rename) on `session.created`, title, status, or model change. It appears when the session gets its identity: a directory whose log holds no `session.created` is not a session, is left out of `session ls`, and is refused by a resume. `open` rebuilds the cache from `events.jsonl` whenever the two differ; a listing reads the cache and never writes it, because it holds no lock. A rebuilt cache reads a last turn that started and never finished as `Active`, so the cache a crash lost says what the cache the log would have produced says. A directory whose log cannot be read at all is left out of the listing with one diagnostic naming it instead of failing the walk, and `servo session ls` prints that diagnostic as a warning on stderr and still exits 0: one corrupt session does not cost the person the others. A log whose size cannot even be read joins that list rather than failing the walk, because a listing that stops at one unreadable directory is a listing the person cannot use to find the others.
 - **A session is dated by its log**, not by the cache: `--resume` alone picks the latest session in the directory by the `ts` of the last event in `events.jsonl`, read from the tail of the file, and falls back to the cache's `updated_at` only when the log holds no record it can read. The cache is written on a title or model change as well as on an event, so ordering by it would let a change that happened during an older session outrank the answer that session never gave.
 - **A working directory is the session's key**, so it has to be a string: a cwd that is not valid UTF-8 is refused with a message naming the path, because a key that cannot be printed is a session the person could not be shown, and two directories that differ only in bytes no terminal renders would list as one. It also has to be a directory: `canonicalize` succeeds for a regular file, and a session recorded under one is a session no turn can run in. Two spellings of the same directory are one key, because a session started through a symlink is a session in the directory the caller is standing in: `ls` and `resume` compare the strings first and then the resolved paths, so a removed directory still matches the name it was recorded under.
+- **A title is the latest name a person gave, else the latest the summarizer generated, else the first line of the first message.** Naming a session is a committed `session.renamed` in the log, not an edit of `meta.json`, because the cache is rebuilt from the log and a name that lived only in the cache would be lost with it. The name is trimmed, must be one line with no control character, and is cut to 60 characters with a trailing ellipsis, the length a title taken from a message is cut to: it is refused only when it is nothing or is not one line. `SessionHandle::rename` commits it through the handle the session hosts, so it works while a turn runs and is refused for a session with no `session.created` yet; `SessionStore::rename` opens a stored session the way a resume does (its lock, a torn tail repaired first) and appends the one record, so a session another process holds is refused with the usual in-use error. A name is not conversation: it does not move `updated_at`, and the tail read that dates a session skips it, so renaming an old session does not make it the one a bare `--resume` picks. A fork copies the records through its cut, so it opens with the name its source had there.
+- **A new session is titled by the summarizer (`S458`).** With `session.auto_title` on (the default), the first message of a session that starts from nothing, at depth 0, is sent as one request to the `model.summarizer` role (the default model when unset), with a fixed instruction to answer with a title of at most six words and no tools, and the answer is committed as a `session.renamed` with `generated: true`. It is one provider call and nothing around it: no child session, no transcript, and no record of its own, so nothing about it is stored beyond its result. It starts when the message is committed and runs beside the turn, so it never holds the turn up, and it gives up after 30 seconds. The text sent is the message as it was logged, after redaction, cut to 4000 characters; the reply is tidied (its first line, without surrounding quotes or a closing full stop) and held to the same rules as a name a person gives. It is best effort: a summarizer that is unreachable, slow, or answers with nothing leaves the first line of the first message as the title, and the failure is neither an event nor a warning. It is written once the session's `session.created` is in the log and the session is still open. A resumed or forked session already has a transcript and is never titled again, a child session is never titled, and a generated title never replaces a name a person gave, whichever landed first: `LogSink` remembers that a person named the session (read from the log at the scan), and a rebuilt cache prefers the person's latest name to the generated one. `servo run` titles a new session the same way, and a process that ends before the answer lands leaves no title.
 - `servo session ls` puts the id last, after the title: a row is read for what the session is — when it was last used, what it is doing, where it runs, what it was about — and a ULID is a fixed 26 cells of noise ahead of all of that. It stays on the row because the id is what a resume takes, and the end of a line is where a handle nobody reads unprompted belongs. A listing never prints a control character from a session:  a title, a cwd or a model that holds one has it spelled `\u{7f}`, and the width a column is padded to is the width of what prints, so an escape cannot misalign the table it is in.
 - **A blob reference is a content address or it names nothing.** A blob file's name is sixty-four lowercase hex digits, so a reader checks the shape before it joins the name to `blobs/`: a reference out of a hand-edited record — a traversal, an absolute path, `/dev/zero`, a FIFO — would otherwise point a read outside the session, where it could hang or copy an unbounded file into memory before any hash was ever compared.
 - **The inspector prints values the way a listing does.** `servo session inspect request` escapes control characters in everything it takes from the record — provider, model, api, turn and request ids, digests — and in the text of a refusal, so a newline in a model id cannot forge a report line and an escape sequence is the reader's to read rather than the terminal's to obey. The verified body is the exception: it is the bytes that were hashed, so it is printed verbatim.
@@ -111,8 +115,8 @@ How later features map onto the API (validation of "zero loop changes"):
 - **Committed events** are appended and `fsync`ed one at a time, before they are broadcast. Streaming deltas are broadcast only, never persisted. The guarantee covers process crash and `kill -9`. It does not cover power loss, because `F_FULLFSYNC` is not used (cost).
 - **Single writer:** an exclusive `flock` on `lock`. A second writer gets `SessionLocked{pid}` and does not touch the log. The request inspector reads committed records and blobs without a writer lock: a session another process is running is the one most worth inspecting, and the log is append-only with one record per line, so what is on disk is what was committed — a torn tail is left alone rather than repaired, because repairing it would be a write to a session the reader does not own.
 - **Conversation state** is a pure fold over events (`fold(events) -> SessionSnapshot`). The same fold runs live and on resume, so the two paths cannot diverge.
-- **Request recipe** (`model.request`): `provider` (the endpoint name), `api` (the implementation that encoded it), `encoder_version`, `model` (the wire model id), `message_ids`, `messages_blob`, `tools_blob`, `params`, `reasoning_effort`, `system_prompt_sha256`, `body_sha256`, and `body_len`. The recipe describes the request that was sent, not the one the turn meant to send: a `ModelRequest` hook that rewrote the prompt, the messages, the tools, the params, or the reasoning effort is what `system_prompt_sha256`, `messages_blob`, `tools_blob`, `params`, and `reasoning_effort` record. `message_ids` stays the session's log — the transcript the round was built from — whatever a hook did to the request.
-- **Replay** (`servo session inspect request <session> <seq>`): the body is never stored, so the request is rebuilt from the record and encoded again. The prompt is read from the blob `system_prompt_sha256` names — content-addressed, so a hook-rewritten prompt is the blob the record cites rather than `session.created`'s — the messages are the list `messages_blob` holds when the record cites one and otherwise the fold of the events before the request checked against `message_ids`, the tool list is the list `tools_blob` holds or else `bash`, `params` is the record's, and `reasoning_effort` is the record's when present (rebuilt into the request and encoded again under the recorded `encoder_version`). `message_ids` names every message the log held when the request was built and none it did not, so a cite and a log that disagree are refused rather than guessed at. Auth headers are transport and never part of the bytes, so nothing about a credential is needed or checked.
+- **Request recipe** (`model.request`): `provider` (the endpoint name), `api` (the implementation that encoded it), `encoder_version`, `model` (the wire model id), `message_ids`, `messages_blob`, `tools_blob`, `params`, `reasoning_effort`, `cache_markers`, `system_prompt_sha256`, `body_sha256`, and `body_len`. The recipe describes the request that was sent, not the one the turn meant to send: a `ModelRequest` hook that rewrote the prompt, the messages, the tools, the params, or the reasoning effort is what `system_prompt_sha256`, `messages_blob`, `tools_blob`, `params`, and `reasoning_effort` record. `message_ids` stays the session's log — the transcript the round was built from — whatever a hook did to the request.
+- **Replay** (`servo session inspect request <session> <seq>`): the body is never stored, so the request is rebuilt from the record and encoded again. The prompt is read from the blob `system_prompt_sha256` names — content-addressed, so a hook-rewritten prompt is the blob the record cites rather than `session.created`'s — the messages are the list `messages_blob` holds when the record cites one and otherwise the fold of the events before the request checked against `message_ids`, the tool list is the list `tools_blob` holds or else `bash`, `params` is the record's, `reasoning_effort` is the record's when present, and `cache_markers` is the record's when present (both rebuilt into the request and encoded again under the recorded `encoder_version`). `message_ids` names every message the log held when the request was built and none it did not, so a cite and a log that disagree are refused rather than guessed at. Auth headers are transport and never part of the bytes, so nothing about a credential is needed or checked.
   - **An unverified body is never shown.** The replay either reproduces the recorded `body_sha256` and `body_len` or it is an error naming which check failed: no event at that `seq`, an event that is not a `model.request` (named by its type), an `api` other than the built-in `chat_completions` (replay does not load plugin providers), an `encoder_version` this build does not write (both versions named), a blob the record cites that is missing, does not hash to its own name, or does not hold the list or text its field recorded (the field named in each case), a transcript the log no longer holds, or bytes whose fingerprint or length differs from the record (both fingerprints and both lengths named). The command prints the body only when the check passed, and exits 2 with no body when it did not.
   - **A rewritten list is recorded, or it cannot be replayed.** The loop stores the post-hook `messages` or `tools` as a blob and cites it, the way it stores a rewritten prompt, and a store that cannot take one fails the round rather than citing bytes that were never written. A session with no blob store — an in-process test session — keeps no copy and cites none, so a replay of a request such a session sent rebuilt from the transcript reports the fingerprint mismatch rather than a verified body.
   - **The one input the recipe does not carry** is the endpoint's `extra_body`, which the encoder merges into every request body: an endpoint that sets it encodes to bytes no replay can reproduce from the record, and that shows up as the fingerprint mismatch rather than as a verified body. `params` wins over `extra_body` for the same key, so a request that set a key in `params` replays that key exactly. Canonical `reasoning_effort` likewise overrides `extra_body`/`params` for that key, and when absent the encoder removes any configured `reasoning_effort`, so a request either way replays exactly; older encoder version 3 logs fail replay with the encoder-version mismatch.
@@ -141,3 +145,74 @@ With `--effort`/`--thinking`, the flag overrides the stored reasoning effort whe
 The prompt blob goes out before the first request of the run, so the hash the log points at always resolves. A prompt that cannot be stored fails the run before the first event is committed: a record must never reference a blob that was not written. Prompt and model are the session that was stored, not the configuration: only an explicit `-m` moves them. The model that decides the endpoint is taken from the index after step 3 has rebuilt it from the log, so an index write that was dropped cannot point a resume at an endpoint the log says the session has left; a fresh session has no log to rebuild it from, so there the configured model decides.
 
 Tool-call/result pairing invariant: after step 5, every assistant `tool_call` id has exactly one tool result. Providers reject requests otherwise. Results are matched by id and occurrence, in order, because a provider may reuse an id inside one turn. Recovery tests exercise this invariant; broader property coverage is tracked on the roadmap.
+
+## Forks
+
+A fork is a new session copied from a stored one at a finished turn (`F7`). It is
+an ordinary session in its source's working directory, with its own directory,
+log, and lock, and nothing about it is special-cased by a listing, a resume, or
+recovery. `SessionStore::fork(source, turn)` makes one; `servo session fork` and
+`SessionManager::fork` are that call, after the source prefix is resolved the way
+a resume resolves one.
+
+- **The cut.** Turns are counted from 1 by `turn.started`, because a turn id is
+  minted from the counter message and request ids share and so is not a turn
+  number. With no turn named, the latest turn that has a `turn.finished` is the
+  branch point. Any finished turn is one, whatever its reason: a resume treats an
+  interrupted or failed turn as settled, so its transcript is as consistent as a
+  completed one's. The fork keeps the source's records through that turn's
+  `turn.finished` and everything committed after it until the next turn is asked
+  for (a `user.message` or a `turn.started`), because a `/model`, an `/effort`, a
+  context edit, or a resume between turns is how the session stood before the next
+  question, and it is the next question a fork replaces. Forking the latest turn
+  of an idle session therefore copies the whole log, and forking a session that is
+  running copies up to the question it is answering.
+- **A copy, not a reference.** The fork's log opens with the source's
+  `session.created`, renamed to the fork's id and given `forked_from` {`session_id`,
+  `turn`, `seq`}; every other kept record is copied as it was, `seq` and `ts`
+  included, so the log stays gap-free and in time order, and `created_at` is when
+  the conversation began. The one rewrite is `tool.finished.output_path`: a path
+  into the source's `outputs/` names the fork's copy instead. Every blob a kept
+  record cites, the blob each kept `model.request` names by `system_prompt_sha256`
+  (a hook can have replaced the prompt the session opened with), and every saved
+  output a kept record names is copied into the fork,
+  owner-only and never over an existing file, so `$SESSION/outputs/bash-<n>.txt` in a
+  copied result reads the fork's own file and a replay of a copied request verifies.
+  `run/`, `dropped`, `reaped`, `jobs/`, and `bin/` are not copied: the fork has run
+  nothing, its background jobs are its source's, and a resume rebuilds `bin/`.
+  Copied `child.spawned` records stay as history; a child still resumes through its
+  own `parent_id`, which names the source. The fork needs nothing from the source
+  once it is written, so it outlives a deleted source.
+- **The source is never written.** It is read the way the inspector reads it,
+  without its lock, so a session another process is running can be forked and a
+  torn tail is left where it is. The fork takes its own lock while it is written,
+  and the order is what makes it safe: each copy is synced and so are the `blobs/` and
+  `outputs/` entries, then `meta.json` is written, then the log is written to a file
+  beside `events.jsonl`, synced, and renamed into place, then the directory and the
+  store are synced. A crash, or a failure at any step before the rename, leaves no log
+  (a directory no listing shows and a discard takes back) and never a log that cites
+  a file that is not on disk; a failed index write cannot leave a stored fork that was
+  never reported. A log cut short would be read as a torn tail and repaired into a
+  shorter fork without anyone being told, which is why it is renamed whole.
+  `meta.json` is rebuilt from that log.
+- **Refusals** are decided before the fork's directory is made, and each names the
+  source: a session with no finished turn; a turn the log does not have (naming how
+  many it holds); a turn that has not finished, which is the one running or the one
+  a killed process left for a resume to settle; a session another session started
+  (`parent_id` or a `depth` above 0), because a child runs on the command grant its
+  spawn recorded and a fork, being nobody's child, would run on whatever its config
+  loads; and a blob or saved output a kept record cites that is missing or is not a
+  plain file; and a kept result that names its saved output by the whole path into
+  the source's directory, which is how a log written before results said
+  `$SESSION` names it: the fork would copy the file and the model would still be
+  told to read the source's, and the words cannot be rewritten without changing
+  the request they were sent in, whose recorded `body_sha256` covers them, so such
+  a session can be resumed and not forked. A missing session, an ambiguous prefix, a log with no
+  `session.created`, a complete record that does not parse, and a blob reference
+  that is not a content address are the store's ordinary errors. A copy that fails
+  after the directory is made takes the directory with it.
+- **Lineage** is `forked_from` on the fork's `session.created` and in its `meta.json`,
+  where a rebuild of the cache finds it the way it finds `parent_id`. A listing marks
+  the fork `(forked)` after its title and leaves where it came from to `forked_from`
+  in `--json`. The record is shown to a person and followed by nothing: a fork has no `parent_id` and a `depth` of 0, and
+  a resume reads only the fork's own log.

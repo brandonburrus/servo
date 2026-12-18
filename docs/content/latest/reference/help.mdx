@@ -25,22 +25,25 @@ own options:
 | Topic | What it describes |
 |---|---|
 | `run` | The headless run command and its flags. |
-| `session` | Session listing, resuming, and inspection. |
+| `session` | Session listing, resuming, forking, renaming, and inspection. |
 | `secret` | Secret listing, storing, showing, and removal. |
 | `plugin` | Plugin listing. |
 | `mcp` | MCP server listing, tools, adding, removal, and login. |
 | `sandbox` | Sandbox posture, network policy, and protected paths. |
+| `config` | Reading and writing the user config file, one page per sub-command. |
 
 You can drill down with the words of a subcommand:
 
 ```sh
 servo help session
+servo help session fork
 servo help session inspect
 servo help session inspect request
 servo help session inspect response
 servo help plugin ls
 servo help mcp add
 servo help sandbox status
+servo help config set
 ```
 
 An unknown command name exits as a usage error and names the commands listed by
@@ -56,3 +59,5 @@ as a usage error.
 - [servo mcp](/reference/commands/mcp/)
 - [servo secret](/reference/commands/secret/)
 - [servo sandbox](/reference/commands/sandbox/)
+- [servo skill](/reference/commands/skill/)
+- [servo config](/reference/commands/config/)

@@ -32,6 +32,16 @@ fn a_tool_call_runs_a_real_command_and_reports_back() {
 }
 
 #[test]
+fn a_skill_in_the_prompt_is_loaded_by_the_model_through_its_command() {
+    common::run("skill-load");
+}
+
+#[test]
+fn a_skill_held_back_from_the_model_is_not_named_listed_or_loaded() {
+    common::run("skill-invocation");
+}
+
+#[test]
 fn a_failing_endpoint_is_retried_and_the_run_still_finishes() {
     common::run("retry");
 }
@@ -59,6 +69,26 @@ fn the_output_level_puts_what_came_back_under_the_command() {
 #[test]
 fn the_model_drops_and_pins_its_own_context_and_a_resume_shows_the_same_view() {
     common::run("context");
+}
+
+#[test]
+fn every_request_extends_the_one_before_it_across_tool_rounds_and_a_resume() {
+    common::run("prompt-cache-prefix");
+}
+
+#[test]
+fn a_replys_cache_counts_reach_the_log_as_reported_in_every_spelling() {
+    common::run("cache-usage");
+}
+
+#[test]
+fn a_resume_says_the_cache_starts_cold_only_when_it_does_and_never_on_none() {
+    common::run("cache-resume");
+}
+
+#[test]
+fn each_cache_mode_sends_what_it_promises_and_no_log_keeps_a_marker() {
+    common::run("cache-modes");
 }
 
 #[test]
@@ -122,6 +152,16 @@ fn a_stored_session_shows_up_in_the_listing() {
 }
 
 #[test]
+fn a_fork_resumes_on_the_turns_before_its_branch_point() {
+    common::run("session-fork");
+}
+
+#[test]
+fn a_renamed_session_is_listed_by_its_name_and_still_resumes() {
+    common::run("session-rename");
+}
+
+#[test]
 fn a_plugin_command_runs_through_its_shim_and_reports_both_ends() {
     common::run("plugin-command");
 }
@@ -136,6 +176,21 @@ fn a_build_lists_its_plugins_and_what_they_contribute() {
 #[test]
 fn a_plugin_can_be_enabled_disabled_and_listed_from_the_cli() {
     common::run("plugin-admin");
+}
+
+#[test]
+fn the_user_config_is_set_read_listed_and_unset_from_the_cli() {
+    common::run("config-admin");
+}
+
+#[test]
+fn an_override_sets_a_key_for_one_run_only() {
+    common::run("config-override");
+}
+
+#[test]
+fn the_user_config_is_edited_through_the_editor() {
+    common::run("config-edit");
 }
 
 #[test]

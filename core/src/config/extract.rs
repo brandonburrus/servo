@@ -4,22 +4,23 @@
 //! supplied the offending value when one did.
 
 use servo_agent_sdk::ApprovalPolicy;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    CommandLevel, HostPort, NetworkMode, NetworkPolicy, ReasoningEffort, TranscriptVerbosity,
+    CommandLevel, HostPort, NetworkMode, NetworkPolicy, ReasoningEffort, SubmitWhileRunning,
+    TranscriptVerbosity,
 };
 
 use super::error::ConfigError;
 use super::files::{KeyPath, LayerSource, Origins};
 use super::schema::CORE_ROOTS;
 use super::{
-    AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, DEFAULT_API, Endpoint, KeySource, LogLevel,
-    LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol, PermissionsConfig,
-    ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, RESERVED_HEADERS,
-    ReasoningCapabilities, SandboxConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior,
-    TuiConfig,
+    AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
+    LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol,
+    PermissionsConfig, ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT,
+    RESERVED_HEADERS, ReasoningCapabilities, SandboxConfig, SessionConfig, TelemetryConfig,
+    TrustConfig, TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -32,6 +33,7 @@ pub(super) struct Settings {
     pub plugins: BTreeMap<String, Map<String, Value>>,
     pub telemetry: TelemetryConfig,
     pub logging: LoggingConfig,
+    pub session: SessionConfig,
     pub trust: TrustConfig,
     pub permissions: PermissionsConfig,
 }
@@ -51,6 +53,7 @@ pub(super) fn extract(
         plugins: extract_plugins(merged, layers),
         telemetry: extract_telemetry(merged, origins)?,
         logging: extract_logging(merged, origins, env)?,
+        session: extract_session(merged, origins)?,
         trust: extract_trust(merged, origins)?,
         permissions: extract_permissions(merged, origins)?,
     })
@@ -132,6 +135,12 @@ fn extract_providers(
             name,
             &capabilities,
         )?;
+        let caching = extract_caching(
+            value.get("caching"),
+            origins,
+            &field("caching"),
+            &format!("providers.{name}"),
+        )?;
         result.insert(
             name.clone(),
             ProviderConfig {
@@ -143,10 +152,45 @@ fn extract_providers(
                 headers,
                 capabilities,
                 models,
+                caching,
             },
         );
     }
     Ok(result)
+}
+
+/// Read a `caching` block: its `mode`, or nothing when the block says none, so
+/// the endpoint's setting (or the default) applies. `owner` names the provider or
+/// model the block sits under, for the message.
+fn extract_caching(
+    value: Option<&Value>,
+    origins: &Origins,
+    path: &KeyPath,
+    owner: &str,
+) -> Result<Option<CacheMode>, ConfigError> {
+    let Some(mode) = value.and_then(|block| block.get("mode")) else {
+        return Ok(None);
+    };
+    let mode_path = append(path, "mode");
+    let Some(text) = mode.as_str() else {
+        return Err(wrong_type(
+            origins,
+            &mode_path,
+            &format!("{owner}.caching.mode"),
+            "a string",
+        ));
+    };
+    CacheMode::parse(text).map(Some).ok_or_else(|| {
+        located(
+            origins,
+            &mode_path,
+            format!("{owner}.caching.mode is `{text}`, which is not a cache mode"),
+            format!(
+                "use one of: {}",
+                CacheMode::ALL.map(CacheMode::as_str).join(", ")
+            ),
+        )
+    })
 }
 
 fn extract_capabilities(
@@ -276,12 +320,19 @@ fn extract_models(
                 ));
             }
         };
+        let caching = extract_caching(
+            profile.get("caching"),
+            origins,
+            &append(&model_path, "caching"),
+            &format!("providers.{provider}.models.{id}"),
+        )?;
         result.insert(
             id.clone(),
             ModelProfile {
                 default_reasoning_effort,
                 capabilities,
                 context_window,
+                caching,
             },
         );
     }
@@ -460,6 +511,30 @@ fn extract_tui(merged: &Value, origins: &Origins) -> Result<TuiConfig, ConfigErr
             )
         })?;
     }
+    if let Some(block) = merged.get("tui")
+        && let Some(mode) = string_field(
+            block,
+            "submit_while_running",
+            origins,
+            &key("tui.submit_while_running"),
+        )?
+    {
+        tui.submit_while_running = SubmitWhileRunning::parse(&mode).ok_or_else(|| {
+            located(
+                origins,
+                &key("tui.submit_while_running"),
+                format!("tui.submit_while_running is `{mode}`, which is not a submit mode"),
+                format!(
+                    "use one of: {}",
+                    SubmitWhileRunning::ALL
+                        .iter()
+                        .map(|mode| mode.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            )
+        })?;
+    }
     Ok(tui)
 }
 
@@ -615,10 +690,16 @@ fn extract_logging(
         )?
         .unwrap_or(false),
     };
+    // A `-c logging.level` outranks the variable, as `-c` outranks every one.
     let override_level = env
         .get("SERVO_LOG_LEVEL")
         .map(String::as_str)
-        .filter(|value| !value.is_empty());
+        .filter(|value| !value.is_empty())
+        .filter(|_| {
+            origins.get(&key("logging.level")).is_none_or(|origin| {
+                origin.as_path() != std::path::Path::new(super::OVERRIDE_SOURCE)
+            })
+        });
     let level = if let Some(value) = override_level {
         LogLevel::parse(value).ok_or_else(|| {
             ConfigError::env(
@@ -650,6 +731,16 @@ fn extract_logging(
     Ok(LoggingConfig {
         level,
         include_content,
+    })
+}
+
+fn extract_session(merged: &Value, origins: &Origins) -> Result<SessionConfig, ConfigError> {
+    let Some(session) = merged.get("session") else {
+        return Ok(SessionConfig::default());
+    };
+    Ok(SessionConfig {
+        auto_title: bool_field(session, "auto_title", origins, &key("session.auto_title"))?
+            .unwrap_or(SessionConfig::default().auto_title),
     })
 }
 
@@ -937,20 +1028,34 @@ fn located(
 
 /// Resolve one endpoint using the environment overrides when it is the selected
 /// default provider, and require it to be complete and its key variable set.
+///
+/// `overridden` holds the key paths a `-c` override set; `SERVO_BASE_URL` and
+/// `SERVO_API_KEY_ENV` yield to one that names this provider's same key.
 pub(super) fn endpoint_for(
     name: &str,
     providers: &mut BTreeMap<String, ProviderConfig>,
     env: &BTreeMap<String, String>,
     apply_env_overrides: bool,
+    overridden: &BTreeSet<KeyPath>,
 ) -> Result<Endpoint, ConfigError> {
     let defined = providers.contains_key(name);
     let provider = providers.entry(name.to_owned()).or_default();
+    let pinned = |field: &str| {
+        overridden.contains(&vec![
+            "providers".to_owned(),
+            name.to_owned(),
+            field.to_owned(),
+        ])
+    };
     let env_override = if apply_env_overrides {
-        if let Some(value) = env.get("SERVO_BASE_URL").filter(|value| !value.is_empty()) {
+        if let Some(value) = env.get("SERVO_BASE_URL").filter(|value| !value.is_empty())
+            && !pinned("base_url")
+        {
             provider.base_url = Some(value.clone());
         }
         env.get("SERVO_API_KEY_ENV")
             .filter(|value| !value.is_empty())
+            .filter(|_| !pinned("api_key_env") && !pinned("api_key_secret"))
             .cloned()
     } else {
         None

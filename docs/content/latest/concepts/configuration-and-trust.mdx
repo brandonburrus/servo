@@ -16,7 +16,8 @@ disable security controls.
 | 1 (lowest) | `~/.servo/config.json` | All keys, including user-only keys. |
 | 2 | `.servo.json` from the repository root down to the working directory | Project-safe keys only. Nearer files override farther ones. |
 | 3 | `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` | Overrides the default model, provider endpoint, and credential source (an environment variable name). |
-| 4 (highest) | `-m` or `--model`, and `--bash-verbosity LEVEL` on `servo run` | Overrides the default model role or the command block verbosity for one run. |
+| 4 | `-c <key>=<value>` before the command | Overrides any key, including user-only keys, for that invocation only, and beats the environment variable for the same key. Never written to a file. |
+| 5 (highest) | `-m` or `--model`, and `--bash-verbosity LEVEL` on `servo run` | Overrides the default model role or the command block verbosity for one run. |
 
 Outside a git repository, Servo checks only the working directory for
 `.servo.json`. A resumed session resolves project files from its stored working
@@ -24,6 +25,12 @@ directory, not from where you ran the resume command.
 
 `SERVO_CONFIG` replaces the user config path. `SERVO_HOME` replaces `~/.servo`
 for config, sessions, history, logs, and the project trust store.
+
+Change the user file with [`servo config`](/reference/commands/config/), or
+`/config` inside a session: it sets or removes one key at a time, keeps your
+comments and formatting, refuses a value the next start would reject, and says
+when a running Servo picks the change up. `servo config edit` opens the whole
+file in your editor with the same checks.
 
 Objects merge key by key. Scalars and arrays replace the earlier value whole.
 For example, a later `bash.env_strip` list replaces an earlier list instead of
@@ -52,10 +59,13 @@ Project files can set only:
 - `sandbox` only to **narrow** the effective policy: it cannot weaken the configured mode, widen `sandbox.network.mode`, add allowlist destinations outside the user allowlist, or drop a user deny rule. Project denials are appended to the user's.
 - Plugin and built-in settings blocks, after you trust the project root.
 
+Trust also decides whether Servo reads a project's own skills, the `skills` directories inside the repository (see [Skills](/reference/built-in-plugins/skills/)). A skill is instructions the model is told to follow, so for an untrusted project they are counted and never opened.
+
 Security-owned keys stay user-only even for a trusted project: `providers`
 (`base_url`, `api_key_env`, `api_key_secret`, `api`, `headers`), `telemetry`,
-`logging`, `experimental`, `trust.*`, `permissions.*`, `bash.env_strip`, `tui.disabled`, and
-`tui.hook_timeout_s`, plus host-owned plugin `disabled`/`hook_timeout_s`.
+`logging`, `experimental`, `trust.*`, `permissions.*`, `bash.env_strip`, `tui.disabled`,
+`tui.hook_timeout_s`, and `tui.submit_while_running`, plus host-owned plugin
+`disabled`/`hook_timeout_s`.
 
 If a project sets a user-only key, Servo refuses to start, names the file and
 key, and suggests moving the value to user config or setting the matching

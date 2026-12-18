@@ -1,7 +1,7 @@
 //! The plugin contract: what a plugin is, and the registry it registers into.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
@@ -36,14 +36,107 @@ pub trait Plugin: Send + Sync + 'static {
     fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()>;
 }
 
+/// Where a plugin set is being built: the session's workspace and the homes the
+/// host resolved, handed to every plugin as it registers.
+///
+/// A set is built for one workspace, and for a resumed or child session that is
+/// not the directory the process started in, so a plugin that read the process's
+/// own working directory would answer for the wrong session. Every location is
+/// optional: a set built only to list or toggle plugins describes no session, and a
+/// plugin given no location contributes as if nothing were there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HostContext {
+    cwd: Option<PathBuf>,
+    project_root: Option<PathBuf>,
+    project_trusted: bool,
+    home: Option<PathBuf>,
+    servo_home: Option<PathBuf>,
+}
+
+impl HostContext {
+    /// A context that names no location and trusts no project.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The directory the session runs in, which its config layers were read from.
+    #[must_use]
+    pub fn with_cwd(mut self, cwd: impl Into<PathBuf>) -> Self {
+        self.cwd = Some(cwd.into());
+        self
+    }
+
+    /// The project the session runs in, and whether project-scoped contributions
+    /// may register from it.
+    ///
+    /// The root is the trust identity: the nearest ancestor of the working
+    /// directory holding `.git`, or the directory itself outside a repository.
+    /// `trusted` is false whenever the host is not honouring that project's
+    /// config, so a plugin reading repository content treats it as untrusted then
+    /// too.
+    #[must_use]
+    pub fn with_project(mut self, root: impl Into<PathBuf>, trusted: bool) -> Self {
+        self.project_root = Some(root.into());
+        self.project_trusted = trusted;
+        self
+    }
+
+    /// The user's home directory.
+    #[must_use]
+    pub fn with_home(mut self, home: impl Into<PathBuf>) -> Self {
+        self.home = Some(home.into());
+        self
+    }
+
+    /// Servo's own home: `$SERVO_HOME`, or `~/.servo`.
+    #[must_use]
+    pub fn with_servo_home(mut self, servo_home: impl Into<PathBuf>) -> Self {
+        self.servo_home = Some(servo_home.into());
+        self
+    }
+
+    /// The directory the session runs in.
+    #[must_use]
+    pub fn cwd(&self) -> Option<&Path> {
+        self.cwd.as_deref()
+    }
+
+    /// The project root, when the host resolved one.
+    #[must_use]
+    pub fn project_root(&self) -> Option<&Path> {
+        self.project_root.as_deref()
+    }
+
+    /// Whether the project's own content may register contributions.
+    #[must_use]
+    pub fn project_trusted(&self) -> bool {
+        self.project_trusted
+    }
+
+    /// The user's home directory.
+    #[must_use]
+    pub fn home(&self) -> Option<&Path> {
+        self.home.as_deref()
+    }
+
+    /// Servo's home directory.
+    #[must_use]
+    pub fn servo_home(&self) -> Option<&Path> {
+        self.servo_home.as_deref()
+    }
+}
+
 /// The top-level `<id>` object from config, handed to the plugin that owns the id.
 ///
 /// Core reserves its own keys inside that object (`disabled`, `hook_timeout_s`)
 /// and removes them before this is built, so everything here is the plugin's own.
+/// The [`HostContext`] the set is being built for travels with it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginConfig {
     settings: Map<String, Value>,
     layers: Vec<SettingsLayer>,
+    host: HostContext,
 }
 
 /// Where a configuration file sits in the lookup order.
@@ -88,6 +181,7 @@ impl PluginConfig {
         Self {
             settings,
             layers: Vec::new(),
+            host: HostContext::default(),
         }
     }
 
@@ -106,6 +200,19 @@ impl PluginConfig {
     #[must_use]
     pub fn layers(&self) -> &[SettingsLayer] {
         &self.layers
+    }
+
+    /// The same settings, for a set built in `host`.
+    #[must_use]
+    pub fn with_host(mut self, host: HostContext) -> Self {
+        self.host = host;
+        self
+    }
+
+    /// Where the set this plugin is registering into is being built.
+    #[must_use]
+    pub fn host(&self) -> &HostContext {
+        &self.host
     }
 
     /// Everything configured for the plugin, as written.
@@ -373,6 +480,19 @@ impl Registry {
             });
     }
 
+    /// Report something a person should be told about this plugin's
+    /// contributions without failing the build: a configured item it skipped, or
+    /// two sources it had to choose between.
+    ///
+    /// The host prints it with the startup warnings and carries it into a reload's
+    /// report, prefixed with the plugin's id, so a plugin never has to print.
+    pub fn warning(&mut self, message: impl Into<String>) {
+        self.contributions.warnings.push(PluginWarning {
+            plugin: self.plugin.clone(),
+            message: message.into(),
+        });
+    }
+
     /// What was registered, for the host to freeze.
     #[must_use]
     pub fn into_contributions(self) -> Contributions {
@@ -398,6 +518,7 @@ pub struct Contributions {
     providers: Vec<RegisteredProvider>,
     context_policies: Vec<RegisteredContextPolicy>,
     external_commands: Vec<RegisteredExternalCommand>,
+    warnings: Vec<PluginWarning>,
 }
 
 impl Contributions {
@@ -415,6 +536,7 @@ impl Contributions {
             providers,
             context_policies,
             external_commands,
+            warnings,
         } = registry.contributions;
         self.commands.extend(commands);
         self.prompts.extend(prompts);
@@ -427,6 +549,7 @@ impl Contributions {
         self.providers.extend(providers);
         self.context_policies.extend(context_policies);
         self.external_commands.extend(external_commands);
+        self.warnings.extend(warnings);
     }
 
     /// Every command, in the order the plugins registered them.
@@ -459,6 +582,21 @@ impl Contributions {
     #[must_use]
     pub fn slash_commands(&self) -> &[RegisteredSlashCommand] {
         &self.slash_commands
+    }
+
+    /// Keep only the slash commands `keep` accepts.
+    ///
+    /// For the host, which settles name conflicts before the set is frozen: a
+    /// command that [yields](crate::SlashCommand::yields) to another plugin's
+    /// spelling is taken out here rather than routed.
+    pub fn retain_slash_commands(&mut self, keep: impl FnMut(&RegisteredSlashCommand) -> bool) {
+        self.slash_commands.retain(keep);
+    }
+
+    /// Every warning a plugin reported while registering, in registration order.
+    #[must_use]
+    pub fn warnings(&self) -> &[PluginWarning] {
+        &self.warnings
     }
 
     /// Every secret store, in the order the plugins registered them.
@@ -496,6 +634,15 @@ impl Contributions {
     pub fn external_commands(&self) -> &[RegisteredExternalCommand] {
         &self.external_commands
     }
+}
+
+/// A warning a plugin reported through [`Registry::warning`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginWarning {
+    /// The reporting plugin's id.
+    pub plugin: String,
+    /// What it said, one line.
+    pub message: String,
 }
 
 /// An external executable command's declaration, independent of the host.
@@ -880,6 +1027,7 @@ impl fmt::Debug for RegisteredRedactor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SlashCommand;
     use crate::protocol::PromptEnv;
     use serde::Deserialize;
 
@@ -1218,5 +1366,133 @@ mod tests {
     #[test]
     fn the_empty_set_is_the_default() {
         assert!(Contributions::default().prompts().is_empty());
+    }
+
+    #[test]
+    fn a_host_context_names_nothing_until_it_is_told() {
+        let host = HostContext::new();
+        assert_eq!(host.cwd(), None);
+        assert_eq!(host.project_root(), None);
+        assert!(!host.project_trusted(), "no project is trusted by default");
+        assert_eq!(host.home(), None);
+        assert_eq!(host.servo_home(), None);
+    }
+
+    #[test]
+    fn a_host_context_reports_what_it_was_given() {
+        let host = HostContext::new()
+            .with_cwd("/repo/sub")
+            .with_project("/repo", true)
+            .with_home("/home/u")
+            .with_servo_home("/home/u/.servo");
+        assert_eq!(host.cwd(), Some(Path::new("/repo/sub")));
+        assert_eq!(host.project_root(), Some(Path::new("/repo")));
+        assert!(host.project_trusted());
+        assert_eq!(host.home(), Some(Path::new("/home/u")));
+        assert_eq!(host.servo_home(), Some(Path::new("/home/u/.servo")));
+    }
+
+    #[test]
+    fn the_host_context_travels_with_the_plugin_settings() {
+        let config = PluginConfig::new(
+            serde_json::json!({ "root": "/repo" })
+                .as_object()
+                .cloned()
+                .unwrap(),
+        )
+        .with_host(HostContext::new().with_cwd("/work"));
+        assert_eq!(config.host().cwd(), Some(Path::new("/work")));
+        assert_eq!(
+            config.parse::<Settings>().unwrap().root,
+            "/repo",
+            "the context is not part of the plugin's own settings"
+        );
+        assert_eq!(PluginConfig::default().host(), &HostContext::default());
+    }
+
+    #[test]
+    fn a_warning_is_tagged_with_the_plugin_that_reported_it() {
+        let mut first = Registry::new("skills");
+        first.warning("skipped `x`");
+        first.warning("skipped `y`");
+        let mut second = Registry::new("jobs");
+        second.warning("slow disk");
+
+        let mut contributions = Contributions::default();
+        contributions.add(first);
+        contributions.add(second);
+
+        let said: Vec<(&str, &str)> = contributions
+            .warnings()
+            .iter()
+            .map(|warning| (warning.plugin.as_str(), warning.message.as_str()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("skills", "skipped `x`"),
+                ("skills", "skipped `y`"),
+                ("jobs", "slow disk")
+            ],
+            "registration order is kept across plugins"
+        );
+    }
+
+    #[test]
+    fn a_set_with_no_warnings_reports_none() {
+        assert!(Contributions::default().warnings().is_empty());
+    }
+
+    struct Named(&'static str);
+
+    #[async_trait::async_trait]
+    impl SlashCommand for Named {
+        fn name(&self) -> &str {
+            self.0
+        }
+
+        fn summary(&self) -> &str {
+            "does nothing"
+        }
+
+        async fn run(
+            &self,
+            _: &str,
+            _: &dyn crate::FrontendServices,
+            _: Arc<dyn crate::SessionHandle>,
+        ) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn slash_commands_can_be_filtered_out_of_the_set() {
+        let mut registry = Registry::new("skills");
+        registry.slash_command(Arc::new(Named("keep")));
+        registry.slash_command(Arc::new(Named("drop")));
+        let mut contributions = registry.into_contributions();
+
+        contributions.retain_slash_commands(|registered| registered.command().name() != "drop");
+
+        let names: Vec<&str> = contributions
+            .slash_commands()
+            .iter()
+            .map(|registered| registered.command().name())
+            .collect();
+        assert_eq!(names, ["keep"]);
+    }
+
+    #[test]
+    fn filtering_every_slash_command_leaves_an_empty_set() {
+        let mut registry = Registry::new("skills");
+        registry.slash_command(Arc::new(Named("only")));
+        let mut contributions = registry.into_contributions();
+        contributions.retain_slash_commands(|_| false);
+        assert!(contributions.slash_commands().is_empty());
+    }
+
+    #[test]
+    fn a_slash_command_does_not_yield_unless_it_says_so() {
+        assert!(!Named("plain").yields());
     }
 }

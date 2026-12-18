@@ -18,6 +18,9 @@ reply:
       last_tool_result: "exit=0"  # regex the newest `tool` message matches
       tool_schema: '"dir"'        # regex the serialized tool schema matches
       body: '"stream":\s*true'    # regex the whole request body matches
+      body_not: 'cache_control'   # regex the whole request body must not match
+      extends_previous: true      # the tool schema and every earlier message
+                                  # are exactly what the previous request sent
     text: "the answer"            # a prose reply...
     tool_calls:                   # ...or the commands it asks for
       - name: bash
@@ -38,6 +41,9 @@ actions:
       .servo/sessions/{session}/meta.json:   # `{session}` is the one session,
         from: scenario-two                    # so a scenario can reach inside it
         to: scenario-one                      # `from` must be there, or it fails
+                                  # `{child}` is the one a spawn made and `{fork}`
+                                  # the one `session fork` made; each also works
+                                  # in `run`, as in `--resume={fork}`
     signals:
       - after: request            # `request` (a reply has been sent for) or
         after_ms: 100             # `start` (spawn); the countdown starts there

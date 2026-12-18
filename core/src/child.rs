@@ -29,6 +29,7 @@ use tokio_util::sync::CancellationToken;
 use crate::events::Emitter;
 use crate::plugins::RedactionBoundary;
 use crate::session::{Identity, Session};
+use crate::title::chosen_title;
 
 /// What a host needs to know to build a session for a plugin.
 #[derive(Debug)]
@@ -801,6 +802,33 @@ impl SessionHandle for CurrentSession {
         }
     }
 
+    // A name is a record in the log, like an edit, so it is committed from here
+    // without waiting for the turn: a person can name a session while it works.
+    async fn rename(&self, title: &str) -> Result<()> {
+        // What the person typed crosses the redaction boundary like a message
+        // does, before it is a title anyone can read.
+        let redacted = self.lineage.hosting.redaction().redact_text(title);
+        let title =
+            chosen_title(&redacted).map_err(|refusal| Error::Invalid(refusal.to_string()))?;
+        // `written` is true only once `session.created` is in the log, so a name
+        // never lands ahead of the record that names the session.
+        if !self.lineage.hosting.identity.written() {
+            return Err(Error::Invalid(
+                "the session has no log yet: send a message, then rename it".to_owned(),
+            ));
+        }
+        self.lineage.emitter.commit(EventPayload::SessionRenamed {
+            title,
+            generated: false,
+        });
+        match self.lineage.emitter.failure() {
+            Some(error) => Err(Error::Other(format!(
+                "the session log could not be written: {error}"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     // Driving is for the surface that owns the session. A command runs inside the
     // turn it would have to queue behind, so every one of these is the same
     // reentrancy the ask is refused for.
@@ -1470,6 +1498,7 @@ mod tests {
                         input_tokens: 0,
                         output_tokens: 0,
                         cached_tokens: None,
+                        cache_write_tokens: None,
                     },
                 }),
             ])
@@ -2755,16 +2784,19 @@ mod tests {
                     id: "msg_1".into(),
                     role: "user",
                     bytes: 12,
+                    steered: false,
                 },
                 servo_agent_sdk::ContextEntry {
                     id: "msg_2".into(),
                     role: "assistant",
                     bytes: 40,
+                    steered: false,
                 },
             ],
             last_input_tokens: Some(900),
             limit: Some(8000),
             edits: Vec::new(),
+            prompt_cache: false,
         }
     }
 
@@ -2899,6 +2931,103 @@ mod tests {
             .edit_context(servo_agent_sdk::ContextEdit::pin(vec!["msg_1".into()]))
             .await
             .unwrap_err();
+        assert!(failed.to_string().contains("disk full"), "{failed}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A name is committed from inside the turn, trimmed and cut like a title,
+    /// and what the person typed is redacted first like a message is.
+    #[tokio::test]
+    async fn a_handle_inside_a_command_names_the_session_in_the_log() {
+        let dir = tempdir("child-rename");
+        let record = std::sync::Arc::new(Record::default());
+        let current = CurrentSession {
+            lineage: Lineage {
+                hosting: Hosting::new("sess_parent".into(), 0, &dir)
+                    .with_identity(Identity::created())
+                    .with_redaction(RedactionBoundary::new(
+                        Some(std::sync::Arc::new(GivenRedactor)),
+                        None,
+                    )),
+                emitter: Emitter::new(record.clone()),
+                ..lineage(&dir)
+            },
+        };
+
+        current
+            .rename("  the key is sk-secret ")
+            .await
+            .expect("a rename");
+
+        assert_eq!(
+            record.payloads(),
+            vec![EventPayload::SessionRenamed {
+                title: "the key is [redacted]".to_owned(),
+                generated: false,
+            }]
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A name that is nothing, or not one line, commits nothing.
+    #[tokio::test]
+    async fn a_name_that_cannot_be_a_title_commits_nothing() {
+        let dir = tempdir("child-rename-bad");
+        let record = std::sync::Arc::new(Record::default());
+        let current = CurrentSession {
+            lineage: Lineage {
+                emitter: Emitter::new(record.clone()),
+                ..lineage(&dir)
+            },
+        };
+
+        for name in ["", "   ", "two\nlines"] {
+            assert!(current.rename(name).await.is_err(), "{name:?}");
+        }
+        assert!(record.payloads().is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A session with no `session.created` in its log has nothing to rename: a
+    /// record ahead of it would make a log no fold can read.
+    #[tokio::test]
+    async fn a_session_that_has_not_started_is_not_renamed() {
+        let dir = tempdir("child-rename-unstarted");
+        let record = std::sync::Arc::new(Record::default());
+        let current = CurrentSession {
+            lineage: Lineage {
+                hosting: Hosting::new("sess_parent".into(), 0, &dir)
+                    .with_identity(Identity::pending()),
+                emitter: Emitter::new(record.clone()),
+                ..lineage(&dir)
+            },
+        };
+
+        let refused = current.rename("a name").await.unwrap_err();
+        assert!(refused.to_string().contains("send a message"), "{refused}");
+        assert!(record.payloads().is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A log that cannot take the name is an error to the caller, not a name that
+    /// looks set and is lost on the next resume.
+    #[tokio::test]
+    async fn a_name_the_log_cannot_take_is_an_error_not_a_silent_success() {
+        struct Full;
+        impl EventSink for Full {
+            fn write(&self, _: servo_agent_sdk::Event) -> std::io::Result<()> {
+                Err(std::io::Error::other("disk full"))
+            }
+        }
+        let dir = tempdir("child-rename-full");
+        let current = CurrentSession {
+            lineage: Lineage {
+                emitter: Emitter::new(std::sync::Arc::new(Full)),
+                ..lineage(&dir)
+            },
+        };
+
+        let failed = current.rename("a name").await.unwrap_err();
         assert!(failed.to_string().contains("disk full"), "{failed}");
         std::fs::remove_dir_all(&dir).ok();
     }

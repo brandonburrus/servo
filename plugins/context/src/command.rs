@@ -91,7 +91,7 @@ impl Command for ContextCommand {
                 return Ok(1);
             }
         }
-        let done = confirmation(&edit);
+        let done = confirmation(&edit, &held);
         if let Err(error) = session.edit_context(edit).await {
             say(io.stderr(), &format!("context: {error}\n")).await;
             return Ok(1);
@@ -167,9 +167,9 @@ fn ids_line(ids: &[MsgId]) -> String {
     ids.iter().map(MsgId::as_str).collect::<Vec<_>>().join(" ")
 }
 
-fn confirmation(edit: &ContextEdit) -> String {
+fn confirmation(edit: &ContextEdit, held: &ContextInfo) -> String {
     let ids = ids_line(&edit.msg_ids);
-    match edit.op {
+    let mut done = match edit.op {
         ContextOp::Drop => {
             format!("dropped {ids}: the model no longer sees them; the log keeps them\n")
         }
@@ -178,7 +178,24 @@ fn confirmation(edit: &ContextEdit) -> String {
         }
         ContextOp::Pin => format!("pinned {ids}\n"),
         ContextOp::Unpin => format!("unpinned {ids}\n"),
+    };
+    // Dropping or summarizing rewrites everything the provider cached from the
+    // first message it touches, so the earliest of them in transcript order is
+    // where the next request starts paying again. A pin changes nothing sent.
+    if held.prompt_cache
+        && matches!(edit.op, ContextOp::Drop | ContextOp::Summarize)
+        && let Some(first) = held
+            .entries
+            .iter()
+            .find(|entry| edit.msg_ids.contains(&entry.id))
+    {
+        done.push_str(&format!(
+            "the provider's prompt cache is invalidated from {} on, so the next request is \
+             a cache miss from there\n",
+            first.id
+        ));
     }
+    done
 }
 
 /// How full the context is, and every message an edit can name.
@@ -421,6 +438,7 @@ mod tests {
             id: id.into(),
             role,
             bytes,
+            steered: false,
         }
     }
 
@@ -434,6 +452,7 @@ mod tests {
             last_input_tokens: Some(900),
             limit: Some(8000),
             edits: Vec::new(),
+            prompt_cache: false,
         }
     }
 
@@ -670,6 +689,64 @@ mod tests {
                 ran.out
             );
         }
+    }
+
+    fn cached() -> ContextInfo {
+        ContextInfo {
+            prompt_cache: true,
+            ..info()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_drop_or_a_summary_says_where_the_providers_prompt_cache_starts_missing() {
+        // Typed out of order: the cache is lost from the earliest in the transcript.
+        let ran = run(&["drop", "msg_6", "msg_4"], Some(Holds::new(cached()))).await;
+        assert_eq!(ran.code, 0, "{}", ran.err);
+        assert!(
+            ran.out
+                .contains("prompt cache is invalidated from msg_4 on"),
+            "{}",
+            ran.out
+        );
+
+        let ran = run(
+            &["summarize", "msg_6", "msg_2", "--text", "gist"],
+            Some(Holds::new(cached())),
+        )
+        .await;
+        assert_eq!(ran.code, 0, "{}", ran.err);
+        assert!(
+            ran.out
+                .contains("prompt cache is invalidated from msg_2 on"),
+            "{}",
+            ran.out
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pin_and_an_unpin_change_nothing_sent_and_say_nothing_of_the_cache() {
+        for verb in ["pin", "unpin"] {
+            let ran = run(&[verb, "msg_2"], Some(Holds::new(cached()))).await;
+            assert_eq!(ran.code, 0, "{}", ran.err);
+            assert!(!ran.out.contains("cache"), "{verb}: {}", ran.out);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_endpoint_with_no_prompt_cache_hears_nothing_about_one() {
+        let ran = run(&["drop", "msg_4"], Some(Holds::new(info()))).await;
+        assert_eq!(ran.code, 0, "{}", ran.err);
+        assert!(!ran.out.contains("cache"), "{}", ran.out);
+    }
+
+    #[tokio::test]
+    async fn an_id_that_names_no_listed_message_adds_no_cache_line() {
+        // The host refuses an unknown id; if it did not, there is no first message
+        // to name, so nothing is said rather than a guess.
+        let ran = run(&["drop", "msg_99"], Some(Holds::new(cached()))).await;
+        assert_eq!(ran.code, 0, "{}", ran.err);
+        assert!(!ran.out.contains("cache"), "{}", ran.out);
     }
 
     #[tokio::test]

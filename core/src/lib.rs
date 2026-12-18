@@ -21,6 +21,7 @@ mod events;
 mod exec;
 mod external_command;
 mod fold;
+mod fork;
 mod hash;
 mod hooks;
 mod id;
@@ -35,8 +36,11 @@ mod response;
 mod retry;
 mod session;
 mod shell;
+mod steer;
 mod store;
 mod telemetry;
+mod title;
+mod titler;
 mod trust;
 
 pub use actor::{Closer, Started, start};
@@ -46,23 +50,32 @@ pub use child::{
 };
 pub use clock::{rfc3339_millis, today};
 pub use config::{
-    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, Config, ConfigEdit,
+    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, Config, ConfigEdit,
     ConfigError, ContextWindows, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel,
     LoggingConfig, MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE,
     ModelCapabilities, ModelProfile, ModelRoles, OtlpConfig, OtlpProtocol, ProjectConfigPolicy,
     ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig,
     REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, ResolvedModel,
-    RuntimeSelection, SandboxConfig, SandboxSetup, Sources, StoredKey, TelemetryConfig,
-    TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode, edit_plugin_setting,
-    in_repository, load, load_prompt_config, load_prompt_config_report, load_sandbox_config,
-    load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
-    set_plugin_disabled,
+    RuntimeSelection, SandboxConfig, SandboxSetup, SessionConfig, Sources, StoredKey,
+    TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode,
+    edit_plugin_setting, in_repository, load, load_prompt_config, load_prompt_config_report,
+    load_sandbox_config, load_tui_config, load_with, load_with_report, project_config_files,
+    refresh_models_dev, set_plugin_disabled,
+};
+pub use config::{
+    KeyOwner as ConfigKeyOwner, Override as ConfigOverride, UserConfig, applies as config_applies,
+    changed_keys as changed_config_keys, check_user_settings, key_text as config_key_text,
+    locate_key as locate_config_key, parse_key as parse_config_key,
+    parse_value as parse_config_value, read_user_config, replace_user_config_if,
+    set_process_overrides as set_config_overrides, set_user_key_if as set_user_config_key_if,
+    unset_user_key_if as unset_user_config_key_if,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
 pub use exec::LocalExecutor;
 pub use external_command::ExternalCommand;
 pub use fold::{fold, tool_result_text};
+pub use fork::ForkRefusal;
 pub use hash::sha256_hex;
 pub use hooks::{DEFAULT_HOOK_TIMEOUT, HookChain, Verdict};
 pub use id::new_session_id;
@@ -100,4 +113,5 @@ pub use store::{
 pub use telemetry::{
     SessionTrace, TELEMETRY_WARNING_CODE, TELEMETRY_WARNING_MESSAGE, Telemetry, TelemetryError,
 };
+pub use title::NameRefusal;
 pub use trust::{ProjectRoot, ProjectTrust, TRUST_FILE, TRUST_VERSION, TrustError, TrustStore};

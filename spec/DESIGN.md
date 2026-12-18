@@ -167,7 +167,7 @@ hue is a new role, and that is a decision.
 | `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question |
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
 | `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it |
-| `Steer` | `#02a7ff` | `#0d5f8f` | the `→` that starts a turn, odd headings (H1, H3, H5) |
+| `Steer` | `#02a7ff` | `#0d5f8f` | the `→` that starts or steers a turn, the `Steering Messages` dock, odd headings (H1, H3, H5) |
 | `Alert` | `#ff5050` | `#b3261e` | a failure — the `!` of a problem that stopped what was asked |
 | `Warn` | `#e0b050` | `#7d5c0a` | a warning — the `■` of a stopped tool, a retry, the `!` of a problem the surface carried on past |
 | `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
@@ -222,12 +222,13 @@ Nothing is ever larger than one cell tall.
 - **Metadata** (`DIM` then `FAINT`): what a command was, a duration, a state word,
   a count, a key's verb.
 - **Key caps** (`PROSE`) are brighter than the verb they introduce (`DIM`):
-  `Ctrl+Enter queue` reads as a key and a job.
+  `Ctrl+Enter Queue` reads as a key and a job.
 
 ### Case
 
 - **Every word the surface writes about itself starts with a capital.** The
-  readout's `Thinking`, `Working`, `Executing` and `Stopping`, a retry's
+  readout's `Thinking`, `Working`, `Executing` and `Stopping`, the send control's
+  `Steer` and `Queue`, a retry's
   `Retrying, attempt 2`, a reply's `Thinking…` and `Thought for 1.5s`, a
   command's `Running` and `Stopped`, a picker's group heading, a hint's verb.
   These are the surface speaking in its own voice, and its voice is the one that
@@ -249,7 +250,7 @@ Rows, top to bottom, each at a fixed height except the transcript and the dock:
 ```
 title row          1 row   the directory, then `⤷` and the branch
 transcript         min 5   turns, replies, command blocks — the band is full-width
-dock               0+      queued turns, while there are any
+dock               0+      steered and queued lines, while there are any
 readout            1       sticky above the field: spinner, Doing word, turn clock
                            (blank while idle, so transcript height never changes)
 completion list    0+      rows the field opens upward into
@@ -383,6 +384,11 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 - **Queued:** a turn typed while another runs docks above the field under an
   orange `Queued Messages` heading — the two that run next behind an orange `◆`,
   on the same band, then `+ N more`. The count is real.
+- **Steering:** a line steered into the running turn docks above the queue under
+  a `Steering Messages` heading in the `STEER` tone — the two that are read next
+  behind a `STEER` `◆`, on the same band, then `+ N more`. It leaves the dock when
+  the turn commits it and is drawn in the transcript where the turn read it; a
+  line its turn never read moves to the front of the queued dock when that turn ends.
 
 ### Field and send control
 
@@ -390,14 +396,23 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 - **The border is dim on purpose**: the field recedes and the `→` is the only
   colour inside it.
 - **The `→` reports what Enter will do**: `DIM` on an empty field, `STEER` blue
-  when the line will start a turn, `QUEUED` orange with the word `queue` beside it
-  while a turn is running and the line will wait. `Ctrl+Enter` and `Enter` both
-  submit; the arrow does not turn orange from a keypress.
+  when the line will start a turn. While a turn is running the word for what the
+  line will do sits before it in `DIM`: `Steer` with a `STEER` blue arrow when the
+  line joins the running turn, `Queue` with a `QUEUED` orange arrow when it waits
+  behind it, as `tui.submit_while_running` says. `Ctrl+Enter` and `Enter` both
+  submit. On a terminal that reports a bare modifier key, holding Ctrl or Option
+  turns the word and the arrow to the other mode, `Queue` in `QUEUED` orange where
+  `Enter` steers, and letting go turns them back. A terminal that does not report
+  it gets the arrow in `Enter`'s tone with no word: it could not follow the key,
+  and a word is a claim about one key of two.
 - **The caret is the real terminal cursor**, inside the frame, clear of the `→`,
   and it stays in the field while a turn runs.
-- **Keys:** `Enter` steer · `Shift+Enter` newline · `Ctrl+Enter` queue ·
-  `Ctrl+C` stop. The newline is the shift-enter alone; `Alt+Enter` and `Ctrl+J`
-  answer nothing. What the status row advertises is the
+- **Keys:** `Enter` steer or queue, as `tui.submit_while_running` says (steer by
+  default) · `Ctrl+Enter` or `Alt+Enter` the other · `Shift+Enter` newline ·
+  `Ctrl+C` stop. `Alt+Enter` is the alternate submit on a terminal that cannot
+  send `Ctrl+Enter`, which it delivers as a plain Enter or a bare newline.
+  With nothing running, every one of them starts a turn. The newline is the
+  shift-enter alone; `Ctrl+J` answers nothing. What the status row advertises is the
   `control_hints` component's business, not this one's; the field only answers
   the keys.
 
@@ -604,6 +619,16 @@ inferred from the words, and the two never trade places.
   and its summary need no captions, and a header would be a row of chrome above a
   list that explains itself — and an all-empty row is not drawn at all, so the
   table starts at its first command.
+- **A kind of command is a table of its own.** Commands that name a kind, such
+  as skills, follow the ones a build ships in their own table under the kind's
+  name in the plural, and the rows do not repeat the kind. The list that opens
+  as a command is typed marks them `[Skill]` instead, since its rows are not
+  grouped.
+- **One row is one line.** A description that does not fit the terminal gives up
+  its end, ending in `…`, before the row wraps; an alias note is kept until it
+  would leave the description less than a dozen cells, and dropped then (`/help
+  <name>` still names it). A terminal with nothing to cut to leaves the table to
+  wrap, as it does for any table.
 - **`/help` takes a name.** `/help resume` answers for that command alone: the
   spelling it is typed by as a heading, its summary, then the sentences a row has
   no room for — what the arguments do, what it refuses — and the other spellings
@@ -735,11 +760,15 @@ inferred from the words, and the two never trade places.
   thought, that thought folds into the preceding group's summary and the prose
   does not repeat its `Thought for` row unless the group is expanded. The summary row
   sits at the group's head in the thought heading's `DIM` italic style behind
-  `◌`, with no clock: `Thought for <total> and ran <N> commands` when both halves
-  are present, `Thought for <total>` for thinking alone, and `Ran <N> commands`
-  for commands alone, with `1 command` singular. Total is the sum of recorded
-  thought windows at or above the thought floor, and commands counts settled
-  successes; when neither half is drawable no row is drawn. Grouping never crosses
+  `◌`, with no clock, naming only the parts there are: `Thought for <total>`, `ran
+  <N> commands`, and `loaded <N> skills`, each singular at one. Two parts join with
+  `and` (`Thought for 1.5s and ran 2 commands`) and three run on as a list
+  (`Thought for 10.0s, ran 4 commands, loaded 2 skills`); the first word is a
+  capital when thinking is not the first part. Total is the sum of recorded
+  thought windows at or above the thought floor, commands counts settled
+  successes that did not load a skill, and skills counts the ones loaded, by
+  slash command or by the model's `skill load`; when no part is drawable no row is
+  drawn. Grouping never crosses
   a visible block, so the transcript keeps its ordering.
 - **Expanding a group:** `Ctrl+O` opens one group at a time to its summary row
   followed by every member in normal layout; the members are not individually
@@ -807,10 +836,13 @@ inferred from the words, and the two never trade places.
   key-and-verb pairs, each a bright key cap and a dim verb, separated from the
   left group by the group gap. They are read from what the surface is currently
   answering: a picker or a menu open teaches the keys that move and close it
-  (`↑/↓ move`, `Tab complete`, `Esc close`); a bare field teaches the ones that
-  are not obvious (`Shift+Enter newline`, `Ctrl+O expand`) and adds `Ctrl+Enter
-  queue` only while a turn runs, because that is the only time it changes
-  anything. `Ctrl+C stop` is deliberately not among them: a hint is for a key you
+  (`↑/↓ Move`, `Tab Complete`, `Esc Close`); a bare field teaches the ones that
+  are not obvious (`Shift+Enter Newline`, `Ctrl+O Expand`) and adds `Ctrl+Enter`
+  (`Alt+Enter`, or `Option+Enter` on a Mac, on a terminal that cannot send it) with
+  the verb `Enter` does not
+  (`Queue` or `Steer`) only while a turn runs,
+  because that is the only time it changes anything. `Ctrl+C Stop` is
+  deliberately not among them: a hint is for a key you
   would not find, and a stop key is one you reach for in a hurry, not read. The
   set is a function of focus, not of a keystroke, so a hint can never describe a
   surface that is no longer on screen.

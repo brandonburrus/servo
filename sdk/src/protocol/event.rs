@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::protocol::{
-    ApprovalBy, ApprovalDecision, ApprovalId, ContentPart, Escalation, FinishReason, HookPoint,
-    ReasoningEffort, ToolCall, Usage, id_type,
+    ApprovalBy, ApprovalDecision, ApprovalId, ContentPart, Escalation, FinishReason, ForkedFrom,
+    HookPoint, ReasoningEffort, ToolCall, Usage, id_type,
 };
 
 id_type! {
@@ -258,6 +258,10 @@ pub enum EventPayload {
         /// control. Absent means the model's default or no control at all.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning_effort: Option<ReasoningEffort>,
+        /// The session and turn this one was copied from, when it is a fork.
+        /// Absent for a session started from nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        forked_from: Option<ForkedFrom>,
     },
     /// A stored session was opened again. It carries everything the rest of the
     /// log cannot be trusted for after a crash: what was recovered, and the
@@ -331,10 +335,34 @@ pub enum EventPayload {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning_effort: Option<ReasoningEffort>,
     },
+    /// The session was named, by a person or by the model that summarized its
+    /// first prompt.
+    ///
+    /// The latest name a person gave is the session's title; with none, the latest
+    /// generated one; with none, the first message the title is otherwise taken
+    /// from. A generated name therefore never replaces one a person gave, whichever
+    /// landed first. It is a record of its own, not an edit of `meta.json`, because
+    /// the cache is rebuilt from the log and a name that lived only in the cache
+    /// would be lost with it. It is not conversation: a listing dates a session by
+    /// the last record that is.
+    #[serde(rename = "session.renamed")]
+    SessionRenamed {
+        /// The name as it is shown: trimmed, with no control characters, and cut
+        /// to the length a title is shown at.
+        title: String,
+        /// The name came from the summarizer model, not from a person.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        generated: bool,
+    },
     #[serde(rename = "user.message")]
     UserMessage {
         msg_id: MsgId,
         content: Vec<ContentPart>,
+        /// Delivered into a turn that was already running, rather than opening
+        /// one. Absent for the message that starts a turn, so a log written before
+        /// steering existed reads as it always did.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        steered: bool,
     },
     #[serde(rename = "turn.started")]
     TurnStarted { turn_id: TurnId },
@@ -350,6 +378,11 @@ pub enum EventPayload {
         /// The effort the request asked for, when one was in force.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning_effort: Option<ReasoningEffort>,
+        /// Whether the encoder marked the request for the provider's prompt
+        /// cache. Only the fact is recorded: the markers themselves are part of
+        /// the wire bytes and never of the transcript. Absent means no markers.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cache_markers: bool,
         message_ids: Vec<MsgId>,
         /// The messages a `ModelRequest` hook left in the request, as the JSON
         /// array of the canonical `Message` list, when the hook changed them.
@@ -632,12 +665,42 @@ mod tests {
             content: vec![ContentPart::Text {
                 text: "hello".to_owned(),
             }],
+            steered: false,
         };
         let line = serde_json::to_string(&Event::committed(1, "2026-12-09T10:00:00.000Z", payload))
             .unwrap();
         assert_eq!(
             line,
             r#"{"seq":1,"ts":"2026-12-09T10:00:00.000Z","type":"user.message","msg_id":"msg_1","content":[{"type":"text","text":"hello"}]}"#
+        );
+    }
+
+    /// A message that opened its turn writes exactly the line it always did, so
+    /// a log from before steering reads back unchanged.
+    #[test]
+    fn a_user_message_that_opened_its_turn_is_not_steered() {
+        let line = r#"{"type":"user.message","msg_id":"msg_1","content":[{"type":"text","text":"hello"}]}"#;
+        let EventPayload::UserMessage { steered, .. } = serde_json::from_str(line).unwrap() else {
+            panic!("a user message");
+        };
+        assert!(!steered, "an absent flag is a message that opened a turn");
+    }
+
+    /// The flag is written only when set, and survives a round trip.
+    #[test]
+    fn a_steered_user_message_says_so_and_round_trips() {
+        let payload = EventPayload::UserMessage {
+            msg_id: MsgId::from("msg_2"),
+            content: vec![ContentPart::Text {
+                text: "use the v2 api".to_owned(),
+            }],
+            steered: true,
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(json["steered"], true);
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            payload
         );
     }
 
@@ -887,13 +950,25 @@ mod tests {
             system_prompt_sha256: Sha256Hex::new("abc"),
             body_sha256: Sha256Hex::new("def"),
             body_len: 12,
+            cache_markers: false,
         };
         let json = serde_json::to_value(&request).unwrap();
         assert_eq!(json["reasoning_effort"], "high");
+        // Off is absent, so a log written before the field existed reads back the
+        // same and its recorded fingerprint still verifies.
+        assert!(json.get("cache_markers").is_none(), "{json}");
         assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
+            serde_json::from_value::<EventPayload>(json.clone()).unwrap(),
             request
         );
+        let mut marked = json;
+        marked["cache_markers"] = true.into();
+        let EventPayload::ModelRequest { cache_markers, .. } =
+            serde_json::from_value::<EventPayload>(marked).unwrap()
+        else {
+            panic!("a request reads back as a request");
+        };
+        assert!(cache_markers);
     }
 
     /// `-m` on a resume has to be readable from the log, or a reader cannot tell
@@ -934,6 +1009,40 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<EventPayload>(json).unwrap(),
             payload
+        );
+    }
+
+    /// A rename is one flat line, and the only field is the name.
+    #[test]
+    fn a_rename_is_a_flat_dotted_line() {
+        let payload = EventPayload::SessionRenamed {
+            title: "fix the parser".to_owned(),
+            generated: false,
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"type": "session.renamed", "title": "fix the parser"})
+        );
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            payload
+        );
+        let missing = serde_json::json!({"type": "session.renamed"});
+        assert!(serde_json::from_value::<EventPayload>(missing).is_err());
+
+        let generated = EventPayload::SessionRenamed {
+            title: "Fix the parser".to_owned(),
+            generated: true,
+        };
+        let json = serde_json::to_value(&generated).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"type": "session.renamed", "title": "Fix the parser", "generated": true})
+        );
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            generated
         );
     }
 
