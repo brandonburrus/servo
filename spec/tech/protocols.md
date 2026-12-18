@@ -111,8 +111,15 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 
 `approval.requested` and `approval.resolved` record a request to rerun a `bash` call the sandbox refused ([executors](executors.md#escalation-on-denial)). `detail.grant` is the narrow grant on offer, absent when only an unsandboxed run would get past the denials; `network` is `"open"` or `{"hosts": ["host:port"]}`. Both are persisted and neither adds a message.
 
-`ContentPart` is `{"type":"text","text":…}`. The image form
-`{"type":"image","media_type":…,"blob":…}` is reserved for planned image input.
+`ContentPart` is `{"type":"text","text":…}`, or an attachment that names a blob in
+the session's store instead of carrying bytes: `{"type":"image","media_type":…,"blob":…,"name"?:…}`
+for an image and `{"type":"document","media_type":…,"blob":…,"name":…}` for a PDF.
+`blob` is a `sha256:` reference and `name` is the file name the person gave; an image
+logged before attachments shipped has no `name` and reads and writes as it did. The enum
+is non-exhaustive in the SDK, so a provider plugin's wildcard arm is where it reports a
+part its dialect cannot send. The bytes behind a reference ride beside the messages in
+`ModelRequest.media`, which is never serialized: a hook, the log, and a stored
+`messages_blob` see references only ([providers](providers.md)).
 
 A `model.delta` carries exactly one kind — `text`, `reasoning`, or
 `tool_call_delta` — so a reader never guesses whether a fragment is a thought or

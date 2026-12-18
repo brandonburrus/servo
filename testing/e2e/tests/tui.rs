@@ -2786,3 +2786,44 @@ fn a_fork_switches_to_a_session_that_ends_at_the_turn_it_named() {
         forks[0]
     );
 }
+
+/// A turn that carried files shows them when its session is resumed in the
+/// terminal: the rows are the only place the surface says what was submitted
+/// with the words.
+#[test]
+fn a_resumed_session_shows_the_files_its_turn_carried() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path().join("home");
+    let work = scratch.path().join("work");
+    for directory in [&home, &work] {
+        std::fs::create_dir_all(directory).expect("a project directory");
+    }
+    std::fs::write(work.join("shot.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").expect("an image");
+    std::fs::write(work.join("spec.pdf"), b"%PDF-1.4\n%%EOF\n").expect("a pdf");
+
+    let mock = Mock::start(vec![saying("seen both")]);
+    let mut first = Surface::start_in(
+        &work,
+        &home,
+        &[
+            "run",
+            "--json",
+            "--attach",
+            "shot.png",
+            "--attach",
+            "spec.pdf",
+            "describe both",
+        ],
+        &mock,
+    );
+    assert_eq!(first.wait_for_exit(), 0, "the turn carried both files");
+    drop(first);
+
+    let id = only_session(&home);
+    let mut surface = Surface::start_in(&work, &home, &["session", "resume", &id], &mock);
+    surface.wait_for("describe both");
+    surface.wait_for("Image · shot.png");
+    surface.wait_for("PDF · spec.pdf");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}

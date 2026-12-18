@@ -72,7 +72,9 @@ on user input:
   hooks.user_message(&mut input)  -> Continue | Stop(reason)
     (Stop at either point commits no user.message: the turn gets turn.started and
      turn.finished{stopped, stopped_by}, and the model is never asked)
-  emit user.message
+  emit user.message          (attached files first, then the text; each file was checked and
+                              stored before anything was committed, and a refused file leaves
+                              the log as it was)
   emit turn.started
   turn:
     deliver steered input, one message at a time, in arrival order:
@@ -87,6 +89,11 @@ on user input:
     hooks.model_request(&mut req)  -> Continue | Stop(reason)
     validate req.reasoning_effort against the model profile and encoder
       (a refusal fails the turn without sending a request)
+    leave out each attachment the model is declared not to take, in place of a note
+      (one `attachments` warning per turn; what `messages_blob` records is what is sent)
+    req.media = the bytes behind every attachment the messages cite, from the session's
+      copy or read back from the blob store and checked against their hashes
+      (a blob that is gone or altered fails the round before the model is asked)
     wire = provider.encode(req); emit model.request{hash, recipe}
     resp = retry(provider.send(wire)) streaming deltas to broadcast (not persisted;
       a delta is text, a reasoning step, or a tool call being written — a surface

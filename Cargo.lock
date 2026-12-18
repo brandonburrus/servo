@@ -3149,6 +3149,7 @@ name = "servo-agent-e2e"
 version = "0.6.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "insta",
  "portable-pty",
  "regex",

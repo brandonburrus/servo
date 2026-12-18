@@ -12,6 +12,7 @@
 
 mod actor;
 pub mod admin;
+mod attachment;
 mod child;
 mod clock;
 mod config;
@@ -44,6 +45,9 @@ mod titler;
 mod trust;
 
 pub use actor::{Closer, Started, start};
+pub use attachment::{
+    Attachment, AttachmentError, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,
+};
 pub use child::{
     ChildHost, ChildRequest, ChildSession, Children, CurrentSession, Hosting, ModelSelector,
     ReasoningSelector, SharedContext, commands_from, granted_from,
@@ -53,8 +57,8 @@ pub use config::{
     AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, Config, ConfigEdit,
     ConfigError, ContextWindows, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel,
     LoggingConfig, MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE,
-    ModelCapabilities, ModelProfile, ModelRoles, OtlpConfig, OtlpProtocol, ProjectConfigPolicy,
-    ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig,
+    ModelCapabilities, ModelProfile, ModelRoles, OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT,
+    Part, ProjectConfigPolicy, ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig,
     REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, ResolvedModel,
     RuntimeSelection, SandboxConfig, SandboxSetup, SessionConfig, Sources, StoredKey,
     TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode,

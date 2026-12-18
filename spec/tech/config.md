@@ -327,20 +327,25 @@ owning roadmap item; they are not accepted early.
       "extra_body": {},
       "headers": {},
 
-      // `reasoning.efforts` is shipped (F87): explicit reasoning levels,
-      // never sniffed. The rest is PLANNED F112/S421/S424/S425 — explicit
-      // declarations win; omitted endpoint capabilities are sniffed once per
-      // endpoint and cached.
+      // `reasoning.efforts` (F87) and `parts` (F14) are shipped: explicit
+      // declarations, never sniffed. The rest is PLANNED F112/S421/S424/S425 —
+      // explicit declarations win; omitted endpoint capabilities are sniffed
+      // once per endpoint and cached.
       "capabilities": {
+        // Shipped (F14): the kinds of input the model takes, any of "text",
+        // "image", "pdf". User-only. Undeclared means every kind is sent; an
+        // empty list means text only; "text" is always accepted. A model's list
+        // replaces its provider's.
+        "parts": ["text", "image", "pdf"],
         "roles": ["default", "summarizer", "decision"],
-        "parts": ["text", "image"],
         "request_params": ["temperature"],
         "reasoning": { "echo": true, "efforts": ["low", "medium", "high"] }
       },
 
       "models": {
         "gpt-5": {
-          // PLANNED F112/S421 — capabilities beyond reasoning efforts.
+          // Shipped F14 (parts) and F87 (reasoning efforts); the rest of a
+          // model's capabilities is PLANNED F112/S421.
           "capabilities": { "parts": ["text", "image"] },
 
           // Shipped F87 — default for new sessions; flags and slash commands

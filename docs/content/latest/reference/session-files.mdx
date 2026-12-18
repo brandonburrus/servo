@@ -18,7 +18,7 @@ sessions/<ulid>/
   lock                   # flock held by the one process allowed to write
   dropped                # torn-tail bytes a resume accounted for
   reaped                 # what a resume found running in run/, until recorded
-  blobs/<sha256>         # content-addressed prompts and parsed replies
+  blobs/<sha256>         # content-addressed prompts, parsed replies, and attached files
   outputs/bash-<n>.txt   # full bash output the log truncated
   run/<pid>-<n>.guard    # process group of a command still running
   bin/                   # command shims, rebuilt at each start

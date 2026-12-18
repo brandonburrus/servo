@@ -2,6 +2,21 @@
 
 ## 2026-12-18
 
+- Delivered `F14`, image and document inputs. A person's message can carry PNG, JPEG,
+  GIF, WebP, and PDF files: each is checked by its first bytes, stored as a blob before
+  anything is committed, and cited by `user.message` as an `image` or `document` part
+  ahead of the text. `ContentPart` is now non-exhaustive and `ModelRequest` carries the
+  bytes beside the messages in a never-serialized `media` map (a breaking SDK change);
+  `chat_completions` sends them as `image_url` and `file` data URLs with no new encoder
+  version. `providers.<name>.capabilities.parts` and its per-model form (user-only) pull
+  the `parts` declaration forward from `S425`: a kind it rules out refuses a new
+  attachment, becomes a note for one already in the history, and earns one `attachments`
+  warning per turn, while an undeclared model is sent everything and a refused request
+  earns a hint naming the key. Replay reads attachments back by hash and a fork copies
+  them. `servo run --attach` (`S465`) and a dim row per file in the TUI (`S466`) are the
+  surfaces; attaching from the TUI stays in `S229`. Redaction is a text pass and never
+  reads a file.
+
 - Delivered `F105`, command surface conventions (`S377`, `S378`). `list` now answers
   wherever `ls` did alone (`servo session|skill|plugin`, `/plugin`, `/permissions`),
   and `ls` leads on every page, `servo config` included. Every command-line verb is

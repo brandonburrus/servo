@@ -20,7 +20,7 @@ see the [Servo Events](/reference/servo-events/) and [Session Files](/reference/
 |---|---|
 | `events.jsonl` | Append-only authoritative event log. |
 | `meta.json` | Listing and open cache, rebuilt from the log when missing or stale. |
-| `blobs/<sha256>` | Content-addressed system prompts and parsed replies. |
+| `blobs/<sha256>` | Content-addressed system prompts, parsed replies, and the files attached to messages. |
 | `outputs/bash-<n>.txt` | Full output for a shell result the log truncated inline. |
 | `lock` | Exclusive `flock` held by the one process allowed to write the session. |
 | `run/<pid>-<n>.guard` | Process group of a running command, so a later resume can reconcile it. |
@@ -88,6 +88,11 @@ those payloads separately and cites them by address.
   `session.resumed`, or `session.reloaded`.
 - Parsed model replies are serialized and written to `blobs/<sha256>` before
   `model.response` commits. The event carries the reference.
+- A file attached to a message is checked and written to `blobs/<sha256>` before
+  the `user.message` that cites it commits, so a refused file leaves the log as it
+  was. A resumed session reads each file back by its hash the first time a request
+  cites it and refuses one that no longer matches. A fork copies the files its
+  kept messages cite.
 - A shell result larger than the inline limits is written to
   `outputs/bash-<n>.txt`. Each spill is created with `create_new` and mode
   `0600`, and the next number continues past the highest existing file, so a

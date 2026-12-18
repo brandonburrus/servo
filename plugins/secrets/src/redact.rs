@@ -1231,6 +1231,7 @@ mod tests {
         let mut request = ModelRequest {
             system_prompt: "system speaks stored-secret-value".to_owned(),
             reasoning_effort: None,
+            media: servo_agent_sdk::Media::default(),
             messages: vec![
                 Message::User {
                     content: vec![ContentPart::Text {
@@ -1497,6 +1498,7 @@ mod tests {
         let mut request = ModelRequest {
             system_prompt: "system".to_owned(),
             reasoning_effort: None,
+            media: servo_agent_sdk::Media::default(),
             messages: vec![Message::Assistant {
                 content: "running".to_owned(),
                 reasoning: None,

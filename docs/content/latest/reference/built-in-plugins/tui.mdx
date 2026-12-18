@@ -8,7 +8,7 @@ order: 21
 
 ## Contributions
 
-- The interactive terminal frontend with a transcript, streaming replies, tool output, and a prompt.
+- The interactive terminal frontend with a transcript, streaming replies, tool output, and a prompt. A turn that carried files shows one dim row per file under its words, naming the kind and the file name (`Image · shot.png`, `PDF · spec.pdf`); a name too long for the terminal is cut with `…`.
 - The built-in slash commands: `/help`, `/new`, `/resume`, `/model`, `/sandbox`, `/effort`, `/reload`, `/plugin`, and `/quit`.
 - The approval question for rerunning a command the sandbox refused.
 - Warnings from plugins, config, and the prompt budget, shown when the interface opens and until you send your first line to the model. A slash command does not clear them, and `/new` and `/resume` do not repeat them; they say only what is about that session.

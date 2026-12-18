@@ -18,9 +18,9 @@ use super::schema::CORE_ROOTS;
 use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
     LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol,
-    PermissionsConfig, ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT,
-    RESERVED_HEADERS, ReasoningCapabilities, SandboxConfig, SessionConfig, TelemetryConfig,
-    TrustConfig, TrustDenyBehavior, TuiConfig,
+    PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProviderCapabilities, ProviderConfig,
+    REASONING_CAPABILITIES_HINT, RESERVED_HEADERS, ReasoningCapabilities, SandboxConfig,
+    SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -210,7 +210,8 @@ fn extract_capabilities(
         Some(Err(error)) => return Err(error),
         None => None,
     };
-    Ok(ProviderCapabilities { reasoning })
+    let parts = parts_from(block.get("parts"), origins, &append(path, "parts"))?;
+    Ok(ProviderCapabilities { reasoning, parts })
 }
 
 fn extract_models(
@@ -243,7 +244,11 @@ fn extract_models(
                         Some(ReasoningCapabilities { efforts })
                     }
                 };
-                Some(ModelCapabilities { reasoning })
+                let parts = profile
+                    .get("capabilities")
+                    .and_then(|caps| caps.get("parts"));
+                let parts = parts_from(parts, origins, &append(&model_path, "capabilities.parts"))?;
+                Some(ModelCapabilities { reasoning, parts })
             }
         };
         let default_reasoning_effort = match profile.get("default_reasoning_effort") {
@@ -378,6 +383,54 @@ fn efforts_from(
         }
     }
     Ok(efforts)
+}
+
+/// The kinds of input a `parts` array declares. Absent is `None`, which is not
+/// the same as an empty array: only a declaration can say a model takes text and
+/// nothing else.
+fn parts_from(
+    value: Option<&Value>,
+    origins: &Origins,
+    path: &KeyPath,
+) -> Result<Option<BTreeSet<Part>>, ConfigError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let Some(items) = value.as_array() else {
+        return Err(wrong_type(
+            origins,
+            path,
+            &join_path(path),
+            "an array of strings",
+        ));
+    };
+    let mut parts = BTreeSet::new();
+    for item in items {
+        let Some(token) = item.as_str() else {
+            return Err(wrong_type(
+                origins,
+                path,
+                &join_path(path),
+                "an array of strings",
+            ));
+        };
+        let part = Part::parse(token).ok_or_else(|| {
+            located(
+                origins,
+                path,
+                format!(
+                    "{} names `{token}`, which is not a kind of input",
+                    join_path(path)
+                ),
+                format!(
+                    "use any of: {}; {PARTS_CAPABILITIES_HINT}",
+                    Part::TOKENS.join(", ")
+                ),
+            )
+        })?;
+        parts.insert(part);
+    }
+    Ok(Some(parts))
 }
 
 fn append(path: &KeyPath, suffix: &str) -> KeyPath {

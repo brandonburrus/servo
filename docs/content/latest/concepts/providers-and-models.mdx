@@ -48,6 +48,7 @@ fields control the request:
 - `headers` and `extra_body` add fields to every request for gateways and proxies. Setting an encoder header such as `authorization` or `content-type` is an error. A canonical reasoning effort overrides `extra_body.reasoning_effort` and request params; when no effort is set, any configured `reasoning_effort` is removed from the body.
 - `capabilities.reasoning.efforts` declares the reasoning levels the endpoint accepts, and `models.<id>` sets a per-model `default_reasoning_effort` or overrides the declared levels. These keys are user-only.
 - `caching.mode` is `prefix` (the default), `markers`, or `none`, on the provider or on one model. Most providers cache a request's longest shared prefix on their own, which is `prefix`. A provider that caches only where it is told to, such as Claude behind a gateway, wants `markers`. See [prompt caching](/reference/configuration/config-json/#prompt-caching).
+- `capabilities.parts` declares which of `text`, `image`, and `pdf` the endpoint's models take, so Servo can refuse a file a model cannot read instead of sending it. See [Images and PDFs](#images-and-pdfs).
 
 You can use [secrets](/docs/concepts/secrets/) to store provider API keys in the
 OS keychain instead of putting them in config or an environment variable. Store
@@ -90,6 +91,23 @@ The TUI status row follows this model+effort ordering. Levels set with the TUI
 `/effort` command are remembered per provider and model, so switching with
 `/model` restores the level that model remembers and otherwise applies its
 configured default.
+
+## Images and PDFs
+
+A task can carry images (PNG, JPEG, GIF, WebP) and PDFs, which
+[`servo run --attach`](/reference/commands/run/#attach-files) sends along with
+the task. The `chat_completions` encoder sends an image as an `image_url` part
+and a PDF as a `file` part, both as base64 data URLs, ahead of the task text.
+Whether the model behind your endpoint can read them is up to the model, and
+Servo only knows what you tell it: declare `capabilities.parts` on the provider,
+or on one model, to list the kinds it takes.
+
+- Declared and the kind is missing: a new attachment of that kind is refused before anything is stored.
+- Not declared: the file is sent. If the endpoint refuses the request, the session records one warning that names the setting to declare.
+- A session moved to a model that does not take a kind it already holds sends a note in the file's place and says so once per turn. The file stays in the log, so moving back sends it again.
+
+Servo redacts secrets from the text it sends, and does not read inside a file:
+anything in an image or a PDF is sent as it is.
 
 ## Failures and retries
 
