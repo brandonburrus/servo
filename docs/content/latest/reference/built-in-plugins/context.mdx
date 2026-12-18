@@ -23,10 +23,9 @@ transcript.
   results.
 
 The host selects the registered context policy with the highest plugin priority,
-and falls back to the `identity` view of `core` when there is none. Because of
-that, turning the plugin off with `servo plugin disable context` is allowed even
-while a session is using its policy; the next `/reload` or session start uses the
-`identity` view.
+and falls back to the `identity` view of `core` when there is none. That is why
+`servo plugin disable context` is allowed even while a session is using its policy:
+the next `/reload` or session start uses the `identity` view.
 
 ## The `context` command
 
@@ -57,8 +56,10 @@ model's window. When the window is not configured the limit is `?`. A resumed
 session shows no meter until its first reply. The line is part of the result the
 model reads and the log records.
 
-The window is `providers.<name>.models.<id>.context_window`. See
-[Configuration](/reference/configuration/config-json/). Servo does not guess it.
+The window comes from `providers.<name>.models.<id>.context_window`, or from the
+cached models.dev catalog when that is unset. See
+[Configuration](/reference/configuration/config-json/#context-window). When neither
+has a value, the window is unknown and Servo says so rather than guessing.
 
 ## Settings
 

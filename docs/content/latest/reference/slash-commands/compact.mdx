@@ -6,9 +6,9 @@ order: 45
 
 `/compact` replaces the older part of the conversation with one summary, so a long
 session keeps fitting in the model's context window. It comes from the
-[compaction plugin](/reference/built-in-plugins/compaction/), so it exists only
-while that plugin is enabled; with `compaction.disabled: true` or in a build
-without the plugin, `/compact` is an unknown command.
+[compaction plugin](/reference/built-in-plugins/compaction/) and exists only while
+that plugin is enabled. With `compaction.disabled: true`, or in a build without the
+plugin, `/compact` is an unknown command.
 
 ```text
 /compact
@@ -20,13 +20,13 @@ nothing.
 ## What it replaces
 
 `/compact` reads everything before the last turn that is not pinned and not
-already out of the model's view, has a summarizer write one summary of it, and
-replaces those messages with the summary from the next request on.
+already out of the model's view. A summarizer writes one summary of it, and that
+summary replaces those messages from the next request on.
 
 - The last turn stays word for word, so the model keeps its immediate working
   state.
-- Messages you pinned with [`context pin`](/reference/built-in-plugins/context/)
-  stay as they were.
+- Messages the model pinned with [`context pin`](/reference/commands/context/) stay
+  as they were.
 - The system prompt is not touched.
 - Nothing is deleted. The session log keeps every message, and the replacement is
   one `context.edit` record in it, so a resumed session sends the model the same
@@ -50,20 +50,20 @@ the next request is a cache miss from there.
 The freed figure is an estimate at four bytes a token. The next reply's
 `input_tokens` is the real number.
 
-The cache note is a real cost. Everything from the first replaced message onward
-is a different prefix, so the next request is billed as a cache miss from there
-and later requests are cached again.
+The cache note describes a real cost. Everything from the first replaced message
+onward is a different prefix, so the next request is billed as a cache miss from
+there, and later requests are cached again.
 
 ## When it does nothing
 
-- **Nothing older to replace.** It prints `nothing to compact` and asks no model.
-  This is the case in the first turn of a session, and right after a compaction.
-- **The summarizer fails or answers with nothing.** It prints
-  `compaction failed and changed nothing` with the reason. No message is
-  discarded to make room, so you can retry or switch `model.summarizer`.
-- **A very long history.** Each message is cut to 4000 characters when the
-  summarizer reads it, but an older history that is still too long for the
-  summarizer's own window makes the summarizer fail, which is the case above.
+- Nothing older to replace. It prints `nothing to compact` and asks no model. This
+  happens in the first turn of a session and right after a compaction.
+- The summarizer fails or answers with nothing. It prints
+  `compaction failed and changed nothing` with the reason. No message is discarded
+  to make room, so you can retry or switch `model.summarizer`.
+- A very long history. Each message is cut to 4000 characters when the summarizer
+  reads it, but an older history that is still too long for the summarizer's own
+  window makes the summarizer fail, which is the previous case.
 
 ## Inspecting the result
 
@@ -78,9 +78,10 @@ runs by itself at the start of a turn when the last reply used at least
 `compaction.auto_threshold_percent` of the model's context window. See
 [Automatic compaction](/reference/built-in-plugins/compaction/#automatic-compaction).
 
-## See also
+## Related
 
 - [Slash commands](/reference/slash-commands/)
+- [Compaction concept](/docs/concepts/compaction/)
 - [Compaction plugin](/reference/built-in-plugins/compaction/)
 - [Context plugin](/reference/built-in-plugins/context/)
 - [Servo Events](/reference/servo-events/)
