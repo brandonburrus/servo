@@ -189,6 +189,16 @@ fn a_resume_with_no_id_continues_the_parent_even_when_its_child_holds_the_newest
 }
 
 #[test]
+fn a_resume_stops_the_command_a_killed_child_left_running_and_closes_the_child() {
+    common::run("child-crash");
+}
+
+#[test]
+fn a_resume_settles_every_level_below_it_not_only_the_child() {
+    common::run("grandchild-crash");
+}
+
+#[test]
 fn the_version_prints_without_a_workspace_or_a_reachable_endpoint() {
     common::run("version");
 }

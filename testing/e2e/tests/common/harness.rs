@@ -28,6 +28,13 @@ const QUIET_MS: Duration = Duration::from_millis(600);
 /// failing end-to-end test gets.
 pub fn run(name: &str) {
     let scenario = Scenario::load(name);
+    for signal in scenario.actions.iter().flat_map(|action| &action.signals) {
+        assert!(
+            signal.requests.is_none() || matches!(signal.after, Since::Request),
+            "scenario `{name}` counts a signal from the start and also from a request count; \
+             only `after: request` waits for requests"
+        );
+    }
     let scratch = tempfile::TempDir::new().expect("a scratch directory for the session");
     let mock = Mock::start(scenario.reply);
 
@@ -110,7 +117,7 @@ fn spawn(action: &Action, cwd: &Path, mock: &Mock) -> Finished {
                 Since::Start => started,
                 Since::Request => match anchor {
                     Some(anchored) => anchored,
-                    None if mock.received() == 0 => break,
+                    None if mock.received() < signal.requests.unwrap_or(1) => break,
                     None => *anchor.insert(Instant::now()),
                 },
             };
@@ -263,50 +270,52 @@ fn write_files(action: &Action, cwd: &Path) {
 /// Where `SERVO_HOME` lands: the harness gives every process `HOME=cwd`.
 const SESSIONS: &str = ".servo/sessions";
 
-/// A scenario's file name or argument, with `{session}` replaced by the one
-/// session.
+/// The placeholders a scenario can name a session by, and how many spawns below a
+/// session someone started each one is.
+const PLACEHOLDERS: [(&str, u64); 3] = [("{session}", 0), ("{child}", 1), ("{grandchild}", 2)];
+
+/// A scenario's file name, argument or expected text, with each placeholder
+/// replaced by the one session it names.
 ///
 /// The id is the binary's to choose, so a scenario that needs to reach inside a
-/// session names it this way, and one that has to resume a session by id passes
-/// it as `--resume={session}`. One, not the newest: a name that promised a
-/// session where none exists yet is a mistake to report, not a lookup to guess.
+/// session, or to say which one a line is about, names it this way: `{session}`
+/// is one nothing spawned, `{child}` is one spawned from it, and `{grandchild}` one
+/// spawned from that. A resume that has to resume a session by id passes it as
+/// `--resume={session}`. One, not the newest: a name that promised a session where
+/// none exists yet is a mistake to report, not a lookup to guess.
 fn expand(name: &str, cwd: &Path) -> String {
-    if !name.contains("{session}") && !name.contains("{child}") {
-        return name.to_owned();
+    let mut expanded = name.to_owned();
+    for (placeholder, depth) in PLACEHOLDERS {
+        if !expanded.contains(placeholder) {
+            continue;
+        }
+        let root = cwd.join(SESSIONS);
+        let found: Vec<PathBuf> = std::fs::read_dir(&root)
+            .unwrap_or_else(|error| panic!("reading {}: {error}", root.display()))
+            .map(|entry| entry.expect("a directory entry").path())
+            .filter(|path| path.is_dir())
+            .filter(|path| {
+                let meta = std::fs::read_to_string(path.join("meta.json"))
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+                meta.is_some_and(|meta| meta["depth"].as_u64().unwrap_or(0) == depth)
+            })
+            .collect();
+        assert!(
+            found.len() == 1,
+            "{} holds {} sessions matching {placeholder} in {name:?}, and it names one",
+            root.display(),
+            found.len()
+        );
+        expanded = expanded.replace(
+            placeholder,
+            &found[0]
+                .file_name()
+                .expect("a directory has a name")
+                .to_string_lossy(),
+        );
     }
-    let root = cwd.join(SESSIONS);
-    let found: Vec<PathBuf> = std::fs::read_dir(&root)
-        .unwrap_or_else(|error| panic!("reading {}: {error}", root.display()))
-        .map(|entry| entry.expect("a directory entry").path())
-        .filter(|path| path.is_dir())
-        .filter(|path| {
-            // A child scenario holds two sessions, so the two placeholders keep
-            // them apart: `{session}` is one nothing spawned, `{child}` is one a
-            // spawn did.
-            let child = std::fs::read_to_string(path.join("meta.json"))
-                .ok()
-                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-                .is_some_and(|meta| !meta["parent_id"].is_null());
-            child == name.contains("{child}")
-        })
-        .collect();
-    assert!(
-        found.len() == 1,
-        "{} holds {} sessions matching the placeholder in {name:?}, and it names one",
-        root.display(),
-        found.len()
-    );
-    name.replace(
-        if name.contains("{child}") {
-            "{child}"
-        } else {
-            "{session}"
-        },
-        &found[0]
-            .file_name()
-            .expect("a directory has a name")
-            .to_string_lossy(),
-    )
+    expanded
 }
 
 /// Every problem the scenario's expectations have with what happened.
@@ -338,7 +347,7 @@ fn check(
         ));
     }
     for (index, (process, expected)) in finished.iter().zip(&expect.processes).enumerate() {
-        problems.extend(check_process(index, process, expected));
+        problems.extend(check_process(index, process, expected, cwd));
     }
 
     let events = events(finished);
@@ -433,7 +442,12 @@ fn check_quiet(cwd: &Path, name: &str) -> Vec<String> {
     )]
 }
 
-fn check_process(index: usize, process: &Finished, expected: &ProcessExpect) -> Vec<String> {
+fn check_process(
+    index: usize,
+    process: &Finished,
+    expected: &ProcessExpect,
+    cwd: &Path,
+) -> Vec<String> {
     let mut problems = Vec::new();
     let which = index + 1;
     if let Some(code) = expected.exit
@@ -444,32 +458,40 @@ fn check_process(index: usize, process: &Finished, expected: &ProcessExpect) -> 
             process.status, process.stderr
         ));
     }
-    for text in &expected.stdout_contains {
-        if !process.stdout.contains(text) {
+    for text in expected
+        .stdout_contains
+        .iter()
+        .map(|text| expand(text, cwd))
+    {
+        if !process.stdout.contains(&text) {
             problems.push(format!(
                 "process {which} stdout does not contain {text:?}; it was {:?}",
                 process.stdout
             ));
         }
     }
-    for text in &expected.stderr_contains {
-        if !process.stderr.contains(text) {
+    for text in expected
+        .stderr_contains
+        .iter()
+        .map(|text| expand(text, cwd))
+    {
+        if !process.stderr.contains(&text) {
             problems.push(format!(
                 "process {which} stderr does not contain {text:?}; it was {:?}",
                 process.stderr
             ));
         }
     }
-    for text in &expected.stdout_absent {
-        if process.stdout.contains(text) {
+    for text in expected.stdout_absent.iter().map(|text| expand(text, cwd)) {
+        if process.stdout.contains(&text) {
             problems.push(format!(
                 "process {which} stdout contains {text:?}; it was {:?}",
                 process.stdout
             ));
         }
     }
-    for text in &expected.stderr_absent {
-        if process.stderr.contains(text) {
+    for text in expected.stderr_absent.iter().map(|text| expand(text, cwd)) {
+        if process.stderr.contains(&text) {
             problems.push(format!(
                 "process {which} stderr contains {text:?}; it was {:?}",
                 process.stderr

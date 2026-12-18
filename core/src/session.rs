@@ -443,6 +443,25 @@ impl Identity {
     }
 }
 
+/// What opening a session found below and beside the log it is resuming.
+///
+/// The opening runs before anything that can fail, and settles what a killed servo
+/// left running: a command may still be writing to the workspace the resume is
+/// about to use, and so may one a descendant session left. What it learned is what
+/// the resume records, and what the call that was running is told.
+#[derive(Clone, Debug, Default)]
+pub struct ResumeFindings {
+    /// What became of the process groups this session itself left running.
+    pub left_behind: Vec<Reaped>,
+    /// At least one record of its own could not be settled, which leaves the
+    /// turn's command possibly running whatever `left_behind` says about the
+    /// others.
+    pub unsettled: bool,
+    /// The sessions it started, each with what the opening found of it, which the
+    /// resume records against the session it settled them for.
+    pub descendants: Vec<crate::recover::Descendant>,
+}
+
 /// One running conversation.
 ///
 /// Every message it sends, and every result it gets back, is in the event log;
@@ -604,15 +623,12 @@ impl Session {
     /// cost, which is recorded so a reader can say a line was lost.
     ///
     /// A command the dead process left running is stopped before this is called,
-    /// and `left_behind` is what the caller found: the commands this session is
+    /// and `findings` is what the caller found: the commands this session is
     /// about to run would otherwise race the previous one for the same files, and
     /// the log says the previous one is over. Taking the outcomes as a parameter
     /// is what lets the frontend reconcile before anything that can fail first.
-    /// `unsettled` says the caller could not settle at least one record, which
-    /// leaves the turn's command possibly running whatever `left_behind` says
-    /// about the others.
-    // The constructor is `start`'s plus the log and what the executor reaped; a
-    // bundle struct would only rename them at both call sites.
+    // The constructor is `start`'s plus the log and what the opening found: the
+    // findings are already one parameter, and the rest are what a session is made of.
     #[allow(clippy::too_many_arguments)]
     pub fn resume(
         mut settings: SessionSettings,
@@ -621,17 +637,20 @@ impl Session {
         shell: Shell,
         emitter: Emitter,
         log: &crate::recover::StoredLog,
-        left_behind: Vec<Reaped>,
-        unsettled: bool,
+        findings: ResumeFindings,
     ) -> Self {
-        let recovery =
-            crate::recover::recovery_with(&log.events, leftover_of(&left_behind, unsettled));
+        let ResumeFindings {
+            left_behind,
+            unsettled,
+            descendants,
+        } = findings;
+        let recovery = repair(
+            &emitter,
+            log,
+            leftover_of(&left_behind, unsettled),
+            &descendants,
+        );
         let dropped_bytes = log.dropped_bytes;
-        emitter.adopt_seq(recovery.last_seq);
-        emitter.adopt_history(&log.events);
-        for payload in recovery.repair.iter().cloned() {
-            emitter.commit(payload);
-        }
 
         let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
         let recorded = fold(log.events.iter().cloned()).session;
@@ -701,7 +720,11 @@ impl Session {
         // A record can only belong to the call the log says was running, and the
         // group it named is a fact the transcript would otherwise lose: the
         // interrupted result claims nothing about the shell.
-        record_reaped(&emitter, &left_behind);
+        record_reaped(&emitter, &left_behind, None);
+        // The sessions below this one are written here and nowhere above them: the
+        // resumed session's log is the one the person and the model read, and a
+        // middle level does not repeat what a grandchild left.
+        record_descendants(&emitter, &descendants);
 
         // `fold` reads payloads only, so the repairs go in unnumbered rather than
         // through a second clock read to stamp them.
@@ -1618,7 +1641,7 @@ impl Session {
     /// quiet.
     fn stop_stray_commands(&mut self) {
         let settled = self.shell.reconcile();
-        record_reaped(&self.emitter, &settled.reaped);
+        record_reaped(&self.emitter, &settled.reaped, None);
         if !settled.failed.is_empty() {
             self.emitter.commit(EventPayload::Warning {
                 code: "commands.left-running".to_owned(),
@@ -2848,7 +2871,10 @@ fn hook_output(call_id: &CallId, outcome: &Outcome) -> BashOutput {
 /// Both a resume and a turn that unwound settle records, and both owe the log the
 /// same verdicts: a `Gone` record names no process, so it has nothing to say and
 /// is dropped here rather than committed as a verdict about nothing.
-fn record_reaped(emitter: &Emitter, reaped: &[Reaped]) {
+///
+/// `session` is the descendant the groups belonged to, or `None` for the session's
+/// own.
+fn record_reaped(emitter: &Emitter, reaped: &[Reaped], session: Option<&SessionId>) {
     for reaped in reaped {
         let (pid, outcome, reason) = match reaped {
             Reaped::Stopped { pid } => (*pid, ReapOutcome::Stopped, None),
@@ -2861,8 +2887,61 @@ fn record_reaped(emitter: &Emitter, reaped: &[Reaped]) {
             pid,
             outcome,
             reason,
-            session_id: None,
+            session_id: session.cloned(),
         });
+    }
+}
+
+/// Commit what every session below the resumed one left running, each against its
+/// own id, a session before the ones it started.
+fn record_descendants(emitter: &Emitter, descendants: &[crate::recover::Descendant]) {
+    for descendant in descendants {
+        record_reaped(emitter, &descendant.reaped, Some(&descendant.id));
+        record_descendants(emitter, &descendant.children);
+    }
+}
+
+/// Close the turn the log's last process left open, and continue its numbering.
+///
+/// What a resume of the session itself and the repair of a session below it have
+/// in common: the same events a live interrupt would have committed, numbered on
+/// from the log, so that a reader cannot tell which of them closed it.
+fn repair(
+    emitter: &Emitter,
+    log: &crate::recover::StoredLog,
+    leftover: Option<crate::recover::Leftover>,
+    descendants: &[crate::recover::Descendant],
+) -> crate::recover::Recovery {
+    let recovery = crate::recover::recovery_with(&log.events, leftover, descendants);
+    emitter.adopt_seq(recovery.last_seq);
+    emitter.adopt_history(&log.events);
+    for payload in recovery.repair.iter().cloned() {
+        emitter.commit(payload);
+    }
+    recovery
+}
+
+impl crate::recover::Descendant {
+    /// Close the turn a killed servo left open in this session's log, and record
+    /// what it left running.
+    ///
+    /// The log is the one a resume of a session above this one found and repaired
+    /// on its behalf: the session is not resumed, so it gets no `session.resumed`
+    /// and nothing of its own is rebuilt, only what the kill left unfinished is
+    /// closed. What was found below it feeds the note on the call that was running,
+    /// and what it left running is recorded without a session id, since it is its
+    /// own. What its children left is recorded by the resumed session, once.
+    ///
+    /// A commit that fails latches on `emitter`, and the caller decides what that
+    /// means for the files that remember what was found.
+    pub fn settle(&self, log: &crate::recover::StoredLog, emitter: &Emitter) {
+        repair(
+            emitter,
+            log,
+            leftover_of(&self.reaped, self.unsettled),
+            &self.children,
+        );
+        record_reaped(emitter, &self.reaped, None);
     }
 }
 
@@ -3329,7 +3408,10 @@ mod tests {
         DiscardEvents, LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Shell, ShellSettings,
     };
 
-    use super::{CallId, Emitter, EndReason, Message, MsgId, Session, SessionSettings, ToolCall};
+    use super::{
+        CallId, Emitter, EndReason, Message, MsgId, ResumeFindings, Session, SessionSettings,
+        ToolCall,
+    };
 
     /// A spill that could not be written leaves `output_path` empty while the text
     /// the hooks are handed is still a shortened view. The flag has to follow the
@@ -4117,8 +4199,7 @@ mod tests {
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
             Emitter::new(Arc::new(Keeps::default())),
             &crate::recover::StoredLog::new(events.clone()),
-            Vec::new(),
-            false,
+            ResumeFindings::default(),
         );
         assert_eq!(resumed.reasoning_info().effort.as_deref(), Some("low"));
 
@@ -4134,8 +4215,7 @@ mod tests {
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
             Emitter::new(Arc::new(keeps_override.clone())),
             &crate::recover::StoredLog::new(events.clone()),
-            Vec::new(),
-            false,
+            ResumeFindings::default(),
         );
         assert_eq!(
             resumed_override.reasoning_info().effort.as_deref(),
@@ -4163,8 +4243,7 @@ mod tests {
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
             Emitter::new(Arc::new(keeps_drop.clone())),
             &crate::recover::StoredLog::new(events),
-            Vec::new(),
-            false,
+            ResumeFindings::default(),
         );
         assert_eq!(
             resumed_drop.reasoning_info().effort.as_deref(),
@@ -4234,8 +4313,7 @@ mod tests {
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
             Emitter::new(Arc::new(Keeps::default())),
             &crate::recover::StoredLog::new(events.clone()),
-            Vec::new(),
-            false,
+            ResumeFindings::default(),
         );
         assert_eq!(
             resumed.reasoning_info().effort.as_deref(),
@@ -4264,8 +4342,7 @@ mod tests {
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
             Emitter::new(Arc::new(keeps_switch.clone())),
             &crate::recover::StoredLog::new(events),
-            Vec::new(),
-            false,
+            ResumeFindings::default(),
         );
         assert_eq!(
             switched.reasoning_info().effort.as_deref(),
@@ -4324,8 +4401,7 @@ mod tests {
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
             Emitter::new(Arc::new(keeps.clone())),
             &crate::recover::StoredLog::new(events),
-            Vec::new(),
-            false,
+            ResumeFindings::default(),
         );
         (session, keeps)
     }
@@ -7444,14 +7520,16 @@ mod tests {
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
             Emitter::new(Arc::new(keeps.clone())),
             &stored,
-            vec![
-                Reaped::Unverified {
-                    pid: 42,
-                    reason: "the process table could not be read".to_owned(),
-                },
-                Reaped::Gone,
-            ],
-            false,
+            ResumeFindings {
+                left_behind: vec![
+                    Reaped::Unverified {
+                        pid: 42,
+                        reason: "the process table could not be read".to_owned(),
+                    },
+                    Reaped::Gone,
+                ],
+                ..ResumeFindings::default()
+            },
         );
         let opened = committed_of(&keeps, on_resumed);
         let [
@@ -7533,6 +7611,293 @@ mod tests {
         );
     }
 
+    /// A session below the resumed one, with the verdicts the opening reached for
+    /// the commands it left running.
+    fn below(id: &str, reaped: Vec<Reaped>, children: Vec<crate::Descendant>) -> crate::Descendant {
+        crate::Descendant {
+            id: servo_agent_sdk::SessionId::from(id),
+            interrupted: true,
+            reaped,
+            unsettled: false,
+            children,
+        }
+    }
+
+    /// What a `command.reaped` says, without its timestamp.
+    fn reaped_in(
+        keeps: &Keeps,
+    ) -> Vec<(
+        u32,
+        servo_agent_sdk::ReapOutcome,
+        Option<String>,
+        Option<String>,
+    )> {
+        committed(keeps)
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_agent_sdk::EventPayload::CommandReaped {
+                    pid,
+                    outcome,
+                    reason,
+                    session_id,
+                } => Some((pid, outcome, reason, session_id.map(|id| id.to_string()))),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The resumed session's log is the one the person and the model read, so what
+    /// the sessions below it left running is written there, against the session
+    /// that left it, at every depth: the middle levels do not have to be opened to
+    /// learn that a grandchild's command was stopped.
+    #[tokio::test]
+    async fn a_resume_records_what_the_sessions_below_it_left_running() {
+        use servo_agent_sdk::ReapOutcome::{Stopped, Unverified};
+        let cwd = std::env::temp_dir();
+        let stored = crate::recover::StoredLog::new(Vec::new());
+        let keeps = Keeps::default();
+        let unverified = |pid| Reaped::Unverified {
+            pid,
+            reason: format!("pid {pid} could not be confirmed"),
+        };
+
+        let _resumed = Session::resume(
+            settings(&cwd),
+            reload_prompt("resumed"),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+            &stored,
+            ResumeFindings {
+                left_behind: vec![Reaped::Stopped { pid: 1 }],
+                unsettled: false,
+                descendants: vec![
+                    below(
+                        "c1",
+                        vec![Reaped::Stopped { pid: 10 }],
+                        vec![below("g1", vec![unverified(20)], Vec::new())],
+                    ),
+                    below("c2", vec![Reaped::Gone], Vec::new()),
+                    below("c3", vec![unverified(30)], Vec::new()),
+                ],
+            },
+        );
+
+        assert_eq!(
+            reaped_in(&keeps),
+            [
+                (1, Stopped, None, None),
+                (10, Stopped, None, Some("c1".to_owned())),
+                (
+                    20,
+                    Unverified,
+                    Some("pid 20 could not be confirmed".to_owned()),
+                    Some("g1".to_owned())
+                ),
+                (
+                    30,
+                    Unverified,
+                    Some("pid 30 could not be confirmed".to_owned()),
+                    Some("c3".to_owned())
+                ),
+            ],
+            "its own first, then each session below it in the order of the tree, and a \
+             group that was already gone says nothing"
+        );
+    }
+
+    /// The order the log is written in is the order a reader meets it: the repair,
+    /// then the record of the resume, then what was left running.
+    #[tokio::test]
+    async fn what_the_sessions_below_left_is_recorded_after_the_resume_itself() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+
+        let _resumed = Session::resume(
+            settings(&cwd),
+            reload_prompt("resumed"),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+            &crate::recover::StoredLog::new(Vec::new()),
+            ResumeFindings {
+                left_behind: vec![Reaped::Stopped { pid: 1 }],
+                unsettled: false,
+                descendants: vec![below("c1", vec![Reaped::Stopped { pid: 10 }], Vec::new())],
+            },
+        );
+
+        let kinds: Vec<&str> = committed(&keeps)
+            .iter()
+            .map(|event| match &event.payload {
+                servo_agent_sdk::EventPayload::SessionResumed { .. } => "session.resumed",
+                servo_agent_sdk::EventPayload::CommandReaped {
+                    session_id: None, ..
+                } => "own",
+                servo_agent_sdk::EventPayload::CommandReaped { .. } => "descendant",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["session.resumed", "own", "descendant"]);
+    }
+
+    /// A resume with nothing below it commits what it always did.
+    #[tokio::test]
+    async fn a_resume_with_no_sessions_below_it_records_only_its_own() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+
+        let _resumed = Session::resume(
+            settings(&cwd),
+            reload_prompt("resumed"),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+            &crate::recover::StoredLog::new(Vec::new()),
+            ResumeFindings {
+                left_behind: vec![Reaped::Stopped { pid: 1 }],
+                ..ResumeFindings::default()
+            },
+        );
+
+        assert_eq!(
+            reaped_in(&keeps),
+            [(1, servo_agent_sdk::ReapOutcome::Stopped, None, None)]
+        );
+    }
+
+    /// A child's log as a killed servo left it: a turn that never finished, inside
+    /// a bash call whose shim had asked the session to run `delegate`.
+    fn a_log_killed_inside_delegate() -> crate::recover::StoredLog {
+        use servo_agent_sdk::{BlobRef, EventPayload, FinishReason, ReqId, ToolCall, Usage};
+        let payloads = [
+            EventPayload::TurnStarted {
+                turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+            },
+            EventPayload::ModelResponse {
+                req_id: ReqId::from("req_2"),
+                msg_id: MsgId::from("msg_3"),
+                reasoning: None,
+                text: String::new(),
+                tool_calls: vec![ToolCall {
+                    call_id: CallId::from("call_a"),
+                    name: "bash".to_owned(),
+                    arguments_raw: r#"{"command":"delegate it","description":"ask"}"#.to_owned(),
+                }],
+                finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
+                usage: Usage::default(),
+                latency_ms: 5,
+                thought_ms: None,
+                raw_blob: BlobRef::new("sha256:raw"),
+                interrupted: false,
+            },
+            EventPayload::ToolStarted {
+                call_id: CallId::from("call_a"),
+                description: "ask".to_owned(),
+                command: "delegate it".to_owned(),
+                timeout_s: 30,
+                shell: None,
+            },
+            EventPayload::CommandInvoked {
+                call_id: Some(CallId::from("call_a")),
+                invocation_id: servo_agent_sdk::InvocationId::from("inv_1"),
+                name: "delegate".to_owned(),
+                argv: Vec::new(),
+            },
+        ];
+        crate::recover::StoredLog::new(
+            payloads
+                .into_iter()
+                .enumerate()
+                .map(|(index, payload)| {
+                    servo_agent_sdk::Event::committed(
+                        index as u64 + 1,
+                        "2026-12-09T10:00:00.000Z",
+                        payload,
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    /// The repair of a session below the resumed one is the repair a resume gives
+    /// any log, with what was found below *it* feeding the note, followed by what
+    /// it left running in its own words: the resumed session's log names these
+    /// against the child, and the child's names only its own. It is not resumed,
+    /// so there is no `session.resumed` in it.
+    #[test]
+    fn a_session_below_is_repaired_and_records_only_what_it_left_running_itself() {
+        use servo_agent_sdk::{EventPayload, ReapOutcome};
+        let log = a_log_killed_inside_delegate();
+        let keeps = Keeps::default();
+        let node = below(
+            "c1",
+            vec![Reaped::Stopped { pid: 10 }, Reaped::Gone],
+            vec![below("g1", vec![Reaped::Stopped { pid: 20 }], Vec::new())],
+        );
+
+        node.settle(&log, &Emitter::new(Arc::new(keeps.clone())));
+
+        let written: Vec<servo_agent_sdk::Event> = committed(&keeps);
+        let seqs: Vec<u64> = written.iter().filter_map(|event| event.seq).collect();
+        assert_eq!(seqs, [5, 6, 7, 8], "numbered on from the log, not from one");
+        let payloads: Vec<&EventPayload> = written.iter().map(|event| &event.payload).collect();
+        assert!(matches!(payloads[0], EventPayload::CommandFinished { .. }));
+        let EventPayload::ToolFinished { output_inline, .. } = payloads[1] else {
+            panic!("the call hosting the command is answered: {payloads:?}");
+        };
+        assert!(
+            output_inline.contains("waiting on session g1"),
+            "what is below the child is what the child's own note says: {output_inline}"
+        );
+        assert!(output_inline.contains("was stopped"), "{output_inline}");
+        assert!(matches!(
+            payloads[2],
+            EventPayload::TurnFinished {
+                reason: servo_agent_sdk::TurnReason::Interrupted,
+                ..
+            }
+        ));
+        assert_eq!(
+            reaped_in(&keeps),
+            [(10, ReapOutcome::Stopped, None, None)],
+            "its own group, with no session named, and neither the grandchild's nor a gone one"
+        );
+        assert!(
+            !written
+                .iter()
+                .any(|event| matches!(event.payload, EventPayload::SessionResumed { .. })),
+            "a session below is repaired, not resumed"
+        );
+    }
+
+    /// A log with nothing open is left as it is, and a record of what the
+    /// session left running is still owed.
+    #[test]
+    fn a_session_below_with_nothing_to_repair_still_records_what_it_left_running() {
+        let log = crate::recover::StoredLog::new(vec![servo_agent_sdk::Event::committed(
+            1,
+            "2026-12-09T10:00:00.000Z",
+            servo_agent_sdk::EventPayload::UserMessage {
+                msg_id: MsgId::from("msg_1"),
+                content: Vec::new(),
+            },
+        )]);
+        let keeps = Keeps::default();
+        let node = crate::Descendant {
+            interrupted: false,
+            ..below("c1", vec![Reaped::Stopped { pid: 10 }], Vec::new())
+        };
+
+        node.settle(&log, &Emitter::new(Arc::new(keeps.clone())));
+
+        assert_eq!(committed(&keeps).len(), 1, "{:?}", committed(&keeps));
+        assert_eq!(
+            reaped_in(&keeps),
+            [(10, servo_agent_sdk::ReapOutcome::Stopped, None, None)]
+        );
+    }
+
     /// `-m` on a resume is a record of its own: the turns before it belong to the
     /// model that made them, so the change is named on the resume that starts it.
     #[tokio::test]
@@ -7565,8 +7930,7 @@ mod tests {
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
             Emitter::new(Arc::new(keeps.clone())),
             &stored,
-            Vec::new(),
-            false,
+            ResumeFindings::default(),
         );
 
         let opened = committed_of(&keeps, on_resumed);
@@ -9502,8 +9866,7 @@ mod tests {
             ),
             Emitter::new(Arc::new(resumed_log.clone())),
             &crate::recover::StoredLog::new(earlier.clone()),
-            Vec::new(),
-            false,
+            ResumeFindings::default(),
         );
         commit_history(resumed.emitter());
 

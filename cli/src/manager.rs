@@ -127,6 +127,8 @@ struct Settled {
     left_behind: Vec<Reaped>,
     rewrite: bool,
     unsettled: bool,
+    /// The sessions below the one being resumed, held until it has said what it found.
+    descendants: Vec<assemble::DescendantOpen>,
     /// What the frontend is already owed, before the build adds its own.
     warnings: Vec<String>,
 }
@@ -186,6 +188,7 @@ impl Sessions {
             left_behind,
             rewrite,
             unsettled,
+            descendants,
             mut warnings,
         } = settled;
         warnings.extend(prepared.plugins.warnings().iter().cloned());
@@ -198,6 +201,7 @@ impl Sessions {
             left_behind,
             rewrite,
             unsettled,
+            descendants,
             // A surface renders what it subscribes to; the log is written either
             // way, so nothing is forwarded anywhere else.
             params: serde_json::Map::new(),
@@ -271,7 +275,9 @@ fn named(path: Option<&Path>) -> Result<Option<String>> {
 /// [`Sessions::resume`] runs the same pass, and it is there the verdicts are
 /// committed. This one is for the failure in between: a config or a plugin set
 /// that will not load ends the command, and the processes a killed run left behind
-/// must not still be writing to the workspace when it does. Nothing is said about
+/// must not still be writing to the workspace when it does, which includes the ones
+/// a session below it left: they are stopped here too, and let go of, with their
+/// verdicts kept in their own sessions for the resume that follows. Nothing is said about
 /// a failure of its own — a resume that cannot reach its session reports that
 /// itself, with more to say about it.
 ///
@@ -442,6 +448,7 @@ impl SessionManager for Sessions {
             left_behind,
             rewrite,
             unsettled,
+            descendants: Vec::new(),
             warnings: Vec::new(),
         };
         self.build(settled, prepared, Arc::new(open), workspace, false)
@@ -464,6 +471,7 @@ impl SessionManager for Sessions {
             unsettled,
             recovery,
             skipped,
+            descendants,
         } = assemble::opening_without_blocking(Some(request), Some(here)).await?;
         let Some(locked) = locked else {
             return Err(Error::Invalid(NO_SESSION.to_owned()));
@@ -493,6 +501,7 @@ impl SessionManager for Sessions {
             left_behind,
             rewrite,
             unsettled,
+            descendants,
             warnings,
         };
         self.build(settled, prepared, Arc::new(stored), workspace, true)
@@ -930,6 +939,7 @@ mod tests {
             left_behind: Vec::new(),
             rewrite: true,
             unsettled: false,
+            descendants: Vec::new(),
             warnings: vec!["a plugin had something to say".to_owned()],
         };
 

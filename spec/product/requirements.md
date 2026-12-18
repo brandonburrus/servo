@@ -88,6 +88,7 @@ These criteria describe intended behavior, not implementation status. Use the
   - A killed session resumes with all completed messages; an in-flight command or model reply is marked interrupted.
   - `servo session ls` lists sessions with their title and last activity, adds the directory under `--all`, and emits the whole record — start time included — under `--json`.
   - `servo run --resume` with no id resumes the most recent session a person started in the current directory; a child session a plugin started is never chosen and resumes by its id.
+  - A session killed while a plugin's child session was working resumes cleanly: the resume stops what the child, and any session below it, left running, says so in the log of the session it resumed and in the result of the call that was waiting, and closes the turn each of them left open, so none of them lists as active forever.
   - A session open in one Servo process cannot be written by another at the same time.
 - Inputs: none beyond normal use. Outputs: stored sessions.
 - Business rules: sessions are kept until the owner deletes them.

@@ -29,7 +29,8 @@ use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
 use servo_agent_sdk::Reaped;
 use servo_agent_sdk::{
-    BlobRef, ContentPart, Event, EventPayload, SessionId, SessionMeta, SessionStatus, TurnReason,
+    BlobRef, ChildKind, ContentPart, Event, EventPayload, SessionId, SessionMeta, SessionStatus,
+    TurnReason,
 };
 
 use crate::clock::utc_now;
@@ -416,6 +417,54 @@ impl SessionStore {
         Ok(read_log(&self.dir(id)?)?.events)
     }
 
+    /// The sessions a session started as children, in the order its log names
+    /// them.
+    ///
+    /// A resume settles what the session below it left running, and the parent's
+    /// `child.spawned` is the only place that link is written. It is read the way
+    /// [`SessionStore::committed`] reads a log, without the lock and without
+    /// repairing anything, but line by line and forgiving: a line that does not
+    /// parse is skipped instead of failing the read, because the log a crash
+    /// killed ends in a torn line, and one corrupt record fails an `open` while
+    /// saying nothing about the children around it, which may be the ones still
+    /// running. A fork is left out: it is an independent session, not work the
+    /// parent was waiting on. A session with no log started nothing.
+    ///
+    /// The cost is one read of the whole log, and a resume does it for every
+    /// descendant. The upgrade path, if that ever matters, is a marker under
+    /// `run/` written when the child is made.
+    pub fn children_of(&self, id: &SessionId) -> Result<Vec<SessionId>, StoreError> {
+        let path = self.dir(id)?.join(EVENTS_FILE);
+        let bytes = match read_private(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(StoreError::io(&path, error)),
+        };
+        const SPAWN: &[u8] = b"child.spawned";
+        let mut children = Vec::new();
+        for line in bytes.split(|byte| *byte == b'\n') {
+            // A log holds every reply the model wrote, and only a handful of its
+            // lines can name a child: the cheap test keeps a resume from parsing
+            // the rest of them for it.
+            if !line.windows(SPAWN.len()).any(|window| window == SPAWN) {
+                continue;
+            }
+            let Ok(event) = serde_json::from_slice::<Event>(line) else {
+                continue;
+            };
+            if let EventPayload::ChildSpawned {
+                child_id,
+                kind: ChildKind::Child,
+                ..
+            } = event.payload
+                && !children.contains(&child_id)
+            {
+                children.push(child_id);
+            }
+        }
+        Ok(children)
+    }
+
     pub fn lock_only(&self, id: &SessionId) -> Result<LockedDir, StoreError> {
         let dir = self.dir(id)?;
         if !dir.is_dir() {
@@ -655,6 +704,12 @@ pub struct LockedDir {
 }
 
 impl LockedDir {
+    /// The session this lock is on.
+    #[must_use]
+    pub fn id(&self) -> &SessionId {
+        &self.id
+    }
+
     /// The session's directory.
     #[must_use]
     pub fn dir(&self) -> &Path {
@@ -1873,6 +1928,182 @@ mod tests {
             out.push(b'\n');
         }
         out
+    }
+
+    fn child_spawned(seq: u64, child: &SessionId, kind: servo_agent_sdk::ChildKind) -> Event {
+        Event::committed(
+            seq,
+            "2026-12-09T10:00:02.000Z",
+            EventPayload::ChildSpawned {
+                child_id: child.clone(),
+                kind,
+                spec: serde_json::json!({"task": "look around"}),
+            },
+        )
+    }
+
+    fn named(name: &str) -> SessionId {
+        SessionId::from(name.to_owned())
+    }
+
+    /// The parent's log is the only place the link to a child is written down, so
+    /// a resume that has to settle what the child left running reads it from here,
+    /// in the order the children were started.
+    #[test]
+    fn a_session_names_the_children_it_started_in_the_order_it_started_them() {
+        use servo_agent_sdk::ChildKind::Child;
+        let (_home, store) = store();
+        let (id, dir) = leftover(&store);
+        append(
+            &dir,
+            &jsonl(&[
+                created(&id, "/work"),
+                child_spawned(2, &named("child_b"), Child),
+                user(3, "carry on"),
+                child_spawned(4, &named("child_a"), Child),
+            ]),
+        );
+
+        assert_eq!(
+            store.children_of(&id).expect("the log reads"),
+            [named("child_b"), named("child_a")]
+        );
+    }
+
+    /// A fork is an independent session seeded from a transcript, not work the
+    /// parent is waiting on, so no resume of the parent settles it.
+    #[test]
+    fn a_fork_is_not_one_of_the_children() {
+        use servo_agent_sdk::ChildKind::{Child, Fork};
+        let (_home, store) = store();
+        let (id, dir) = leftover(&store);
+        append(
+            &dir,
+            &jsonl(&[
+                created(&id, "/work"),
+                child_spawned(2, &named("forked"), Fork),
+                child_spawned(3, &named("child_a"), Child),
+            ]),
+        );
+
+        assert_eq!(
+            store.children_of(&id).expect("the log reads"),
+            [named("child_a")]
+        );
+    }
+
+    /// A hand-edited or doubly written log can name one child twice, and a child
+    /// settled twice would be locked twice by the same process.
+    #[test]
+    fn a_child_named_twice_is_listed_once() {
+        use servo_agent_sdk::ChildKind::Child;
+        let (_home, store) = store();
+        let (id, dir) = leftover(&store);
+        append(
+            &dir,
+            &jsonl(&[
+                created(&id, "/work"),
+                child_spawned(2, &named("child_a"), Child),
+                child_spawned(3, &named("child_b"), Child),
+                child_spawned(4, &named("child_a"), Child),
+            ]),
+        );
+
+        assert_eq!(
+            store.children_of(&id).expect("the log reads"),
+            [named("child_a"), named("child_b")]
+        );
+    }
+
+    /// The session a crash killed is the one whose log ends in a half-written
+    /// line, and its children are exactly what a resume has to find.
+    #[test]
+    fn a_torn_last_line_does_not_hide_the_children_before_it() {
+        use servo_agent_sdk::ChildKind::Child;
+        let (_home, store) = store();
+        let (id, dir) = leftover(&store);
+        append(
+            &dir,
+            &jsonl(&[
+                created(&id, "/work"),
+                child_spawned(2, &named("child_a"), Child),
+            ]),
+        );
+        append(
+            &dir,
+            b"{\"seq\":3,\"type\":\"child.spawned\",\"child_id\":\"child_b",
+        );
+
+        assert_eq!(
+            store.children_of(&id).expect("the log reads"),
+            [named("child_a")]
+        );
+    }
+
+    /// A complete line that does not parse fails an `open`, but it says nothing
+    /// about the children around it, which may be the ones still running.
+    #[test]
+    fn a_corrupt_line_does_not_hide_the_children_after_it() {
+        use servo_agent_sdk::ChildKind::Child;
+        let (_home, store) = store();
+        let (id, dir) = leftover(&store);
+        append(&dir, &jsonl(&[created(&id, "/work")]));
+        append(
+            &dir,
+            b"{\"seq\":2,\"type\":\"not.an.event\"}\nnot json at all\n",
+        );
+        append(&dir, &jsonl(&[child_spawned(5, &named("child_a"), Child)]));
+
+        assert_eq!(
+            store.children_of(&id).expect("the log reads"),
+            [named("child_a")]
+        );
+    }
+
+    /// A session that never wrote a log started nothing, which is an answer and
+    /// not a failure.
+    #[test]
+    fn a_session_with_no_log_has_no_children() {
+        let (_home, store) = store();
+        let (id, _dir) = leftover(&store);
+
+        assert_eq!(store.children_of(&id).expect("no log is no children"), []);
+    }
+
+    /// An id that is not a plain directory name names nothing the store may
+    /// read, the same as it does everywhere else.
+    #[test]
+    fn an_id_that_is_not_a_plain_name_has_no_children_to_read() {
+        let (_home, store) = store();
+
+        assert!(matches!(
+            store.children_of(&named("../elsewhere")),
+            Err(StoreError::InvalidId(_))
+        ));
+    }
+
+    /// A log that exists and cannot be read is not the same as no log: saying
+    /// there were no children would let a resume skip work it could not see.
+    #[test]
+    fn a_log_that_cannot_be_read_is_an_error_and_not_no_children() {
+        let (_home, store) = store();
+        let (id, dir) = leftover(&store);
+        fs::create_dir(dir.join(EVENTS_FILE)).expect("a log that is a directory");
+
+        assert!(matches!(store.children_of(&id), Err(StoreError::Io { .. })));
+    }
+
+    /// A resume that holds only a directory still has to say which session it is
+    /// about to read the children of.
+    #[test]
+    fn a_locked_directory_says_which_session_it_holds() {
+        let (_home, store) = store();
+        let (id, dir) = leftover(&store);
+
+        let locked = store.lock_only(&id).expect("the lock");
+
+        assert_eq!(locked.id(), &id);
+        assert_eq!(locked.dir(), dir.as_path());
     }
 
     #[test]

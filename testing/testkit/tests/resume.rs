@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_agent_core::{
-    DiscardEvents, Emitter, LocalExecutor, NewSession, Prompt, RetryPolicy,
+    DiscardEvents, Emitter, LocalExecutor, NewSession, Prompt, ResumeFindings, RetryPolicy,
     SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, SessionStore, Shell, ShellSettings,
     StoredLog, fold, render,
 };
@@ -128,8 +128,11 @@ async fn a_turn_cut_mid_command_resumes_with_the_call_marked_interrupted() {
         shell,
         second.emitter(),
         &recovered,
-        left_behind,
-        !reconciled.failed.is_empty(),
+        ResumeFindings {
+            left_behind,
+            unsettled: !reconciled.failed.is_empty(),
+            ..ResumeFindings::default()
+        },
     );
 
     // The transcript the dead turn had already produced is back, with the call it
@@ -272,8 +275,11 @@ async fn a_stored_session_resumes_where_the_log_stopped() {
         shell,
         Emitter::new(open.sink(Arc::new(DiscardEvents))),
         &open.log(),
-        left_behind,
-        !reconciled.failed.is_empty(),
+        ResumeFindings {
+            left_behind,
+            unsettled: !reconciled.failed.is_empty(),
+            ..ResumeFindings::default()
+        },
     );
     assert_eq!(resumed.messages(), transcript, "the transcript came back");
     resumed
@@ -348,8 +354,11 @@ async fn a_resume_over_a_clean_log_asks_the_model_for_nothing_extra() {
         shell,
         resumed_sink.emitter(),
         &StoredLog::from_slice(&events),
-        left_behind,
-        !reconciled.failed.is_empty(),
+        ResumeFindings {
+            left_behind,
+            unsettled: !reconciled.failed.is_empty(),
+            ..ResumeFindings::default()
+        },
     );
 
     // The model changed, so the resume records which one this run uses.
@@ -398,8 +407,11 @@ async fn a_resumed_session_does_not_reissue_an_id() {
         shell,
         resumed_sink.emitter(),
         &StoredLog::from_slice(&events),
-        left_behind,
-        !reconciled.failed.is_empty(),
+        ResumeFindings {
+            left_behind,
+            unsettled: !reconciled.failed.is_empty(),
+            ..ResumeFindings::default()
+        },
     );
     resumed
         .send("second", &CancellationToken::new())

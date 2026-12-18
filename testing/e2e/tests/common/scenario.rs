@@ -162,6 +162,13 @@ pub struct Signal {
     /// What the clock counts from.
     #[serde(default)]
     pub after: Since,
+    /// With `after: request`, how many requests the endpoint must have received
+    /// before the countdown starts. Absent means the first, which is the moment
+    /// the process is certainly inside its turn; a larger number is for a kill
+    /// that has to land after a session below it has started, which a nested
+    /// scenario cannot say by the clock alone.
+    #[serde(default)]
+    pub requests: Option<usize>,
     pub after_ms: u64,
     pub signal: Name,
 }

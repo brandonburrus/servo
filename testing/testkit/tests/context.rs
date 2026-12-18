@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use servo_agent_core::{
     ChildHost, ChildRequest, Children, CurrentSession, Emitter, Hosting, LocalExecutor, Prompt,
-    RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, SharedContext, Shell,
-    ShellSettings, StoredLog, fold, render,
+    ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, SharedContext,
+    Shell, ShellSettings, StoredLog, fold, render,
 };
 use servo_agent_sdk::{
     ContextEdit, ContextInfo, EditContextPolicy, Error, Hook, HookEvent, HookOutcome, HookPoint,
@@ -423,8 +423,7 @@ async fn a_resumed_session_shows_the_model_what_the_live_one_would_have() {
             events: log,
             dropped_bytes: 0,
         },
-        Vec::new(),
-        false,
+        ResumeFindings::default(),
     );
     resumed.set_context_policy(Arc::new(EditContextPolicy));
     resumed

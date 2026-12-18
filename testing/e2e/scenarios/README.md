@@ -42,6 +42,10 @@ actions:
       - after: request            # `request` (a reply has been sent for) or
         after_ms: 100             # `start` (spawn); the countdown starts there
         signal: int               # int | term | kill
+        requests: 2               # with `request`: the countdown starts once the
+                                  # endpoint has received this many requests, not
+                                  # the first. For a kill that has to land after a
+                                  # session below this one has started
 
 # expect: assertions once every process has exited.
 expect:
@@ -60,6 +64,13 @@ expect:
 ```
 
 Every key inside a block is optional: use only the ones the scenario needs.
+
+A session's id is the binary's to choose, so a scenario names one by how far below
+a session someone started it is: `{session}` is one nothing spawned, `{child}` is one
+spawned from it, and `{grandchild}` one spawned from that. Each names exactly one
+session, or the scenario fails. They work in `run`, in `write` and `replace`, and in
+the text an expectation looks for, which is how a scenario pins which session a
+line is about.
 
 Only write a scenario when the thing under test is process behavior: signals,
 kill and resume, sandboxing, the dispatcher socket, HTTP retry on the wire, or a

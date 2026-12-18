@@ -7,7 +7,7 @@
 //! the `forward` sink the caller hands in: the headless surface prints them and
 //! a surface renders what it subscribes to.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,10 +15,11 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use servo_agent_core::{
-    BlobStore, ChildHost, Children, Config, CurrentSession, Dispatcher, Emitter, Endpoint,
-    FANOUT_CAPACITY, Fanout, Hosting, Identity, KeySource, LockedDir, ModelSelector, OpenSession,
-    ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningSelector, Session, SessionRefresh,
-    SessionRefresher, SessionSettings, SessionStore, SharedContext, StoreError, StoredKey,
+    BlobStore, ChildHost, Children, Config, CurrentSession, Descendant, DiscardEvents, Dispatcher,
+    Emitter, Endpoint, FANOUT_CAPACITY, Fanout, Hosting, Identity, KeySource, LockedDir,
+    ModelSelector, OpenSession, ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningSelector,
+    ResumeFindings, Session, SessionRefresh, SessionRefresher, SessionSettings, SessionStore,
+    SharedContext, StoreError, StoredKey, turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
 use servo_agent_sdk::{
@@ -66,6 +67,240 @@ pub(crate) struct Opening {
     /// continued. Returned rather than printed because a surface decides where a
     /// line like this can be seen without wrecking its layout.
     pub(crate) skipped: Vec<String>,
+    /// The sessions below the one being resumed, with what they left running
+    /// already stopped, and held until the resume has written what was found.
+    pub(crate) descendants: Vec<DescendantOpen>,
+}
+
+/// A session below the one being resumed: what it left running is stopped, and its
+/// log is read and locked until the resume has recorded it.
+///
+/// A session killed inside a command that started a child leaves the child's own
+/// commands running and its turn open, and the child is a directory of its own with
+/// its own `run/`, its own `reaped` file and its own lock. Resuming the session
+/// that started it is what settles them, in two steps that are a crash apart: the
+/// commands are stopped in [`opening`], before anything that can fail, and the logs
+/// are closed in [`build`], after the session that is being resumed has said what
+/// it found.
+pub(crate) struct DescendantOpen {
+    id: SessionId,
+    /// The session, read and locked. `None` when it could not be: another process
+    /// holds it, or its log would not read. Either way there is nothing here to
+    /// repair, and what was found is still reported.
+    open: Option<Arc<OpenSession>>,
+    /// What became of the process groups this session left running.
+    reaped: Vec<Reaped>,
+    /// Whether this run may rewrite the file those verdicts were read from.
+    rewrite: bool,
+    /// Whether this session left something it could not settle, or could not be
+    /// reached.
+    unsettled: bool,
+    /// Whether its last turn was open: it was running when the servo died.
+    interrupted: bool,
+    /// The sessions it started.
+    children: Vec<DescendantOpen>,
+}
+
+impl DescendantOpen {
+    /// A session that could not be taken: all that is known is that whatever it was
+    /// running may still be.
+    fn unreachable(id: SessionId) -> Self {
+        Self {
+            id,
+            open: None,
+            reaped: Vec::new(),
+            rewrite: false,
+            unsettled: true,
+            interrupted: false,
+            children: Vec::new(),
+        }
+    }
+
+    /// Close this session's log, and give its lock back. The sessions below it are
+    /// handed back to be settled next, unless its log could not take what was
+    /// written.
+    ///
+    /// It is repaired, not resumed: it gets no `session.resumed`, and the sidecar
+    /// that counts a torn tail it was read with waits for a real resume, which is
+    /// the one thing that records it. Its events go to its own log and nowhere
+    /// else, the way a child's always do.
+    fn close(self) -> Option<Vec<DescendantOpen>> {
+        if let Some(open) = &self.open {
+            let emitter = Emitter::new(open.sink(Arc::new(DiscardEvents)));
+            self.summary().settle(&open.log(), &emitter);
+            if emitter.failure().is_some() {
+                // The turn stays open and the verdicts stay where they are, which is
+                // what makes the next resume of the session above do this again.
+                return None;
+            }
+            if self.rewrite {
+                open.forget_reaped();
+            }
+        }
+        Some(self.children)
+    }
+
+    /// What the resumed session is told about this one and everything below it.
+    pub(crate) fn summary(&self) -> Descendant {
+        Descendant {
+            id: self.id.clone(),
+            interrupted: self.interrupted,
+            reaped: self.reaped.clone(),
+            unsettled: self.unsettled,
+            children: self.children.iter().map(Self::summary).collect(),
+        }
+    }
+}
+
+/// What stopping and reading the sessions below one found.
+struct Below {
+    nodes: Vec<DescendantOpen>,
+    /// The log that names the children could not be read, so what they left
+    /// running is not known.
+    unlisted: bool,
+}
+
+/// How far down the walk goes. A session at depth 255 starts no child, so a log
+/// that names one below it was edited, and an edit that makes the tree deeper than
+/// the stack is the one case a recursion has to refuse.
+const DEEPEST: usize = 255;
+
+/// Stop what the sessions below `parent` left running and read them, depth first.
+///
+/// Each one is locked without waiting, its own `run/` is settled the way the
+/// resumed session's was, and then its log is read for whether its turn was open.
+/// Held, they stay locked until [`settle_descendants`] has closed their logs, so no
+/// other process can open one between the stop and the repair.
+///
+/// Every refusal has a fixed answer. A session another process holds is that
+/// process's to settle, and so is everything below it: it is not touched, and it
+/// counts as something that may still be running. One whose directory is gone has
+/// nothing to settle, and one that was never started ran nothing. Anything else
+/// that stops a session from being opened is said and counted as unsettled, as is a
+/// log that will not read: the commands it left are stopped and reported all the
+/// same, and the file that remembers them stays.
+fn settle_below(store: &SessionStore, parent: &SessionId, recovery: &mut Vec<String>) -> Below {
+    // A session is visited once: a log that names an ancestor, or a session twice,
+    // would otherwise be locked by a process that already holds it.
+    let mut seen = BTreeSet::from([parent.clone()]);
+    walk(store, parent, 1, &mut seen, recovery)
+}
+
+/// A line for the person, with nothing in it a terminal would act on: the ids and
+/// paths in it come out of files a person can edit.
+fn said(line: String) -> String {
+    servo_agent_sdk::without_escapes(&line).into_owned()
+}
+
+fn walk(
+    store: &SessionStore,
+    parent: &SessionId,
+    depth: usize,
+    seen: &mut BTreeSet<SessionId>,
+    recovery: &mut Vec<String>,
+) -> Below {
+    if depth > DEEPEST {
+        recovery.push(said(format!(
+            "session {parent} names sessions more than {DEEPEST} levels down, which no session can \
+             start; what they left running was not looked for"
+        )));
+        return Below {
+            nodes: Vec::new(),
+            unlisted: true,
+        };
+    }
+    let children = match store.children_of(parent) {
+        Ok(children) => children,
+        Err(error) => {
+            recovery.push(said(format!(
+                "the sessions that session {parent} started could not be listed, so what they \
+                 left running was not looked for: {error}"
+            )));
+            return Below {
+                nodes: Vec::new(),
+                unlisted: true,
+            };
+        }
+    };
+    let mut nodes = Vec::new();
+    for id in children {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let locked = match store.lock_only(&id) {
+            Ok(locked) => locked,
+            Err(StoreError::NotFound(_)) => continue,
+            Err(StoreError::SessionLocked { pid, .. }) => {
+                let holder = pid.map_or_else(String::new, |pid| format!(" (pid {pid})"));
+                recovery.push(said(format!(
+                    "session {id} is held open{holder}; its own work is settled there"
+                )));
+                nodes.push(DescendantOpen::unreachable(id));
+                continue;
+            }
+            Err(error) => {
+                recovery.push(said(format!(
+                    "session {id} could not be opened to settle what it left running: {error}"
+                )));
+                nodes.push(DescendantOpen::unreachable(id));
+                continue;
+            }
+        };
+        let (reaped, rewrite, unsettled, lines) = crate::run::reconcile(&locked);
+        recovery.extend(
+            lines
+                .into_iter()
+                .map(|line| said(format!("session {id}: {line}"))),
+        );
+        let (open, interrupted, unreadable) =
+            match locked.into_session().and_then(OpenSession::scan) {
+                Ok(open) => {
+                    let interrupted = turn_left_open(open.events());
+                    (Some(Arc::new(open)), interrupted, false)
+                }
+                // Made and never started: nothing ran in it.
+                Err(StoreError::NotInitialized(_)) => continue,
+                Err(error) => {
+                    recovery.push(said(format!(
+                        "session {id} could not be read, so its log was not closed: {error}"
+                    )));
+                    (None, false, true)
+                }
+            };
+        // Below a session whose log would not read are still sessions: the file that
+        // names them is read without being parsed whole.
+        let below = walk(store, &id, depth + 1, seen, recovery);
+        nodes.push(DescendantOpen {
+            id,
+            open,
+            reaped,
+            rewrite,
+            unsettled: unsettled || unreadable || below.unlisted,
+            interrupted,
+            children: below.nodes,
+        });
+    }
+    Below {
+        nodes,
+        unlisted: false,
+    }
+}
+
+/// Close the log of each session below the resumed one, ancestor first, and forget
+/// what each had pending once its log says so.
+///
+/// The order is what makes a crash cost a repeated line and never a lost one: the
+/// session above has already written what it found of this one, and a session's
+/// verdicts are forgotten only after its own log has them, so a kill anywhere in
+/// here leaves the next resume everything it needs to do it again. The same goes
+/// for a level that could not be written: nothing below it is touched, because
+/// what its notes would say depends on what is still there to read.
+pub(crate) fn settle_descendants(nodes: Vec<DescendantOpen>) {
+    for node in nodes {
+        if let Some(children) = node.close() {
+            settle_descendants(children);
+        }
+    }
 }
 
 /// Why the store would not open a session.
@@ -102,9 +337,11 @@ impl From<OpenError> for servo_agent_sdk::Error {
     }
 }
 
-/// Open the store, and on a resume take the lock and settle what was left running.
+/// Open the store, and on a resume take the lock and settle what was left running,
+/// in the session and in every session it started.
 ///
-/// Nothing is read beyond `run/`: this is the part that has to happen before the
+/// Nothing is read beyond `run/`, and the logs that say which sessions were
+/// started: this is the part that has to happen before the
 /// task is read, because a `-` task waits for stdin to close and the command a
 /// killed servo left behind must not keep writing to the workspace for that whole
 /// wait. The config, the prompt and the model all come later, so neither an
@@ -117,9 +354,21 @@ pub(crate) fn opening(resume: Option<&Resume>, here: Option<&str>) -> Result<Ope
         Some(request) => Some(lock(&store, request, here.unwrap_or(&cwd), &mut skipped)?),
         None => None,
     };
-    let (left_behind, rewrite, unsettled, recovery) = match locked.as_ref() {
-        Some(locked) => crate::run::reconcile(locked),
-        None => (Vec::new(), true, false, Vec::new()),
+    let (left_behind, rewrite, unsettled, recovery, descendants) = match locked.as_ref() {
+        Some(locked) => {
+            let (left_behind, rewrite, unsettled, mut recovery) = crate::run::reconcile(locked);
+            // The sessions below it are settled right after its own commands, for the
+            // same reason: nothing that can fail has run yet.
+            let below = settle_below(&store, locked.id(), &mut recovery);
+            (
+                left_behind,
+                rewrite,
+                unsettled || below.unlisted,
+                recovery,
+                below.nodes,
+            )
+        }
+        None => (Vec::new(), true, false, Vec::new(), Vec::new()),
     };
     Ok(Opening {
         store,
@@ -130,6 +379,7 @@ pub(crate) fn opening(resume: Option<&Resume>, here: Option<&str>) -> Result<Ope
         unsettled,
         recovery,
         skipped,
+        descendants,
     })
 }
 
@@ -294,6 +544,8 @@ pub(crate) struct Request {
     pub(crate) left_behind: Vec<Reaped>,
     pub(crate) rewrite: bool,
     pub(crate) unsettled: bool,
+    /// The sessions below the one being resumed, held until it has said what it found.
+    pub(crate) descendants: Vec<DescendantOpen>,
     /// What the request carries besides the prompt, such as a streamed reply.
     pub(crate) params: Map<String, Value>,
     /// The explicit effort override a flag or surface asked for.
@@ -406,6 +658,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         left_behind,
         rewrite,
         unsettled,
+        descendants,
         params,
         effort,
         forward,
@@ -639,8 +892,11 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             shell,
             emitter,
             &open.log(),
-            left_behind,
-            unsettled,
+            ResumeFindings {
+                left_behind,
+                unsettled,
+                descendants: descendants.iter().map(DescendantOpen::summary).collect(),
+            },
         )
     } else {
         Session::start(settings, prompt, provider, shell, emitter)
@@ -686,6 +942,12 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // losing it. A file this run could not read is not its to remove.
     if session.log_failure().is_none() && rewrite {
         open.forget_reaped();
+    }
+    // The sessions below are closed after the one above them has written what it
+    // found of them, and only if it did: what is in their files is the only other
+    // account of it.
+    if session.log_failure().is_none() {
+        settle_descendants(descendants);
     }
 
     logging_cell.acknowledge_warning();
@@ -1028,7 +1290,7 @@ pub(crate) mod tests {
         DiscardEvents, NewSession, OpenSession, PluginSet, SessionStore, Sources, load, resolve_key,
     };
     use servo_agent_sdk::Error;
-    use servo_agent_sdk::{ReasoningEffort, ReasoningInfo, SessionId};
+    use servo_agent_sdk::{Reaped, ReasoningEffort, ReasoningInfo, SessionId};
 
     use crate::app::Prepared;
     use crate::args::Resume;
@@ -1036,7 +1298,7 @@ pub(crate) mod tests {
 
     use super::{
         NO_SESSION, Request, build, effective_hook_timeouts, hook_timeouts, lock, missing,
-        models_dev_refresh, scan, spec, workspace,
+        models_dev_refresh, scan, settle_below, settle_descendants, spec, workspace,
     };
 
     fn id() -> SessionId {
@@ -1120,6 +1382,7 @@ pub(crate) mod tests {
             left_behind: Vec::new(),
             rewrite: true,
             unsettled: false,
+            descendants: Vec::new(),
             prepared,
             params: serde_json::Map::new(),
             effort: None,
@@ -1274,6 +1537,847 @@ pub(crate) mod tests {
         }
         servo_agent_core::Emitter::new(open.sink(Arc::new(DiscardEvents))).commit(payload);
         id
+    }
+
+    /// A session in `store` with a log of its own: its `session.created`, as the
+    /// session writes it when it is first used, and then `payloads`.
+    fn logged(
+        store: &SessionStore,
+        parent: Option<&SessionId>,
+        payloads: Vec<servo_agent_sdk::EventPayload>,
+    ) -> SessionId {
+        let depth = u8::from(parent.is_some());
+        let open = Arc::new(
+            match parent {
+                Some(parent) => store.create_child(parent, depth, new_session("/work")),
+                None => store.create(new_session("/work")),
+            }
+            .expect("a session"),
+        );
+        let id = open.meta().id.clone();
+        let mut opening = created(&id);
+        if let servo_agent_sdk::EventPayload::SessionCreated {
+            parent_id,
+            depth: recorded,
+            ..
+        } = &mut opening
+        {
+            *parent_id = parent.cloned();
+            *recorded = depth;
+        }
+        let emitter = servo_agent_core::Emitter::new(open.sink(Arc::new(DiscardEvents)));
+        emitter.commit(opening);
+        for payload in payloads {
+            emitter.commit(payload);
+        }
+        id
+    }
+
+    /// More events on the end of a session's log, numbered on from what is there.
+    fn appended(
+        store: &SessionStore,
+        id: &SessionId,
+        payloads: Vec<servo_agent_sdk::EventPayload>,
+    ) {
+        let open = Arc::new(store.open(id).expect("the session reads"));
+        let last = open
+            .events()
+            .last()
+            .and_then(|event| event.seq)
+            .unwrap_or(0);
+        let emitter = servo_agent_core::Emitter::new(open.sink(Arc::new(DiscardEvents)));
+        emitter.adopt_seq(last);
+        for payload in payloads {
+            emitter.commit(payload);
+        }
+    }
+
+    /// What the parent's log says when a command starts a child: the only place
+    /// the link is written.
+    fn link(store: &SessionStore, parent: &SessionId, child: &SessionId) {
+        appended(
+            store,
+            parent,
+            vec![servo_agent_sdk::EventPayload::ChildSpawned {
+                child_id: child.clone(),
+                kind: servo_agent_sdk::ChildKind::Child,
+                spec: serde_json::json!({}),
+            }],
+        );
+    }
+
+    fn turn_started() -> servo_agent_sdk::EventPayload {
+        servo_agent_sdk::EventPayload::TurnStarted {
+            turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+        }
+    }
+
+    /// What an earlier resume found running in a session and did not get to record,
+    /// which is where a verdict about a command that no longer exists lives.
+    fn leave(store: &SessionStore, id: &SessionId, reaped: Vec<Reaped>) {
+        let pending: Vec<(Reaped, Option<String>)> = reaped
+            .into_iter()
+            .enumerate()
+            .map(|(index, reaped)| (reaped, Some(format!("5000-{index}.guard"))))
+            .collect();
+        store
+            .lock_only(id)
+            .expect("the lock")
+            .remember_reaped(&pending)
+            .expect("remember");
+    }
+
+    fn kept_pending(store: &SessionStore, id: &SessionId) -> bool {
+        store.dir(id).expect("a path").join("reaped").exists()
+    }
+
+    fn events_of(store: &SessionStore, id: &SessionId) -> Vec<servo_agent_sdk::EventPayload> {
+        store
+            .committed(id)
+            .expect("the log reads")
+            .into_iter()
+            .map(|event| event.payload)
+            .collect()
+    }
+
+    fn temp_store() -> (tempfile::TempDir, SessionStore) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        (dir, store)
+    }
+
+    /// A command a killed servo started a child from is settled with the child: the
+    /// child is a session of its own, so its commands are stopped, its turn is read
+    /// as the one that was running, and it is held until the resume has written
+    /// what it found.
+    #[test]
+    fn a_session_the_resumed_one_started_is_stopped_and_read() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+        leave(&store, &child, vec![Reaped::Stopped { pid: 4242 }]);
+
+        let mut recovery = Vec::new();
+        let below = settle_below(&store, &root, &mut recovery);
+
+        assert!(recovery.is_empty(), "{recovery:?}");
+        assert!(!below.unlisted);
+        let [node] = &below.nodes[..] else {
+            panic!("one session below it: {}", below.nodes.len());
+        };
+        assert_eq!(
+            node.summary(),
+            servo_agent_core::Descendant {
+                id: child,
+                interrupted: true,
+                reaped: vec![Reaped::Stopped { pid: 4242 }],
+                unsettled: false,
+                children: Vec::new(),
+            }
+        );
+        assert!(node.rewrite, "its own file may be rewritten");
+        assert!(node.open.is_some(), "it is held for the repair");
+    }
+
+    /// A session whose last turn finished left nothing running and was not what the
+    /// killed servo was waiting on.
+    #[test]
+    fn a_session_below_that_finished_its_turn_is_not_interrupted() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let child = logged(
+            &store,
+            Some(&root),
+            vec![
+                turn_started(),
+                servo_agent_sdk::EventPayload::TurnFinished {
+                    turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+                    reason: servo_agent_sdk::TurnReason::Completed,
+                    stopped_by: None,
+                },
+            ],
+        );
+        link(&store, &root, &child);
+
+        let below = settle_below(&store, &root, &mut Vec::new());
+
+        let [node] = &below.nodes[..] else {
+            panic!("one session below it");
+        };
+        assert!(!node.summary().interrupted);
+        assert!(node.summary().reaped.is_empty());
+    }
+
+    /// The tree is walked all the way down: a grandchild is a session with its own
+    /// `run/`, and the command it left running is the one still writing.
+    #[test]
+    fn the_sessions_below_a_child_are_settled_too() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+        let grandchild = logged(&store, Some(&child), vec![turn_started()]);
+        link(&store, &child, &grandchild);
+        leave(&store, &grandchild, vec![Reaped::Stopped { pid: 77 }]);
+
+        let below = settle_below(&store, &root, &mut Vec::new());
+
+        let [middle] = &below.nodes[..] else {
+            panic!("one session below the root");
+        };
+        let [bottom] = &middle.children[..] else {
+            panic!("one session below the child");
+        };
+        assert_eq!(bottom.id, grandchild);
+        assert_eq!(bottom.reaped, [Reaped::Stopped { pid: 77 }]);
+        assert!(bottom.interrupted);
+        assert_eq!(
+            middle.summary().children,
+            [bottom.summary()],
+            "what is below a session is what it is summarised with"
+        );
+    }
+
+    /// Whoever holds a session owns it, and everything it started: this resume
+    /// does not take it, says who has it, and cannot claim what it was running was
+    /// stopped. It does not look below it either.
+    #[test]
+    fn a_session_another_process_holds_is_unsettled_and_not_looked_below() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+        let grandchild = logged(&store, Some(&child), vec![turn_started()]);
+        link(&store, &child, &grandchild);
+        leave(&store, &grandchild, vec![Reaped::Stopped { pid: 77 }]);
+        let held = store.lock_only(&child).expect("another process holds it");
+
+        let mut recovery = Vec::new();
+        let below = settle_below(&store, &root, &mut recovery);
+        drop(held);
+
+        let [node] = &below.nodes[..] else {
+            panic!("it is still reported");
+        };
+        assert_eq!(
+            node.summary(),
+            servo_agent_core::Descendant {
+                id: child.clone(),
+                interrupted: false,
+                reaped: Vec::new(),
+                unsettled: true,
+                children: Vec::new(),
+            },
+            "held elsewhere is an outcome that cannot be confirmed"
+        );
+        assert!(node.open.is_none(), "there is nothing here to repair");
+        assert_eq!(recovery.len(), 1, "{recovery:?}");
+        assert!(
+            recovery[0].contains(child.as_str())
+                && recovery[0].contains("is held open")
+                && recovery[0].contains("its own work is settled there"),
+            "{recovery:?}"
+        );
+        assert!(
+            kept_pending(&store, &grandchild),
+            "what is below it was not touched"
+        );
+    }
+
+    /// A log can name a session below itself; a hand-edited one can name a session
+    /// above, and the walk ends rather than waiting on a lock this process holds.
+    #[test]
+    fn a_log_that_names_an_ancestor_does_not_loop() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+        link(&store, &child, &root);
+        link(&store, &child, &child);
+
+        let below = settle_below(&store, &root, &mut Vec::new());
+
+        let [node] = &below.nodes[..] else {
+            panic!("the child is found once");
+        };
+        assert_eq!(node.id, child);
+        assert!(node.children.is_empty(), "neither itself nor the root");
+        assert!(
+            !node.unsettled,
+            "a session already visited is not a lock held"
+        );
+    }
+
+    /// A session whose directory is gone has nothing left to settle, and that is
+    /// not a command that may still be running.
+    #[test]
+    fn a_session_that_is_gone_has_nothing_to_settle() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        link(
+            &store,
+            &root,
+            &SessionId::from("20260101-120000-gone".to_owned()),
+        );
+
+        let mut recovery = Vec::new();
+        let below = settle_below(&store, &root, &mut recovery);
+
+        assert!(below.nodes.is_empty());
+        assert!(!below.unlisted);
+        assert!(recovery.is_empty(), "{recovery:?}");
+    }
+
+    /// A child whose directory was made and never started ran nothing; it is not a
+    /// session, and nothing about the directory is deleted by passing through it.
+    #[test]
+    fn a_session_that_was_never_started_is_skipped_and_kept() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let unborn = SessionId::from("20260101-120000-unborn".to_owned());
+        fs::create_dir_all(store.dir(&unborn).expect("a path")).expect("a directory");
+        link(&store, &root, &unborn);
+
+        let mut recovery = Vec::new();
+        let below = settle_below(&store, &root, &mut recovery);
+
+        assert!(below.nodes.is_empty());
+        assert!(recovery.is_empty(), "{recovery:?}");
+        assert!(
+            store.dir(&unborn).expect("a path").is_dir(),
+            "a directory passed through is not one this took back"
+        );
+    }
+
+    /// A child whose log will not read cannot be repaired, but what was stopped
+    /// in it is still the resumed session's to say, and the file that remembers it
+    /// stays for a resume that can read the log.
+    #[test]
+    fn a_session_whose_log_cannot_be_read_still_reports_what_it_left_running() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+        let grandchild = logged(&store, Some(&child), vec![turn_started()]);
+        link(&store, &child, &grandchild);
+        leave(&store, &child, vec![Reaped::Stopped { pid: 5 }]);
+        leave(&store, &grandchild, vec![Reaped::Stopped { pid: 6 }]);
+        let log = store
+            .dir(&child)
+            .expect("a path")
+            .join(servo_agent_core::EVENTS_FILE);
+        let mut written = fs::read(&log).expect("the log");
+        written.extend_from_slice(b"{\"seq\":99,\"type\":\"not.an.event\"}\n");
+        fs::write(&log, written).expect("corrupt it");
+
+        let mut recovery = Vec::new();
+        let below = settle_below(&store, &root, &mut recovery);
+
+        let [node] = &below.nodes[..] else {
+            panic!("it is still reported");
+        };
+        assert_eq!(node.reaped, [Reaped::Stopped { pid: 5 }]);
+        assert!(node.unsettled, "its log could not be closed");
+        assert!(!node.interrupted, "it could not be read to say");
+        assert!(node.open.is_none());
+        assert_eq!(recovery.len(), 1, "{recovery:?}");
+        assert!(recovery[0].contains(child.as_str()), "{recovery:?}");
+        assert!(
+            kept_pending(&store, &child),
+            "its verdicts are not forgotten"
+        );
+        let [bottom] = &node.children[..] else {
+            panic!("what is below it is still found: a corrupt line hides no child");
+        };
+        assert_eq!(bottom.reaped, [Reaped::Stopped { pid: 6 }]);
+    }
+
+    /// Whoever settled a session holds it until the resume has written what it
+    /// found; a second resume in the meantime is told so.
+    #[test]
+    fn the_sessions_below_stay_locked_until_they_are_let_go() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+
+        let below = settle_below(&store, &root, &mut Vec::new());
+        assert!(matches!(
+            store.lock_only(&child),
+            Err(StoreError::SessionLocked { .. })
+        ));
+        drop(below);
+
+        assert!(store.lock_only(&child).is_ok(), "it is free once let go");
+    }
+
+    /// The log that names the children is how they are found, so one that cannot
+    /// be read leaves whatever they were running unaccounted for.
+    #[test]
+    fn a_log_that_cannot_name_its_children_leaves_them_unaccounted_for() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let log = store
+            .dir(&root)
+            .expect("a path")
+            .join(servo_agent_core::EVENTS_FILE);
+        fs::remove_file(&log).expect("remove the log");
+        fs::create_dir(&log).expect("a log that is a directory");
+
+        let mut recovery = Vec::new();
+        let below = settle_below(&store, &root, &mut recovery);
+
+        assert!(below.nodes.is_empty());
+        assert!(below.unlisted);
+        assert_eq!(recovery.len(), 1, "{recovery:?}");
+        assert!(recovery[0].contains(root.as_str()), "{recovery:?}");
+    }
+
+    /// An id comes out of a log file, and the line that names it is printed as it
+    /// is: one a hand-edited log filled with a terminal sequence is shown without it.
+    #[test]
+    fn a_session_id_in_a_line_the_pass_says_cannot_carry_a_terminal_escape() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        link(
+            &store,
+            &root,
+            &SessionId::from("a/\u{1b}]0;owned\u{7}b".to_owned()),
+        );
+
+        let mut recovery = Vec::new();
+        let below = settle_below(&store, &root, &mut recovery);
+
+        assert_eq!(
+            below.nodes.len(),
+            1,
+            "an id that cannot be opened is reported"
+        );
+        assert_eq!(recovery.len(), 1, "{recovery:?}");
+        assert!(!recovery[0].contains('\u{1b}'), "{:?}", recovery[0]);
+        assert!(!recovery[0].contains('\u{7}'), "{:?}", recovery[0]);
+        assert!(recovery[0].contains("could not be opened"), "{recovery:?}");
+    }
+
+    /// A line the pass could not act on names the session it is about, because the
+    /// person has to find it to look.
+    #[test]
+    fn what_could_not_be_settled_in_a_session_below_names_that_session() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+        let run = store
+            .dir(&child)
+            .expect("a path")
+            .join(servo_agent_core::RUN_DIR);
+        fs::create_dir_all(&run).expect("the run directory");
+        fs::write(run.join("5000-0.guard"), b"not a record\n").expect("a record");
+
+        let mut recovery = Vec::new();
+        let below = settle_below(&store, &root, &mut recovery);
+
+        assert_eq!(recovery.len(), 1, "{recovery:?}");
+        assert!(
+            recovery[0].starts_with(&format!("session {}: ", child.as_str())),
+            "{recovery:?}"
+        );
+        assert!(recovery[0].contains("could not be parsed"), "{recovery:?}");
+        assert!(below.nodes[0].unsettled);
+    }
+
+    /// No session is nested deeper than a byte can say, so a log that names
+    /// sessions past that is one that was edited: it is not followed, and what is
+    /// below it is not claimed settled.
+    #[test]
+    fn a_tree_deeper_than_a_session_can_be_is_not_followed() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+
+        let mut recovery = Vec::new();
+        let below = super::walk(
+            &store,
+            &root,
+            super::DEEPEST + 1,
+            &mut std::collections::BTreeSet::new(),
+            &mut recovery,
+        );
+
+        assert!(below.nodes.is_empty(), "not followed");
+        assert!(below.unlisted, "not claimed settled");
+        assert_eq!(recovery.len(), 1, "{recovery:?}");
+        assert!(recovery[0].contains("255"), "{recovery:?}");
+    }
+
+    /// Once the resumed session has said what it found, the log of the session
+    /// below is closed the way a resume closes any log, and the file that kept its
+    /// verdicts is let go because the log now has them. The lock is released, and
+    /// the index it left says how it ended instead of reading `active` forever.
+    #[test]
+    fn the_log_of_a_session_below_is_closed_and_what_was_pending_is_forgotten() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+        leave(&store, &child, vec![Reaped::Stopped { pid: 4242 }]);
+
+        let below = settle_below(&store, &root, &mut Vec::new());
+        settle_descendants(below.nodes);
+
+        let events = events_of(&store, &child);
+        let [.., closed, recorded] = &events[..] else {
+            panic!("a closed turn and a record: {events:?}");
+        };
+        assert!(
+            matches!(
+                closed,
+                servo_agent_sdk::EventPayload::TurnFinished {
+                    reason: servo_agent_sdk::TurnReason::Interrupted,
+                    ..
+                }
+            ),
+            "{closed:?}"
+        );
+        assert!(
+            matches!(
+                recorded,
+                servo_agent_sdk::EventPayload::CommandReaped {
+                    pid: 4242,
+                    outcome: servo_agent_sdk::ReapOutcome::Stopped,
+                    session_id: None,
+                    ..
+                }
+            ),
+            "its own group is its own: {recorded:?}"
+        );
+        assert!(!kept_pending(&store, &child), "the log has it now");
+        assert!(store.lock_only(&child).is_ok(), "and the lock is let go");
+        let listed = store.list(Some("/work")).expect("a listing").entries;
+        let meta = listed.iter().find(|meta| meta.id == child).expect("listed");
+        assert_eq!(
+            meta.status,
+            servo_agent_sdk::SessionStatus::Interrupted,
+            "a repaired child does not list as active forever"
+        );
+    }
+
+    /// A file that could not be read may hold the only account of a group still
+    /// running, so it is not this run's to remove, whatever the log now says.
+    #[test]
+    fn a_file_that_could_not_be_rewritten_is_kept_when_the_log_is_closed() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+        let pending = store.dir(&child).expect("a path").join("reaped");
+        fs::write(&pending, b"not an outcome list").expect("a file nothing can read");
+
+        let below = settle_below(&store, &root, &mut Vec::new());
+        assert!(!below.nodes[0].rewrite);
+        assert!(below.nodes[0].unsettled);
+        settle_descendants(below.nodes);
+
+        assert_eq!(fs::read(&pending).expect("kept"), b"not an outcome list");
+        let events = events_of(&store, &child);
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, servo_agent_sdk::EventPayload::TurnFinished { .. })),
+            "the turn is still closed: {events:?}"
+        );
+    }
+
+    /// A log that cannot take the repair is left as it was, open turn and
+    /// verdicts and all, so a later resume of the session above settles it again.
+    #[test]
+    fn a_log_that_could_not_be_written_keeps_its_turn_open_and_its_verdicts() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+        leave(&store, &child, vec![Reaped::Stopped { pid: 4242 }]);
+        let log = store
+            .dir(&child)
+            .expect("a path")
+            .join(servo_agent_core::EVENTS_FILE);
+        let before = fs::read(&log).expect("the log");
+
+        let below = settle_below(&store, &root, &mut Vec::new());
+        fs::set_permissions(&log, std::os::unix::fs::PermissionsExt::from_mode(0o400))
+            .expect("a log that takes no append");
+        settle_descendants(below.nodes);
+        fs::set_permissions(&log, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .expect("restore the log");
+
+        assert_eq!(fs::read(&log).expect("the log"), before, "nothing landed");
+        assert!(
+            kept_pending(&store, &child),
+            "so the verdicts are still owed"
+        );
+
+        // The next resume finds the same thing and finishes the job.
+        let again = settle_below(&store, &root, &mut Vec::new());
+        assert_eq!(again.nodes[0].reaped, [Reaped::Stopped { pid: 4242 }]);
+        assert!(again.nodes[0].interrupted);
+        settle_descendants(again.nodes);
+        assert!(!kept_pending(&store, &child));
+    }
+
+    /// A level is written before the one below it is forgotten: a crash between
+    /// them repeats a line on the next resume and loses none. A parent that could
+    /// not be written leaves its children alone, so what they left is not forgotten
+    /// by a session whose own log never took it.
+    #[test]
+    fn the_sessions_below_a_log_that_could_not_be_written_are_left_for_the_next_resume() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+        let grandchild = logged(&store, Some(&child), vec![turn_started()]);
+        link(&store, &child, &grandchild);
+        leave(&store, &grandchild, vec![Reaped::Stopped { pid: 77 }]);
+        let log = store
+            .dir(&child)
+            .expect("a path")
+            .join(servo_agent_core::EVENTS_FILE);
+
+        let below = settle_below(&store, &root, &mut Vec::new());
+        fs::set_permissions(&log, std::os::unix::fs::PermissionsExt::from_mode(0o400))
+            .expect("a log that takes no append");
+        settle_descendants(below.nodes);
+        fs::set_permissions(&log, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .expect("restore the log");
+
+        assert!(
+            kept_pending(&store, &grandchild),
+            "the grandchild is not forgotten before the level above it is written"
+        );
+        assert!(
+            !events_of(&store, &grandchild)
+                .iter()
+                .any(|event| matches!(event, servo_agent_sdk::EventPayload::TurnFinished { .. })),
+            "and its turn is still open"
+        );
+
+        let again = settle_below(&store, &root, &mut Vec::new());
+        settle_descendants(again.nodes);
+        assert!(!kept_pending(&store, &grandchild));
+        let events = events_of(&store, &grandchild);
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                servo_agent_sdk::EventPayload::CommandReaped { pid: 77, .. }
+            )),
+            "the grandchild's verdict survived the crash between the levels: {events:?}"
+        );
+        assert!(
+            events_of(&store, &child)
+                .iter()
+                .any(|event| matches!(event, servo_agent_sdk::EventPayload::TurnFinished { .. })),
+            "and the level above it was written first"
+        );
+    }
+
+    /// What a resume settled is settled: the next one finds nothing open, nothing
+    /// pending, and writes nothing.
+    #[test]
+    fn a_second_pass_over_a_settled_tree_finds_nothing_and_writes_nothing() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+        leave(&store, &child, vec![Reaped::Stopped { pid: 4242 }]);
+        settle_descendants(settle_below(&store, &root, &mut Vec::new()).nodes);
+        let settled = events_of(&store, &child);
+
+        let again = settle_below(&store, &root, &mut Vec::new());
+        let [node] = &again.nodes[..] else {
+            panic!("the child is still below the root");
+        };
+        assert!(!node.interrupted);
+        assert!(node.reaped.is_empty());
+        assert!(!node.unsettled);
+        settle_descendants(again.nodes);
+
+        assert_eq!(
+            events_of(&store, &child),
+            settled,
+            "nothing more was written"
+        );
+    }
+
+    /// A session another process holds is not repaired by this resume, whatever
+    /// else is going on around it.
+    #[test]
+    fn a_session_that_could_not_be_taken_is_not_repaired() {
+        let (_dir, store) = temp_store();
+        let root = logged(&store, None, Vec::new());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+        let before = events_of(&store, &child);
+        let held = store.lock_only(&child).expect("another process holds it");
+
+        let below = settle_below(&store, &root, &mut Vec::new());
+        settle_descendants(below.nodes);
+        drop(held);
+
+        assert_eq!(events_of(&store, &child), before);
+    }
+
+    /// The log of a session a delegated child's command was running inside, as a
+    /// killed servo left it: a turn open in a bash call whose shim had asked the
+    /// session to run `delegate`.
+    fn killed_inside_delegate() -> Vec<servo_agent_sdk::EventPayload> {
+        use servo_agent_sdk::{BlobRef, CallId, EventPayload, FinishReason, MsgId, ReqId};
+        vec![
+            EventPayload::UserMessage {
+                msg_id: MsgId::from("msg_1"),
+                content: Vec::new(),
+            },
+            turn_started(),
+            EventPayload::ModelResponse {
+                req_id: ReqId::from("req_2"),
+                msg_id: MsgId::from("msg_3"),
+                reasoning: None,
+                text: String::new(),
+                tool_calls: vec![servo_agent_sdk::ToolCall {
+                    call_id: CallId::from("call_a"),
+                    name: "bash".to_owned(),
+                    arguments_raw: r#"{"command":"delegate it","description":"ask"}"#.to_owned(),
+                }],
+                finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
+                usage: servo_agent_sdk::Usage::default(),
+                latency_ms: 5,
+                thought_ms: None,
+                raw_blob: BlobRef::new("sha256:raw"),
+                interrupted: false,
+            },
+            EventPayload::ToolStarted {
+                call_id: CallId::from("call_a"),
+                description: "ask".to_owned(),
+                command: "delegate it".to_owned(),
+                timeout_s: 30,
+                shell: None,
+            },
+            EventPayload::CommandInvoked {
+                call_id: Some(CallId::from("call_a")),
+                invocation_id: servo_agent_sdk::InvocationId::from("inv_1"),
+                name: "delegate".to_owned(),
+                argv: Vec::new(),
+            },
+        ]
+    }
+
+    /// A resume of a session a kill left inside `delegate`, end to end through the
+    /// assembly: the session above says what the one below left, in its own log and
+    /// in the result of the call that was waiting on it, and then the session below
+    /// is closed.
+    #[tokio::test]
+    async fn a_resume_records_and_then_closes_the_sessions_it_settled() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (store, root) = stored(dir.path()).await;
+        appended(&store, &root, killed_inside_delegate());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+        leave(&store, &child, vec![Reaped::Stopped { pid: 4242 }]);
+        let locked = store.lock_only(&root).expect("the lock");
+        let below = settle_below(&store, &root, &mut Vec::new());
+        let (open, _) = scan(locked).unwrap_or_else(|error| panic!("{}", error.into_fail()));
+
+        let built = build(Request {
+            resuming: true,
+            descendants: below.nodes,
+            ..request(&store, prepared(dir.path()), Arc::new(open))
+        })
+        .await
+        .expect("a resumed session");
+        drop(built);
+        settle().await;
+
+        let above = events_of(&store, &root);
+        let reaped = above
+            .iter()
+            .position(|event| {
+                matches!(
+                    event,
+                    servo_agent_sdk::EventPayload::CommandReaped {
+                        pid: 4242,
+                        session_id: Some(session),
+                        ..
+                    } if *session == child
+                )
+            })
+            .unwrap_or_else(|| panic!("the group is named against the child: {above:?}"));
+        let resumed = above
+            .iter()
+            .position(|event| matches!(event, servo_agent_sdk::EventPayload::SessionResumed { .. }))
+            .expect("the resume is recorded");
+        assert!(resumed < reaped, "after the resume, as a session's own are");
+        let note = above
+            .iter()
+            .find_map(|event| match event {
+                servo_agent_sdk::EventPayload::ToolFinished { output_inline, .. } => {
+                    Some(output_inline.clone())
+                }
+                _ => None,
+            })
+            .expect("the call that was waiting is answered");
+        assert!(
+            note.contains(&format!("waiting on session {}", child.as_str()))
+                && note.contains("was stopped"),
+            "{note}"
+        );
+
+        assert!(
+            events_of(&store, &child)
+                .iter()
+                .any(|event| matches!(event, servo_agent_sdk::EventPayload::TurnFinished { .. })),
+            "the session below is closed after it"
+        );
+        assert!(!kept_pending(&store, &child));
+    }
+
+    /// The session above is written first, and a log that would not take it is
+    /// the reason the ones below are left exactly as they were: the verdicts in
+    /// their files are the only other account of it.
+    #[tokio::test]
+    async fn a_resume_whose_own_log_fails_leaves_the_sessions_below_for_the_next() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (store, root) = stored(dir.path()).await;
+        appended(&store, &root, killed_inside_delegate());
+        let child = logged(&store, Some(&root), vec![turn_started()]);
+        link(&store, &root, &child);
+        leave(&store, &child, vec![Reaped::Stopped { pid: 4242 }]);
+        let before = events_of(&store, &child);
+        let locked = store.lock_only(&root).expect("the lock");
+        let below = settle_below(&store, &root, &mut Vec::new());
+        let (open, _) = scan(locked).unwrap_or_else(|error| panic!("{}", error.into_fail()));
+        let log = open.dir().join(servo_agent_core::EVENTS_FILE);
+        fs::set_permissions(&log, std::os::unix::fs::PermissionsExt::from_mode(0o400))
+            .expect("a log that takes no append");
+
+        let built = build(Request {
+            resuming: true,
+            descendants: below.nodes,
+            ..request(&store, prepared(dir.path()), Arc::new(open))
+        })
+        .await
+        .expect("a session is built even when its log is not writable");
+        assert!(built.session.log_failure().is_some(), "the log refused");
+        drop(built);
+        settle().await;
+        fs::set_permissions(&log, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .expect("restore the log");
+
+        assert_eq!(
+            events_of(&store, &child),
+            before,
+            "the session below is not touched before the one above it is written"
+        );
+        assert!(kept_pending(&store, &child));
     }
 
     /// A fresh session gets a stored prompt but no log: a session that has not
