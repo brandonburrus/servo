@@ -90,6 +90,7 @@ static PROVIDER: Node = Node::Object(&[
                 Node::Object(&[("reasoning", Node::Object(&[("efforts", Node::Strings)]))]),
             ),
             ("default_reasoning_effort", Node::String),
+            ("context_window", Node::Integer),
         ])),
     ),
 ]);
@@ -301,7 +302,11 @@ fn check_project_security(
                         if let Some(models) = provider.get("models").and_then(Value::as_object) {
                             for (id, profile) in models {
                                 if let Some(profile) = profile.as_object() {
-                                    for key in ["capabilities", "default_reasoning_effort"] {
+                                    for key in [
+                                        "capabilities",
+                                        "default_reasoning_effort",
+                                        "context_window",
+                                    ] {
                                         if profile.contains_key(key) {
                                             return Err(user_only_error(
                                                 source,

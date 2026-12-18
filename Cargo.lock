@@ -2922,6 +2922,7 @@ version = "0.4.0"
 dependencies = [
  "async-trait",
  "futures",
+ "insta",
  "serde_json",
  "servo-agent-core",
  "servo-agent-sdk",

@@ -15,7 +15,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    ChildKind, EventPayload, Message, SessionId, SessionSnapshot, TurnId, TurnReason,
+    ChildKind, ContextEdit, ContextInfo, EventPayload, Message, MsgId, SessionId, SessionSnapshot,
+    TurnId, TurnReason,
 };
 use servo_agent_sdk::{
     ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo, ReasoningInfo, Result,
@@ -320,6 +321,34 @@ impl ReasoningSelector {
     }
 }
 
+/// What a session says about its context, for the handle a command runs with.
+///
+/// The session that owns the transcript is blocked on the command while it runs,
+/// so the command cannot ask it: the session publishes into this cell instead,
+/// the way it does for the model and the reasoning effort. The edits are not
+/// here. The log holds them, and a handle reads them from its emitter.
+#[derive(Clone, Debug, Default)]
+pub struct SharedContext(Arc<Mutex<ContextInfo>>);
+
+impl SharedContext {
+    /// What the session last published.
+    #[must_use]
+    pub fn get(&self) -> ContextInfo {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Publish the context as it stands now.
+    pub fn set(&self, info: ContextInfo) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = info;
+    }
+}
+
 /// What a session is, where it runs, and what it can hand on to a child.
 #[derive(Clone, Debug)]
 pub struct Hosting {
@@ -336,6 +365,9 @@ pub struct Hosting {
     /// The reasoning effort the session uses now, shared with the session so a
     /// change is visible through the handle a surface drives.
     reasoning: ReasoningSelector,
+    /// What the session published about its context, shared with the session so a
+    /// command can read it and check an edit against it.
+    context: SharedContext,
     /// The record that names this session, shared with the session itself so a
     /// child spawned before the first turn writes it rather than leaving a log
     /// whose first record is `child.spawned`.
@@ -428,6 +460,7 @@ impl Hosting {
             commands: Arc::new(Mutex::new(Vec::new())),
             model: ModelSelector::new(""),
             reasoning: ReasoningSelector::new(ReasoningInfo::default()),
+            context: SharedContext::default(),
             identity: Identity::pending(),
             redaction: Arc::new(Mutex::new(RedactionBoundary::default())),
             posture: None,
@@ -506,6 +539,16 @@ impl Hosting {
     #[must_use]
     pub fn with_reasoning(mut self, reasoning: ReasoningSelector) -> Self {
         self.reasoning = reasoning;
+        self
+    }
+
+    /// The same session, reporting the context published to `context`.
+    ///
+    /// The session that owns it installs the same cell with
+    /// `Session::share_context`.
+    #[must_use]
+    pub fn with_context(mut self, context: SharedContext) -> Self {
+        self.context = context;
         self
     }
 
@@ -596,6 +639,39 @@ impl SessionHandle for CurrentSession {
             "session {} is running the command that asked",
             self.lineage.hosting.id
         )))
+    }
+
+    // Reading and editing the context are not driving the session: a command
+    // reads what the session published and commits an edit to the log, and the
+    // next request is the one that carries it. Neither waits for the turn.
+    async fn context(&self) -> Result<ContextInfo> {
+        let mut info = self.lineage.hosting.context.get();
+        info.edits = self.lineage.emitter.history().edits;
+        Ok(info)
+    }
+
+    async fn edit_context(&self, edit: ContextEdit) -> Result<()> {
+        let known: Vec<MsgId> = self
+            .lineage
+            .hosting
+            .context
+            .get()
+            .entries
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        edit.check(&known)?;
+        self.lineage.emitter.commit(EventPayload::ContextEdit {
+            op: edit.op,
+            msg_ids: edit.msg_ids,
+            text: edit.text,
+        });
+        match self.lineage.emitter.failure() {
+            Some(error) => Err(Error::Other(format!(
+                "the session log could not be written: {error}"
+            ))),
+            None => Ok(()),
+        }
     }
 
     // Driving is for the surface that owns the session. A command runs inside the
@@ -866,6 +942,9 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
                     commands: Arc::new(Mutex::new(commands)),
                     model,
                     reasoning,
+                    // The plugin drives a child with asks and never edits its
+                    // context through this handle, so nothing publishes here.
+                    context: SharedContext::default(),
                     identity,
                     redaction: Arc::new(Mutex::new(lineage.hosting.redaction())),
                     posture: None,
@@ -1423,6 +1502,7 @@ mod tests {
             reasoning: crate::config::ReasoningProfile {
                 supported: levels(&["low", "medium", "high"]),
                 default: Some(ReasoningEffort::parse("medium").expect("a valid level")),
+                ..Default::default()
             },
         });
         let parent_reasoning =
@@ -2380,6 +2460,146 @@ mod tests {
                 "{refusal}"
             );
         }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// What a session publishes about its context: two messages and a request that
+    /// used 900 of 8000 tokens.
+    fn published_context() -> servo_agent_sdk::ContextInfo {
+        servo_agent_sdk::ContextInfo {
+            entries: vec![
+                servo_agent_sdk::ContextEntry {
+                    id: "msg_1".into(),
+                    role: "user",
+                    bytes: 12,
+                },
+                servo_agent_sdk::ContextEntry {
+                    id: "msg_2".into(),
+                    role: "assistant",
+                    bytes: 40,
+                },
+            ],
+            last_input_tokens: Some(900),
+            limit: Some(8000),
+            edits: Vec::new(),
+        }
+    }
+
+    /// A handle inside a command reports the context its session published and
+    /// the edits the log holds, which a `snapshot` it is refused cannot give.
+    #[tokio::test]
+    async fn a_handle_inside_a_command_reports_its_context_and_the_edits_so_far() {
+        let dir = tempdir("child-context");
+        let shared = super::SharedContext::default();
+        shared.set(published_context());
+        let current = CurrentSession {
+            lineage: Lineage {
+                hosting: Hosting::new("sess_parent".into(), 0, &dir)
+                    .with_identity(Identity::created())
+                    .with_context(shared),
+                ..lineage(&dir)
+            },
+        };
+
+        let before = current.context().await.expect("the context is readable");
+        assert_eq!(before.entries.len(), 2);
+        assert_eq!(before.last_input_tokens, Some(900));
+        assert_eq!(before.limit, Some(8000));
+        assert!(before.edits.is_empty());
+
+        current
+            .edit_context(servo_agent_sdk::ContextEdit::pin(vec!["msg_1".into()]))
+            .await
+            .expect("a held message can be pinned");
+        let after = current.context().await.expect("the context is readable");
+        assert_eq!(
+            after.edits,
+            [servo_agent_sdk::ContextEdit::pin(vec!["msg_1".into()])]
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// An edit is refused where it is made, so the log never holds one that could
+    /// not do what it says, and a refusal commits nothing.
+    #[tokio::test]
+    async fn an_edit_the_session_cannot_honour_is_refused_and_commits_nothing() {
+        let dir = tempdir("child-context-refused");
+        let shared = super::SharedContext::default();
+        shared.set(published_context());
+        let current = CurrentSession {
+            lineage: Lineage {
+                hosting: Hosting::new("sess_parent".into(), 0, &dir)
+                    .with_identity(Identity::created())
+                    .with_context(shared),
+                ..lineage(&dir)
+            },
+        };
+
+        for edit in [
+            servo_agent_sdk::ContextEdit::drop_messages(vec!["msg_9".into()]),
+            servo_agent_sdk::ContextEdit::drop_messages(Vec::new()),
+            servo_agent_sdk::ContextEdit::summarize(vec!["msg_1".into()], " "),
+        ] {
+            let refused = current.edit_context(edit).await.unwrap_err();
+            assert!(
+                matches!(refused, servo_agent_sdk::Error::Invalid(_)),
+                "{refused:?}"
+            );
+        }
+        let held = current.context().await.expect("readable");
+        assert!(held.edits.is_empty(), "nothing was committed");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A log that cannot take the edit is an error to the caller, not a silent
+    /// success that leaves the model's view unchanged.
+    #[tokio::test]
+    async fn an_edit_the_log_cannot_take_is_an_error_not_a_silent_success() {
+        struct Full;
+        impl EventSink for Full {
+            fn write(&self, _: servo_agent_sdk::Event) -> std::io::Result<()> {
+                Err(std::io::Error::other("disk full"))
+            }
+        }
+        let dir = tempdir("child-context-full");
+        let shared = super::SharedContext::default();
+        shared.set(published_context());
+        let current = CurrentSession {
+            lineage: Lineage {
+                hosting: Hosting::new("sess_parent".into(), 0, &dir)
+                    .with_identity(Identity::created())
+                    .with_context(shared),
+                emitter: Emitter::new(std::sync::Arc::new(Full)),
+                ..lineage(&dir)
+            },
+        };
+
+        let failed = current
+            .edit_context(servo_agent_sdk::ContextEdit::pin(vec!["msg_1".into()]))
+            .await
+            .unwrap_err();
+        assert!(failed.to_string().contains("disk full"), "{failed}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A child has no context of its own to show or edit through its handle: the
+    /// plugin that started it drives it with asks.
+    #[tokio::test]
+    async fn a_child_handle_neither_reports_nor_edits_its_context() {
+        let dir = tempdir("child-context-none");
+        let (asks, _kept) = tokio::sync::mpsc::unbounded_channel();
+        let child = ChildSession {
+            lineage: lineage(&dir),
+            asks,
+        };
+
+        assert!(child.context().await.is_err());
+        assert!(
+            child
+                .edit_context(servo_agent_sdk::ContextEdit::pin(vec!["msg_1".into()]))
+                .await
+                .is_err()
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -263,6 +263,18 @@ impl SessionHandle for Driven {
         Ok(self.fanout.subscribe(since))
     }
 
+    // Through the hosted handle, not the mailbox: the session's task owns the
+    // transcript while a turn runs, and the context a command reads is what the
+    // session published for exactly that reason. A frontend asking while idle
+    // reads the same cell, and an edit is a record in the log either way.
+    async fn context(&self) -> Result<servo_agent_sdk::ContextInfo> {
+        self.hosted.context().await
+    }
+
+    async fn edit_context(&self, edit: servo_agent_sdk::ContextEdit) -> Result<()> {
+        self.hosted.edit_context(edit).await
+    }
+
     async fn snapshot(&self) -> Result<SessionSnapshot> {
         // From the events already written rather than from the session itself,
         // which the turn that is running owns for as long as it runs.
@@ -1271,6 +1283,75 @@ mod tests {
         );
     }
 
+    /// A host that builds no child: a context read or edit starts none.
+    struct NoChildren;
+
+    #[async_trait]
+    impl crate::child::ChildHost for NoChildren {
+        async fn build(
+            self: Arc<Self>,
+            _request: crate::child::ChildRequest<'_>,
+        ) -> Result<crate::session::Session> {
+            Err(Error::Other("no child here".to_owned()))
+        }
+    }
+
+    /// A frontend's handle reads and edits the context through the session's own
+    /// handle, so the one slash command that compacts needs nothing a command does
+    /// not have; before the session holds a message there is nothing to name.
+    #[tokio::test]
+    async fn a_frontend_reads_and_edits_the_context_of_the_session_it_drives() {
+        let id = SessionId::from("01J0000000000000000000000A");
+        let shared = crate::child::SharedContext::default();
+        let emitter = crate::events::Emitter::new(Arc::new(DiscardEvents));
+        let hosted = crate::child::CurrentSession::handle(
+            crate::child::Hosting::new(id, 0, "/work").with_context(shared.clone()),
+            Arc::new(NoChildren),
+            emitter,
+            crate::child::Children::new(),
+        );
+        let (calls, _mailbox) = mpsc::unbounded_channel();
+        let driven = Driven {
+            hosted,
+            calls,
+            fanout: Fanout::new(
+                Arc::new(DiscardEvents),
+                Arc::new(DiscardEvents),
+                8,
+                Vec::new(),
+            ),
+            idle: Arc::new(Idle::default()),
+        };
+
+        assert!(
+            driven.context().await.expect("readable").entries.is_empty(),
+            "a session with no message has none to name"
+        );
+        assert!(
+            driven
+                .edit_context(servo_agent_sdk::ContextEdit::pin(vec!["msg_1".into()]))
+                .await
+                .is_err(),
+            "so a pin of one is refused"
+        );
+
+        shared.set(servo_agent_sdk::ContextInfo {
+            entries: vec![servo_agent_sdk::ContextEntry {
+                id: "msg_1".into(),
+                role: "user",
+                bytes: 5,
+            }],
+            ..Default::default()
+        });
+        driven
+            .edit_context(servo_agent_sdk::ContextEdit::pin(vec!["msg_1".into()]))
+            .await
+            .expect("a held message can be pinned");
+        let info = driven.context().await.expect("readable");
+        assert_eq!(info.entries.len(), 1);
+        assert_eq!(info.edits.len(), 1, "the edit is the log's");
+    }
+
     /// A command cannot interrupt the session it runs inside either: the turn it
     /// would cancel is the one waiting for it to return.
     #[tokio::test]
@@ -1527,6 +1608,7 @@ mod tests {
             let profile = crate::config::ReasoningProfile {
                 supported: vec![high.clone()],
                 default: None,
+                ..Default::default()
             };
             let provider = Scripted::new([Reply::Answers]);
             let driven = driven_with_reasoning(

@@ -1,0 +1,19 @@
+---
+source: testing/testkit/tests/context.rs
+expression: "texts(&replayed).join(\"\\n---\\n\")"
+---
+first question
+---
+[summary of earlier context]
+greetings were exchanged
+---
+second question
+---
+[calls] 
+---
+[tool] exit=0 0.0s
+hi
+---
+second answer
+---
+third question

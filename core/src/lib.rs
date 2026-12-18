@@ -42,7 +42,7 @@ mod trust;
 pub use actor::{Closer, Started, start};
 pub use child::{
     ChildHost, ChildRequest, ChildSession, Children, CurrentSession, Hosting, ModelSelector,
-    ReasoningSelector, commands_from, granted_from,
+    ReasoningSelector, SharedContext, commands_from, granted_from,
 };
 pub use clock::{rfc3339_millis, today};
 pub use config::{

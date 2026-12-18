@@ -156,6 +156,11 @@ impl HookChain {
         }
     }
 
+    /// Tell every plugin's context the window of the model the session asks now.
+    pub fn set_context_window(&self, tokens: Option<u64>) {
+        self.state.set_context_window(tokens);
+    }
+
     /// The session's plugin state, so a test can ask what a hook left behind.
     #[cfg(test)]
     pub(crate) fn state(&self) -> &SessionState {
