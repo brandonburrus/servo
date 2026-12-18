@@ -2485,11 +2485,17 @@ mod tests {
             .await
             .expect("the child starts");
         give_up_on(&*spawned.session, "hang: second").await;
-        spawned
-            .session
-            .ask("third")
-            .await
-            .expect("the child answers once the dropped turn is over");
+        // A turn nobody stopped never ends, and the ask queued behind it would wait
+        // for it for as long as the test is allowed to run.
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            spawned.session.ask("third"),
+        )
+        .await
+        .expect(
+            "the child never answered the next ask: the turn of the dropped ask is still running",
+        )
+        .expect("the child answers once the dropped turn is over");
 
         let payloads = record.payloads();
         let started = payloads
