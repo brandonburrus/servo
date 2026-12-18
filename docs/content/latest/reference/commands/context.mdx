@@ -1,14 +1,14 @@
 ---
 title: context
-description: "Check how full the model's context window is, and drop, summarize, or pin messages in what the model is sent."
-order: 70
+description: "Check how full the context window is, and drop, summarize, or pin messages with context."
+order: 25
 ---
 
 `context` is the command the model runs, through `bash`, to manage its own
-context window. It is not a `servo` subcommand: it exists only inside a session,
-installed by the [context plugin](/reference/built-in-plugins/context/), and it
-appears in the command index the model reads. Run without a session hosting it,
-it exits 1 and says so.
+context window. Use it to see how full the window is and to trim what the model
+is sent. It is not a `servo` subcommand: the [context plugin](/reference/built-in-plugins/context/)
+installs it inside a session, and it appears in the command index the model reads.
+Run without a session hosting it, it exits 1 and says so.
 
 Nothing it does deletes anything. The session log keeps every message, each edit
 is one `context.edit` event, and an edit changes only what the model is sent from
@@ -24,13 +24,14 @@ context pin <id>...
 context unpin <id>...
 ```
 
-An `<id>` is one that `context usage` lists. `context --help` prints the synopsis
-with a line for each subcommand.
+Without a subcommand it reports usage, the same output as `context usage`. An
+`<id>` is one that `context usage` lists. `context --help` prints the synopsis with
+a line for each subcommand.
 
-## `usage`
+## `context usage`
 
-`context usage`, and a bare `context`, prints the input tokens the last request
-used against the model's window, then one row per message:
+Prints the input tokens the last request used against the model's window, then one
+row per message:
 
 ```text
 context: 900 of 8000 tokens (11%)
@@ -40,7 +41,8 @@ messages:
 ```
 
 Each row is the message's id, its role, its size in bytes, and `pinned` or
-`out of view` when an edit applies to it. A message with no edit has neither.
+`out of view` when an edit applies to it. A message with no edit has neither. A
+session with no messages prints `messages: none`.
 
 The first line depends on what is known:
 
@@ -51,31 +53,39 @@ The first line depends on what is known:
 | No reply yet | `context: window 8000 tokens; no reply has reported its usage yet` |
 | Neither known | `context: usage unknown: no reply has reported it and the model's window is not set` |
 
-A session with no messages prints `messages: none`. A resumed session reports no
-usage until its first reply lands.
+A resumed session reports no usage until its first reply lands. A tool result has
+no id of its own: it is addressed through the assistant message that made the call,
+and that message's size includes its results.
 
-A tool result has no id of its own. It is addressed through the assistant message
-that made the call, and that message's size includes its results.
+## `context drop <id>...`
 
-## Editing
+Leaves the messages out of what the model is sent and prints
+`dropped <ids>: the model no longer sees them; the log keeps them`. Dropping the
+assistant message that made a tool call takes its results with it, so the model is
+never sent a result without its call.
 
-| Command | Effect | Prints |
-|---|---|---|
-| `context drop <id>...` | Leaves the messages out of what the model is sent. | `dropped <ids>: the model no longer sees them; the log keeps them` |
-| `context summarize <id>... --text <summary>` | Leaves the messages out and shows the model one message with your summary where the first of them stood. `--text` is required, as `--text <summary>` or `--text=<summary>`. | `summarized <ids> into one summary the model sees in their place` |
-| `context pin <id>...` | Protects the messages from a later `drop` or `summarize`. | `pinned <ids>` |
-| `context unpin <id>...` | Withdraws a pin. | `unpinned <ids>` |
+## `context summarize <id>... --text <summary>`
 
-The summary appears to the model as a user message that starts
-`[summary of earlier context]`.
+Leaves the messages out and shows the model one message with your summary where
+the first of them stood, then prints
+`summarized <ids> into one summary the model sees in their place`. `--text` is
+required, as `--text <summary>` or `--text=<summary>`, and a blank summary is
+refused. The model sees the summary as a user message that starts
+`[summary of earlier context]`. A later summary over the same messages supersedes
+an earlier one.
 
-- Edits apply in the order they were made. A pin does not bring back a message an
-  earlier `drop` or `summarize` already removed.
-- A later summary over the same messages supersedes an earlier one.
-- Dropping or summarizing the assistant message that made a tool call takes its
-  results with it, so the model is never sent a result without its call.
+## `context pin <id>...` and `context unpin <id>...`
 
-## Refusals and exit codes
+`pin` protects messages from a later `drop` or `summarize` and prints
+`pinned <ids>`. `unpin` withdraws the pin and prints `unpinned <ids>`. Edits apply in
+the order they were made, so a pin does not bring back a message an earlier `drop`
+or `summarize` already removed.
+
+Naming a pinned message in `drop` or `summarize` is refused with
+``context: msg_2 is pinned; unpin it first with `context unpin msg_2` `` (using
+that message's own id).
+
+## Exit status
 
 | Exit | Meaning |
 |---|---|
@@ -83,30 +93,25 @@ The summary appears to the model as a user message that starts
 | `1` | A refusal, or no session is hosting the command. Nothing was changed. |
 | `2` | The call was malformed. The usage line is printed on stderr. |
 
-Exit 1 covers:
+A refusal covers an id the session does not hold, a pinned message named in `drop`
+or `summarize`, a blank summary, and an edit the session log could not record. A
+malformed call covers an unknown subcommand, a subcommand with no ids, `summarize`
+without `--text`, `--text` without a value, an option the subcommand does not take,
+and arguments after `usage`.
 
-- an id the session does not hold;
-- `drop` or `summarize` naming a pinned message, which prints
-  ``context: msg_2 is pinned; unpin it first with `context unpin msg_2` `` (with
-  that message's own id);
-- a summary with no text, or a blank one;
-- an edit the session log could not record.
+## Disabled plugin
 
-Exit 2 covers an unknown subcommand, a subcommand with no ids, `summarize` without
-`--text`, `--text` without a value, an option the subcommand does not take, and
-arguments after `usage`.
+With `context.disabled: true`, or in a build without the plugin, there is no
+`context` command, no meter, and no edit-applying policy, and the model is sent the
+whole transcript.
 
-## Related commands
+## Related
 
-- The [context meter](/reference/built-in-plugins/context/#the-meter) appends
-  `[context: used/limit]` to tool results, which is how the model knows when to
-  run `context usage`.
-- [`/compact`](/reference/slash-commands/compact/) summarizes the older
-  conversation in one step, using a summarizer model rather than text the model
-  wrote. It commits the same `context.edit` event.
-
-## See also
-
-- [Context plugin](/reference/built-in-plugins/context/)
-- [Commands](/reference/commands/)
+- [Context plugin](/reference/built-in-plugins/context/) and its
+  [meter](/reference/built-in-plugins/context/#the-meter), which appends
+  `[context: used/limit]` to tool results
+- [`/compact`](/reference/slash-commands/compact/), which summarizes the older
+  conversation in one step with a summarizer model and commits the same
+  `context.edit` event
+- [servo command](/reference/commands/)
 - [Servo Events](/reference/servo-events/)
