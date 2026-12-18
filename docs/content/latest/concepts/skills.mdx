@@ -1,0 +1,124 @@
+---
+title: Skills
+description: "What a skill is, how the model finds and loads one, how you run one yourself, and why project skills need trust."
+order: 25
+---
+
+A skill is a set of instructions for one kind of task, kept in a directory you
+can read and edit: how to review a diff the way your team does, how to cut a
+release, how to write a migration. The model does not carry them in every
+session. It carries a one-line description of each, and loads the full
+instructions only when a task calls for them.
+
+That split is the point. Putting every playbook in the prompt would spend your
+context on instructions the task never needed, and leaving them out would mean
+retyping them. A skill costs one line until it is used.
+
+## What a skill is
+
+A skill is a directory with a `SKILL.md` in it. The file opens with a name and
+a description, and the rest is plain Markdown the model follows:
+
+```markdown title=".agents/skills/review/SKILL.md"
+---
+name: review
+description: Review a diff for bugs and missing tests. Use when asked to review changes.
+---
+
+Read the diff first, then the tests that cover it. Report ...
+```
+
+The directory can also hold files the instructions point at, such as a
+`references/` folder or a `scripts/` folder. Servo follows the
+[Agent Skills specification](https://agentskills.io/specification), so a skill
+written for another agent works here without changes, and one written here
+works there. The [Skills plugin](/reference/built-in-plugins/skills/) reference
+has the exact rules for the name and the description.
+
+## How the model uses one
+
+1. **It reads the list.** The system prompt names each skill with its
+   description. A good description says what the skill does and when to reach
+   for it, because that line is all the model has to decide with.
+2. **It loads one when a task matches.** The model runs `skill load <name>`
+   through its `bash` tool, like any other command. Servo prints the skill's
+   instructions, then the path to its directory and the other files it carries.
+3. **It reads more only if it needs to.** A long skill is cut at 200 lines with
+   a note saying where the rest is, and the files beside it are listed, not
+   read. The model opens them when the instructions say to.
+
+Nothing here is special to Servo's loop. Loading a skill is a command, and
+what it returns is an ordinary tool result in the session, so you can read it
+in the transcript and in the session log like anything else the model did.
+
+## How you use one
+
+You can hand the model a skill yourself by typing its name as a slash command:
+
+```text
+/review the changes on this branch
+```
+
+Servo sends the skill's instructions, then what you typed after the name, as
+your next turn. The model starts the turn with the skill already loaded and
+your words as its task. Skills appear in `/help` alongside the other commands.
+
+`servo skill` shows what a session started in this directory would have, and
+prints a skill exactly as the model would be given it. That is the way to check
+a skill you just wrote before you rely on it.
+
+## Where skills come from
+
+Servo looks in two places. Your own skills live under your home directory and
+follow you into every project. A project's skills live inside its repository
+and go with the code. By default each place is the `skills` directory under
+`.servo`, `.agents`, `.claude`, `.pi`, `.codex`, `.gemini`, `.github`,
+`.copilot`, and `.cursor`, so a library built for one of those tools loads with
+no configuration. The `skills` block in your config changes either list.
+
+When two skills share a name, the project's wins over yours, and within each
+place the earlier directory wins. Servo never merges them or guesses: the one
+that lost is named by `servo skill ls`, so a skill that seems to be ignored has
+an explanation. A skill that breaks a rule of the specification is skipped and
+reported the same way.
+
+## Why project skills need trust
+
+A project skill is text from a repository, and the model is told to follow it.
+That is the same kind of power a project's config has, so it gets the same
+protection: Servo reads a project's skills only after you
+[trust the project](/docs/concepts/configuration-and-trust/#project-trust). Until
+then the session starts, tells you how many project skills it left alone and
+how to trust the project, and never opens the files.
+
+Your own skills do not need that step, and a skill cannot reach outside its own
+directory: one whose `SKILL.md` links to a file elsewhere is skipped.
+
+## Skills and instruction files
+
+A skill is for a task you do sometimes. A repository instruction file, such as
+an `AGENTS.md`, is for what is true of the project every time. If the model
+should know it before it has been asked to do anything, it belongs in the
+instructions. If it only matters when a particular job comes up, make it a
+skill and spend nothing the rest of the time.
+
+## What to expect
+
+- Which skills exist is decided when the session starts. Add, rename, or remove
+  one, then run `/reload` to see the change. Edits to the instructions of a
+  skill you already have show up the next time it is loaded; a changed
+  description needs `/reload`.
+- A session with no skills gets no skills block and no `skill` command, so
+  there is nothing to turn off if you do not use them.
+- Many skills with long descriptions make the prompt larger. The prompt-size
+  warning names the skills block when it is the cause.
+
+## Related
+
+- [Skills plugin](/reference/built-in-plugins/skills/) has the file format,
+  directory lists, and configuration.
+- [`servo skill`](/reference/commands/skill/) lists skills and prints one.
+- [Configuration](/docs/concepts/configuration-and-trust/) explains project
+  trust.
+- [Plugins](/docs/concepts/plugins/) explains how the `skills` plugin fits the
+  rest of Servo.

@@ -7,6 +7,7 @@ export const pageIcons: Record<string, IconName> = {
   'start/interactive-sessions': 'square-terminal',
   'concepts/sessions': 'message-square-code',
   'concepts/providers-and-models': 'graph-star',
+  'concepts/skills': 'scroll-text',
   'concepts/plugins': 'toy-brick',
   'concepts/context-files': 'files',
   'concepts/secrets': 'key-round',

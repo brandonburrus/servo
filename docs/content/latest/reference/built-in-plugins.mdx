@@ -56,17 +56,18 @@ Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` 
 |---|---|
 | [Core](/reference/built-in-plugins/core/) | Agent loop, built-in `bash` tool, `chat_completions` provider factory, `none` executor factory, `identity` context policy, prompt blocks |
 | [Headless](/reference/built-in-plugins/headless/) | Non-interactive frontend behind `servo run` |
+| [Skills](/reference/built-in-plugins/skills/) | Finds agent skills, lists them in the prompt, and adds the `skill` command and a slash command per skill |
 | [Context Files](/reference/built-in-plugins/context-files/) | `AGENTS.md` and relatives in the prompt, Cursor and Copilot rule files, nested files attached to command output |
 | [Secrets](/reference/built-in-plugins/secrets/) | Keychain secret store, provider key resolution, and redaction |
 | [Context](/reference/built-in-plugins/context/) | `context` command, `core.edits` context policy, and the tool-result meter |
 | [Compaction](/reference/built-in-plugins/compaction/) | `/compact`, the `compaction` context policy, and optional automatic summarizing of older turns |
 | [TUI](/reference/built-in-plugins/tui/) | Interactive terminal frontend, slash commands, display settings |
 | [Sandbox](/reference/built-in-plugins/sandbox/) | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection and one-run grants, `/sandbox` |
-| [Skills](/reference/built-in-plugins/skills/) | Finds agent skills, lists them in the prompt, and adds the `skill` command and a slash command per skill |
 
 ## Related
 
 - [Secrets concept](/docs/concepts/secrets/)
+- [Skills concept](/docs/concepts/skills/)
 - [Plugins concept](/docs/concepts/plugins/)
 - [Plugin SDK](/reference/plugin-sdk/)
 - [Configuration](/reference/configuration/)
