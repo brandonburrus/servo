@@ -429,7 +429,9 @@ pub enum StreamItem {
     Lagged { dropped: u64 },
 }
 pub type EventStream = BoxStream<'static, StreamItem>;
-pub struct TurnOutcome { pub turn_id: TurnId, pub reason: TurnReason, pub text: String }
+#[non_exhaustive]  // built with TurnOutcome::new(turn_id, reason, text).with_stopped_by(..), so a later field is not another break
+pub struct TurnOutcome { pub turn_id: TurnId, pub reason: TurnReason, pub text: String, pub stopped_by: Option<StoppedBy> }
+                    // stopped_by is the plugin that ended the turn and what it said; Some only when reason is Stopped
 pub enum Delivery {
     Steered(TurnId),   // into the running turn, committed at its next round boundary
     Queued(TurnId),    // a turn of its own: the session was idle, or the turn had decided its last reply

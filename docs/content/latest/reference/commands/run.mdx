@@ -57,12 +57,19 @@ plain answer stream stays empty. `model.error` and `command.reaped` also print a
 human line on stderr in JSON mode so a failure or a reaped command is not hidden
 inside the log, while stdout remains parseable JSONL.
 
+A turn stopped by a budget limit exits `4`, and `servo run` says why on stderr
+whatever `--quiet` or `--json` asks for: an `Error:` line with the limit that was
+reached, then a `Hint:` line saying to raise or remove it under `budgeting.limits`
+and resume the session with `servo run -r`. A turn another plugin stopped is
+not a failure and exits `0`.
+
 | Exit | Meaning |
 |---|---|
 | `0` | The turn completed. |
 | `1` | A model or tool failure. |
 | `2` | Usage or configuration problem. |
 | `3` | Interrupted (`Ctrl-C`). |
+| `4` | A budget limit stopped the turn. |
 
 ## Event JSON lines
 

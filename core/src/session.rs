@@ -263,9 +263,13 @@ pub struct SessionSettings {
 }
 
 /// How a turn ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Turn {
     pub reason: TurnReason,
+    /// The plugin that ended the turn and what it said. Set only when `reason` is
+    /// `Stopped`, as the `turn.finished` record is: every other ending has no
+    /// plugin behind it.
+    pub stopped_by: Option<StoppedBy>,
 }
 
 /// The counter a session numbers its turns and messages with.
@@ -1805,9 +1809,18 @@ impl Session {
     /// and who ended it is on the turn.
     fn stop_turn(&mut self, turn_id: &TurnId, verdict: &Verdict) -> Turn {
         self.turn_started(turn_id);
-        self.turn_finished(turn_id, TurnReason::Stopped, stopped_by(verdict));
+        self.finish_stopped(turn_id, verdict)
+    }
+
+    /// Close a turn a plugin ended, naming the plugin on the record and on the turn
+    /// the caller is handed: a surface that never reads the log still learns who
+    /// stopped it.
+    fn finish_stopped(&mut self, turn_id: &TurnId, verdict: &Verdict) -> Turn {
+        let stopped_by = stopped_by(verdict);
+        self.turn_finished(turn_id, TurnReason::Stopped, stopped_by.clone());
         Turn {
             reason: TurnReason::Stopped,
+            stopped_by,
         }
     }
 
@@ -1949,10 +1962,7 @@ impl Session {
             // before it. Steered input lands here and nowhere in between, so a
             // reply's calls are never split by words the model has not seen.
             if let Some(verdict) = self.deliver_steering(cancel).await {
-                self.turn_finished(&turn_id, TurnReason::Stopped, stopped_by(&verdict));
-                return Ok(Turn {
-                    reason: TurnReason::Stopped,
-                });
+                return Ok(self.finish_stopped(&turn_id, &verdict));
             }
 
             let reply = match self.round(&turn_id, cancel).await {
@@ -1972,6 +1982,7 @@ impl Session {
                     self.turn_finished(&turn_id, TurnReason::Interrupted, None);
                     return Ok(Turn {
                         reason: TurnReason::Interrupted,
+                        stopped_by: None,
                     });
                 }
                 Round::Failed {
@@ -2003,10 +2014,7 @@ impl Session {
                     // The input is already in the log, so the turn ends with a
                     // reason rather than vanishing: a plugin that caps requests says
                     // so on the turn whose request it refused.
-                    self.turn_finished(&turn_id, TurnReason::Stopped, stopped_by(&verdict));
-                    return Ok(Turn {
-                        reason: TurnReason::Stopped,
-                    });
+                    return Ok(self.finish_stopped(&turn_id, &verdict));
                 }
             };
 
@@ -2027,6 +2035,7 @@ impl Session {
                 self.turn_finished(&turn_id, TurnReason::Interrupted, None);
                 return Ok(Turn {
                     reason: TurnReason::Interrupted,
+                    stopped_by: None,
                 });
             }
 
@@ -2050,6 +2059,7 @@ impl Session {
                 self.turn_finished(&turn_id, TurnReason::Completed, None);
                 return Ok(Turn {
                     reason: TurnReason::Completed,
+                    stopped_by: None,
                 });
             }
 
@@ -2064,6 +2074,7 @@ impl Session {
                 self.turn_finished(&turn_id, TurnReason::Interrupted, None);
                 return Ok(Turn {
                     reason: TurnReason::Interrupted,
+                    stopped_by: None,
                 });
             }
         }
@@ -6837,6 +6848,10 @@ mod tests {
             .expect("the turn runs");
 
         assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        assert_eq!(
+            turn.stopped_by, None,
+            "no plugin ended a turn that finished"
+        );
         let results = committed_of(&keeps, on_result);
         let [
             servo_agent_sdk::EventPayload::ToolFinished {
@@ -7223,6 +7238,14 @@ mod tests {
             .expect("a stopped turn is not a failure");
 
         assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Stopped);
+        assert_eq!(
+            turn.stopped_by,
+            Some(servo_agent_sdk::StoppedBy {
+                plugin: "curfew".to_owned(),
+                reason: "quiet hours".to_owned(),
+            }),
+            "the turn a caller is handed says who ended it, as the log does"
+        );
         assert!(provider.asked().is_empty(), "the model was never asked");
         assert!(
             committed_of(&keeps, on_input).is_empty(),
@@ -7272,6 +7295,10 @@ mod tests {
             .expect("a stopped turn is not a failure");
 
         assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Stopped);
+        assert_eq!(
+            turn.stopped_by.as_ref().map(|who| who.plugin.as_str()),
+            Some("filter")
+        );
         assert!(provider.asked().is_empty(), "the model was never asked");
         assert!(
             committed_of(&keeps, on_input).is_empty(),
@@ -7304,6 +7331,14 @@ mod tests {
             .expect("a stopped turn is not a failure");
 
         assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Stopped);
+        assert_eq!(
+            turn.stopped_by,
+            Some(servo_agent_sdk::StoppedBy {
+                plugin: "budget".to_owned(),
+                reason: "out of budget".to_owned(),
+            }),
+            "a stop after the input was committed says who ended the turn too"
+        );
         assert_eq!(
             committed_of(&keeps, on_input).len(),
             1,
@@ -7359,6 +7394,7 @@ mod tests {
             .expect("an interrupted turn is not a failure");
 
         assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
+        assert_eq!(turn.stopped_by, None, "a cancel is no plugin's stop");
         assert_eq!(
             seen.lock().expect("no test poisons the lock").as_slice(),
             ["a whole thought"],
@@ -10040,6 +10076,11 @@ mod tests {
             .expect("a stopped turn is not a failure");
 
         assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Stopped);
+        assert_eq!(
+            turn.stopped_by.as_ref().map(|who| who.reason.as_str()),
+            Some("not allowed"),
+            "a stop at the round boundary says who ended the turn too"
+        );
         assert_eq!(
             said_by_the_person(&keeps),
             [("hello".to_owned(), false), ("fine".to_owned(), true)],

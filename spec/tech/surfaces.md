@@ -165,17 +165,18 @@ and eval exit codes.
   - A refused command ([executors](executors.md#escalation-on-denial)) is one `warning: sandbox denied:` line naming each refusal, then a line saying whether it is rerun, which `-q/--quiet` drops. `--approve never|always` overrides `permissions.approval.headless` for the run, and a headless run never waits on a prompt.
   - `--json` writes every event as JSON lines to stdout instead, for Harbor. A line in words — a failure, a warning, a command a killed process left behind — still goes to stderr, so every line on stdout parses.
   - At exit the writer is asked to finish within a second, and waits for room when the queue is full: a last event behind a reader that stopped must not be what the process dies holding.
-  - Exit codes: `0` completed, `1` error, `2` usage/config error, `3` interrupted. `4` is reserved for the budgeting plugin (`F12`).
+  - Exit codes: `0` completed, `1` error, `2` usage/config error, `3` interrupted, `4` a turn the `budgeting` plugin stopped at one of its limits ([budgeting](../adr/0025-publish-the-budgeting-plugin.md)). The code is keyed on the plugin id the turn names (`stopped_by.plugin`), not on the reason's text, and only on a turn that ended `stopped`; another plugin's stop exits `0`, because it ended the turn on purpose. A budget stop says why in words before the process exits: the `error:` line is the plugin's own reason (`budget reached: 2 of 2 requests`, or `budget cannot be checked: ...` when its log would not read, which fails closed) and the `hint:` names `budgeting.limits` and `servo run -r`, so the session can be resumed once the limit is raised or removed. Both lines are in words, so `-q` and `--json` keep them. A log or teardown failure on top of a `3` or a `4` keeps that code and says the failure; it raises only a clean `0` to `1`.
   - The task can be read from stdin with `-`.
 - **headless frontend** (also in `servo-agent`): what a build links when it has no terminal one.
   It opens a session through the manager, sends the task it was given, prints the answer, and
-  closes with the reason the turn ended: the same exit codes as `servo run`, so a build without a
-  TUI is scriptable in the same way. A resumed session takes the model it was asked for, or the
+  closes with the reason the turn ended: the same exit codes as `servo run` (one function answers for both, so they cannot drift), so a build without a
+  TUI is scriptable in the same way, a budget stop exiting `4` included. A resumed session takes the model it was asked for, or the
   one its log recorded. The model asked for reaches the manager with the resume rather than being
   switched after it, because the stored provider is chosen during the resume: a provider that has
   since been removed or lost its key would fail before a later switch could replace it. A turn
   that ends in an error says why before the resume line, since the exit code alone leaves nothing
-  to read. A resume that found no session says so; every other reason it failed — a session
+  to read; a turn the budget stopped does the same with its `error:` and `hint:` pair, since the exit
+  code alone does not say which limit it hit. A resume that found no session says so; every other reason it failed — a session
   another process holds, a config that would not load — is reported as it is, because
   "nothing to resume" would point at the wrong problem. The store's own refusals are where that
   distinction is drawn: an id that names no session, a directory that was made and never started,

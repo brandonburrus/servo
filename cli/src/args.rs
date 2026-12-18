@@ -1474,8 +1474,8 @@ Options:
                         permissions.approval.headless, else never)
 
 The answer goes on stdout and progress on stderr. Exits 0 when the turn
-completed, 1 on a model or tool failure, 2 on a usage or config problem, and 3
-when interrupted.
+completed, 1 on a model or tool failure, 2 on a usage or config problem, 3 when
+interrupted, and 4 when a budget limit stopped the turn.
 ";
 
 const SESSION_HELP: &str = "\
@@ -2978,6 +2978,29 @@ mod tests {
             assert!(!index.contains(flag), "root help mentions {flag}");
         }
         assert!(!index.contains("a small coding agent with one tool"));
+    }
+
+    /// A script reads the exit code before it reads anything else, so the help
+    /// names every one `run` can give, the budget's included.
+    #[test]
+    fn run_help_names_every_exit_code_a_run_can_give() {
+        let run = help(HelpTopic::Run, Access::Human);
+        let exits = run
+            .split_once("Exits ")
+            .map(|(_, exits)| exits.split_whitespace().collect::<Vec<_>>().join(" "))
+            .expect("run help says what it exits with");
+        for code in [
+            "0 when the turn completed",
+            "1 on a model or tool failure",
+            "2 on a usage or config problem",
+            "3 when interrupted",
+            "4 when a budget limit stopped the turn",
+        ] {
+            assert!(
+                exits.contains(code),
+                "run help is missing `{code}`: {exits}"
+            );
+        }
     }
 
     #[test]

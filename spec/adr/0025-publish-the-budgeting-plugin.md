@@ -66,6 +66,12 @@ prices and the model additively.
   that rewrite the request, so it measures what will be sent. Core already records
   `turn.finished { reason: stopped, stopped_by }` and the surfaces already say who
   stopped the turn.
+- **Exit 4:** a headless run whose turn ended `stopped` by the plugin id `budgeting`
+  exits `4` and says the reason and how to resume on stderr. The frontend learns who
+  stopped the turn from `stopped_by` on the turn it is handed (`Turn` in core, and
+  `TurnOutcome` in the SDK, which becomes `#[non_exhaustive]` so the next field is not
+  another break). The exit code keys on the plugin id and not on the reason's text,
+  which is prose and free to change; any other plugin's stop keeps exiting `0`.
 - **Fail closed:** a log that cannot be read stops the turn with the reason, rather
   than letting a spend cap lapse because its input was unreadable. A missing log is
   a session that has not started, and counts as nothing. A torn last line, which a
@@ -111,9 +117,8 @@ prices and the model additively.
   first hook of a session does a blocking file read, so the manifest asks for a
   longer hook timeout than the default. A hook that faults turns enforcement off
   for the rest of the session, recorded as `plugin.error`.
-- **Follow-ups:** A turn the plugin stops should end a headless run with exit code
-  `4`, and a trusted project may tighten but not loosen a budget. Both are later
-  commits of the same change.
+- **Follow-ups:** A trusted project may tighten but not loosen a budget, which is a
+  later commit of the same change.
 
 ## Revisit When
 

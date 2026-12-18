@@ -5,9 +5,11 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use servo_agent_core::TuiConfig;
-use servo_agent_core::{LockedDir, NewSession, Session, SinkError, StoreError, Turn};
+use servo_agent_core::{LockedDir, NewSession, Session, SinkError, StoreError};
+use servo_agent_plugin_budgeting::PLUGIN_ID;
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::Reaped;
+use servo_agent_sdk::StoppedBy;
 use servo_agent_sdk::{EndReason, Error};
 use servo_agent_sdk::{Message, TurnReason};
 use tokio_util::sync::CancellationToken;
@@ -188,12 +190,19 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
             if !json {
                 print_answer(&session, before, &sink);
             }
+            for line in stop_lines(turn.reason, turn.stopped_by.as_ref()) {
+                eprintln!("{line}");
+            }
             let reason = if turn.reason == TurnReason::Interrupted {
                 EndReason::Interrupted
             } else {
                 EndReason::Completed
             };
-            (exit_code(turn), reason, false)
+            (
+                exit_code(turn.reason, turn.stopped_by.as_ref()),
+                reason,
+                false,
+            )
         }
         Err(error) => {
             if sink.streamed() {
@@ -527,21 +536,58 @@ fn report_teardown_failure(
     if let Some(error) = stopping {
         eprintln!("{}", style::error(error));
     }
+    // A failure outranks only a clean exit. `max` leaves the more specific codes
+    // alone: an interrupt (3) or a budget stop (4) still says why the run ended,
+    // and the failure above is already on stderr for whoever reads it.
     if log_failure.is_some_and(|_| !named) || stopping.is_some() {
         return code.max(1);
     }
     code
 }
 
-fn exit_code(turn: Turn) -> u8 {
-    match turn.reason {
-        TurnReason::Completed => 0,
+/// The exit code a turn that ended `reason` earns.
+///
+/// `servo run` and the headless frontend both answer through this, so a script
+/// reads the same code from whichever surface a build has. A stop by the
+/// budgeting plugin is its own outcome, `4`: it is the one stop a person fixes by
+/// editing a limit and resuming, so a script has to tell it from a clean finish.
+/// Any other plugin's stop ended the turn on purpose and exits `0`.
+pub(crate) fn exit_code(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> u8 {
+    if budget_stop(reason, stopped_by).is_some() {
+        return 4;
+    }
+    match reason {
+        TurnReason::Completed | TurnReason::Stopped => 0,
         TurnReason::Interrupted => 3,
         TurnReason::Error => 1,
-        // A plugin stopping a turn on purpose is not a failure: it ended the turn
-        // and said why, and the reason is on the turn in the log.
-        TurnReason::Stopped => 0,
     }
+}
+
+/// What to say when the budget ended the turn: the plugin's own reason, and how to
+/// go on.
+///
+/// These are lines in words, so `-q` and `--json` do not drop them, as they do not
+/// drop a failed run's. The reason already says it is about the budget, so it is
+/// the line itself rather than something prefixed to it.
+pub(crate) fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> Vec<String> {
+    let Some(stop) = budget_stop(reason, stopped_by) else {
+        return Vec::new();
+    };
+    vec![
+        style::error(&stop.reason),
+        style::hint(
+            "raise or remove the limit under `budgeting.limits` in your config, then resume \
+             the session with `servo run -r`",
+        ),
+    ]
+}
+
+/// The stop the budgeting plugin made, when that is what ended the turn.
+///
+/// Keyed on the plugin's id and not on its prose, which is free to change. The id
+/// only counts on a stopped turn: no other ending has a plugin behind it.
+fn budget_stop(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> Option<&StoppedBy> {
+    stopped_by.filter(|stop| reason == TurnReason::Stopped && stop.plugin == PLUGIN_ID)
 }
 
 /// Turn the first Ctrl-C into a cancel and the second into a hard exit.
@@ -582,15 +628,16 @@ mod tests {
     use std::fs;
     use std::io;
 
-    use servo_agent_core::{BLOBS_DIR, NewSession, SessionStore, SinkError, TuiConfig, Turn};
-    use servo_agent_sdk::{CommandLevel, Error, Reaped};
+    use servo_agent_core::{BLOBS_DIR, NewSession, SessionStore, SinkError, TuiConfig};
+    use servo_agent_plugin_budgeting::PLUGIN_ID;
+    use servo_agent_sdk::{CommandLevel, Error, Reaped, StoppedBy};
 
     use crate::args::Task;
     use crate::assemble::store_prompt;
 
     use super::{
         Pending, StoreError, answer_since, command_level, exit_code, failure_lines, merge_verdict,
-        pending_outcomes, read_task, reconcile, report_teardown_failure, same_pid,
+        pending_outcomes, read_task, reconcile, report_teardown_failure, same_pid, stop_lines,
         torn_log_warning, turn_answer,
     };
     use servo_agent_sdk::{CallId, Message, TurnReason};
@@ -1078,21 +1125,28 @@ mod tests {
         );
     }
 
+    /// The budgeting plugin's stop, as it reads on a turn: the plugin id and a
+    /// reason, which is what the plugin writes to the log.
+    fn stopped_by(plugin: &str, reason: &str) -> StoppedBy {
+        StoppedBy {
+            plugin: plugin.to_owned(),
+            reason: reason.to_owned(),
+        }
+    }
+
     /// A turn that finished did what was asked, and a plugin that stopped one on
     /// purpose is not a failure either: it ended the turn and said why, and the
-    /// reason is on the turn in the log.
+    /// reason is on the turn in the log. Only the budget is a different outcome,
+    /// because a script that wants to resume after raising a limit needs to tell
+    /// it apart.
     #[test]
-    fn a_turn_that_finished_or_was_stopped_on_purpose_exits_clean() {
+    fn a_turn_that_finished_or_was_stopped_by_another_plugin_exits_clean() {
+        assert_eq!(exit_code(TurnReason::Completed, None), 0);
         assert_eq!(
-            exit_code(Turn {
-                reason: TurnReason::Completed,
-            }),
-            0
-        );
-        assert_eq!(
-            exit_code(Turn {
-                reason: TurnReason::Stopped,
-            }),
+            exit_code(
+                TurnReason::Stopped,
+                Some(&stopped_by("curfew", "quiet hours"))
+            ),
             0
         );
     }
@@ -1101,18 +1155,95 @@ mod tests {
     /// `servo run` tells them apart by the code rather than by its stderr.
     #[test]
     fn an_interrupted_turn_exits_three_and_a_failed_one_exits_one() {
-        assert_eq!(
-            exit_code(Turn {
-                reason: TurnReason::Interrupted,
-            }),
-            3
+        assert_eq!(exit_code(TurnReason::Interrupted, None), 3);
+        assert_eq!(exit_code(TurnReason::Error, None), 1);
+    }
+
+    /// A budget that ran out is reserved exit 4, so a script can tell "raise the
+    /// limit and resume" from a failure and from a clean finish.
+    #[test]
+    fn a_turn_the_budget_stopped_exits_four() {
+        let reached = stopped_by(PLUGIN_ID, "budget reached: 2 of 2 requests");
+        assert_eq!(exit_code(TurnReason::Stopped, Some(&reached)), 4);
+    }
+
+    /// A budget that could not be read at all stops the turn the same way, and it
+    /// is the same outcome to a script: nothing ran, and a person has to act.
+    #[test]
+    fn a_turn_the_budget_could_not_check_exits_four_too() {
+        let unreadable = stopped_by(
+            PLUGIN_ID,
+            "budget cannot be checked: could not read events.jsonl: denied",
         );
+        assert_eq!(exit_code(TurnReason::Stopped, Some(&unreadable)), 4);
+    }
+
+    /// The plugin's name on a turn that ended another way is no stop: only a turn
+    /// that ended `Stopped` is the plugin's doing.
+    #[test]
+    fn the_budgeting_name_only_means_something_on_a_stopped_turn() {
+        let budget = stopped_by(PLUGIN_ID, "budget reached: 2 of 2 requests");
+        assert_eq!(exit_code(TurnReason::Error, Some(&budget)), 1);
+        assert_eq!(exit_code(TurnReason::Interrupted, Some(&budget)), 3);
+        assert_eq!(exit_code(TurnReason::Completed, Some(&budget)), 0);
         assert_eq!(
-            exit_code(Turn {
-                reason: TurnReason::Error,
-            }),
-            1
+            exit_code(TurnReason::Stopped, None),
+            0,
+            "a stop that names no plugin is nobody's budget"
         );
+    }
+
+    /// A budget stop says what was reached and how to go on, in the block a failed
+    /// run ends with.
+    #[test]
+    fn a_budget_stop_says_what_was_reached_and_how_to_resume() {
+        let reached = stopped_by(PLUGIN_ID, "budget reached: 2 of 2 requests");
+        assert_eq!(
+            stop_lines(TurnReason::Stopped, Some(&reached)),
+            [
+                "Error: budget reached: 2 of 2 requests",
+                "Hint: raise or remove the limit under budgeting.limits in your config, then \
+                 resume the session with servo run -r",
+            ]
+        );
+    }
+
+    /// The plugin's reason already says it is about the budget, so the line is the
+    /// reason and not a second prefix on top of it.
+    #[test]
+    fn a_budget_that_could_not_be_checked_is_not_prefixed_twice() {
+        let unreadable = stopped_by(
+            PLUGIN_ID,
+            "budget cannot be checked: could not read events.jsonl: denied",
+        );
+        let lines = stop_lines(TurnReason::Stopped, Some(&unreadable));
+        assert_eq!(
+            lines[0],
+            "Error: budget cannot be checked: could not read events.jsonl: denied"
+        );
+        assert_eq!(lines.len(), 2, "{lines:?}");
+    }
+
+    /// Another plugin's stop, a finish, and a failure add nothing here: each has
+    /// its own account of itself, and a line about a budget would be a false one.
+    #[test]
+    fn nothing_but_a_budget_stop_adds_a_line() {
+        let other = stopped_by("curfew", "quiet hours");
+        assert!(stop_lines(TurnReason::Stopped, Some(&other)).is_empty());
+        assert!(stop_lines(TurnReason::Stopped, None).is_empty());
+        assert!(stop_lines(TurnReason::Completed, None).is_empty());
+        let budget = stopped_by(PLUGIN_ID, "budget reached: 2 of 2 requests");
+        assert!(stop_lines(TurnReason::Error, Some(&budget)).is_empty());
+    }
+
+    /// A log that could not be closed over a budget stop is still a budget stop:
+    /// the failure only outranks a run that would have exited 0.
+    #[test]
+    fn a_failure_on_top_of_a_budget_stop_keeps_the_four() {
+        let failure = SinkError::new(io::ErrorKind::StorageFull, "no space left on device");
+        assert_eq!(report_teardown_failure(Some(&failure), None, false, 4), 4);
+        let stopping = Error::Other("2 commands would not stop".to_owned());
+        assert_eq!(report_teardown_failure(None, Some(&stopping), false, 4), 4);
     }
 
     /// `run` with nothing to do names both ways to give it a task, rather than

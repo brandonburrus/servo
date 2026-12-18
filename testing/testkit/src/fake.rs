@@ -494,11 +494,7 @@ impl FakeSession {
             reason,
             stopped_by: None,
         });
-        let outcome = TurnOutcome {
-            turn_id: turn.id,
-            reason,
-            text,
-        };
+        let outcome = TurnOutcome::new(turn.id, reason, text);
         // Recorded under the queue lock, so a caller that found the queue
         // without this turn is certain to find its outcome too.
         Self::lock(&self.finished).insert(outcome.turn_id.clone(), outcome.clone());

@@ -1402,13 +1402,7 @@ mod tests {
         async fn wait_idle(&self) -> Result<TurnOutcome> {
             self.outcome.map_or_else(
                 || Err(Error::Invalid("no turn has ended here".into())),
-                |reason| {
-                    Ok(TurnOutcome {
-                        turn_id: TurnId::new("turn"),
-                        reason,
-                        text: String::new(),
-                    })
-                },
+                |reason| Ok(TurnOutcome::new(TurnId::new("turn"), reason, "")),
             )
         }
 

@@ -274,7 +274,11 @@ provider keeps that provider's own endpoint and key. If the future `spawn` retur
 dropped before the first turn answers, the turn is interrupted rather than run to the
 end for nobody.
 
-`TurnOutcome` returns `turn_id`, `reason` (`TurnReason`), and final `text`.
+`TurnOutcome` returns `turn_id`, `reason` (`TurnReason`), final `text`, and
+`stopped_by`, the plugin that ended the turn and the reason it gave, which is set
+only when `reason` is `Stopped`. Build one with `TurnOutcome::new(turn_id, reason,
+text)` and `with_stopped_by(StoppedBy)`: the struct is `#[non_exhaustive]`, so a
+literal does not compile outside the SDK.
 `EndReason` is `Completed`, `Interrupted`, or `Error`.
 
 ## Related

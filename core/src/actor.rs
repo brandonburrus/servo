@@ -828,8 +828,8 @@ async fn run(
             answer: None,
         });
     }
-    let reason = match &outcome {
-        Ok(ran) => ran.reason,
+    let (reason, stopped_by) = match &outcome {
+        Ok(ran) => (ran.reason, ran.stopped_by.clone()),
         Err(error) => {
             // A model failure is committed as `model.error` before it gets here,
             // but a turn can fail without one -- a reply whose raw bytes could not
@@ -841,7 +841,7 @@ async fn run(
                     code: "turn.failed".to_owned(),
                     message: error.to_string(),
                 });
-            TurnReason::Error
+            (TurnReason::Error, None)
         }
     };
     // A close that arrived while this turn ran ends the session instead of running
@@ -854,10 +854,10 @@ async fn run(
         idle.end();
     }
     let said = answer_since(&session.messages(), before);
-    idle.finish(Some(TurnOutcome {
-        turn_id: turn,
-        reason,
-        text: said.clone().unwrap_or_default(),
+    let finished = TurnOutcome::new(turn, reason, said.clone().unwrap_or_default());
+    idle.finish(Some(match stopped_by {
+        Some(stopped_by) => finished.with_stopped_by(stopped_by),
+        None => finished,
     }));
     // Answered whatever the turn made of itself, and answered after the count was
     // released: a caller that asked is told the turn's answer the same way the
@@ -1178,11 +1178,11 @@ mod tests {
             async move { idle.wait(&id).await }
         });
         tokio::task::yield_now().await;
-        idle.finish(Some(TurnOutcome {
-            turn_id: TurnId::from("01J0000000000000000000001A"),
-            reason: TurnReason::Completed,
-            text: String::new(),
-        }));
+        idle.finish(Some(TurnOutcome::new(
+            TurnId::from("01J0000000000000000000001A"),
+            TurnReason::Completed,
+            "",
+        )));
         idle.end();
         idle.finish(None);
         let outcome = waiting.await.expect("the waiter task");
@@ -1208,11 +1208,11 @@ mod tests {
         });
         tokio::task::yield_now().await;
         idle.end();
-        idle.finish(Some(TurnOutcome {
-            turn_id: TurnId::from("01J0000000000000000000001A"),
-            reason: TurnReason::Completed,
-            text: String::new(),
-        }));
+        idle.finish(Some(TurnOutcome::new(
+            TurnId::from("01J0000000000000000000001A"),
+            TurnReason::Completed,
+            "",
+        )));
         let outcome = waiting.await.expect("the waiter task");
         assert!(
             matches!(outcome, Err(Error::Other(_))),
@@ -2034,6 +2034,7 @@ mod tests {
             cwd: &std::path::Path,
             ended: &Arc<Ended>,
             reasoning: crate::config::ReasoningProfile,
+            hooks: Vec<servo_agent_sdk::RegisteredHook>,
         ) -> SessionSettings {
             SessionSettings {
                 session_id: "sess_1".into(),
@@ -2051,10 +2052,12 @@ mod tests {
                 blobs: None,
                 providers: None,
                 dispatcher: None,
-                hooks: vec![servo_agent_sdk::RegisteredHook::new(
+                hooks: std::iter::once(servo_agent_sdk::RegisteredHook::new(
                     "test",
                     Arc::clone(ended) as Arc<dyn Hook>,
-                )],
+                ))
+                .chain(hooks)
+                .collect(),
                 hook_timeouts: std::collections::BTreeMap::new(),
                 reasoning,
                 reasoning_effort: None,
@@ -2096,6 +2099,18 @@ mod tests {
             frontend: Option<Arc<dyn EventSink>>,
             reasoning: crate::config::ReasoningProfile,
         ) -> Driven {
+            driven_with_hooks(provider, ended, frontend, reasoning, Vec::new())
+        }
+
+        /// The same session with plugin hooks registered beside the one that
+        /// watches its end.
+        fn driven_with_hooks(
+            provider: Arc<Scripted>,
+            ended: Arc<Ended>,
+            frontend: Option<Arc<dyn EventSink>>,
+            reasoning: crate::config::ReasoningProfile,
+            hooks: Vec<servo_agent_sdk::RegisteredHook>,
+        ) -> Driven {
             let cwd = std::env::temp_dir();
             let keeps = Arc::new(Kept::default());
             // The session writes through the fanout the driver releases, so the
@@ -2111,7 +2126,7 @@ mod tests {
             let selector =
                 crate::child::ReasoningSelector::new(servo_agent_sdk::ReasoningInfo::default());
             let mut session = Session::start(
-                settings(&cwd, &ended, reasoning),
+                settings(&cwd, &ended, reasoning, hooks),
                 crate::prompt::render(
                     &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                     &servo_agent_sdk::Contributions::default(),
@@ -2254,6 +2269,94 @@ mod tests {
                 driven.closer.close(EndReason::Completed).await.is_ok(),
                 "closing the session it never asked to end still works"
             );
+        }
+
+        /// A hook that ends the turn at `point` the way the budgeting plugin does.
+        struct Refuses(HookPoint, &'static str);
+
+        #[async_trait]
+        impl Hook for Refuses {
+            fn point(&self) -> HookPoint {
+                self.0
+            }
+
+            async fn call(
+                &self,
+                _event: &mut servo_agent_sdk::HookEvent<'_>,
+                _ctx: &servo_agent_sdk::SessionCtx,
+            ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+                Ok(servo_agent_sdk::HookOutcome::Stop {
+                    reason: self.1.to_owned(),
+                })
+            }
+        }
+
+        /// A frontend that only waits for the session to be idle learns which
+        /// plugin ended the turn from the outcome, the way a reader of the log
+        /// does from `turn.finished`.
+        #[tokio::test]
+        async fn a_waiter_is_told_which_plugin_stopped_the_turn_and_why() {
+            let driven = driven_with_hooks(
+                Scripted::new([Reply::Answers]),
+                Arc::new(Ended::default()),
+                None,
+                crate::config::ReasoningProfile::default(),
+                vec![servo_agent_sdk::RegisteredHook::new(
+                    "budgeting",
+                    Arc::new(Refuses(
+                        HookPoint::ModelRequest,
+                        "budget reached: 1 of 1 requests",
+                    )),
+                )],
+            );
+            driven
+                .session
+                .send("hello")
+                .await
+                .expect("the turn is queued");
+            let outcome = tokio::time::timeout(Duration::from_secs(5), driven.session.wait_idle())
+                .await
+                .expect("the stopped turn ends")
+                .expect("a turn ended");
+
+            assert_eq!(outcome.reason, TurnReason::Stopped);
+            assert_eq!(
+                outcome.stopped_by,
+                Some(servo_agent_sdk::StoppedBy {
+                    plugin: "budgeting".to_owned(),
+                    reason: "budget reached: 1 of 1 requests".to_owned(),
+                })
+            );
+            assert!(
+                driven.closer.close(EndReason::Completed).await.is_ok(),
+                "a session whose turn was stopped still closes"
+            );
+        }
+
+        /// A turn that failed or finished has no plugin behind it, so a frontend
+        /// that exits differently for one plugin's stop is never misled by another
+        /// ending.
+        #[tokio::test]
+        async fn a_turn_nothing_stopped_names_no_plugin() {
+            let driven = driven(
+                Scripted::new([Reply::SaysThenFails, Reply::Answers]),
+                Arc::new(Ended::default()),
+            );
+            driven.session.send("hello").await.expect("queued");
+            let failed = tokio::time::timeout(Duration::from_secs(5), driven.session.wait_idle())
+                .await
+                .expect("the failed turn ends")
+                .expect("a turn ended");
+            assert_eq!(failed.reason, TurnReason::Error);
+            assert_eq!(failed.stopped_by, None);
+
+            driven.session.send("again").await.expect("queued");
+            let finished = tokio::time::timeout(Duration::from_secs(5), driven.session.wait_idle())
+                .await
+                .expect("the second turn ends")
+                .expect("a turn ended");
+            assert_eq!(finished.reason, TurnReason::Completed);
+            assert_eq!(finished.stopped_by, None);
         }
 
         /// A provider that unwinds ends the session through the driver: the turn
