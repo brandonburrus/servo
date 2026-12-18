@@ -68,6 +68,7 @@ refactor, and needs an ADR in `spec/adr/`.
 | `cli/` | `servo-agent` | The `servo` binary; `tui` is a default-on feature |
 | `plugins/tui/` | `servo-agent-tui` | Terminal frontend |
 | `plugins/jobs/` | `servo-agent-plugin-jobs` | Background job commands |
+| `plugins/sandbox/` | `servo-agent-plugin-sandbox` | Host-process sandbox executors (macOS containment) |
 | `plugins/secrets/` | `servo-agent-plugin-secrets` | Keychain secret store and secret-redaction hooks |
 | `testing/fixture-plugin/` | `servo-agent-fixture-plugin` | Test-only plugin installed only by the E2E fixture binary |
 | `testing/testkit/` | `servo-agent-testkit` | In-process fakes |
