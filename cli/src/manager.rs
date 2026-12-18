@@ -17,8 +17,8 @@ use servo_agent_core::{
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, ListFilter, Listing, Opened, PluginRuntimeView, Presentation,
-    Reaped, Result, ResumeOpts, ResumeTarget, SessionHandle, SessionManager, StartupAnswer,
-    StartupQuestion,
+    Reaped, Result, ResumeOpts, ResumeTarget, SessionHandle, SessionManager, SlashCommand,
+    StartupAnswer, StartupQuestion,
 };
 
 use crate::app;
@@ -535,6 +535,22 @@ impl SessionManager for Sessions {
         enabled: bool,
     ) -> Result<servo_agent_sdk::PluginToggle> {
         self.toggle_plugin(Some(session), name, enabled)
+    }
+
+    fn slash_commands(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn SlashCommand>>> {
+        let installed = self
+            .registry()
+            .ok()?
+            .get(&session.id())
+            .filter(|registered| registered.holds(session))
+            .map(|registered| Arc::clone(&registered.installed))?;
+        let installed = installed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        Some(installed.slash_commands.clone())
     }
 
     fn startup_question(&self) -> Option<StartupQuestion> {

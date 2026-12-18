@@ -1244,3 +1244,32 @@ fn a_secret_store_the_session_read_its_key_from_is_held_until_a_reload() {
     surface.type_at("/quit\r");
     assert_eq!(surface.wait_for_exit(), 0);
 }
+
+/// A switch puts up the destination session's slash commands, so a plugin turned
+/// off or on since the last session was opened is off or on in the next one.
+#[test]
+fn a_switched_session_offers_the_commands_of_the_plugins_it_loaded() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start_fixture(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/plugin disable hello\r");
+    surface.wait_for("— disabled");
+    surface.wait_for(SETTLED);
+    surface.type_at("/new\r");
+    surface.type_at("/fixture-thing gone\r");
+    surface.wait_for("there is no `/fixture-thing`");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/plugin enable hello\r");
+    surface.wait_for("— enabled");
+    surface.wait_for(SETTLED);
+    surface.type_at("/new\r");
+    surface.type_at("/fixture-thing back\r");
+    surface.wait_for("the fixture slash command ran: back");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+}

@@ -292,6 +292,10 @@ pub trait SessionManager: Send + Sync + 'static {
     /// The presentation settings of the workspace at `cwd`; switching to a
     /// session in another workspace applies that destination's config.
     fn presentation(&self, cwd: &Path) -> Presentation;
+    /// The slash commands of the plugins an open session loaded; switching
+    /// installs them, and `None` keeps the frontend's own.
+    fn slash_commands(&self, session: &Arc<dyn SessionHandle>)
+        -> Option<Vec<Arc<dyn SlashCommand>>>;
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
 }
 

@@ -22,7 +22,9 @@ use servo_agent_core::{
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
 use servo_agent_sdk::{Error, ReasoningEffort, ReasoningInfo, SessionId};
-use servo_agent_sdk::{Reaped, RegisteredCommand, Result as PluginResult, SessionHandle};
+use servo_agent_sdk::{
+    Reaped, RegisteredCommand, Result as PluginResult, SessionHandle, SlashCommand,
+};
 
 use crate::app;
 use crate::args::{Fail, Resume};
@@ -305,6 +307,7 @@ pub(crate) struct Installed {
     config: Config,
     env: BTreeMap<String, String>,
     pub(crate) context_policy: String,
+    pub(crate) slash_commands: Vec<Arc<dyn SlashCommand>>,
 }
 
 impl Installed {
@@ -313,6 +316,7 @@ impl Installed {
             config: prepared.config.clone(),
             env: prepared.env.clone(),
             context_policy: prepared.plugins.context_policy().id().to_owned(),
+            slash_commands: crate::plugins::commands(&prepared.plugins),
         }
     }
 

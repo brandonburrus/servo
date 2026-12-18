@@ -315,6 +315,20 @@ pub trait SessionManager: Send + Sync + 'static {
         Presentation::default()
     }
 
+    /// The slash commands of the plugins an open session loaded.
+    ///
+    /// A frontend that switches sessions routes to these, because the plugin
+    /// settings the destination was built with need not be the previous one's.
+    /// `None` leaves the frontend's commands as they are, which is what a
+    /// manager that cannot say does.
+    fn slash_commands(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn SlashCommand>>> {
+        let _ = session;
+        None
+    }
+
     /// The question the frontend must ask before opening a session, if any.
     fn startup_question(&self) -> Option<StartupQuestion> {
         None

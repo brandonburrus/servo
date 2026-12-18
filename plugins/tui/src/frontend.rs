@@ -25,8 +25,9 @@ use futures::{FutureExt, StreamExt};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, EventStream, Frontend, FrontendStart, Opened, Result, ResumeOpts,
-    SessionHandle, SessionManager, SlashCommand, StartupQuestion, StreamItem, TurnOutcome,
+    CreateOpts, EndReason, Error, EventStream, Frontend, FrontendServices, FrontendStart, Opened,
+    Result, ResumeOpts, SessionHandle, SessionManager, SlashCommand, StartupQuestion, StreamItem,
+    TurnOutcome,
 };
 use servo_agent_sdk::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
 
@@ -701,6 +702,11 @@ async fn switch(
     app.replay(drain(&mut stream), &[]);
     app.effort = next.reasoning().effort;
     app.blocks.extend(said);
+    // Installed before the app goes up, which takes its completion list from
+    // whatever is installed.
+    if let Some(commands) = manager.slash_commands(&next) {
+        shared.replace_slash_commands(commands);
+    }
     let old = std::mem::replace(session, next);
     shared.replace(app);
     // Drawn before the old session is closed: closing it runs its `session.end`
