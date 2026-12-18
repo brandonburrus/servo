@@ -943,9 +943,9 @@ pub(crate) fn hook_timeouts(
 /// The catalog to fetch and the cache file to write, when this session should ask
 /// models.dev for a fresher list of context windows.
 ///
-/// Only a model whose window nothing states needs it: a configured
+/// Only a model whose window the config does not state needs it: a configured
 /// `context_window` wins and means no request. The fetch is skipped while the
-/// cache is fresh, when `SERVO_MODELS_DEV_URL` is empty, and, outside a release
+/// cache is fresh, within a day of the last attempt (a failed one included), when `SERVO_MODELS_DEV_URL` is empty, and, outside a release
 /// build's tests, when it is unset. What it fetches is read by the next session:
 /// this one never waits for it.
 pub(crate) fn models_dev_refresh(
@@ -958,17 +958,18 @@ pub(crate) fn models_dev_refresh(
         None if cfg!(test) => return None,
         None => servo_agent_core::MODELS_DEV_URL.to_owned(),
     };
-    let known = prepared
+    // Only a window the config states is settled: one the cache supplies is the
+    // very thing a refresh keeps current.
+    let configured = prepared
         .config
-        .reasoning_profile(&prepared.config.model)
-        .context_window
+        .configured_context_window(&prepared.config.model)
         .is_some();
     let path = servo_agent_core::ContextWindows::cache_path(prepared.home.as_deref()?);
-    let stale = prepared
+    let due = prepared
         .config
         .context_windows
-        .is_stale(now, servo_agent_core::MODELS_DEV_MAX_AGE);
-    (!known && stale).then_some((url, path))
+        .refresh_due(now, servo_agent_core::MODELS_DEV_MAX_AGE);
+    (!configured && due).then_some((url, path))
 }
 
 /// Each plugin's hook timeout: what its manifest declares, then what the config
@@ -1667,6 +1668,48 @@ pub(crate) mod tests {
             workspace(None, &unreadable, "/accepted"),
             "/accepted",
             "a directory that has no spelling is not recorded lossily"
+        );
+    }
+
+    /// A window the cache supplies is the one a refresh keeps current, so a stale
+    /// cache that lists the model is still refreshed; and an attempt that failed
+    /// is not repeated by every session that starts within the day.
+    #[tokio::test]
+    async fn a_cached_window_is_still_refreshed_and_a_failed_attempt_is_not_repeated() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let url = "http://127.0.0.1:1/api.json";
+        let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
+        let mut prepared = prepared(dir.path());
+        prepared
+            .env
+            .insert("SERVO_MODELS_DEV_URL".to_owned(), url.to_owned());
+        prepared.config.context_windows = servo_agent_core::ContextWindows::from_catalog(
+            r#"{"openai": {"models": {"gpt-5": {"limit": {"context": 1000}}}}}"#,
+            10_000_000 - 90_000,
+        )
+        .expect("an old catalog");
+        assert_eq!(
+            prepared
+                .config
+                .reasoning_profile(&prepared.config.model)
+                .context_window,
+            Some(1000),
+            "the cache already gives the model a window"
+        );
+        let (_, path) = models_dev_refresh(&prepared, now).expect("refreshed anyway");
+
+        servo_agent_core::refresh_models_dev(url, &path, now)
+            .await
+            .expect_err("nothing listens there");
+        prepared.config.context_windows = servo_agent_core::ContextWindows::load(&path);
+
+        assert!(
+            models_dev_refresh(&prepared, now + Duration::from_secs(60)).is_none(),
+            "tried a minute ago"
+        );
+        assert!(
+            models_dev_refresh(&prepared, now + Duration::from_secs(2 * 24 * 3600)).is_some(),
+            "tried again two days later"
         );
     }
 
