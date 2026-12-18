@@ -64,6 +64,7 @@ The default view maps each event to at most one message:
 | `user.message` | A user message with its content parts. |
 | `model.response` | An assistant message with text, reasoning when present, and any tool calls. |
 | `tool.finished`, `tool.vetoed` | A tool result keyed by call ID. A vetoed call reads `denied by <plugin>: <reason>`. |
+| `approval.requested`, `approval.resolved` | No message. These record a request to rerun a refused command; the call's result tells the model what happened. |
 | `command.invoked`, `command.finished` | No message. These record plugin command invocations inside the session. |
 | `turn.started`, `model.request`, `model.retry`, `model.error`, `turn.finished` | No message. These record the mechanics of a turn. |
 | `model.changed` | No message. It records a model switch. |
@@ -102,7 +103,9 @@ A normal turn follows a fixed event sequence:
 5. Each requested tool call records `tool.started`, transient `tool.output`,
    and a committed ending: `tool.finished` with exit details and bounded output,
    `tool.vetoed` when a hook denies the call, or `tool.finished` with the
-   `interrupted` flag during recovery.
+   `interrupted` flag during recovery. When the command fails and the sandbox
+   refused something, `approval.requested` and `approval.resolved` come before
+   `tool.finished`, and an approved rerun still ends in that one record.
 6. When the model returns no tool calls, or a hook stops the turn, Servo appends
    `turn.finished` with one of four reasons: `completed`, `interrupted`,
    `error`, or `stopped`.
@@ -172,6 +175,8 @@ A crash can leave a turn started with no `turn.finished`. On resume, Servo
 folds the committed events, then appends synthetic endings before opening the
 next turn:
 
+- every approval request with no resolution receives `approval.resolved` with
+  `deny` by `policy`, and the result of its call says it was not rerun,
 - every tool call with no result receives a tool result,
 - every started tool call without an ending receives `tool.finished` marked
   interrupted,

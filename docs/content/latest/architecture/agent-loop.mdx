@@ -30,8 +30,10 @@ blocks; they do not replace it or run a loop of their own.
    content-addressed blob of it.
 4. **Tool calls run.** Each `bash` call is checked by `ToolBefore` hooks, then run
    by the executor. `tool.started`, optional `tool.output`, and `tool.finished`
-   or `tool.vetoed` record what happened. The model sees the results on the next
-   request.
+   or `tool.vetoed` record what happened. When a command fails and the sandbox
+   refused something, the loop records an approval request and, if the person or
+   the headless policy allows it, runs the command once more before recording its
+   one result. The model sees the results on the next request.
 5. **The loop repeats or closes.** A reply with no tool calls is the answer. The
    turn closes with `turn.finished` and one of four reasons: `completed`,
    `interrupted`, `error`, or `stopped`.
@@ -103,7 +105,8 @@ Sandboxing is the executor's job, so a different sandbox is a different
 `Executor` rather than a flag on the `bash` tool. On macOS `sandbox.mode`
 defaults to `macos`, which runs commands under `sandbox-exec` with credential
 paths protected; on other platforms the default is `none`. `sandbox.network`
-controls outbound access. See [Configuration](/reference/configuration/config-json/#sandbox)
+controls outbound access. A refused command can be
+[rerun once on approval](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command). See [Configuration](/reference/configuration/config-json/#sandbox)
 and [Plugin Architecture](/docs/architecture/plugin-architecture/) for that seam.
 </Callout>
 

@@ -87,7 +87,7 @@ flowchart LR
 - **Upstream:** the owner through a frontend; scripts and Harbor through `servo run`; the planned desktop app.
 - **Downstream:** the model endpoint, the local shell, the filesystem, and an optional OTLP collector.
 - **Trust boundaries:**
-  - Model output is untrusted and executes as bash. The `none` executor does not sandbox it; the `macos` executor confines file writes, protects credential paths, and limits network by projects policy. Commands hosted in the session process run outside the executor's containment, and status surfaces state that boundary.
+  - Model output is untrusted and executes as bash. The `none` executor does not sandbox it; the `macos` executor confines file writes, protects credential paths, and limits network by projects policy. A refused command can run once more, with more access or unsandboxed, only on an approval ([executors](tech/executors.md#escalation-on-denial)). Commands hosted in the session process run outside the executor's containment, and status surfaces state that boundary.
   - Commands that bash runs can call back into the session over the dispatcher socket, authenticated by a per-session token.
   - Compiled-in plugins are fully trusted.
 
@@ -100,7 +100,7 @@ flowchart LR
 | `plugins/tui` | `servo-agent-tui` | FSL | yes | `tui` frontend plugin (ratatui) | sdk |
 | `plugins/secrets` | `servo-agent-plugin-secrets` | FSL | yes | Keychain-backed secret store, redactor, and redaction hooks; the `fixtures` feature adds test-only file and in-memory backends | sdk |
 | `plugins/jobs` | `servo-agent-plugin-jobs` | FSL | no | `job` command | sdk |
-| `plugins/sandbox` | `servo-agent-plugin-sandbox` | FSL | yes | Base sandbox plugin; `macos` executor (`sandbox-exec` profile, loopback egress broker, denial audit) | sdk |
+| `plugins/sandbox` | `servo-agent-plugin-sandbox` | FSL | yes | Base sandbox plugin; `macos` executor (`sandbox-exec` profile, loopback egress broker, denial audit, denial detection, grants) | sdk |
 | `testing/fixture-plugin` | `servo-agent-fixture-plugin` | FSL | no | Test-only plugin that installs a hosted command and slash command. Linked only by the unpublished E2E `servo-fixture` binary, so no published crate depends on it | sdk |
 | `cli` | `servo-agent` | FSL | yes | Library entry point (`servo_agent::run`) and thin `servo` binary: composition root, arg parsing, headless runner, shim-client mode. The terminal frontend is a default-on `tui` feature | core, sdk, plugin-secrets, plugin-sandbox, tui (optional) |
 | `testing/testkit` | `servo-agent-testkit` | FSL | no | In-process fakes: scripted provider, fake executor, event-log builders and fold helpers | core, sdk |

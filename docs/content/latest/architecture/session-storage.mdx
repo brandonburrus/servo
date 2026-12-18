@@ -131,7 +131,8 @@ anything that can fail early. The sequence is:
    the last good line, then clears the offset and length while keeping the
    total. A complete record that fails to parse is corruption, and Servo fails
    without modifying the file.
-4. Fold the committed events. If the last turn has no `turn.finished`, append
+4. Fold the committed events. If the last turn has no `turn.finished`, deny any
+   unanswered approval request, then append
    synthetic tool endings and `turn.finished{reason:"interrupted"}` as
    described in [Session Events](/docs/architecture/session-events/).
 5. Rebuild the system prompt, write it as a blob, and append `session.resumed`

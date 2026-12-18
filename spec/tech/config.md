@@ -23,7 +23,7 @@ Config is loaded in layers. Each layer overrides the ones before it:
 | 1 (lowest) | User config: `~/.servo/config.json` | `SERVO_CONFIG` replaces this path; `SERVO_HOME` replaces `~/.servo` |
 | 2 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. A resumed session layers from the session's own `cwd`, not from wherever the resume was typed, so a resume runs with the configuration the workspace had. The surface a resume starts is chosen from those same layers, so they are read from the session's workspace before the surface is built: resuming project A from project B starts A's frontend, not B's. |
 | 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` | See environment overrides below |
-| 4 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL`, `--effort LEVEL`/`--thinking LEVEL` | Model value (`provider/model` or `model`); a `tui.bash_verbosity` level (`description`, `command`, `output`); or a reasoning effort level the resolved model declares (`--effort` and `--thinking` set the same override, which outranks `default_reasoning_effort` and, on resume, a stored override) |
+| 4 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL`, `--effort LEVEL`/`--thinking LEVEL`, `--approve never\|always` | Model value (`provider/model` or `model`); a `tui.bash_verbosity` level (`description`, `command`, `output`); or a reasoning effort level the resolved model declares (`--effort` and `--thinking` set the same override, which outranks `default_reasoning_effort` and, on resume, a stored override) |
 
 Every config file is parsed as **JSONC**: `//` and `/* */` comments and trailing commas are valid. Other JSON5 extensions are not accepted; single quotes, bare property names, missing commas, and non-JSON numbers are syntax errors naming the file and line/column. A UTF-8 BOM is ignored, and a comments-only file is an empty settings object. The same parser is the intended parser for the dedicated keybind and theme files; wire payloads, session records, and plugin payloads remain strict JSON.
 
@@ -55,6 +55,7 @@ The following minimal file loads as written against the current build:
     }
   },
   "sandbox": { "mode": "none" },
+  "permissions": { "approval": { "headless": "never" } },
   "budgets": { "system_prompt_warn_limit": 4000 },
   "bash": {
     "default_timeout_s": 120,
@@ -153,6 +154,13 @@ The setting arrives with background jobs (`F33`).
   narrower; widening the network is user-only. The executor contract and denial
   audit are in [executors](executors.md#macos-containment). An absent
   `telemetry.otlp` disables tracing and exports nothing.
+- **Permissions.** `permissions.approval.headless` is `never` (default) or
+  `always`: how a request to rerun a command the sandbox refused is answered when
+  there is nobody to ask, child sessions included. `always` grants only the narrow
+  option. `servo run --approve` overrides it for one run. It is user-only, any
+  other key under `permissions` is refused, and `permissions.rules` is refused
+  with a hint naming `F38`/`S107`. See
+  [executors](executors.md#escalation-on-denial).
 - **OTLP tracing.** `telemetry.otlp` holds:
   - `endpoint` (required, absolute `http://` or `https://` URL): the collector.
     URL userinfo is rejected. For gRPC, the endpoint is an authority or a root path
@@ -190,6 +198,7 @@ The setting arrives with background jobs (`F33`).
   - anything under `logging`
   - `experimental`
   - anything under `trust`
+  - anything under `permissions`
   - host-owned plugin controls: `disabled` and `hook_timeout_s` in any plugin/built-in block, including `tui.disabled`, `tui.hook_timeout_s`, `sandbox.disabled`, and `sandbox.hook_timeout_s`
   - `tui.submit_while_running` (a session-behavior setting, not rendering)
 
@@ -239,7 +248,7 @@ The setting arrives with background jobs (`F33`).
 - **Experimental and planned keys.** `experimental` is an opaque object accepted
   only in user config and ignored by validation; no known key names inside it
   produce hints. Every planned core root is reserved now so a plugin cannot claim
-  it: `permissions` and `session` get hints naming their owning slices, and
+  it: `session` and `permissions.rules` get hints naming their owning slices, and
   `providers.*.pricing`/`caching`, model pricing/caching and capabilities beyond
   `reasoning.efforts`, and planned plugin blocks are rejected with hints until the
   code that reads them ships. `sandbox`, `sandbox.network`, provider/model
@@ -270,12 +279,10 @@ owning roadmap item; they are not accepted early.
     "decision": "openai/gpt-5-mini"
   },
 
-  // PLANNED F36/S103, F38/S107/S370 — user-only. Bash is the only model-facing
-  // tool, so rules match commands (no `tool` field or per-tool matrix). Ordered
-  // first-match rules never widen sandbox containment; --approve overrides
-  // approval.headless for a run.
+  // PLANNED F38/S107 — user-only. Bash is the only model-facing tool, so rules
+  // match commands (no `tool` field or per-tool matrix). Ordered first-match
+  // rules never widen sandbox containment. `approval.headless` already ships.
   "permissions": {
-    "approval": { "headless": "never" },
     "rules": [
       { "command": "cargo *", "decision": "allow" },
       { "command": "git push *", "decision": "ask" },
@@ -393,9 +400,9 @@ owning roadmap item; they are not accepted early.
 
 Future domains, owned by existing roadmap slices, are:
 
-- **Permissions** (`F36`/`F38`): `permissions.approval.headless` and ordered
-  command-centric `permissions.rules` (`{ command, decision: allow|ask|deny }`, no
-  `tool` field). Rules never widen sandbox containment.
+- **Permissions** (`F38`): ordered command-centric `permissions.rules`
+  (`{ command, decision: allow|ask|deny }`, no `tool` field). Rules never widen
+  sandbox containment.
 - **Providers and models** (`F12`/`F13`/`F87`/`F102`/`F112`): explicit pricing and
   cache pricing, remaining explicit `capabilities`, and credential references.
   Reasoning defaults and `capabilities.reasoning.efforts` already ship (`F87`):

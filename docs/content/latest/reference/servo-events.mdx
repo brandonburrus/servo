@@ -30,6 +30,8 @@ folded into a later committed event. Schema version for this build is `1`.
 | `tool.output` | No | `call_id`, `data` |
 | `tool.finished` | Yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
 | `tool.vetoed` | Yes | `call_id`, `plugin`, `reason` |
+| `approval.requested` | Yes | `approval_id`, `call_id`, `kind` (`sandbox.escalation`), `detail` |
+| `approval.resolved` | Yes | `approval_id`, `decision` (`allow_once` \| `allow_unsandboxed` \| `deny`), `by` (`user` \| `policy`) |
 | `command.invoked` | Yes | `call_id?`, `invocation_id`, `name`, `argv` |
 | `command.finished` | Yes | `invocation_id`, `exit_code`, `duration_ms` |
 | `command.reaped` | Yes | `pid`, `outcome` (`stopped` \| `unverified`), `reason?` |
@@ -37,7 +39,7 @@ folded into a later committed event. Schema version for this build is `1`.
 | `plugin.error` | Yes | `plugin`, `point`, `message` |
 | `plugin.event` | Yes | `plugin`, `kind`, `data` (plugin-defined object; the `sandbox` plugin's `macos` executor emits `kind: "network.denied"` with a redacted destination `host`, `reason`, `command_id`, `port`, `ts_ms`, and optional `session_id`) |
 | `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`} |
-| `warning` | Yes | `code`, `message` (`sandbox.audit` when a sandbox network denial audit append fails) |
+| `warning` | Yes | `code`, `message` (`sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read) |
 
 `raw_blob` on `model.response` names Servo's parsed-reply blob: text, reasoning
 when present, tool calls, effective finish reason, and usage. It does not hold
@@ -56,6 +58,30 @@ headers, or bodies. The same redacted record is appended to host-wide
 `<servo_home>/logs/network-denials.jsonl` as a `0600` file in a real `0700`
 directory. If that append fails, the sandbox emits a `warning` event with code
 `sandbox.audit` carrying a redacted message.
+
+### Approvals
+
+`approval.requested` and `approval.resolved` record a request to rerun a `bash`
+call the sandbox refused. `detail` has this shape:
+
+```json
+{
+  "exit_code": 1,
+  "denials": [{ "operation": "file-write-create", "target": "/opt/out/a.txt" }],
+  "grant": { "write": ["/opt/out"] }
+}
+```
+
+`operation` is the executor's name for what it refused, and `target` the path or
+address. `grant` is the narrow access on offer and is absent when only an
+unsandboxed run would get past the refusals. It holds `write` paths, `network`,
+or both, where `network` is `"open"` or `{"hosts": ["host:port"]}`. `exit_code`
+is absent when the command was ended by a signal. Paths and hosts are redacted
+like other recorded text.
+
+`by` is `user` when a person answered, including by interrupting, and `policy`
+when the headless policy did or when a resume closed a request that was never
+answered. A build that predates these events cannot open a log that holds them.
 
 ### Reasoning effort
 
@@ -86,6 +112,7 @@ The default `core.identity` view builds the next request in log order:
 | `user.message` | `{role:"user", content}` |
 | `model.response` | `{role:"assistant", content: text, reasoning?, tool_calls}` |
 | `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`; a vetoed call reads `denied by <plugin>: <reason>` |
+| `approval.requested`, `approval.resolved` | Nothing; the call's result carries what the model is told |
 | `command.invoked`, `command.finished` | Nothing; an invocation is a record, not a message |
 
 The system message is the session's current system prompt: from

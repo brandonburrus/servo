@@ -2,6 +2,16 @@
 
 ## 2026-12-17
 
+- Implemented sandbox escalation and approvals (`F36`, `S102`, `S103`, `S104`,
+  `S370`, `S73`, [ADR-0018](adr/0018-sandbox-escalation-in-the-tool-path.md)):
+  a command the sandbox refused is recorded as `approval.requested` and
+  `approval.resolved`, answered by the person or the headless policy
+  (`permissions.approval.headless`, `servo run --approve`), and rerun at most
+  once with a narrow grant or unsandboxed. The `macos` executor reads refusals
+  from the kernel log, the TUI adds the approval box and `/permissions`, and
+  `sandbox.network.mode = "open"` now resolves host names. Updated the
+  executors, protocols, plugin, sessions, agent loop, config, surfaces, quality,
+  and extensions specs, the PRD, architecture, and roadmap.
 - Added end-to-end coverage of reasoning effort (`F87`) to the quality spec and
   corrected `S277`, which named a thinking budget no encoder sends.
 - Made `servo-agent-plugin-sandbox` the sixth published crate

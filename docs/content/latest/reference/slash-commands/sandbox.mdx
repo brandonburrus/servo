@@ -14,6 +14,10 @@ reports the posture of the session's own executor, so it matches what commands
 in that session actually run under. If the session was opened without a
 sandbox posture, it says so instead of inventing a table.
 
+Once a refused command has been allowed to run again, the table also says how
+many times. To see what each of those runs could reach, use
+[`/permissions`](/reference/slash-commands/permissions/).
+
 For a check that does not need an open session, use
 [`servo sandbox status`](/reference/commands/sandbox/). That command resolves
 configuration alone and can be run in a shell.
@@ -21,6 +25,7 @@ configuration alone and can be run in a shell.
 ## See also
 
 - [Sandboxing](/docs/concepts/sandboxing/)
+- [`/permissions`](/reference/slash-commands/permissions/)
 - [Slash commands](/reference/slash-commands/)
 - [servo sandbox](/reference/commands/sandbox/)
 - [Sandbox plugin](/reference/built-in-plugins/sandbox/)

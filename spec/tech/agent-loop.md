@@ -94,6 +94,12 @@ on user input:
          model reads is "denied by <plugin>: <reason>")
       emit tool.started
       out = shell_manager.run(args, cancel), streaming to broadcast (tool.output)
+      if out failed on its own and the sandbox refused something:
+        emit approval.requested{approval_id, call_id, kind, detail}
+        decision = the person, or the headless policy
+        emit approval.resolved{approval_id, decision, by}
+        if allowed: out = shell_manager.run(args with the grant, cancel)   (once)
+        lead out's text with a bracketed note about the refusal
       hooks.tool_after(&mut out)
       emit tool.finished(out)     -> becomes the tool result message
     goto turn
@@ -108,6 +114,7 @@ on interrupt (Ctrl-C / SessionHandle::interrupt):
   emit turn.finished(interrupted)
 ```
 
+- A command the sandbox refused can be asked about and rerun once inside the same call, which keeps one result ([executors](executors.md#escalation-on-denial), [ADR-0018](../adr/0018-sandbox-escalation-in-the-tool-path.md)). An interrupt while the request is pending denies it.
 - The loop has **no built-in spend limit**. The `budgeting` plugin (`F12`) uses `turn_start` and `model_request` to return `Stop`.
 - A text-only reply ends the turn, as in FreeHand. There is no "are you done?" nudge.
 - A command's output reaches the frontend while it runs, as transient `tool.output` events, and never enters the log: `tool.finished` carries the call's inline result, which is what the model reads, so recording each piece would write the same text twice. That result is the head and tail the inline limits allow, plus a marker naming what was left out and, when the output was cut or binary, the `outputs/bash-<n>.txt` file that holds all of it, named through `$SESSION` so the model can read it back without an absolute path, so the log never holds the full text of a spilled call. Pieces are coalesced by the shell — held for up to 50ms or until 16 KiB, whichever comes first — so a command that writes fast does not flood a frontend and one that writes slowly still shows what it wrote. A character split across two reads is held until it is whole rather than drawn as a replacement mark, and bytes that never become one are replaced when the call ends. A frontend that misses pieces loses nothing that matters: what the log records of the call is in `tool.finished`, and the full output of a spilled call is in the file that result names. Output a stopped command writes on its way out — a trap that cleans up and runs out the whole grace period — is read while the stop runs rather than after it, so the last thing a command says is drawn when it says it and not when the call already has its answer.

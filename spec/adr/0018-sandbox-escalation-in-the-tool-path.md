@@ -4,7 +4,7 @@ title: "ADR-0018: The executor detects denials, and the core tool path asks and 
 description: Sandbox escalation is a capability of the executor driven by the loop, not a tool_after hook; denials are read from the macOS kernel log and an approval grants one rerun.
 tags: [spec, adr, sandbox]
 status: draft
-generated: { by: "claude-code", at: "2026-12-17T00:00:00Z" }
+generated: { by: "claude-code/1.0", at: "2026-12-17T00:00:00Z" }
 ---
 
 # ADR-0018: The executor detects denials, and the core tool path asks and reruns
@@ -45,7 +45,8 @@ far the stream has to be read. Entries that are not exactly a header line and
 the tag line are dropped, so a file name cannot forge one.
 
 **Two grants are offered.** The narrow one adds the denied path's folder (the
-path itself when the folder is the home directory or `/`) or network access for
+path itself when the folder is the home directory, holds it, or is `/`) or
+network access for
 that run, and never lifts a protected path, a write-denied path, or a deny rule.
 The other runs the command with no sandbox. The headless `always` policy grants
 only the narrow one.
@@ -75,7 +76,8 @@ does not keep the grant.
   into asking.
 - A log with approval events cannot be opened by an older build.
 - Reading the unified log was verified for an administrator account only. When
-  it cannot be read, no escalation is offered and the session says so once.
+  it cannot be read, the session says so once and no kernel refusal is seen, so
+  only an egress broker refusal can still start an escalation.
 
 ## Related
 

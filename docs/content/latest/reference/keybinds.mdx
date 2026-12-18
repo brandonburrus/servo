@@ -60,6 +60,21 @@ Commands that ask you to choose from a list, such as `/resume` with no session I
 | `Enter` / `Space` | Choose the selected row. |
 | `Esc` / `Ctrl+C` | Cancel without choosing. |
 
+## Approval question
+
+When a refused command asks to run again, the question takes the prompt's place.
+
+| Key | Action |
+|---|---|
+| `Up` / `k` | Move the selection up one row. |
+| `Down` / `j` | Move the selection down one row. |
+| `Enter` / `Space` | Choose the selected row. `Deny` is selected first. |
+| `Esc` | Deny. |
+| `Ctrl+C` | Interrupt the running turn, which denies the request. |
+| `PageUp` / `PageDown` / `Home` / `End` | Keep their usual actions. |
+
+Other keys do nothing while the question is up.
+
 ## Related
 
 - [Slash commands](/reference/slash-commands/)

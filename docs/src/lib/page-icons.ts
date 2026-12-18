@@ -30,6 +30,7 @@ export const pageIcons: Record<string, IconName> = {
   'reference/slash-commands/resume': 'history',
   'reference/slash-commands/model': 'sparkles',
   'reference/slash-commands/sandbox': 'scan-box',
+  'reference/slash-commands/permissions': 'message-circle-dashed-check',
   'reference/configuration': 'settings',
   'reference/configuration/config-json': 'braces',
   'reference/configuration/environment-variables': 'variable',

@@ -27,6 +27,7 @@ pub trait Executor: Send + Sync {
     fn posture(&self) -> SandboxPosture { /* from id and info */ }
     fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>>;
     fn reap(&self, guard: &Path) -> Result<Reaped> { Ok(Reaped::Gone) }
+    fn grant_for(&self, denials: &[Denial]) -> Option<Capabilities> { None }
 }
 
 #[async_trait]
@@ -36,6 +37,7 @@ pub trait ExecChild: Send {
     fn signal_group(&self, sig: Signal) -> Result<()>;
     fn guard(&self, path: &Path) -> Result<()> { Ok(()) }
     async fn wait(&mut self) -> Result<ExitStatus>;
+    async fn denials(&mut self) -> Vec<Denial> { Vec::new() }
 }
 ```
 
@@ -56,6 +58,21 @@ reports the paths, network policy, broker, and hosted-boundary caveat that
 `reap` reconciles a process group a dead Servo left behind and must prove the
 group is the one it recorded before signalling; when it cannot, it returns
 `Reaped::Unverified` and sends nothing.
+
+Three members support
+[rerun approvals](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command),
+and an executor that denies nothing can leave the defaults:
+
+- `ExecChild::denials` reports what the sandbox refused a child, as
+  `Denial { operation, target }`. It is asked once, after a command fails.
+- `Executor::grant_for` returns the narrowest `Capabilities` (writable paths,
+  network access) that would get past all of those denials while every protection
+  stays in force, or `None` when no such grant exists.
+- `SpawnSpec::grant` carries an approved `Grant` to one spawn:
+  `Grant::Capabilities` or `Grant::Unsandboxed`. `Grant` is non-exhaustive, and an
+  executor that cannot honor a grant must stay confined.
+
+The executor only detects and enforces. The core tool path asks and reruns.
 
 Providers are compiled-in: the `chat_completions` provider is part of the build,
 and plugins do not register providers. Executors are plugin contributions: a
