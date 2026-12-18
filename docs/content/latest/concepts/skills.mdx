@@ -82,6 +82,114 @@ that lost is named by `servo skill ls`, so a skill that seems to be ignored has
 an explanation. A skill that breaks a rule of the specification is skipped and
 reported the same way.
 
+## How to write your own skill
+
+A skill is a directory and one file, so writing one is mostly deciding what
+the model should do and when. This example turns a habit into a skill that
+drafts release notes.
+
+### 1. Make the directory
+
+Put it where you want it to apply. Your own skills go under your Servo home,
+and a project's go inside its repository:
+
+```sh
+# For every project you open
+mkdir -p ~/.servo/skills/release-notes/references
+
+# For one project, committed with its code
+mkdir -p .agents/skills/release-notes/references
+```
+
+The directory name is the skill's name. It uses lowercase letters, digits, and
+single hyphens, and it is at most 64 characters.
+
+### 2. Write `SKILL.md`
+
+Start with the name and a description, then the instructions:
+
+```markdown title="release-notes/SKILL.md"
+---
+name: release-notes
+description: Draft release notes from the commits since the last tag. Use when asked for release notes or a changelog entry.
+---
+
+# Release notes
+
+1. Find the last tag with `git describe --tags --abbrev=0`.
+2. Read the commits since it with `git log --no-merges <tag>..HEAD`.
+3. Group them under Added, Changed, and Fixed. Skip commits that only touch
+   tests or docs unless they change what a user sees.
+4. Write each entry as one sentence in the present tense.
+
+Follow the wording in `references/style.md`.
+```
+
+The `name` must match the directory name exactly. The `description` is the
+part that matters most, and the next section says why.
+
+### 3. Add files the instructions can point at
+
+Anything else in the directory travels with the skill. Put long reference
+material in `references/` and helper programs in `scripts/`, and say in
+`SKILL.md` when to use each:
+
+```text
+release-notes/
+├── SKILL.md
+├── references/
+│   └── style.md
+└── scripts/
+    └── tags.sh
+```
+
+When the model loads the skill it is told the skill's full path and shown the
+list of these files, so a line like "follow `references/style.md`" is enough
+for it to find the file. It reads a file only when the instructions send it
+there, so detail you move out of `SKILL.md` costs nothing until it is needed.
+
+### 4. Check it
+
+Run `servo skill ls` in the project. Your skill should be in the table:
+
+```text
+NAME           SCOPE   PATH
+release-notes  global  /Users/me/.servo/skills/release-notes
+```
+
+If it is missing, look under `skipped` in the same output: it names the file
+and the rule it broke. Then run `servo skill load release-notes` to read what
+the model would be given. A running session picks up a new skill after
+`/reload`, and in a new session it is there from the start. Type
+`/release-notes` to run it yourself, or ask for release notes and watch the
+model load it.
+
+A skill kept in a project loads only once you [trust the
+project](/docs/concepts/configuration-and-trust/#project-trust), so
+`servo skill ls` shows it under `not loaded` until you run `servo trust grant`.
+
+### What makes a skill work
+
+- **Write the description for the model.** It is the only part in the prompt,
+  so it has to say what the skill does and when to use it. "Draft release
+  notes from the commits since the last tag. Use when asked for release notes"
+  gets picked at the right moment; "Release helper" does not. It can be up to
+  1024 characters.
+- **Keep one skill to one job.** A skill that covers three tasks gets loaded
+  for all three. Several small skills with sharp descriptions are easier for
+  the model to choose between.
+- **Keep `SKILL.md` short.** Loading shows the first 200 lines and says where
+  the rest is, and the specification asks for under 500. Move detail into
+  `references/` and tell the model when to read it.
+- **Say what to do, and what done looks like.** Numbered steps and an example
+  of the output you want work better than a description of the topic.
+- **Refer to bundled files by their path inside the skill.** The load output
+  gives the model the skill's full path, so `scripts/tags.sh` and
+  `references/style.md` resolve.
+- **Use the same file for other tools.** The format is the open Agent Skills
+  one, so a skill in `.agents/skills` or `.claude/skills` is found here and by
+  other agents that read those directories.
+
 ## Why project skills need trust
 
 A project skill is text from a repository, and the model is told to follow it.
