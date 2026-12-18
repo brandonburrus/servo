@@ -2,6 +2,17 @@
 
 ## 2026-12-17
 
+- Fixed review findings on model-managed context and compaction: a summary is redacted
+  before it is committed; a child role on another provider keeps that provider's own
+  endpoint and key; `ChildSpec::without_tools` offers the summarizer no tool and
+  `Spawned::end` says whether its reply was cut off or interrupted, both of which now
+  refuse a compaction; abandoning a `spawn` interrupts the child; a second compaction
+  folds the earlier summary into the new one (`servo_agent_sdk::summaries`); `context
+  usage` shows `pinned, out of view` and lists the edits with their summary text; the
+  meter and the compaction reading are dropped when they no longer describe the context;
+  the last usage reading survives a reply that reports none; and the models.dev fetch
+  streams under its size limit, records each attempt so an unreachable catalog is tried
+  once a day, saves through a unique temp file, and refreshes a stale cached window.
 - Closed `M3`: the last two exit-gate items, the approval-gated escalation and
   plugin enable/disable with reload, are checked against the real-binary TUI
   E2E tests, and the milestone drops its `proposed` marker.
