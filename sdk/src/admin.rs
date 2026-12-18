@@ -121,6 +121,63 @@ pub struct PluginRuntimeView {
     pub context_policy: Option<String>,
 }
 
+/// When a change to one user-config key reaches a running `servo`.
+///
+/// Ordered from soonest to latest, so the latest of several keys is their
+/// maximum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ConfigApply {
+    /// A running session picks it up on its next `/reload`.
+    Reload,
+    /// Sessions opened from now on read it; a running one keeps what it had.
+    NextSession,
+    /// Read once per process, so only a new `servo` sees it.
+    Restart,
+}
+
+impl ConfigApply {
+    /// The short phrase a result prints.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Reload => "after /reload",
+            Self::NextSession => "next session",
+            Self::Restart => "restart",
+        }
+    }
+}
+
+impl From<PluginApply> for ConfigApply {
+    fn from(apply: PluginApply) -> Self {
+        match apply {
+            PluginApply::Reload => Self::Reload,
+            PluginApply::NextSession => Self::NextSession,
+        }
+    }
+}
+
+/// One leaf of the user config, as a listing reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfigEntry {
+    /// The key path as it is typed, with a segment holding a dot quoted.
+    pub key: String,
+    /// The value the file holds there.
+    pub value: serde_json::Value,
+}
+
+/// The result of setting or removing one user-config key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfigChange {
+    /// The key path as it is typed.
+    pub key: String,
+    /// Where the user config was written, when a path is known.
+    pub config_path: Option<String>,
+    /// Whether the file changed (false when it already held that state).
+    pub changed: bool,
+    /// When the change reaches a running `servo`.
+    pub apply: ConfigApply,
+}
+
 /// The result of enabling or disabling one plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginToggle {
@@ -132,4 +189,36 @@ pub struct PluginToggle {
     pub changed: bool,
     /// When the change reaches the running session.
     pub apply: PluginApply,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_config_timing_names_itself() {
+        assert_eq!(ConfigApply::Reload.as_str(), "after /reload");
+        assert_eq!(ConfigApply::NextSession.as_str(), "next session");
+        assert_eq!(ConfigApply::Restart.as_str(), "restart");
+    }
+
+    #[test]
+    fn the_latest_timing_is_the_largest() {
+        let timings = [
+            ConfigApply::NextSession,
+            ConfigApply::Reload,
+            ConfigApply::Restart,
+        ];
+        assert_eq!(timings.iter().max(), Some(&ConfigApply::Restart));
+        assert!(ConfigApply::Reload < ConfigApply::NextSession);
+    }
+
+    #[test]
+    fn a_plugin_timing_maps_onto_the_config_one() {
+        assert_eq!(ConfigApply::from(PluginApply::Reload), ConfigApply::Reload);
+        assert_eq!(
+            ConfigApply::from(PluginApply::NextSession),
+            ConfigApply::NextSession
+        );
+    }
 }

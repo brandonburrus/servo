@@ -157,6 +157,108 @@ static TRUST: Node = Node::Object(&[("deny_behavior", Node::String)]);
 static PERMISSIONS: Node =
     Node::Object(&[("approval", Node::Object(&[("headless", Node::String)]))]);
 
+/// Every provider, keyed by name.
+static PROVIDERS: Node = Node::Map(&PROVIDER);
+
+/// Where a key a person typed lands: in a core block, or in the block of the
+/// plugin whose id is its first segment.
+#[derive(Debug, PartialEq, Eq)]
+pub enum KeyOwner {
+    /// A key core reads, under one of its own roots.
+    Core,
+    /// A key under a plugin/built-in entry; the id is the caller's to look up,
+    /// and the plugin owns everything below `disabled` and `hook_timeout_s`.
+    Plugin(String),
+}
+
+/// Whether `key` names a place in the config this build reads.
+///
+/// The walk follows the same tree [`check_layer`] does, so a key it accepts is a
+/// key a file may set, and a misspelled one is refused with the keys that block
+/// does accept.
+pub fn locate(key: &[String]) -> Result<KeyOwner, ConfigError> {
+    let Some((root, rest)) = key.split_first() else {
+        return Err(ConfigError::global(
+            "no key was named",
+            "name a key such as `model.default`",
+        ));
+    };
+    let node = match root.as_str() {
+        "model" => &MODEL,
+        "providers" => &PROVIDERS,
+        "budgets" => &BUDGETS,
+        "bash" => &BASH,
+        "sandbox" => &SANDBOX,
+        "tui" => &TUI,
+        "telemetry" => &TELEMETRY,
+        "logging" => &LOGGING,
+        "trust" => &TRUST,
+        "permissions" => &PERMISSIONS,
+        // Opaque by design: nothing inside it is validated.
+        "experimental" => return Ok(KeyOwner::Core),
+        other if is_reserved_root(other) => return Err(not_a_key(key, &[])),
+        _ => {
+            locate_in(&PLUGIN, rest, key, 1)?;
+            return Ok(KeyOwner::Plugin(root.clone()));
+        }
+    };
+    locate_in(node, rest, key, 1)?;
+    Ok(KeyOwner::Core)
+}
+
+/// Walk `rest` down from `node`; `depth` is how much of `key` is already walked.
+fn locate_in(
+    node: &Node,
+    rest: &[String],
+    key: &[String],
+    depth: usize,
+) -> Result<(), ConfigError> {
+    let Some((segment, rest)) = rest.split_first() else {
+        return Ok(());
+    };
+    let child = match node {
+        Node::Object(fields) => match fields.iter().find(|(name, _)| name == segment) {
+            Some((_, child)) => child,
+            None => {
+                let names: Vec<&str> = fields.iter().map(|(name, _)| *name).collect();
+                return Err(not_a_key(&key[..=depth], &names));
+            }
+        },
+        Node::OpenObject(reserved) => match reserved.iter().find(|(name, _)| name == segment) {
+            Some((_, child)) => child,
+            None => return Ok(()),
+        },
+        Node::Map(inner) => inner,
+        Node::String | Node::Integer | Node::Bool | Node::Strings => {
+            return Err(not_a_key(&key[..=depth], &[]));
+        }
+    };
+    locate_in(child, rest, key, depth + 1)
+}
+
+/// The refusal for a key this build does not read; `accepted` names the keys its
+/// parent block does take, when it has a fixed set.
+fn not_a_key(key: &[String], accepted: &[&str]) -> ConfigError {
+    let shown = super::keys::display(key);
+    let parent = super::keys::display(&key[..key.len() - 1]);
+    let hint = match removed_hint(&key.join(".")) {
+        Some(hint) => hint.to_owned(),
+        None if accepted.is_empty() => {
+            "check its spelling; a key this build does not read would silently do nothing"
+                .to_owned()
+        }
+        None => format!(
+            "use one of: {}",
+            accepted
+                .iter()
+                .map(|name| join(&parent, name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    ConfigError::global(format!("`{shown}` is not a key this build reads"), hint)
+}
+
 /// Check one user layer against the shape this build reads.
 ///
 /// Project layers are checked by [`scan_project`] so their trust-gated keys can
@@ -734,6 +836,103 @@ mod tests {
 
     fn user(value: Value) -> Result<(), ConfigError> {
         check_layer(&value, Path::new("/home/u/.servo/config.json"), false)
+    }
+
+    fn located(key: &str) -> Result<KeyOwner, ConfigError> {
+        locate(&super::super::keys::parse(key).expect("a well-formed key"))
+    }
+
+    #[test]
+    fn a_key_core_reads_is_located_in_core() {
+        for key in [
+            "model",
+            "model.default",
+            "providers",
+            "providers.openai",
+            "providers.openai.base_url",
+            "providers.openai.headers.x-route",
+            "providers.openai.extra_body.anything.deep",
+            r#"providers.openai.models."gpt-4.1".context_window"#,
+            "providers.openai.capabilities.reasoning.efforts",
+            "sandbox.network.allow",
+            "tui.bash_verbosity",
+            "telemetry.otlp.endpoint",
+            "logging.level",
+            "trust.deny_behavior",
+            "permissions.approval.headless",
+            "budgets.system_prompt_warn_limit",
+            "bash.env_strip",
+            "experimental.whatever.below",
+        ] {
+            assert_eq!(located(key).unwrap(), KeyOwner::Core, "{key}");
+        }
+    }
+
+    #[test]
+    fn a_key_under_any_other_root_belongs_to_that_plugin() {
+        for (key, id) in [
+            ("compaction", "compaction"),
+            ("compaction.auto", "compaction"),
+            ("compaction.disabled", "compaction"),
+            ("hello.deep.setting", "hello"),
+        ] {
+            assert_eq!(
+                located(key).unwrap(),
+                KeyOwner::Plugin(id.to_owned()),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_this_build_does_not_read_is_refused_with_what_its_block_takes() {
+        let typo = located("tui.bash_verbosty").unwrap_err();
+        assert_eq!(
+            typo.problem(),
+            "`tui.bash_verbosty` is not a key this build reads"
+        );
+        assert!(
+            typo.hint().contains("tui.bash_verbosity"),
+            "{}",
+            typo.hint()
+        );
+        assert!(
+            typo.hint().contains("tui.transcript_verbosity"),
+            "{}",
+            typo.hint()
+        );
+        let root = located("modle").map(|_| ());
+        assert!(
+            root.is_ok(),
+            "an unknown root is a plugin id for the caller to check"
+        );
+        let under_scalar = located("model.default.x").unwrap_err();
+        assert_eq!(
+            under_scalar.problem(),
+            "`model.default.x` is not a key this build reads"
+        );
+        assert!(
+            under_scalar.hint().contains("spelling"),
+            "{}",
+            under_scalar.hint()
+        );
+        let plugin_control = located("compaction.disabled.x").unwrap_err();
+        assert!(plugin_control.problem().contains("compaction.disabled.x"));
+        let planned = located("session.storage_limit").unwrap_err();
+        assert!(planned.problem().contains("`session.storage_limit`"));
+        let relocated = located("tui.keybinds").unwrap_err();
+        assert!(
+            relocated.hint().contains("keybinds.json"),
+            "{}",
+            relocated.hint()
+        );
+        let dotted = located(r#"providers.o.models."m.1".nope"#).unwrap_err();
+        assert!(
+            dotted
+                .problem()
+                .contains(r#"`providers.o.models."m.1".nope`"#)
+        );
+        assert!(locate(&[]).unwrap_err().problem().contains("no key"));
     }
 
     #[test]

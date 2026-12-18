@@ -104,7 +104,7 @@ pub(super) fn repository_root(start: &Path) -> Option<PathBuf> {
 /// Parse JSONC: comments and trailing commas are allowed; every other JSON5
 /// extension (single quotes, bare property names, missing commas, hex, unary
 /// plus, bare decimals, non-finite numbers, extended escapes) is refused.
-fn strict_options() -> ParseOptions {
+pub(super) fn strict_options() -> ParseOptions {
     ParseOptions {
         allow_comments: true,
         allow_loose_object_property_names: false,
@@ -119,7 +119,7 @@ fn strict_options() -> ParseOptions {
     }
 }
 
-fn parse_jsonc(text: &str) -> Result<Option<Value>, String> {
+pub(super) fn parse_jsonc(text: &str) -> Result<Option<Value>, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let options = strict_options();
     let value = parse_to_value(text, &options).map_err(|error| error.to_string())?;
@@ -151,7 +151,7 @@ fn convert(value: JsonValue<'_>) -> Result<Value, String> {
 }
 
 /// Record the origin of every key in `value`, including object blocks.
-fn collect_origins(value: &Value, path: &mut KeyPath, origin: &Path, out: &mut Origins) {
+pub(super) fn collect_origins(value: &Value, path: &mut KeyPath, origin: &Path, out: &mut Origins) {
     if let Value::Object(map) = value {
         for (key, child) in map {
             path.push(key.clone());
@@ -339,7 +339,7 @@ fn plugin_edit(path: &Path, id: &str, disabled: bool) -> Result<Option<String>, 
 }
 
 /// Hold the exclusive lock beside `target` until the returned guard drops.
-fn lock_config(target: &Path) -> Result<Flock<std::fs::File>, ConfigError> {
+pub(super) fn lock_config(target: &Path) -> Result<Flock<std::fs::File>, ConfigError> {
     let failed = |error: std::io::Error| {
         ConfigError::file(
             target,
@@ -368,7 +368,7 @@ fn lock_config(target: &Path) -> Result<Flock<std::fs::File>, ConfigError> {
 /// A rename over a symlink swaps the link itself for a regular file, which
 /// detaches a config kept elsewhere, so links are followed first. The end of the
 /// chain need not exist yet. `canonicalize` cannot answer for that case.
-fn link_target(path: &Path) -> std::io::Result<PathBuf> {
+pub(super) fn link_target(path: &Path) -> std::io::Result<PathBuf> {
     // The kernel's own bound on a chain of links.
     const MAX_LINKS: usize = 40;
     let mut target = path.to_path_buf();
@@ -658,7 +658,7 @@ fn remove_property(text: &str, prop: &ObjectProp<'_>) -> String {
     format!("{}{}", &text[..start], &text[end..])
 }
 
-fn write_atomic(path: &Path, content: &str) -> Result<(), ConfigError> {
+pub(super) fn write_atomic(path: &Path, content: &str) -> Result<(), ConfigError> {
     let parent = path.parent().ok_or_else(|| {
         ConfigError::file(
             path,

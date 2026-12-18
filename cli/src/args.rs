@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::fmt;
 
 use lexopt::prelude::*;
-use servo_agent_core::BASH_ENV;
+use servo_agent_core::{BASH_ENV, ConfigError, ConfigOverride};
 use servo_agent_sdk::ApprovalPolicy;
 use servo_agent_sdk::{CommandLevel, ReasoningEffort};
 
@@ -25,10 +25,20 @@ pub(crate) enum Command {
     Trust(TrustArgs),
     Plugin(PluginArgs),
     Sandbox(SandboxArgs),
+    Config(ConfigArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
     Help(HelpTopic),
     /// `-V`, `--version`: where this build came from.
     Version,
+}
+
+/// One whole command line: the `-c` overrides before the command, and the
+/// command.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Invocation {
+    /// `-c key=value`, in the order given: values for this run only.
+    pub(crate) overrides: Vec<ConfigOverride>,
+    pub(crate) command: Command,
 }
 
 /// Who is invoking this process, as far as the command line can tell.
@@ -107,9 +117,31 @@ impl Access {
                 Some(plugin_toggle_denied())
             }
             Command::Help(topic) if topic.is_plugin_toggle() => Some(plugin_toggle_denied()),
+            Command::Config(_) => Some(config_denied()),
+            Command::Help(topic) if topic.is_config() => Some(config_denied()),
             _ => None,
         }
     }
+
+    /// The refusal for `-c` overrides under this access: a command must not be
+    /// able to run `servo` with its own sandbox or provider settings.
+    pub(crate) fn denies_overrides(self, overrides: &[ConfigOverride]) -> Option<Fail> {
+        (self == Self::AgentBash && !overrides.is_empty()).then(|| {
+            Fail::new(
+                "`-c` is not available from a bash tool call",
+                "drop the override; a run takes the config a person set",
+            )
+        })
+    }
+}
+
+/// The refusal for reading or writing config: the file names endpoints and
+/// headers, and a write could widen the sandbox the command runs in.
+fn config_denied() -> Fail {
+    Fail::new(
+        "`servo config` is not available from a bash tool call",
+        "ask a person to read or change the config",
+    )
 }
 
 /// The refusal for changing which plugins load: an agent that could disable one
@@ -175,6 +207,19 @@ pub(crate) enum SandboxArgs {
     Status { json: bool },
 }
 
+/// `servo config`: read and write the user config file.
+///
+/// Keys and values stay text here: the key grammar and the value reading belong
+/// to core, which the terminal surface's `/config` shares.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ConfigArgs {
+    Get { key: String },
+    Set { key: String, value: String },
+    List { json: bool },
+    Unset { key: String },
+    Edit,
+}
+
 /// The command a help text belongs to.
 ///
 /// Help is progressive disclosure, not one page: `servo --help` is the index a
@@ -208,6 +253,12 @@ pub(crate) enum HelpTopic {
     PluginDisable,
     Sandbox,
     SandboxStatus,
+    Config,
+    ConfigGet,
+    ConfigSet,
+    ConfigList,
+    ConfigUnset,
+    ConfigEdit,
 }
 
 impl HelpTopic {
@@ -233,6 +284,20 @@ impl HelpTopic {
     /// which an agent must not invoke or read about.
     fn is_plugin_toggle(self) -> bool {
         matches!(self, Self::PluginEnable | Self::PluginDisable)
+    }
+
+    /// Whether this page documents reading or writing config, which an agent
+    /// must not invoke or read about.
+    fn is_config(self) -> bool {
+        matches!(
+            self,
+            Self::Config
+                | Self::ConfigGet
+                | Self::ConfigSet
+                | Self::ConfigList
+                | Self::ConfigUnset
+                | Self::ConfigEdit
+        )
     }
 }
 
@@ -333,6 +398,20 @@ impl fmt::Display for Fail {
     }
 }
 
+impl Fail {
+    /// The same failure with more said after its hint.
+    pub(crate) fn hint_more(mut self, more: &str) -> Self {
+        self.hint.push_str(more);
+        self
+    }
+}
+
+impl From<ConfigError> for Fail {
+    fn from(error: ConfigError) -> Self {
+        crate::app::fail_from(error)
+    }
+}
+
 impl From<lexopt::Error> for Fail {
     fn from(error: lexopt::Error) -> Self {
         let hint = match &error {
@@ -351,31 +430,60 @@ impl From<lexopt::Error> for Fail {
     }
 }
 
-/// Parse the arguments after `argv[0]`.
+/// Parse the arguments after `argv[0]`, without the `-c` overrides.
+#[cfg(test)]
 pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Fail> {
+    parse_invocation(args).map(|invocation| invocation.command)
+}
+
+/// Parse the arguments after `argv[0]`.
+///
+/// `-c key=value` is global and comes before the command, as `git -c` does, so it
+/// can never be mistaken for one of a command's own options.
+pub(crate) fn parse_invocation(
+    args: impl IntoIterator<Item = OsString>,
+) -> Result<Invocation, Fail> {
     let mut parser = lexopt::Parser::from_args(args);
-    let Some(arg) = parser.next()? else {
-        return Ok(Command::Tui);
+    let mut overrides = Vec::new();
+    let command = loop {
+        let Some(arg) = parser.next()? else {
+            break Command::Tui;
+        };
+        match arg {
+            Short('c') => {
+                let text = parser.value()?.into_string().map_err(|_| {
+                    Fail::new(
+                        "`-c` takes `key=value` as text",
+                        "write it as `-c tui.bash_verbosity=output`",
+                    )
+                })?;
+                overrides.push(ConfigOverride::parse(&text)?);
+            }
+            Short('h') | Long("help") => break Command::Help(HelpTopic::Root),
+            // Answered before anything can resolve config or start a runtime: a
+            // script probing an install must not need one to exist.
+            Short('V') | Long("version") => break Command::Version,
+            Value(name) => break command(&mut parser, name)?,
+            other => return Err(other.unexpected().into()),
+        }
     };
-    let name = match arg {
-        Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Root)),
-        // Answered before anything can resolve config or start a runtime: a
-        // script probing an install must not need one to exist.
-        Short('V') | Long("version") => return Ok(Command::Version),
-        Value(value) => value,
-        other => return Err(other.unexpected().into()),
-    };
+    Ok(Invocation { overrides, command })
+}
+
+/// The command `name` names, with the rest of its arguments.
+fn command(parser: &mut lexopt::Parser, name: OsString) -> Result<Command, Fail> {
     let name = name
         .into_string()
         .map_err(|_| Fail::new("a command has to be text", "run `servo --help`"))?;
     match name.as_str() {
-        "run" => run_args(&mut parser),
-        "session" => session_args(&mut parser),
-        "secret" => secret_args(&mut parser),
-        "trust" => trust_args(&mut parser),
-        "plugin" => plugin_args(&mut parser),
-        "sandbox" => sandbox_args(&mut parser),
-        "help" => help_args(&mut parser),
+        "run" => run_args(parser),
+        "session" => session_args(parser),
+        "secret" => secret_args(parser),
+        "trust" => trust_args(parser),
+        "plugin" => plugin_args(parser),
+        "sandbox" => sandbox_args(parser),
+        "config" => config_args(parser),
+        "help" => help_args(parser),
         other => Err(Fail::new(
             format!("`{other}` is not a command"),
             "run `servo --help` to see the commands",
@@ -925,6 +1033,150 @@ fn plugin_set_args(parser: &mut lexopt::Parser, enabled: bool) -> Result<Command
     }))
 }
 
+fn config_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let Some(arg) = parser.next()? else {
+        return Ok(Command::Config(ConfigArgs::List { json: false }));
+    };
+    match arg {
+        Short('h') | Long("help") => Ok(Command::Help(HelpTopic::Config)),
+        Long("json") => config_list_args(parser, true),
+        Value(value) => {
+            let sub = value.into_string().map_err(|_| {
+                Fail::new("a sub-command has to be text", "see `servo config --help`")
+            })?;
+            match sub.as_str() {
+                "get" => config_key_args(parser, HelpTopic::ConfigGet).map(|key| {
+                    key.map_or(Command::Help(HelpTopic::ConfigGet), |key| {
+                        Command::Config(ConfigArgs::Get { key })
+                    })
+                }),
+                "set" => config_set_args(parser),
+                "list" | "ls" => config_list_args(parser, false),
+                "unset" => config_key_args(parser, HelpTopic::ConfigUnset).map(|key| {
+                    key.map_or(Command::Help(HelpTopic::ConfigUnset), |key| {
+                        Command::Config(ConfigArgs::Unset { key })
+                    })
+                }),
+                "edit" => config_edit_args(parser),
+                other => Err(Fail::new(
+                    format!("`config {other}` is not a sub-command"),
+                    "the sub-commands are `get`, `set`, `list`, `unset`, and `edit`",
+                )),
+            }
+        }
+        other => Err(Fail::new(
+            other.unexpected().to_string(),
+            "options belong to a sub-command; see `servo config --help`",
+        )),
+    }
+}
+
+/// The one key `config get` and `config unset` take, or `None` when help was
+/// asked for instead.
+fn config_key_args(parser: &mut lexopt::Parser, topic: HelpTopic) -> Result<Option<String>, Fail> {
+    let verb = if topic == HelpTopic::ConfigGet {
+        "get"
+    } else {
+        "unset"
+    };
+    let mut key = None;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(None),
+            Value(value) => {
+                let text = value
+                    .into_string()
+                    .map_err(|_| Fail::new("a key has to be text", "see `servo config --help`"))?;
+                if key.replace(text).is_some() {
+                    return Err(Fail::new(
+                        format!("`config {verb}` takes one key"),
+                        "quote a key segment that holds a space",
+                    ));
+                }
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    key.map(Some).ok_or_else(|| {
+        Fail::new(
+            format!("`config {verb}` needs a key"),
+            "name one, such as `tui.bash_verbosity`",
+        )
+    })
+}
+
+fn config_set_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let text = |value: OsString| {
+        value.into_string().map_err(|_| {
+            Fail::new(
+                "a key and a value have to be text",
+                "see `servo config set --help`",
+            )
+        })
+    };
+    let mut key = None;
+    loop {
+        if key.is_some() {
+            // Taken whole, so a value that starts with `-`, such as `-5`, is a
+            // value rather than an option.
+            let Some(value) = parser.raw_args()?.next() else {
+                break;
+            };
+            let key = key.take().expect("the key was read");
+            if let Some(extra) = parser.raw_args()?.next() {
+                return Err(Fail::new(
+                    format!(
+                        "`config set` takes one value, but `{}` came after it",
+                        extra.to_string_lossy()
+                    ),
+                    "quote a value with spaces, such as '[\"A\", \"B\"]'",
+                ));
+            }
+            return Ok(Command::Config(ConfigArgs::Set {
+                key,
+                value: text(value)?,
+            }));
+        }
+        let Some(arg) = parser.next()? else {
+            break;
+        };
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::ConfigSet)),
+            Value(value) => key = Some(text(value)?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Err(match key {
+        None => Fail::new(
+            "`config set` needs a key and a value",
+            "such as `servo config set tui.bash_verbosity output`",
+        ),
+        Some(key) => Fail::new(
+            format!("`config set {key}` needs a value"),
+            "pass the value after the key; `servo config unset` removes a key",
+        ),
+    })
+}
+
+fn config_list_args(parser: &mut lexopt::Parser, mut json: bool) -> Result<Command, Fail> {
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::ConfigList)),
+            Long("json") => json = true,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Config(ConfigArgs::List { json }))
+}
+
+fn config_edit_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    match parser.next()? {
+        None => Ok(Command::Config(ConfigArgs::Edit)),
+        Some(Short('h') | Long("help")) => Ok(Command::Help(HelpTopic::ConfigEdit)),
+        Some(other) => Err(other.unexpected().into()),
+    }
+}
+
 fn inspect_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
         return Err(Fail::new(
@@ -1044,13 +1296,28 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
         HelpTopic::PluginDisable => PLUGIN_DISABLE_HELP,
         HelpTopic::Sandbox => SANDBOX_HELP,
         HelpTopic::SandboxStatus => SANDBOX_STATUS_HELP,
+        HelpTopic::Config => CONFIG_HELP,
+        HelpTopic::ConfigGet => CONFIG_GET_HELP,
+        HelpTopic::ConfigSet => CONFIG_SET_HELP,
+        HelpTopic::ConfigList => CONFIG_LIST_HELP,
+        HelpTopic::ConfigUnset => CONFIG_UNSET_HELP,
+        HelpTopic::ConfigEdit => CONFIG_EDIT_HELP,
     };
     match access {
         Access::Human => text.to_owned(),
         Access::AgentBash => match topic {
             // The index stays a list of what this caller can actually invoke.
-            HelpTopic::Root => without_lines(text, &["(none)", "secret <cmd>", "trust <cmd>"])
-                .replace("List, enable, or disable plugins", "List plugins"),
+            HelpTopic::Root => without_lines(
+                text,
+                &[
+                    "(none)",
+                    "secret <cmd>",
+                    "trust <cmd>",
+                    "config <cmd>",
+                    "-c <key>",
+                ],
+            )
+            .replace("List, enable, or disable plugins", "List plugins"),
             HelpTopic::Session => without_lines(text, &["resume [id]"]),
             HelpTopic::Plugin => without_lines(text, &["enable <name>", "disable <name>"]),
             _ => text.to_owned(),
@@ -1076,7 +1343,7 @@ fn without_lines(text: &str, prefixes: &[&str]) -> String {
 }
 
 const ROOT_HELP: &str = "\
-Usage: servo [command]
+Usage: servo [options] [command]
 
 Commands:
   (none)                 Start an interactive session in the terminal
@@ -1086,9 +1353,11 @@ Commands:
   trust <cmd>            Show, grant, or revoke trust for this project root
   plugin <cmd>           List, enable, or disable plugins
   sandbox <cmd>          Show how commands would be confined
+  config <cmd>           Read or change the user config file
   help [command]         Show this text, or one command's
 
 Options:
+  -c <key>=<value>       Set a config key for this run only; repeatable
   -h, --help             Show this text, or the one for a command
   -V, --version          Print the version and the build target
 
@@ -1386,6 +1655,76 @@ Options:
   --json    Print one JSON object for the resulting plugin
 ";
 
+const CONFIG_HELP: &str = "\
+Usage: servo config <cmd>
+
+Read and write the user config file: `~/.servo/config.json`, or `$SERVO_CONFIG`.
+A project's `.servo.json` is never read or written here. Without a command, list
+the keys the file sets.
+
+Sub-commands:
+  get <key>              Print the value the user config sets at a key
+  set <key> <value>      Set a key, keeping comments and formatting
+  list, ls [options]     List every key the user config sets
+  unset <key>            Remove a key
+  edit                   Open the user config in $VISUAL or $EDITOR
+
+A key is dot-separated, such as `tui.bash_verbosity`. Quote a name that holds a
+dot, `providers.openai.models.\"gpt-4.1\".context_window`, or bracket it,
+`providers.openai.models[gpt-4.1].context_window`.
+";
+
+const CONFIG_GET_HELP: &str = "\
+Usage: servo config get <key>
+
+Print the value the user config file sets at <key>: a string as it is, anything
+else as JSON. Exits 1 with no output when the file does not set the key, and 2
+when this build does not read that key.
+";
+
+const CONFIG_SET_HELP: &str = "\
+Usage: servo config set <key> <value>
+
+Set <key> in the user config file, keeping its comments, trailing commas, and the
+order of its keys. <value> is JSON when it parses as JSON (`5000`, `true`,
+`[\"A\",\"B\"]`) and the text itself otherwise (`output`); quote a string that
+would parse as JSON, `'\"true\"'`. Missing blocks are created, and the whole file
+is validated before it is written, so a refused value leaves it untouched.
+
+It then says when a running servo applies the change: after `/reload`, in the
+next session, or after a restart. A new `servo` reads it straight away. Setting
+`<plugin>.disabled` is the same change as `servo plugin enable|disable`, with the
+same refusals.
+";
+
+const CONFIG_LIST_HELP: &str = "\
+Usage: servo config list [options]
+
+List every key the user config file sets, with its value as JSON. Project files,
+the environment, and `-c` are not shown. `ls` is the same command.
+
+Options:
+  --json    Print one JSON object per key, with `key` and `value`
+";
+
+const CONFIG_UNSET_HELP: &str = "\
+Usage: servo config unset <key>
+
+Remove <key> from the user config file, keeping everything else as it is written.
+The block it was in stays, even when it is left empty. Validated and reported as
+`servo config set` is; a key the file does not set is left alone.
+";
+
+const CONFIG_EDIT_HELP: &str = "\
+Usage: servo config edit
+
+Open a copy of the user config file in $VISUAL, or $EDITOR when that is unset, and
+write it back when the editor exits 0 and the result is valid. A nonzero exit
+leaves the config untouched. A result that does not validate, or a config that
+changed while you edited, is refused too, and the draft is kept where the hint
+says. Then it says when a running servo applies each changed key.
+";
+
 /// `help [command]`, where the command names a [`HelpTopic`].
 fn help_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let mut topic = HelpTopic::Root;
@@ -1421,6 +1760,11 @@ fn help_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             (HelpTopic::Plugin, "enable") => HelpTopic::PluginEnable,
             (HelpTopic::Plugin, "disable") => HelpTopic::PluginDisable,
             (HelpTopic::Sandbox, "status") => HelpTopic::SandboxStatus,
+            (HelpTopic::Config, "get") => HelpTopic::ConfigGet,
+            (HelpTopic::Config, "set") => HelpTopic::ConfigSet,
+            (HelpTopic::Config, "list" | "ls") => HelpTopic::ConfigList,
+            (HelpTopic::Config, "unset") => HelpTopic::ConfigUnset,
+            (HelpTopic::Config, "edit") => HelpTopic::ConfigEdit,
             (_, other) => {
                 return Err(Fail::new(
                     format!("`{other}` is not a subject of the command before it"),
@@ -1440,6 +1784,7 @@ fn root_topic(name: &str) -> Option<HelpTopic> {
         "trust" => HelpTopic::Trust,
         "plugin" => HelpTopic::Plugin,
         "sandbox" => HelpTopic::Sandbox,
+        "config" => HelpTopic::Config,
         "help" => HelpTopic::Root,
         _ => return None,
     })
@@ -1508,6 +1853,225 @@ mod tests {
             Access::Human.denied(&parse_args(&[]).unwrap()).is_none(),
             "a person still opens the terminal"
         );
+    }
+
+    fn invoke(args: &[&str]) -> Result<Invocation, Fail> {
+        parse_invocation(args.iter().map(OsString::from))
+    }
+
+    fn config(args: ConfigArgs) -> Command {
+        Command::Config(args)
+    }
+
+    #[test]
+    fn config_reads_each_sub_command() {
+        let list = config(ConfigArgs::List { json: false });
+        assert_eq!(parse_args(&["config"]).unwrap(), list);
+        assert_eq!(parse_args(&["config", "list"]).unwrap(), list);
+        assert_eq!(parse_args(&["config", "ls"]).unwrap(), list);
+        assert_eq!(
+            parse_args(&["config", "--json"]).unwrap(),
+            config(ConfigArgs::List { json: true })
+        );
+        assert_eq!(
+            parse_args(&["config", "ls", "--json"]).unwrap(),
+            config(ConfigArgs::List { json: true })
+        );
+        assert_eq!(
+            parse_args(&["config", "get", "tui.bash_verbosity"]).unwrap(),
+            config(ConfigArgs::Get {
+                key: "tui.bash_verbosity".to_owned()
+            })
+        );
+        assert_eq!(
+            parse_args(&["config", "set", "tui.bash_verbosity", "output"]).unwrap(),
+            config(ConfigArgs::Set {
+                key: "tui.bash_verbosity".to_owned(),
+                value: "output".to_owned()
+            })
+        );
+        assert_eq!(
+            parse_args(&["config", "unset", "tui.bash_verbosity"]).unwrap(),
+            config(ConfigArgs::Unset {
+                key: "tui.bash_verbosity".to_owned()
+            })
+        );
+        assert_eq!(
+            parse_args(&["config", "edit"]).unwrap(),
+            config(ConfigArgs::Edit)
+        );
+    }
+
+    #[test]
+    fn a_config_value_that_looks_like_an_option_is_still_the_value() {
+        for value in ["-5", "--json", "-h", "[\"A\", \"B\"]", ""] {
+            assert_eq!(
+                parse_args(&["config", "set", "k", value]).unwrap(),
+                config(ConfigArgs::Set {
+                    key: "k".to_owned(),
+                    value: value.to_owned()
+                }),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn config_asks_for_its_help_pages() {
+        for (argv, topic) in [
+            (&["config", "--help"][..], HelpTopic::Config),
+            (&["config", "get", "--help"][..], HelpTopic::ConfigGet),
+            (&["config", "get", "-h"][..], HelpTopic::ConfigGet),
+            (&["config", "set", "--help"][..], HelpTopic::ConfigSet),
+            (&["config", "list", "--help"][..], HelpTopic::ConfigList),
+            (&["config", "unset", "--help"][..], HelpTopic::ConfigUnset),
+            (&["config", "edit", "--help"][..], HelpTopic::ConfigEdit),
+            (&["help", "config"][..], HelpTopic::Config),
+            (&["help", "config", "get"][..], HelpTopic::ConfigGet),
+            (&["help", "config", "set"][..], HelpTopic::ConfigSet),
+            (&["help", "config", "ls"][..], HelpTopic::ConfigList),
+            (&["help", "config", "list"][..], HelpTopic::ConfigList),
+            (&["help", "config", "unset"][..], HelpTopic::ConfigUnset),
+            (&["help", "config", "edit"][..], HelpTopic::ConfigEdit),
+        ] {
+            assert_eq!(parse_args(argv).unwrap(), Command::Help(topic), "{argv:?}");
+        }
+        for topic in [
+            HelpTopic::Config,
+            HelpTopic::ConfigGet,
+            HelpTopic::ConfigSet,
+            HelpTopic::ConfigList,
+            HelpTopic::ConfigUnset,
+            HelpTopic::ConfigEdit,
+        ] {
+            let page = help(topic, Access::Human);
+            assert!(page.starts_with("Usage: servo config"), "{page}");
+            assert!(page.ends_with('\n'), "{page:?}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_config_command_is_a_usage_error() {
+        for (argv, problem) in [
+            (&["config", "get"][..], "`config get` needs a key"),
+            (&["config", "unset"][..], "`config unset` needs a key"),
+            (
+                &["config", "get", "a", "b"][..],
+                "`config get` takes one key",
+            ),
+            (
+                &["config", "unset", "a", "b"][..],
+                "`config unset` takes one key",
+            ),
+            (
+                &["config", "set"][..],
+                "`config set` needs a key and a value",
+            ),
+            (&["config", "set", "k"][..], "`config set k` needs a value"),
+            (
+                &["config", "set", "k", "v", "w"][..],
+                "takes one value, but `w`",
+            ),
+            (
+                &["config", "frob"][..],
+                "`config frob` is not a sub-command",
+            ),
+            (&["config", "--all"][..], "--all"),
+            (&["config", "edit", "x"][..], "x"),
+            (&["config", "ls", "--all"][..], "--all"),
+            (&["config", "get", "--json"][..], "--json"),
+            (&["config", "set", "--json"][..], "--json"),
+            (&["help", "config", "frob"][..], "`frob` is not a subject"),
+        ] {
+            let fail = parse_args(argv).unwrap_err();
+            assert!(fail.to_string().contains(problem), "{argv:?}: {fail}");
+        }
+    }
+
+    #[test]
+    fn overrides_come_before_the_command_in_order() {
+        let invocation = invoke(&["-c", "a=1", "-c", "b.c=two", "run", "task"]).unwrap();
+        assert!(matches!(invocation.command, Command::Run(_)));
+        let keys: Vec<String> = invocation
+            .overrides
+            .iter()
+            .map(|item| format!("{}={}", item.key.join("."), item.value))
+            .collect();
+        assert_eq!(keys, vec!["a=1".to_owned(), "b.c=\"two\"".to_owned()]);
+        let bare = invoke(&["-c", "tui.bash_verbosity=output"]).unwrap();
+        assert_eq!(bare.command, Command::Tui);
+        assert_eq!(bare.overrides.len(), 1);
+        let glued = invoke(&["-ctui.bash_verbosity=output", "session"]).unwrap();
+        assert_eq!(glued.overrides.len(), 1);
+        assert!(invoke(&["run", "task"]).unwrap().overrides.is_empty());
+        assert_eq!(
+            invoke(&["-c", "a=1", "--version"]).unwrap().command,
+            Command::Version
+        );
+        assert_eq!(
+            invoke(&["-c", "a=1", "-h"]).unwrap().command,
+            Command::Help(HelpTopic::Root)
+        );
+    }
+
+    #[test]
+    fn a_malformed_override_is_a_usage_error() {
+        for (argv, problem) in [
+            (&["-c"][..], "missing argument"),
+            (&["-c", "nokey"][..], "no `=value`"),
+            (&["-c", "=v"][..], "empty key segment"),
+            (&["run", "-c", "a=1", "task"][..], "-c"),
+            (&["--frob"][..], "--frob"),
+        ] {
+            let fail = invoke(argv).unwrap_err();
+            assert!(fail.to_string().contains(problem), "{argv:?}: {fail}");
+        }
+    }
+
+    #[test]
+    fn an_agent_bash_call_cannot_read_or_change_config() {
+        for argv in [
+            &["config"][..],
+            &["config", "get", "model.default"][..],
+            &["config", "set", "sandbox.mode", "none"][..],
+            &["config", "list", "--json"][..],
+            &["config", "unset", "sandbox.mode"][..],
+            &["config", "edit"][..],
+            &["config", "--help"][..],
+            &["help", "config"][..],
+            &["help", "config", "set"][..],
+        ] {
+            let command = parse_args(argv).expect("a parsed command");
+            let fail = Access::AgentBash
+                .denied(&command)
+                .unwrap_or_else(|| panic!("{argv:?} should be refused"));
+            assert!(
+                fail.to_string().contains("`servo config`"),
+                "{argv:?}: {fail}"
+            );
+            assert!(Access::Human.denied(&command).is_none(), "{argv:?}");
+        }
+        let overrides = invoke(&["-c", "sandbox.mode=none", "run", "task"])
+            .unwrap()
+            .overrides;
+        let fail = Access::AgentBash
+            .denies_overrides(&overrides)
+            .expect("an override is refused");
+        assert!(fail.to_string().contains("`-c`"), "{fail}");
+        assert!(Access::Human.denies_overrides(&overrides).is_none());
+        assert!(Access::AgentBash.denies_overrides(&[]).is_none());
+        let root = help(HelpTopic::Root, Access::AgentBash);
+        assert!(!root.contains("config <cmd>"), "{root}");
+        assert!(!root.contains("-c <key>"), "{root}");
+        let human = help(HelpTopic::Root, Access::Human);
+        assert!(human.contains("config <cmd>"), "{human}");
+        assert!(human.contains("-c <key>=<value>"), "{human}");
+    }
+
+    #[test]
+    fn a_failure_can_say_more_in_its_hint() {
+        let fail = Fail::new("problem", "hint").hint_more("; more");
+        assert_eq!(fail.message(), "problem (hint; more)");
     }
 
     #[test]
