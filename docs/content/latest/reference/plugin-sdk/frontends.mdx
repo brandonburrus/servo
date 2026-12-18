@@ -23,10 +23,20 @@ pub trait SlashCommand: Send + Sync + 'static {
     fn summary(&self) -> &str;
     fn usage(&self) -> &str { "" }
     fn details(&self) -> &str { "" }
+    fn cancellable(&self) -> bool { false }
     async fn run(&self, args: &str, services: &dyn FrontendServices,
                  session: Arc<dyn SessionHandle>) -> Result<()>;
 }
 ```
+
+`cancellable` says a person may cancel the command with Esc or Ctrl-C while it runs.
+A frontend awaits a command, so one that waits on something slow would otherwise hold
+the surface until it is done. A command that answers `true` is dropped where it waits,
+so it must commit nothing until it has finished, and it must not read keys of its own
+(`ask` and `pick`). The terminal interface keeps drawing while it waits, drops the
+command on Esc or Ctrl-C, says `` `/name` was cancelled; nothing was changed``, and
+ignores every other key typed meanwhile. The default is `false`: the command runs to the
+end, as before.
 
 `Frontend::install` is called once before `run` with every slash command the
 enabled plugins contributed, aliases included; a surface that never routes
