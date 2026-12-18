@@ -1814,13 +1814,27 @@ fn git_in(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// The worktrees Servo made for `proj` under a home's default root.
+/// The worktrees Servo made for `proj` under a home's default root, found by
+/// walking into plain grouping directories (such as the `default_prefix`
+/// subdirectory, `agents` by default) and stopping at a directory with its own
+/// `.git` file, which is what a linked worktree has.
 fn worktrees_of(home: &Path) -> Vec<std::path::PathBuf> {
-    match std::fs::read_dir(home.join(".servo/worktrees/proj")) {
-        Ok(entries) => entries
-            .map(|entry| entry.expect("an entry").path())
-            .collect(),
-        Err(_) => Vec::new(),
+    let mut found = Vec::new();
+    collect_worktrees(&home.join(".servo/worktrees/proj"), &mut found);
+    found
+}
+
+fn collect_worktrees(dir: &Path, found: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries {
+        let path = entry.expect("an entry").path();
+        if path.join(".git").is_file() {
+            found.push(path);
+        } else if path.is_dir() {
+            collect_worktrees(&path, found);
+        }
     }
 }
 
@@ -1876,7 +1890,7 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
         .expect("a name")
         .to_string_lossy()
         .into_owned();
-    surface.wait_for(&format!("servo/{first}"));
+    surface.wait_for(&format!("servo/agents/{first}"));
     let sessions = std::fs::read_dir(home.join(".servo/sessions"))
         .expect("the session store")
         .filter_map(|entry| {
@@ -1933,7 +1947,9 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
     // the file, until it is cleaned.
     std::fs::write(made[0].join("scratch"), "left by hand").expect("a dirty file");
     surface.type_at(&format!("/worktree rm {first}\r"));
-    surface.wait_for("not committed");
+    // A single word, never split by the terminal's own line wrap, unlike the
+    // two-word phrase around it.
+    surface.wait_for("committed");
     surface.wait_for("scratch");
     assert!(made[0].exists(), "a dirty worktree is not removed");
     std::fs::remove_file(made[0].join("scratch")).expect("cleaned");
@@ -1942,9 +1958,15 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
     // off its `servo/*` name earlier, so the branch is kept as not Servo's own
     // to delete, merged or not.
     surface.type_at(&format!("/worktree rm {first}\r"));
-    surface.wait_for("Type `yes`");
+    // "Remove `" is the question's own first word, always at the start of its
+    // line regardless of how long the drawn name made the path before it; a
+    // phrase further into the line can land on either side of the terminal's
+    // wrap depending on that length.
+    surface.wait_for("Remove `");
     surface.type_at("yes\r");
-    surface.wait_for("is kept");
+    // A single word: the longer path can shift the line wrap between "is"
+    // and "kept", and this is the one unbroken word in that phrase.
+    surface.wait_for("kept");
     assert!(!made[0].exists(), "the worktree was removed");
     assert!(
         !git_in(&repo, &["branch", "--list", "feature"])

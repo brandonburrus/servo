@@ -16,15 +16,93 @@ pub const BRANCH_PREFIX: &str = "servo/";
 /// The longest worktree name accepted, so a path stays short enough to read.
 const MAX_NAME: usize = 48;
 
-/// The characters a random name is drawn from: lowercase, and without the
-/// letters that read as digits.
-const NAME_ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
-
-/// How long a random name is.
-const RANDOM_NAME_LEN: usize = 8;
-
-/// How many random names are tried before giving up on finding a free one.
+/// How many drawn names are tried before giving up on finding a free one.
 const RANDOM_NAME_TRIES: usize = 8;
+
+/// How many lowercase hex characters follow the two drawn words.
+const SUFFIX_LEN: usize = 3;
+
+/// Adjectives a drawn name's first word is chosen from. Exactly 64 words, the
+/// same count as [`NOUNS`], so a byte mod the list length picks with no bias:
+/// 256 divides evenly by 64 and would not by an arbitrary count.
+const ADJECTIVES: &[&str] = &[
+    "mechanical",
+    "quiet",
+    "bright",
+    "rusty",
+    "silent",
+    "golden",
+    "lucky",
+    "brave",
+    "clever",
+    "gentle",
+    "swift",
+    "curious",
+    "happy",
+    "calm",
+    "bold",
+    "crisp",
+    "deep",
+    "eager",
+    "fierce",
+    "frosty",
+    "grand",
+    "humble",
+    "jolly",
+    "keen",
+    "lively",
+    "misty",
+    "noble",
+    "proud",
+    "quick",
+    "rapid",
+    "sharp",
+    "shiny",
+    "sleepy",
+    "smooth",
+    "sober",
+    "solid",
+    "sturdy",
+    "subtle",
+    "sunny",
+    "tidy",
+    "tiny",
+    "vivid",
+    "warm",
+    "wild",
+    "wise",
+    "witty",
+    "young",
+    "zesty",
+    "amber",
+    "steady",
+    "polished",
+    "radiant",
+    "nimble",
+    "hardy",
+    "plain",
+    "ancient",
+    "cheerful",
+    "dapper",
+    "elegant",
+    "fiery",
+    "glossy",
+    "hollow",
+    "icy",
+    "mellow",
+];
+
+/// Nouns a drawn name's second word is chosen from. See [`ADJECTIVES`] for why
+/// this is exactly 64 words too.
+const NOUNS: &[&str] = &[
+    "dragon", "falcon", "otter", "badger", "heron", "lynx", "raven", "wolf", "fox", "hawk", "bear",
+    "eagle", "owl", "panther", "tiger", "whale", "dolphin", "beetle", "cricket", "firefly",
+    "river", "canyon", "glacier", "meadow", "forest", "summit", "valley", "harbor", "island",
+    "orchard", "boulder", "ember", "ridge", "spring", "thicket", "grove", "delta", "cove",
+    "prairie", "tundra", "reef", "marsh", "dune", "cascade", "lagoon", "cliff", "brook", "plateau",
+    "basin", "fjord", "cedar", "willow", "stream", "pebble", "antler", "comet", "nebula",
+    "horizon", "thunder", "breeze", "canopy", "lantern", "compass", "anchor",
+];
 
 /// Why a git operation was refused or failed, said the way a surface says it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -230,19 +308,28 @@ pub fn validate_name(name: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// A fresh random name: eight characters of a lowercase base-32 alphabet.
+/// A fresh drawn name: an adjective, a noun, and `SUFFIX_LEN` lowercase hex
+/// characters, each joined by `-` (`mechanical-dragon-7d2`), under `prefix`
+/// (`agents/mechanical-dragon-7d2`) when `prefix` is not empty.
 ///
 /// # Errors
 ///
 /// The system's random source failed.
-pub fn random_name() -> Result<String, Refusal> {
-    let mut bytes = [0_u8; RANDOM_NAME_LEN];
+pub fn drawn_name(prefix: &str) -> Result<String, Refusal> {
+    let mut bytes = [0_u8; 2 + SUFFIX_LEN];
     getrandom::fill(&mut bytes)
-        .map_err(|error| Refusal::new(format!("could not draw a random name: {error}")))?;
-    Ok(bytes
+        .map_err(|error| Refusal::new(format!("could not draw a name: {error}")))?;
+    let adjective = ADJECTIVES[usize::from(bytes[0]) % ADJECTIVES.len()];
+    let noun = NOUNS[usize::from(bytes[1]) % NOUNS.len()];
+    let suffix: String = bytes[2..]
         .iter()
-        .map(|byte| char::from(NAME_ALPHABET[usize::from(byte % 32)]))
-        .collect())
+        .map(|byte| std::char::from_digit(u32::from(byte % 16), 16).unwrap_or('0'))
+        .collect();
+    let name = format!("{adjective}-{noun}-{suffix}");
+    Ok(match prefix {
+        "" => name,
+        prefix => format!("{prefix}/{name}"),
+    })
 }
 
 /// Run `git -C <dir> <args>`: the outer error is git not running at all, the
@@ -323,14 +410,20 @@ pub struct Created {
 /// Create a worktree of `source`'s repository at `<root>/<repo>/<name>` on a
 /// new `servo/<name>` branch, from `source`'s HEAD.
 ///
-/// With no `name` one is drawn at random, trying again while the drawn one is
-/// taken.
+/// With no `name`, one is drawn under `prefix` ([`drawn_name`]), trying again
+/// while the drawn one is taken; an empty `prefix` draws one with no leading
+/// segment. A name given explicitly ignores `prefix` entirely.
 ///
 /// # Errors
 ///
 /// `source` is not in a git checkout or has no commit yet, the name is invalid or
 /// its path or branch is taken, or git refused.
-pub fn add(source: &Path, root: &Path, name: Option<&str>) -> Result<Created, Refusal> {
+pub fn add(
+    source: &Path,
+    root: &Path,
+    name: Option<&str>,
+    prefix: &str,
+) -> Result<Created, Refusal> {
     let checkout = Checkout::detect(source).ok_or_else(|| {
         Refusal::hinted(
             format!("{} is not in a git checkout", source.display()),
@@ -367,10 +460,13 @@ pub fn add(source: &Path, root: &Path, name: Option<&str>) -> Result<Created, Re
             }
             (path, branch)
         }
-        None => free_name(source, &group)?,
+        None => free_name(source, &group, prefix)?,
     };
-    fs::create_dir_all(&group)
-        .map_err(|error| Refusal::new(format!("could not create {}: {error}", group.display())))?;
+    // `path` may sit a `prefix` segment deeper than `group`, so its own parent,
+    // not `group`, is what has to exist before git creates the leaf itself.
+    let parent = path.parent().unwrap_or(&group);
+    fs::create_dir_all(parent)
+        .map_err(|error| Refusal::new(format!("could not create {}: {error}", parent.display())))?;
     let target = path.to_string_lossy().into_owned();
     git(
         source,
@@ -391,9 +487,9 @@ pub fn add(source: &Path, root: &Path, name: Option<&str>) -> Result<Created, Re
     })
 }
 
-fn free_name(source: &Path, group: &Path) -> Result<(PathBuf, String), Refusal> {
+fn free_name(source: &Path, group: &Path, prefix: &str) -> Result<(PathBuf, String), Refusal> {
     for _ in 0..RANDOM_NAME_TRIES {
-        let name = random_name()?;
+        let name = drawn_name(prefix)?;
         let (path, branch) = (group.join(&name), format!("{BRANCH_PREFIX}{name}"));
         if !path.exists() && !branch_exists(source, &branch)? {
             return Ok((path, branch));
@@ -723,6 +819,21 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_prefix_draws_a_name_with_no_leading_segment() {
+        let (_temp, repo, root) = tree();
+        let created = add(&repo, &root, None, "").expect("add");
+        let leaf = created
+            .path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(validate_name(&leaf), Ok(()));
+        assert_eq!(created.path, root.join("proj").join(&leaf));
+        assert_eq!(created.branch, format!("servo/{leaf}"));
+    }
+
+    #[test]
     fn a_directory_outside_any_repository_is_no_checkout() {
         let temp = tempfile::tempdir().unwrap();
         assert_eq!(Checkout::detect(temp.path()), None);
@@ -741,7 +852,7 @@ mod tests {
     #[test]
     fn a_linked_worktree_names_its_main_checkout_and_a_detached_head_has_no_branch() {
         let (_temp, repo, root) = tree();
-        let created = add(&repo, &root, Some("fix")).expect("add");
+        let created = add(&repo, &root, Some("fix"), "agents").expect("add");
         let checkout = Checkout::detect(&created.path).expect("checkout");
         assert!(checkout.is_linked());
         assert_eq!(checkout.main(), Some(repo.clone()));
@@ -791,18 +902,45 @@ mod tests {
     }
 
     #[test]
-    fn a_random_name_is_valid_and_eight_characters() {
-        let name = random_name().unwrap();
-        assert_eq!(name.len(), 8);
+    fn a_drawn_name_is_an_adjective_a_noun_and_three_hex_characters() {
+        let name = drawn_name("").unwrap();
+        let parts: Vec<&str> = name.split('-').collect();
+        assert_eq!(parts.len(), 3, "{name}");
+        assert!(ADJECTIVES.contains(&parts[0]), "{name}");
+        assert!(NOUNS.contains(&parts[1]), "{name}");
+        assert_eq!(parts[2].len(), 3, "{name}");
+        assert!(
+            parts[2]
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+            "{name}"
+        );
         assert_eq!(validate_name(&name), Ok(()));
-        assert_ne!(random_name().unwrap(), random_name().unwrap());
+        assert_ne!(drawn_name("").unwrap(), drawn_name("").unwrap());
+    }
+
+    #[test]
+    fn a_drawn_name_is_prefixed_when_a_prefix_is_given_and_bare_when_it_is_empty() {
+        assert!(drawn_name("agents").unwrap().starts_with("agents/"));
+        assert!(!drawn_name("").unwrap().contains('/'));
+    }
+
+    #[test]
+    fn the_word_lists_are_the_same_size_so_picking_one_has_no_bias() {
+        assert_eq!(ADJECTIVES.len(), 64);
+        assert_eq!(NOUNS.len(), 64);
+        assert_eq!(
+            256 % ADJECTIVES.len(),
+            0,
+            "a byte mod this count is uniform"
+        );
     }
 
     #[test]
     fn add_creates_a_named_worktree_on_its_own_branch_from_head() {
         let (_temp, repo, root) = tree();
         let head = run(&repo, &["rev-parse", "--short", "HEAD"]);
-        let created = add(&repo, &root, Some("fix")).expect("add");
+        let created = add(&repo, &root, Some("fix"), "agents").expect("add");
         assert_eq!(created.path, root.join("proj/fix"));
         assert_eq!(created.branch, "servo/fix");
         assert_eq!(created.base, head.trim());
@@ -812,18 +950,22 @@ mod tests {
     }
 
     #[test]
-    fn add_without_a_name_draws_one_and_says_changes_stayed_behind() {
+    fn add_without_a_name_draws_one_under_the_prefix_and_says_changes_stayed_behind() {
         let (_temp, repo, root) = tree();
         fs::write(repo.join("README"), "changed\n").unwrap();
-        let created = add(&repo, &root, None).expect("add");
-        let name = created
+        let created = add(&repo, &root, None, "agents").expect("add");
+        let leaf = created
             .path
             .file_name()
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        assert_eq!(validate_name(&name), Ok(()));
-        assert_eq!(created.branch, format!("servo/{name}"));
+        assert_eq!(validate_name(&leaf), Ok(()));
+        assert_eq!(
+            created.path.parent().and_then(|parent| parent.file_name()),
+            Some(std::ffi::OsStr::new("agents"))
+        );
+        assert_eq!(created.branch, format!("servo/agents/{leaf}"));
         assert!(created.left_changes);
         // The change stayed in the source; the worktree has the commit.
         assert_eq!(
@@ -836,7 +978,7 @@ mod tests {
     fn add_refuses_what_it_cannot_branch() {
         let (_temp, repo, root) = tree();
         let outside = tempfile::tempdir().unwrap();
-        let refused = add(outside.path(), &root, None).unwrap_err();
+        let refused = add(outside.path(), &root, None, "agents").unwrap_err();
         assert!(
             refused.problem.contains("not in a git checkout"),
             "{refused}"
@@ -844,22 +986,22 @@ mod tests {
 
         let empty = repo.parent().unwrap().join("empty");
         repository(&empty, true);
-        let refused = add(&empty, &root, None).unwrap_err();
+        let refused = add(&empty, &root, None, "agents").unwrap_err();
         assert!(refused.problem.contains("no commit"), "{refused}");
 
-        let refused = add(&repo, &root, Some("Bad")).unwrap_err();
+        let refused = add(&repo, &root, Some("Bad"), "agents").unwrap_err();
         assert!(refused.problem.contains("not a worktree name"), "{refused}");
     }
 
     #[test]
     fn add_refuses_a_taken_path_or_branch() {
         let (_temp, repo, root) = tree();
-        add(&repo, &root, Some("fix")).expect("add");
-        let refused = add(&repo, &root, Some("fix")).unwrap_err();
+        add(&repo, &root, Some("fix"), "agents").expect("add");
+        let refused = add(&repo, &root, Some("fix"), "agents").unwrap_err();
         assert!(refused.problem.contains("already exists"), "{refused}");
 
         run(&repo, &["branch", "servo/taken"]);
-        let refused = add(&repo, &root, Some("taken")).unwrap_err();
+        let refused = add(&repo, &root, Some("taken"), "agents").unwrap_err();
         assert!(
             refused.problem.contains("branch `servo/taken`"),
             "{refused}"
@@ -869,7 +1011,7 @@ mod tests {
     #[test]
     fn list_names_the_main_checkout_first_with_each_branch() {
         let (_temp, repo, root) = tree();
-        let created = add(&repo, &root, Some("fix")).expect("add");
+        let created = add(&repo, &root, Some("fix"), "agents").expect("add");
         let entries = list(&created.path).expect("list");
         assert_eq!(entries.len(), 2);
         assert!(entries[0].main);
@@ -898,7 +1040,7 @@ mod tests {
     #[test]
     fn unmerged_names_commits_the_main_checkout_does_not_reach() {
         let (_temp, repo, root) = tree();
-        let created = add(&repo, &root, Some("fix")).expect("add");
+        let created = add(&repo, &root, Some("fix"), "agents").expect("add");
         assert!(unmerged(&repo, "servo/fix").unwrap().is_empty());
         commit(&created.path, "fix.txt", "fix\n", "fix the thing");
         let commits = unmerged(&repo, "servo/fix").unwrap();
@@ -910,7 +1052,7 @@ mod tests {
     #[test]
     fn remove_refuses_a_dirty_worktree_and_removes_a_clean_one() {
         let (_temp, repo, root) = tree();
-        let created = add(&repo, &root, Some("fix")).expect("add");
+        let created = add(&repo, &root, Some("fix"), "agents").expect("add");
         fs::write(created.path.join("scratch"), "x").unwrap();
         let refused = remove(&repo, &created.path).unwrap_err();
         assert!(refused.problem.contains("git worktree failed"), "{refused}");
@@ -923,11 +1065,11 @@ mod tests {
     #[test]
     fn a_merged_branch_is_deleted_and_an_unmerged_one_kept() {
         let (_temp, repo, root) = tree();
-        let merged = add(&repo, &root, Some("merged")).expect("add");
+        let merged = add(&repo, &root, Some("merged"), "agents").expect("add");
         remove(&repo, &merged.path).unwrap();
         assert_eq!(delete_branch(&repo, "servo/merged").unwrap(), None);
 
-        let ahead = add(&repo, &root, Some("ahead")).expect("add");
+        let ahead = add(&repo, &root, Some("ahead"), "agents").expect("add");
         commit(&ahead.path, "a.txt", "a\n", "ahead");
         remove(&repo, &ahead.path).unwrap();
         let kept = delete_branch(&repo, "servo/ahead").unwrap();
@@ -981,7 +1123,7 @@ mod tests {
     #[test]
     fn switch_refuses_stranded_changes_a_branch_held_elsewhere_and_a_bad_name() {
         let (_temp, repo, root) = tree();
-        let created = add(&repo, &root, Some("fix")).expect("add");
+        let created = add(&repo, &root, Some("fix"), "agents").expect("add");
 
         let refused = switch(&created.path, "main").unwrap_err();
         assert!(refused.problem.contains("checked out in"), "{refused}");

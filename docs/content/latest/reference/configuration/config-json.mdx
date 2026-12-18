@@ -361,7 +361,7 @@ creates git worktrees, and whether new sessions get one automatically.
 
 ```jsonc
 {
-  "worktree": { "root": "~/worktrees", "auto": true }
+  "worktree": { "root": "~/worktrees", "auto": true, "default_prefix": "agents" }
 }
 ```
 
@@ -369,6 +369,7 @@ creates git worktrees, and whether new sessions get one automatically.
 |---|---|---|---|
 | `root` | string | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<name>`. An absolute path or one starting with `~/`; a relative path is an error naming `worktree.root`. |
 | `auto` | boolean | `false` | Give every new top-level session (bare `servo`, `/new`, and `servo run` without `--resume`) its own worktree on its first prompt. Resumed and child sessions are never moved. |
+| `default_prefix` | string | `"agents"` | The leading path segment given to a name Servo draws itself (`<prefix>/<adjective>-<noun>-<3 hex characters>`); empty turns it off. Never applies to a name you choose. Validated by the same character rules as an explicit name, naming `worktree.default_prefix` on failure. |
 
 Any other key is an error. With `worktree.disabled: true`, `servo run --worktree`
 is refused naming the plugin and `worktree.auto` has no effect. A project
@@ -444,7 +445,11 @@ left out below except where shown for the host-owned keys they still accept.
   // `compaction` and `worktree` are the only default-build plugins with
   // settings of their own; see their own sections above.
   "compaction": { "auto": false, "auto_threshold_percent": 80 },
-  "worktree": { "root": "<SERVO_HOME>/worktrees", "auto": false }
+  "worktree": {
+    "root": "<SERVO_HOME>/worktrees",
+    "auto": false,
+    "default_prefix": "agents"
+  }
 }
 ```
 

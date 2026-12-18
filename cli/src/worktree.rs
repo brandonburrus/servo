@@ -310,7 +310,13 @@ impl Worktrees {
         let trusted = ProjectRoot::resolve(source)
             .and_then(|root| self.trust.status(&root))
             .map_err(trust_fail)?;
-        let created = git::add(source, &root, name).map_err(refused)?;
+        // The plugin is known enabled here: `self.root()` above already refused
+        // a disabled one, so the settings this falls back from are never read.
+        let prefix = self
+            .settings
+            .as_ref()
+            .map_or("", |settings| settings.default_prefix.as_str());
+        let created = git::add(source, &root, name, prefix).map_err(refused)?;
         // Written either way, so a grant an earlier worktree at this path left in
         // the store is replaced rather than inherited.
         let set = ProjectRoot::resolve(&created.path).and_then(|root| {
@@ -484,6 +490,7 @@ mod tests {
                 settings: Some(Settings {
                     root: Some(self.root().to_string_lossy().into_owned()),
                     auto,
+                    ..Settings::default()
                 }),
                 home: Some(self.base.clone()),
                 servo_home: self.base.join("home"),
@@ -1032,6 +1039,7 @@ mod tests {
             settings: Some(Settings {
                 root: Some(fixture.base.to_string_lossy().into_owned()),
                 auto: false,
+                ..Settings::default()
             }),
             ..fixture.worktrees(false)
         };

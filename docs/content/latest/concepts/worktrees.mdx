@@ -48,11 +48,13 @@ a worktree, or has no commit to branch from runs in place instead, with a note
 saying which.
 
 <Callout type="tip" label="Name it when it matters">
-Leave the name out and Servo picks eight random characters, which is fine for a
-worktree you will clean up soon. Name it (`/worktree new fix-login`, `servo run
---worktree=fix-login`) when you expect to come back to it, since the name is
-also the branch, `servo/fix-login`, and shows up in `git worktree list` and
-`servo session ls`.
+Leave the name out and Servo draws one from a word list instead, under an
+`agents/` path segment by default (`agents/mechanical-dragon-7d2`), which is
+fine for a worktree you will clean up soon. Name it yourself
+(`/worktree new fix-login`, `servo run --worktree=fix-login`) when you expect to
+come back to it, since the name is also the branch, `servo/fix-login`, and shows
+up in `git worktree list` and `servo session ls`. Change or turn off the drawn
+prefix with [`worktree.default_prefix`](/reference/built-in-plugins/worktree/#where-a-worktree-goes).
 </Callout>
 
 ## Finding your way around

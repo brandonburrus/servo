@@ -748,7 +748,7 @@ mod tests {
             let cwd = opts.cwd.clone().expect("a directory");
             let cwd = match &opts.worktree {
                 WorktreeChoice::New(name) => {
-                    git::add(&cwd, &self.root, name.as_deref())
+                    git::add(&cwd, &self.root, name.as_deref(), "agents")
                         .map_err(|refusal| Error::Invalid(refusal.problem))?
                         .path
                 }
@@ -896,7 +896,7 @@ mod tests {
     #[tokio::test]
     async fn worktree_alone_names_the_main_checkout_of_a_worktree_and_who_else_is_in_it() {
         let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix")).unwrap();
+        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
         let said = Said::new(Manager::new(&root).holding("me", &created.path, 1).holding(
             "other",
             &created.path,
@@ -989,7 +989,7 @@ mod tests {
     #[tokio::test]
     async fn worktree_ls_lists_every_checkout_with_its_holder_and_counts() {
         let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix")).unwrap();
+        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
         commit(&created.path, "a.txt", "a\n", "ahead");
         fs::write(created.path.join("scratch"), "x").unwrap();
         let said = Said::new(Manager::new(&root).holding("held", &created.path, 77));
@@ -1024,7 +1024,7 @@ mod tests {
     #[tokio::test]
     async fn worktree_remove_takes_a_clean_worktree_and_its_merged_branch_once_confirmed() {
         let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix")).unwrap();
+        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
         let said = Said::new(Manager::new(&root)).answering("yes");
         worktree(&root)
             .run("rm fix", &said, Session::at("me", &repo))
@@ -1043,7 +1043,7 @@ mod tests {
     #[tokio::test]
     async fn worktree_remove_names_unmerged_commits_and_keeps_their_branch() {
         let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix")).unwrap();
+        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
         commit(&created.path, "a.txt", "a\n", "the only change");
         let said = Said::new(Manager::new(&root)).answering("y");
         worktree(&root)
@@ -1067,7 +1067,7 @@ mod tests {
     #[tokio::test]
     async fn worktree_remove_does_nothing_without_a_yes() {
         let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix")).unwrap();
+        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
         let said = Said::new(Manager::new(&root)).answering("no");
         worktree(&root)
             .run("delete fix", &said, Session::at("me", &repo))
@@ -1081,7 +1081,7 @@ mod tests {
     #[tokio::test]
     async fn worktree_remove_refuses_a_dirty_worktree_without_asking() {
         let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix")).unwrap();
+        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
         fs::write(created.path.join("scratch"), "x").unwrap();
         let said = Said::new(Manager::new(&root));
         worktree(&root)
@@ -1098,7 +1098,7 @@ mod tests {
     #[tokio::test]
     async fn worktree_remove_refuses_a_held_worktree_and_this_sessions_own() {
         let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix")).unwrap();
+        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
         let said = Said::new(Manager::new(&root).holding("other", &created.path, 9));
         worktree(&root)
             .run("rm fix", &said, Session::at("me", &repo))
@@ -1162,7 +1162,7 @@ mod tests {
     #[tokio::test]
     async fn worktree_remove_without_a_name_offers_a_pick_and_a_cancel_removes_nothing() {
         let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix")).unwrap();
+        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
         let said = Said::new(Manager::new(&root));
         worktree(&root)
             .run("rm", &said, Session::at("me", &repo))
@@ -1263,7 +1263,7 @@ mod tests {
     #[tokio::test]
     async fn branch_refuses_a_branch_another_worktree_holds_naming_its_session() {
         let (_temp, repo, root) = tree();
-        let created = git::add(&repo, &root, Some("fix")).unwrap();
+        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
         let said = Said::new(Manager::new(&root).holding("main-session", &repo, 5));
         BranchCommand
             .run("main", &said, Session::at("me", &created.path))

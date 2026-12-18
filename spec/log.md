@@ -14,6 +14,14 @@
   now follows it. Updated the roadmap, architecture, config, surfaces, sessions,
   plugin, and quality specs, and the ADR index.
 
+- A worktree Servo draws a name for now reads `<adjective>-<noun>-<3 lowercase hex
+  characters>` from a fixed word list (`mechanical-dragon-7d2`) instead of eight
+  random lowercase characters, and gets the new `worktree.default_prefix` setting
+  (default `"agents"`) as a leading path segment, so the worktree and its branch
+  land under `agents/` unless the setting is emptied. The prefix applies only to a
+  drawn name, never one given explicitly, and is checked against the same
+  character rules. Updated the config and surfaces specs.
+
 - `/compact` can be cancelled: `SlashCommand::cancellable` (default `false`) lets a person
   cancel a slow command with Esc or Ctrl-C, the terminal surface races such a command
   against a wait that keeps drawing and drops it on a cancel (which stops the summarizer

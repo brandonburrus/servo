@@ -48,12 +48,9 @@ impl Tree {
 
     /// Every worktree directory Servo made for `proj`.
     fn made(&self) -> Vec<PathBuf> {
-        match std::fs::read_dir(self.home.join("worktrees/proj")) {
-            Ok(entries) => entries
-                .map(|entry| entry.expect("an entry").path())
-                .collect(),
-            Err(_) => Vec::new(),
-        }
+        let mut found = Vec::new();
+        collect_worktrees(&self.home.join("worktrees/proj"), &mut found);
+        found
     }
 
     /// `servo <args>` in `cwd`, with `home` as both the home and the Servo home.
@@ -65,6 +62,23 @@ impl Tree {
             .stdin(Stdio::null())
             .output()
             .expect("servo runs")
+    }
+}
+
+/// Every worktree directory under `dir`, found by walking into plain grouping
+/// directories (such as a `default_prefix` subdirectory) and stopping at a
+/// directory with its own `.git` file, which is what a linked worktree has.
+fn collect_worktrees(dir: &Path, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries {
+        let path = entry.expect("an entry").path();
+        if path.join(".git").is_file() {
+            found.push(path);
+        } else if path.is_dir() {
+            collect_worktrees(&path, found);
+        }
     }
 }
 
@@ -161,13 +175,30 @@ fn a_quiet_run_says_nothing_about_the_worktree_it_drew_a_name_for() {
     assert!(!stderr(&run).contains("servo/"), "{}", stderr(&run));
     let made = tree.made();
     assert_eq!(made.len(), 1, "{made:?}");
-    let name = made[0]
+    let leaf = made[0]
         .file_name()
         .expect("a name")
         .to_string_lossy()
         .into_owned();
-    assert_eq!(name.len(), 8, "{name}");
-    assert!(git(&tree.repo, &["branch", "--list"]).contains(&format!("servo/{name}")));
+    let parts: Vec<&str> = leaf.split('-').collect();
+    assert_eq!(parts.len(), 3, "{leaf}");
+    assert_eq!(parts[2].len(), 3, "{leaf}");
+    assert!(
+        parts[2]
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+        "{leaf}"
+    );
+    assert_eq!(
+        made[0].parent().and_then(|parent| parent.file_name()),
+        Some(std::ffi::OsStr::new("agents")),
+        "the default prefix nests it under agents/"
+    );
+    let branch = format!("servo/agents/{leaf}");
+    assert!(
+        git(&tree.repo, &["branch", "--list"]).contains(&branch),
+        "{branch}"
+    );
 }
 
 /// Every refusal exits 2 with the `error:`/`hint:` pair and leaves no checkout.

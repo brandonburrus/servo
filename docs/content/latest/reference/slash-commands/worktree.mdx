@@ -44,8 +44,9 @@ worktree takes the trust decision of the session's checkout.
 
 The name follows the [naming rules](/reference/built-in-plugins/worktree/#where-a-worktree-goes):
 a lowercase letter or digit, then up to 47 lowercase letters, digits, `.`, `_`, or
-`-`, making a valid git branch name after `servo/`. Without one, Servo picks eight
-random lowercase characters. It is refused, with nothing created, when:
+`-`, making a valid git branch name after `servo/`. Without one, Servo draws one
+from a word list under `worktree.default_prefix` (`agents/mechanical-dragon-7d2`
+by default). It is refused, with nothing created, when:
 
 - the session's directory is not a git checkout;
 - the repository has no commit to branch from;

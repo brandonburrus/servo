@@ -58,8 +58,11 @@ refused inside a `bash` tool call. See
 `<worktree.root>/<repo>/<name>`, on a new branch `servo/<name>` branched from this
 directory's HEAD, and runs the task there. The name rides on `=`, like
 `--resume`'s id, because the next word is the task: `--worktree=fix-login`.
-Without a name, Servo picks eight random lowercase characters. A name follows the
-[naming rules](/reference/built-in-plugins/worktree/#where-a-worktree-goes).
+Without a name, Servo draws one from a word list (`mechanical-dragon-7d2`), under
+the `worktree.default_prefix` path segment (`agents` by default). A name you give
+yourself follows the
+[naming rules](/reference/built-in-plugins/worktree/#where-a-worktree-goes) and
+ignores the prefix.
 
 The worktree is created after the task is read, so an empty task leaves no
 checkout. One line on stderr names the worktree's path, its branch, and what it

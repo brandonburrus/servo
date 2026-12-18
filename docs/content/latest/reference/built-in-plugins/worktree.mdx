@@ -18,9 +18,9 @@ user config removes it.
   worktrees, and remove one Servo created.
 - The [`/branch`](/reference/slash-commands/branch/) slash command: report the
   session's branch, or switch it in place.
-- The `worktree.root` and `worktree.auto` settings, read by
-  [`servo run --worktree`](/reference/commands/run/#worktrees), by `/worktree new`,
-  and by automatic worktrees.
+- The `worktree.root`, `worktree.auto`, and `worktree.default_prefix` settings,
+  read by [`servo run --worktree`](/reference/commands/run/#worktrees), by
+  `/worktree new`, and by automatic worktrees.
 
 ## Where a worktree goes
 
@@ -38,7 +38,14 @@ A name you choose must:
   containing `..` or ending in `.lock` is refused;
 - not name a worktree directory or a `servo/<name>` branch that already exists.
 
-Without a name, Servo picks eight random lowercase characters.
+Without a name, Servo draws one from a word list: an adjective, a noun, and
+three lowercase hex characters, joined by hyphens (`mechanical-dragon-7d2`).
+`worktree.default_prefix` (default `"agents"`) gives a drawn name a leading path
+segment, so the worktree lands at `<worktree.root>/<repo>/agents/mechanical-dragon-7d2`
+on branch `servo/agents/mechanical-dragon-7d2`; set it to `""` to drop the
+segment. It applies only to a name Servo draws itself and follows the same
+character rules as a name you choose, so it must be a single path segment
+(no `/`).
 
 A session started in a worktree records the worktree as its working directory.
 Resuming it reopens it there, and a resume never creates a second worktree.
@@ -116,7 +123,7 @@ enable the plugin again and use `/worktree rm`.
 
 ```jsonc
 {
-  "worktree": { "root": "~/worktrees", "auto": false }
+  "worktree": { "root": "~/worktrees", "auto": false, "default_prefix": "agents" }
 }
 ```
 
@@ -124,6 +131,7 @@ enable the plugin again and use `/worktree rm`.
 |---|---|---|
 | `root` | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<name>`. An absolute path, or one starting with `~/`. A relative path stops startup with an error naming `worktree.root`. |
 | `auto` | `false` | Give every new top-level session its own worktree on its first prompt. |
+| `default_prefix` | `"agents"` | The leading path segment a drawn name gets (`<prefix>/<adjective>-<noun>-<3 hex characters>`). Empty turns it off. Applies only to names Servo draws itself, never one you choose. |
 
 Any other key stops startup and names it. The host-owned `worktree.disabled`
 applies. A project `.servo.json` may set the entry only when the project root is

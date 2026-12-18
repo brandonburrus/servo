@@ -249,10 +249,17 @@ The setting arrives with background jobs (`F33`).
   `<root>/<repo>/<name>`: an absolute path or one starting with `~/`, defaulting to
   `<SERVO_HOME>/worktrees`; a relative path is an error naming the key.
   `worktree.auto` (default `false`) gives every new top-level session its own
-  worktree on its first prompt. Any other key is an error. With
-  `worktree.disabled: true`, `servo run --worktree` is refused naming the plugin and
-  `worktree.auto` has no effect. A project layer sets the entry only with a trust
-  grant, like any plugin entry.
+  worktree on its first prompt. `worktree.default_prefix` (default `"agents"`) is
+  the leading path segment given to a name Servo draws itself (never one given
+  explicitly): a drawn name is `<adjective>-<noun>-<3 lowercase hex characters>`
+  from a fixed word list, and with a non-empty prefix it becomes
+  `<prefix>/<adjective>-<noun>-<3 hex characters>`, nesting the worktree one
+  directory deeper and giving its branch the same extra segment. An empty
+  `default_prefix` turns the leading segment off; any value set is validated by
+  the same character and branch-segment rules as an explicit name. Any other key
+  is an error. With `worktree.disabled: true`, `servo run --worktree` is refused
+  naming the plugin and `worktree.auto` has no effect. A project layer sets the
+  entry only with a trust grant, like any plugin entry.
 - **Disabled secrets plugin:** with `secrets.disabled: true`, or a build without the `secrets` plugin, there is no keychain storage or retrieval, no default or `api_key_secret` provider key resolution (startup fails with an error naming the plugin when a provider needs it), no `servo secret` operations (the command reports the disabled plugin), no redaction hooks, and no redactor contribution for the host boundary to apply. Telemetry's credential sanitizer remains independent and still applies to traces.
 - **Experimental and planned keys.** `experimental` is an opaque object accepted
   only in user config and ignored by validation; no known key names inside it
@@ -400,7 +407,7 @@ owning roadmap item; they are not accepted early.
   "budgeting": { "limits": {}, "reminder": {} },
   "context": {},        // shipped: takes no settings, only `disabled`/`hook_timeout_s`
   "compaction": { "auto": false, "auto_threshold_percent": 80 }, // shipped (F11): and `hook_timeout_s`, default 120
-  "worktree": { "root": "~/.servo/worktrees", "auto": false }, // shipped (F101): root defaults to <SERVO_HOME>/worktrees
+  "worktree": { "root": "~/.servo/worktrees", "auto": false, "default_prefix": "agents" }, // shipped (F101): root defaults to <SERVO_HOME>/worktrees
   "hooks": { "handlers": [] },
   "agent-files": { "files": [], "nested": true },
   "mcp": { "servers": [] },
