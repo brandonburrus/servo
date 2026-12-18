@@ -15,6 +15,7 @@ use servo_agent_sdk::ConfigScope;
 use servo_agent_sdk::{CommandLevel, ReasoningEffort};
 
 use crate::style;
+use crate::verbs;
 
 /// What the user asked for, fully resolved.
 #[derive(Debug, PartialEq, Eq)]
@@ -536,19 +537,19 @@ fn command(parser: &mut lexopt::Parser, name: OsString) -> Result<Command, Fail>
     let name = name
         .into_string()
         .map_err(|_| Fail::new("a command has to be text", "run `servo --help`"))?;
-    match name.as_str() {
-        "run" => run_args(parser),
-        "session" => session_args(parser),
-        "secret" => secret_args(parser),
-        "trust" => trust_args(parser),
-        "plugin" => plugin_args(parser),
-        "sandbox" => sandbox_args(parser),
-        "skill" => skill_args(parser),
-        "config" => config_args(parser),
-        "mcp" => mcp_args(parser),
-        "help" => help_args(parser),
-        other => Err(Fail::new(
-            format!("`{other}` is not a command"),
+    match verbs::resolve(HelpTopic::Root, &name).map(|verb| verb.name) {
+        Some("run") => run_args(parser),
+        Some("session") => session_args(parser),
+        Some("secret") => secret_args(parser),
+        Some("trust") => trust_args(parser),
+        Some("plugin") => plugin_args(parser),
+        Some("sandbox") => sandbox_args(parser),
+        Some("skill") => skill_args(parser),
+        Some("config") => config_args(parser),
+        Some("mcp") => mcp_args(parser),
+        Some("help") => help_args(parser),
+        _ => Err(Fail::new(
+            format!("`{name}` is not a command"),
             "run `servo --help` to see the commands",
         )),
     }
@@ -687,14 +688,14 @@ fn session_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             let sub = value.into_string().map_err(|_| {
                 Fail::new("a sub-command has to be text", "see `servo session --help`")
             })?;
-            match sub.as_str() {
-                "ls" => ls_args(parser, false, false),
-                "resume" => resume_args(parser),
-                "fork" => fork_args(parser),
-                "rename" => rename_args(parser),
-                "inspect" => inspect_args(parser),
-                other => Err(Fail::new(
-                    format!("`session {other}` is not a sub-command"),
+            match verbs::resolve(HelpTopic::Session, &sub).map(|verb| verb.name) {
+                Some("ls") => ls_args(parser, false, false),
+                Some("resume") => resume_args(parser),
+                Some("fork") => fork_args(parser),
+                Some("rename") => rename_args(parser),
+                Some("inspect") => inspect_args(parser),
+                _ => Err(Fail::new(
+                    format!("`session {sub}` is not a sub-command"),
                     "the sub-commands are `ls`, `resume`, `fork`, `rename`, and `inspect`",
                 )),
             }
@@ -837,15 +838,13 @@ fn secret_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             let sub = value.into_string().map_err(|_| {
                 Fail::new("a sub-command has to be text", "see `servo secret --help`")
             })?;
-            match sub.as_str() {
-                "ls" | "list" => secret_ls_args(parser, false),
-                "set" => secret_name_args(parser, SecretSub::Set, HelpTopic::SecretSet),
-                "get" => secret_name_args(parser, SecretSub::Get, HelpTopic::SecretGet),
-                "rm" | "remove" | "delete" => {
-                    secret_name_args(parser, SecretSub::Rm, HelpTopic::SecretRm)
-                }
-                other => Err(Fail::new(
-                    format!("`secret {other}` is not a sub-command"),
+            match verbs::resolve(HelpTopic::Secret, &sub).map(|verb| verb.name) {
+                Some("ls") => secret_ls_args(parser, false),
+                Some("set") => secret_name_args(parser, SecretSub::Set, HelpTopic::SecretSet),
+                Some("get") => secret_name_args(parser, SecretSub::Get, HelpTopic::SecretGet),
+                Some("rm") => secret_name_args(parser, SecretSub::Rm, HelpTopic::SecretRm),
+                _ => Err(Fail::new(
+                    format!("`secret {sub}` is not a sub-command"),
                     "the sub-commands are `ls`, `set`, `get`, and `rm`",
                 )),
             }
@@ -939,14 +938,14 @@ fn mcp_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             let sub = value
                 .into_string()
                 .map_err(|_| Fail::new("a sub-command has to be text", "see `servo mcp --help`"))?;
-            match sub.as_str() {
-                "ls" | "list" => mcp_ls_args(parser, false),
-                "tools" => mcp_tools_args(parser),
-                "add" => mcp_add_args(parser),
-                "rm" | "remove" | "delete" => mcp_rm_args(parser),
-                "login" => mcp_login_args(parser),
-                other => Err(Fail::new(
-                    format!("`mcp {other}` is not a sub-command"),
+            match verbs::resolve(HelpTopic::Mcp, &sub).map(|verb| verb.name) {
+                Some("ls") => mcp_ls_args(parser, false),
+                Some("tools") => mcp_tools_args(parser),
+                Some("add") => mcp_add_args(parser),
+                Some("rm") => mcp_rm_args(parser),
+                Some("login") => mcp_login_args(parser),
+                _ => Err(Fail::new(
+                    format!("`mcp {sub}` is not a sub-command"),
                     "the sub-commands are `ls`, `tools`, `add`, `rm`, and `login`",
                 )),
             }
@@ -1120,10 +1119,10 @@ fn sandbox_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             let sub = value
                 .into_string()
                 .map_err(|_| Fail::new("a command has to be text", "see `servo sandbox --help`"))?;
-            match sub.as_str() {
-                "status" => sandbox_status_args(parser, false),
-                other => Err(Fail::new(
-                    format!("`sandbox {other}` is not a command"),
+            match verbs::resolve(HelpTopic::Sandbox, &sub).map(|verb| verb.name) {
+                Some("status") => sandbox_status_args(parser, false),
+                _ => Err(Fail::new(
+                    format!("`sandbox {sub}` is not a command"),
                     "the command is `status`",
                 )),
             }
@@ -1155,11 +1154,11 @@ fn skill_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             let sub = value.into_string().map_err(|_| {
                 Fail::new("a sub-command has to be text", "see `servo skill --help`")
             })?;
-            match sub.as_str() {
-                "ls" => skill_ls_args(parser, false),
-                "load" => skill_load_args(parser),
-                other => Err(Fail::new(
-                    format!("`skill {other}` is not a sub-command"),
+            match verbs::resolve(HelpTopic::Skill, &sub).map(|verb| verb.name) {
+                Some("ls") => skill_ls_args(parser, false),
+                Some("load") => skill_load_args(parser),
+                _ => Err(Fail::new(
+                    format!("`skill {sub}` is not a sub-command"),
                     "the sub-commands are `ls` and `load`",
                 )),
             }
@@ -1222,12 +1221,14 @@ fn trust_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             let sub = value.into_string().map_err(|_| {
                 Fail::new("a sub-command has to be text", "see `servo trust --help`")
             })?;
-            match sub.as_str() {
-                "status" => trust_status_args(parser, false),
-                "grant" => trust_leaf_args(parser, HelpTopic::TrustGrant, TrustArgs::Grant),
-                "revoke" => trust_leaf_args(parser, HelpTopic::TrustRevoke, TrustArgs::Revoke),
-                other => Err(Fail::new(
-                    format!("`trust {other}` is not a sub-command"),
+            match verbs::resolve(HelpTopic::Trust, &sub).map(|verb| verb.name) {
+                Some("status") => trust_status_args(parser, false),
+                Some("grant") => trust_leaf_args(parser, HelpTopic::TrustGrant, TrustArgs::Grant),
+                Some("revoke") => {
+                    trust_leaf_args(parser, HelpTopic::TrustRevoke, TrustArgs::Revoke)
+                }
+                _ => Err(Fail::new(
+                    format!("`trust {sub}` is not a sub-command"),
                     "the sub-commands are `status`, `grant`, and `revoke`",
                 )),
             }
@@ -1276,12 +1277,12 @@ fn plugin_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             let sub = value.into_string().map_err(|_| {
                 Fail::new("a sub-command has to be text", "see `servo plugin --help`")
             })?;
-            match sub.as_str() {
-                "ls" => plugin_ls_args(parser, false),
-                "enable" => plugin_set_args(parser, true),
-                "disable" => plugin_set_args(parser, false),
-                other => Err(Fail::new(
-                    format!("`plugin {other}` is not a sub-command"),
+            match verbs::resolve(HelpTopic::Plugin, &sub).map(|verb| verb.name) {
+                Some("ls") => plugin_ls_args(parser, false),
+                Some("enable") => plugin_set_args(parser, true),
+                Some("disable") => plugin_set_args(parser, false),
+                _ => Err(Fail::new(
+                    format!("`plugin {sub}` is not a sub-command"),
                     "the sub-commands are `ls`, `enable`, and `disable`",
                 )),
             }
@@ -1355,23 +1356,23 @@ fn config_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             let sub = value.into_string().map_err(|_| {
                 Fail::new("a sub-command has to be text", "see `servo config --help`")
             })?;
-            match sub.as_str() {
-                "get" => config_key_args(parser, HelpTopic::ConfigGet).map(|key| {
+            match verbs::resolve(HelpTopic::Config, &sub).map(|verb| verb.name) {
+                Some("get") => config_key_args(parser, HelpTopic::ConfigGet).map(|key| {
                     key.map_or(Command::Help(HelpTopic::ConfigGet), |key| {
                         Command::Config(ConfigArgs::Get { key })
                     })
                 }),
-                "set" => config_set_args(parser),
-                "list" | "ls" => config_list_args(parser, false),
-                "unset" => config_key_args(parser, HelpTopic::ConfigUnset).map(|key| {
+                Some("set") => config_set_args(parser),
+                Some("ls") => config_list_args(parser, false),
+                Some("unset") => config_key_args(parser, HelpTopic::ConfigUnset).map(|key| {
                     key.map_or(Command::Help(HelpTopic::ConfigUnset), |key| {
                         Command::Config(ConfigArgs::Unset { key })
                     })
                 }),
-                "edit" => config_edit_args(parser),
-                other => Err(Fail::new(
-                    format!("`config {other}` is not a sub-command"),
-                    "the sub-commands are `get`, `set`, `list`, `unset`, and `edit`",
+                Some("edit") => config_edit_args(parser),
+                _ => Err(Fail::new(
+                    format!("`config {sub}` is not a sub-command"),
+                    "the sub-commands are `get`, `set`, `ls`, `unset`, and `edit`",
                 )),
             }
         }
@@ -1516,16 +1517,17 @@ fn inspect_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             let subject = value
                 .into_string()
                 .map_err(|_| Fail::new("an inspect subject has to be text", "try `request`"))?;
-            let response = match subject.as_str() {
-                "request" => false,
-                "response" => true,
-                _ => {
-                    return Err(Fail::new(
-                        format!("`session inspect {subject}` is not a subject"),
-                        "the subjects are `--system-prompt`, `request`, and `response`",
-                    ));
-                }
-            };
+            let response =
+                match verbs::resolve(HelpTopic::SessionInspect, &subject).map(|verb| verb.name) {
+                    Some("request") => false,
+                    Some("response") => true,
+                    _ => {
+                        return Err(Fail::new(
+                            format!("`session inspect {subject}` is not a subject"),
+                            "the subjects are `--system-prompt`, `request`, and `response`",
+                        ));
+                    }
+                };
             let topic = if response {
                 HelpTopic::SessionInspectResponse
             } else {
@@ -1728,7 +1730,7 @@ Usage: servo session <cmd>
 Work with stored sessions. Without a command, list them.
 
 Sub-commands:
-  ls [options]       List sessions, newest first
+  ls [options]       List sessions, newest first (alias: list)
   resume [id]        Resume a session in the terminal, keeping its transcript
   fork <id> [--at <turn>]
                      Copy a session up to a finished turn into a new one
@@ -1741,6 +1743,7 @@ const SESSION_LS_HELP: &str = "\
 Usage: servo session ls [options]
 
 List sessions, newest first. By default only those started in this directory.
+Aliases: `list`.
 
 Options:
   --all     List sessions from every directory
@@ -1907,7 +1910,7 @@ project's skill directories (see the `skills` config entry). Project skills load
 only once the project is trusted.
 
 Sub-commands:
-  ls [options]       List the skills, and what was left out
+  ls [options]       List the skills, and what was left out (alias: list)
   load <name>        Print a skill's instructions and the files it carries
 ";
 
@@ -1917,6 +1920,7 @@ Usage: servo skill ls [options]
 List every skill a session here can load, with where it came from, then the
 skills that share a name with an earlier one, the ones skipped as invalid and
 why, and any project skills withheld because the project is not trusted.
+Aliases: `list`.
 
 Options:
   --json    Print one versioned JSON object (schema_version 1)
@@ -1974,7 +1978,7 @@ Usage: servo plugin <cmd>
 What this build installs. Without a command, list the plugins.
 
 Sub-commands:
-  ls [options]             List every plugin, whether it is on, and what it adds
+  ls [options]             List every plugin, whether it is on, and what it adds (alias: list)
   enable <name> [options]  Turn a plugin on in the user config
   disable <name> [options] Turn a plugin off in the user config
 ";
@@ -1986,7 +1990,7 @@ List every plugin this build links, in load order, with whether the settings lef
 it on and what it contributes: its commands, hooks, prompt blocks, slash commands,
 frontends, providers, executors, context policies, external commands, secret
 stores, and redactors. A plugin that is off is still listed, because it is still
-in the build.
+in the build. Aliases: `list`.
 
 Options:
   --json    Print one JSON object per plugin
@@ -2122,7 +2126,7 @@ the keys the file sets.
 Sub-commands:
   get <key>              Print the value the user config sets at a key
   set <key> <value>      Set a key, keeping comments and formatting
-  list, ls [options]     List every key the user config sets
+  ls [options]           List every key the user config sets (alias: list)
   unset <key>            Remove a key
   edit                   Open the user config in $VISUAL or $EDITOR
 
@@ -2155,10 +2159,10 @@ same refusals.
 ";
 
 const CONFIG_LIST_HELP: &str = "\
-Usage: servo config list [options]
+Usage: servo config ls [options]
 
 List every key the user config file sets, with its value as JSON. Project files,
-the environment, and `-c` are not shown. `ls` is the same command.
+the environment, and `-c` are not shown. Aliases: `list`.
 
 Options:
   --json    Print one JSON object per key, with `key` and `value`
@@ -2192,68 +2196,23 @@ fn help_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                 .map_err(|_| Fail::new("arguments have to be text", "see `servo --help`"))?,
             other => return Err(other.unexpected().into()),
         };
-        topic = match (topic, name.as_str()) {
-            (HelpTopic::Root, name) => root_topic(name).ok_or_else(|| {
-                Fail::new(
+        topic = match verbs::resolve(topic, &name) {
+            Some(verb) => verb.topic,
+            None if topic == HelpTopic::Root => {
+                return Err(Fail::new(
                     format!("`{name}` is not a command"),
                     "the commands are listed by `servo --help`",
-                )
-            })?,
-            (HelpTopic::Session, "ls") => HelpTopic::SessionLs,
-            (HelpTopic::Session, "resume") => HelpTopic::SessionResume,
-            (HelpTopic::Session, "fork") => HelpTopic::SessionFork,
-            (HelpTopic::Session, "rename") => HelpTopic::SessionRename,
-            (HelpTopic::Session, "inspect") => HelpTopic::SessionInspect,
-            (HelpTopic::SessionInspect, "request") => HelpTopic::SessionInspectRequest,
-            (HelpTopic::SessionInspect, "response") => HelpTopic::SessionInspectResponse,
-            (HelpTopic::Secret, "ls" | "list") => HelpTopic::SecretLs,
-            (HelpTopic::Secret, "set") => HelpTopic::SecretSet,
-            (HelpTopic::Secret, "get") => HelpTopic::SecretGet,
-            (HelpTopic::Secret, "rm" | "remove" | "delete") => HelpTopic::SecretRm,
-            (HelpTopic::Trust, "status") => HelpTopic::TrustStatus,
-            (HelpTopic::Trust, "grant") => HelpTopic::TrustGrant,
-            (HelpTopic::Trust, "revoke") => HelpTopic::TrustRevoke,
-            (HelpTopic::Plugin, "ls") => HelpTopic::PluginLs,
-            (HelpTopic::Plugin, "enable") => HelpTopic::PluginEnable,
-            (HelpTopic::Plugin, "disable") => HelpTopic::PluginDisable,
-            (HelpTopic::Sandbox, "status") => HelpTopic::SandboxStatus,
-            (HelpTopic::Mcp, "ls" | "list") => HelpTopic::McpLs,
-            (HelpTopic::Mcp, "tools") => HelpTopic::McpTools,
-            (HelpTopic::Mcp, "add") => HelpTopic::McpAdd,
-            (HelpTopic::Mcp, "rm" | "remove" | "delete") => HelpTopic::McpRm,
-            (HelpTopic::Mcp, "login") => HelpTopic::McpLogin,
-            (HelpTopic::Skill, "ls") => HelpTopic::SkillLs,
-            (HelpTopic::Skill, "load") => HelpTopic::SkillLoad,
-            (HelpTopic::Config, "get") => HelpTopic::ConfigGet,
-            (HelpTopic::Config, "set") => HelpTopic::ConfigSet,
-            (HelpTopic::Config, "list" | "ls") => HelpTopic::ConfigList,
-            (HelpTopic::Config, "unset") => HelpTopic::ConfigUnset,
-            (HelpTopic::Config, "edit") => HelpTopic::ConfigEdit,
-            (_, other) => {
+                ));
+            }
+            None => {
                 return Err(Fail::new(
-                    format!("`{other}` is not a subject of the command before it"),
+                    format!("`{name}` is not a subject of the command before it"),
                     "see `servo --help` for the commands that take a subject",
                 ));
             }
         };
     }
     Ok(Command::Help(topic))
-}
-
-fn root_topic(name: &str) -> Option<HelpTopic> {
-    Some(match name {
-        "run" => HelpTopic::Run,
-        "session" => HelpTopic::Session,
-        "secret" => HelpTopic::Secret,
-        "trust" => HelpTopic::Trust,
-        "plugin" => HelpTopic::Plugin,
-        "sandbox" => HelpTopic::Sandbox,
-        "mcp" => HelpTopic::Mcp,
-        "skill" => HelpTopic::Skill,
-        "config" => HelpTopic::Config,
-        "help" => HelpTopic::Root,
-        _ => return None,
-    })
 }
 
 #[cfg(test)]
@@ -2733,6 +2692,60 @@ mod tests {
         assert!(help_text.contains("remove"), "alias visible: {help_text}");
         assert!(help_text.contains("delete"), "alias visible: {help_text}");
         assert!(help(HelpTopic::SecretLs, Access::Human).contains("--json"));
+    }
+
+    /// F105/S377: `list` runs whatever `ls` runs, flags and all, on every command that
+    /// lists. The spellings are declared once, in `verbs`, and the inventory test there
+    /// holds the help pages to them.
+    #[test]
+    fn list_is_an_alias_of_ls_wherever_a_command_lists() {
+        for parent in ["session", "secret", "plugin", "skill", "config"] {
+            for flags in [&[][..], &["--json"][..]] {
+                let spelled = |verb: &str| {
+                    let mut argv = vec![parent, verb];
+                    argv.extend(flags);
+                    parse_args(&argv).unwrap_or_else(|fail| panic!("{argv:?}: {fail}"))
+                };
+                assert_eq!(spelled("list"), spelled("ls"), "{parent} list {flags:?}");
+            }
+        }
+        assert_eq!(
+            parse_args(&["session", "list", "--all"]).unwrap(),
+            Command::Session(SessionArgs::Ls {
+                all: true,
+                json: false
+            })
+        );
+        assert_eq!(
+            parse_args(&["help", "plugin", "list"]).unwrap(),
+            Command::Help(HelpTopic::PluginLs)
+        );
+    }
+
+    /// An alias widens what is accepted by exactly the spellings the table names: a
+    /// near miss is still not a sub-command.
+    #[test]
+    fn a_spelling_the_table_does_not_name_is_still_refused() {
+        for argv in [
+            &["session", "lst"][..],
+            &["plugin", "remove", "secrets"][..],
+            &["skill", "delete"][..],
+            &["config", "rm", "tui.theme"][..],
+            &["trust", "list"][..],
+        ] {
+            let error = parse_args(argv).unwrap_err();
+            assert!(
+                error.problem.contains("is not a sub-command"),
+                "{argv:?}: {}",
+                error.problem
+            );
+        }
+        let error = parse_args(&["help", "session", "list", "extra"]).unwrap_err();
+        assert!(
+            error.problem.contains("is not a subject"),
+            "{}",
+            error.problem
+        );
     }
 
     #[test]

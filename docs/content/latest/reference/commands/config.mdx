@@ -13,14 +13,14 @@ values that come from the environment or from `-c`.
 ## Synopsis
 
 ```text
-servo config [list|ls] [--json]
+servo config [ls] [--json]
 servo config get <key>
 servo config set <key> <value>
 servo config unset <key>
 servo config edit
 ```
 
-Without a sub-command it lists the file, the same output as `servo config list`.
+Without a sub-command it lists the file, the same output as `servo config ls`.
 
 ## Examples
 
@@ -34,9 +34,9 @@ EDITOR="code --wait" servo config edit
 servo -c tui.bash_verbosity=output run "explain the failing test"
 ```
 
-## `servo config list [--json]`
+## `servo config ls [--json]`
 
-Alias: `ls`. Prints every key the file sets in a `KEY` and `VALUE` table,
+Aliases: `list`. Prints every key the file sets in a `KEY` and `VALUE` table,
 sorted by key, with each value written as JSON:
 
 ```text
@@ -177,7 +177,7 @@ servo config get 'providers.openai.models[gpt-4.1].context_window'
 ```
 
 Single-quote the quoted form so the shell keeps the double quotes. Quote the
-bracketed form too in zsh, where `[...]` is a glob. `list` prints the quoted
+bracketed form too in zsh, where `[...]` is a glob. `ls` prints the quoted
 form where a segment needs it.
 
 ## Values

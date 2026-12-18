@@ -141,6 +141,12 @@ gitignored.
   be hidden from agent help and refused for agent bash-tool calls (`SERVO_BASH`).
   Sensitive command output must be redacted before the model sees it.
   `SERVO_BASH` is an implicit guardrail, not the security boundary.
+- **Command spellings.** A new CLI verb is declared first in `cli/src/verbs.rs`
+  (name, aliases, help page); the parser and `servo help` resolve through that table.
+  A verb that lists carries `ls` and `list`, one that removes a stored item carries
+  `rm`, `remove`, and `delete`, and its help row and page name each alias. The
+  inventory test in that file fails otherwise. A slash command's sub-verbs are not
+  in the table, so add the spellings to its `details()` and its own tests.
 - Rust 2024 edition, pinned in `rust-toolchain.toml`. `unsafe_code` is forbidden
   workspace-wide; if a crate ever needs it, that is an ADR.
 - `todo!()` and `unimplemented!()` are denied by clippy. Land a compiling stub or
