@@ -208,18 +208,73 @@ fn usage(held: &ContextInfo) -> String {
     let removed = removed_ids(&held.edits);
     report.push_str("messages:\n");
     for entry in &held.entries {
-        let flag = if pinned.contains(&entry.id) {
-            "  pinned"
-        } else if removed.contains(&entry.id) {
-            "  out of view"
+        // A pin protects against later edits and restores nothing, so a message can
+        // be both: the row says what is true of it, not whichever is checked first.
+        let mut flags = Vec::new();
+        if pinned.contains(&entry.id) {
+            flags.push("pinned");
+        }
+        if removed.contains(&entry.id) {
+            flags.push("out of view");
+        }
+        let flag = if flags.is_empty() {
+            String::new()
         } else {
-            ""
+            format!("  {}", flags.join(", "))
         };
         let _ = writeln!(
             report,
             "  {}  {:<9}  {} bytes{flag}",
             entry.id, entry.role, entry.bytes
         );
+    }
+    report.push_str(&edits_report(&held.edits));
+    report
+}
+
+/// The most edits listed; older ones are counted.
+const EDITS_SHOWN: usize = 20;
+/// The most ids named on one edit's line.
+const IDS_SHOWN: usize = 8;
+/// The most characters of one summary shown.
+const SUMMARY_SHOWN: usize = 600;
+
+/// The committed edits, newest last, with the text of each summary: after a
+/// compaction this is where the summary that replaced the older messages is read.
+fn edits_report(edits: &[ContextEdit]) -> String {
+    if edits.is_empty() {
+        return String::new();
+    }
+    let mut report = String::from("edits:\n");
+    let hidden = edits.len().saturating_sub(EDITS_SHOWN);
+    if hidden > 0 {
+        let _ = writeln!(report, "  ({hidden} earlier edits not shown)");
+    }
+    for (index, edit) in edits.iter().enumerate().skip(hidden) {
+        let ids = edit
+            .msg_ids
+            .iter()
+            .take(IDS_SHOWN)
+            .map(MsgId::as_str)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let more = edit.msg_ids.len().saturating_sub(IDS_SHOWN);
+        let more = if more > 0 {
+            format!(" (+{more} more)")
+        } else {
+            String::new()
+        };
+        let _ = writeln!(report, "  {}. {} {ids}{more}", index + 1, edit.op.as_str());
+        if let Some(text) = &edit.text {
+            let shown: String = text.chars().take(SUMMARY_SHOWN).collect();
+            for line in shown.lines() {
+                let _ = writeln!(report, "     {line}");
+            }
+            let cut = text.chars().count().saturating_sub(SUMMARY_SHOWN);
+            if cut > 0 {
+                let _ = writeln!(report, "     [... {cut} more characters]");
+            }
+        }
     }
     report
 }
@@ -483,6 +538,86 @@ mod tests {
         assert!(line("msg_2").ends_with("pinned"), "{}", ran.out);
         assert!(line("msg_4").ends_with("out of view"), "{}", ran.out);
         assert!(!line("msg_6").contains("pinned") && !line("msg_6").contains("out of view"));
+    }
+
+    /// A message dropped or summarized before it was pinned is still out of the
+    /// view (a pin protects against later edits and restores nothing), so its row
+    /// says both rather than letting `pinned` stand for the effective state.
+    #[tokio::test]
+    async fn a_message_pinned_after_it_was_removed_is_marked_pinned_and_out_of_view() {
+        let mut held = info();
+        held.edits = vec![
+            ContextEdit::drop_messages(vec!["msg_2".into()]),
+            ContextEdit::pin(vec!["msg_2".into()]),
+            ContextEdit::summarize(vec!["msg_4".into()], "so far"),
+            ContextEdit::pin(vec!["msg_4".into()]),
+        ];
+
+        let ran = run(&["usage"], Some(Holds::new(held))).await;
+
+        for id in ["msg_2", "msg_4"] {
+            let row = ran
+                .out
+                .lines()
+                .find(|line| line.contains(id))
+                .unwrap_or_default();
+            assert!(
+                row.ends_with("pinned, out of view"),
+                "{id} is protected from later edits and still not shown: {row}"
+            );
+        }
+    }
+
+    /// After `/compact` the report is where a person reads the summary that
+    /// replaced the older messages, so each committed edit is listed, with the
+    /// summary text, in a bounded space.
+    #[tokio::test]
+    async fn usage_lists_the_edits_and_the_summary_text_they_committed() {
+        let mut held = info();
+        held.edits = vec![
+            ContextEdit::pin(vec!["msg_6".into()]),
+            ContextEdit::summarize(
+                vec!["msg_2".into(), "msg_4".into()],
+                "the build was fixed\nand the tests pass",
+            ),
+        ];
+
+        let ran = run(&["usage"], Some(Holds::new(held))).await;
+
+        assert!(ran.out.contains("edits:"), "{}", ran.out);
+        assert!(ran.out.contains("1. pin msg_6"), "{}", ran.out);
+        assert!(ran.out.contains("2. summarize msg_2 msg_4"), "{}", ran.out);
+        assert!(ran.out.contains("the build was fixed"), "{}", ran.out);
+        assert!(ran.out.contains("and the tests pass"), "{}", ran.out);
+    }
+
+    #[tokio::test]
+    async fn the_edit_listing_stays_small_however_many_edits_and_however_long_a_summary() {
+        let mut held = info();
+        held.edits = (0..50)
+            .map(|n| ContextEdit::drop_messages(vec![format!("msg_{}", 100 + n).as_str().into()]))
+            .collect();
+        held.edits.push(ContextEdit::summarize(
+            (0..40)
+                .map(|n| format!("msg_{n}").as_str().into())
+                .collect(),
+            "x".repeat(10_000),
+        ));
+
+        let ran = run(&["usage"], Some(Holds::new(held))).await;
+
+        assert!(ran.out.len() < 4_000, "{} bytes", ran.out.len());
+        assert!(ran.out.contains("earlier edits not shown"), "{}", ran.out);
+        assert!(
+            ran.out.contains("more bytes") || ran.out.contains("more characters"),
+            "{}",
+            ran.out
+        );
+        assert!(
+            ran.out.contains("more"),
+            "the long id list is cut: {}",
+            ran.out
+        );
     }
 
     #[tokio::test]
