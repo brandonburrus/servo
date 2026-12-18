@@ -3,7 +3,7 @@
 # command, no index line for it, and no meter on tool results.
 reply:
   - assert:
-      body_not: "Check how full the context window is"
+      body_not: "Manage your context window"
     tool_calls:
       - name: bash
         arguments:

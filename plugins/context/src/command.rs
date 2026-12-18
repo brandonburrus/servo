@@ -10,9 +10,10 @@ use servo_agent_sdk::{
 };
 use tokio::io::AsyncWriteExt;
 
-const SUMMARY: &str = "Check how full the context window is and trim it: list messages, \
-     drop or summarize old ones, pin the ones to keep. Use it when the context meter \
-     shows the window filling up.";
+const SUMMARY: &str = "Manage your context window, the conversation history sent to you with \
+     every request. Tool results end with a meter like `[context: 900/8000]` (tokens used out \
+     of the limit). As it nears the limit, run `context usage` to list messages by id, then \
+     drop, summarize, or pin them. Nothing is deleted; only what you are sent changes.";
 
 const HELP: &str = "usage: context [usage]
        context drop <id>...
@@ -20,16 +21,26 @@ const HELP: &str = "usage: context [usage]
        context pin <id>...
        context unpin <id>...
 
-usage      show the tokens the last request used, the model's window, and every
-           message by id with its size. Bare `context` does the same.
-drop       leave messages out of what the model is shown.
-summarize  replace messages with one summary you write. --text is required.
-pin        protect messages from a later drop or summarize.
+context manages your context window: the conversation sent to you with every request,
+made up of the user's messages, your replies, and your command results. The window is
+the most the model can read at once, counted in tokens. Once a reply has reported its
+token usage, each text tool result ends with a meter line such as `[context: 900/8000]`:
+the tokens the last request used, over the window (`?` when the window is unknown). As
+the meter nears the window, trim what you no longer need.
+
+usage      show the tokens the last request used, the window, and every message
+           by id with its size. Bare `context` does the same.
+drop       leave messages out of what you are sent, for example a long test log
+           you have already read.
+summarize  replace messages with one summary you write. --text is required. Keep
+           what you still need: file paths, decisions, and what failed.
+pin        protect messages from a later drop or summarize, for example the user's
+           task and any instruction that must stay in front of you.
 unpin      withdraw a pin.
 
 An id is one `context usage` lists. A tool result is edited with the message that
-made its call. Nothing is deleted: the session log keeps every message, and an
-edit only changes what the model is sent from the next request on.";
+made its call. Nothing is deleted: the session log keeps every message, and an edit
+only changes what you are sent from the next request on.";
 
 /// The `context` command.
 #[derive(Clone, Copy, Debug, Default)]
@@ -401,6 +412,29 @@ mod tests {
         assert_eq!(spec.name, "context");
         assert!(CommandSpec::is_valid_name(&spec.name));
         assert!(spec.summary_words() <= 60, "{}", spec.summary_words());
+    }
+
+    #[test]
+    fn the_index_line_and_help_explain_the_window_and_the_meter_to_a_cold_reader() {
+        let spec = ContextCommand.spec();
+        for needed in [
+            "context window",
+            "meter",
+            "[context: 900/8000]",
+            "Nothing is deleted",
+        ] {
+            assert!(spec.summary.contains(needed), "summary lacks {needed:?}");
+        }
+        for needed in [
+            "counted in tokens",
+            "meter line",
+            "pin",
+            "drop",
+            "summarize",
+            "Nothing is deleted",
+        ] {
+            assert!(spec.help.contains(needed), "help lacks {needed:?}");
+        }
     }
 
     #[tokio::test]
