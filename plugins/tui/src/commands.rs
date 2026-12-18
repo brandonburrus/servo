@@ -17,6 +17,8 @@ use servo_agent_sdk::{
 };
 
 use crate::frontend::here;
+use crate::list;
+use crate::view::MARK;
 
 /// The commands this surface contributes, in the order `/help` lists them.
 pub(crate) fn builtins() -> Vec<Arc<dyn SlashCommand>> {
@@ -71,7 +73,7 @@ impl SlashCommand for Help {
             // Asked for nothing it answers with the whole list, and asked for a
             // name it answers for that name alone: one list read two ways, so a
             // command that can be typed can be explained.
-            "" => services.print(&listing(docs)),
+            "" => services.print(&listing(docs, terminal_width())),
             name => services.print(&explained(&docs, name)),
         }
         Ok(())
@@ -106,25 +108,114 @@ const LISTED: [&str; 13] = [
 /// arguments it takes, and what asking for it does. An alias is a spelling of that
 /// command rather than a command of its own, so it is named once, at the end of
 /// the description, where a reader who has already read what the command does
-/// learns the shorter way to say it.
-fn listing(mut docs: Vec<CommandDoc>) -> String {
+/// learns the shorter way to say it. Commands of a kind, such as skills, are
+/// listed after those, in a table of their own under the kind's name.
+fn listing(mut docs: Vec<CommandDoc>, width: Option<usize>) -> String {
     docs.sort_by_key(|doc| {
         LISTED
             .iter()
             .position(|listed| *listed == doc.name)
             .unwrap_or(LISTED.len())
     });
+    let (ordinary, kinded): (Vec<CommandDoc>, Vec<CommandDoc>) =
+        docs.into_iter().partition(|doc| doc.kind.is_none());
+    let mut text = table(&ordinary, width);
+    // Each kind of command is a table of its own under its name, in the order
+    // the kinds were first registered, so skills are not lost among the commands
+    // a build ships.
+    let mut kinds: Vec<&str> = Vec::new();
+    for kind in kinded.iter().filter_map(|doc| doc.kind.as_deref()) {
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    for kind in kinds {
+        let of_kind: Vec<CommandDoc> = kinded
+            .iter()
+            .filter(|doc| doc.kind.as_deref() == Some(kind))
+            .cloned()
+            .collect();
+        let _ = write!(text, "\n**{}s**\n\n{}", cell(kind), table(&of_kind, width));
+    }
+    text
+}
+
+/// One table of commands: a row each, the command as it is typed and what it does.
+///
+/// The width is the terminal's when it is known, and the descriptions are cut to
+/// it. Each table is measured on its own, because a table's first column is as
+/// wide as its longest command and so what is left for the second is its own.
+fn table(docs: &[CommandDoc], width: Option<usize>) -> String {
+    let room = width.and_then(|width| summary_room(docs, width));
     // An empty header row is how a Markdown table says it has no headers: the
     // surface draws the rows and nothing above them.
     let mut text = String::from("| | |\n| - | - |\n");
     for doc in docs {
-        let summary = match doc.aliases.is_empty() {
-            true => doc.summary.clone(),
-            false => format!("{} (alias: {})", doc.summary, spellings(&doc.aliases)),
+        let aliases = match doc.aliases.is_empty() {
+            true => String::new(),
+            false => format!(" (alias: {})", spellings(&doc.aliases)),
         };
-        let _ = writeln!(text, "| `{}` | {} |", cell(&doc.spelled()), cell(&summary));
+        let description = match room {
+            Some(room) => fitted(&doc.summary, &aliases, room),
+            None => format!("{}{aliases}", doc.summary),
+        };
+        let _ = writeln!(
+            text,
+            "| `{}` | {} |",
+            cell(&doc.spelled()),
+            cell(&description)
+        );
     }
     text
+}
+
+/// A summary and the alias note after it, cut to `room` cells.
+///
+/// The summary is what gives way. It is cut before the note is added and before
+/// the cell is escaped, so a cut never lands inside the note's code marks. A row
+/// whose note would leave the summary less than [`MIN_SUMMARY`] drops the note
+/// instead: `/help <name>` still names the alias, and a row that wraps says less.
+fn fitted(summary: &str, aliases: &str, room: usize) -> String {
+    let note = list::cells(&plain(aliases));
+    if list::cells(summary) + note <= room {
+        return format!("{summary}{aliases}");
+    }
+    match room.checked_sub(note) {
+        Some(left) if left >= MIN_SUMMARY => format!("{}{aliases}", list::fit(summary, left)),
+        _ => list::fit(summary, room),
+    }
+}
+
+/// The fewest cells a description is cut down to. A row that cannot keep this much
+/// is left whole and wraps, because a cut to a word and a mark says nothing.
+const MIN_SUMMARY: usize = 12;
+
+/// The cells a two-column table spends outside its text: a border and a space on
+/// each side of both columns.
+const GRID: usize = 7;
+
+/// How many cells a description may take for its row to stay on one line in a
+/// terminal `width` cells wide, or `None` when the commands leave too few to cut to.
+///
+/// It is the width the transcript gives a block, less the table's grid and the
+/// widest command as it is typed, since the table gives the first column what its
+/// longest row needs and the second what is left.
+fn summary_room(docs: &[CommandDoc], width: usize) -> Option<usize> {
+    let names = docs.iter().map(|doc| list::cells(&doc.spelled())).max()?;
+    let room = width.checked_sub(MARK + GRID + names)?;
+    (room >= MIN_SUMMARY).then_some(room)
+}
+
+/// The cells wide the terminal is, when this surface is drawn in one.
+fn terminal_width() -> Option<usize> {
+    crossterm::terminal::size()
+        .ok()
+        .map(|(columns, _)| usize::from(columns))
+}
+
+/// Markdown with its code marks taken out, which is what a reader's eye counts.
+fn plain(markdown: &str) -> String {
+    markdown.replace('`', "")
 }
 
 /// Text as one Markdown table cell. An unescaped `|` ends the cell, even inside
@@ -1054,7 +1145,7 @@ impl SlashCommand for Plugin {
     }
 
     fn usage(&self) -> &str {
-        "[ls | enable <name> | disable <name>]"
+        "[command]"
     }
 
     fn summary(&self) -> &str {
@@ -1240,7 +1331,7 @@ impl SlashCommand for Config {
     }
 
     fn usage(&self) -> &str {
-        "[ls | get <key> | set <key> <value> | unset <key>]"
+        "[command]"
     }
 
     fn summary(&self) -> &str {
@@ -1390,10 +1481,12 @@ impl SlashCommand for Quit {
     }
 }
 
-/// What a resumed session wanted said before it is shown.
+/// What a session or a listing wanted said before it is shown, as the warnings
+/// they are. They are bare text, so printing them as Markdown would show them in
+/// the plain voice of a command's output instead of the surface's own.
 fn say_warnings(services: &dyn FrontendServices, warnings: &[String]) {
     for warning in warnings {
-        services.print(warning);
+        services.warn(warning);
     }
 }
 
@@ -1941,6 +2034,7 @@ mod tests {
         manager: Arc<dyn SessionManager>,
         pick: Option<usize>,
         said: Mutex<Vec<String>>,
+        warned: Mutex<Vec<String>>,
         asked: Mutex<Vec<Vec<PickItem>>>,
         switched: Mutex<Vec<String>>,
         quit: Mutex<bool>,
@@ -1957,6 +2051,7 @@ mod tests {
                 manager,
                 pick: None,
                 said: Mutex::new(Vec::new()),
+                warned: Mutex::new(Vec::new()),
                 asked: Mutex::new(Vec::new()),
                 switched: Mutex::new(Vec::new()),
                 quit: Mutex::new(false),
@@ -1973,6 +2068,13 @@ mod tests {
 
         fn said(&self) -> Vec<String> {
             self.said
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn warned(&self) -> Vec<String> {
+            self.warned
                 .lock()
                 .expect("the record is not poisoned")
                 .clone()
@@ -2011,6 +2113,13 @@ mod tests {
                 .lock()
                 .expect("the record is not poisoned")
                 .push(markdown.to_owned());
+        }
+
+        fn warn(&self, message: &str) {
+            self.warned
+                .lock()
+                .expect("the record is not poisoned")
+                .push(message.to_owned());
         }
 
         async fn ask(&self, _question: &str) -> Result<String> {
@@ -2055,7 +2164,7 @@ mod tests {
     #[test]
     fn what_help_lists_is_what_can_be_asked_for() {
         let docs = crate::surface::listed(&builtins());
-        let said = listing(docs.clone());
+        let said = listing(docs.clone(), None);
         for doc in &docs {
             assert!(
                 said.contains(&format!("`{}`", cell(&doc.spelled()))),
@@ -2087,7 +2196,7 @@ mod tests {
     #[test]
     fn an_alias_is_named_at_the_end_of_its_commands_line() {
         let commands = builtins();
-        let said = listing(crate::surface::listed(&commands));
+        let said = listing(crate::surface::listed(&commands), None);
         let quit = said
             .lines()
             .find(|line| line.contains("`/quit`"))
@@ -2114,7 +2223,7 @@ mod tests {
     #[test]
     fn help_is_a_table_without_headers() {
         let commands = builtins();
-        let said = listing(crate::surface::listed(&commands));
+        let said = listing(crate::surface::listed(&commands), None);
         let rows: Vec<&str> = said.lines().take(3).collect();
         assert_eq!(rows[0], "| | |", "the header row is empty: {said}");
         assert_eq!(rows[1], "| - | - |", "the delimiter says it is a table");
@@ -2134,15 +2243,17 @@ mod tests {
         );
     }
 
-    /// A `|` in a command's usage is part of the first cell, not the border
-    /// between cells: `/plugin` spells its choices with them.
-    #[test]
-    fn help_keeps_a_pipe_in_usage_inside_its_cell() {
-        let commands = builtins();
-        let said = listing(crate::surface::listed(&commands));
+    fn doc(name: &str, usage: &str, summary: &str) -> CommandDoc {
+        CommandDoc::new(name, summary).with_usage(usage)
+    }
+
+    fn skill(name: &str, usage: &str, summary: &str) -> CommandDoc {
+        doc(name, usage, summary).with_kind(Some("Skill".to_owned()))
+    }
+
+    fn rendered_rows(said: &str, width: usize) -> Vec<String> {
         let palette = servo_agent_sdk::palette::Palette::new(true, false, false);
-        let lines = crate::markdown::render(&said, 160, crate::markdown::Chrome::new(&palette));
-        let rows: Vec<String> = lines
+        crate::markdown::render(said, width, crate::markdown::Chrome::new(&palette))
             .iter()
             .map(|line| {
                 line.spans
@@ -2150,19 +2261,223 @@ mod tests {
                     .map(|span| span.content.as_ref())
                     .collect()
             })
-            .collect();
+            .collect()
+    }
+
+    /// A `|` in a command's usage is part of the first cell, not the border
+    /// between cells: a command can spell its choices with them.
+    #[test]
+    fn help_keeps_a_pipe_in_usage_inside_its_cell() {
+        let said = listing(vec![doc("mode", "[fast | slow]", "Pick how it runs")], None);
+        let rows = rendered_rows(&said, 160);
         let row = rows
             .iter()
-            .find(|row| row.contains("/plugin"))
-            .expect("a /plugin row");
+            .find(|row| row.contains("/mode"))
+            .expect("a /mode row");
         assert!(
-            row.contains("/plugin [ls | enable <name> | disable <name>]"),
+            row.contains("/mode [fast | slow]"),
             "the usage stays whole in one cell: {rows:#?}"
         );
         assert!(
-            row.contains("List installed plugins, or enable or disable one"),
+            row.contains("Pick how it runs"),
             "the summary stays in the other: {rows:#?}"
         );
+    }
+
+    /// `/plugin` says it takes a command, and `/help plugin` says which.
+    #[test]
+    fn help_says_plugin_takes_a_command_and_explains_which() {
+        let commands = builtins();
+        let docs = crate::surface::listed(&commands);
+        let said = listing(docs.clone(), None);
+        assert!(
+            said.lines()
+                .any(|line| line.starts_with("| `/plugin [command]` | ")),
+            "{said}"
+        );
+        assert!(!said.contains("enable <name>"), "{said}");
+        let explained = explained(&docs, "plugin");
+        assert!(
+            explained.starts_with("**`/plugin [command]`**"),
+            "{explained}"
+        );
+        assert!(explained.contains("`enable` and `disable`"), "{explained}");
+    }
+
+    /// Every command is one line of the table at any width a description can be
+    /// cut to, so a long description gives up its end instead of a second row.
+    #[test]
+    fn a_long_description_is_cut_to_keep_its_row_on_one_line() {
+        let long = "This skill should be used when analyzing, aggregating, summarizing, or plotting data in any format at all";
+        let mut docs = crate::surface::listed(&builtins());
+        docs.push(skill("analyze-data", "[file]", long));
+        docs.push(skill("audit-architecture", "", long));
+        for width in [200, 120, 100, 80, 60] {
+            let said = listing(docs.clone(), Some(width));
+            let rows = rendered_rows(&said, width - MARK);
+            // Every row of either table is one line: a command wrapping onto a
+            // second line would be a second row drawn between the same borders.
+            let drawn = rows.iter().filter(|row| row.contains('│')).count();
+            assert_eq!(drawn, docs.len(), "at {width} cells: {rows:#?}");
+            assert!(
+                rows.iter().all(|row| list::cells(row) < width),
+                "at {width} cells: {rows:#?}"
+            );
+            let cut = rows
+                .iter()
+                .find(|row| row.contains("/audit-architecture"))
+                .expect("a row for it");
+            assert!(cut.contains("This skill"), "at {width}: {cut}");
+            assert!(
+                !cut.contains("[Skill]"),
+                "the table says what they are: {cut}"
+            );
+        }
+        let narrow = listing(docs.clone(), Some(100));
+        assert!(
+            narrow.contains("…"),
+            "a description that does not fit is cut: {narrow}"
+        );
+        let wide = listing(docs, Some(400));
+        assert!(
+            wide.contains("in any format at all"),
+            "one that fits is whole: {wide}"
+        );
+    }
+
+    /// Commands of a kind are not mixed in with the ones a build ships: they follow
+    /// them in a table of their own under the kind's name, and the table does not
+    /// repeat the kind in every description.
+    #[test]
+    fn commands_of_a_kind_are_listed_in_a_table_of_their_own() {
+        let mut docs = crate::surface::listed(&builtins());
+        docs.push(skill("review", "[pr]", "Reviews a pull request"));
+        docs.push(skill("deploy", "", "Ships it"));
+        let said = listing(docs, None);
+        let (shipped, skills) = said
+            .split_once("\n**Skills**\n\n")
+            .unwrap_or_else(|| panic!("a Skills heading splits the tables: {said}"));
+        assert!(shipped.contains("`/plugin [command]`"), "{shipped}");
+        assert!(
+            !shipped.contains("/review") && !shipped.contains("/deploy"),
+            "{shipped}"
+        );
+        assert!(
+            skills.starts_with("| | |\n| - | - |\n| `/review [pr]` | Reviews a pull request |\n| `/deploy` | Ships it |\n"),
+            "a table with no headers, in the order they were registered: {skills}"
+        );
+        assert!(!said.contains("[Skill]"), "{said}");
+        assert_eq!(said.matches("**Skills**").count(), 1);
+    }
+
+    /// Each kind gets its own table, in the order the kinds first appear, and a
+    /// build with no commands of a kind has no heading for it.
+    #[test]
+    fn every_kind_has_its_own_table_and_an_absent_kind_has_none() {
+        let mut docs = vec![doc("quit", "", "Leave")];
+        assert!(
+            !listing(docs.clone(), None).contains("**"),
+            "no kind, no heading"
+        );
+        let mut macro_doc = skill("record", "", "Records keys");
+        macro_doc.kind = Some("Macro".to_owned());
+        docs.push(skill("review", "", "Reviews"));
+        docs.push(macro_doc);
+        docs.push(skill("deploy", "", "Ships it"));
+        let said = listing(docs, None);
+        let skills = said.find("**Skills**").expect("a Skills table");
+        let macros = said.find("**Macros**").expect("a Macros table");
+        assert!(skills < macros, "{said}");
+        let between = &said[skills..macros];
+        assert!(
+            between.contains("/review") && between.contains("/deploy"),
+            "{said}"
+        );
+        assert!(!between.contains("/record"), "{said}");
+    }
+
+    /// Each table is cut to the room its own first column leaves: a long name in
+    /// one does not take room from the other's descriptions.
+    #[test]
+    fn each_table_is_measured_on_its_own() {
+        let said = listing(
+            vec![
+                doc(
+                    "quit",
+                    "",
+                    "Leave the surface and all of the things in it for good",
+                ),
+                skill(
+                    "a-skill-with-a-very-long-name-indeed",
+                    "",
+                    "Leave the surface and all of the things in it for good",
+                ),
+            ],
+            Some(70),
+        );
+        let row = |name: &str| {
+            said.lines()
+                .find(|line| line.contains(name))
+                .expect("a row")
+                .to_owned()
+        };
+        assert!(
+            row("/quit").contains("for good"),
+            "the short table has room: {said}"
+        );
+        assert!(
+            row("a-skill-with").contains('…'),
+            "the long one is cut: {said}"
+        );
+    }
+
+    /// A command's alias note is kept whole while the description can be cut to
+    /// make room for it, and given up before the row wraps when it cannot.
+    #[test]
+    fn a_cut_keeps_the_alias_note_until_it_would_leave_nothing_to_read() {
+        let mut quit = doc(
+            "quit",
+            "",
+            "Leave the surface and all of the things in it for good",
+        );
+        quit.aliases = vec!["exit".to_owned(), "q".to_owned()];
+        let kept = listing(vec![quit.clone()], Some(60));
+        assert!(
+            kept.lines()
+                .any(|line| line.contains("…") && line.ends_with("(alias: `/exit`, `/q`) |")),
+            "{kept}"
+        );
+        let dropped = listing(vec![quit.clone()], Some(40));
+        let row = dropped.lines().last().expect("a row");
+        assert!(row.contains('…') && !row.contains("alias"), "{dropped}");
+        assert_eq!(rendered_rows(&dropped, 40 - MARK).len(), 3, "{dropped}");
+        let whole = listing(vec![doc("q", "", "Leave")], Some(60));
+        assert!(whole.contains("| Leave |"), "{whole}");
+    }
+
+    /// With the commands taking nearly the whole width there is nothing to cut a
+    /// description to, and the table is left to wrap it.
+    #[test]
+    fn a_terminal_with_no_room_to_cut_to_cuts_nothing() {
+        let docs = vec![doc(
+            "quit",
+            "",
+            "Leave the surface and all of the things in it",
+        )];
+        let said = listing(docs, Some(18));
+        assert!(
+            said.contains("Leave the surface and all of the things in it"),
+            "{said}"
+        );
+        let unknown = listing(
+            vec![doc(
+                "quit",
+                "",
+                "Leave the surface and all of the things in it",
+            )],
+            None,
+        );
+        assert!(!unknown.contains('…'), "{unknown}");
     }
 
     /// `/help <name>` answers for the name it is given, an alias or a spelling with
@@ -2226,7 +2541,7 @@ mod tests {
     #[test]
     fn help_lists_the_commands_in_the_order_a_session_uses_them() {
         let commands = builtins();
-        let said = listing(crate::surface::listed(&commands));
+        let said = listing(crate::surface::listed(&commands), None);
         let named: Vec<&str> = said
             .lines()
             .skip(2)
@@ -2618,9 +2933,14 @@ mod tests {
             "the surface shows the session it started"
         );
         assert_eq!(
-            surface.said(),
+            surface.warned(),
             vec!["no startup hook was run".to_owned()],
-            "what went wrong starting it is said before it is shown"
+            "what went wrong starting it is warned of before it is shown"
+        );
+        assert!(
+            surface.said().is_empty(),
+            "a warning is not printed as the Markdown of a command's output: {:?}",
+            surface.said()
         );
     }
 
@@ -2646,9 +2966,13 @@ mod tests {
         );
         assert_eq!(surface.switched(), vec!["fake".to_owned()]);
         assert_eq!(
+            surface.warned(),
+            vec!["a plugin had something to say".to_owned()],
+            "what the fork's session warned of is a warning"
+        );
+        assert_eq!(
             surface.said(),
             vec![
-                "a plugin had something to say".to_owned(),
                 "Forked `fake` at turn 2 into `forked`; `/resume fake` goes back to the source"
                     .to_owned(),
             ]
@@ -2980,7 +3304,7 @@ mod tests {
             .expect("a session this directory ran");
 
         assert_eq!(
-            surface.said(),
+            surface.warned(),
             vec!["one session could not be read".to_owned()],
             "a session the walk had to leave out is named before the list"
         );
@@ -3646,10 +3970,7 @@ mod tests {
     fn help_for_config_names_the_one_file_it_writes_and_when_a_change_applies() {
         let docs = crate::surface::listed(&builtins());
         let said = explained(&docs, "config");
-        assert!(
-            said.starts_with("**`/config [ls | get <key> | set <key> <value> | unset <key>]`**"),
-            "{said}"
-        );
+        assert!(said.starts_with("**`/config [command]`**"), "{said}");
         for promised in [
             "`~/.servo/config.json`",
             "`$SERVO_CONFIG`",

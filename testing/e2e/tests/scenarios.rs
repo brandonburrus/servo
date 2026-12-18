@@ -32,6 +32,16 @@ fn a_tool_call_runs_a_real_command_and_reports_back() {
 }
 
 #[test]
+fn a_skill_in_the_prompt_is_loaded_by_the_model_through_its_command() {
+    common::run("skill-load");
+}
+
+#[test]
+fn a_skill_held_back_from_the_model_is_not_named_listed_or_loaded() {
+    common::run("skill-invocation");
+}
+
+#[test]
 fn a_failing_endpoint_is_retried_and_the_run_still_finishes() {
     common::run("retry");
 }
