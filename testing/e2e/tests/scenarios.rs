@@ -57,6 +57,16 @@ fn the_output_level_puts_what_came_back_under_the_command() {
 }
 
 #[test]
+fn the_model_drops_and_pins_its_own_context_and_a_resume_shows_the_same_view() {
+    common::run("context");
+}
+
+#[test]
+fn a_build_without_the_context_plugin_has_no_context_command_or_meter() {
+    common::run("context-disabled");
+}
+
+#[test]
 fn a_session_killed_mid_command_resumes_where_it_stopped() {
     common::run("resume");
 }

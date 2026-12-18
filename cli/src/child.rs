@@ -17,8 +17,8 @@ use serde_json::{Map, Value};
 use servo_agent_core::{
     BlobStore, ChildHost, ChildRequest, Children, CurrentSession, DiscardEvents, Dispatcher,
     Emitter, Hosting, Identity, ModelSelector, NewSession, PluginSet, ProjectConfigPolicy,
-    ReasoningSelector, RetryPolicy, Session, SessionSettings, SessionStore, commands_from,
-    granted_from,
+    ReasoningSelector, RetryPolicy, Session, SessionSettings, SessionStore, SharedContext,
+    commands_from, granted_from,
 };
 use servo_agent_sdk::{
     ChildSpec, CommandFilter, Error, ReasoningInfo, RegisteredCommand, Result as PluginResult,
@@ -238,6 +238,7 @@ impl ChildSessions {
         // Made before the session is, and installed on it below: a child this
         // child starts before its first turn ends writes its identity first.
         let identity = Identity::pending();
+        let context = SharedContext::default();
         let dispatcher = if commands.is_empty() {
             None
         } else {
@@ -249,6 +250,7 @@ impl ChildSessions {
                     .with_model(selector.clone())
                     .with_reasoning(reasoning_selector.clone())
                     .with_identity(identity.clone())
+                    .with_context(context.clone())
                     .with_redaction(redaction.clone()),
                 host,
                 emitter.clone(),
@@ -297,6 +299,7 @@ impl ChildSessions {
         session.set_redaction(redaction);
         session.share_model(&selector);
         session.share_reasoning(&reasoning_selector);
+        session.share_context(&context);
         session.share_identity(&identity);
         session.set_context_policy(prepared.plugins.context_policy());
         Ok(session)

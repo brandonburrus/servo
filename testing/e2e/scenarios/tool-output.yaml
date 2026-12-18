@@ -1,5 +1,6 @@
 # The command block's third level: `--bash-verbosity output` puts what came back under
-# the command it came from, indented, so a run piped to a file keeps both.
+# the command it came from, indented, so a run piped to a file keeps both. The
+# context meter is part of what came back, so the line it appends is shown too.
 reply:
   - tool_calls:
       - name: bash
@@ -15,4 +16,4 @@ expect:
     - exit: 0
       stdout_contains: ["the command printed a line"]
       stderr_contains:
-        - "\n$ Print a line\n> echo hi from bash\n    hi from bash\n\n"
+        - "\n$ Print a line\n> echo hi from bash\n    hi from bash\n    [context: 1/?]\n\n"

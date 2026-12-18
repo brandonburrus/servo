@@ -18,7 +18,7 @@ use servo_agent_core::{
     BlobStore, ChildHost, Children, Config, CurrentSession, Dispatcher, Emitter, Endpoint,
     FANOUT_CAPACITY, Fanout, Hosting, Identity, KeySource, LockedDir, ModelSelector, OpenSession,
     ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningSelector, Session, SessionRefresh,
-    SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey,
+    SessionRefresher, SessionSettings, SessionStore, SharedContext, StoreError, StoredKey,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
 use servo_agent_sdk::{Error, ReasoningEffort, ReasoningInfo, SessionId};
@@ -505,6 +505,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // before the session's first turn writes the session's identity through this
     // rather than committing a link that comes before the record it belongs to.
     let identity = Identity::pending();
+    // What the session publishes about its context, which a command running in it
+    // reads because the session cannot be asked while the command runs.
+    let context = SharedContext::default();
     let posture = Arc::new(Mutex::new(None));
     let hosting = Hosting::new(open.meta().id.clone(), open.meta().depth, &workspace)
         // What this session hosts and the model it asks: every child of it
@@ -513,6 +516,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         .with_model(selector.clone())
         .with_reasoning(reasoning_selector.clone())
         .with_identity(identity.clone())
+        .with_context(context.clone())
         .with_redaction(redaction.clone())
         .with_posture(Arc::clone(&posture));
     let hosted_handle: Arc<dyn SessionHandle> = CurrentSession::handle(
@@ -626,6 +630,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     session.set_redaction(redaction);
     session.share_model(&selector);
     session.share_reasoning(&reasoning_selector);
+    session.share_context(&context);
     session.share_identity(&identity);
     session.set_context_policy(prepared.plugins.context_policy());
     let installed = Arc::new(Mutex::new(Installed::of(&prepared)));
@@ -1082,6 +1087,14 @@ pub(crate) mod tests {
     /// `session.created`: a session is only named on disk once it holds a
     /// message, so the record the resume reads is written here the way the first
     /// turn writes it.
+    /// Let the runtime drop the tasks a dropped build aborted, so the lock they
+    /// held is free.
+    async fn settle() {
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+    }
+
     async fn stored(dir: &std::path::Path) -> (SessionStore, SessionId) {
         stored_with(dir, CONFIG, None).await
     }
@@ -1099,6 +1112,9 @@ pub(crate) mod tests {
             .expect("a session");
         let id = built.session.id().clone();
         drop(built);
+        // The build hosts the `context` command, so it started a dispatcher whose
+        // accepting task still holds the session until the runtime has dropped it.
+        settle().await;
         let mut payload = created(&id);
         if let servo_agent_sdk::EventPayload::SessionCreated {
             reasoning_effort, ..

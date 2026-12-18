@@ -79,8 +79,12 @@ fn secrets_plugin() -> Arc<dyn Plugin> {
 
 /// The plugins this build installs, in load order.
 pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
-    let mut plugins: Vec<Arc<dyn Plugin>> =
-        vec![Arc::new(CorePlugin), Arc::new(Headless), secrets_plugin()];
+    let mut plugins: Vec<Arc<dyn Plugin>> = vec![
+        Arc::new(CorePlugin),
+        Arc::new(Headless),
+        secrets_plugin(),
+        servo_agent_plugin_context::plugin(),
+    ];
     plugins.extend(tui());
     plugins.push(servo_agent_plugin_sandbox::sandbox_plugin());
     let shipped = plugins.len();
