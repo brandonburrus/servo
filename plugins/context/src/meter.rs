@@ -56,10 +56,15 @@ impl Hook for RecordUsage {
             // A provider that reports no usage says zero, which is not a context
             // of zero tokens: keep what the last honest reply said instead.
             let used = reply.usage.input_tokens;
-            // No window, no percentage: `context usage` says the window is unset.
-            if let Some(window) = ctx.context_window().filter(|window| *window > 0)
-                && used > 0
-            {
+            // No window, no percentage: `context usage` says the window is unset. What
+            // was worked out against a window the session no longer has is dropped
+            // with it, and so is what the model was told about it, so a window that
+            // comes back is announced afresh.
+            let Some(window) = ctx.context_window().filter(|window| *window > 0) else {
+                ctx.with_state(|reading: &mut Reading| *reading = Reading::default());
+                return Ok(HookOutcome::Continue);
+            };
+            if used > 0 {
                 let percent = used.saturating_mul(100) / window;
                 ctx.with_state(|reading: &mut Reading| {
                     reading.percent = Some(percent);
@@ -381,6 +386,46 @@ mod tests {
         reply(&ctx, 900_000).await;
 
         assert_eq!(metered(&ctx, output("hi")).await.text, "hi");
+    }
+
+    /// A `/model` switch or a `/reload` can leave the window unknown. A percentage
+    /// worked out against the old model's window says nothing about the new one, so
+    /// it must not be reported on the next result.
+    #[tokio::test]
+    async fn a_window_that_becomes_unknown_takes_the_old_percentage_with_it() {
+        let state = session();
+        let ctx = ctx(&state);
+        reply(&ctx, 7000).await;
+
+        state.set_context_window(None);
+        reply(&ctx, 7000).await;
+
+        assert_eq!(
+            metered(&ctx, output("hi")).await.text,
+            "hi",
+            "87% of a window that is no longer the model's is not news"
+        );
+    }
+
+    /// Losing the window re-arms the meter: the steps announced against the old
+    /// window do not hold the new one back once its window is known.
+    #[tokio::test]
+    async fn the_meter_is_rearmed_when_the_window_comes_back() {
+        let state = session();
+        let ctx = ctx(&state);
+        reply(&ctx, 7000).await;
+        assert_eq!(metered(&ctx, output("hi")).await.text, "hi\n[context 87%]");
+
+        state.set_context_window(None);
+        reply(&ctx, 7000).await;
+        state.set_context_window(Some(8000));
+        reply(&ctx, 7000).await;
+
+        assert_eq!(
+            metered(&ctx, output("hi")).await.text,
+            "hi\n[context 87%]",
+            "a different model's window is a new thing to announce"
+        );
     }
 
     #[tokio::test]
