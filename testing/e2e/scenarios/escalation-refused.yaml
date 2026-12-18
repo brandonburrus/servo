@@ -4,7 +4,7 @@ reply:
   - tool_calls:
       - name: bash
         arguments:
-          command: "echo ok > /Users/Shared/servo-e2e-refused && echo wrote"
+          command: "f=/Users/Shared/servo-e2e-refused-$$; echo ok > $f && echo wrote"
           description: "Write outside the workspace"
   - assert:
       last_tool_result: "(?s)^exit=1.*sandbox denied: file-write.*servo-e2e-refused.*Not rerun: refused by policy"

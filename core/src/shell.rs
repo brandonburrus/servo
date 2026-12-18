@@ -441,6 +441,10 @@ impl Shell {
         }
         let budget = Duration::from_secs(self.applied_timeout_s(call.timeout_s));
 
+        // Whatever the executor has to wait for before a spawn, waited for here
+        // rather than inside the synchronous spawn, on a runtime that is also
+        // drawing a surface.
+        self.executor.prepare().await;
         let mut child = self
             .executor
             .spawn(SpawnSpec {
@@ -1890,6 +1894,57 @@ mod tests {
             },
             paths,
         )
+    }
+
+    /// Notes the order its two steps are asked in.
+    struct Ordered {
+        steps: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    }
+
+    impl Executor for Ordered {
+        fn id(&self) -> &str {
+            "ordered"
+        }
+
+        fn info(&self) -> servo_agent_sdk::ExecutorInfo {
+            servo_agent_sdk::ExecutorInfo::new(false, "ordered")
+        }
+
+        fn prepare(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+            Box::pin(async move {
+                tokio::task::yield_now().await;
+                self.steps.lock().expect("steps").push("prepare");
+            })
+        }
+
+        fn spawn(&self, spec: SpawnSpec) -> servo_agent_sdk::Result<Box<dyn ExecChild>> {
+            self.steps.lock().expect("steps").push("spawn");
+            LocalExecutor::new().spawn(spec)
+        }
+    }
+
+    #[tokio::test]
+    async fn an_executor_is_prepared_before_each_spawn() {
+        let steps = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let shell = Shell::with_env(
+            Arc::new(Ordered {
+                steps: Arc::clone(&steps),
+            }),
+            ShellSettings::new(std::env::temp_dir()),
+            [("PATH".to_owned(), "/usr/bin:/bin".to_owned())],
+        );
+
+        for _ in 0..2 {
+            shell
+                .run(call("true", 30), &CancellationToken::new())
+                .await
+                .expect("it runs");
+        }
+
+        assert_eq!(
+            *steps.lock().expect("steps"),
+            ["prepare", "spawn"].repeat(2)
+        );
     }
 
     #[test]

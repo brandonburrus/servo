@@ -106,6 +106,8 @@ pub(crate) struct View<'a> {
     pub(crate) startup: Option<&'a StartupQuestion>,
     /// Whether that question is an approval request, where `Esc` denies.
     pub(crate) approving: bool,
+    /// Where an approval request is told how many of its choices were drawn.
+    pub(crate) shown: Option<&'a std::cell::Cell<usize>>,
     /// Which startup choice the reader is on.
     pub(crate) startup_pick: usize,
     /// How many ticks the surface has counted, which is where the wide spinner's
@@ -163,6 +165,7 @@ impl<'a> From<&'a App> for View<'a> {
                 .as_ref()
                 .map_or(app.startup_pick, |approval| approval.pick),
             approving: app.approval.is_some(),
+            shown: app.approval.as_ref().map(|approval| &approval.shown),
             ticks: app.ticks,
             palette: &app.palette,
             cache: Some(&app.rendered),
@@ -1509,9 +1512,9 @@ fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 const FIELD_INSET: usize = 2;
 
 /// The lines of the startup question, wrapped to the box's inside width.
-fn startup_content(view: &View<'_>, width: usize, rows: usize) -> Vec<(String, Role)> {
+fn startup_content(view: &View<'_>, width: usize, rows: usize) -> (Vec<(String, Role)>, usize) {
     let Some(question) = view.startup else {
-        return Vec::new();
+        return (Vec::new(), 0);
     };
     let inner = width.saturating_sub(FIELD_INSET + 1).max(1);
     let mut lines = Vec::new();
@@ -1523,23 +1526,29 @@ fn startup_content(view: &View<'_>, width: usize, rows: usize) -> Vec<(String, R
         lines.push((part, Role::Prose));
     }
     lines.push((String::new(), Role::Dim));
+    // Where each choice ends, to say afterwards how many are in view.
+    let mut ends = Vec::with_capacity(question.choices.len());
     for (index, choice) in question.choices.iter().enumerate() {
         let selected = index == view.startup_pick;
         let text = format!("{} {choice}", if selected { "›" } else { " " });
         for part in wrap(&text, inner) {
             lines.push((part, if selected { Role::Accent } else { Role::Prose }));
         }
+        ends.push(lines.len());
     }
     // The detail gives up its rows first: a reader who cannot see the choices
     // would be choosing blind.
     let over = lines.len().saturating_sub(rows).min(detail);
     lines.drain(detail - over..detail);
-    lines
+    // Choices whose rows are all in view, counted from the first.
+    let visible = ends.iter().take_while(|end| **end - over <= rows).count();
+    (lines, visible)
 }
 
 /// How many rows the startup box needs, within what the layout lends it.
 fn startup_rows(view: &View<'_>, width: usize, most: usize) -> usize {
     startup_content(view, width, most.max(1))
+        .0
         .len()
         .min(most.max(1))
         .max(1)
@@ -1550,7 +1559,11 @@ fn startup_rows(view: &View<'_>, width: usize, most: usize) -> usize {
 fn draw_startup(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize) {
     let width = area.width as usize;
     let border = view.palette.style(Role::Dim);
-    let content = startup_content(view, width, rows);
+    let (content, visible) = startup_content(view, width, rows);
+    // Said back to the box, which takes only the choices that can be read.
+    if let Some(shown) = view.shown {
+        shown.set(visible);
+    }
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
     drawn.push(field_edge('╭', '╮', width, border));
     for index in 0..rows {
@@ -3190,6 +3203,7 @@ mod tests {
             picker: None,
             startup: None,
             approving: false,
+            shown: None,
             startup_pick: 0,
             ticks: 0,
             palette: palette(),
@@ -6012,6 +6026,43 @@ mod tests {
         }
         assert!(drawn.contains("↑/↓ move"), "{drawn}");
         assert!(drawn.contains("Esc deny"), "{drawn}");
+    }
+
+    #[test]
+    fn the_box_says_how_many_choices_it_could_draw() {
+        let blocks = Vec::new();
+        let status = Status::Idle;
+        let question = StartupQuestion::new(
+            "refused",
+            "Run the whole command again?",
+            vec![
+                "Deny".to_owned(),
+                "Allow once".to_owned(),
+                "Unsandboxed".to_owned(),
+            ],
+        );
+        for (rows, wanted) in [(24, 3), (6, 0)] {
+            let shown = std::cell::Cell::new(0);
+            let mut view = view(&blocks, &status);
+            view.startup = Some(&question);
+            view.approving = true;
+            view.shown = Some(&shown);
+
+            let drawn = drawn_at(&view, 80, rows);
+
+            // What was drawn is what was counted.
+            for (index, choice) in question.choices.iter().enumerate() {
+                assert_eq!(
+                    drawn.contains(choice.as_str()),
+                    index < shown.get(),
+                    "{choice} at {rows} rows with {} shown: {drawn}",
+                    shown.get()
+                );
+            }
+            // Nothing is promised past what the layout could lend: refusing is
+            // what a box with no room for its choices still answers.
+            assert_eq!(shown.get(), wanted, "{drawn}");
+        }
     }
 
     #[test]

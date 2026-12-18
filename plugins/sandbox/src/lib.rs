@@ -29,8 +29,9 @@ use servo_agent_sdk::{
     SpawnSpec, TextRedactor,
 };
 
+use crate::denials::REFUSALS_DROPPED;
 use crate::denials::Watcher;
-use crate::grant::{DNS_SOCKET, PROXY_REFUSAL, Rules, narrow_grant};
+use crate::grant::{DNS_SOCKET, PROXY_DENIED, PROXY_REFUSAL, Rules, narrow_grant};
 
 /// The manifest id.
 pub const PLUGIN_ID: &str = "sandbox";
@@ -166,7 +167,10 @@ fn linked_worktree_writes(workspace: &Path) -> Vec<PathBuf> {
         };
         normalized(&path) == normalized(&pointer)
     });
-    if !pointer.is_file()
+    // A link would lend this workspace another checkout's own pointer back.
+    let is_plain_file =
+        std::fs::symlink_metadata(&pointer).is_ok_and(|metadata| metadata.file_type().is_file());
+    if !is_plain_file
         || gitdir.parent() != Some(common.join("worktrees").as_path())
         || !common.join("HEAD").is_file()
         || !points_back
@@ -640,6 +644,15 @@ impl Executor for MacosExecutor {
         }
     }
 
+    fn prepare(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+        // The handshake with the log waits on the kernel and on a child
+        // process, so it runs where waiting is allowed.
+        let watcher = Arc::clone(&self.watcher);
+        Box::pin(async move {
+            let _ = tokio::task::spawn_blocking(move || watcher.start()).await;
+        })
+    }
+
     fn grant_for(&self, denials: &[Denial]) -> Option<Capabilities> {
         narrow_grant(
             &Rules {
@@ -868,9 +881,12 @@ struct Credential {
     command_id: Option<String>,
     /// Hosts granted to this spawn on top of the allowlist.
     extra_allow: Vec<HostPort>,
-    /// Destinations refused to it, as `host:port`.
-    refused: Vec<String>,
+    /// What the broker refused it, bounded and without repeats.
+    refused: Vec<Denial>,
 }
+
+/// The refusals kept for one spawn, at most.
+const REFUSALS_PER_CREDENTIAL: usize = 32;
 
 type Credentials = Arc<Mutex<HashMap<String, Credential>>>;
 
@@ -998,9 +1014,6 @@ impl Broker {
             .get_mut(&proxy_header(token))
             .map(|credential| std::mem::take(&mut credential.refused))
             .unwrap_or_default()
-            .into_iter()
-            .map(|target| Denial::new(PROXY_REFUSAL, target))
-            .collect()
     }
 
     fn revoke(&self, token: &str) {
@@ -1629,6 +1642,20 @@ fn hop_header(name: &str, connection_tokens: &[String]) -> bool {
         || connection_tokens.iter().any(|token| token == &lower)
 }
 
+/// Whether `host` can be reached only at an address an IP deny rule covers, or
+/// cannot be looked up to find out: either way no grant to the host helps.
+fn resolves_to_denied(policy: &NetworkPolicy, host: &str, port: u16) -> bool {
+    if !policy.deny.iter().any(|rule| rule.ip_literal().is_some()) {
+        return false;
+    }
+    match (host, port).to_socket_addrs() {
+        Ok(addresses) => addresses
+            .into_iter()
+            .any(|address| policy.ip_denial_reason(address.ip(), port).is_some()),
+        Err(_) => true,
+    }
+}
+
 fn handle_connection(
     mut client: TcpStream,
     policy: &NetworkPolicy,
@@ -1683,19 +1710,22 @@ fn handle_connection(
         return reject(&mut client, 400, "Bad Request");
     }
     let proxy_auth = header_value(&headers, "proxy-authorization").map(str::to_owned);
+    // Only what a request needs is copied out: the refusals kept beside it grow
+    // with every rejection and are never part of authenticating one.
     let authenticated = {
         let guard = credentials
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        proxy_auth
-            .as_deref()
-            .and_then(|value| guard.get(value).cloned())
+        proxy_auth.as_deref().and_then(|value| {
+            guard
+                .get(value)
+                .map(|found| (found.command_id.clone(), found.extra_allow.clone()))
+        })
     };
-    let Some(credential) = authenticated else {
+    let Some((command_id, extra_allow)) = authenticated else {
         return reject_unauthorized(&mut client);
     };
-    let command_id = credential.command_id.clone();
-    let remember = |host: &str, port: u16| {
+    let remember = |host: &str, port: u16, operation: &str| {
         let target = HostPort {
             host: host.to_owned(),
             port: Some(port),
@@ -1706,7 +1736,18 @@ fn handle_connection(
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get_mut(value)
         {
-            credential.refused.push(target.to_string());
+            let denial = Denial::new(operation, target.to_string());
+            if credential.refused.contains(&denial) {
+                return;
+            }
+            // Past the bound the spawn's list is no longer the whole of it,
+            // which a grant must not be chosen from.
+            let overflow = Denial::new(REFUSALS_DROPPED, "");
+            if credential.refused.len() < REFUSALS_PER_CREDENTIAL {
+                credential.refused.push(denial);
+            } else if !credential.refused.contains(&overflow) {
+                credential.refused.push(overflow);
+            }
         }
     };
 
@@ -1747,20 +1788,24 @@ fn handle_connection(
         (rule.host, port, forward_target, Some(host_header))
     };
 
-    let granted = credential
-        .extra_allow
-        .iter()
-        .any(|rule| rule.matches(&host, port));
+    let granted = extra_allow.iter().any(|rule| rule.matches(&host, port));
     if let Some(reason) = policy
         .denial_reason(&host, port)
         .filter(|reason| *reason == "deny rule" || !granted)
     {
-        remember(&host, port);
+        // Allowing the host would not get it past a rule that names what it
+        // resolves to, so only a destination nothing covers can be granted.
+        let covered = reason == "deny rule" || resolves_to_denied(policy, &host, port);
+        remember(
+            &host,
+            port,
+            if covered { PROXY_DENIED } else { PROXY_REFUSAL },
+        );
         audit.record(&host, port, reason, command_id.as_deref());
         return reject(&mut client, 403, "Forbidden");
     }
     if is_connect && policy.has_hostname_deny() {
-        remember(&host, port);
+        remember(&host, port, PROXY_DENIED);
         audit.record(
             &host,
             port,
@@ -1804,6 +1849,7 @@ fn handle_connection(
     }
     for address in &candidates {
         if let Some(reason) = policy.ip_denial_reason(address.ip(), port) {
+            remember(&host, port, PROXY_DENIED);
             audit.record(&host, port, reason, command_id.as_deref());
             return reject(&mut client, 403, "Forbidden");
         }
@@ -2141,6 +2187,71 @@ mod tests {
         assert_eq!(events[0].port, 443);
         assert_eq!(events[0].reason, "not on allowlist");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One plain-HTTP request through the broker under `token`, answered with its
+    /// status line.
+    fn through(broker: &Broker, token: &str, host: &str) -> String {
+        let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        let header = format!(
+            "Proxy-Authorization: Basic {}",
+            BASE64.encode(format!("servo:{token}"))
+        );
+        client
+            .write_all(
+                format!(
+                    "GET http://{host}/ HTTP/1.1\r\nHost: {host}\r\n{header}\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .expect("write");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("read");
+        response.lines().next().unwrap_or_default().to_owned()
+    }
+
+    #[test]
+    fn a_spawns_refusals_are_bounded_and_say_so_past_the_bound() {
+        let broker = start(policy(NetworkMode::Allowlist, &["example.com"], &[]), None);
+        let token = broker
+            .credential(Some("call-1"), Vec::new())
+            .expect("token");
+
+        for _ in 0..2 {
+            assert!(through(&broker, &token, "repeated.test").contains("403"));
+        }
+        let kept = broker.refusals(&token);
+        assert_eq!(kept, vec![Denial::new(PROXY_REFUSAL, "repeated.test:80")]);
+
+        for n in 0..(REFUSALS_PER_CREDENTIAL + 8) {
+            through(&broker, &token, &format!("host{n}.test"));
+        }
+        let kept = broker.refusals(&token);
+        assert_eq!(kept.len(), REFUSALS_PER_CREDENTIAL + 1, "{kept:?}");
+        assert_eq!(kept.last(), Some(&Denial::new(REFUSALS_DROPPED, "")));
+        assert!(broker.refusals(&token).is_empty(), "asking empties it");
+    }
+
+    #[test]
+    fn a_host_that_resolves_to_a_denied_address_is_denied_not_merely_refused() {
+        for (allow, host) in [
+            (&["localhost"][..], "localhost"),
+            (&[][..], "localhost"),
+            (&[][..], "never-resolves.invalid"),
+        ] {
+            let broker = start(policy(NetworkMode::Allowlist, allow, &["127.0.0.1"]), None);
+            let token = broker
+                .credential(Some("call-1"), Vec::new())
+                .expect("token");
+
+            assert!(through(&broker, &token, host).contains("403"), "{host}");
+
+            assert_eq!(
+                broker.refusals(&token),
+                vec![Denial::new(PROXY_DENIED, format!("{host}:80"))],
+                "{allow:?} {host}"
+            );
+        }
     }
 
     #[test]
@@ -2914,6 +3025,24 @@ mod tests {
 
     /// A `.git` file is only a claim. Without the repository pointing back at
     /// this workspace, following it would make any directory writable.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_link_to_another_worktrees_git_file_opens_nothing() {
+        let root = home_scratch("linked-git");
+        let main = repository(root.path(), &["../real"]);
+        let forged = root.path().join("forged");
+        std::fs::create_dir_all(&forged).expect("dir");
+        let real = main.parent().expect("root").join("real/.git");
+        std::os::unix::fs::symlink(real, forged.join(".git")).expect("link");
+
+        let writable = executor_in(root.path(), &forged).posture().writable_paths;
+
+        assert!(
+            !writable.iter().any(|path| path.starts_with(&main)),
+            "{writable:?}"
+        );
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn a_git_file_the_repository_does_not_point_back_at_opens_nothing() {

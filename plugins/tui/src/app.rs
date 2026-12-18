@@ -466,6 +466,12 @@ const NAMED_DENIALS: usize = 3;
 /// The most characters of one path the box draws.
 const PATH_CELLS: usize = 72;
 
+/// The most paths and hosts one choice names, so a choice stays a few rows tall.
+const GRANT_ITEMS: usize = 3;
+
+/// The most characters of the command the box shows.
+const COMMAND_CELLS: usize = 100;
+
 /// How long a box stands before `Enter` answers it. It arrives when the command
 /// says, not the reader, so a key already on its way must not approve anything.
 pub(crate) const SETTLE: Duration = Duration::from_millis(500);
@@ -479,17 +485,21 @@ pub(crate) fn plain(text: &str) -> String {
         .join(" ")
 }
 
-/// [`plain`], cut in the middle when it is too long to read: both ends of a path
-/// say more than either one.
-fn path(text: &str) -> String {
+/// [`plain`], cut in the middle when it is longer than `most`: both ends of a
+/// path say more than either one.
+fn elided(text: &str, most: usize) -> String {
     let text = plain(text);
     let count = text.chars().count();
-    if count <= PATH_CELLS {
+    if count <= most {
         return text;
     }
-    let head: String = text.chars().take(PATH_CELLS / 2).collect();
-    let tail: String = text.chars().skip(count - PATH_CELLS / 2 + 1).collect();
+    let head: String = text.chars().take(most / 2).collect();
+    let tail: String = text.chars().skip(count - most / 2 + 1).collect();
     format!("{head}\u{2026}{tail}")
+}
+
+fn path(text: &str) -> String {
+    elided(text, PATH_CELLS)
 }
 
 /// An approval request waiting in the prompt slot.
@@ -501,6 +511,9 @@ pub(crate) struct Approval {
     decisions: Vec<ApprovalDecision>,
     pub(crate) pick: usize,
     opened: Instant,
+    /// How many choices the last draw showed. Until one has, only the first,
+    /// which refuses: a choice nobody could read is not one to take.
+    pub(crate) shown: std::cell::Cell<usize>,
 }
 
 impl Approval {
@@ -509,7 +522,7 @@ impl Approval {
     /// The paths are the refused command's own words: they are drawn as text,
     /// never as instructions to the terminal, and only the first few refusals
     /// are named so that the choices stay on screen.
-    fn new(id: ApprovalId, detail: &Escalation) -> Self {
+    fn new(id: ApprovalId, detail: &Escalation, command: Option<&str>) -> Self {
         let mut denied: Vec<String> = detail
             .denials
             .iter()
@@ -521,7 +534,21 @@ impl Approval {
         }
         let mut choices = vec!["Deny".to_owned()];
         let mut decisions = vec![ApprovalDecision::Deny];
-        if let Some(grant) = &detail.grant {
+        let items = detail.grant.as_ref().map_or(0, |grant| {
+            let hosts = match &grant.network {
+                Some(NetworkGrant::Hosts(hosts)) => hosts.len(),
+                _ => 0,
+            };
+            grant.write.len() + hosts
+        });
+        // A grant that cannot be named in a few rows is not one to take unread.
+        let unreadable = items > GRANT_ITEMS;
+        if unreadable {
+            denied.push(format!(
+                "a narrow grant of {items} paths exists but is too long to show"
+            ));
+        }
+        if let Some(grant) = detail.grant.as_ref().filter(|_| !unreadable) {
             let mut allowed = Vec::new();
             if !grant.write.is_empty() {
                 let paths: Vec<String> = grant.write.iter().map(|each| path(each)).collect();
@@ -543,13 +570,27 @@ impl Approval {
         Self {
             id,
             question: StartupQuestion::new(
-                format!("The sandbox refused: {}", denied.join(", ")),
+                format!(
+                    "{}The sandbox refused: {}",
+                    command.map_or_else(String::new, |command| {
+                        let first = command.lines().next().unwrap_or_default();
+                        let more = command.lines().count().saturating_sub(1);
+                        let rest = if more > 0 {
+                            format!(" (and {more} more lines)")
+                        } else {
+                            String::new()
+                        };
+                        format!("Command: {}{rest}. ", elided(first, COMMAND_CELLS))
+                    }),
+                    denied.join(", ")
+                ),
                 "Run the whole command again? What it already did will happen twice.",
                 choices,
             ),
             decisions,
             pick: 0,
             opened: Instant::now(),
+            shown: std::cell::Cell::new(1),
         }
     }
 }
@@ -1525,10 +1566,15 @@ impl App {
             }
             EventPayload::ApprovalRequested {
                 approval_id,
+                call_id,
                 detail,
                 ..
             } => {
-                self.approval = Some(Approval::new(approval_id, &detail));
+                let command = self.blocks.iter().rev().find_map(|block| match block {
+                    Block::Tool(tool) if tool.call_id == call_id => Some(tool.command.clone()),
+                    _ => None,
+                });
+                self.approval = Some(Approval::new(approval_id, &detail, command.as_deref()));
                 true
             }
             EventPayload::ApprovalResolved { approval_id, .. } => self
@@ -2026,6 +2072,8 @@ impl App {
             }
         }
         self.mark(from);
+        // A request nobody will answer, its resolution never having reached us.
+        self.approval = None;
         // A turn nothing is going to start is not owed any more, and keeping it
         // would leave the dock above the field promising turns the session has
         // given up on.
@@ -2052,18 +2100,24 @@ impl App {
                     KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End
                 );
             if !passes {
-                return self.answer(key.code);
+                return self.answer(key.code, key.modifiers);
             }
         }
         self.route(key, ctrl)
     }
 
     /// The keys of the approval box, which takes the place of the field.
-    fn answer(&mut self, code: KeyCode) -> Action {
+    fn answer(&mut self, code: KeyCode, modifiers: KeyModifiers) -> Action {
         let Some(approval) = &mut self.approval else {
             return Action::None;
         };
-        let count = approval.decisions.len();
+        // Only the choices that were drawn can be moved to or taken.
+        let count = approval.decisions.len().min(approval.shown.get()).max(1);
+        // `Shift+Up` scrolls and `Shift+Enter` starts a line: what means
+        // something else on the field answers nothing here.
+        if !modifiers.is_empty() && code != KeyCode::Esc {
+            return Action::None;
+        }
         let decision = match code {
             // Letters and space are what a line is typed with, so none of them
             // moves or takes a choice here.
@@ -2076,7 +2130,7 @@ impl App {
                 return Action::None;
             }
             KeyCode::Enter if approval.opened.elapsed() >= SETTLE => {
-                approval.decisions[approval.pick]
+                approval.decisions[approval.pick.min(count - 1)]
             }
             KeyCode::Esc => ApprovalDecision::Deny,
             _ => return Action::None,
@@ -2702,6 +2756,114 @@ mod tests {
     fn read(app: &mut App) {
         let approval = app.approval.as_mut().expect("a box");
         approval.opened -= SETTLE;
+        // As a draw on a screen with room would have said.
+        approval.shown.set(approval.decisions.len());
+    }
+
+    #[test]
+    fn a_modified_key_scrolls_or_edits_and_never_answers() {
+        let mut app = app();
+        app.apply(asked(narrow()));
+        read(&mut app);
+
+        for modifiers in [
+            KeyModifiers::SHIFT,
+            KeyModifiers::CONTROL,
+            KeyModifiers::ALT,
+        ] {
+            for code in [KeyCode::Up, KeyCode::Down, KeyCode::Enter] {
+                assert_eq!(app.key(KeyEvent::new(code, modifiers)), Action::None);
+            }
+        }
+        assert_eq!(app.approval.as_ref().expect("a box").pick, 0);
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::SHIFT)),
+            resolve(ApprovalDecision::Deny),
+            "refusing needs no care"
+        );
+    }
+
+    #[test]
+    fn only_the_choices_that_were_drawn_can_be_taken() {
+        let mut app = app();
+        app.apply(asked(narrow()));
+        read(&mut app);
+        // A screen with room for the first two.
+        app.approval.as_ref().expect("a box").shown.set(2);
+
+        pressed(&mut app, KeyCode::Down);
+        pressed(&mut app, KeyCode::Down);
+        assert_eq!(
+            app.approval.as_ref().expect("a box").pick,
+            0,
+            "wrapped at two"
+        );
+        pressed(&mut app, KeyCode::Up);
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            resolve(ApprovalDecision::AllowOnce)
+        );
+
+        // Before anything was drawn, only refusing is on offer.
+        let mut fresh = self::app();
+        fresh.apply(asked(narrow()));
+        fresh.approval.as_mut().expect("a box").opened -= SETTLE;
+        pressed(&mut fresh, KeyCode::Down);
+        assert_eq!(
+            pressed(&mut fresh, KeyCode::Enter),
+            resolve(ApprovalDecision::Deny)
+        );
+    }
+
+    #[test]
+    fn the_box_names_the_command_and_withholds_a_grant_too_long_to_read() {
+        let mut app = app();
+        app.apply(started("call_1"));
+        let many = Capabilities {
+            write: (0..GRANT_ITEMS + 1).map(|n| format!("/opt/{n}")).collect(),
+            network: None,
+        };
+        app.apply(event(EventPayload::ApprovalRequested {
+            approval_id: ApprovalId::from("apr_1"),
+            call_id: call("call_1"),
+            kind: servo_agent_sdk::ESCALATION_KIND.to_owned(),
+            detail: Escalation {
+                exit_code: Some(1),
+                denials: vec![Denial::new("file-write-create", "/opt/a")],
+                grant: Some(many),
+            },
+        }));
+
+        let question = &app.approval.as_ref().expect("a box").question;
+        assert!(
+            question.detail.starts_with("Command: ls. "),
+            "{}",
+            question.detail
+        );
+        assert!(
+            question.detail.contains("too long to show"),
+            "{}",
+            question.detail
+        );
+        assert_eq!(question.choices, ["Deny", "Run once without the sandbox"]);
+    }
+
+    #[test]
+    fn a_request_whose_answer_never_arrived_is_dropped_with_its_turn() {
+        for end in [App::unreported as fn(&mut App), |app| {
+            app.finished(&TurnOutcome {
+                turn_id: TurnId::from("turn_1"),
+                reason: TurnReason::Interrupted,
+                text: String::new(),
+            });
+        }] {
+            let mut app = app();
+            app.apply(asked(narrow()));
+
+            end(&mut app);
+
+            assert!(app.approval.is_none());
+        }
     }
 
     #[test]
@@ -2717,6 +2879,7 @@ mod tests {
         for letter in ['j', 'k', ' '] {
             assert_eq!(pressed(&mut app, KeyCode::Char(letter)), Action::None);
         }
+        pressed(&mut app, KeyCode::Down);
         assert_eq!(
             pressed(&mut app, KeyCode::Enter),
             resolve(ApprovalDecision::AllowOnce)

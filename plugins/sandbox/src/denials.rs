@@ -4,7 +4,7 @@
 //! writes the tag on the line after the refusal. One `log stream` per executor
 //! collects them; a canary refusal says how far the stream has been read.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,6 +16,12 @@ use servo_agent_sdk::Denial;
 /// Refusals kept until their spawn asks. Successful commands never ask, so the
 /// oldest are dropped past this.
 const BUFFERED: usize = 1024;
+/// One spawn's refusals kept, at most. A command that is refused this much is
+/// not one a narrow grant answers.
+const PER_SPAWN: usize = 64;
+/// What a spawn's refusals are reported as when some were not kept. No grant
+/// answers it, so only an unsandboxed rerun is offered.
+pub(crate) const REFUSALS_DROPPED: &str = "refusals-dropped";
 const START_TIMEOUT: Duration = Duration::from_secs(2);
 const BARRIER_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long one canary is waited for before another is emitted: a stream that is
@@ -55,45 +61,74 @@ pub(crate) fn relevant(denial: &Denial) -> bool {
 type Emit = Box<dyn Fn(&str) + Send + Sync>;
 
 #[derive(Default)]
+struct Held {
+    entries: VecDeque<(String, Denial)>,
+    /// Spawns whose refusals were not all kept.
+    lost: HashSet<String>,
+}
+
+#[derive(Default)]
 struct Buffer {
-    entries: Mutex<VecDeque<(String, Denial)>>,
+    held: Mutex<Held>,
     arrived: Condvar,
 }
 
 impl Buffer {
+    fn held(&self) -> std::sync::MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn push(&self, tag: String, denial: Denial) {
-        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        if entries.len() == BUFFERED {
-            entries.pop_front();
+        let mut held = self.held();
+        let mut mine = held.entries.iter().filter(|(seen, _)| *seen == tag);
+        // A refusal said again says nothing more, and one spawn's share is
+        // bounded: what is dropped is remembered, so a grant is not chosen from
+        // an incomplete set as though it were the whole.
+        if mine.any(|(_, seen)| *seen == denial) {
+            return;
         }
-        entries.push_back((tag, denial));
+        if held.entries.iter().filter(|(seen, _)| *seen == tag).count() >= PER_SPAWN {
+            held.lost.insert(tag);
+            return;
+        }
+        if held.entries.len() == BUFFERED
+            && let Some((evicted, _)) = held.entries.pop_front()
+        {
+            held.lost.insert(evicted);
+        }
+        // The set of marks is bounded too; losing the oldest ones is the
+        // ceiling, and those spawns' refusals are long gone with them.
+        if held.lost.len() > BUFFERED {
+            held.lost.clear();
+        }
+        held.entries.push_back((tag, denial));
         self.arrived.notify_all();
     }
 
     fn wait_for(&self, tag: &str, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
-        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = self.held();
         loop {
-            if entries.iter().any(|(seen, _)| seen == tag) {
-                entries.retain(|(seen, _)| seen != tag);
+            if held.entries.iter().any(|(seen, _)| seen == tag) {
+                held.entries.retain(|(seen, _)| seen != tag);
                 return true;
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return false;
             }
-            entries = self
+            held = self
                 .arrived
-                .wait_timeout(entries, left)
+                .wait_timeout(held, left)
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
     }
 
     fn take(&self, tag: &str) -> Vec<Denial> {
-        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = self.held();
         let mut taken: Vec<Denial> = Vec::new();
-        entries.retain(|(seen, denial)| {
+        held.entries.retain(|(seen, denial)| {
             if seen != tag {
                 return true;
             }
@@ -102,6 +137,9 @@ impl Buffer {
             }
             false
         });
+        if held.lost.remove(tag) {
+            taken.push(Denial::new(REFUSALS_DROPPED, ""));
+        }
         taken
     }
 }
@@ -329,6 +367,54 @@ mod tests {
         ] {
             assert_eq!(parse_message(message), None, "{message:?}");
         }
+    }
+
+    fn refusal(tag: &str, target: &str) -> (String, Denial) {
+        (tag.to_owned(), Denial::new("file-write-create", target))
+    }
+
+    #[test]
+    fn a_spawn_that_lost_refusals_says_so_instead_of_looking_complete() {
+        let buffer = Buffer::default();
+        for n in 0..=PER_SPAWN {
+            let (tag, denial) = refusal("servo-x-1", &format!("/opt/{n}"));
+            buffer.push(tag, denial);
+        }
+
+        let taken = buffer.take("servo-x-1");
+
+        assert_eq!(taken.len(), PER_SPAWN + 1, "{taken:?}");
+        assert_eq!(taken.last(), Some(&Denial::new(REFUSALS_DROPPED, "")));
+    }
+
+    #[test]
+    fn a_repeated_refusal_is_kept_once_and_costs_nothing() {
+        let buffer = Buffer::default();
+        for _ in 0..(PER_SPAWN * 3) {
+            let (tag, denial) = refusal("servo-x-1", "/opt/a");
+            buffer.push(tag, denial);
+        }
+
+        assert_eq!(
+            buffer.take("servo-x-1"),
+            vec![Denial::new("file-write-create", "/opt/a")]
+        );
+    }
+
+    #[test]
+    fn evicting_the_oldest_refusals_marks_their_spawn_incomplete() {
+        let buffer = Buffer::default();
+        let (tag, denial) = refusal("servo-x-old", "/opt/old");
+        buffer.push(tag, denial);
+        for n in 0..BUFFERED {
+            let (tag, denial) = refusal(&format!("servo-x-{n}"), "/opt/other");
+            buffer.push(tag, denial);
+        }
+
+        assert_eq!(
+            buffer.take("servo-x-old"),
+            vec![Denial::new(REFUSALS_DROPPED, "")]
+        );
     }
 
     #[test]

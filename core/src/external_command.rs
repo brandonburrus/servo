@@ -171,6 +171,7 @@ impl Command for ExternalCommand {
         } else {
             Stdin::Null
         };
+        self.executor.prepare().await;
         let mut child = self
             .executor
             .spawn(SpawnSpec {

@@ -143,6 +143,9 @@ pub struct SessionRefresh {
     pub dispatcher: Option<Arc<Dispatcher>>,
     /// Rebuilt slash commands for the active surface.
     pub slash_commands: Vec<Arc<dyn SlashCommand>>,
+    /// Who answers approval requests from now on, when the reloaded config says
+    /// differently from what the session started with.
+    pub approval: Option<ApprovalReport>,
     /// What the host would have warned about had it started a session on what it
     /// rebuilt.
     pub warnings: Vec<String>,
@@ -1244,6 +1247,9 @@ impl Session {
         self.settings.hook_timeouts = refresh.hook_timeouts;
         self.settings.api = refresh.api;
         self.settings.executor = refresh.executor;
+        if let Some(report) = refresh.approval {
+            self.approvals.set_report(report);
+        }
         if withdrawn {
             self.remember_reasoning(&None);
         }
@@ -8267,6 +8273,7 @@ mod tests {
             commands: Vec::new(),
             dispatcher: None,
             slash_commands: Vec::new(),
+            approval: None,
             warnings: Vec::new(),
             on_commit: None,
         }
@@ -8358,6 +8365,47 @@ mod tests {
         let recorded = serde_json::to_string(&fanout.committed()).expect("events serialize");
         assert!(recorded.contains("[redacted]"), "{recorded}");
         assert!(!recorded.contains("resolved-key"), "{recorded}");
+    }
+
+    /// Revoking `always` in config and reloading has to stop the next request
+    /// from being approved on the old policy.
+    #[tokio::test]
+    async fn a_reload_changes_who_answers_the_requests_that_follow() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let mut session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(Keeps::default())),
+        );
+        let always = servo_agent_sdk::ApprovalReport {
+            asks: false,
+            headless: servo_agent_sdk::ApprovalPolicy::Always,
+        };
+        session.set_approvals(always);
+        let handle = session.approvals();
+        let path = cwd.path().to_path_buf();
+        let never = servo_agent_sdk::ApprovalReport {
+            headless: servo_agent_sdk::ApprovalPolicy::Never,
+            ..always
+        };
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&path, reload_prompt("after"));
+            fresh.approval = Some(never);
+            Ok(fresh)
+        })));
+
+        session.reload().await.expect("the reload succeeds");
+
+        assert_eq!(
+            handle.report(),
+            never,
+            "the handle a frontend holds sees it"
+        );
     }
 
     #[tokio::test]

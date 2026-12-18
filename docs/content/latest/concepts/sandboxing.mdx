@@ -169,7 +169,12 @@ The narrow choice adds only what the refusals call for:
 - In `allowlist` mode, the destinations the egress broker refused are added for
   that run. This reaches proxy-aware HTTP and HTTPS clients only.
 
-No narrow choice is offered when any refusal involves a protected path, a path
+The question also names the command that would run again. A narrow choice that
+would name more than three paths or hosts is not offered, since it cannot be read
+at a glance, and a key held with `Shift`, `Ctrl`, or `Alt` never answers it.
+
+No narrow choice is offered when any refusal involves a protected path, any path
+inside a Git directory, a path
 inside the workspace that stays write-denied (such as Git hooks and config), a
 file read, a deny rule, or another program's Unix socket. With the network off,
 any deny rule withholds the network grant. When a narrowly granted or

@@ -1339,9 +1339,23 @@ fn a_reload_to_another_key_variable_keeps_withholding_the_old_one() {
 #[cfg(target_os = "macos")]
 #[test]
 fn a_refused_command_is_answered_at_the_surface() {
-    // Outside the workspace and the temporary directories, so refused.
-    let target = "/Users/Shared/servo-e2e-surface";
-    std::fs::remove_file(target).ok();
+    // Outside the workspace and the temporary directories, so refused, and named
+    // for this run so that nothing else's file is ever touched.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the clock")
+        .as_nanos();
+    let target = &format!(
+        "/Users/Shared/servo-e2e-surface-{}-{nanos}",
+        std::process::id()
+    );
+    struct Cleanup<'a>(&'a str);
+    impl Drop for Cleanup<'_> {
+        fn drop(&mut self) {
+            std::fs::remove_file(self.0).ok();
+        }
+    }
+    let _cleanup = Cleanup(target);
     let asks = || Reply {
         assert: Assert::default(),
         text: None,
@@ -1383,6 +1397,8 @@ fn a_refused_command_is_answered_at_the_surface() {
     surface.wait_for("Run once without the sandbox");
     surface.wait_for("› Deny");
     surface.wait_for("Allow once: write /Users/Shared");
+    // The box names the command it would run again.
+    surface.wait_for("Command: echo ok >");
     // The box ignores `Enter` until it has stood long enough to be read.
     std::thread::sleep(Duration::from_millis(600));
     surface.type_at("\u{1b}[B\r");

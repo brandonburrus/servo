@@ -9,7 +9,7 @@
 //! child's last reply, and the full account of what it did is in its own log.
 
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::style;
 use async_trait::async_trait;
@@ -62,8 +62,12 @@ pub(crate) struct ChildSessions {
     policy: ProjectConfigPolicy,
     /// The parent's headless policy. A child has nobody to ask, and its own
     /// directory's config must not answer for the person who started the run.
-    headless: ApprovalPolicy,
+    headless: HeadlessPolicy,
 }
+
+/// The headless policy of the run, shared with whatever reloads its config so
+/// that children started afterwards follow it.
+pub(crate) type HeadlessPolicy = Arc<Mutex<ApprovalPolicy>>;
 
 impl ChildSessions {
     /// The factory every session in this process builds its children with.
@@ -77,7 +81,7 @@ impl ChildSessions {
         telemetry: TelemetryCell,
         logging: LoggingCell,
         policy: ProjectConfigPolicy,
-        headless: ApprovalPolicy,
+        headless: HeadlessPolicy,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
@@ -306,7 +310,10 @@ impl ChildSessions {
         session.set_redaction(redaction);
         session.set_approvals(ApprovalReport {
             asks: false,
-            headless: self.headless,
+            headless: *self
+                .headless
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
         });
         session.share_model(&selector);
         session.share_reasoning(&reasoning_selector);

@@ -9,6 +9,10 @@ use servo_agent_sdk::{Capabilities, Denial, HostPort, NetworkGrant, NetworkMode,
 /// `host:port`. The kernel has no such operation.
 pub(crate) const PROXY_REFUSAL: &str = "network-proxy";
 
+/// The operation of a destination the broker will refuse whatever is granted: a
+/// deny rule covers it, or what it resolves to.
+pub(crate) const PROXY_DENIED: &str = "proxy-denied";
+
 /// The DNS socket, which the open profile allows: it is all the kernel names
 /// when a command looks a host up with the network off.
 pub(crate) const DNS_SOCKET: &str = "/private/var/run/mDNSResponder";
@@ -33,6 +37,9 @@ pub(crate) fn narrow_grant(rules: &Rules<'_>, denials: &[Denial]) -> Option<Capa
     let mut hosts = Vec::new();
     for denial in denials {
         let operation = denial.operation.as_str();
+        if operation == PROXY_DENIED {
+            return None;
+        }
         if operation == PROXY_REFUSAL {
             hosts.push(host(rules.policy, &denial.target)?);
         } else if operation.starts_with("file-write") {
@@ -70,7 +77,15 @@ fn writable_folder(rules: &Rules<'_>, path: &Path) -> Option<String> {
             || rules.home.is_some_and(|home| home.starts_with(folder))
     };
     // A write refused inside a writable root was refused by a protection.
-    let guarded = !path.is_absolute()
+    // Git decides what to run from its own directories, wherever a repository
+    // keeps them, and rules here name only the ones it knows of.
+    let git_internal = path.components().any(|part| {
+        part.as_os_str()
+            .to_str()
+            .is_some_and(|name| name == ".git" || name.ends_with(".git"))
+    });
+    let guarded = git_internal
+        || !path.is_absolute()
         || roots().any(|root| path.starts_with(root))
         || rules.write_denied_entries.iter().any(|entry| entry == path)
         || holds(path);
@@ -203,6 +218,42 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    #[test]
+    fn git_internals_are_never_offered_wherever_they_sit() {
+        let fixture = Fixture::new(NetworkMode::Off);
+
+        for path in [
+            "/srv/repo/.git/worktrees/other/gitdir",
+            "/srv/store/project.git/hooks/pre-commit",
+            "/srv/repo/.git",
+        ] {
+            assert_eq!(
+                fixture.grant(&[("file-write-create", path)]),
+                None,
+                "{path}"
+            );
+        }
+        assert!(
+            fixture
+                .grant(&[("file-write-create", "/srv/repo/src/a.rs")])
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_destination_the_broker_would_refuse_anyway_is_never_offered() {
+        let fixture = Fixture::new(NetworkMode::Allowlist);
+
+        assert_eq!(fixture.grant(&[(PROXY_DENIED, "localhost:80")]), None);
+        assert_eq!(
+            fixture.grant(&[
+                (PROXY_REFUSAL, "crates.io:443"),
+                (PROXY_DENIED, "localhost:80")
+            ]),
+            None
+        );
     }
 
     #[test]

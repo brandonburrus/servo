@@ -25,26 +25,37 @@ struct Pending {
 
 /// The requests a session is waiting on, shared with the handle that answers
 /// them.
-#[derive(Default)]
 pub(crate) struct Approvals {
-    report: Option<ApprovalReport>,
+    report: Mutex<ApprovalReport>,
     pending: Mutex<HashMap<ApprovalId, Pending>>,
+}
+
+/// A session nobody configured asks no one and refuses.
+impl Default for Approvals {
+    fn default() -> Self {
+        Self::new(ApprovalReport {
+            asks: false,
+            headless: ApprovalPolicy::Never,
+        })
+    }
 }
 
 impl Approvals {
     pub(crate) fn new(report: ApprovalReport) -> Self {
         Self {
-            report: Some(report),
+            report: Mutex::new(report),
             pending: Mutex::default(),
         }
     }
 
-    /// Who answers. A session nobody configured asks no one and refuses.
+    /// Who answers.
     pub(crate) fn report(&self) -> ApprovalReport {
-        self.report.unwrap_or(ApprovalReport {
-            asks: false,
-            headless: ApprovalPolicy::Never,
-        })
+        *self.report.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Change who answers, for the requests that come after.
+    pub(crate) fn set_report(&self, report: ApprovalReport) {
+        *self.report.lock().unwrap_or_else(PoisonError::into_inner) = report;
     }
 
     fn pending(&self) -> std::sync::MutexGuard<'_, HashMap<ApprovalId, Pending>> {
@@ -117,7 +128,10 @@ impl Session {
                 grant: offer.clone(),
             }),
         });
-        let (decision, by) = match answer {
+        // A request the log could not take is never shown, so nobody will
+        // answer it: waiting would hold the turn for good.
+        let unrecorded = self.emitter.failure().is_some();
+        let (decision, by) = match answer.filter(|_| !unrecorded) {
             Some(answer) => {
                 let decision = tokio::select! {
                     biased;
@@ -644,6 +658,37 @@ mod tests {
         assert!(keeps.results()[0].1.contains("refused by the user"));
     }
 
+    /// Fails to write the request, as a full disk would.
+    struct Refuses(Keeps);
+
+    impl EventSink for Refuses {
+        fn write(&self, event: Event) -> std::io::Result<()> {
+            if matches!(event.payload, EventPayload::ApprovalRequested { .. }) {
+                return Err(std::io::Error::other("the log is full"));
+            }
+            self.0.write(event)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_the_log_could_not_take_is_not_waited_for() {
+        let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+        let mut session = session(&executor, &keeps, GUARDED, true, ApprovalPolicy::Always);
+        session.emitter = Emitter::new(Arc::new(Refuses(keeps.clone())));
+        let approvals = session.approvals();
+
+        let turn = tokio::time::timeout(
+            Duration::from_secs(10),
+            session.send("go", &CancellationToken::new()),
+        )
+        .await
+        .expect("the turn does not wait for an answer nobody can give");
+
+        drop(turn);
+        assert_eq!(executor.grants(), vec![None], "nothing ran again");
+        assert!(approvals.pending().is_empty(), "nothing is left pending");
+    }
+
     #[tokio::test]
     async fn interrupting_a_pending_request_denies_it() {
         let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
@@ -697,6 +742,25 @@ mod tests {
         let logged = format!("{:?}", keeps.payloads());
         assert!(!logged.contains("/opt/out"), "{logged}");
         assert!(logged.contains("/opt/[redacted]"), "{logged}");
+    }
+
+    #[test]
+    fn a_changed_report_is_what_the_next_request_sees() {
+        let approvals = Approvals::default();
+        assert_eq!(approvals.report().headless, ApprovalPolicy::Never);
+
+        approvals.set_report(ApprovalReport {
+            asks: true,
+            headless: ApprovalPolicy::Always,
+        });
+
+        assert_eq!(
+            approvals.report(),
+            ApprovalReport {
+                asks: true,
+                headless: ApprovalPolicy::Always
+            }
+        );
     }
 
     #[test]

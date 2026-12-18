@@ -5,7 +5,7 @@ reply:
   - tool_calls:
       - name: bash
         arguments:
-          command: "echo ok > /Users/Shared/servo-e2e-approved && rm -f /Users/Shared/servo-e2e-approved && echo escalated"
+          command: "f=/Users/Shared/servo-e2e-approved-$$; echo ok > $f && rm -f $f && echo escalated"
           description: "Write outside the workspace"
   - assert:
       last_tool_result: "(?s)^exit=0.*a second time with write access to.*escalated"

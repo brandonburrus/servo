@@ -1,6 +1,8 @@
 //! What a sandbox implements: the spawn primitive every `bash` call goes through.
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 
 use async_trait::async_trait;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -229,6 +231,15 @@ pub trait Executor: Send + Sync {
         Ok(Reaped::Gone)
     }
 
+    /// Whatever the executor must do before its first spawn that waits for
+    /// something, done on the caller's runtime without blocking it.
+    ///
+    /// A caller on an async runtime awaits this before [`spawn`](Executor::spawn),
+    /// which is synchronous and must not wait. The default has nothing to do.
+    fn prepare(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async {})
+    }
+
     /// The narrowest grant that would get past all of `denials` while every
     /// protection stays in force, or `None` when no such grant exists.
     ///
@@ -303,6 +314,24 @@ mod tests {
         assert!(spec.env.is_empty());
         assert_eq!(spec.stdin, Stdin::Null);
         assert_eq!(Stdin::default(), Stdin::Null);
+    }
+
+    #[tokio::test]
+    async fn an_executor_with_nothing_to_prepare_is_ready_at_once() {
+        struct Plain;
+        impl Executor for Plain {
+            fn id(&self) -> &str {
+                "plain"
+            }
+            fn info(&self) -> ExecutorInfo {
+                ExecutorInfo::new(false, "plain")
+            }
+            fn spawn(&self, _: SpawnSpec) -> Result<Box<dyn ExecChild>> {
+                Err(crate::Error::Process("nothing to spawn".to_owned()))
+            }
+        }
+
+        Plain.prepare().await;
     }
 
     #[test]
