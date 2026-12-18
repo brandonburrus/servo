@@ -2426,7 +2426,7 @@ impl Session {
             .settings
             .dispatcher
             .as_ref()
-            .map(|dispatcher| CallScope::new(Arc::clone(dispatcher), &call_id));
+            .map(|dispatcher| CallScope::new(Arc::clone(dispatcher), &call_id, cancel));
 
         // What the command writes goes to a frontend as it arrives. It is a
         // broadcast, never a log record: the log keeps the call's whole output in

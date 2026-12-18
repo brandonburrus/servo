@@ -393,6 +393,120 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
 }
 
+/// Ctrl-C reaches the child a `delegate` is waiting on, even through a shim that
+/// ignores SIGINT: the child's command stops while the surface is still open,
+/// rather than once the parent's shell gives up and kills the shim.
+#[test]
+fn ctrl_c_stops_the_child_a_delegate_is_waiting_on() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let bash = |command: &str, description: &str| Reply {
+        assert: Assert::default(),
+        text: None,
+        tool_calls: vec![common::scenario::ToolCall {
+            name: "bash".to_owned(),
+            arguments: serde_json::json!({ "command": command, "description": description }),
+        }],
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    };
+    // The parent's call ignores SIGINT, and the shim inherits that, so only the
+    // session can stop the child in time. The child runs in the parent's directory,
+    // which is the scratch directory.
+    let mock = Mock::start(vec![
+        bash("trap '' INT; delegate keep writing", "Ask a child session"),
+        bash(
+            "while :; do echo beat >> beats.txt; sleep 0.1; done",
+            "Keep writing",
+        ),
+    ]);
+    let mut surface = Surface::start_fixture(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("start the child\r");
+
+    let beats = scratch.path().join("beats.txt");
+    let count = || std::fs::read_to_string(&beats).map_or(0, |text| text.lines().count());
+    let deadline = Instant::now() + PATIENCE;
+    while count() < 3 {
+        assert!(
+            Instant::now() < deadline,
+            "the child never started writing; the surface showed:\n{}",
+            surface.screen.text()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let asked = Instant::now();
+    surface.type_at("\u{3}");
+    // Stopped is five beats' worth of quiet; the time it stopped is the last beat
+    // seen before that.
+    let mut seen = count();
+    let mut grew = asked;
+    while grew.elapsed() < Duration::from_millis(500) {
+        assert!(
+            asked.elapsed() < Duration::from_secs(10),
+            "the child never stopped writing"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        let now = count();
+        if now != seen {
+            seen = now;
+            grew = Instant::now();
+        }
+    }
+    let stopped = grew.duration_since(asked);
+    eprintln!("the child stopped writing {stopped:?} after ctrl-c");
+    assert!(
+        surface
+            .child
+            .try_wait()
+            .expect("the surface's status")
+            .is_none(),
+        "the surface is still open while the child stops"
+    );
+    assert!(
+        stopped < Duration::from_millis(1_500),
+        "the child kept writing for {stopped:?} after ctrl-c"
+    );
+
+    let sessions = scratch.path().join(".servo/sessions");
+    let child_log = || {
+        std::fs::read_dir(&sessions)
+            .ok()?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| {
+                std::fs::read_to_string(path.join("meta.json"))
+                    .is_ok_and(|meta| meta.contains("\"parent_id\""))
+            })
+            .and_then(|path| std::fs::read_to_string(path.join("events.jsonl")).ok())
+    };
+    let interrupted = |log: &str| {
+        log.lines().any(|line| {
+            line.contains(r#""type":"turn.finished""#) && line.contains(r#""reason":"interrupted""#)
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let log = child_log();
+        if log.as_deref().is_some_and(interrupted) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the child's turn never finished as interrupted; its log:\n{}",
+            log.unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    surface.wait_until_gone("Ctrl+Enter");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
+    assert_eq!(mock.received(), 2, "neither turn asked the model again");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
 /// A line that opens with `/` belongs to the surface: the command the build
 /// registered runs there, and the session never hears about it.
 #[test]

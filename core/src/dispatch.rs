@@ -37,6 +37,7 @@ use subtle::ConstantTimeEq as _;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 use crate::events::Emitter;
 use crate::external_command::granted;
@@ -88,7 +89,8 @@ impl fmt::Display for DispatchError {
 
 impl std::error::Error for DispatchError {}
 
-/// The `bash` call that is running, while it runs.
+/// The `bash` call that is running, while it runs, and the token that interrupts
+/// it.
 ///
 /// A plugin invocation that arrives during one is recorded against it, which is
 /// what lets a log reader tie a command's output to the tool call that caused it.
@@ -96,13 +98,18 @@ impl std::error::Error for DispatchError {}
 /// The scope owns the guard: whether the call ends at an exit code, an error or a
 /// cancellation, dropping it is what says no call is running.
 pub(crate) struct CallScope {
-    active: Arc<Mutex<Option<CallId>>>,
+    active: Arc<Mutex<Option<(CallId, CancellationToken)>>>,
 }
 
 impl CallScope {
-    pub(crate) fn new(dispatcher: Arc<Dispatcher>, call_id: &CallId) -> Self {
+    pub(crate) fn new(
+        dispatcher: Arc<Dispatcher>,
+        call_id: &CallId,
+        cancel: &CancellationToken,
+    ) -> Self {
         let active = Arc::clone(&dispatcher.active);
-        *active.lock().unwrap_or_else(PoisonError::into_inner) = Some(call_id.clone());
+        *active.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((call_id.clone(), cancel.clone()));
         Self { active }
     }
 }
@@ -115,9 +122,9 @@ impl Drop for CallScope {
 
 impl fmt::Debug for CallScope {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let call_id = self.active.lock().unwrap_or_else(PoisonError::into_inner);
+        let active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
         f.debug_struct("CallScope")
-            .field("call_id", &*call_id)
+            .field("call_id", &active.as_ref().map(|(call_id, _)| call_id))
             .finish()
     }
 }
@@ -148,7 +155,7 @@ pub struct Dispatcher {
     token: String,
     bin: Option<PathBuf>,
     session_id: Option<SessionId>,
-    active: Arc<Mutex<Option<CallId>>>,
+    active: Arc<Mutex<Option<(CallId, CancellationToken)>>>,
     closed: Arc<AtomicBool>,
     warnings: Mutex<Vec<String>>,
     /// The commands this session hosts, as the shims name them.
@@ -944,7 +951,7 @@ struct Server {
     gate: Arc<Mutex<()>>,
     reloading: Arc<AtomicBool>,
     token: String,
-    active: Arc<Mutex<Option<CallId>>>,
+    active: Arc<Mutex<Option<(CallId, CancellationToken)>>>,
     closed: Arc<AtomicBool>,
     emitter: Emitter,
     session: Option<Arc<dyn SessionHandle>>,
@@ -1282,11 +1289,15 @@ impl Server {
         };
 
         let invocation_id = id::new_invocation_id();
-        let call_id = self
+        // The call's token is taken with its id, here at the start: an invocation
+        // left running in the background is stopped by the turn it was invoked
+        // in, and by no later one.
+        let (call_id, call) = self
             .active
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+            .clone()
+            .unzip();
         let boundary = self
             .redaction
             .lock()
@@ -1363,14 +1374,33 @@ impl Server {
             // Named before it is waited on, so a shutdown that arrives while it
             // runs stops it and lets it record its own completion.
             self.running.hand(tracked.id, ran.abort_handle());
+            // An interrupted call stops the command as well as a shim that hung
+            // up does: a shim that ignores SIGINT, or that was put in the
+            // background, never hangs up, and a child turn the command waits on
+            // would outlive the interrupt until the shell's SIGKILL, or forever.
+            // An invocation from outside any call has nothing to interrupt it.
+            let interrupted = async {
+                match &call {
+                    Some(cancel) => cancel.cancelled().await,
+                    None => std::future::pending().await,
+                }
+            };
             let joined = tokio::select! {
                 joined = &mut ran => Some(joined),
                 () = hung_up => None,
+                () = interrupted => {
+                    // Said before the command is stopped, while the shim may
+                    // still be there to read it: one that ignored SIGINT prints
+                    // this instead of a connection closed without an answer.
+                    reply(frames, refuse(id, Refusal::Failed, "the call was interrupted"));
+                    None
+                }
             };
             let Some(joined) = joined else {
-                // Nothing will read the answer, so the command is stopped rather
-                // than left running for a session that is not watching. Its
-                // record still closes: `command.invoked` was written.
+                // Nothing will read the answer, or the call that wanted it was
+                // interrupted, so the command is stopped rather than left running
+                // for a session that is not watching. Its record still closes:
+                // `command.invoked` was written.
                 ran.abort();
                 let _ = ran.await;
                 self.finish(&invocation_id, 1, started, tracked);
@@ -2595,6 +2625,164 @@ pub(crate) mod tests {
         panic!("the command was left running after its shim went away");
     }
 
+    /// The commands a test's events say finished, by exit code.
+    fn finished_codes(fanout: &Fanout) -> Vec<i32> {
+        fanout
+            .committed()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                EventPayload::CommandFinished { exit_code, .. } => Some(exit_code),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A dispatcher whose events a test can read back.
+    fn recorded(commands: Vec<Arc<dyn Command>>) -> (Arc<Fanout>, Arc<Dispatcher>) {
+        let fanout = Fanout::new(
+            Arc::new(DiscardEvents),
+            Arc::new(DiscardEvents),
+            8,
+            Vec::new(),
+        );
+        let dispatcher = Dispatcher::start(
+            Some(SessionId::from("01J0000000000000000000000A")),
+            None,
+            &registered(commands),
+            Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
+            None,
+        )
+        .expect("a dispatcher starts");
+        (fanout, Arc::new(dispatcher))
+    }
+
+    /// An interrupted call stops the command it invoked even while the shim is
+    /// still connected: a shim that ignores SIGINT, or one in the background,
+    /// never hangs up, and a child turn the command waits on would outlive the
+    /// interrupt.
+    #[tokio::test]
+    async fn a_command_whose_call_is_interrupted_is_stopped_while_its_shim_stays_connected() {
+        let started = Arc::new(Notify::new());
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (fanout, dispatcher) = recorded(vec![Arc::new(Hangs(
+            Arc::clone(&started),
+            Arc::clone(&stopped),
+        ))]);
+        let cancel = CancellationToken::new();
+        let _scope = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &cancel);
+        let token = dispatcher.token().to_owned();
+        // `call` keeps its end of the connection open until the answer is read,
+        // so the shim never hangs up here.
+        let calling = {
+            let dispatcher = Arc::clone(&dispatcher);
+            tokio::spawn(async move { call(&dispatcher, "hangs", &[], &token).await })
+        };
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .expect("the command starts");
+
+        cancel.cancel();
+
+        let frames = tokio::time::timeout(Duration::from_secs(5), calling)
+            .await
+            .expect("the interrupted call stops the command and answers the shim")
+            .expect("the shim task did not panic");
+        assert!(stopped.load(Ordering::SeqCst), "the command was dropped");
+        assert_eq!(
+            frames.len(),
+            1,
+            "the shim gets one answer and nothing after it: {frames:?}"
+        );
+        assert_eq!(
+            frames[0]["error"]["message"], "the call was interrupted",
+            "the shim is told why it was stopped: {frames:?}"
+        );
+        assert_eq!(
+            finished_codes(&fanout),
+            vec![1],
+            "the stopped invocation recorded one failed completion"
+        );
+    }
+
+    /// Runs until it is released, having first said it started.
+    struct Gated {
+        started: Arc<Notify>,
+        release: Arc<Notify>,
+    }
+
+    #[async_trait::async_trait]
+    impl Command for Gated {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("gated", "runs until it is released", "gated")
+        }
+
+        async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> Result<i32> {
+            self.started.notify_one();
+            self.release.notified().await;
+            Ok(0)
+        }
+    }
+
+    /// An invocation from outside any call has no call to be interrupted by: the
+    /// token of a call that ended before it arrived does not stop it.
+    #[tokio::test]
+    async fn an_invocation_outside_any_call_runs_to_its_end_whatever_is_cancelled() {
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let (fanout, dispatcher) = recorded(vec![Arc::new(Gated {
+            started: Arc::clone(&started),
+            release: Arc::clone(&release),
+        })]);
+        let cancel = CancellationToken::new();
+        drop(CallScope::new(
+            Arc::clone(&dispatcher),
+            &CallId::from("call_1"),
+            &cancel,
+        ));
+        let token = dispatcher.token().to_owned();
+        let calling = {
+            let dispatcher = Arc::clone(&dispatcher);
+            tokio::spawn(async move { call(&dispatcher, "gated", &[], &token).await })
+        };
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .expect("the command starts");
+
+        cancel.cancel();
+        // Room for a dispatcher that wrongly watched the token to act on it
+        // before the command is let go.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        release.notify_one();
+
+        let frames = tokio::time::timeout(Duration::from_secs(5), calling)
+            .await
+            .expect("the command answers once released")
+            .expect("the shim task did not panic");
+        assert_eq!(exit_of(&frames), 0, "the command ran to its own end");
+        assert_eq!(finished_codes(&fanout), vec![0]);
+    }
+
+    /// A call interrupted after its command already answered changes nothing: the
+    /// invocation is over, and its record keeps the code it ended with.
+    #[tokio::test]
+    async fn a_call_interrupted_after_its_command_finished_keeps_the_commands_exit_code() {
+        let (fanout, dispatcher) = recorded(vec![Arc::new(Echo)]);
+        let cancel = CancellationToken::new();
+        let _scope = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &cancel);
+        let frames = call(&dispatcher, "echo", &["hi"], dispatcher.token()).await;
+        assert_eq!(exit_of(&frames), 0);
+
+        cancel.cancel();
+        // Room for anything still watching the token to act on it.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        assert_eq!(
+            finished_codes(&fanout),
+            vec![0],
+            "the one completion recorded is the command's own"
+        );
+    }
+
     /// Anything the shim could get wrong comes back as one refusal naming its id,
     /// so the client reports a protocol problem instead of hanging on a read.
     #[tokio::test]
@@ -3073,7 +3261,11 @@ pub(crate) mod tests {
     async fn a_call_in_flight_is_what_a_shutdown_can_name() {
         let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
         let dispatcher = Arc::new(dispatcher);
-        let scope = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"));
+        let scope = CallScope::new(
+            Arc::clone(&dispatcher),
+            &CallId::from("call_1"),
+            &CancellationToken::new(),
+        );
         assert!(
             format!("{scope:?}").contains("call_1"),
             "a call that is running says which one: {scope:?}"
