@@ -1,0 +1,86 @@
+---
+title: /compact
+description: "Summarize the older conversation to free the model's context window."
+order: 80
+---
+
+`/compact` replaces the older part of the conversation with one summary, so a long
+session keeps fitting in the model's context window. It comes from the
+[compaction plugin](/reference/built-in-plugins/compaction/), so it exists only
+while that plugin is enabled; with `compaction.disabled: true` or in a build
+without the plugin, `/compact` is an unknown command.
+
+```text
+/compact
+```
+
+It takes no arguments. Given any, it prints that `/compact` takes none and does
+nothing.
+
+## What it replaces
+
+`/compact` reads everything before the last turn that is not pinned and not
+already out of the model's view, has a summarizer write one summary of it, and
+replaces those messages with the summary from the next request on.
+
+- The last turn stays word for word, so the model keeps its immediate working
+  state.
+- Messages you pinned with [`context pin`](/reference/built-in-plugins/context/)
+  stay as they were.
+- The system prompt is not touched.
+- Nothing is deleted. The session log keeps every message, and the replacement is
+  one `context.edit` record in it, so a resumed session sends the model the same
+  summarized view. See [Servo Events](/reference/servo-events/).
+
+The summarizer is a child session with no commands. It runs on `model.summarizer`
+from your config, or on the default model when you have not set one.
+
+## What it reports
+
+On success it prints how many messages the summary replaced, a rough count of the
+tokens freed, and the tokens the last request used:
+
+```text
+compacted 4 messages into one summary, freeing roughly 900 tokens. The last
+request used 7000 tokens. The last turn and pinned messages are kept as they were.
+The provider's prompt cache is invalidated from the first replaced message on, so
+the next request is a cache miss from there.
+```
+
+The freed figure is an estimate at four bytes a token. The next reply's
+`input_tokens` is the real number.
+
+The cache note is a real cost. Everything from the first replaced message onward
+is a different prefix, so the next request is billed as a cache miss from there
+and later requests are cached again.
+
+## When it does nothing
+
+- **Nothing older to replace.** It prints `nothing to compact` and asks no model.
+  This is the case in the first turn of a session, and right after a compaction.
+- **The summarizer fails or answers with nothing.** It prints
+  `compaction failed and changed nothing` with the reason. No message is
+  discarded to make room, so you can retry or switch `model.summarizer`.
+- **A very long history.** Each message is cut to 4000 characters when the
+  summarizer reads it, but an older history that is still too long for the
+  summarizer's own window makes the summarizer fail, which is the case above.
+
+## Inspecting the result
+
+`context usage` lists the session's messages and the edits in force, including the
+summary this command committed. See the
+[context plugin](/reference/built-in-plugins/context/).
+
+## Automatic compaction
+
+`/compact` is the on-demand form. With `compaction.auto` on, the same compaction
+runs by itself at the start of a turn when the last reply used at least
+`compaction.auto_threshold_percent` of the model's context window. See
+[Automatic compaction](/reference/built-in-plugins/compaction/#automatic-compaction).
+
+## See also
+
+- [Slash commands](/reference/slash-commands/)
+- [Compaction plugin](/reference/built-in-plugins/compaction/)
+- [Context plugin](/reference/built-in-plugins/context/)
+- [Servo Events](/reference/servo-events/)
