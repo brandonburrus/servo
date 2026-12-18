@@ -1273,3 +1273,65 @@ fn a_switched_session_offers_the_commands_of_the_plugins_it_loaded() {
     surface.type_at("/quit\r");
     assert_eq!(surface.wait_for_exit(), 0);
 }
+
+/// Naming a different key variable and reloading does not hand the old one to
+/// the model: it is still in the process's environment, so the session and the
+/// children it spawns afterwards go on withholding it.
+#[test]
+fn a_reload_to_another_key_variable_keeps_withholding_the_old_one() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path();
+    let probe = r#"echo "old=${OLD_KEY-withheld} new=${NEW_KEY-withheld}""#;
+    let call = |command: &str| {
+        vec![common::scenario::ToolCall {
+            name: "bash".to_owned(),
+            arguments: serde_json::json!({"command": command, "description": "Probe"}),
+        }]
+    };
+    let reply = |result: Option<&str>, text: &str, tool_calls| Reply {
+        assert: Assert {
+            last_tool_result: result.map(str::to_owned),
+            ..Assert::default()
+        },
+        text: Some(text.to_owned()),
+        tool_calls,
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    };
+    let withheld = Some("old=withheld new=withheld");
+    let mock = Mock::start(vec![
+        reply(None, "", call(probe)),
+        reply(withheld, "", call("delegate look")),
+        reply(None, "", call(probe)),
+        reply(withheld, "the child looked", Vec::new()),
+        reply(None, "the parent answered", Vec::new()),
+    ]);
+    let config = home.join(".servo/config.json");
+    std::fs::create_dir_all(config.parent().expect("a parent")).expect("a servo home");
+    let keyed_by = |variable: &str| {
+        std::fs::write(
+            &config,
+            format!(r#"{{"providers": {{"mock": {{"api_key_env": "{variable}"}}}}}}"#),
+        )
+        .expect("a user config");
+    };
+
+    keyed_by("OLD_KEY");
+    let mut surface = Surface::start_env("servo-fixture", home, home, &[], &mock, |command| {
+        command.env_remove("SERVO_API_KEY_ENV");
+        command.env("OLD_KEY", "sk-old-e2e");
+        command.env("NEW_KEY", "sk-new-e2e");
+    });
+    surface.wait_for(SETTLED);
+    keyed_by("NEW_KEY");
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for(SETTLED);
+    surface.type_at("look around\r");
+    surface.wait_for("the parent answered");
+    surface.wait_for(SETTLED);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}

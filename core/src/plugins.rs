@@ -12,7 +12,7 @@
 //! about what exists; reload swaps the whole set at once instead of registering
 //! per turn.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, RwLock};
 
@@ -849,6 +849,8 @@ pub struct RedactionBoundary {
     redactor: Arc<RwLock<Option<Arc<dyn Redactor>>>>,
     store: Option<Arc<dyn SecretStore>>,
     seeds: Arc<RwLock<Vec<String>>>,
+    /// The variables commands must not see, because a key was read from each.
+    withheld: Arc<RwLock<BTreeSet<String>>>,
 }
 
 impl fmt::Debug for RedactionBoundary {
@@ -872,6 +874,7 @@ impl RedactionBoundary {
             redactor: Arc::new(RwLock::new(redactor)),
             store,
             seeds: Arc::new(RwLock::new(Vec::new())),
+            withheld: Arc::default(),
         }
     }
 
@@ -914,8 +917,31 @@ impl RedactionBoundary {
         self.add_seeds(other.known_values());
     }
 
-    /// Carry `earlier`'s protection into this boundary: every value it knew, and
-    /// its redactor when this one has none.
+    /// Keep the variables `names` out of commands, along with any named before.
+    pub fn withhold<I, S>(&self, names: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.withheld
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend(names.into_iter().map(Into::into));
+    }
+
+    /// The variables this boundary's session keeps out of its commands, sorted.
+    #[must_use]
+    pub fn withheld(&self) -> Vec<String> {
+        self.withheld
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Carry `earlier`'s protection into this boundary: every value it knew,
+    /// every variable it withheld, and its redactor when this one has none.
     ///
     /// A reload or a child session may be built from a plugin set without a
     /// redactor, while what the earlier boundary redacted is still in the
@@ -923,6 +949,9 @@ impl RedactionBoundary {
     /// without a redactor every operation is a no-op.
     pub fn inherit_from(&self, earlier: &Self) {
         self.add_known_values_from(earlier);
+        // The environment the old keys are in is the process's, and no new
+        // config takes them out of it.
+        self.withhold(earlier.withheld());
         let inherited = earlier.redactor();
         let mut own = self.redactor.write().unwrap_or_else(|e| e.into_inner());
         if own.is_none() {

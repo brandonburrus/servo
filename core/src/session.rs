@@ -1052,6 +1052,7 @@ impl Session {
         if let Some(dispatcher) = self.settings.dispatcher.as_ref() {
             dispatcher.set_redaction(redaction.clone());
         }
+        self.shell.withhold(redaction.withheld());
         self.redaction = redaction;
     }
 
@@ -1140,6 +1141,7 @@ impl Session {
         // anything, the rebuilt prompt included. It keeps this session's
         // redactor when the reloaded set brought none.
         refresh.redaction.inherit_from(&self.redaction);
+        refresh.shell.withhold(refresh.redaction.withheld());
         refresh.prompt = refresh.redaction.redact_prompt(&refresh.prompt);
         let prompt_sha256 = sha256_hex(refresh.prompt.text().as_bytes());
         let stored = match &self.settings.blobs {

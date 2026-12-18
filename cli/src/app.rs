@@ -471,7 +471,9 @@ impl Prepared {
         let values = self
             .config
             .credential_values_with_secrets(&self.env, &secrets);
-        self.plugins.redaction().with_seeds(values)
+        let boundary = self.plugins.redaction().with_seeds(values);
+        boundary.withhold(self.config.secret_env_names());
+        boundary
     }
 
     /// The hint context for a model endpoint failure on the selected provider.

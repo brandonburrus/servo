@@ -236,7 +236,9 @@ Limits for the single `bash` tool.
 | `env_strip` | Yes | array of strings | `[]` | Variables removed from every command's environment. |
 
 Provider credential variables named by `api_key_env` are always stripped from
-command environments, independently of `env_strip`. A provider with no key
+command environments, independently of `env_strip`. One that a `/reload` no
+longer names stays stripped for the rest of the session and in the children it
+spawns. A provider with no key
 source resolves the default keychain secret `provider/<name>`; a missing secret
 or a disabled/missing `secrets` plugin fails at startup with an error naming the
 secret and the plugin.
