@@ -320,6 +320,10 @@ impl SlashCommand for Fork {
             return Ok(());
         }
 
+        // Read before anything is made: a working directory that is gone would fail
+        // the resume after the fork is stored, and the fork would be left with
+        // nothing said about it.
+        let cwd = here()?;
         let source = session.id();
         let opts = ForkOpts::new(source.to_string());
         let opts = match turn {
@@ -334,7 +338,7 @@ impl SlashCommand for Fork {
             ended(forked.reason),
             forked.id
         );
-        let opts = ResumeOpts::new(ResumeTarget::Id(forked.id.to_string()), here()?);
+        let opts = ResumeOpts::new(ResumeTarget::Id(forked.id.to_string()), cwd);
         match manager.resume(opts).await {
             Ok(opened) => {
                 say_warnings(services, &opened.warnings);
@@ -639,6 +643,28 @@ fn posture_markdown(posture: &servo_agent_sdk::SandboxPosture, granted: usize) -
     text
 }
 
+/// The widest a fork's title is drawn in the picker. A row that is too long loses
+/// its end, which is where the fork mark is, and a fork starts with its source's
+/// title, so the two rows would read the same. This leaves a mark room in the 48
+/// cells a row's label has in an 80-column terminal beside the id column.
+const FORK_TITLE: usize = 36;
+
+/// What a session's row says: its title, and `(forked)` after it for a fork.
+///
+/// The title is cut here, apart from the mark, so a long one gives up its own end
+/// and not the mark's. A session that was never titled is still named by what it
+/// is rather than by the id twice.
+fn pick_label(meta: &SessionMeta) -> String {
+    let title = meta
+        .title
+        .clone()
+        .unwrap_or_else(|| "Untitled session".to_owned());
+    match lineage(meta) {
+        Some(mark) => format!("{} {mark}", crate::list::fit(&title, FORK_TITLE)),
+        None => title,
+    }
+}
+
 /// The session `name` names, or the one picked out of a list.
 async fn choose(
     services: &dyn FrontendServices,
@@ -659,15 +685,7 @@ async fn choose(
             // The title says which session this is and the id says which one it
             // is to `--resume`; a session that was never titled is still named by
             // what it is rather than by the id twice.
-            let title = meta
-                .title
-                .clone()
-                .unwrap_or_else(|| "Untitled session".to_owned());
-            let label = match lineage(meta) {
-                Some(lineage) => format!("{title} {lineage}"),
-                None => title,
-            };
-            PickItem::new(label)
+            PickItem::new(pick_label(meta))
                 .with_detail(format!("{} · {}", when(&meta.updated_at), meta.model))
                 .with_trailing(meta.id.to_string())
         })
@@ -2681,6 +2699,73 @@ mod tests {
             ]
         );
         assert!(surface.switched().is_empty());
+    }
+
+    /// A working directory that is gone fails the resume that follows the fork, and
+    /// by then the fork is stored with nothing said about it: it is read first, so
+    /// nothing is made. The test changes the process's directory, which is only its
+    /// own because the suite runs each test in a process of its own.
+    #[tokio::test]
+    async fn a_working_directory_that_is_gone_makes_no_fork() {
+        let gone = std::env::temp_dir().join(format!("servo-fork-cwd-{}", std::process::id()));
+        std::fs::create_dir_all(&gone).expect("a directory");
+        std::env::set_current_dir(&gone).expect("move into it");
+        std::fs::remove_dir(&gone).expect("remove it");
+        let manager = Arc::new(Manager::opening(&[]));
+        let surface = Said::over(manager.clone());
+        let commands = builtins();
+        let command = named(&commands, "fork").expect("`/fork` is a command");
+
+        let result = command.run("", &surface, Fake::worked()).await;
+
+        assert!(result.is_err(), "the command reports it cannot start");
+        assert!(manager.forked().is_empty(), "no fork was made");
+        assert!(manager.resumed().is_empty());
+    }
+
+    /// A long title is cut apart from the mark, so a fork of a session with a long
+    /// title still says it is one in the room an 80-column picker gives a label.
+    #[test]
+    fn a_long_title_is_cut_before_the_fork_mark_and_not_through_it() {
+        let long = "write the whole parser again from the grammar up, lazily, in one pass";
+        let mut fork = meta("01ARZ3NDEKTSV4RRFFQ69G5FAW", Some(long));
+        fork.forked_from = Some(servo_agent_sdk::ForkedFrom {
+            session_id: SessionId::new("01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+            turn: 1,
+            seq: 10,
+        });
+
+        let label = pick_label(&fork);
+
+        assert!(label.ends_with(" (forked)"), "{label}");
+        assert!(
+            label.contains('…'),
+            "the title gave up its own end: {label}"
+        );
+        assert!(crate::list::cells(&label) <= 48, "{label}");
+
+        let source = pick_label(&meta("01ARZ3NDEKTSV4RRFFQ69G5FAV", Some(long)));
+        assert_eq!(
+            source, long,
+            "a session that is not a fork keeps its whole title"
+        );
+        assert_eq!(
+            pick_label(&meta("a", None)),
+            "Untitled session",
+            "and one with no title is still named"
+        );
+    }
+
+    /// A short title is not cut, and the mark follows it.
+    #[test]
+    fn a_short_title_keeps_all_of_itself_before_the_fork_mark() {
+        let mut fork = meta("a", Some("a title"));
+        fork.forked_from = Some(servo_agent_sdk::ForkedFrom {
+            session_id: SessionId::new("b"),
+            turn: 1,
+            seq: 1,
+        });
+        assert_eq!(pick_label(&fork), "a title (forked)");
     }
 
     #[test]
