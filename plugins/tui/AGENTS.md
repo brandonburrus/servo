@@ -75,8 +75,9 @@ behavior is `spec/tech/surfaces.md`, and the user-facing pages are
   (`App::protected`, read at start, on a switch and after every slash command so a
   `/reload` is honoured), and it is a regular file, UTF-8 with no NUL in the first
   8 KiB, at most 256 KiB (1 MiB for the line). The containment check is
-  `contained` from `plugins/context-files`, copied because plugins cannot depend
-  on each other. Loosening it shows the model files the sandbox hides.
+  `canonicalize` then `strip_prefix` against the canonical workspace, the same
+  test as `contained` in `plugins/context-files`, which plugins cannot share.
+  Loosening it shows the model files the sandbox hides.
 - **A mentioned file is opened once and checked again.** Checking a path and then
   reading it by name let a process that can write in the workspace swap the file
   for a link to a credential in between, and the credential went to the model.
