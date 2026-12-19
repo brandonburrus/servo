@@ -21,12 +21,12 @@ folded into a later committed event. Schema version for this build is `1`.
 | `model.changed` | Yes | `provider`, `model`, `api` |
 | `reasoning.changed` | Yes | `reasoning_effort?`; absent clears the stored override |
 | `session.renamed` | Yes | `title`, `generated?`; `generated: true` marks a title the summarizer wrote. The latest name a person gave is the session's title, else the latest generated one |
-| `user.message` | Yes | `msg_id`, `content` [`ContentPart`], `steered?` (`true` when the message was delivered into a turn that was already running; absent for the message that opens a turn). A part is `{"type":"text","text"}`, `{"type":"image","media_type","blob","name?"}`, or `{"type":"document","media_type","blob","name"}`; `blob` is a `sha256:` reference into the session's `blobs/`, and attached files come ahead of the text |
+| `user.message` | Yes | `msg_id`, `content` [`ContentPart`], `steered?` (`true` when the message was delivered into a turn that was already running; absent for the message that opens a turn). A part is `{"type":"text","text"}`, `{"type":"image","media_type","blob","name?"}`, `{"type":"document","media_type","blob","name"}`, or `{"type":"audio","media_type","blob","name"}`; `blob` is a `sha256:` reference into the session's `blobs/`, and attached files come ahead of the text |
 | `turn.started` | Yes | `turn_id` |
-| `model.request` | Yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `reasoning_effort?`, `cache_markers?`, `message_ids`, `messages_blob?`, `tools_blob?`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len` |
+| `model.request` | Yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `reasoning_effort?`, `cache_markers?`, `dialect?`, `message_ids`, `messages_blob?`, `tools_blob?`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len` |
 | `model.delta` | No | `req_id` and exactly one of `reasoning`, `text`, `tool_call_delta` (`{index, id?, name?, arguments?}`) |
 | `model.retry` | Yes | `req_id`, `attempt`, `error_kind`, `status?`, `retry_in_ms` |
-| `model.response` | Yes | `req_id`, `msg_id`, `text`, `reasoning?`, `thought_ms?`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`, `cache_write_tokens?`}, `latency_ms`, `raw_blob`, `interrupted` |
+| `model.response` | Yes | `req_id`, `msg_id`, `text`, `reasoning?`, `thought_ms?`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`, `cache_write_tokens?`, `reasoning_tokens?`}, `served?`, `reasoning_details?`, `latency_ms`, `raw_blob`, `interrupted` |
 | `model.error` | Yes | `req_id`, `error_kind`, `status?`, `message` |
 | `tool.started` | Yes | `call_id`, `description`, `command`, `timeout_s`, `shell?` |
 | `tool.output` | No | `call_id`, `data` |
@@ -42,10 +42,10 @@ folded into a later committed event. Schema version for this build is `1`.
 | `plugin.error` | Yes | `plugin`, `point`, `message` |
 | `plugin.event` | Yes | `plugin`, `kind`, `data` (plugin-defined object; the `sandbox` plugin's `macos` executor emits `kind: "network.denied"` with a redacted destination `host`, `reason`, `command_id`, `port`, `ts_ms`, and optional `session_id`) |
 | `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`} |
-| `warning` | Yes | `code`, `message` (`sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read; `attachments` when a request left out a file the model is declared not to take, or an endpoint refused a request that carried a file for a model whose inputs the config never declared; a plugin's own warning carries the plugin's id, such as `compaction`, as its code; `prompt_cache` when a resume starts the provider's prompt cache cold) |
+| `warning` | Yes | `code`, `message` (`sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read; `attachments` when a request left out a file the model is declared not to take, or an endpoint refused a request that carried a file for a model whose inputs the config never declared; a plugin's own warning carries the plugin's id, such as `compaction`, as its code; `prompt_cache` when a resume starts the provider's prompt cache cold, or when the endpoint's `system_fingerprint` changes between two replies of a session whose caching mode is not `none`; `refusal` when the reply ended as a refusal; `content_filter` when the endpoint's content filter ended it; `finish_reason` when it ended for a reason Servo does not know, named in the message; `served_model` when the endpoint served a model other than the one requested, once per model per session) |
 
 `raw_blob` on `model.response` names Servo's parsed-reply blob: text, reasoning
-when present, tool calls, effective finish reason, and usage. It does not hold
+and `reasoning_details` when present, tool calls, effective finish reason, and usage. It does not hold
 provider wire bytes, and this build does not store raw wire bytes or server-sent
 event frames. `interrupted` records whether the reply was cut short. The
 `servo session inspect response --json` report includes `raw_wire_bytes: false`
@@ -108,10 +108,34 @@ the provider read from its prompt cache) and `cache_write_tokens` (tokens it
 wrote into it) are parts of that number, not additions to it, and are left out
 when the provider reports none. A reported zero is kept: a miss is information.
 
+`usage.reasoning_tokens` is the tokens the model spent thinking, read from
+`completion_tokens_details.reasoning_tokens`. It is a part of `output_tokens`, never
+added to it, and is left out when the endpoint reports none.
+
+`served` is who the endpoint says answered, `{model?, system_fingerprint?,
+service_tier?}`, with each member left out when the endpoint did not send it, and
+the whole field left out when it sent none. `reasoning_details` is the endpoint's
+structured reasoning array, kept exactly as it arrived so a later request can echo it
+back unchanged, and present only when the reply had some. A reply that ended in a
+refusal records the refusal as `text` and `refusal` as `finish_reason`.
+
+`model.retry` and `model.error` name the failure in `error_kind`: `connect`,
+`timeout`, `http_status`, `stream`, `decode`, `other`, and two the endpoint's error
+body decides. `quota` is a permanent refusal for want of credit, such as a 429 whose
+error says `insufficient_quota`, and is never retried. `context_length` is a request
+the model's window refused (`context_length_exceeded`).
+
 `model.request` carries `cache_markers: true` when the encoder marked the
 request for the provider's prompt cache (`caching.mode` of `markers`), and
 omits it otherwise. Only the fact is recorded: the markers are part of the
 bytes sent and never of the log, and a replay builds them again from the flag.
+
+`model.request` also carries `dialect`, `{system_role, reasoning_echo,
+strict_tools}`, when any member is off its default (`system`, `reasoning_content`,
+`false`), and omits it otherwise. It is the resolved capabilities the encoder wrote
+the request in, so a replay encodes the same bytes without your config or the
+models.dev cache. The request knobs of a model's `request` object other than
+`strict_tools` are recorded in `params` under their wire names.
 
 ### Content parts
 
@@ -125,7 +149,7 @@ The default `core.identity` view builds the next request in log order:
 |---|---|
 | `session.created`, `session.resumed`, `model.changed`, `reasoning.changed`, `session.reloaded`, `session.renamed` | Nothing; these update session identity, model, provider API, executor, stored reasoning-effort override, and title. |
 | `user.message` | `{role:"user", content}`; a steered message reads the same, at the place it sits in the log |
-| `model.response` | `{role:"assistant", content: text, reasoning?, tool_calls}` |
+| `model.response` | `{role:"assistant", content: text, reasoning?, reasoning_details?, tool_calls}` |
 | `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`; a vetoed call reads `denied by <plugin>: <reason>` |
 | `approval.requested`, `approval.resolved` | Nothing; the call's result carries what the model is told |
 | `command.invoked`, `command.finished` | Nothing; an invocation is a record, not a message |

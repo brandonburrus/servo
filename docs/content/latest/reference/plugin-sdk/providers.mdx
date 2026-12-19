@@ -57,12 +57,29 @@ identical bytes so stored `body_sha256` hashes re-verify. Bump
 `ModelDelta::Finish`; cancelling the token stops it promptly.
 
 `ModelRequest.messages` holds attachments as references: a user message's
-`ContentPart::Image` or `ContentPart::Document` names a blob in the session's
+`ContentPart::Image`, `ContentPart::Document`, or `ContentPart::Audio` names a blob in the session's
 store, and the bytes ride beside the messages in `ModelRequest.media`, which the
 host fills in last and never serializes. An encoder reads what it sends from
 `media`, and refuses a part it cannot send instead of writing the reference.
 `ContentPart` is non-exhaustive, so a provider's `match` on it needs a wildcard
 arm, which is the place to report a kind of part the dialect has no form for.
+
+`ModelRequest.dialect` carries the choices the model's `capabilities` and `request`
+settings make for the encoder: `system_role` (`system` or `developer`),
+`reasoning_echo` (`reasoning_content`, `reasoning`, `reasoning_details`, or
+`none`), and `strict_tools`. Its default is the original behavior and it is recorded
+on `model.request` when it is not, so an encoder reads the request and never your
+config. The request knobs of a model's `request` object other than `strict_tools`
+arrive in `ModelRequest.params` under their wire names. An assistant message can carry
+`reasoning_details`, the endpoint's structured reasoning kept verbatim, and a user or
+assistant message can carry a `name`.
+
+A provider reports what served a reply with one `ModelDelta::Served(ServedBy)` before
+`Finish`, carrying the `model`, `system_fingerprint`, and `service_tier` the
+endpoint named, each optional. A `ModelDelta::Reasoning` can carry the `details` a
+fragment streamed beside its text, and `Usage` has a `reasoning_tokens` that is a
+part of `output_tokens`, left `None` when the endpoint reports none. A reply that
+ended in a refusal carries the refusal as its text and `FinishReason::REFUSAL`.
 
 `ModelRequest.reasoning_effort` carries the canonical effort a session asks for.
 `accepts_reasoning_effort` defaults to accepting every level; a dialect without
@@ -176,6 +193,7 @@ impl Provider for EchoProvider {
                     output_tokens: 0,
                     cached_tokens: None,
                     cache_write_tokens: None,
+                    reasoning_tokens: None,
                 },
             }),
         ])))

@@ -113,7 +113,7 @@ session another process is running, and an id that names no session.
 | `--system-prompt` | The rendered system prompt, its tool schema, and each contribution's size in words. |
 | `--system-prompt --json` | The stable report below. |
 | `request <session> <seq>` | Re-encodes the stored request and checks its stored hash. Human-readable replay; no `--json`. |
-| `response <session> <seq>` | Reads a stored response, verifies its parsed reply hash, and prints the reply and usage, including the tokens the provider read from and wrote to its prompt cache (`-` or `null` when it reported none). |
+| `response <session> <seq>` | Reads a stored response, verifies its parsed reply hash, and prints the reply and usage, including the tokens the model spent reasoning and the tokens the provider read from and wrote to its prompt cache (`-` or `null` when it reported none). |
 | `response <session> <seq> --json` | The verified report below. |
 
 `--system-prompt --json` writes the same budget numbers the verification suite
@@ -152,14 +152,14 @@ reads. `schema_version` is `1`.
     "thought_ms": 900,
     "tool_calls": [{ "call_id": "c1", "name": "bash", "arguments_raw": "{\"command\":\"ls\"}" }],
     "finish_reason": "stop",
-    "usage": { "input_tokens": 800, "output_tokens": 60, "cached_tokens": 120, "cache_write_tokens": null },
+    "usage": { "input_tokens": 800, "output_tokens": 60, "reasoning_tokens": 22, "cached_tokens": 120, "cache_write_tokens": null },
     "latency_ms": 1400,
     "interrupted": false
   }
 }
 ```
 
-A failed hash check reports a failure rather than a warning. `inspect request`
+`reasoning_tokens` is a part of `output_tokens` and is `null` when the endpoint reported none, which is not the same as zero. A failed hash check reports a failure rather than a warning. `inspect request`
 covers only the built-in `chat_completions` encoder, so it refuses a request a
 plugin's provider encoded. `servo session inspect` loads
 configuration without requiring a configured model or key, so it can report what
