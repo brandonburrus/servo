@@ -261,6 +261,10 @@ pub struct ReasoningProfile {
     /// Undeclared is `None`, not empty: an endpoint is never assumed to refuse
     /// what nobody said it refuses.
     pub parts: Option<BTreeSet<Part>>,
+    /// Whether `parts` came from the models.dev catalog rather than a declaration.
+    /// The catalog only ever rules audio out, so a refusal that rests on it says
+    /// so and names the declaration that overrides it.
+    pub parts_from_catalog: bool,
     /// The wire dialect the encoder speaks to this model: each choice is the
     /// config's declaration, else the catalog's fact, else the original behavior
     /// (ADR-0028). It is copied onto every request, so it is recorded and a replay
@@ -283,13 +287,45 @@ impl ReasoningProfile {
                 .is_none_or(|declared| declared.contains(&part))
     }
 
-    /// Why a kind of input the model is declared not to take is refused.
+    /// Why a kind of input the model does not take is refused, as a sentence that
+    /// leaves the way out to [`part_refusal_hint`](Self::part_refusal_hint).
+    #[must_use]
+    pub fn part_refusal_problem(&self, provider: &str, model: &str, part: Part) -> String {
+        if self.parts_from_catalog {
+            format!(
+                "provider `{provider}` model `{model}` is listed without {} input in the \
+                 models.dev catalog",
+                part.as_str()
+            )
+        } else {
+            format!(
+                "provider `{provider}` model `{model}` is declared not to accept {} input",
+                part.as_str()
+            )
+        }
+    }
+
+    /// Where to declare the kinds a model accepts; for a refusal that rests on the
+    /// catalog it adds that a declaration overrides the catalog.
+    #[must_use]
+    pub fn part_refusal_hint(&self) -> String {
+        if self.parts_from_catalog {
+            format!(
+                "{PARTS_CAPABILITIES_HINT}; a declaration overrides the catalog, so naming \
+                 audio sends it"
+            )
+        } else {
+            PARTS_CAPABILITIES_HINT.to_owned()
+        }
+    }
+
+    /// Why a kind of input the model does not take is refused.
     #[must_use]
     pub fn part_refusal(&self, provider: &str, model: &str, part: Part) -> String {
         format!(
-            "provider `{provider}` model `{model}` is declared not to accept {} input; \
-             {PARTS_CAPABILITIES_HINT}",
-            part.as_str()
+            "{}; {}",
+            self.part_refusal_problem(provider, model, part),
+            self.part_refusal_hint()
         )
     }
 
@@ -871,15 +907,33 @@ impl Config {
         extract::endpoint_for(&role.provider, &mut providers, env, false, &self.overridden)
     }
 
+    /// The kinds of input the catalog leaves `model` with, when it rules one out.
+    ///
+    /// Only audio has a catalog fact, and only a listing that names other inputs
+    /// without it rules anything out, so the answer is every other kind. A model
+    /// the catalog does not speak to, or lists with audio, is `None`: unknown means
+    /// sent (ADR-0028).
+    fn cataloged_parts(&self, model: &ResolvedModel) -> Option<BTreeSet<Part>> {
+        (self
+            .context_windows
+            .facts(&model.provider, &model.id)
+            .audio_input
+            == Some(false))
+        .then(|| BTreeSet::from([Part::Text, Part::Image, Part::Pdf]))
+    }
+
     /// The effective reasoning capability and default for `model`.
     #[must_use]
     pub fn reasoning_profile(&self, model: &ResolvedModel) -> ReasoningProfile {
         let cataloged = || self.context_windows.lookup(&model.provider, &model.id);
         let Some(provider) = self.providers.get(&model.provider) else {
             // An endpoint the environment supplies has no block to declare in, so
-            // the catalog is all there is for the echo shape.
+            // the catalog is all there is for the echo shape and the audio kind.
+            let parts = self.cataloged_parts(model);
             return ReasoningProfile {
                 context_window: cataloged(),
+                parts_from_catalog: parts.is_some(),
+                parts,
                 dialect: Dialect {
                     reasoning_echo: self
                         .context_windows
@@ -911,9 +965,13 @@ impl Config {
             .and_then(|profile| profile.caching)
             .or(provider.caching)
             .unwrap_or_default();
-        let parts = model_capabilities
+        // A declaration wins; the catalog only fills a list nobody declared.
+        let declared_parts = model_capabilities
             .and_then(|capabilities| capabilities.parts.clone())
             .or_else(|| provider.capabilities.parts.clone());
+        let undeclared_parts = declared_parts.is_none();
+        let parts = declared_parts.or_else(|| self.cataloged_parts(model));
+        let parts_from_catalog = undeclared_parts && parts.is_some();
         let system_role = model_capabilities
             .and_then(|capabilities| capabilities.system_role)
             .or(provider.capabilities.system_role)
@@ -937,6 +995,7 @@ impl Config {
             context_window,
             caching,
             parts,
+            parts_from_catalog,
             dialect: Dialect {
                 system_role,
                 reasoning_echo,

@@ -105,7 +105,7 @@ Servo only knows what you tell it: declare `capabilities.parts` on the provider,
 or on one model, to list the kinds it takes.
 
 - Declared and the kind is missing: a new attachment of that kind is refused before anything is stored.
-- Not declared: the file is sent. If the endpoint refuses the request, the session records one warning that names the setting to declare.
+- Not declared: the file is sent, except that audio is refused for a model the [models.dev](https://models.dev) catalog lists without audio input, and the refusal names the catalog. Declaring `capabilities.parts` with `audio` overrides the catalog. For anything else, if the endpoint refuses the request, the session records one warning that names the setting to declare.
 - A session moved to a model that does not take a kind it already holds sends a note in the file's place and says so once per turn. The file stays in the log, so moving back sends it again.
 
 Servo redacts secrets from the text it sends, and does not read inside a file:

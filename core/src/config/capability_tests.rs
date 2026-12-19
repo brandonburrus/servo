@@ -765,3 +765,149 @@ mod resolution {
         assert!(resolved.request.is_empty());
     }
 }
+
+/// The catalog's audio input fact decides an undeclared `parts` (ADR-0028): a
+/// listing without audio refuses a recording, a listing with it or without a
+/// word on it sends as before, and a declaration always wins.
+mod audio_from_the_catalog {
+    use super::*;
+
+    fn without_audio() -> String {
+        catalog_of(&json!({"modalities": {"input": ["text", "image"]}}))
+    }
+
+    fn with_audio() -> String {
+        catalog_of(&json!({"modalities": {"input": ["text", "audio"]}}))
+    }
+
+    fn cataloged(provider: Value, model: Value, catalog: &str) -> Config {
+        let mut config = loaded(provider, model);
+        config.context_windows = ContextWindows::from_catalog(catalog, 1).unwrap();
+        config
+    }
+
+    #[test]
+    fn a_model_the_catalog_lists_without_audio_refuses_audio_and_keeps_the_other_kinds() {
+        let config = cataloged(json!({}), json!({}), &without_audio());
+
+        let resolved = profile(&config);
+
+        assert!(!resolved.accepts(Part::Audio));
+        for kept in [Part::Text, Part::Image, Part::Pdf] {
+            assert!(resolved.accepts(kept), "{kept:?}");
+        }
+    }
+
+    #[test]
+    fn a_model_the_catalog_lists_with_audio_or_says_nothing_about_accepts_it() {
+        let listed = cataloged(json!({}), json!({}), &with_audio());
+        assert!(profile(&listed).accepts(Part::Audio));
+        assert_eq!(profile(&listed).parts, None, "nothing is declared");
+
+        let silent = cataloged(
+            json!({}),
+            json!({}),
+            &catalog_of(&json!({"limit": {"context": 1000}})),
+        );
+        assert!(profile(&silent).accepts(Part::Audio));
+        assert_eq!(profile(&silent).parts, None);
+
+        let empty = loaded(json!({}), json!({}));
+        assert!(profile(&empty).accepts(Part::Audio), "no catalog at all");
+    }
+
+    #[test]
+    fn a_declaration_that_lists_audio_wins_over_a_catalog_that_does_not() {
+        let provider = cataloged(
+            json!({"capabilities": {"parts": ["text", "audio"]}}),
+            json!({}),
+            &without_audio(),
+        );
+        assert!(profile(&provider).accepts(Part::Audio));
+        assert!(
+            !profile(&provider).accepts(Part::Image),
+            "only what it lists"
+        );
+
+        let model = cataloged(
+            json!({}),
+            json!({"capabilities": {"parts": ["audio"]}}),
+            &without_audio(),
+        );
+        assert!(profile(&model).accepts(Part::Audio));
+    }
+
+    #[test]
+    fn a_declaration_without_audio_still_refuses_it_when_the_catalog_lists_it() {
+        let config = cataloged(
+            json!({"capabilities": {"parts": ["text", "image"]}}),
+            json!({}),
+            &with_audio(),
+        );
+        assert!(!profile(&config).accepts(Part::Audio));
+    }
+
+    #[test]
+    fn a_models_declaration_replaces_the_providers_over_the_catalog() {
+        let config = cataloged(
+            json!({"capabilities": {"parts": ["text", "audio"]}}),
+            json!({"capabilities": {"parts": ["text", "image"]}}),
+            &without_audio(),
+        );
+        let resolved = profile(&config);
+        assert!(!resolved.accepts(Part::Audio));
+        assert!(resolved.accepts(Part::Image));
+    }
+
+    #[test]
+    fn a_catalog_refusal_names_the_catalog_and_how_to_override_it() {
+        let config = cataloged(json!({}), json!({}), &without_audio());
+
+        let said = profile(&config).part_refusal("openai", "gpt-5", Part::Audio);
+
+        assert!(said.contains("provider `openai` model `gpt-5`"), "{said}");
+        assert!(said.contains("catalog"), "{said}");
+        assert!(said.contains("audio"), "{said}");
+        assert!(
+            said.contains("providers.<name>.models.<id>.capabilities.parts"),
+            "{said}"
+        );
+        assert!(said.contains("overrides"), "{said}");
+    }
+
+    #[test]
+    fn a_declared_refusal_keeps_its_text_and_never_blames_the_catalog() {
+        let config = cataloged(
+            json!({"capabilities": {"parts": ["text", "image"]}}),
+            json!({}),
+            &without_audio(),
+        );
+
+        let said = profile(&config).part_refusal("openai", "gpt-5", Part::Audio);
+
+        assert!(
+            said.contains("is declared not to accept audio input"),
+            "{said}"
+        );
+        assert!(!said.contains("catalog"), "{said}");
+    }
+
+    #[test]
+    fn an_endpoint_with_no_provider_block_reads_the_catalogs_audio_fact() {
+        let mut config = loaded(json!({}), json!({}));
+        config.context_windows = ContextWindows::from_catalog(
+            &json!({"envonly": {"models": {"gpt-5": {
+                "modalities": {"input": ["text"]}
+            }}}})
+            .to_string(),
+            1,
+        )
+        .unwrap();
+        let env_only = ResolvedModel {
+            provider: "envonly".to_owned(),
+            id: "gpt-5".to_owned(),
+        };
+
+        assert!(!config.reasoning_profile(&env_only).accepts(Part::Audio));
+    }
+}

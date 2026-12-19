@@ -2,7 +2,9 @@
 # its format and its bytes in base64, ahead of the words, and the log keeps the
 # file as an `audio` part with its media type. A model whose config declares only
 # text and images is refused the file before anything is sent or stored, naming
-# audio and the key to change.
+# audio and the key to change. A model the models.dev cache lists without audio
+# input is refused the same way with nothing declared, and the refusal names the
+# catalog and the declaration that overrides it.
 #
 # The file is the smallest valid wav: one 8-bit mono sample at 8 kHz. Every byte
 # is ASCII, so the YAML string writes the same bytes the format defines.
@@ -14,6 +16,11 @@ actions:
   - run: ["run", "--json", "--attach", "note.wav", "transcribe it"]
     write:
       note.wav: "RIFF%\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0@\x1F\0\0@\x1F\0\0\x01\0\x08\0data\x01\0\0\0\0"
+  - run: ["run", "--attach", "note.wav", "transcribe it from the catalog"]
+    write:
+      .servo/cache/models-dev.json: |
+        { "fetched_at": 1, "attempted_at": 1, "windows": {},
+          "facts": { "mock": { "scenario": { "audio_input": false } } } }
   - run: ["run", "--attach", "note.wav", "transcribe it again"]
     write:
       .servo/config.json: |
@@ -27,6 +34,11 @@ expect:
         - '"type":"audio"'
         - '"media_type":"audio/wav"'
         - '"name":"note.wav"'
+    - exit: 2
+      stderr_contains:
+        - "is listed without audio input in the models.dev catalog"
+        - "overrides the catalog"
+        - "capabilities.parts"
     - exit: 2
       stderr_contains:
         - "is declared not to accept audio input"

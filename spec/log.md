@@ -2,6 +2,14 @@
 
 ## 2026-12-19
 
+- Closed `S425`: the catalog's audio input fact now decides an undeclared
+  `capabilities.parts`. A model the catalog lists with other inputs but not audio
+  resolves to `text`, `image`, and `pdf`, so a recording is refused with a message that
+  names the catalog and the declaration that overrides it; a model it lists with audio
+  or says nothing about is sent every kind, and a declaration at either level always
+  wins. This is [ADR-0028](adr/0028-capabilities-are-declared-or-read-from-the-catalog.md)
+  as written, so the ADR's Decision is unchanged and only its Consequences note is
+  updated. `F112` is complete.
 - Shipped `F112`, Chat Completions field coverage, except one open slice. `S418`,
   `S419`, `S420`, `S421`, `S423`, `S424`, and `S426` are done and `S417` was already:
   refusals, `reasoning_tokens`, the served model and fingerprint warnings, the error

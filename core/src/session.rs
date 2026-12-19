@@ -2522,8 +2522,8 @@ impl Session {
                 code: ATTACHMENTS_WARNING.to_owned(),
                 message: format!(
                     "{} attachments already in this conversation were left out of the request: \
-                     provider `{}` model `{}` is declared not to accept them. They stay in the \
-                     log and are sent again to a model that takes them",
+                     provider `{}` model `{}` {}. They stay in the log and are sent again to a \
+                     model that takes them",
                     left_out
                         .iter()
                         .map(|part| part.as_str())
@@ -2531,6 +2531,12 @@ impl Session {
                         .join(" and "),
                     self.settings.provider,
                     self.settings.model,
+                    if self.settings.reasoning.parts_from_catalog {
+                        "is listed without audio input in the models.dev catalog, and declaring \
+                         capabilities.parts with audio overrides it"
+                    } else {
+                        "is declared not to accept them"
+                    },
                 ),
             });
         }
@@ -11566,6 +11572,89 @@ mod tests {
             warnings[0]
         );
         assert!(warnings[0].contains("`test`"), "{}", warnings[0]);
+    }
+
+    /// Parts the catalog narrowed count as decided, like a declaration: the person is
+    /// not sent to write one, and an audio file already in the conversation is left
+    /// out with a warning that blames the catalog rather than a declaration.
+    #[tokio::test]
+    async fn a_catalog_narrowed_model_leaves_audio_out_naming_the_catalog_and_never_asks_for_a_declaration()
+     {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut session = attaching(
+            &cwd,
+            &keeps,
+            &captures,
+            provider.clone(),
+            Some(&[super::Part::Image, super::Part::Pdf]),
+        );
+        session.settings.reasoning.parts_from_catalog = true;
+        let earlier = MsgId::from("msg_1");
+        session.transcript.push((
+            earlier.clone(),
+            Message::User {
+                content: vec![
+                    servo_agent_sdk::ContentPart::Audio {
+                        media_type: "audio/wav".to_owned(),
+                        blob: blob_of(WAV),
+                        name: "memo.wav".to_owned(),
+                    },
+                    text_part("transcribe"),
+                ],
+                name: None,
+            },
+        ));
+        session.logged.push(earlier);
+
+        session
+            .send("and?", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let warnings = attachment_warnings(&keeps);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("audio"), "{}", warnings[0]);
+        assert!(warnings[0].contains("catalog"), "{}", warnings[0]);
+        assert!(
+            !warnings[0].contains("declared not to accept"),
+            "{}",
+            warnings[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_endpoint_refusal_for_a_catalog_narrowed_model_does_not_ask_for_a_declaration() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([vec![Err(super::Error::Status {
+            status: 400,
+            message: "bad request".to_owned(),
+            retry_after_ms: None,
+            api_error: None,
+        })]]);
+        let mut session = attaching(
+            &cwd,
+            &keeps,
+            &captures,
+            provider,
+            Some(&[super::Part::Image, super::Part::Pdf]),
+        );
+        session.settings.reasoning.parts_from_catalog = true;
+
+        session
+            .send_with(
+                "look",
+                vec![crate::Attachment::new("shot.png", PNG.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("the endpoint refused");
+
+        assert!(attachment_warnings(&keeps).is_empty());
     }
 
     #[tokio::test]
