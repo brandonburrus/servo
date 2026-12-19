@@ -70,6 +70,8 @@ pub(crate) struct View<'a> {
     /// The placeholders in the prompt, which stand for a paste too large to show
     /// and are drawn dim so they read as a stand-in rather than as typed text.
     pub(crate) held: Vec<Range<usize>>,
+    /// Whether the line is one `Enter` runs as a command: it opens with a typed `!`.
+    pub(crate) shell: bool,
     pub(crate) model: &'a str,
     /// The reasoning effort the next turn asks for, when one is in effect.
     pub(crate) effort: Option<&'a str>,
@@ -159,6 +161,7 @@ impl<'a> From<&'a App> for View<'a> {
             prompt: app.input.text(),
             cursor: app.input.cursor(),
             held: app.input.held(),
+            shell: app.input.typed_at(0) && app.input.text().starts_with('!'),
             model: &app.model,
             effort: app.effort.as_deref(),
             cwd: &app.cwd,
@@ -701,7 +704,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     }
     // A line that opens with `!` is a command the next `Enter` runs rather than a
     // turn it sends, which is not what the key does anywhere else.
-    if view.prompt.starts_with('!') && !view.status.busy() {
+    if view.shell && !view.status.busy() {
         return vec![
             Hint {
                 keys: &["Enter"],
@@ -3389,6 +3392,7 @@ mod tests {
             prompt: "run the tests",
             cursor: "run the tests".len(),
             held: Vec::new(),
+            shell: false,
             model: "claude-sonnet-5",
             effort: None,
             cwd: "~/src/servo",

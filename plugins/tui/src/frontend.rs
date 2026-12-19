@@ -449,6 +449,9 @@ impl Interactive {
                                     // that was just put away.
                                     monitor = Monitor::default();
                                 }
+                                // A `/reload` can change what the sandbox protects, and a
+                                // mention is kept from what it protects.
+                                shared.app().protected = protected(&**session);
                                 // What the command asked to send goes to the session
                                 // now on screen, the way a typed line would.
                                 for turn in shared.take_submitted() {

@@ -364,16 +364,22 @@ impl SlashCommand for Copy {
         };
         let snapshot = session.snapshot().await?;
         let text = clipboard::reply(&snapshot.messages, back).map_err(Error::Invalid)?;
+        let (text, left_out) = clipboard::plain(&text);
         let size = text.chars().count();
+        let left_out = match left_out {
+            0 => String::new(),
+            1 => " One control character was left out.".to_owned(),
+            count => format!(" {count} control characters were left out."),
+        };
         match clipboard::copy(&text).await.map_err(Error::Other)? {
             Copied::Tool(program) => {
                 services.print(&format!(
-                    "Copied the reply, {size} characters, with `{program}`."
+                    "Copied the reply, {size} characters, with `{program}`.{left_out}"
                 ));
             }
             Copied::Terminal => services.print(&format!(
                 "Asked the terminal to copy the reply, {size} characters. Nothing says it \
-                 did: a terminal that does not allow it ignores the request."
+                 did: a terminal that does not allow it ignores the request.{left_out}"
             )),
         }
         Ok(())

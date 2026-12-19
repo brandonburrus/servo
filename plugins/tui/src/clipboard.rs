@@ -181,6 +181,23 @@ fn send(sequence: &str) -> std::io::Result<()> {
     out.flush()
 }
 
+/// `text` as plain words: what a terminal or an editor would act on when it is
+/// pasted left out, and how many characters that was.
+///
+/// The screen already shows a reply without them (it draws no control character
+/// and no link target), so a copy that kept them would paste something the
+/// person never saw. Line breaks and tabs stay, and so does every word.
+pub(crate) fn plain(text: &str) -> (String, usize) {
+    let kept: String = servo_agent_sdk::without_escapes(text)
+        .chars()
+        // Text that reads right to left in the middle of a line, or hides what
+        // follows it, is a control of the text that draws nothing of its own.
+        .filter(|ch| !matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .collect();
+    let left_out = text.chars().count() - kept.chars().count();
+    (kept, left_out)
+}
+
 /// The text of the reply `back` replies from the newest, counting from one.
 ///
 /// A reply is what the model said last in a turn, so a turn that wrote a few words
@@ -387,5 +404,25 @@ mod tests {
             .await
             .expect_err("a tool that is not there");
         assert!(error.contains("could not start"), "{error}");
+    }
+
+    /// A reply is copied as the words the screen showed: what a terminal or an
+    /// editor would act on is left out and counted, and nothing else is.
+    #[test]
+    fn a_copy_leaves_out_what_a_terminal_would_act_on() {
+        assert_eq!(
+            plain("plain\nwords\twith a tab"),
+            ("plain\nwords\twith a tab".to_owned(), 0)
+        );
+        let (kept, left_out) =
+            plain("a\u{1b}[31mred\u{1b}[0m\u{1b}]0;title\u{7}b\rc\u{202e}d\u{7}");
+        assert_eq!(kept, "aredbcd");
+        assert_eq!(left_out, 22, "29 characters in, 7 words out");
+        assert_eq!(plain(""), (String::new(), 0));
+        assert_eq!(
+            plain("héllo → wörld ✓").1,
+            0,
+            "other scripts and symbols are words"
+        );
     }
 }

@@ -826,9 +826,10 @@ pub(crate) struct App {
     /// The files the line just handed to the frontend named, to follow it to the
     /// session: set by [`App::submit`] and taken by [`App::wire`] in the same pass.
     attached: Option<String>,
-    /// What to say about a mention that was sent as typed, once the line it is in
-    /// shows in the transcript.
-    mention_notes: Vec<String>,
+    /// What to say about the mentions of a line that were sent as typed, by the line
+    /// they were typed in, once that line shows in the transcript: a line that
+    /// queues behind a turn shows later, and another may be sent before it does.
+    mention_notes: Vec<(String, Vec<String>)>,
     /// The directory the session runs in, which is where mentions are read from.
     /// Empty until the session says, and while it is nothing is scanned.
     pub(crate) workspace: PathBuf,
@@ -1524,13 +1525,19 @@ impl App {
                         name: name.to_owned(),
                     });
                 } else if !typed.trim().is_empty() {
+                    // What was said about the line goes under the line it is about.
+                    let notes = self
+                        .mention_notes
+                        .iter()
+                        .position(|(line, _)| *line == typed)
+                        .map(|at| self.mention_notes.remove(at).1)
+                        .unwrap_or_default();
                     self.push_block(Block::User {
                         text: typed,
                         ran: true,
                         files,
                     });
-                    // What was said about the line goes under the line it is about.
-                    for note in std::mem::take(&mut self.mention_notes) {
+                    for note in notes {
                         self.warning(note);
                     }
                 }
@@ -2279,7 +2286,19 @@ impl App {
     /// runs between turns: the session is working for the model, or waiting for
     /// it, and one command at a time is what it can run, so a line that cannot go
     /// yet stays where it was typed.
-    fn shell(&mut self, line: String) -> Action {
+    ///
+    /// A command that has text behind a placeholder in it is not run on the Enter
+    /// that would have sent it: the line comes back with the text in full, so what
+    /// runs is what was read. Text pasted from a page is not always the text the page
+    /// showed, and a command is the one place that matters.
+    fn shell(&mut self, line: String, hides: bool) -> Action {
+        if hides {
+            self.warning(
+                "A pasted block is part of this command, so it is shown in full: read it, then press Enter to run it",
+            );
+            self.input.replace(line);
+            return Action::None;
+        }
         let command = line.strip_prefix('!').unwrap_or(&line).trim();
         if command.is_empty() {
             self.report(
@@ -2336,6 +2355,7 @@ impl App {
         if self.input.is_empty() {
             return Action::None;
         }
+        let hides = !self.input.held().is_empty();
         let draft = self.input.take_draft();
         // A line that opens with a slash is the surface's, not the model's:
         // it runs here, and the session never hears about it. A slash that was
@@ -2346,15 +2366,17 @@ impl App {
             return Action::Slash(draft.text);
         }
         if typed && draft.text.starts_with('!') {
-            return self.shell(draft.text);
+            return self.shell(draft.text, hides);
         }
         // The files the line names are read now, while the person is looking, and
         // follow the line to the session. The line itself stays as typed: it is
         // what the history keeps and what the docks show.
         let named = mention::attach(&draft, &self.workspace, &self.protected);
         self.attached = (!named.suffix.is_empty()).then_some(named.suffix);
-        self.mention_notes = named.warnings;
         let line = draft.text;
+        if !named.warnings.is_empty() {
+            self.mention_notes.push((line.clone(), named.warnings));
+        }
         let mode = match alternate {
             true => self.submit_while_running.inverse(),
             false => self.submit_while_running,
@@ -6407,6 +6429,57 @@ last line\n",
         assert_eq!(app.blocks.len(), 2);
     }
 
+    /// What was said about a line's mentions goes under that line, whenever its turn
+    /// starts: a line that queued behind a turn shows after the one sent next to it.
+    #[test]
+    fn the_warnings_of_a_queued_line_wait_for_its_own_turn() {
+        let (_root, mut app) = workspace_with(&[("notes.txt", "x")]);
+        app.submit_while_running = SubmitWhileRunning::Queue;
+        for line in ["see @first.txt", "see @second.txt"] {
+            chars(&mut app, line);
+            let Action::Send(sent) = pressed(&mut app, KeyCode::Enter) else {
+                panic!("a line is sent");
+            };
+            let wire = app.wire(&sent);
+            app.sent(sent);
+            assert_eq!(wire, line, "nothing was read");
+        }
+        app.apply(user_said("see @second.txt"));
+        let notes = |app: &App| -> Vec<String> {
+            app.blocks
+                .iter()
+                .filter_map(|block| match block {
+                    Block::Note { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(notes(&app).len(), 1);
+        assert!(notes(&app)[0].contains("@second.txt"), "{:?}", notes(&app));
+        app.apply(user_said("see @first.txt"));
+        assert_eq!(
+            notes(&app).len(),
+            2,
+            "each line has the note that is its own"
+        );
+        assert!(notes(&app)[1].contains("@first.txt"), "{:?}", notes(&app));
+        assert!(app.mention_notes.is_empty());
+    }
+
+    /// The status row says `Enter` runs a line only when the `!` was typed.
+    #[test]
+    fn the_view_says_a_line_runs_only_when_its_bang_was_typed() {
+        let mut app = app();
+        chars(&mut app, "!ls");
+        assert!(crate::view::View::from(&app).shell);
+        app.input.clear();
+        app.paste("!ls");
+        assert!(!crate::view::View::from(&app).shell);
+        app.input.clear();
+        chars(&mut app, "ls");
+        assert!(!crate::view::View::from(&app).shell);
+    }
+
     /// A line steered into a running turn waits in its dock as typed, and leaves it
     /// when the session commits it with its files after it.
     #[test]
@@ -6506,6 +6579,42 @@ last line\n",
                 Some(Block::Failure { problem, hint: Some(_) }) if problem.contains("no command")
             ),
             "a bare bang says what it wants"
+        );
+    }
+
+    /// A command with text behind a placeholder is shown in full before it runs: the
+    /// first Enter brings the line back expanded and the second runs what was read.
+    #[test]
+    fn a_command_with_a_hidden_paste_is_shown_before_it_runs() {
+        let mut app = app();
+        chars(&mut app, "!");
+        let pasted = (1..=12)
+            .map(|n| format!("echo {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.paste(&pasted);
+        assert_eq!(app.input.text(), "![Pasted 12 lines]");
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+        assert_eq!(app.input.text(), format!("!{pasted}"), "the whole of it");
+        assert!(
+            matches!(
+                app.blocks.last(),
+                Some(Block::Note { kind: NoteKind::Warning, text }) if text.contains("shown in full")
+            ),
+            "the note says why"
+        );
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Shell(pasted),
+            "and the second Enter runs what was shown"
+        );
+
+        // A paste small enough to be read in the field is already in full.
+        chars(&mut app, "!");
+        app.paste("ls -la");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Shell("ls -la".to_owned())
         );
     }
 
