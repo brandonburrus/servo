@@ -57,11 +57,18 @@ plain answer stream stays empty. `model.error` and `command.reaped` also print a
 human line on stderr in JSON mode so a failure or a reaped command is not hidden
 inside the log, while stdout remains parseable JSONL.
 
-A turn stopped by a budget limit exits `4`, and `servo run` says why on stderr
-whatever `--quiet` or `--json` asks for: an `Error:` line with the limit that was
-reached, then a `Hint:` line saying to raise or remove it under `budgeting.limits`
-and resume the session with `servo run -r`. A turn another plugin stopped is
+A turn stopped by the [budget](/docs/concepts/budgets/) exits `4`, and `servo run`
+says why on stderr whatever `--quiet` or `--json` asks for: an `Error:` line with
+the limit that was reached, then a `Hint:` line saying to raise or remove it under
+`budgeting.limits` and resume the session with `servo run -r`. When the session's
+log could not be read, the `Error:` line says `budget cannot be checked` and the
+hint says to check the log or remove the limits. A turn another plugin stopped is
 not a failure and exits `0`.
+
+A plugin whose hook fails is turned off for the rest of the session and the turn
+goes on, so `servo run` prints one `warning: plugin <name> failed at <point> and is
+off for the rest of this session: <message>` line on stderr for each, which `-q`
+keeps and `--json` keeps off stdout.
 
 | Exit | Meaning |
 |---|---|
@@ -94,4 +101,5 @@ reference](/reference/servo-events/).
 - [servo command](/reference/commands/)
 - [Sandboxing](/docs/concepts/sandboxing/)
 - [servo session](/reference/commands/session/)
+- [servo usage](/reference/commands/usage/)
 - [Configuration reference](/reference/configuration/)

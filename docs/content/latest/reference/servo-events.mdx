@@ -42,7 +42,7 @@ folded into a later committed event. Schema version for this build is `1`.
 | `plugin.error` | Yes | `plugin`, `point`, `message` |
 | `plugin.event` | Yes | `plugin`, `kind`, `data` (plugin-defined object; the `sandbox` plugin's `macos` executor emits `kind: "network.denied"` with a redacted destination `host`, `reason`, `command_id`, `port`, `ts_ms`, and optional `session_id`) |
 | `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`} |
-| `warning` | Yes | `code`, `message` (`sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read; a plugin's own warning carries the plugin's id, such as `compaction`, as its code) |
+| `warning` | Yes | `code`, `message` (`sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read; a plugin's own warning carries the plugin's id, such as `compaction` or `budgeting`, as its code) |
 
 `raw_blob` on `model.response` names Servo's parsed-reply blob: text, reasoning
 when present, tool calls, effective finish reason, and usage. It does not hold

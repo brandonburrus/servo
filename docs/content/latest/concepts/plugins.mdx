@@ -55,12 +55,12 @@ load, and refuses duplicate ids. A different sandbox is still a different
 
 ## Built-in plugins
 
-The default build links eight plugins:
+The default build links ten plugins:
 
 | Plugin | Required | Contributes |
 |---|---|---|
 | [`core`](/reference/built-in-plugins/core/) | Yes | `bash`, base system prompt blocks, the command index, the `chat_completions` provider factory, the `none` executor factory, the `identity` context policy, and core settings |
-| [`headless`](/reference/built-in-plugins/headless/) | Yes | The non-interactive session entry point used by `servo run` |
+| [`headless`](/reference/built-in-plugins/headless/) | Yes | The non-interactive frontend a build has when it links no terminal frontend |
 | [`secrets`](/reference/built-in-plugins/secrets/) | No, enabled by default | Keychain-backed secret storage, provider key resolution, and redaction |
 | [`context`](/reference/built-in-plugins/context/) | No, enabled by default | The `context` command, the `core.edits` context policy, and the tool-result meter |
 | [`compaction`](/reference/built-in-plugins/compaction/) | No, enabled by default | `/compact`, the `compaction` context policy, and optional automatic compaction |
@@ -68,10 +68,11 @@ The default build links eight plugins:
 | [`sandbox`](/reference/built-in-plugins/sandbox/) | No, enabled by default | The `macos` executor factory (`sandbox-exec`), loopback egress broker, and denial audit |
 | [`context_files`](/reference/built-in-plugins/context-files/) | No, enabled by default | Repository context files and Cursor and Copilot rule files in the system prompt, with nested files attached to command output |
 | [`skills`](/reference/built-in-plugins/skills/) | No, enabled by default | Agent skills: the `skill` command, a slash command per skill, and the prompt index |
+| [`budgeting`](/reference/built-in-plugins/budgeting/) | No, enabled by default | Turns, requests, tokens, and cost limits that stop a session, the budget reminder, and `servo usage` |
 
 ## Loading and startup checks
 
-Plugins register in a fixed order: `core`, `headless`, `secrets`, `context`, `compaction`, `tui` when its feature is compiled in, `sandbox`, `context_files`, then `skills`. The composition root lists the plugins for the build.
+Plugins register in a fixed order: `core`, `headless`, `secrets`, `context`, `compaction`, `tui` when its feature is compiled in, `sandbox`, `context_files`, `skills`, then `budgeting`. The composition root lists the plugins for the build.
 A plugin's manifest priority orders its own contributions within a kind, such as
 prompt blocks or hooks at the same point. It does not reorder the plugin list.
 

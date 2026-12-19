@@ -57,6 +57,17 @@ somewhere other than where the process started. `project_trusted()` is the trust
 store's answer for the project root; register content from the project's own
 files only when it is true.
 
+`HostContext::pricing()` returns the `PriceTable` the user's config states, empty
+when it states none. Prices are user-only, so a project cannot add to it.
+`PriceTable::get(provider, model)` returns the model's `Pricing`, else the one
+stated for its provider, and `None` when neither exists, so a plugin can tell a
+free model (a `Pricing` of zero) from an unpriced one. `Pricing` holds
+`input_micros_per_mtok` and `output_micros_per_mtok`, whole micro-USD per million
+tokens. `Pricing::per_mtok(input_usd, output_usd)` builds one and returns a
+`PricingError` for a negative, non-finite, or too-large rate, and
+`cost_usd(input_tokens, output_tokens)` prices a reply. The table is taken when the
+plugin registers, so a plugin that keeps it sees a price change after `/reload`.
+
 ## Registry
 
 ```rust

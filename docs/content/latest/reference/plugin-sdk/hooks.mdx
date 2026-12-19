@@ -32,15 +32,19 @@ plugin id.
 | `ToolAfter` | `tool_after` | After a tool finishes; can replace output text. |
 
 `HookOutcome` is `Continue`, `Stop { reason }` (ends the turn with reason
-`stopped`), or `Deny { reason }` (refuses the tool call; the `tool.vetoed`
-event carries the plugin and reason).
+`stopped`; the `turn.finished` event names the plugin and reason in `stopped_by`),
+or `Deny { reason }` (refuses the tool call; the `tool.vetoed` event carries the
+plugin and reason).
 
 `SessionCtx` gives `session()` (the handle a command in the same session gets,
 when the host has one: `spawn`, `context`, `context_text`, and `edit_context`
 work from a hook; `ask` and the driving calls are refused), `warn(text)` (commits
 a `warning` event whose `code` is the plugin's id), `session_id()`, `cwd()`, `context_window()` (the context
 window of the model the session asks now, absent when
-`providers.<name>.models.<id>.context_window` is not set), `plugin()`, and
+`providers.<name>.models.<id>.context_window` is not set), `model()` (the
+`ModelRef` of the provider id and model id the session asks now, which is what a
+`PriceTable` is keyed by; absent until the host says, and it follows a `/model`
+switch), `plugin()`, and
 `with_state::<T, R>(|state| …)` for per-session plugin state keyed by plugin id
 and type. The closure is synchronous; do not await inside it.
 
