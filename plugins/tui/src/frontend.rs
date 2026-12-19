@@ -266,8 +266,9 @@ impl Interactive {
         // it is drained before the first frame; what follows arrives live.
         let mut stream = session.subscribe(Some(0)).await?;
         let mut app = App::new(model, History::load());
-        if let Some(info) = &info {
-            app.opened(&info.cwd);
+        match &info {
+            Some(info) => app.opened(&info.cwd),
+            None => app.rooted(),
         }
         app.commands = start.commands;
         app.transcript = start.transcript;
@@ -827,8 +828,9 @@ async fn switch(
     // and a fresh `History::load()` would drop it.
     let history = std::mem::replace(&mut shared.app().history, History::at(None)).carried();
     let mut app = App::new(model, history);
-    if let Some(info) = &info {
-        app.opened(&info.cwd);
+    match &info {
+        Some(info) => app.opened(&info.cwd),
+        None => app.rooted(),
     }
     apply_presentation(&mut app, manager, info.as_ref());
     app.replay(drain(&mut stream), &[]);

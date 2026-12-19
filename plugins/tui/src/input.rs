@@ -138,6 +138,13 @@ impl Input {
         self.cursor += text.len();
     }
 
+    /// Put `text` where `range` was, and the cursor after it: what taking a row
+    /// of the completion list does.
+    pub(crate) fn replace_range(&mut self, range: Range<usize>, text: &str) {
+        self.splice(range.start, range.end, text);
+        self.cursor = range.start + text.len();
+    }
+
     /// Paste `text` at the cursor.
     ///
     /// Line breaks are normalised, because a terminal sends a pasted one as `\r` or

@@ -11,6 +11,7 @@ mod ansi;
 mod app;
 mod commands;
 mod compose;
+mod files;
 mod frontend;
 mod highlight;
 mod history;

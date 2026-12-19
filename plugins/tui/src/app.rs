@@ -17,10 +17,11 @@ use servo_agent_sdk::{
     CommandLevel, Delivery, StreamItem, SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
 };
 use std::borrow::Cow;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::compose::ComposingCall;
+use crate::files::Index;
 use crate::history::History;
 use crate::input::Input;
 use crate::menu::{Candidate, Menu};
@@ -572,6 +573,10 @@ const GRANT_ITEMS: usize = 3;
 /// The most characters of the command the box shows.
 const COMMAND_CELLS: usize = 100;
 
+/// How old what was read of the workspace may be before a mention that opens reads
+/// it again. A file made a moment ago is offered by the next mention after this.
+const FILES_FRESH: Duration = Duration::from_secs(5);
+
 /// How long a box stands before `Enter` answers it. It arrives when the command
 /// says, not the reader, so a key already on its way must not approve anything.
 pub(crate) const SETTLE: Duration = Duration::from_millis(500);
@@ -781,23 +786,33 @@ pub(crate) struct App {
     pub(crate) expanded_group: Option<usize>,
     /// The commands a line can name, as the completion list offers them.
     pub(crate) candidates: Vec<Candidate>,
+    /// The files a mention can name, as the completion list offers them.
+    pub(crate) files: Index,
+    /// The directory the session runs in, which is where mentions are read from.
+    /// Empty until the session says, and while it is nothing is scanned.
+    pub(crate) workspace: PathBuf,
+    /// A scan of the workspace that has not finished, and when the last one did.
+    scan: Option<crate::files::Slot>,
+    scanned: Option<Instant>,
     /// The row the completion list is on, the first row it shows, and the edit of
-    /// the line the two were made on.
+    /// the line the two were made on and where in it the list is for.
     ///
     /// The rows themselves are read from the line every time the list is asked
     /// for, so what the field says and what the list offers cannot disagree. Where
     /// the pick is does belong to the field, because keys moved it; an edit is a
-    /// different line, and a different line opens at its own top.
-    walk: Option<(u64, usize, usize)>,
-    /// The edit of the line that escape closed the list on, while that line is
-    /// still the one in the field.
+    /// different line, and a different line opens at its own top. So does another
+    /// mention in the same line, which the cursor can move to without an edit.
+    walk: Option<(u64, usize, usize, usize)>,
+    /// The edit of the line that escape closed the list on, and where in the line
+    /// it was, while that line is still the one in the field.
     ///
     /// Closing the list is how a reader keeps the rows for the transcript while
     /// the command they want is spelled out, and it is closed for that spelling
     /// only: the next edit is another line, and the list opens on it again. Being
     /// an edit rather than a flag is what makes that true of a paste, a history
-    /// walk and a deletion alike, without any of them knowing about the list.
-    closed: Option<u64>,
+    /// walk and a deletion alike, without any of them knowing about the list. It is
+    /// closed for the one mention it was closed on, so the next one still offers.
+    closed: Option<(u64, usize)>,
     /// The list a command is asking the person to choose from, while it waits.
     pub(crate) picker: Option<crate::picker::Picker>,
     /// The question blocking the session from opening, while the surface waits.
@@ -890,6 +905,10 @@ impl App {
             transcript: TranscriptVerbosity::default(),
             expanded_group: None,
             candidates: Vec::new(),
+            files: Index::default(),
+            workspace: PathBuf::new(),
+            scan: None,
+            scanned: None,
             walk: None,
             closed: None,
             picker: None,
@@ -948,6 +967,63 @@ impl App {
         let path = Path::new(cwd);
         self.cwd = shorten(path);
         self.branch = branch_at(path);
+        // Another workspace has other files: what was read of the last one is not
+        // offered in this one while the scan of it runs.
+        if self.workspace != path {
+            self.workspace = path.to_path_buf();
+            self.files = Index::default();
+            self.scan = None;
+            self.scanned = None;
+        }
+    }
+
+    /// Take the directory the surface was started in for the workspace, for a
+    /// session that has not committed anything to say where it runs: it runs
+    /// where the surface was started, which is also what the title row shows.
+    pub(crate) fn rooted(&mut self) {
+        if self.workspace.as_os_str().is_empty() {
+            self.workspace = std::env::current_dir().unwrap_or_default();
+        }
+    }
+
+    /// Take the scan of the workspace if it has finished.
+    ///
+    /// Whether anything changed is whether the surface has a list on screen that
+    /// should be drawn again, which is only ever a list that was waiting.
+    fn collect_files(&mut self) -> bool {
+        let Some(slot) = &self.scan else {
+            return false;
+        };
+        let Some(index) = slot.lock().ok().and_then(|mut held| held.take()) else {
+            return false;
+        };
+        self.files = index;
+        self.scan = None;
+        self.scanned = Some(Instant::now());
+        true
+    }
+
+    /// Start reading the workspace when a mention is open and what was read is
+    /// missing or old.
+    ///
+    /// Reading is on its own thread and the old answer is offered until the new one
+    /// lands. It starts on a mention rather than on a session, so a session that
+    /// never names a file never walks one.
+    fn refresh_files(&mut self) {
+        if self.scan.is_some() || self.workspace.as_os_str().is_empty() {
+            return;
+        }
+        let text = self.input.text();
+        let open = !text.starts_with(['/', '!'])
+            && crate::menu::mention_at(text, self.input.cursor())
+                .is_some_and(|mention| self.input.typed_at(mention.range.start));
+        if !open || self.scanned.is_some_and(|at| at.elapsed() < FILES_FRESH) {
+            return;
+        }
+        if self.files.is_empty() {
+            self.files = Index::scanning();
+        }
+        self.scan = Some(crate::files::scan_in_background(self.workspace.clone()));
     }
 
     /// Move the clocks and the marks that turn inside the transcript.
@@ -958,6 +1034,7 @@ impl App {
     /// that turns every 120ms is as fast as a person reads a spinner, and a block
     /// built twice as often as it changes is a block built for nothing.
     pub(crate) fn spin(&mut self) {
+        self.collect_files();
         self.clock();
         if !self.status.busy() {
             return;
@@ -2333,7 +2410,9 @@ impl App {
         self.track_modifiers(&key);
         // Typing, moving the cursor, and paging change no block, so the transcript
         // the view keeps stays good: only the handlers that change one say so.
-        self.handle(key)
+        let action = self.handle(key);
+        self.refresh_files();
+        action
     }
 
     /// Whether Ctrl or Alt is down: the keys that turn `Enter` into the alternate
@@ -2436,15 +2515,24 @@ impl App {
     /// it here means the rows on the screen are the rows for the text on the
     /// screen, whichever path put the text there.
     pub(crate) fn list(&self) -> Option<Menu> {
-        // A pasted slash names no command: it is text, and offers nothing.
-        if self.closed == Some(self.input.edits()) || !self.input.typed_at(0) {
+        let menu = Menu::of(
+            &self.candidates,
+            &self.files,
+            self.input.text(),
+            self.input.cursor(),
+        )?;
+        let anchor = menu.range.start;
+        // A pasted slash or `@` names nothing: it is text, and offers nothing.
+        if !self.input.typed_at(anchor) || self.closed == Some((self.input.edits(), anchor)) {
             return None;
         }
         let (picked, first) = match self.walk {
-            Some((at, picked, first)) if at == self.input.edits() => (picked, first),
+            Some((at, from, picked, first)) if at == self.input.edits() && from == anchor => {
+                (picked, first)
+            }
             _ => (0, 0),
         };
-        Menu::of(&self.candidates, self.input.text()).map(|menu| menu.at(picked, first))
+        Some(menu.at(picked, first))
     }
 
     /// Move the list's pick one row, keeping the window around it.
@@ -2457,14 +2545,22 @@ impl App {
             first: menu.first,
         };
         window.step(menu.rows.len(), menu.height(), down);
-        self.walk = Some((self.input.edits(), window.picked, window.first));
+        self.walk = Some((
+            self.input.edits(),
+            menu.range.start,
+            window.picked,
+            window.first,
+        ));
     }
 
-    /// Take the row the list has picked, which is the name and the space its
-    /// arguments start after.
+    /// Take the row the list has picked: a command's name and the space its
+    /// arguments start after, or a path put where the mention was.
     fn complete(&mut self) {
-        if let Some(line) = self.list().as_ref().and_then(Menu::completed) {
-            self.input.replace(line);
+        let done = self
+            .list()
+            .and_then(|menu| menu.completed(self.input.text()));
+        if let Some(done) = done {
+            self.input.replace_range(done.range, &done.text);
         }
     }
 
@@ -2495,7 +2591,9 @@ impl App {
                 Action::None
             }
             KeyCode::Esc if open => {
-                self.closed = Some(self.input.edits());
+                self.closed = self
+                    .list()
+                    .map(|menu| (self.input.edits(), menu.range.start));
                 Action::None
             }
             // Only an unmodified `Enter` takes a row. `Shift+Enter` and
@@ -5541,6 +5639,7 @@ last line\n",
                 name: (*name).to_owned(),
                 summary: String::new(),
                 aliases: Vec::new(),
+                ..Candidate::default()
             })
             .collect();
         app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
@@ -5593,6 +5692,7 @@ last line\n",
                 name: (*name).to_owned(),
                 summary: String::new(),
                 aliases: Vec::new(),
+                ..Candidate::default()
             })
             .collect();
         app.settle(crate::view::Settled {
@@ -5638,11 +5738,13 @@ last line\n",
                 name: "quit".to_owned(),
                 summary: String::new(),
                 aliases: vec!["exit".to_owned()],
+                ..Candidate::default()
             },
             Candidate {
                 name: "model".to_owned(),
                 summary: String::new(),
                 aliases: Vec::new(),
+                ..Candidate::default()
             },
             // A longer name that the first row also matches: the row order must
             // not decide what `Enter` does with `/model`.
@@ -5650,6 +5752,7 @@ last line\n",
                 name: "model-set".to_owned(),
                 summary: String::new(),
                 aliases: Vec::new(),
+                ..Candidate::default()
             },
         ];
         for ch in ['/', 'e', 'x', 'i', 't'] {
@@ -5675,6 +5778,7 @@ last line\n",
             name: "help".to_owned(),
             summary: String::new(),
             aliases: Vec::new(),
+            ..Candidate::default()
         }];
         for ch in ['/', 'h', 'e'] {
             app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
@@ -5724,6 +5828,7 @@ last line\n",
                 name: (*name).to_owned(),
                 summary: String::new(),
                 aliases: Vec::new(),
+                ..Candidate::default()
             })
             .collect();
         app
@@ -5846,6 +5951,190 @@ last line\n",
         assert!(app.approval.is_none());
         app.paste("after");
         assert_eq!(app.input.text(), "after", "and the field takes it again");
+    }
+
+    fn mentions() -> App {
+        let mut app = app();
+        app.files = crate::files::Index::new(
+            [
+                ("README.md", false),
+                ("src", true),
+                ("src/main.rs", false),
+                ("src/menu.rs", false),
+            ]
+            .map(|(path, dir)| (path.to_owned(), dir)),
+        );
+        app
+    }
+
+    /// An `@` anywhere in the line opens the files, a directory is walked into
+    /// with the same key that finishes a file, and a finished file closes the list.
+    #[test]
+    fn a_mention_opens_the_files_and_tab_walks_into_a_directory() {
+        let mut app = mentions();
+        chars(&mut app, "read @sr");
+        assert_eq!(
+            app.list().map(|menu| menu.source),
+            Some(crate::menu::Source::Files)
+        );
+        assert_eq!(
+            named(&app).as_deref(),
+            Some(
+                &[
+                    "src/".to_owned(),
+                    "src/main.rs".to_owned(),
+                    "src/menu.rs".to_owned()
+                ][..]
+            ),
+            "the directory first: it is the shallowest path that begins with what was typed"
+        );
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.input.text(), "read @src/");
+        assert_eq!(
+            named(&app).as_deref(),
+            Some(&["src/main.rs".to_owned(), "src/menu.rs".to_owned()][..]),
+            "inside the directory it is the list that goes on"
+        );
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.input.text(), "read @src/menu.rs ");
+        assert!(
+            app.list().is_none(),
+            "a finished file has nothing left to offer"
+        );
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send("read @src/menu.rs ".to_owned()),
+            "and Enter sends the line"
+        );
+    }
+
+    /// The cursor decides which mention the list is for, with no edit to say so, and
+    /// Escape closes the list for the one it was on.
+    #[test]
+    fn the_list_follows_the_cursor_between_mentions() {
+        let mut app = mentions();
+        chars(&mut app, "see @sr and @RE");
+        assert_eq!(named(&app).as_deref(), Some(&["README.md".to_owned()][..]));
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(named(&app), None, "closed on the mention it was on");
+        for _ in 0..8 {
+            key(&mut app, KeyCode::Left);
+        }
+        assert_eq!(
+            named(&app).map(|rows| rows.len()),
+            Some(3),
+            "the other mention is not the one that was closed"
+        );
+        key(&mut app, KeyCode::Right);
+        key(&mut app, KeyCode::Right);
+        assert_eq!(
+            named(&app),
+            None,
+            "between the two there is nothing to name"
+        );
+        key(&mut app, KeyCode::Home);
+        assert_eq!(named(&app), None, "nor before the first");
+        chars(&mut app, "x");
+        assert_eq!(named(&app), None, "the first word is not a mention");
+        app.input.clear();
+        chars(&mut app, "@");
+        assert_eq!(
+            named(&app).as_deref(),
+            Some(
+                &[
+                    "README.md".to_owned(),
+                    "src/".to_owned(),
+                    "src/main.rs".to_owned(),
+                    "src/menu.rs".to_owned()
+                ][..]
+            ),
+            "a bare `@` offers the top of the workspace first"
+        );
+    }
+
+    /// Only a typed `@` is a mention, and a line that is a command or a shell line
+    /// is not read for them.
+    #[test]
+    fn a_pasted_at_and_a_command_line_offer_no_files() {
+        let mut app = mentions();
+        app.paste("@sr");
+        assert_eq!(named(&app), None, "a pasted mention is text");
+        app.input.clear();
+        chars(&mut app, "/model @sr");
+        assert_eq!(named(&app), None, "a command's arguments are its own");
+        app.input.clear();
+        chars(&mut app, "!ls @sr");
+        assert_eq!(named(&app), None, "a shell line is not read for mentions");
+        app.input.clear();
+        chars(&mut app, "@zzz");
+        assert_eq!(
+            named(&app).as_deref(),
+            Some(&[][..0]),
+            "a path nothing matches says so, and Enter still sends it"
+        );
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send("@zzz".to_owned())
+        );
+    }
+
+    /// The workspace is read when a mention opens and not before, on its own thread,
+    /// and the list says it is reading until the answer lands.
+    #[test]
+    fn a_mention_reads_the_workspace_and_the_list_waits_for_it() {
+        let root = tempfile::tempdir().expect("a workspace");
+        std::fs::write(root.path().join("notes.txt"), "").expect("a file");
+        let mut app = app();
+        app.opened(&root.path().display().to_string());
+
+        chars(&mut app, "no mention yet ");
+        assert!(app.scan.is_none(), "words that name nothing read nothing");
+        chars(&mut app, "@no");
+        assert!(app.scan.is_some(), "a mention starts the read");
+        let menu = app.list().expect("the mention's list is open");
+        assert!(
+            menu.rows.is_empty() && menu.scanning,
+            "and says it is waiting"
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !app.collect_files() {
+            assert!(Instant::now() < deadline, "the scan never finished");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(named(&app).as_deref(), Some(&["notes.txt".to_owned()][..]));
+        assert!(app.scan.is_none());
+
+        // What was read a moment ago is offered again without reading it again, and
+        // the next mention after it has gone stale reads again.
+        chars(&mut app, " @n");
+        assert!(app.scan.is_none(), "fresh enough");
+        app.scanned = Some(Instant::now() - FILES_FRESH);
+        chars(&mut app, "o");
+        assert!(app.scan.is_some(), "stale, so it reads again");
+    }
+
+    /// A line that names no file reads none: a command, a shell line, a paste, and
+    /// a session that has not said where it runs.
+    #[test]
+    fn only_a_typed_mention_in_a_workspace_reads_it() {
+        let root = tempfile::tempdir().expect("a workspace");
+        let mut app = app();
+        chars(&mut app, "@no");
+        assert!(app.scan.is_none(), "no workspace, nothing to read");
+
+        app.opened(&root.path().display().to_string());
+        app.input.clear();
+        chars(&mut app, "/model @no");
+        assert!(app.scan.is_none(), "a command's arguments");
+        app.input.clear();
+        chars(&mut app, "!ls @no");
+        assert!(app.scan.is_none(), "a shell line");
+        app.input.clear();
+        app.paste("@no");
+        key(&mut app, KeyCode::Right);
+        assert!(app.scan.is_none(), "a pasted mention");
     }
 
     /// A line that names nothing keeps its hint, and does not take the keys a

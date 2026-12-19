@@ -24,7 +24,7 @@ use servo_agent_sdk::{
 
 use crate::app::{App, Block};
 use crate::frontend::TICK;
-use crate::menu::Candidate;
+use crate::menu::{Candidate, Kind};
 use crate::picker::{self, Picker};
 use crate::terminal::Screen;
 use crate::view::{self, View};
@@ -540,6 +540,7 @@ pub(crate) fn candidates(commands: &[Arc<dyn SlashCommand>]) -> Vec<Candidate> {
                 .iter()
                 .map(|alias| (*alias).to_owned())
                 .collect(),
+            kind: Kind::Command,
         })
         .collect()
 }

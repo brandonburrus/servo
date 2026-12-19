@@ -4332,6 +4332,30 @@ mod tests {
         assert_eq!(mark(waiting), Some(hue(Role::Queued)));
     }
 
+    /// The list a mention opens is the same box with its own name on its top edge:
+    /// the rows are paths with the typed part bold, and a directory ends in a slash.
+    #[test]
+    fn a_mention_lists_the_files_under_its_own_name() {
+        let files = crate::files::Index::new(
+            [
+                ("README.md", false),
+                ("src", true),
+                ("src/main.rs", false),
+                ("src/menu.rs", false),
+            ]
+            .map(|(path, dir)| (path.to_owned(), dir)),
+        );
+        let mut open = view(&[], &Status::Idle);
+        open.prompt = "look at @src/m";
+        open.cursor = open.prompt.len();
+        let menu = Menu::of(&[], &files, open.prompt, open.cursor).expect("a mention is open");
+        open.menu = Some(menu);
+        let drawn = drawn_at(&open, 80, 16);
+        assert!(drawn.contains("╭─ Files ─"), "{drawn}");
+        assert!(drawn.contains("@src/main.rs"), "{drawn}");
+        insta::assert_snapshot!(drawn);
+    }
+
     /// The list the field opens on a slash is part of the field: its own top edge
     /// is the only rounded one left, and the field's is replaced by the seam they
     /// meet on, so the two rows read as one box that grew upwards.
@@ -4347,12 +4371,14 @@ mod tests {
             name: (*name).to_owned(),
             summary: (*summary).to_owned(),
             aliases: Vec::new(),
+            ..crate::menu::Candidate::default()
         })
         .collect();
         let mut open = view(&[], &Status::Idle);
         open.prompt = "/";
         open.cursor = 1;
-        let menu = Menu::of(&candidates, open.prompt).expect("a command is being named");
+        let menu = Menu::of(&candidates, &crate::files::Index::default(), open.prompt, 1)
+            .expect("a command is being named");
         let height = menu.height();
         open.menu = Some(menu);
         let drawn = drawn_at(&open, 80, 16);
@@ -4368,8 +4394,14 @@ mod tests {
             "the field's top edge is the seam, not a second rounded corner"
         );
         assert!(
-            lines[top + 1 + height] == lines[top].replacen('╭', "├", 1).replacen('╮', "┤", 1),
-            "the seam is the same edge, drawn as the boundary it became"
+            lines[top + 1 + height] == format!("├{}┤", "─".repeat(78)),
+            "the seam is the box's edge, drawn as the boundary it became and without the \
+             name the list's own top edge carries"
+        );
+        assert!(
+            lines[top].starts_with("╭─ Commands and skills ─"),
+            "the top edge says where the rows come from: {}",
+            lines[top]
         );
     }
 

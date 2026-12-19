@@ -2815,3 +2815,37 @@ fn a_pasted_path_is_a_turn_and_a_large_paste_is_sent_whole() {
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
+
+/// One list finishes both kinds of thing a line can be naming, and its top edge
+/// says which it is offering: a mention completes to a path, and a directory is
+/// walked into with the same key that finishes a file.
+#[test]
+fn one_list_completes_files_and_commands_and_names_where_its_rows_come_from() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    std::fs::create_dir_all(scratch.path().join("src")).expect("a directory");
+    std::fs::write(scratch.path().join("src/main.rs"), "fn main() {}\n").expect("a file");
+    std::fs::write(scratch.path().join("README.md"), "# readme\n").expect("a file");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("look at @sr");
+    surface.wait_for("\u{2500} Files \u{2500}");
+    surface.wait_for("@src/main.rs");
+    surface.type_at("\t");
+    surface.wait_for("look at @src/");
+    surface.type_at("\u{1b}[B\t");
+    surface.wait_for("look at @src/main.rs ");
+    surface.wait_until_gone("\u{2500} Files \u{2500}");
+
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("look at @src/main.rs");
+    surface.type_at("/he");
+    surface.wait_for("Commands and skills");
+    surface.wait_for("/help");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+
+    surface.type_at("\u{3}");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}

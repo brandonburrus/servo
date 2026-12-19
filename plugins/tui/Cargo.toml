@@ -18,6 +18,7 @@ servo-agent-sdk.workspace = true
 async-trait.workspace = true
 crossterm.workspace = true
 futures.workspace = true
+ignore.workspace = true
 pulldown-cmark.workspace = true
 ratatui.workspace = true
 serde_json.workspace = true
@@ -30,6 +31,7 @@ unicode-width.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true
