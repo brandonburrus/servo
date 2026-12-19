@@ -727,8 +727,15 @@ fn inspection_page(inspection: &Inspection) -> Page {
         })
         .collect();
     let count = rows.len();
+    // A problem with the log is on the page's edge as well as in every detail, so a
+    // person who reads the table and never opens a row is still told.
+    let problem = if inspection.unread.is_some() {
+        " · log problem"
+    } else {
+        ""
+    };
     let title = format!(
-        "Session · {count} {}",
+        "Session · {count} {}{problem}",
         if count == 1 { "message" } else { "messages" }
     );
     Page::table(
@@ -754,10 +761,7 @@ fn commands_cell(commands: &[String]) -> String {
 fn records_text(message: &InspectedMessage, unread: Option<&str>) -> String {
     let mut text = String::new();
     if let Some(why) = unread {
-        let _ = write!(
-            text,
-            "The records could not be read from the log: {why}\n\n"
-        );
+        let _ = write!(text, "Problem with the log: {why}\n\n");
     }
     let records: Vec<String> = message
         .records
@@ -2603,22 +2607,22 @@ mod tests {
         );
     }
 
-    /// A log that could not be read is said at the top of every detail, so the missing
-    /// lines are not mistaken for lines that were never written.
+    /// A problem with the log is on the page's edge and at the top of every detail, so the
+    /// missing lines are not mistaken for lines that were never written.
     #[test]
     fn a_log_that_could_not_be_read_says_why_above_the_records() {
         let mut unread = inspection();
         unread.unread = Some("this session keeps no log on disk".to_owned());
         let page = inspection_page(&unread);
+        assert_eq!(page.title, "Session · 3 messages · log problem");
         let servo_agent_sdk::PageContent::Table { rows, .. } = page.content else {
             panic!("the inspection is a table");
         };
         for row in &rows {
             let detail = row.detail.as_deref().expect("a detail");
             assert!(
-                detail.starts_with(
-                    "The records could not be read from the log: this session keeps no log on disk\n\nseq "
-                ),
+                detail
+                    .starts_with("Problem with the log: this session keeps no log on disk\n\nseq "),
                 "{detail}"
             );
         }

@@ -258,7 +258,9 @@ it answers while a turn runs and never reflects a hook that rewrote one request'
 `bytes` and estimated `tokens`, the `seq` and `kind` of the record it was written from,
 the `commands` it ran, and the `records` about it (`StoredRecord` with `seq`, `kind`, and
 the log's own line in `json`, which is `None` for a record the log has no line for). When
-the log on disk cannot be read, `unread` says why and every `json` is `None`. It is built
+something is wrong with the log on disk, `unread` says what: if it could not be read
+every `json` is `None`, and if only some of its lines are not records the others are
+still given. It is built
 from the committed events, so it answers while a turn runs. `PromptReport`, `PromptSize`,
 `Inspection`, `InspectedMessage`, `StoredRecord`, `Page`, `PageContent`, and `PageRow` are
 `#[non_exhaustive]`: build them with their constructors, so a field added later does not

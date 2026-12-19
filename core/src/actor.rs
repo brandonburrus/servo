@@ -1549,6 +1549,55 @@ mod tests {
         assert_eq!(driven.system_prompt().await.expect("published"), report);
     }
 
+    /// A frontend inspects the session from the events its fanout holds, so it answers
+    /// while a turn is running, without going through the mailbox the turn is holding.
+    #[tokio::test]
+    async fn a_frontend_inspects_the_session_while_a_turn_runs() {
+        use servo_agent_sdk::{ContentPart, Event, EventPayload, MsgId};
+        let history = vec![Event::committed(
+            1,
+            "2026-12-09T10:00:00.000Z",
+            EventPayload::UserMessage {
+                msg_id: MsgId::from("msg_1"),
+                content: vec![ContentPart::Text {
+                    text: "go".to_owned(),
+                }],
+                steered: false,
+            },
+        )];
+        let (calls, _mailbox) = mpsc::unbounded_channel();
+        let idle = Idle::default();
+        idle.begin();
+        let driven = Driven {
+            hosted: crate::child::CurrentSession::handle(
+                crate::child::Hosting::new(
+                    SessionId::from("01J0000000000000000000000A"),
+                    0,
+                    "/work",
+                ),
+                Arc::new(NoChildren),
+                crate::events::Emitter::new(Arc::new(DiscardEvents)),
+                crate::child::Children::new(),
+            ),
+            calls,
+            fanout: Fanout::new(Arc::new(DiscardEvents), Arc::new(DiscardEvents), 8, history),
+            idle: Arc::new(idle),
+            approvals: Arc::default(),
+        };
+
+        let inspection = driven
+            .inspect()
+            .await
+            .expect("a driven session is inspected");
+        assert_eq!(inspection.messages.len(), 1);
+        assert_eq!(inspection.messages[0].id, MsgId::from("msg_1"));
+        assert_eq!(
+            inspection.unread.as_deref(),
+            Some("this session keeps no log on disk"),
+            "a fanout over no file says so"
+        );
+    }
+
     /// A name is a record, not a turn: it is committed through the hosted handle
     /// while a turn is running, and never queued behind it in the mailbox.
     #[tokio::test]

@@ -647,13 +647,18 @@ at the size of the band, so the two read as one kind of object.
   `Esc` returns to the table with the cursor on the row it left.
 - **Text is drawn exactly as given.** It is wrapped to the page, at the last space
   that fits or at the edge when a token has none, and never cut; blank lines stay;
-  a tab is four spaces. It is not Markdown, because what a record says is what the
+  a tab is four spaces. A line is measured as the renderer measures it, a symbol with
+  its variation selector as one piece, so a line never runs past the edge. It is not Markdown, because what a record says is what the
   reader is there for. A page rewraps when the terminal resizes, and a scroll that
   was valid at the old width is pulled back inside the new text.
-- **A character a terminal would act on is spelled, not sent.** An escape, the other
-  control characters, and the bidirectional overrides are drawn as `\u{1b}` where
-  they stand, in cells and details alike, so a record that came from a model or a
-  command can neither move the cursor nor reorder what is being read.
+- **A character a terminal would act on, or that draws as nothing, is spelled, not
+  sent.** An escape and the other control characters, the bidirectional marks and
+  overrides, zero-width and word-joining characters, tag characters, the byte-order mark,
+  soft hyphens, and the line and paragraph separators are drawn as `\u{1b}` where they
+  stand, in cells, headings and details alike, so a record that came from a model or a
+  command can neither move the cursor, reorder what is being read, nor hide text from
+  the reader. The zero-width joiner is the one exception: an emoji sequence is made
+  with it.
 - **It never reaches the model or the log.** A page is looked at and left.
 
 ### `/help` listing
