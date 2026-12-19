@@ -93,6 +93,6 @@ pub use secrets::{
 };
 pub use session::{
     ApprovalReport, ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, Delivery, EventStream, ModelInfo,
-    ModelRole, ReasoningInfo, ReloadReport, ReplyEnd, SessionHandle, Spawned, StreamItem,
-    TurnOutcome,
+    ModelRole, PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionHandle,
+    Spawned, StreamItem, TurnOutcome,
 };

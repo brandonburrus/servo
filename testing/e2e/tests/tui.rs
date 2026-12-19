@@ -1268,6 +1268,49 @@ fn the_surface_refuses_to_disable_the_store_holding_the_provider_key() {
     );
 }
 
+/// `/system-prompt` opens the prompt the model reads as a page over the surface, with
+/// what each part costs, and closing it gives the surface back. A page is looked at:
+/// it spends no turn and the conversation is as it was.
+#[test]
+fn system_prompt_opens_a_page_the_person_reads_and_closes() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/system-prompt\r");
+    surface.wait_for("Contributions");
+    // The sizes come first, then the prompt exactly as the model reads it, from the
+    // base contribution to the closing line.
+    surface.wait_for("core.base");
+    surface.wait_for("The prompt, exactly as the model reads it");
+    surface.wait_for("You are servo, a helpful coding agent.");
+    surface.wait_for("Esc Close");
+    assert!(
+        !surface.screen.text().contains(SETTLED),
+        "the page holds the keys while it is up:\n{}",
+        surface.screen.text()
+    );
+
+    // The page is longer than a 24-row screen, so it scrolls to the closing line.
+    surface.type_at("\u{1b}[F");
+    surface.wait_for("When the task is complete, reply with an overview summary");
+
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
+    surface.wait_until_gone("The prompt, exactly as the model reads it");
+    assert_eq!(mock.received(), 0, "a page spends no turn");
+
+    // The command can be run again: the surface is the one it was before.
+    surface.type_at("/system-prompt\r");
+    surface.wait_for("Contributions");
+    surface.type_at("\u{3}");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// `/help` is answered from the registry, so what it lists is what can be typed —
 /// including the commands other plugins contributed.
 #[test]

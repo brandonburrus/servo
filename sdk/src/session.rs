@@ -391,6 +391,76 @@ pub trait SessionHandle: Send + Sync {
             "this session cannot be reloaded from this handle".to_owned(),
         ))
     }
+
+    /// The system prompt the session runs with, as the model reads it, and what each
+    /// part of it costs.
+    ///
+    /// It is what the session published when it started and each time a reload
+    /// rebuilt it, so it never waits for a turn that is running and it is the prompt
+    /// the next request carries. A hook that rewrites a request's prompt changes what
+    /// that request sent and not what is reported here: `servo session inspect
+    /// request` shows what was sent. A handle that cannot say answers with an error.
+    async fn system_prompt(&self) -> Result<PromptReport> {
+        Err(crate::Error::Other(
+            "this session handle cannot report its system prompt".to_owned(),
+        ))
+    }
+}
+
+/// What one named part of the prompt, or of the tool schema, costs.
+///
+/// Built with [`PromptSize::new`]: the struct is `#[non_exhaustive]` so that a field
+/// added later does not stop a frontend from compiling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PromptSize {
+    /// What the part is: a contribution id such as `core.base`, or a tool's name.
+    pub id: String,
+    /// Bytes of rendered text, or of the tool's JSON.
+    pub bytes: usize,
+    /// The estimated tokens for those bytes. An estimate, not a tokenizer's count.
+    pub tokens: u64,
+}
+
+impl PromptSize {
+    /// A part called `id` that takes `bytes`, estimated at `tokens`.
+    #[must_use]
+    pub fn new(id: impl Into<String>, bytes: usize, tokens: u64) -> Self {
+        Self {
+            id: id.into(),
+            bytes,
+            tokens,
+        }
+    }
+}
+
+/// A session's system prompt and what it costs, for [`SessionHandle::system_prompt`].
+///
+/// The struct is `#[non_exhaustive]` so that a field added later does not stop a
+/// frontend from compiling; the session builds one from `Default` and fills it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PromptReport {
+    /// The exact text sent as the system message, after redaction.
+    pub text: String,
+    /// One entry per contribution in the order they render. `core.index` is the
+    /// command index the model reads, and `core.base` is the part every session pays.
+    /// A secret redacted from the prompt does not change what these measured.
+    pub contributions: Vec<PromptSize>,
+    /// One entry per tool definition sent beside the prompt. Empty for a session
+    /// that was started without tools.
+    pub tools: Vec<PromptSize>,
+    /// The estimated size of the whole prompt, tools not included.
+    pub total_tokens: u64,
+    /// The estimated size of the base contribution.
+    pub base_tokens: u64,
+    /// What the base contribution is held to.
+    pub base_budget_tokens: u64,
+    /// The `budgets.system_prompt_warn_limit` the prompt is measured against.
+    pub system_prompt_warn_limit: u64,
+    /// What a person is told when the prompt is over that limit, and `None` when it
+    /// is not.
+    pub warning: Option<String>,
 }
 
 /// What an explicit session reload refreshed.

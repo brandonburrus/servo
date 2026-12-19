@@ -15,8 +15,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    ChildKind, ContextEdit, ContextInfo, EventPayload, Message, MsgId, SessionId, SessionSnapshot,
-    TurnId, TurnReason,
+    ChildKind, ContextEdit, ContextInfo, EventPayload, Message, MsgId, PromptReport, SessionId,
+    SessionSnapshot, TurnId, TurnReason,
 };
 use servo_agent_sdk::{
     ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo, ReasoningInfo, ReplyEnd,
@@ -322,7 +322,8 @@ impl ReasoningSelector {
     }
 }
 
-/// What a session says about its context, for the handle a command runs with.
+/// What a session says about its context and its prompt, for the handle a command
+/// runs with and the one a frontend shows.
 ///
 /// The session that owns the transcript is blocked on the command while it runs,
 /// so the command cannot ask it: the session publishes into this cell instead,
@@ -334,6 +335,9 @@ pub struct SharedContext(Arc<Published>);
 #[derive(Debug, Default)]
 struct Published {
     info: Mutex<ContextInfo>,
+    /// The prompt the next request carries and what it costs, set when the session
+    /// starts and each time a reload rebuilds it. `None` until the session has one.
+    prompt: Mutex<Option<PromptReport>>,
     /// A copy of the session's transcript, kept so a plugin can read the messages
     /// it is about to summarize. It only ever grows by what the session appended.
     transcript: Mutex<Vec<(MsgId, Message)>>,
@@ -353,6 +357,25 @@ impl SharedContext {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// The prompt the session last published, or `None` before it has.
+    #[must_use]
+    pub fn prompt(&self) -> Option<PromptReport> {
+        self.0
+            .prompt
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Publish the prompt as the next request carries it.
+    pub fn set_prompt(&self, report: PromptReport) {
+        *self
+            .0
+            .prompt
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(report);
     }
 
     /// Publish the context as it stands now.
@@ -773,6 +796,14 @@ impl SessionHandle for CurrentSession {
 
     async fn context_text(&self, ids: &[MsgId]) -> Result<String> {
         self.lineage.hosting.context.read(ids)
+    }
+
+    // Read from what the session published, like the context: the prompt is the
+    // session's to change and a command or a frontend only looks at it.
+    async fn system_prompt(&self) -> Result<PromptReport> {
+        self.lineage.hosting.context.prompt().ok_or_else(|| {
+            Error::Other("the session has not published its system prompt".to_owned())
+        })
     }
 
     async fn edit_context(&self, edit: ContextEdit) -> Result<()> {

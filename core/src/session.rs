@@ -19,9 +19,9 @@ use servo_agent_sdk::{
 };
 use servo_agent_sdk::{
     BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint,
-    Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, ReapOutcome, ReasoningEffort,
-    ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, StoppedBy, ToolCall, ToolCallDelta,
-    ToolDefinition, TurnId, TurnReason, Usage,
+    Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, PromptReport, PromptSize,
+    ReapOutcome, ReasoningEffort, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex,
+    StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, TurnId, TurnReason, Usage,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -37,7 +37,7 @@ use crate::fold::{fold, tool_result_text};
 use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, Verdict};
 use crate::plugins::{RedactionBoundary, RedactionPass};
-use crate::prompt::Prompt;
+use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{Outcome, OutputTap, Shell, ShellCall, Stop};
 use crate::steer::Steering;
@@ -1001,6 +1001,7 @@ impl Session {
     /// refusal so the conversation stays valid.
     pub fn disable_tools(&mut self) {
         self.tools_disabled = true;
+        self.publish_prompt();
     }
 
     /// Whether the last turn's final reply stopped at the output token limit.
@@ -1019,6 +1020,50 @@ impl Session {
     pub fn share_context(&mut self, shared: &SharedContext) {
         self.context_share = Some(shared.clone());
         self.sync_context();
+        self.publish_prompt();
+    }
+
+    /// Publish the prompt the next request carries and what it costs, for a surface
+    /// that shows it. Called when the cell is shared and whenever the prompt or the
+    /// tools it travels with change, because the cell is read while a turn runs and
+    /// the session cannot be asked then.
+    fn publish_prompt(&self) {
+        let Some(shared) = &self.context_share else {
+            return;
+        };
+        let tools: Vec<PromptSize> = self
+            .request_tools()
+            .iter()
+            .map(|tool| {
+                let bytes = serde_json::to_vec(tool).map_or(0, |json| json.len());
+                PromptSize::new(tool.function.name.clone(), bytes, estimate_tokens(bytes))
+            })
+            .collect();
+        let mut report = PromptReport::default();
+        report.text = self.prompt.text().to_owned();
+        report.contributions = self
+            .prompt
+            .sizes()
+            .iter()
+            .map(|size| PromptSize::new(size.id.clone(), size.bytes, size.tokens))
+            .collect();
+        report.tools = tools;
+        report.total_tokens = self.prompt.total_tokens();
+        report.base_tokens = self.prompt.base_tokens();
+        report.base_budget_tokens = BASE_PROMPT_MAX_TOKENS;
+        report.system_prompt_warn_limit = self.prompt.system_prompt_warn_limit();
+        report.warning = self.prompt.budget_warning();
+        shared.set_prompt(report);
+    }
+
+    /// The tool definitions a request carries before a hook has had its say: the
+    /// `bash` tool, or none for a session started without tools.
+    fn request_tools(&self) -> Vec<ToolDefinition> {
+        if self.tools_disabled {
+            Vec::new()
+        } else {
+            ToolDefinition::bash()
+        }
     }
 
     /// Tell the hooks the model's window and publish the context a command can
@@ -1489,6 +1534,7 @@ impl Session {
         self.settings.reasoning_effort = retained;
         self.identity.seal(self.identity_records());
         self.sync_reasoning();
+        self.publish_prompt();
         if let Some(on_commit) = refresh.on_commit {
             on_commit();
         }
@@ -2108,11 +2154,7 @@ impl Session {
         let mut request = ModelRequest {
             system_prompt: self.prompt.text().to_owned(),
             messages: self.context_policy.view(&snapshot),
-            tools: if self.tools_disabled {
-                Vec::new()
-            } else {
-                ToolDefinition::bash()
-            },
+            tools: self.request_tools(),
             params: self.settings.params.clone(),
             reasoning_effort: self.effective_effort().cloned(),
             cache_markers: self.settings.reasoning.caching == CacheMode::Markers,
@@ -9810,6 +9852,163 @@ mod tests {
             })
             .is_empty()
         );
+    }
+
+    /// A session on a prompt of `text`, with its cell shared and nothing run yet.
+    fn sharing(cwd: &Path, text: &str) -> (Session, super::SharedContext) {
+        let mut session = Session::start(
+            settings(cwd),
+            reload_prompt(text),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
+            Emitter::new(Arc::new(Keeps::default())),
+        );
+        let shared = super::SharedContext::default();
+        session.share_context(&shared);
+        (session, shared)
+    }
+
+    /// The prompt the next request carries is published with the sizes it measured,
+    /// so a surface can show it without asking a session that may be mid-turn.
+    #[tokio::test]
+    async fn a_session_publishes_the_prompt_it_runs_with_and_what_each_part_costs() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let (session, shared) = sharing(cwd.path(), "You are servo.");
+        let report = shared.prompt().expect("the prompt is published");
+        assert_eq!(report.text, "You are servo.");
+        let measured: Vec<_> = session
+            .prompt()
+            .sizes()
+            .iter()
+            .map(|size| (size.id.clone(), size.bytes, size.tokens))
+            .collect();
+        let published: Vec<_> = report
+            .contributions
+            .iter()
+            .map(|size| (size.id.clone(), size.bytes, size.tokens))
+            .collect();
+        assert_eq!(published, measured);
+        assert!(!published.is_empty(), "the prompt has a base to measure");
+        assert_eq!(
+            report.total_tokens,
+            super::estimate_tokens("You are servo.".len())
+        );
+        assert_eq!(report.base_tokens, session.prompt().base_tokens());
+        assert_eq!(report.base_budget_tokens, super::BASE_PROMPT_MAX_TOKENS);
+        assert_eq!(report.system_prompt_warn_limit, SYSTEM_PROMPT_WARN_LIMIT);
+        assert_eq!(report.warning, None);
+        let bash = servo_agent_sdk::ToolDefinition::bash();
+        let bytes = serde_json::to_vec(&bash[0])
+            .expect("a tool serializes")
+            .len();
+        let tools: Vec<_> = report
+            .tools
+            .iter()
+            .map(|tool| (tool.id.as_str(), tool.bytes, tool.tokens))
+            .collect();
+        assert_eq!(
+            tools,
+            [(
+                servo_agent_sdk::BASH_TOOL_NAME,
+                bytes,
+                super::estimate_tokens(bytes)
+            )]
+        );
+    }
+
+    /// Nothing is published until a cell is shared, and the cell reports that it has
+    /// nothing rather than a prompt of no text.
+    #[tokio::test]
+    async fn a_cell_with_no_session_behind_it_has_no_prompt() {
+        let shared = super::SharedContext::default();
+        assert_eq!(shared.prompt(), None);
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(Keeps::default())),
+        );
+        assert_eq!(session.prompt().text(), "before");
+        assert_eq!(shared.prompt(), None, "a cell the session never saw");
+    }
+
+    /// A prompt over the warn limit publishes the warning a person is told at start.
+    #[tokio::test]
+    async fn a_prompt_over_the_warn_limit_publishes_its_warning() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let mut session = Session::start(
+            settings(cwd.path()),
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_agent_sdk::Contributions::default(),
+                &[],
+                1,
+            )
+            .with_text("a prompt well over one token"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(Keeps::default())),
+        );
+        let shared = super::SharedContext::default();
+        session.share_context(&shared);
+        let report = shared.prompt().expect("the prompt is published");
+        assert_eq!(report.system_prompt_warn_limit, 1);
+        let warning = report.warning.expect("the prompt is over its limit");
+        assert!(
+            warning.contains("budgets.system_prompt_warn_limit"),
+            "{warning}"
+        );
+        assert_eq!(Some(warning), session.prompt().budget_warning());
+    }
+
+    /// A session started without tools sends the prompt alone, so it reports no tool
+    /// schema, including when the tools were turned off after the cell was shared.
+    #[tokio::test]
+    async fn a_session_without_tools_publishes_no_tool_schema() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let (mut session, shared) = sharing(cwd.path(), "before");
+        assert_eq!(shared.prompt().expect("published").tools.len(), 1);
+        session.disable_tools();
+        let report = shared.prompt().expect("published again");
+        assert!(report.tools.is_empty(), "{:?}", report.tools);
+        assert_eq!(report.text, "before");
+    }
+
+    /// A reload that rebuilt the prompt publishes the rebuilt one, because the cell is
+    /// what a surface reads and the session it describes has moved on.
+    #[tokio::test]
+    async fn a_reload_publishes_the_prompt_it_rebuilt() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let (mut session, shared) = sharing(cwd.path(), "before");
+        let path = cwd.path().to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            Ok(refresh(&path, reload_prompt("after the reload")))
+        })));
+        session.reload().await.expect("the reload succeeds");
+        let report = shared.prompt().expect("published");
+        assert_eq!(report.text, "after the reload");
+        assert_eq!(report.total_tokens, session.prompt().total_tokens());
+    }
+
+    /// A reload that fails leaves the old prompt in force, so it leaves the old
+    /// prompt published.
+    #[tokio::test]
+    async fn a_failed_reload_leaves_the_published_prompt_alone() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let (mut session, shared) = sharing(cwd.path(), "before");
+        session.set_refresher(Arc::new(ClosureRefresher(|_: &SessionSettings| {
+            Err(super::Error::Other("the config is broken".to_owned()))
+        })));
+        session.reload().await.expect_err("the refresh fails");
+        assert_eq!(shared.prompt().expect("published").text, "before");
     }
 
     #[tokio::test]

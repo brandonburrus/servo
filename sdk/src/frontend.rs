@@ -461,8 +461,8 @@ pub trait FrontendServices: Send + Sync {
     ///
     /// The frontend draws it and moves through it, so which keys scroll, open a row,
     /// and close belong to the frontend rather than to the command. Nothing on it is
-    /// logged. The default refuses, for a surface with nowhere to show one; a
-    /// command that meets the refusal can print what it has instead.
+    /// logged. The default refuses, for a surface with nowhere to show one, and the
+    /// command's own error is then what the person is told.
     async fn page(&self, page: Page) -> Result<()> {
         let _ = page;
         Err(crate::Error::Invalid(
