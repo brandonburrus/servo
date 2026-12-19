@@ -234,6 +234,7 @@ mod tests {
             input_tokens,
             output_tokens,
             cached_tokens: None,
+            cache_write_tokens: None,
         }
     }
 
@@ -709,6 +710,8 @@ mod tests {
             tools: ToolDefinition::bash(),
             params: serde_json::Map::new(),
             reasoning_effort: None,
+            cache_markers: false,
+            media: servo_agent_sdk::Media::default(),
         };
         let bytes = 400
             + serde_json::to_string(&request.messages[0]).unwrap().len()
@@ -726,6 +729,8 @@ mod tests {
             tools: Vec::new(),
             params: serde_json::Map::new(),
             reasoning_effort: None,
+            cache_markers: false,
+            media: servo_agent_sdk::Media::default(),
         };
         let empty = estimate_input_tokens(&request);
         request.messages.push(Message::user("x".repeat(4_000)));

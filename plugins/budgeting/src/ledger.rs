@@ -304,6 +304,7 @@ mod tests {
             input_tokens,
             output_tokens,
             cached_tokens: None,
+            cache_write_tokens: None,
         })
     }
 
