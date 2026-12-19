@@ -333,6 +333,10 @@ against one that is working around it. These are the places it does not hold:
   is still counted.
 - The request that titles a session is not recorded, so it is not counted. It is
   one short request to the summarizer model for each new session.
+- A side question asked with [`/btw`](/reference/slash-commands/btw/) is not recorded
+  either, and it runs no hooks, so a limit neither counts it nor stops it, even after
+  a turn was stopped for reaching one. Each is one request a person asked for, carrying
+  the conversation so far.
 - A model whose endpoint reports no token usage is invisible to `tokens` and
   `cost`, as described above, so a `requests` limit is the one that always holds.
 - The cache is priced only as far as the provider reports it. A reply that reports no

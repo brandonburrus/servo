@@ -22,6 +22,7 @@ Lines you type that start with `/` are handled by the terminal interface and are
 | `/keybinds [filter]` | Show, search, and change the keys of the terminal interface, starting the search at `filter` when given |
 | `/reload` | Re-read config and plugin registrations, re-render the prompt, and rebuild session wiring for later turns |
 | `/compact` | Summarize the older conversation to free the context window (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
+| `/btw <question>` | Ask the model a side question about the conversation, answered in a box that leaves no trace (from the [btw plugin](/reference/built-in-plugins/btw/)) |
 | `/worktree [new [name]\|ls\|rm [name]]` | Show the session's checkout, create a git worktree and switch to it, list the repository's worktrees, or remove one Servo created (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
 | `/branch [name]` | Show the session's branch, or switch its checkout to another branch in place (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
 | `/permissions [ls\|list]` | Show who answers for a refused command, the headless policy, and what this session was granted |
@@ -59,6 +60,7 @@ is off or on there.
 - [`/keybinds`](/reference/slash-commands/keybinds/)
 - [`/reload`](/reference/slash-commands/reload/)
 - [`/compact`](/reference/slash-commands/compact/)
+- [`/btw`](/reference/slash-commands/btw/)
 - [`/worktree`](/reference/slash-commands/worktree/)
 - [`/branch`](/reference/slash-commands/branch/)
 - [`/permissions`](/reference/slash-commands/permissions/)
