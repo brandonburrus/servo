@@ -104,7 +104,12 @@ The setting arrives with background jobs (`F33`).
   - `pricing`: reserved for cost display and evals; this build rejects it with a hint (`F12`/`S31`, `F118`/`S447`).
   - `caching` (provider and model): `{ "mode": "prefix" | "markers" | "none" }`, how the endpoint's prompt cache is fed (`F102`/`S348`). `prefix` is the default and sends nothing extra, `markers` adds the cache markers of `S347`, and `none` sends none and says nothing about cache invalidation. A model's mode overrides its endpoint's, an unknown mode is an error naming the key and the three values, and the key is user-only. `caching.read_per_mtok` and `caching.write_per_mtok` are rejected with a hint until explicit pricing ships (`F12`/`S31`).
   - `models.<id>`: per-model profile. `default_reasoning_effort` is the default reasoning effort for new sessions using that model: user-only, a free-form single-token level validated against the model's effective declared efforts, applied when a session has no override, and overridden by `--effort`/`--thinking`, `/effort`, and a resumed session's stored override. `context_window` is the model's context window, a positive whole number of tokens (`F10`): user-only, read by `context usage`, the tool-result meter, and automatic compaction. When it is unset the window comes from the models.dev catalog cache (`S456`), and when that does not list the model either it is unknown: nothing guesses one. The catalog is fetched at most once a day, by a background task that never delays or fails a turn (the attempt is recorded before the fetch, so an unreachable catalog is also tried once a day, and a stale cache that supplies a model's window is refreshed like any other), from `SERVO_MODELS_DEV_URL` (default `https://models.dev/api.json`; empty turns the fetch off), into `<servo home>/cache/models-dev.json`; a session reads only that file, so a window the cache gains is seen by the next session, and offline use keeps the last cache. A provider name the catalog does not use still matches when every provider that lists the model id agrees on its window. A model switch or a reload changes the window the meter measures against. Explicit pricing, with cache rates, remains planned and overrides models.dev inference (`F12`). There is no top-level `reasoning` root.
-  - `capabilities` (provider and model): `capabilities.reasoning.efforts` declares the free-form single-token reasoning levels an endpoint and model accept, in declared order with duplicates collapsed. It is user-only. A model's `efforts` list overrides the provider's even when empty, so an empty model list disables reasoning there, while a model `reasoning` object without `efforts` inherits the provider's; with neither declared, effective supported levels are empty. The effective set is authoritative: every flag, slash command, and configured default is validated against it, and the selected encoder can refuse a level its dialect cannot carry; reasoning levels are never sniffed, so an undeclared endpoint supports none and the error points at this key. Roles, parts, request params, and reasoning echo remain planned (`F112`/`S421`/`S424`/`S425`); explicit declarations for those win and omitted endpoint capabilities are sniffed once per endpoint, cached, and never re-guessed per reply.
+  - `capabilities` (provider and model): `capabilities.reasoning.efforts` declares the free-form single-token reasoning levels an endpoint and model accept, in declared order with duplicates collapsed. It is user-only. A model's `efforts` list overrides the provider's even when empty, so an empty model list disables reasoning there, while a model `reasoning` object without `efforts` inherits the provider's; with neither declared, effective supported levels are empty. The effective set is authoritative: every flag, slash command, and configured default is validated against it, and the selected encoder can refuse a level its dialect cannot carry; reasoning levels are never sniffed, so an undeclared endpoint supports none and the error points at this key. The system role, the reasoning echo shape, the request params an endpoint accepts, and audio input remain planned (`F112`/`S421`/`S424`/`S425`, [ADR-0028](../adr/0028-capabilities-are-declared-or-read-from-the-catalog.md)), all user-only and all with the same precedence as `parts`: a declaration, else the models.dev catalog cache's fact for the model (`S456`), else the default. Servo never probes an endpoint to learn a capability, and unknown means sent.
+  - PLANNED `capabilities.system_role`: `"system"` (default) or `"developer"`, the role the first message of the request carries.
+  - PLANNED `capabilities.reasoning.echo`: how a stored reasoning is sent back, one of `"reasoning_content"` (default, today's behavior), `"reasoning"`, `"reasoning_details"`, or `"none"`. A boolean is refused with a hint naming the four strings. `reasoning_details` with no stored details sends nothing rather than guessing from text.
+  - PLANNED `capabilities.request_params`: the request knobs the model accepts, any of `tool_choice`, `parallel_tool_calls`, `response_format`, `strict_tools`, `max_completion_tokens`, `seed`. Undeclared means nothing is refused on declaration grounds. A model's list replaces its provider's.
+  - PLANNED `capabilities.parts` also accepts `"audio"`, sent as an `input_audio` part for a wav or mp3 attachment.
+  - PLANNED `models.<id>.request` (user-only): the typed request knobs sent with every request to that model, and absent means none is sent. `tool_choice` is `"auto"`, `"none"`, or `"required"`; `parallel_tool_calls` is a boolean; `response_format` is `"text"`, `"json_object"`, or `{ "json_schema": { "name", "schema", "strict"? } }`; `strict_tools` is a boolean that rewrites each tool schema at encode time (`additionalProperties: false`, every property required, optional ones nullable); `max_completion_tokens` is a whole number above zero; `seed` is a whole number. A knob is refused at config load, naming the key, when a declaration or a catalog fact says the model lacks it: `request_params` declared and missing it, the catalog's `tool_call: false` for `tool_choice`, `parallel_tool_calls`, and `strict_tools`, or its `structured_output: false` for `response_format`. `n` above 1 and the knobs whose answer Servo discards (`logprobs`, `top_logprobs`, `modalities`, `audio`, `web_search_options`) are not `request` keys: one set in `extra_body` is refused when the provider is built, and one in the merged body is refused at encode time, each naming the key.
 
   Two names can share an `api`. For example, `openai` and `github` both speak `chat_completions`. Servo ships no built-in provider definitions; plugins may contribute provider factories, and the required `core` plugin contributes the built-in `chat_completions` factory. Every provider is still defined in config or environment. Every configured provider's `api` is validated after plugin registration, even if it is not selected, so an unsupported encoder cannot sit dormant until selected. `sandbox.mode` is validated the same way against registered executor ids. Context policy selection stays host code (the highest-priority registered policy, `identity` when none is registered; [ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)) and adds no `context.policy` key; plugin registration, reload, and enable/disable likewise add no config keys.
 - **Model roles and resolution.** `model` is an object:
@@ -196,7 +201,7 @@ The setting arrives with background jobs (`F33`).
     writer and failure latch stay shared by the process.
 - **Required, no defaults:** `model.default` (after `SERVO_MODEL`/`-m` precedence), plus the resolved provider's `base_url` and a usable key for every explicitly configured role. With `api_key_env`, the named variable must be set and non-empty. Without `api_key_env`, the provider reads `api_key_secret` when set or the default logical secret `provider/<name>` from the `secrets` plugin; the key is resolved at startup, so a missing secret or disabled/missing plugin fails before the first request with an error that names the secret and the plugin. Logical names are 1-200 characters from letters, digits, `.`, `_`, `/`, and `-`; the keychain account adds the `servo-agent/` prefix (`servo-agent/provider/openai`), and `servo secret` hides that prefix. Keychain values are stored per user and never written to config, a session log, or diagnostics. Every check runs at startup, so a missing key never fails on the first request. The prompt-inspection and TUI-config loaders validate every other domain without requiring a model or API key; when they load a config, they agree with the session loader.
 - **User-only keys:** a project `.servo.json` may not set, whether or not the project is trusted:
-  - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api_key_secret`, `providers.*.api`, `providers.*.headers`, `providers.*.capabilities` (including `capabilities.reasoning.efforts`), or a provider model's `capabilities` / `default_reasoning_effort` / `context_window`
+  - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api_key_secret`, `providers.*.api`, `providers.*.headers`, `providers.*.capabilities` (including `capabilities.reasoning.efforts`), or a provider model's `capabilities` / `default_reasoning_effort` / `context_window` / `request` (PLANNED `F112`)
   - anything under `sandbox`
   - `bash.env_strip`
   - anything under `telemetry`
@@ -276,7 +281,7 @@ The setting arrives with background jobs (`F33`).
   it: `permissions.rules` and the `session` keys this build does not read
   (`session.storage_limit`) get hints naming their owning slices, and
   `providers.*.pricing`, model pricing, cache rates under `caching`, capabilities
-  beyond `reasoning.efforts`, and planned plugin blocks are rejected with hints
+  beyond `parts` and `reasoning.efforts`, a model's `request` object, and planned plugin blocks are rejected with hints
   until the code that reads them ships. `sandbox`, `sandbox.network`, provider/model
   `capabilities.reasoning.efforts`, provider/model `caching.mode`, per-model
   `default_reasoning_effort`, and per-model `context_window` are read by this build. Unknown keys elsewhere
@@ -327,26 +332,49 @@ owning roadmap item; they are not accepted early.
       "extra_body": {},
       "headers": {},
 
-      // `reasoning.efforts` (F87) and `parts` (F14) are shipped: explicit
-      // declarations, never sniffed. The rest is PLANNED F112/S421/S424/S425 —
-      // explicit declarations win; omitted endpoint capabilities are sniffed
-      // once per endpoint and cached.
+      // `reasoning.efforts` (F87) and `parts` (F14) are shipped. The rest is
+      // PLANNED F112/S421/S424/S425 (ADR-0028): the precedence is a declaration,
+      // else the models.dev catalog cache's fact for the model, else the
+      // default; an endpoint is never probed, and unknown means sent.
       "capabilities": {
         // Shipped (F14): the kinds of input the model takes, any of "text",
         // "image", "pdf". User-only. Undeclared means every kind is sent; an
         // empty list means text only; "text" is always accepted. A model's list
-        // replaces its provider's.
+        // replaces its provider's. PLANNED F112/S425 adds "audio".
         "parts": ["text", "image", "pdf"],
-        "roles": ["default", "summarizer", "decision"],
-        "request_params": ["temperature"],
-        "reasoning": { "echo": true, "efforts": ["low", "medium", "high"] }
+
+        // PLANNED F112/S425: "system" (default) or "developer".
+        "system_role": "system",
+
+        // PLANNED F112/S424: the request knobs the model accepts: any of
+        // tool_choice, parallel_tool_calls, response_format, strict_tools,
+        // max_completion_tokens, seed. Undeclared refuses none.
+        "request_params": ["tool_choice", "seed"],
+
+        // `efforts` is shipped (F87). PLANNED F112/S421: `echo` is
+        // "reasoning_content" (default), "reasoning", "reasoning_details", or
+        // "none".
+        "reasoning": { "echo": "reasoning_content", "efforts": ["low", "medium", "high"] }
       },
 
       "models": {
         "gpt-5": {
           // Shipped F14 (parts) and F87 (reasoning efforts); the rest of a
-          // model's capabilities is PLANNED F112/S421.
+          // model's capabilities is PLANNED F112/S421/S424/S425 and replaces
+          // the provider's the same way.
           "capabilities": { "parts": ["text", "image"] },
+
+          // PLANNED F112/S424: typed request knobs; user-only. Absent means
+          // none is sent. Refused at load when the model's capabilities or the
+          // catalog say it lacks one.
+          "request": {
+            "tool_choice": "auto",
+            "parallel_tool_calls": false,
+            "response_format": { "json_schema": { "name": "answer", "schema": { "type": "object" }, "strict": true } },
+            "strict_tools": true,
+            "max_completion_tokens": 4096,
+            "seed": 7
+          },
 
           // Shipped F87 — default for new sessions; flags and slash commands
           // override per session. S301 covers showing config-sourced values
@@ -461,12 +489,13 @@ Future domains, owned by existing roadmap slices, are:
   (`{ command, decision: allow|ask|deny }`, no `tool` field). Rules never widen
   sandbox containment.
 - **Providers and models** (`F12`/`F13`/`F87`/`F112`): explicit pricing and
-  cache rates, remaining explicit `capabilities`, and credential references.
-  Reasoning defaults and `capabilities.reasoning.efforts` already ship (`F87`):
-  they are user-only, never sniffed, and a model's declaration overrides the
-  provider's even when empty. Explicit declarations are authoritative; remaining
-  unconfigured endpoint capabilities are sniffed once per endpoint and cached,
-  never re-guessed per reply. `F118`/`S447` adds models.dev pricing as a fallback when
+  cache rates, the remaining `capabilities` and the model `request` object, and
+  credential references. Reasoning defaults and `capabilities.reasoning.efforts`
+  already ship (`F87`): they are user-only, never sniffed, and a model's
+  declaration overrides the provider's even when empty. For the remaining
+  capabilities a declaration is authoritative, else the models.dev catalog
+  cache's fact for the model is read, else the default sends; Servo never probes
+  the endpoint ([ADR-0028](../adr/0028-capabilities-are-declared-or-read-from-the-catalog.md)). `F118`/`S447` adds models.dev pricing as a fallback when
   no explicit pricing is configured, reusing the catalog fetch and cache that `S456` ships for context windows, with explicit values always winning, a local
   cache with refresh, and offline/failure behavior that never blocks a request.
 - **Session** (`F101`): `session.worktree_root` and `session.storage_limit`. The

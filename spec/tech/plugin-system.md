@@ -426,7 +426,9 @@ pub trait SessionHandle: Send + Sync {
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
     async fn reload(&self) -> Result<ReloadReport>;
     /// The messages an edit can name, the last request's input tokens, the model's
-    /// context window, and the edits so far. Defaults to an error.
+    /// context window, and the edits so far (PLANNED `F112`/`S419`: also
+    /// `rejected_for_length`, set when the last request failed as over the window and
+    /// cleared by the next reply). Defaults to an error.
     async fn context(&self) -> Result<ContextInfo>;
     /// Commit a `context.edit`; refused when it names no held message or a summary
     /// has no text. Defaults to an error.

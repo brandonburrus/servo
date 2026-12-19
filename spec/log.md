@@ -2,6 +2,25 @@
 
 ## 2026-12-18
 
+- Planned the rest of `F112`, Chat Completions field coverage, and dropped its
+  `(proposed)` marker. [ADR-0028](adr/0028-capabilities-are-declared-or-read-from-the-catalog.md)
+  decides that a capability is declared in config, or read per model from the
+  models.dev catalog cache (`S456`), and is never probed from the endpoint; unknown
+  means sent and a declaration always wins. This replaces the "sniffed once per
+  endpoint and cached" wording in `S421`, `S424`, and `S425` and the matching
+  sentence of [ADR-0011](adr/0011-config-shape-and-trust.md), which it amends. Reworded
+  `S417` to `S421` and `S423` to `S426` to the target behavior: reasoning tokens on the
+  thought line and status readout, refusal as text plus finish reason `refusal`, an
+  error envelope with `quota` and `context_length` kinds and a `ContextInfo` flag for
+  the meter, served model and fingerprint warnings, three reasoning echo shapes plus
+  `reasoning_details`, typed `request` knobs on the model profile, `developer` role,
+  `name`, audio parts as wav and mp3, and `retry-after-ms` and HTTP-date pacing.
+  Updated [config](tech/config.md) (new `capabilities` keys, the string form of
+  `reasoning.echo`, the model `request` object, and a sample that no longer lists model
+  roles as capabilities), [providers](tech/providers.md),
+  [protocols](tech/protocols.md), and [agent loop](tech/agent-loop.md). Nothing here
+  ships yet.
+
 - Completed nested cancellation and recovery (`F6`, [ADR-0027](adr/0027-settle-descendants-on-resume.md)).
   Interruption propagates to the child turn a parent is waiting on (`S16`). A hosted
   command is now stopped when its call's turn is cancelled, not only when its shim hangs
