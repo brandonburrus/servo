@@ -1,0 +1,27 @@
+---
+title: /permissions
+description: "Show the approval policy and what this session has been granted."
+order: 43
+---
+
+`/permissions` reports who answers when the sandbox refuses a command and the
+command could be run again. `/permissions ls` and `/permissions list` are the same. It shows:
+
+- whether a refused command asks you or the headless policy;
+- the headless policy, `never` or `always`, which child sessions and headless
+  runs follow;
+- each rerun recorded as allowed in this session's log, including earlier runs of
+  a resumed session, with who allowed it and what it could reach: the added write
+  paths, network access, or hosts, or `no sandbox`.
+
+Each grant covered one run. The command is read-only: it cannot grant or revoke
+anything, and any other argument is refused. To widen access, answer the approval
+question when it appears or change the configuration. A child session's grants
+are recorded in the child's own log and are not listed here.
+
+## See also
+
+- [Sandboxing](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command)
+- [Slash commands](/reference/slash-commands/)
+- [config.json](/reference/configuration/config-json/#permissions)
+- [`/sandbox`](/reference/slash-commands/sandbox/)
