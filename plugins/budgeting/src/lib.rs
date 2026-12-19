@@ -61,6 +61,7 @@ impl Plugin for Budgeting {
         }
         let host = config.host();
         let shared = Arc::new(Config {
+            generation: hooks::next_generation(),
             limits: settings.limits,
             predictive_stopping: settings.predictive_stopping,
             // Taken now: a price change reaches a session with a reload, like every
@@ -315,6 +316,130 @@ mod tests {
             HookOutcome::Stop {
                 reason: "budget reached: $1.00 of $1.00".to_owned()
             }
+        );
+    }
+
+    /// The log a session has so far, `rounds` finished requests of `input` tokens
+    /// each, written where the plugin reads it.
+    fn write_log(home: &Path, rounds: usize, input: u64) {
+        let path = ledger::log_path(home, "sess_1");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut log = Log::default().created().turn("turn_1");
+        for round in 0..rounds {
+            let req = format!("req_{round}");
+            log = log.request("turn_1", &req, 1).reply(&req, input, 0);
+        }
+        std::fs::write(path, log.text()).unwrap();
+    }
+
+    async fn run_model_request(contributions: &Contributions, ctx: &SessionCtx) -> HookOutcome {
+        let mut request = ModelRequest {
+            system_prompt: String::new(),
+            messages: Vec::new(),
+            tools: Vec::new(),
+            params: serde_json::Map::new(),
+            reasoning_effort: None,
+            cache_markers: false,
+            media: servo_agent_sdk::Media::default(),
+        };
+        hook_at(contributions, HookPoint::ModelRequest)
+            .call(
+                &mut HookEvent::ModelRequest {
+                    request: &mut request,
+                },
+                ctx,
+            )
+            .await
+            .expect("the hook answers")
+    }
+
+    /// `/reload` swaps the hooks and keeps the session's plugin state. A plugin
+    /// whose limits were taken out registers no hook, so what the session sent
+    /// meanwhile is in the log and nowhere in that state: limits that come back have
+    /// to be judged from the log, not from totals that stopped at the first reload.
+    #[tokio::test]
+    async fn limits_that_come_back_after_a_reload_without_them_are_judged_from_the_log() {
+        let home = tempfile::tempdir().unwrap();
+        let host = || HostContext::new().with_servo_home(home.path());
+        let limited = serde_json::json!({"limits": {"requests": 2}});
+        let ctx = ctx(None);
+
+        let before = registered_in(limited.clone(), host()).expect("registers");
+        assert_eq!(run_turn_start(&before, &ctx).await, HookOutcome::Continue);
+
+        let without = registered_in(serde_json::json!({}), host()).expect("registers");
+        assert!(without.hooks().is_empty(), "no limit, no hook");
+        write_log(home.path(), 2, 10);
+
+        let after = registered_in(limited, host()).expect("registers");
+        assert_eq!(
+            run_turn_start(&after, &ctx).await,
+            HookOutcome::Stop {
+                reason: "budget reached: 2 of 2 requests".to_owned()
+            },
+            "the two requests sent while the plugin had no hooks count"
+        );
+    }
+
+    /// Prices are taken when the plugin registers, so a reload with other prices
+    /// has to price what the session already spent at them, as a resume does.
+    #[tokio::test]
+    async fn a_reload_with_other_prices_reprices_what_was_already_spent() {
+        let home = tempfile::tempdir().unwrap();
+        write_log(home.path(), 1, 100_000);
+        let at = |input_per_mtok: f64| {
+            registered_in(
+                serde_json::json!({"limits": {"cost": 1.0}, "predictive_stopping": false}),
+                HostContext::new()
+                    .with_servo_home(home.path())
+                    .with_pricing(PriceTable::new().with_model(
+                        "openai",
+                        "gpt-5",
+                        Pricing::per_mtok(input_per_mtok, 0.0).unwrap(),
+                    )),
+            )
+            .expect("registers")
+        };
+        let ctx = ctx(Some(("openai", "gpt-5")));
+
+        // 100,000 input tokens at $1 per million is $0.10 of a $1.00 cap.
+        assert_eq!(run_turn_start(&at(1.0), &ctx).await, HookOutcome::Continue);
+        // At $10 per million the same request cost $1.00.
+        assert_eq!(
+            run_turn_start(&at(10.0), &ctx).await,
+            HookOutcome::Stop {
+                reason: "budget reached: $1.00 of $1.00".to_owned()
+            }
+        );
+    }
+
+    /// A request counted live that the loop then refused (a reasoning effort the
+    /// model does not take) is in no log, so it is an overcount until the totals
+    /// are rebuilt from the log; a reload rebuilds them.
+    #[tokio::test]
+    async fn a_reload_rebuilds_the_totals_so_a_request_that_was_refused_after_the_hook_is_forgotten()
+     {
+        let home = tempfile::tempdir().unwrap();
+        let host = || HostContext::new().with_servo_home(home.path());
+        let limited = serde_json::json!({"limits": {"requests": 1}});
+        let ctx = ctx(None);
+        let first = registered_in(limited.clone(), host()).expect("registers");
+        run_turn_start(&first, &ctx).await;
+        assert_eq!(run_model_request(&first, &ctx).await, HookOutcome::Continue);
+        assert!(
+            matches!(
+                run_model_request(&first, &ctx).await,
+                HookOutcome::Stop { .. }
+            ),
+            "the live count says the one request is used"
+        );
+
+        let second = registered_in(limited, host()).expect("registers");
+
+        assert_eq!(
+            run_model_request(&second, &ctx).await,
+            HookOutcome::Continue,
+            "the log holds no request, so none is used"
         );
     }
 }

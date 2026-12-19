@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::TurnId;
@@ -20,9 +21,22 @@ use crate::ledger;
 use crate::settings::Limits;
 use crate::totals::{self, Totals};
 
+/// The next registration's generation: every `register` of the plugin takes one.
+static GENERATIONS: AtomicU64 = AtomicU64::new(1);
+
+/// A number no other registration of the plugin in this process has.
+pub(crate) fn next_generation() -> u64 {
+    GENERATIONS.fetch_add(1, Ordering::Relaxed)
+}
+
 /// What the hooks were registered with: fixed for the life of the plugin set.
 #[derive(Clone, Debug)]
 pub(crate) struct Config {
+    /// Which registration these hooks belong to. A reload registers the plugin
+    /// again and keeps the session's plugin state, which a plugin that registered
+    /// no hook for a while did not keep up, so the state says which registration
+    /// it was built under and is rebuilt from the log under any other.
+    pub generation: u64,
     pub limits: Limits,
     pub predictive_stopping: bool,
     /// The prices the config states, taken when the plugin registered.
@@ -34,8 +48,8 @@ pub(crate) struct Config {
 /// What the plugin keeps for a session.
 #[derive(Debug)]
 struct Budget {
-    /// Whether the totals were rebuilt from the log yet.
-    seeded: bool,
+    /// The registration the totals were rebuilt from the log under, if any.
+    seeded: Option<u64>,
     totals: Totals,
     /// The turn the last `TurnStart` announced.
     turn: Option<TurnId>,
@@ -55,7 +69,7 @@ struct Budget {
 impl Default for Budget {
     fn default() -> Self {
         Self {
-            seeded: false,
+            seeded: None,
             totals: Totals::default(),
             turn: None,
             counted: None,
@@ -67,18 +81,25 @@ impl Default for Budget {
     }
 }
 
-/// Rebuild the totals from the session's own log, once.
+/// Rebuild the totals from the session's own log, once per registration.
 ///
 /// Hook state is in memory, so a resumed session would otherwise start from zero
 /// and a cap would hold only for one process. The log is the record of every
 /// request the session sent, and it is read here, not asked of the host, because
 /// the host's state ends with the process too.
 ///
+/// Once per registration and not once per session: a `/reload` swaps the hooks and
+/// keeps the plugin's state, so a reload that took the limits out and one that put
+/// them back would otherwise judge the cap from totals that stopped counting at the
+/// first, and price what was spent at the prices of the registration before. A
+/// reload also forgets a request counted live that the loop then refused, which is
+/// in no log.
+///
 /// A log that cannot be read is an `Err` with the words to stop the turn with: a
 /// spend cap that lapses because its input was unreadable is worse than a turn that
 /// stops. Nothing is marked seeded then, so the next call reads it again.
 fn seed(config: &Config, ctx: &SessionCtx) -> Result<(), String> {
-    if ctx.with_state(|budget: &mut Budget| budget.seeded) {
+    if ctx.with_state(|budget: &mut Budget| budget.seeded == Some(config.generation)) {
         return Ok(());
     }
     // A host with no servo home keeps no sessions, so there is no log to read.
@@ -111,7 +132,14 @@ fn seed(config: &Config, ctx: &SessionCtx) -> Result<(), String> {
     };
     ctx.with_state(|budget: &mut Budget| {
         budget.totals = totals;
-        budget.seeded = true;
+        budget.seeded = Some(config.generation);
+        // What the live count knew about the turn in flight is not the log's, and the
+        // next `TurnStart` says which turn is running. Counting the turn again is
+        // the error that stops sooner. A model priced differently, or limited
+        // differently, is worth saying so about again.
+        budget.turn = None;
+        budget.counted = None;
+        budget.warned.clear();
     });
     Ok(())
 }
@@ -329,6 +357,7 @@ mod tests {
         state: SessionState,
         ctx: SessionCtx,
         warnings: Arc<Mutex<Vec<String>>>,
+        config: Arc<Config>,
         turn: CheckTurn,
         gate: GateRequest,
         reply: RecordReply,
@@ -345,6 +374,7 @@ mod tests {
                 std::fs::write(path, log).unwrap();
             }
             let config = Arc::new(Config {
+                generation: next_generation(),
                 limits: self.limits,
                 predictive_stopping: self.predictive,
                 prices: self.prices,
@@ -368,12 +398,26 @@ mod tests {
                 warnings,
                 turn: CheckTurn(Arc::clone(&config)),
                 gate: GateRequest(Arc::clone(&config)),
-                reply: RecordReply(config),
+                reply: RecordReply(Arc::clone(&config)),
+                config,
             }
         }
     }
 
     impl Rig {
+        /// A `/reload` that changes nothing: the hooks are registered again, over
+        /// the plugin state the session kept.
+        fn reload(&mut self) {
+            let config = Arc::new(Config {
+                generation: next_generation(),
+                ..(*self.config).clone()
+            });
+            self.turn = CheckTurn(Arc::clone(&config));
+            self.gate = GateRequest(Arc::clone(&config));
+            self.reply = RecordReply(Arc::clone(&config));
+            self.config = config;
+        }
+
         async fn start_turn(&self, id: &str) -> HookOutcome {
             let turn = TurnId::from(id);
             self.turn
@@ -517,6 +561,7 @@ mod tests {
     #[test]
     fn each_hook_sits_at_its_point_and_the_request_gate_runs_after_the_mutators() {
         let config = Arc::new(Config {
+            generation: next_generation(),
             limits: Limits::default(),
             predictive_stopping: true,
             prices: PriceTable::new(),
@@ -923,6 +968,28 @@ mod tests {
             "requests are still enforced"
         );
         assert_eq!(rig.warnings().len(), 1);
+    }
+
+    /// A reload is where prices change, so a model that is still unpriced after one
+    /// is said so about again, once.
+    #[tokio::test]
+    async fn a_reload_lets_a_model_that_is_still_unpriced_be_warned_about_again() {
+        let mut rig = Setup {
+            limits: cost(5.0),
+            model: Some(("openai", "mystery")),
+            ..Setup::default()
+        }
+        .build();
+        rig.start_turn("turn_1").await;
+        rig.ask_small().await;
+        rig.ask_small().await;
+        assert_eq!(rig.warnings().len(), 1, "once per registration");
+
+        rig.reload();
+        rig.ask_small().await;
+        rig.ask_small().await;
+
+        assert_eq!(rig.warnings().len(), 2, "{:?}", rig.warnings());
     }
 
     #[tokio::test]

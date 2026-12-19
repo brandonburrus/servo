@@ -55,8 +55,12 @@ prices and the model additively.
 - **The model:** `SessionCtx::model()` returns the provider and model the session
   asks now, kept current by the host across a model switch and a reload.
 - **Totals from the log:** the plugin reads `<servo_home>/sessions/<id>/events.jsonl`
-  once, at a session's first turn or request, and counts the requests the log
-  records. That file is the documented session-files format, so the plugin reads a
+  once for each registration of the plugin, at a session's first turn or request
+  and again after a `/reload` (which registers it afresh and keeps its in-memory
+  state, so the state names the registration it was built under), and counts the
+  requests the log records. A reload that took the limits out and one that put them
+  back therefore judge the cap from the log and not from totals that stopped at the
+  first, and a reload prices what was spent at its own prices. That file is the documented session-files format, so the plugin reads a
   published contract, not core's internals. A cap holds across a resume because the
   log is the one record that survives the process. A fork starts with a copy of its
   source's records, so the records the copy carries are not the fork's spend and
@@ -149,7 +153,7 @@ prices and the model additively.
   first hook of a session does a blocking file read that never yields, so no hook
   timeout can interrupt it and it holds the (current-thread) runtime for as long as
   one read and parse of the log takes: about half a second for a 150 MB log of
-  200,000 records in a release build, once per session. A hook that faults turns
+  200,000 records in a release build, once per session and again after each reload. A hook that faults turns
   enforcement off for the rest of the session, recorded as `plugin.error`.
 
 ## Known Ceilings
@@ -167,7 +171,7 @@ where there is one.
    and the stop reason carried in that error.
 3. A round refused after the `ModelRequest` hook (an unsupported reasoning effort,
    a prompt or message blob that cannot be stored, or a request the provider cannot
-   encode) counts as a request until the next resume reseeds from the log, so a long
+   encode) counts as a request until the next resume or reload reseeds from the log, so a long
    interactive session of refused rounds can exhaust `requests` with none sent; the
    way up is to count where the loop commits `model.request`, which needs a seam
    that tells a plugin a request was sent.

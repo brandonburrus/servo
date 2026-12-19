@@ -218,8 +218,8 @@ override is never narrowed: it is your command line, not the project's.
 
 ## When the budget cannot be checked
 
-Servo reads the session's log once, at its first turn or request, to learn what a
-resumed session already used. A log it cannot read stops the turn instead of
+Servo reads the session's log at its first turn or request, and again after each
+`/reload`, to learn what the session already used. A log it cannot read stops the turn instead of
 letting the cap lapse, because a spend limit that disappears when its input is
 unreadable is worse than a turn that stops:
 
@@ -257,7 +257,7 @@ against one that is working around it. These are the places it does not hold:
 - A fork's copied history is not counted against the fork, so forking a session
   that is at its cap starts a fresh budget. The cap is per session, not per lineage.
 - A request that was counted but then refused before it went out stays in the count
-  until the session is next resumed, which rebuilds the count from the log. That
+  until the session is next resumed or reloaded, which rebuilds the count from the log. That
   happens for a reasoning level the model does not accept, for content that cannot
   be stored, and for a request the provider cannot encode, so a long interactive
   session of refused rounds can use up `requests` with none sent.
