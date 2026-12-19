@@ -49,7 +49,12 @@ behavior is `spec/tech/surfaces.md`, and the user-facing pages are
 - **One list, two sources.** `Menu::of` reads a line starting with `/` as a
   command name (whole line), a line starting with `!` as nothing, and anything
   else as the `@` mention under the cursor. `App::list` drops the list when the
-  anchor was pasted. The workspace is read by `files::scan_in_background` on a
+  anchor was pasted, and draws the range a row replaces in to the edge of any
+  paste placeholder (`Input::outside`), because a word read out of the text can
+  end inside a placeholder's label and replacing it would cut the paste in two. A
+  mention opened with `@"` and never closed on its line ends at the cursor, not at
+  the end of the line, so taking a row never deletes what was written after it.
+  The workspace is read by `files::scan_in_background` on a
   thread, collected in `App::spin`, and started from `refresh_files` after a key
   press only when a typed mention is open and the last read is over `FILES_FRESH`
   (5 s) old. `ignore::WalkBuilder` runs with `require_git(false)` so `.gitignore`
@@ -102,7 +107,12 @@ behavior is `spec/tech/surfaces.md`, and the user-facing pages are
   condensed groups (`groupable`), and makes `after_command` settle to `Idle` (or
   `Thinking` when a line waits) instead of `Working`. A change to a `tool.*` arm
   must still hold for both. The status is `Executing` while it runs, which is
-  what lets Ctrl+C reach `interrupt()`. A typed `!` line with a held paste in it
+  what lets Ctrl+C reach `interrupt()`. Busy without a turn behind it: the loop
+  does not start its turn monitor while `App::person_running` (set at
+  `shell.started`, cleared at `shell.finished`), because the session has no
+  outcome to report for a command, and a monitor started anyway closed a session
+  of only `!` commands as a turn that could not be reported on, so it exited with
+  failure. A typed `!` line with a held paste in it
   does not run on the first Enter: `shell` puts the line back expanded with a
   warning, so what runs is what was read (text pasted from a page is not always
   the text the page showed). The `Enter Run` hint reads `View::shell`, which also
@@ -123,8 +133,9 @@ behavior is `spec/tech/surfaces.md`, and the user-facing pages are
 - **`/copy` has two routes and no fallback.** `clipboard::route` is pure: `ssh`
   (`SSH_CONNECTION` or `SSH_TTY`) or no tool found means OSC 52, otherwise the
   first installed of `pbcopy`, `wl-copy` (`WAYLAND_DISPLAY`), `xclip` (`DISPLAY`).
-  A tool that fails or runs past 5 s is an error, never a reason to also send
-  OSC 52. What is copied goes through `clipboard::plain` first, which drops
+  A tool that fails or runs past 5 s is an error, ending with the first line
+  it printed on stderr when it printed one (read for 200 ms, 512 bytes), never a
+  reason to also send OSC 52. What is copied goes through `clipboard::plain` first, which drops
   terminal escapes, control characters other than line breaks and tabs, and
   bidirectional overrides (what the screen already hides), and the success line
   says how many were left out. The escape is written to stdout between frames,
@@ -132,8 +143,10 @@ behavior is `spec/tech/surfaces.md`, and the user-facing pages are
   assistant text before the next user message, so a folded `<shell>` message
   ends one.
 - **`/clear` is `/new`.** `New` lists `clear` as an alias and prints the
-  previous-session note through `services.print` before `switch_to`; what a
-  command prints is carried into the new app (`switch`'s `said`).
+  previous-session note through `services.print` before `switch_to`, only when
+  the snapshot has turns or a session record (the session committed anything, a
+  person's `!` command included); what a command prints is carried into the new
+  app (`switch`'s `said`).
 
 ## Testing
 
