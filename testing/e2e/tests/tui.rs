@@ -1363,6 +1363,52 @@ fn inspect_lists_the_messages_and_opens_the_records_behind_one() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// A page opens over a turn that is running, and the turn goes on behind it: nothing
+/// it commits while the page is up is lost, and what it said is on screen when the
+/// page closes.
+#[test]
+fn a_page_opens_over_a_running_turn_and_the_turn_finishes_behind_it() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![running("sleep 2"), saying("finished behind the page")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("start the build\r");
+    surface.wait_for("Executing");
+    surface.type_at("/system-prompt\r");
+    surface.wait_for("The prompt, exactly as the model reads it");
+    // The command is still running when the page opens. Wait until the turn has had
+    // time to finish and ask the model again, with the page still up.
+    let deadline = Instant::now() + PATIENCE;
+    while mock.received() < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "the turn never reached its answer"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        !surface.screen.text().contains("finished behind the page"),
+        "the conversation behind a page is not redrawn:\n{}",
+        surface.screen.text()
+    );
+
+    surface.type_at("\u{1b}");
+    surface.wait_for("finished behind the page");
+    surface.wait_for(SETTLED);
+
+    // The records of the turn that ran behind the page are all there.
+    surface.type_at("/inspect\r");
+    surface.wait_for("Session · 3 messages");
+    surface.wait_for("sleep 2");
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// `/help` is answered from the registry, so what it lists is what can be typed —
 /// including the commands other plugins contributed.
 #[test]
