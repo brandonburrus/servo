@@ -9,6 +9,7 @@
 
 mod ansi;
 mod app;
+mod clipboard;
 mod commands;
 mod compose;
 mod files;

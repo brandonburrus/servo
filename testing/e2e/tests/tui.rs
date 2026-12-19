@@ -36,6 +36,9 @@ struct Surface {
     keys: Arc<Mutex<Box<dyn Write + Send>>>,
     seen: mpsc::Receiver<String>,
     screen: Screen,
+    /// Everything the surface wrote, unread: the screen keeps what a person sees,
+    /// and a sequence that draws nothing, such as a clipboard request, is only here.
+    raw: String,
 }
 
 impl Surface {
@@ -162,7 +165,14 @@ impl Surface {
             keys,
             seen,
             screen: Screen::new(80, 24),
+            raw: String::new(),
         }
+    }
+
+    /// Take in what the surface wrote.
+    fn take(&mut self, chunk: &str) {
+        self.raw.push_str(chunk);
+        self.screen.feed(chunk);
     }
 
     /// Type at the surface, the way a keyboard does.
@@ -184,7 +194,7 @@ impl Surface {
                 self.screen.text()
             );
             match self.seen.recv_timeout(left.min(Duration::from_millis(200))) {
-                Ok(chunk) => self.screen.feed(&chunk),
+                Ok(chunk) => self.take(&chunk),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     panic!(
@@ -209,7 +219,7 @@ impl Surface {
                 self.screen.text()
             );
             match self.seen.recv_timeout(left.min(Duration::from_millis(200))) {
-                Ok(chunk) => self.screen.feed(&chunk),
+                Ok(chunk) => self.take(&chunk),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     panic!(
@@ -228,7 +238,7 @@ impl Surface {
     /// happened to arrive first.
     fn printed(&mut self) -> String {
         while let Ok(chunk) = self.seen.recv_timeout(Duration::from_millis(200)) {
-            self.screen.feed(&chunk);
+            self.take(&chunk);
         }
         self.screen.text()
     }
@@ -2901,6 +2911,143 @@ fn a_mention_sends_the_file_after_the_line_and_a_missing_one_is_said() {
         ("user".to_owned(), "and @missing.txt".to_owned())
     );
 
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Clearing starts over without losing the conversation: the new screen is empty,
+/// and it says which session it left and how to come back to it.
+#[test]
+fn clear_starts_over_and_names_the_session_it_leaves() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("the first answer")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("first question\r");
+    surface.wait_for("the first answer");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/clear\r");
+    surface.wait_for("The previous session is");
+    surface.wait_for("opens it again");
+    surface.wait_until_gone("the first answer");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    let kept = only_session(scratch.path());
+    let screen = surface.screen.text();
+    assert!(
+        screen.contains(&kept) && screen.contains("/resume"),
+        "the note names the session that was kept: {kept}\n{screen}"
+    );
+}
+
+/// A fake clipboard tool on the path, named for the platform the test runs on.
+fn clipboard_tool(dir: &Path) -> (&'static str, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let name = if cfg!(target_os = "macos") {
+        "pbcopy"
+    } else {
+        "wl-copy"
+    };
+    let copied = dir.join("copied");
+    let script = dir.join(name);
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\ncat > '{}'\n", copied.display()),
+    )
+    .expect("a tool");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("a mode");
+    (name, copied)
+}
+
+/// `/copy` pipes the last reply, as the Markdown the model wrote, to the machine's
+/// own clipboard tool and says which tool it used, and a number reaches back to an
+/// earlier reply.
+#[test]
+fn copy_pipes_the_reply_as_it_was_written_to_the_clipboard_tool() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let tools = tempfile::TempDir::new().expect("a tools directory");
+    let (tool, copied) = clipboard_tool(tools.path());
+    let raw = "## Result\n\nrun `cargo test` first";
+    let mock = Mock::start(vec![saying(raw), saying("a later answer")]);
+    let path = format!(
+        "{}:{}",
+        tools.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut surface = Surface::start_env(
+        "servo",
+        scratch.path(),
+        scratch.path(),
+        &[],
+        &mock,
+        |command| {
+            command.env("PATH", &path);
+            command.env("WAYLAND_DISPLAY", "wayland-0");
+        },
+    );
+    surface.wait_for(SETTLED);
+    surface.type_at("what now\r");
+    surface.wait_for("run cargo test first");
+    surface.wait_for(SETTLED);
+    surface.type_at("and then\r");
+    surface.wait_for("a later answer");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/copy 2\r");
+    surface.wait_for(&format!("with {tool}."));
+    let deadline = Instant::now() + PATIENCE;
+    while std::fs::read_to_string(&copied).unwrap_or_default() != raw {
+        assert!(Instant::now() < deadline, "the tool never got the reply");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    surface.type_at("/copy 3\r");
+    surface.wait_for("there are only 2 replies to copy");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Over `ssh` a tool on this machine would fill the wrong clipboard, so the
+/// terminal is asked instead, with the reply in base64 in an OSC 52 escape, and
+/// the surface says it can only have asked.
+#[test]
+fn copy_asks_the_terminal_over_ssh() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let tools = tempfile::TempDir::new().expect("a tools directory");
+    let (_, copied) = clipboard_tool(tools.path());
+    let mock = Mock::start(vec![saying("hello")]);
+    let path = format!(
+        "{}:{}",
+        tools.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut surface = Surface::start_env(
+        "servo",
+        scratch.path(),
+        scratch.path(),
+        &[],
+        &mock,
+        |command| {
+            command.env("PATH", &path);
+            command.env("WAYLAND_DISPLAY", "wayland-0");
+            command.env("SSH_TTY", "/dev/pts/9");
+        },
+    );
+    surface.wait_for(SETTLED);
+    surface.type_at("greet\r");
+    surface.wait_for("hello");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/copy\r");
+    surface.wait_for("Asked the terminal to copy the reply, 5 characters");
+    assert!(
+        surface.raw.contains("\u{1b}]52;c;aGVsbG8=\u{7}"),
+        "the escape went to the terminal"
+    );
+    assert!(!copied.exists(), "the tool on this machine was not used");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }

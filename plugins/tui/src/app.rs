@@ -4143,7 +4143,7 @@ mod tests {
     fn a_failure_marks_the_turn_it_followed_as_stale() {
         let mut app = app();
         app.slashed("/model");
-        app.slashed("/clear");
+        app.slashed("/nonesuch");
         let band = app.blocks.len() - 1;
         // Everything drawn, as it is after a frame at rest.
         app.settle(crate::view::Settled {
@@ -4159,7 +4159,7 @@ mod tests {
         });
         assert_eq!(app.dirty, app.blocks.len(), "nothing is left to build");
 
-        app.failed("there is no `/clear`", None);
+        app.failed("there is no `/nonesuch`", None);
         assert!(
             app.dirty <= band,
             "the band at {band} keeps stale lines: the cache starts at {}",
@@ -4171,9 +4171,9 @@ mod tests {
     fn a_failure_marks_the_turn_it_followed_as_one_that_did_not_run() {
         let mut app = app();
         app.slashed("/model");
-        app.slashed("/clear");
+        app.slashed("/nonesuch");
         app.failed(
-            "there is no `/clear`",
+            "there is no `/nonesuch`",
             Some("/help lists what this build has".to_owned()),
         );
         let turns: Vec<bool> = app
@@ -4189,7 +4189,7 @@ mod tests {
             matches!(
                 app.blocks.last(),
                 Some(Block::Failure { problem, hint: Some(hint) })
-                    if problem == "there is no `/clear`"
+                    if problem == "there is no `/nonesuch`"
                         && hint == "/help lists what this build has"
             ),
             "the problem and the next step are one block"

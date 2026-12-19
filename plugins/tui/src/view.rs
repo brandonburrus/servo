@@ -5343,9 +5343,9 @@ mod tests {
         // ASCII, so the mark column measures the same in any char-width mode.
         assert_eq!(Line::from("!").width(), 1);
         let blocks = vec![
-            turn("/clear"),
+            turn("/nonesuch"),
             Block::Failure {
-                problem: "there is no `/clear`".to_owned(),
+                problem: "there is no `/nonesuch`".to_owned(),
                 hint: Some("/help lists what this build has".to_owned()),
             },
         ];
@@ -5362,7 +5362,7 @@ mod tests {
         assert_eq!(fault, error, "the mark is on the problem's line");
         assert_eq!(
             frame.row(error).trim_end(),
-            " ! Error: there is no `/clear`",
+            " ! Error: there is no `/nonesuch`",
             "the words are the command line's: {}",
             frame.row(error)
         );
