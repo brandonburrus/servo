@@ -1277,6 +1277,63 @@ mod tests {
         assert_eq!(report.sessions, 3, "what was read is not changed");
     }
 
+    /// The store does not follow a link for a log, so a report that did would count
+    /// the session the link points at twice. The linked session is named as one the
+    /// report left out, and the real one is counted once.
+    #[cfg(unix)]
+    #[test]
+    fn a_log_that_is_a_link_to_another_sessions_log_is_left_out_and_not_counted_twice() {
+        let sessions = Sessions::new();
+        let real = sessions.source("real", None, &simple("turn_1", "req_1", 10));
+        let linked = SessionSource {
+            id: "linked".to_owned(),
+            title: None,
+            log: sessions.dir.path().join("linked-events.jsonl"),
+        };
+        std::os::unix::fs::symlink(&real.log, &linked.log).unwrap();
+
+        let outcome = report(&all(vec![real, linked], None), &PriceTable::new());
+
+        assert_eq!(outcome.report.sessions, 1);
+        assert_eq!(outcome.report.total.input_tokens, 10, "once, not twice");
+        let skipped: Vec<_> = outcome
+            .report
+            .skipped
+            .iter()
+            .map(|s| (s.id.as_str(), s.reason.as_str()))
+            .collect();
+        assert_eq!(
+            skipped,
+            [(
+                "linked",
+                "the log is a symbolic link, which is not followed"
+            )]
+        );
+    }
+
+    #[test]
+    fn a_complete_last_line_that_does_not_parse_leaves_the_session_out_with_its_line() {
+        let sessions = Sessions::new();
+        let mut text = simple("turn_1", "req_1", 10).text();
+        text.push_str("{not json}\n");
+        let source = SessionSource {
+            id: "corrupt".to_owned(),
+            title: None,
+            log: sessions.dir.path().join("corrupt.jsonl"),
+        };
+        std::fs::write(&source.log, text).unwrap();
+
+        let outcome = report(&all(vec![source], None), &PriceTable::new());
+
+        assert_eq!(outcome.report.sessions, 0);
+        assert_eq!(outcome.unreadable.len(), 1);
+        assert!(
+            outcome.unreadable[0].reason.starts_with("line "),
+            "{}",
+            outcome.unreadable[0].reason
+        );
+    }
+
     #[test]
     fn a_log_whose_last_line_was_torn_by_a_crash_still_reports_what_precedes_it() {
         let sessions = Sessions::new();

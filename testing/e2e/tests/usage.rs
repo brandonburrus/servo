@@ -286,6 +286,32 @@ fn inside_a_session_a_relative_servo_home_is_found_from_another_directory() {
     assert_eq!(json["total"]["requests"], 1);
 }
 
+/// The store will not follow a link for a log, so the report does not either: the
+/// link would otherwise make one session count as two.
+#[test]
+fn a_session_whose_log_is_a_link_is_left_out_and_named_not_counted_twice() {
+    let world = world();
+    let ids = world.session_ids();
+    let sessions = world.scratch.path().join(".servo/sessions");
+    let linked = sessions.join(&ids[1]).join("events.jsonl");
+    std::fs::remove_file(&linked).expect("the log");
+    std::os::unix::fs::symlink(sessions.join(&ids[0]).join("events.jsonl"), &linked)
+        .expect("a link in the log's place");
+
+    let out = world.usage(&["--json"]);
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let json: Value = serde_json::from_slice(&out.stdout).expect("one object");
+    assert_eq!(json["total"]["requests"], 1, "once, not twice: {json}");
+    assert_eq!(json["scope"]["sessions"], 1);
+    assert_eq!(json["skipped_sessions"][0]["id"], ids[1].as_str());
+    assert!(
+        text(&out.stderr).starts_with(&format!("warning: skipped {}: ", ids[1])),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
 #[test]
 fn a_bash_tool_call_may_read_the_report() {
     let world = world();

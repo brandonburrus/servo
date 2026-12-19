@@ -1327,6 +1327,58 @@ mod tests {
         assert_eq!(rig.totals().requests, 1);
     }
 
+    /// A complete last line that does not parse is corruption like any other, so the
+    /// cap is not judged from a log with a hole in it.
+    #[tokio::test]
+    async fn a_malformed_complete_last_line_stops_the_turn_where_a_torn_one_does_not() {
+        let mut log = log_of(&[("turn_1", 10, 1)]);
+        log.push_str("{not json}\n");
+        let rig = Setup {
+            limits: requests(5),
+            log: Some(log),
+            ..Setup::default()
+        }
+        .build();
+
+        let outcome = rig.start_turn("turn_2").await;
+
+        let HookOutcome::Stop { reason } = outcome else {
+            panic!("a corrupt log stops the turn: {outcome:?}");
+        };
+        assert!(
+            reason.starts_with("budget cannot be checked: could not read "),
+            "{reason}"
+        );
+        assert!(reason.contains("line 5: "), "{reason}");
+    }
+
+    /// The store will not follow a link for the log, so a link in its place is not
+    /// this session's record and the cap fails closed rather than counting it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_log_that_is_a_symbolic_link_fails_closed() {
+        let rig = only(requests(5)).build();
+        let elsewhere = rig.home.path().join("another-sessions-log.jsonl");
+        std::fs::write(&elsewhere, log_of(&[("turn_1", 10, 1)])).unwrap();
+        std::fs::create_dir_all(rig.log_path().parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, rig.log_path()).unwrap();
+
+        let outcome = rig.start_turn("turn_1").await;
+
+        let HookOutcome::Stop { reason } = outcome else {
+            panic!("a linked log stops the turn: {outcome:?}");
+        };
+        assert!(
+            reason.starts_with("budget cannot be checked: could not read "),
+            "{reason}"
+        );
+        assert!(
+            reason.ends_with("a symbolic link, which is not followed"),
+            "{reason}"
+        );
+        assert_eq!(rig.totals(), Totals::default(), "nothing was counted");
+    }
+
     #[tokio::test]
     async fn a_log_that_cannot_be_opened_fails_closed_at_a_request_too() {
         let rig = only(requests(5)).build();

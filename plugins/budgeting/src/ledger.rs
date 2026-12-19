@@ -7,7 +7,8 @@
 //! a report over stored sessions can reuse it unchanged.
 
 use std::collections::HashMap;
-use std::io;
+use std::fs::OpenOptions;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -37,6 +38,8 @@ pub(crate) struct RequestRecord {
 #[derive(Debug)]
 pub(crate) enum LedgerError {
     Io(io::Error),
+    /// The log is a symbolic link, which is not followed.
+    Link,
     /// A line, counted from 1, that is not a record this reader understands.
     Line {
         line: usize,
@@ -48,6 +51,7 @@ impl std::fmt::Display for LedgerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Io(error) => error.fmt(f),
+            Self::Link => f.write_str("the log is a symbolic link, which is not followed"),
             Self::Line { line, reason } => write!(f, "line {line}: {reason}"),
         }
     }
@@ -79,41 +83,60 @@ pub(crate) fn log_path(servo_home: &Path, session_id: &str) -> PathBuf {
 /// holds its thread for the duration (see `hooks::seed` for what that costs and
 /// how to lift it).
 ///
+/// The log is opened without following a link, as the store opens it: a link in
+/// its place would otherwise count another session's records as this one's.
+///
 /// # Errors
 ///
-/// The file cannot be read, or a line other than the last is not a record.
+/// The file cannot be read, is a link, or has a committed line that is not a record.
 pub(crate) fn read(path: &Path) -> Result<Ledger, LedgerError> {
-    let bytes = std::fs::read(path).map_err(LedgerError::Io)?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits());
+    }
+    let mut file = options.open(path).map_err(|error| {
+        // A link opened with `O_NOFOLLOW` fails with the errno for a loop, which
+        // says nothing about what is wrong, and a dangling one must not read as a
+        // log that does not exist yet.
+        if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            LedgerError::Link
+        } else {
+            LedgerError::Io(error)
+        }
+    })?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(LedgerError::Io)?;
     parse(&bytes)
 }
 
 /// The records of one log, as bytes: the tail of a log a crash cut short need not
 /// be valid UTF-8, so it is not read as text.
+///
+/// The store's rule for what is committed: a record is one only once its newline is
+/// written. What follows the last newline is a write a crash cut short, or one still
+/// in flight, and is ignored whether or not it happens to parse. A complete line
+/// that does not parse is corruption wherever it sits, the last line included, since
+/// no crash writes a newline after half a record.
 fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
-    let lines: Vec<(usize, &[u8])> = log
-        .split(|byte| *byte == b'\n')
-        .enumerate()
-        .map(|(index, line)| (index + 1, line.trim_ascii()))
-        .filter(|(_, line)| !line.is_empty())
-        .collect();
     let mut ledger = Ledger::default();
     // Where each attempt's reply will find its round: a retry has an id of its own.
     let mut rounds: HashMap<ReqId, usize> = HashMap::new();
     // A fork starts with a copy of its source's records, `seq` kept, and says where
     // the copy ends. Nothing at or before that point was sent by this session.
     let mut copied_through = 0;
-    for (position, (number, line)) in lines.iter().enumerate() {
+    for (index, line) in log.split_inclusive(|byte| *byte == b'\n').enumerate() {
+        let Some(line) = line.strip_suffix(b"\n") else {
+            // No newline: the write was cut off, or has not finished.
+            break;
+        };
         let bad = |reason: String| LedgerError::Line {
-            line: *number,
+            line: index + 1,
             reason,
         };
-        let value: Value = match serde_json::from_slice(line) {
-            Ok(value) => value,
-            // The last line is where a crash tears a write; one record lost to it
-            // was never acknowledged. Anywhere earlier it is a log we cannot trust.
-            Err(_) if position + 1 == lines.len() => break,
-            Err(error) => return Err(bad(error.to_string())),
-        };
+        let value: Value = serde_json::from_slice(line).map_err(|error| bad(error.to_string()))?;
         // The log's `type` tag has no catch-all variant, so a record of a type this
         // reader does not use is never handed to the typed parser: a newer log
         // written by a newer Servo still reads. It has already been parsed into a
@@ -531,17 +554,82 @@ mod tests {
         }
     }
 
+    /// The store's rule: a record is committed once its newline is written, and
+    /// nothing after the last newline is trustworthy, whether or not it parses.
     #[test]
-    fn blank_lines_and_a_missing_final_newline_are_harmless() {
-        let mut text = String::from("\n");
-        text.push_str(&Log::default().created().turn("turn_1").text());
-        text.push('\n');
+    fn a_final_record_with_no_newline_is_not_committed_even_when_it_parses() {
+        let mut text = Log::default().created().turn("turn_1").text();
         text.push_str(
             Log::default()
                 .request("turn_1", "req_1", 1)
                 .text()
                 .trim_end_matches('\n'),
         );
+
+        assert_eq!(parse(text.as_bytes()).unwrap().requests.len(), 0);
+
+        // The same record, once its newline is written, is a request.
+        text.push('\n');
+        assert_eq!(parse(text.as_bytes()).unwrap().requests.len(), 1);
+    }
+
+    #[test]
+    fn an_uncommitted_reply_leaves_its_request_with_no_usage() {
+        let log = Log::default()
+            .created()
+            .turn("turn_1")
+            .request("turn_1", "req_1", 1)
+            .reply("req_1", 8, 2);
+        let text = log.text();
+
+        let ledger = parse(text.trim_end_matches('\n').as_bytes()).unwrap();
+
+        assert_eq!(ledger.requests.len(), 1);
+        assert_eq!(ledger.requests[0].usage, None);
+    }
+
+    /// No crash writes a newline after half a record, so a complete line that does
+    /// not parse is corruption wherever it sits, the last line included: dropping
+    /// it would be dropping what the store itself refuses to open.
+    #[test]
+    fn a_complete_last_line_that_does_not_parse_is_an_error_like_any_other() {
+        let mut text = Log::default()
+            .created()
+            .turn("turn_1")
+            .request("turn_1", "req_1", 1)
+            .text();
+        text.push_str("{not json}\n");
+
+        let error = parse(text.as_bytes()).unwrap_err();
+
+        assert!(
+            matches!(error, LedgerError::Line { line: 4, .. }),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_blank_complete_line_is_not_a_record_so_it_is_an_error_too() {
+        let mut text = Log::default().created().turn("turn_1").text();
+        text.push('\n');
+        text.push_str(&Log::default().request("turn_1", "req_1", 1).text());
+
+        let error = parse(text.as_bytes()).unwrap_err();
+
+        assert!(
+            matches!(error, LedgerError::Line { line: 3, .. }),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_crlf_line_ending_is_still_a_committed_record() {
+        let log = Log::default()
+            .created()
+            .turn("turn_1")
+            .request("turn_1", "req_1", 1);
+        let text = log.text().replace('\n', "\r\n");
+
         assert_eq!(parse(text.as_bytes()).unwrap().requests.len(), 1);
     }
 
@@ -671,5 +759,56 @@ mod tests {
 
         assert_eq!(ledger, log.parsed().unwrap());
         assert_eq!(ledger.requests.len(), 1);
+    }
+
+    /// The store opens a log without following a link, so a link in its place is not
+    /// a log to read: a link to another session's log would otherwise count that
+    /// session twice.
+    #[cfg(unix)]
+    #[test]
+    fn a_log_that_is_a_symbolic_link_is_refused_and_is_not_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("other-session.jsonl");
+        std::fs::write(&real, Log::default().created().text()).unwrap();
+        let link = dir.path().join("events.jsonl");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let error = read(&link).unwrap_err();
+
+        assert!(error.to_string().contains("symbolic link"), "{error}");
+        assert!(!error.is_missing(), "{error}");
+    }
+
+    /// A link whose target is gone is still a link, not a session with no log yet.
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_symbolic_link_is_refused_too_and_not_taken_for_a_missing_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("events.jsonl");
+        std::os::unix::fs::symlink(dir.path().join("nowhere"), &link).unwrap();
+
+        let error = read(&link).unwrap_err();
+
+        assert!(error.to_string().contains("symbolic link"), "{error}");
+        assert!(!error.is_missing(), "{error}");
+    }
+
+    /// Only the log itself is held to this: the directories above it may be links, as
+    /// a servo home reached through one is.
+    #[cfg(unix)]
+    #[test]
+    fn a_log_reached_through_a_linked_directory_still_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(
+            real.join("events.jsonl"),
+            Log::default().created().turn("turn_1").text(),
+        )
+        .unwrap();
+        let linked = dir.path().join("linked");
+        std::os::unix::fs::symlink(&real, &linked).unwrap();
+
+        assert!(read(&linked.join("events.jsonl")).is_ok());
     }
 }

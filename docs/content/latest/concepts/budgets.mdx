@@ -232,8 +232,11 @@ The fix is the log: check that it is readable and whole. Removing every limit al
 gets past the check, because a plugin with no limit reads nothing, but that gives up
 the cap. The exit is `4`, as for a reached limit.
 
-A session that has not written a log yet counts as nothing, and a last line cut
-short by a crash is ignored. A bad record anywhere else is an error.
+A session that has not written a log yet counts as nothing. A record counts once
+its newline is written, so a last line cut short by a crash is ignored, even if it
+would parse. A line that ends in a newline and is not a record is an error wherever
+it is, the last line included. A log that is a symbolic link is not followed, as
+Servo does not follow one when it writes the log, and counts as unreadable.
 
 ## Seeing what was used
 

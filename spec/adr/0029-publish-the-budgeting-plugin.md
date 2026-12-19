@@ -89,8 +89,15 @@ prices and the model additively.
   plugin sees only the result.
 - **Fail closed:** a log that cannot be read stops the turn with the reason, rather
   than letting a spend cap lapse because its input was unreadable. A missing log is
-  a session that has not started, and counts as nothing. A torn last line, which a
-  crash leaves, is ignored; corruption anywhere else is an error.
+  a session that has not started, and counts as nothing. The plugin reads the log by
+  the store's own rules, so a session is judged the way the store would judge it:
+  a record is committed only once its newline is written, so whatever follows the
+  last newline (a write a crash cut short, or one in flight) is ignored even if it
+  happens to parse, and a newline-terminated line that is not a record, a blank one
+  included, is corruption wherever it sits, the last line too, and is an error. The
+  log is opened without following a symbolic link, as the store opens it, so a link
+  in its place is unreadable (the hooks fail closed, and `servo usage` leaves the
+  session out and names it) and cannot make another session's records count twice.
 - **Limits:** `turns` (Servo turns that sent a request), `requests` (model rounds),
   `tokens` (input plus output), and `cost` (USD at the configured prices), each
   optional. Cost is counted in whole units of a trillionth of a dollar (tokens times

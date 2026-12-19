@@ -3184,6 +3184,7 @@ name = "servo-agent-plugin-budgeting"
 version = "0.7.0"
 dependencies = [
  "async-trait",
+ "nix 0.31.4",
  "serde",
  "serde_json",
  "servo-agent-sdk",

@@ -167,10 +167,16 @@ took the limits out for a while. It reads only `session.created`, `model.request
 Servo adds.
 
 - A missing file is a session that has not written anything: zero.
-- A file that cannot be read, or a record before the last that is not valid, stops
-  the turn with `budget cannot be checked`. Nothing is marked seeded, so the next
-  call reads again.
-- A last line cut short, which a crash leaves, is ignored.
+- A file that cannot be read, or a line that ends in a newline and is not a valid
+  record (a blank line included, and the last line like any other), stops the turn
+  with `budget cannot be checked`. Nothing is marked seeded, so the next call reads
+  again.
+- A log that is a symbolic link is not followed, as Servo does not follow one when
+  it opens the log to write it. It is read as unreadable, so a link to another
+  session's log cannot make that session count twice.
+- A record counts only once its newline is written. What follows the last newline,
+  which a crash leaves or a write still in flight shows, is ignored, even when it
+  would parse.
 - A fork's copied records, up to the `seq` its `session.created` names, are
   skipped, so a session's totals are the requests it sent.
 - Retries of one round are one request. A round with no reply counts as a request
