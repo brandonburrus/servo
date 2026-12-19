@@ -21,7 +21,7 @@ use servo_agent_sdk::{
     ContextEdit, EditContextPolicy, EndReason, Error, Event, EventPayload, Message, PromptEnv,
     Result, SessionHandle, StreamItem, TurnReason,
 };
-use servo_agent_testkit::{RecordingSink, Script, ScriptedProvider, text_reply};
+use servo_agent_testkit::{DyingSink, RecordingSink, Script, ScriptedProvider, text_reply};
 
 /// A host that builds no children: these sessions only run commands.
 struct NoChildren;
@@ -204,7 +204,7 @@ fn clock() -> String {
 /// The fanout a session writes through, which keeps what the log holds and
 /// broadcasts the rest, and the emitter on it that the session and its hosted
 /// handle share.
-fn wiring(sink: &Arc<RecordingSink>, history: Vec<Event>) -> (Arc<Fanout>, Emitter) {
+fn wiring<S: EventSink + 'static>(sink: &Arc<S>, history: Vec<Event>) -> (Arc<Fanout>, Emitter) {
     let fanout = Fanout::new(
         Arc::clone(sink) as Arc<dyn EventSink>,
         Arc::new(servo_agent_core::DiscardEvents),
@@ -663,4 +663,35 @@ async fn a_command_the_process_died_in_is_closed_at_the_resume_and_numbering_goe
     let unique: std::collections::BTreeSet<_> = ids.iter().collect();
     assert_eq!(unique.len(), ids.len(), "no message id is reused: {ids:?}");
     rig.close().await;
+}
+
+/// A log that took the start and then died takes the result with it, and nothing is
+/// broadcast that the log did not take first, so no event would tell a frontend the
+/// command is over. The session ends instead, which its stream says.
+#[tokio::test]
+async fn a_log_that_dies_after_the_command_started_ends_the_session() {
+    let dir = tempdir("dying");
+    let provider = ScriptedProvider::new(Vec::new());
+    let dying = DyingSink::when(|payload| matches!(payload, EventPayload::ShellFinished { .. }));
+    let wired = wiring(&dying, Vec::new());
+    let session = Session::start(
+        settings(&dir),
+        prompt(&dir),
+        provider.clone(),
+        Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&dir)),
+        wired.1.clone(),
+    );
+    let rig = Rig::drive(session, wired, RecordingSink::new(), provider, dir);
+
+    let mut stream = rig.session.subscribe(None).await.expect("a stream");
+    rig.session
+        .run_shell("echo hi")
+        .await
+        .expect("the start was logged, so the command starts");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while stream.next().await.is_some() {}
+    })
+    .await
+    .expect("the stream ends with the session");
+    assert_eq!(dying.types(), ["session.created", "shell.started"]);
 }

@@ -1113,6 +1113,12 @@ async fn serve_idle(
             }
         }
     };
+    // A log that failed after the start was told to the caller took the command's
+    // `shell.finished` with it, and nothing is broadcast that the log did not take
+    // first, so no event will say the command is over: a frontend would wait on it
+    // for good. Nothing more can be recorded either, so the session ends, which is
+    // what a frontend reading its stream does see.
+    let unlogged = reply.is_none() && outcome.is_err();
     // A command that never started is the only one whose caller is still waiting.
     if let (Some(reply), Err(error)) = (reply, outcome) {
         let _ = reply.send(Err(error));
@@ -1126,6 +1132,12 @@ async fn serve_idle(
     idle.finish(None);
     if left {
         return Served::Gone;
+    }
+    if unlogged {
+        return Served::End(Closing {
+            reason: EndReason::Error,
+            ack: None,
+        });
     }
     // The calls that had to wait are answered in the order they arrived. One of
     // them can be a command, swept in with the rest as this one ended, so they are
