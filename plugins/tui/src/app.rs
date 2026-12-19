@@ -584,6 +584,8 @@ pub(crate) enum Action {
     Slash(String),
     /// Run this command for the person, without a turn: what follows a typed `!`.
     Shell(String),
+    /// Write the line in the person's own editor.
+    Edit,
     /// Stop the turn that is running.
     Interrupt,
     /// Leave.
@@ -2280,7 +2282,7 @@ impl App {
     fn shell(&mut self, line: String) -> Action {
         let command = line.strip_prefix('!').unwrap_or(&line).trim();
         if command.is_empty() {
-            self.failed(
+            self.report(
                 "there is no command after the `!`",
                 Some("type the command after it, as in `!ls`".to_owned()),
             );
@@ -2294,6 +2296,24 @@ impl App {
         let command = command.to_owned();
         self.history.push(&line).ok();
         Action::Shell(command)
+    }
+
+    /// Open the line in an editor, between turns.
+    ///
+    /// The editor shares the surface's process group, so a turn that is running
+    /// would be sent the Ctrl+C the person types into it.
+    fn edit(&mut self) -> Action {
+        if self.status.busy() {
+            self.warning("A turn is running: the editor opens between turns, once it has ended");
+            return Action::None;
+        }
+        Action::Edit
+    }
+
+    /// What the editor left in the line: the draft, from where it was.
+    pub(crate) fn edited(&mut self, text: String) {
+        self.input.replace(text);
+        self.history.reset();
     }
 
     /// Paste into the field.
@@ -2478,6 +2498,13 @@ impl App {
             // green diamond the failure just took away.
             self.mark(at);
         }
+        self.report(problem, hint);
+    }
+
+    /// A failure no turn of the person's is to blame for: a key that could do
+    /// nothing, a command that could not be started. It is drawn as every failure
+    /// is, and the turn above it keeps the mark it earned.
+    pub(crate) fn report(&mut self, problem: impl Into<String>, hint: Option<String>) {
         self.push_block(Block::Failure {
             problem: problem.into(),
             hint,
@@ -2793,10 +2820,9 @@ impl App {
                 self.input.line_start();
                 Action::None
             }
-            KeyCode::Char('e') if ctrl => {
-                self.input.line_end();
-                Action::None
-            }
+            // The editor is the key `End` is not: the end of a line has `End`, and
+            // writing a long prompt somewhere with room is what this key is for.
+            KeyCode::Char('e') if ctrl => self.edit(),
             // A hand on the vim keys pages the transcript the same way the hand
             // on the arrows does: `ctrl-f` and `ctrl-b` are a screen and
             // `ctrl-d` and `ctrl-u` are half of one. `ctrl-u` emptied the field
@@ -6569,6 +6595,55 @@ last line\n",
         assert_eq!(failed.status, Status::Idle);
     }
 
+    /// `Ctrl+E` is the editor, between turns: the line is the editor's to change and
+    /// is not touched here, and `End` is the key that reaches the end of a line.
+    #[test]
+    fn ctrl_e_asks_for_the_editor_and_only_between_turns() {
+        let mut app = app();
+        chars(&mut app, "a draft");
+        key(&mut app, KeyCode::Home);
+        assert_eq!(ctrl(&mut app, 'e'), Action::Edit);
+        assert_eq!(app.input.text(), "a draft", "asking changes nothing");
+        assert_eq!(app.input.cursor(), 0, "and does not move the cursor");
+
+        started_turn(&mut app, "t1");
+        assert_eq!(ctrl(&mut app, 'e'), Action::None);
+        assert!(
+            matches!(
+                app.blocks.last(),
+                Some(Block::Note { kind: NoteKind::Warning, text }) if text.contains("between turns")
+            ),
+            "a turn is running, and the note says what to do"
+        );
+        assert_eq!(app.input.text(), "a draft");
+    }
+
+    /// What the editor left is the draft, from where it was, and the history walk
+    /// that was under way is over.
+    #[test]
+    fn the_editor_leaves_a_draft_to_send() {
+        let mut app = app();
+        app.history.push("earlier").ok();
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.input.text(), "earlier");
+        app.edited("rewritten\nover two lines".to_owned());
+        assert_eq!(app.input.text(), "rewritten\nover two lines");
+        assert_eq!(app.input.cursor(), app.input.text().len());
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send("rewritten\nover two lines".to_owned())
+        );
+        // A failure the editor had does not mark the turn above it as failed.
+        app.apply(user_said("an earlier turn"));
+        app.report("neither `$VISUAL` nor `$EDITOR` names an editor", None);
+        assert!(
+            app.blocks
+                .iter()
+                .any(|block| matches!(block, Block::User { ran: true, .. })),
+            "the turn above kept its mark"
+        );
+    }
+
     /// A line that names nothing keeps its hint, and does not take the keys a
     /// list of rows takes.
     ///
@@ -6676,8 +6751,8 @@ last line\n",
 
         ctrl(&mut app, 'a');
         assert_eq!(app.input.cursor(), 0, "ctrl-a is the start of the line");
-        ctrl(&mut app, 'e');
-        assert_eq!(app.input.cursor(), 7, "ctrl-e is the end of it");
+        key(&mut app, KeyCode::End);
+        assert_eq!(app.input.cursor(), 7, "end is the end of it");
 
         ctrl(&mut app, 'w');
         assert_eq!(

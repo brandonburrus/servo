@@ -179,6 +179,20 @@ impl Screen {
         self.take().is_ok()
     }
 
+    /// Give the terminal to another program for a while: the shell's screen, in
+    /// cooked mode, as it was before the surface took it.
+    ///
+    /// What the surface drew is gone from view and not from memory, so
+    /// [`Screen::resume`] is followed by a redraw in full.
+    pub(crate) fn suspend(&mut self) {
+        self.restore();
+    }
+
+    /// Take the terminal back after [`Screen::suspend`].
+    pub(crate) fn resume(&mut self) -> io::Result<()> {
+        self.take()
+    }
+
     fn restore(&mut self) {
         let taken = std::mem::replace(&mut self.taken, Taken::Nothing);
         if taken == Taken::Nothing {

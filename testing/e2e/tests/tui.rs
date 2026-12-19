@@ -3106,3 +3106,83 @@ fn a_bang_line_runs_a_command_without_a_turn_and_the_model_reads_it_next() {
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
+
+/// Writing a prompt in the editor, against the real binary: Ctrl+E hands the
+/// terminal over, what the editor leaves in the file replaces the line, the surface
+/// is whole again afterwards, and the line goes to the model as it was written.
+#[test]
+fn ctrl_e_writes_the_line_in_the_editor_and_the_surface_comes_back() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("got the written prompt")]);
+    let mut surface = Surface::start_env(
+        "servo",
+        scratch.path(),
+        scratch.path(),
+        &[],
+        &mock,
+        |command| {
+            // The editor is whatever `$EDITOR` says, run by a shell with the file after
+            // it: this one writes a prompt of two lines into it.
+            command.env("EDITOR", "printf 'written in\\nthe editor\\n' >");
+        },
+    );
+    surface.wait_for(SETTLED);
+    surface.type_at("a draft to replace");
+    surface.wait_for("a draft to replace");
+
+    surface.type_at("\u{5}");
+    surface.wait_for("written in");
+    surface.wait_for("the editor");
+    surface.wait_until_gone("a draft to replace");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("\r");
+    surface.wait_for("got the written prompt");
+    surface.wait_for(SETTLED);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    assert_eq!(
+        last_message(&mock.requests()[0]),
+        ("user".to_owned(), "written in\nthe editor".to_owned())
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// An editor that fails leaves the line as it was and says so, and a person with no
+/// editor is told how to have one.
+#[test]
+fn a_failed_editor_changes_nothing_and_no_editor_says_how_to_have_one() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start_env(
+        "servo",
+        scratch.path(),
+        scratch.path(),
+        &[],
+        &mock,
+        |command| {
+            command.env("VISUAL", "exit 4;");
+        },
+    );
+    surface.wait_for(SETTLED);
+    surface.type_at("keep this line");
+    surface.type_at("\u{5}");
+    surface.wait_for("exited with status 4, so the line is as it was");
+    surface.wait_for("keep this line");
+    // The first Ctrl+C throws the draft away, and the second leaves.
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("keep this line");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("x");
+    surface.type_at("\u{5}");
+    surface.wait_for("neither `$VISUAL` nor `$EDITOR` names an editor");
+    surface.wait_for("set one, such as `EDITOR=vi`");
+    surface.type_at("\u{3}");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}

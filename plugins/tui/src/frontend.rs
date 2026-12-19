@@ -33,6 +33,7 @@ use servo_agent_sdk::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
 
 use crate::app::{Action, App, Block};
 use crate::commands;
+use crate::editor::Edited;
 use crate::history::History;
 use crate::notice;
 use crate::surface::{Shared, terminal_error};
@@ -411,12 +412,26 @@ impl Interactive {
                                 monitor.watch(Arc::clone(session));
                                 dirty = true;
                             }
+                            Action::Edit => {
+                                let draft = shared.app().input.draft().text;
+                                match shared.edit(&draft).await {
+                                    Ok(Edited::Saved(text)) => shared.app().edited(text),
+                                    // The draft is as it was, and the person is told
+                                    // why, because the editor closing would otherwise
+                                    // look like the keypress did nothing.
+                                    Ok(Edited::Failed(why)) => shared
+                                        .app()
+                                        .warning(format!("{why}, so the line is as it was")),
+                                    Err((problem, hint)) => shared.app().report(problem, hint),
+                                }
+                                dirty = true;
+                            }
                             Action::Shell(command) => {
                                 // Its block comes from the events the session commits
                                 // for it, and there is no turn to watch: the command
                                 // ending is what returns the surface to idle.
                                 if let Err(error) = session.run_shell(&command).await {
-                                    shared.app().failed(error.to_string(), None);
+                                    shared.app().report(error.to_string(), None);
                                 }
                                 dirty = true;
                             }
