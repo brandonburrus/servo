@@ -707,7 +707,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [x] **S265** — `task run -- ...` runs the local Servo binary with the supplied CLI arguments.
     - [x] **S266** — `task evals:sync`, `task evals:lint`, `task evals:fmt`, and `task evals:test` manage the eval dependencies, lint/format, and Python checks. They do not run a Harbor baseline.
   - [x] **F78 — Hosted verification** (M2) ([CI workflow](../.github/workflows/ci.yml), [gate policy](tech/quality.md))
-    - [x] **S206** — The offline gate runs on every PR without live provider credentials: the `Format`, `Lint`, `Dependency audit`, `Test`, and `End-to-end` jobs, with the `Verification gate` job requiring all of them. No job reads a provider key, so a fork PR runs the same checks as a branch.
+    - [x] **S206** — The offline gate runs on every PR without live provider credentials: the `Format`, `Lint`, `Dependency audit`, `Test`, and `End-to-end` jobs. No job reads a provider key, so a fork PR runs the same checks as a branch.
   - [x] **F107 — Coverage reporting and per-crate floors** (M2) ([CI workflow](../.github/workflows/ci.yml), [checker](../scripts/check-coverage.py), [gate policy](tech/quality.md))
     - [x] **S445** — Measure line coverage with `cargo llvm-cov nextest` over the suite `task test:unit` runs, excluding `servo-agent-e2e` by package (`--exclude servo-agent-e2e`) so its `servo-fixture` binary is neither built nor reported uncovered.
     - [x] **S434** — Gate each crate, not the workspace total: `servo-agent-core` holds 95% and every other crate 85%, compared as integers so 84.995% fails an 85% floor, and a crate with no executable lines is skipped. `servo-agent-fixture-plugin` is reported without a floor because it is test-only.
@@ -718,7 +718,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [x] **F119 — Public documentation site** (M5) ([docs](../docs), [tech spec](tech/docs-site.md))
     - [x] **S448** — Build an Astro site at `getservo.dev` covering concepts, tutorials/cookbook guides, and manual reference for the CLI, configuration, session protocol, and plugin SDK, with Pagefind search and a reading-first visual system.
     - [x] **S449** — Serve the current release at `/docs/...` and frozen older editions at `/v/<version>/...`, driven by `versions.json`, with version-aware link rewriting, a slug-preserving version switcher, and archive/release tooling that refuses unsafe transitions.
-    - [x] **S450** — Gate docs changes with type-checking, Node tooling tests, a production build, and static link/artifact verification (`task docs:check`), and require the `Docs` job in the verification gate.
+    - [x] **S450** — Gate docs changes with type-checking, Node tooling tests, a production build, and static link/artifact verification (`task docs:check`), and run them in the `Docs` job.
     - [x] **S451** — Publish `docs/dist` to GitHub Pages through the `github-pages` environment with the `getservo.dev` custom domain when a GitHub release is published or on manual dispatch.
   - [ ] **F76 — Self-update** (M10) (P3)
     - [ ] **S203** — Define and verify a source and integrity check for updates; retain a working installation on failure.

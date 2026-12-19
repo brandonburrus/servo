@@ -2,6 +2,8 @@
 
 ## 2026-12-19
 
+- Removed every reference to the `Verification gate` CI job, which `ci.yml` no longer has,
+  and recorded which checks the ruleset on `main` requires.
 - Resolved the spec drift that [the code review](CODE_REVIEW.md) confirmed. Four slice
   IDs that were issued twice are unique again (`S469` to `S472`), `F48`, `F50`, `S467`,
   and three `M4` exit-gate items are checked against their evidence, the benches,

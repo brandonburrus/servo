@@ -8,12 +8,8 @@ on:
 
 permissions:
   contents: read
-  # `Verification gate` reads this run's job durations to enforce the time cap.
-  actions: read
 
-# A newer push to the same branch makes the previous run pointless. The
-# `Verification gate` job is the required check, so a cancelled run never leaves
-# a stale green behind.
+# A newer push to the same branch makes the previous run pointless.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
