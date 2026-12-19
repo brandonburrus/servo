@@ -132,6 +132,10 @@ published fact is declared, or sent.
   said unconfigured capabilities were "sniffed once per endpoint and cached". They now
   say read from the catalog per model, which covers fewer fields, and the rest are
   declared-only. The roadmap wording is changed with this ADR.
+- **The audio fact is cached, not yet read.** The catalog's audio input fact is stored
+  with the others, but an undeclared `capabilities.parts` still sends every kind, so a
+  model the catalog lists without audio is sent a recording. Until the fact decides an
+  undeclared `parts`, audio is declared-only like the knobs the catalog has no fact for.
 - **Amends ADR-0011** on one sentence: unconfigured endpoint capabilities are no longer
   sniffed once per endpoint and recorded; they are read from the catalog cache per model
   or sent. Explicit declarations stay authoritative, which is the part of ADR-0011

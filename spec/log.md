@@ -1,5 +1,23 @@
 # Log
 
+## 2026-12-19
+
+- Shipped `F112`, Chat Completions field coverage, except one open slice. `S418`,
+  `S419`, `S420`, `S421`, `S423`, `S424`, and `S426` are done and `S417` was already:
+  refusals, `reasoning_tokens`, the served model and fingerprint warnings, the error
+  envelope with the `quota` and `context_length` kinds, the three reasoning echo shapes
+  and `reasoning_details`, the typed model `request` object, and `retry-after-ms` and
+  HTTP-date pacing, with the `capabilities` keys and the catalog `facts` of
+  [ADR-0028](adr/0028-capabilities-are-declared-or-read-from-the-catalog.md).
+  `S425` stays open: `developer`, `name`, and wav and mp3 audio ship, but the catalog's
+  audio input fact is cached and never read, so an undeclared `capabilities.parts` still
+  sends audio to a model the catalog lists without it. Resolving it means either
+  consulting the fact or amending the ADR. Corrected the specs against the code:
+  the `dialect` on `model.request` is written whole, not member by member; `name` has no
+  event field, so a rebuilt message has none; the served-model check also accepts a
+  shortened id; and `--attach` and `capabilities.parts` take audio. `session inspect
+  response` now carries `reasoning_tokens`.
+
 ## 2026-12-18
 
 - Planned the rest of `F112`, Chat Completions field coverage, and dropped its
@@ -18,8 +36,7 @@
   Updated [config](tech/config.md) (new `capabilities` keys, the string form of
   `reasoning.echo`, the model `request` object, and a sample that no longer lists model
   roles as capabilities), [providers](tech/providers.md),
-  [protocols](tech/protocols.md), and [agent loop](tech/agent-loop.md). Nothing here
-  ships yet.
+  [protocols](tech/protocols.md), and [agent loop](tech/agent-loop.md).
 
 - Completed nested cancellation and recovery (`F6`, [ADR-0027](adr/0027-settle-descendants-on-resume.md)).
   Interruption propagates to the child turn a parent is waiting on (`S16`). A hosted
