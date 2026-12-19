@@ -3,13 +3,53 @@
 //! A prompt is a `String` and a byte offset into it, and both move together: the
 //! offset is always on a character boundary, so a cursor placed after a multi-byte
 //! character is a cursor that can be drawn and can delete.
+//!
+//! The field also remembers which of its bytes arrived as a paste. A paste is
+//! someone else's text: it never opens the completion list, never makes the line a
+//! slash command, and is never read for mentions, however it starts. A large paste
+//! is held out of the field and drawn as one `[Pasted N lines]` placeholder that
+//! moves and deletes as a single character, and it is expanded where the line is
+//! read for sending.
+
+use std::ops::Range;
 
 use unicode_width::UnicodeWidthChar;
+
+/// A paste of more lines than this is held as a placeholder.
+const HELD_LINES: usize = 10;
+/// A paste of more characters than this is held as a placeholder.
+const HELD_CHARS: usize = 1000;
+
+/// What the field holds, as it is sent: every placeholder replaced by the text it
+/// stands for, and the bytes that were pasted marked.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Draft {
+    pub(crate) text: String,
+    /// Byte ranges of `text` that arrived as a paste, in order.
+    pub(crate) pasted: Vec<Range<usize>>,
+}
+
+impl Draft {
+    /// Whether the byte at `at` was typed rather than pasted.
+    pub(crate) fn typed_at(&self, at: usize) -> bool {
+        !self.pasted.iter().any(|range| range.contains(&at))
+    }
+}
+
+/// One paste in the field: where it sits in the text, and when it was too large to
+/// show, the text the placeholder stands for.
+#[derive(Clone)]
+struct Paste {
+    range: Range<usize>,
+    held: Option<String>,
+}
 
 #[derive(Default)]
 pub(crate) struct Input {
     text: String,
     cursor: usize,
+    /// The pasted stretches of `text`, in order and never overlapping.
+    pastes: Vec<Paste>,
     /// How many times the text has been edited, counted from the first.
     ///
     /// The completion list is read from the text rather than kept beside it, and a
@@ -40,53 +80,184 @@ impl Input {
     }
 
     /// Replace the prompt with `text`, cursor at the end: what the history hands back.
+    ///
+    /// Recalled text was sent as it stands, so none of it is a paste any more.
     pub(crate) fn replace(&mut self, text: impl Into<String>) {
         self.text = text.into();
         self.cursor = self.text.len();
+        self.pastes.clear();
         self.edits = self.edits.wrapping_add(1);
     }
 
     /// Take the prompt out, leaving an empty one: what sending does.
     pub(crate) fn take(&mut self) -> String {
-        self.cursor = 0;
-        self.edits = self.edits.wrapping_add(1);
-        std::mem::take(&mut self.text)
+        self.take_draft().text
+    }
+
+    /// Take the prompt out as it is sent, with the stretches that were pasted.
+    pub(crate) fn take_draft(&mut self) -> Draft {
+        let draft = self.draft();
+        self.clear();
+        draft
+    }
+
+    /// What the prompt reads as when it is sent, without taking it.
+    pub(crate) fn draft(&self) -> Draft {
+        let mut draft = Draft {
+            text: String::with_capacity(self.text.len()),
+            pasted: Vec::with_capacity(self.pastes.len()),
+        };
+        let mut at = 0;
+        for paste in &self.pastes {
+            draft.text.push_str(&self.text[at..paste.range.start]);
+            let from = draft.text.len();
+            match &paste.held {
+                Some(held) => draft.text.push_str(held),
+                None => draft.text.push_str(&self.text[paste.range.clone()]),
+            }
+            draft.pasted.push(from..draft.text.len());
+            at = paste.range.end;
+        }
+        draft.text.push_str(&self.text[at..]);
+        draft
     }
 
     pub(crate) fn clear(&mut self) {
         self.cursor = 0;
         self.text.clear();
+        self.pastes.clear();
         self.edits = self.edits.wrapping_add(1);
     }
 
+    /// Type `text` at the cursor.
     pub(crate) fn insert(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
-        self.text.insert_str(self.cursor, text);
+        self.splice(self.cursor, self.cursor, text);
         self.cursor += text.len();
-        self.edits = self.edits.wrapping_add(1);
     }
 
-    /// Delete the character before the cursor.
+    /// Paste `text` at the cursor.
+    ///
+    /// Line breaks are normalised, because a terminal sends a pasted one as `\r` or
+    /// `\r\n` and the field only breaks lines on `\n`. A paste too large to read in
+    /// the field is held out of it and shown as a placeholder.
+    pub(crate) fn paste(&mut self, text: &str) {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        if text.is_empty() {
+            return;
+        }
+        let lines = text.lines().count();
+        let chars = text.chars().count();
+        let (shown, held) = if lines > HELD_LINES {
+            (format!("[Pasted {lines} lines]"), Some(text))
+        } else if chars > HELD_CHARS {
+            (format!("[Pasted {chars} characters]"), Some(text))
+        } else {
+            (text, None)
+        };
+        let at = self.cursor;
+        self.splice(at, at, &shown);
+        self.cursor = at + shown.len();
+        // `splice` split or shifted every paste around the new one; this one goes in
+        // among them in order.
+        let range = at..self.cursor;
+        let place = self
+            .pastes
+            .iter()
+            .position(|paste| paste.range.start >= range.end)
+            .unwrap_or(self.pastes.len());
+        self.pastes.insert(place, Paste { range, held });
+    }
+
+    /// Whether the byte at `at` was typed rather than pasted.
+    pub(crate) fn typed_at(&self, at: usize) -> bool {
+        !self.pastes.iter().any(|paste| paste.range.contains(&at))
+    }
+
+    /// The placeholders in the text, which the view draws apart from what was typed.
+    pub(crate) fn held(&self) -> Vec<Range<usize>> {
+        self.pastes
+            .iter()
+            .filter(|paste| paste.held.is_some())
+            .map(|paste| paste.range.clone())
+            .collect()
+    }
+
+    /// Replace `text[start..end]` with `new`, and keep the pastes where they were.
+    ///
+    /// Typing next to a paste leaves the paste as it was, typing inside one splits
+    /// it in two around the typed text, and a deletion clips or removes what it
+    /// covers. The cursor is the caller's.
+    fn splice(&mut self, start: usize, end: usize, new: &str) {
+        self.text.replace_range(start..end, new);
+        self.edits = self.edits.wrapping_add(1);
+        let removed = end - start;
+        let added = new.len();
+        let moved = |at: usize| at - removed + added;
+        let mut kept = Vec::with_capacity(self.pastes.len() + 1);
+        for paste in std::mem::take(&mut self.pastes) {
+            let (from, to) = (paste.range.start, paste.range.end);
+            if to <= start {
+                kept.push(paste);
+            } else if from >= end {
+                kept.push(Paste {
+                    range: moved(from)..moved(to),
+                    ..paste
+                });
+            } else if start == end {
+                // Typed inside a paste: both halves are still the paste, and the
+                // typed text between them is not. A placeholder is one character
+                // and has no inside, so it could only get here by a bug; it keeps
+                // its label as plain text rather than a label with no text behind
+                // it.
+                kept.push(Paste {
+                    range: from..start,
+                    held: None,
+                });
+                kept.push(Paste {
+                    range: start + added..to + added,
+                    held: None,
+                });
+            } else {
+                // A deletion that reaches into the paste keeps what it did not
+                // reach. A placeholder cut in part is no longer the thing it
+                // stood for, so what is left of its label is plain text.
+                if from < start {
+                    kept.push(Paste {
+                        range: from..start,
+                        held: None,
+                    });
+                }
+                if to > end {
+                    kept.push(Paste {
+                        range: start + added..moved(to),
+                        held: None,
+                    });
+                }
+            }
+        }
+        self.pastes = kept;
+    }
+
+    /// Delete the character before the cursor, or the whole placeholder.
     pub(crate) fn backspace(&mut self) -> bool {
         match self.before() {
             Some(index) => {
-                self.text.replace_range(index..self.cursor, "");
+                self.splice(index, self.cursor, "");
                 self.cursor = index;
-                self.edits = self.edits.wrapping_add(1);
                 true
             }
             None => false,
         }
     }
 
-    /// Delete the character after the cursor.
+    /// Delete the character after the cursor, or the whole placeholder.
     pub(crate) fn delete(&mut self) -> bool {
         match self.after() {
             Some(index) => {
-                self.text.replace_range(self.cursor..index, "");
-                self.edits = self.edits.wrapping_add(1);
+                self.splice(self.cursor, index, "");
                 true
             }
             None => false,
@@ -142,12 +313,14 @@ impl Input {
             Some((at, ch)) => at + ch.len_utf8(),
             None => 0,
         };
+        // A placeholder's label has spaces in it and is one character, so a word
+        // that starts inside one starts at its edge.
+        let start = self.outside_held(start, false);
         if start == self.cursor {
             return false;
         }
-        self.text.replace_range(start..self.cursor, "");
+        self.splice(start, self.cursor, "");
         self.cursor = start;
-        self.edits = self.edits.wrapping_add(1);
         true
     }
 
@@ -193,20 +366,36 @@ impl Input {
         !self.text[self.cursor..].contains('\n')
     }
 
-    /// The byte offset of the character before the cursor.
+    /// The byte offset of the character before the cursor: the start of the
+    /// placeholder when that is what it is.
     fn before(&self) -> Option<usize> {
         self.text[..self.cursor]
             .char_indices()
             .next_back()
-            .map(|(at, _)| at)
+            .map(|(at, _)| self.outside_held(at, false))
     }
 
-    /// The byte offset just past the character at the cursor.
+    /// The byte offset just past the character at the cursor: the end of the
+    /// placeholder when that is what it is.
     fn after(&self) -> Option<usize> {
         self.text[self.cursor..]
             .chars()
             .next()
-            .map(|ch| self.cursor + ch.len_utf8())
+            .map(|ch| self.outside_held(self.cursor + ch.len_utf8(), true))
+    }
+
+    /// `at`, moved to the edge of the placeholder it falls inside. The cursor is
+    /// never between the two halves of one, since it is a single character.
+    fn outside_held(&self, at: usize, forward: bool) -> usize {
+        match self
+            .pastes
+            .iter()
+            .find(|paste| paste.held.is_some() && paste.range.start < at && at < paste.range.end)
+        {
+            Some(paste) if forward => paste.range.end,
+            Some(paste) => paste.range.start,
+            None => at,
+        }
     }
 
     fn seek(&mut self, at: usize) -> bool {
@@ -215,6 +404,15 @@ impl Input {
             .rev()
             .find(|at| self.text.is_char_boundary(*at))
             .unwrap_or(0);
+        // A move that lands inside a placeholder lands on the nearer edge.
+        let at =
+            match self.pastes.iter().find(|paste| {
+                paste.held.is_some() && paste.range.start < at && at < paste.range.end
+            }) {
+                Some(paste) if at - paste.range.start > paste.range.end - at => paste.range.end,
+                Some(paste) => paste.range.start,
+                None => at,
+            };
         if at == self.cursor {
             return false;
         }
@@ -398,5 +596,182 @@ mod tests {
         assert!(!input.up_line(), "already on the first line");
         assert!(input.down_line(), "and down is back onto the line below");
         assert_eq!(input.cursor(), 7, "the short line below takes the column");
+    }
+
+    fn lines(count: usize) -> String {
+        (1..=count)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// A paste is the text it was and is remembered as pasted; what is typed next
+    /// to it is not part of it, on either side.
+    #[test]
+    fn a_paste_is_remembered_and_the_typing_around_it_is_not() {
+        let mut input = Input::default();
+        input.insert("see ");
+        input.paste("/etc/hosts");
+        input.insert(" now");
+        assert_eq!(input.text(), "see /etc/hosts now");
+        assert!(input.typed_at(0), "the words before it were typed");
+        assert!(!input.typed_at(4), "its first byte was pasted");
+        assert!(!input.typed_at(13), "so was its last");
+        assert!(input.typed_at(14), "the words after it were typed");
+        let draft = input.draft();
+        assert_eq!(draft.text, "see /etc/hosts now");
+        assert_eq!(draft.pasted, vec![4..14]);
+        assert!(!draft.typed_at(5));
+    }
+
+    /// A terminal sends a pasted line break as a carriage return, and the field
+    /// only breaks lines on a line feed.
+    #[test]
+    fn a_pastes_line_breaks_are_line_feeds() {
+        let mut input = Input::default();
+        input.paste("one\r\ntwo\rthree\nfour");
+        assert_eq!(input.text(), "one\ntwo\nthree\nfour");
+        input.paste("");
+        assert_eq!(
+            input.text(),
+            "one\ntwo\nthree\nfour",
+            "nothing is not a paste"
+        );
+    }
+
+    /// A paste too large to read in the field is one placeholder in it and the
+    /// whole text where the line is read, whichever way it is large.
+    #[test]
+    fn a_large_paste_is_held_behind_a_placeholder() {
+        let mut input = Input::default();
+        input.insert("read ");
+        let long = lines(42);
+        input.paste(&long);
+        assert_eq!(input.text(), "read [Pasted 42 lines]");
+        assert_eq!(input.held(), vec![5..22]);
+        let draft = input.draft();
+        assert_eq!(draft.text, format!("read {long}"));
+        assert_eq!(draft.pasted, vec![5..5 + long.len()]);
+
+        let mut input = Input::default();
+        input.paste(&"x".repeat(1001));
+        assert_eq!(input.text(), "[Pasted 1001 characters]");
+        assert_eq!(input.draft().text.len(), 1001);
+
+        let mut input = Input::default();
+        input.paste(&lines(10));
+        input.paste(&"y".repeat(1000));
+        assert!(
+            input.held().is_empty(),
+            "ten lines and a thousand characters still show"
+        );
+    }
+
+    /// The placeholder is one character to every key that moves or deletes.
+    #[test]
+    fn a_placeholder_moves_and_deletes_as_one_character() {
+        let mut input = Input::default();
+        input.insert("a");
+        input.paste(&lines(11));
+        input.insert("b");
+        assert_eq!(input.text(), "a[Pasted 11 lines]b");
+        assert!(input.left());
+        assert!(input.left());
+        assert_eq!(input.cursor(), 1, "one step back crosses the placeholder");
+        assert!(input.right());
+        assert_eq!(input.cursor(), 18, "one step forward crosses it again");
+        assert!(input.left());
+        assert!(input.delete());
+        assert_eq!(input.text(), "ab", "the whole placeholder goes");
+        assert_eq!(
+            input.draft().text,
+            "ab",
+            "and the text it stood for with it"
+        );
+        assert!(input.held().is_empty());
+
+        let mut input = Input::default();
+        input.paste(&lines(11));
+        assert!(input.backspace());
+        assert!(input.is_empty());
+
+        let mut input = Input::default();
+        input.insert("run ");
+        input.paste(&lines(11));
+        assert!(input.delete_word());
+        assert_eq!(
+            input.text(),
+            "run ",
+            "a word does not start inside a placeholder"
+        );
+        assert!(input.delete_word());
+        assert_eq!(input.text(), "");
+    }
+
+    /// A move between lines that lands inside a placeholder lands on its nearer
+    /// edge rather than between the halves of a character.
+    #[test]
+    fn a_line_move_never_lands_inside_a_placeholder() {
+        let mut input = Input::default();
+        input.paste(&lines(11));
+        input.insert("\nabcde");
+        assert!(input.up_line());
+        assert_eq!(
+            input.cursor(),
+            0,
+            "column 5 is nearer the start than the end"
+        );
+        let mut input = Input::default();
+        input.paste(&lines(11));
+        input.insert("\nabcdefghijklm");
+        assert!(input.up_line());
+        assert_eq!(input.cursor(), 17, "column 13 is nearer the end");
+    }
+
+    /// Typing inside a pasted stretch splits it around the typed text, and a
+    /// deletion keeps what it did not reach.
+    #[test]
+    fn editing_a_paste_keeps_what_is_still_pasted() {
+        let mut input = Input::default();
+        input.paste("abcdef");
+        input.left();
+        input.left();
+        input.left();
+        input.insert("X");
+        assert_eq!(input.text(), "abcXdef");
+        assert_eq!(input.draft().pasted, vec![0..3, 4..7]);
+        assert!(input.typed_at(3));
+
+        input.backspace();
+        input.backspace();
+        assert_eq!(input.text(), "abdef");
+        assert_eq!(input.draft().pasted, vec![0..2, 2..5]);
+        assert!((0..5).all(|at| !input.typed_at(at)));
+
+        let mut input = Input::default();
+        input.paste("abc def");
+        assert!(input.delete_word());
+        assert_eq!(input.text(), "abc ");
+        assert_eq!(input.draft().pasted, vec![0..4]);
+    }
+
+    /// Text put in the field from outside the keys was sent before and was not a
+    /// paste, and sending takes the pastes with the text.
+    #[test]
+    fn only_a_paste_is_a_paste() {
+        let mut input = Input::default();
+        input.paste("/a");
+        input.replace("/b");
+        assert!(input.typed_at(0), "a recalled line is the person's own");
+        input.paste(&lines(11));
+        input.insert("!");
+        let taken = input.take_draft();
+        assert!(taken.text.ends_with('!'));
+        assert_eq!(taken.pasted, vec![2..2 + lines(11).len()]);
+        assert!(input.text().is_empty());
+        assert!(input.held().is_empty());
+        input.paste("kept");
+        input.clear();
+        assert!(input.draft().pasted.is_empty());
     }
 }

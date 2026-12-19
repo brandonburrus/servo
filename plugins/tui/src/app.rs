@@ -2062,6 +2062,17 @@ impl App {
         Some(at)
     }
 
+    /// Paste into the field.
+    ///
+    /// While the approval box is up it takes the field's place and its keys, and a
+    /// paste is not an answer to it: it is dropped as the typing it stands for is,
+    /// rather than landing in a field nobody can see.
+    pub(crate) fn paste(&mut self, text: &str) {
+        if self.approval.is_none() {
+            self.input.paste(text);
+        }
+    }
+
     /// Turn what is in the field into the next action, leaving the field empty.
     ///
     /// `alternate` is the key that does the other thing than the setting says. It
@@ -2071,10 +2082,14 @@ impl App {
         if self.input.is_empty() {
             return Action::None;
         }
-        let line = self.input.take();
+        let draft = self.input.take_draft();
         // A line that opens with a slash is the surface's, not the model's:
-        // it runs here, and the session never hears about it.
-        if line.starts_with('/') {
+        // it runs here, and the session never hears about it. A slash that was
+        // pasted is not a command the person typed: a path pasted into the field is
+        // text for the model, not a command that does not exist.
+        let typed = draft.typed_at(0);
+        let line = draft.text;
+        if typed && line.starts_with('/') {
             return Action::Slash(line);
         }
         let mode = match alternate {
@@ -2421,7 +2436,8 @@ impl App {
     /// it here means the rows on the screen are the rows for the text on the
     /// screen, whichever path put the text there.
     pub(crate) fn list(&self) -> Option<Menu> {
-        if self.closed == Some(self.input.edits()) {
+        // A pasted slash names no command: it is text, and offers nothing.
+        if self.closed == Some(self.input.edits()) || !self.input.typed_at(0) {
             return None;
         }
         let (picked, first) = match self.walk {
@@ -2598,7 +2614,9 @@ impl App {
                 Action::None
             }
             KeyCode::Up if self.input.on_first_line() => {
-                if let Some(previous) = self.history.previous(self.input.text()) {
+                // The draft is kept whole, so coming back to it brings back what a
+                // placeholder stood for rather than the placeholder's label.
+                if let Some(previous) = self.history.previous(&self.input.draft().text) {
                     self.input.replace(previous);
                 }
                 Action::None
@@ -5734,6 +5752,100 @@ last line\n",
         app.picker = None;
         chars(&mut app, "/q");
         assert_eq!(named(&app).as_deref(), Some(&["quit".to_owned()][..]));
+    }
+
+    /// A slash that was pasted is the model's text, and a slash that was typed
+    /// is the surface's: a path pasted into the field used to be refused as a
+    /// command that does not exist.
+    #[test]
+    fn a_pasted_slash_is_text_for_the_model_and_a_typed_one_is_a_command() {
+        let mut app = commands();
+        app.paste("/Users/me/project/src/main.rs");
+        assert_eq!(named(&app), None, "a pasted slash opens no list");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send("/Users/me/project/src/main.rs".to_owned())
+        );
+
+        chars(&mut app, "/he");
+        assert!(named(&app).is_some(), "a typed one still does");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::None,
+            "and Enter finishes the name first"
+        );
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Slash("/help ".to_owned())
+        );
+
+        // Pasting after typing a slash does not make the pasted words a command's
+        // arguments by sneaking past the check, and the line is still typed.
+        chars(&mut app, "/model ");
+        app.paste("some/model");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Slash("/model some/model".to_owned())
+        );
+    }
+
+    /// A paste lands in the field, and a large one is sent whole although the
+    /// field shows a placeholder for it.
+    #[test]
+    fn a_large_paste_is_sent_whole_behind_its_placeholder() {
+        let mut app = app();
+        chars(&mut app, "review ");
+        let pasted = (1..=30)
+            .map(|n| format!("row {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.paste(&pasted);
+        assert_eq!(app.input.text(), "review [Pasted 30 lines]");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send(format!("review {pasted}"))
+        );
+        assert!(app.input.is_empty());
+    }
+
+    /// Walking the history away from a draft and back must give the draft back
+    /// whole, not the label that stood for part of it.
+    #[test]
+    fn a_draft_with_a_placeholder_survives_a_walk_through_the_history() {
+        let mut app = app();
+        app.history.push("earlier").ok();
+        let pasted = (1..=12)
+            .map(|n| format!("row {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.paste(&pasted);
+        // The history walks from the first line of the field.
+        app.input.line_start();
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.input.text(), "earlier");
+        key(&mut app, KeyCode::Down);
+        assert_eq!(
+            app.input.text(),
+            pasted,
+            "the text, not `[Pasted 12 lines]`"
+        );
+    }
+
+    /// While the approval box stands in the field's place a paste has nowhere to
+    /// go, and is dropped rather than landing in a field nobody can see.
+    #[test]
+    fn a_paste_while_the_approval_box_is_up_is_dropped() {
+        let mut app = app();
+        app.apply(asked(narrow()));
+        app.paste("rm -rf /");
+        assert!(app.input.is_empty());
+        read(&mut app);
+        pressed(&mut app, KeyCode::Down);
+        pressed(&mut app, KeyCode::Down);
+        pressed(&mut app, KeyCode::Enter);
+        assert!(app.approval.is_none());
+        app.paste("after");
+        assert_eq!(app.input.text(), "after", "and the field takes it again");
     }
 
     /// A line that names nothing keeps its hint, and does not take the keys a

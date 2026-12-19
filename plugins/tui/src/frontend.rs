@@ -448,7 +448,7 @@ impl Interactive {
                             }
                         },
                         Some(Input::Paste(text)) => {
-                            shared.app().input.insert(&text);
+                            shared.app().paste(&text);
                             dirty = true;
                         }
                         // The wheel moves the transcript, and only that: a click

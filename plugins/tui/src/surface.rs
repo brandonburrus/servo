@@ -431,7 +431,7 @@ impl FrontendServices for Shared {
                     }
                 }
                 Input::Paste(text) => {
-                    self.app().input.insert(&text);
+                    self.app().paste(&text);
                     self.draw()?;
                 }
                 Input::Resize(_, _) => self.draw()?,

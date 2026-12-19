@@ -2758,3 +2758,60 @@ fn a_fork_switches_to_a_session_that_ends_at_the_turn_it_named() {
         forks[0]
     );
 }
+
+/// What a terminal sends around text that was pasted rather than typed.
+fn pasted(text: &str) -> String {
+    format!("\u{1b}[200~{text}\u{1b}[201~")
+}
+
+/// The whole paste journey, against the real binary and a scripted model: a path
+/// pasted into the field is a line for the model and not a command that does not
+/// exist, and a large paste shows as one placeholder in the field yet reaches the
+/// model whole, with the line breaks a terminal sends for a paste turned into line
+/// feeds.
+#[test]
+fn a_pasted_path_is_a_turn_and_a_large_paste_is_sent_whole() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("path received"), saying("rows received")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at(&pasted("/Users/me/project/src/main.rs"));
+    surface.wait_for("/Users/me/project/src/main.rs");
+    assert!(
+        !surface.screen.text().contains("no command matches"),
+        "a pasted slash opens no list of commands"
+    );
+    surface.type_at("\r");
+    surface.wait_for("path received");
+    surface.wait_for(SETTLED);
+
+    let rows: Vec<String> = (1..=50).map(|n| format!("row {n}")).collect();
+    surface.type_at(&pasted(&rows.join("\r\n")));
+    surface.wait_for("[Pasted 50 lines]");
+    assert!(
+        !surface.screen.text().contains("row 7"),
+        "the field shows the placeholder and not the text"
+    );
+    surface.type_at("\r");
+    surface.wait_for("rows received");
+    surface.wait_for(SETTLED);
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2, "both pastes were turns");
+    assert_eq!(
+        last_message(&requests[0]),
+        (
+            "user".to_owned(),
+            "/Users/me/project/src/main.rs".to_owned()
+        )
+    );
+    assert_eq!(
+        last_message(&requests[1]),
+        ("user".to_owned(), rows.join("\n"))
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}

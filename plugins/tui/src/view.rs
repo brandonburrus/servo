@@ -16,6 +16,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::ops::Range;
 use std::time::Duration;
 
 use ratatui::Frame;
@@ -66,6 +67,9 @@ pub(crate) struct View<'a> {
     pub(crate) prompt: &'a str,
     /// Where the cursor sits in the prompt, in bytes.
     pub(crate) cursor: usize,
+    /// The placeholders in the prompt, which stand for a paste too large to show
+    /// and are drawn dim so they read as a stand-in rather than as typed text.
+    pub(crate) held: Vec<Range<usize>>,
     pub(crate) model: &'a str,
     /// The reasoning effort the next turn asks for, when one is in effect.
     pub(crate) effort: Option<&'a str>,
@@ -154,6 +158,7 @@ impl<'a> From<&'a App> for View<'a> {
             blocks: &app.blocks,
             prompt: app.input.text(),
             cursor: app.input.cursor(),
+            held: app.input.held(),
             model: &app.model,
             effort: app.effort.as_deref(),
             cwd: &app.cwd,
@@ -1679,6 +1684,7 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
     let tailed = field_tail(worded);
     let room = field_room(width, worded);
     let lines = prompt_lines(view.prompt, room);
+    let offsets = prompt_offsets(view.prompt, room);
     let (row, column) = prompt_cursor(view.prompt, view.cursor, room);
     // The field scrolls rather than growing past what the layout lent it, so the
     // newest line stays the one the caret is on.
@@ -1707,24 +1713,26 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
             tail.push(Span::styled("→", arrow.style));
             tail.push(Span::raw(" "));
         }
-        let text = clamp(
-            lines
-                .get(first + index)
-                .map(String::as_str)
-                .unwrap_or_default(),
-            room,
-        );
+        let row_text = lines
+            .get(first + index)
+            .map(String::as_str)
+            .unwrap_or_default();
+        let text = clamp(row_text, room);
         // Only the row the control is on gives up its cells to it: every other row
         // runs to the right edge, and a row that stopped short of it put the field's
         // border two cells inside itself.
         let taken = if last { tailed } else { 0 };
         let pad = width.saturating_sub(FIELD_INSET + cells(&text) + taken + 1);
-        let mut spans = vec![
-            Span::styled("│", border),
-            Span::raw(" "),
-            Span::raw(text),
-            Span::raw(" ".repeat(pad)),
-        ];
+        let mut spans = vec![Span::styled("│", border), Span::raw(" ")];
+        // A row cut to fit is no longer a stretch of the prompt, so only an intact
+        // one can say which of its characters stand for a paste.
+        match offsets.get(first + index) {
+            Some(&at) if text == row_text => {
+                spans.extend(marked(&text, at, &view.held, view.palette.style(Role::Dim)));
+            }
+            _ => spans.push(Span::raw(text)),
+        }
+        spans.push(Span::raw(" ".repeat(pad)));
         if last {
             spans.extend(tail);
         }
@@ -2982,6 +2990,45 @@ fn prompt_lines(prompt: &str, width: usize) -> Vec<String> {
         .collect()
 }
 
+/// The byte offset in `prompt` at which each row of [`prompt_lines`] starts.
+fn prompt_offsets(prompt: &str, width: usize) -> Vec<usize> {
+    let mut offsets = Vec::new();
+    let mut line_at = 0usize;
+    for line in prompt.split('\n') {
+        let mut at = line_at;
+        for row in wrap(line, width) {
+            offsets.push(at);
+            at += row.len();
+        }
+        line_at += line.len() + 1;
+    }
+    offsets
+}
+
+/// `text`, a stretch of the prompt starting at byte `at`, as spans with the
+/// placeholders in `held` drawn in `held_style`.
+fn marked(text: &str, at: usize, held: &[Range<usize>], held_style: Style) -> Vec<Span<'static>> {
+    let end = at + text.len();
+    let mut spans = Vec::new();
+    let mut done = 0usize;
+    for range in held {
+        let from = range.start.clamp(at, end) - at;
+        let to = range.end.clamp(at, end) - at;
+        if from >= to {
+            continue;
+        }
+        if from > done {
+            spans.push(Span::raw(text[done..from].to_owned()));
+        }
+        spans.push(Span::styled(text[from..to].to_owned(), held_style));
+        done = to;
+    }
+    if done < text.len() || spans.is_empty() {
+        spans.push(Span::raw(text[done..].to_owned()));
+    }
+    spans
+}
+
 /// `line` as the display rows it takes at `width`, cut only where a character
 /// would not fit.
 fn wrap(line: &str, width: usize) -> Vec<String> {
@@ -3310,6 +3357,7 @@ mod tests {
             blocks,
             prompt: "run the tests",
             cursor: "run the tests".len(),
+            held: Vec::new(),
             model: "claude-sonnet-5",
             effort: None,
             cwd: "~/src/servo",
@@ -6350,6 +6398,84 @@ mod tests {
         // The corners are rounded and the edges straight.
         assert!(frame.row(7).starts_with('╭') && frame.row(7).ends_with('╮'));
         assert!(frame.row(9).starts_with('╰') && frame.row(9).ends_with('╯'));
+    }
+
+    /// A byte range, spelled so that a list of one is not mistaken for a range of
+    /// indexes.
+    fn within(start: usize, end: usize) -> Range<usize> {
+        start..end
+    }
+
+    /// A placeholder stands in for text that is not in the field, and reads as a
+    /// stand-in: dim, where the words around it are the prose's own ink.
+    #[test]
+    fn a_placeholder_is_drawn_dim_among_the_words_typed_around_it() {
+        let blocks = vec![turn("run the tests")];
+        let status = Status::Idle;
+        let mut view = view(&blocks, &status);
+        view.prompt = "read [Pasted 42 lines] now";
+        view.cursor = view.prompt.len();
+        view.held = vec![within(5, 22)];
+        let frame = probe_at(&view, 64, 12);
+        let row = frame.row(8);
+        let at = |word: &str| {
+            row.chars()
+                .position(|cell| cell == word.chars().next().unwrap())
+        };
+        let label = row.find("[Pasted").expect("the label is drawn");
+        let label = row[..label].chars().count();
+        assert_eq!(frame.hue(label, 8), hue(Role::Dim));
+        assert_eq!(
+            frame.hue(label + 16, 8),
+            hue(Role::Dim),
+            "its last character"
+        );
+        let typed = at("r").expect("the words before it are drawn");
+        assert_eq!(
+            frame.hue(typed, 8),
+            Color::Reset,
+            "typed text keeps the prose ink"
+        );
+        assert_eq!(
+            frame.hue(label + 17 + 1, 8),
+            Color::Reset,
+            "and so do the words after"
+        );
+    }
+
+    /// A placeholder cut across rows by the wrap is dim on every row, because each
+    /// row is asked which of its bytes the placeholder covers.
+    #[test]
+    fn the_rows_of_a_wrapped_prompt_know_where_they_start() {
+        assert_eq!(prompt_offsets("abcdef\nxy", 4), vec![0, 4, 7]);
+        assert_eq!(prompt_offsets("", 4), vec![0]);
+        let dim = Style::default().add_modifier(Modifier::DIM);
+        let styled = |spans: Vec<Span<'static>>| {
+            spans
+                .into_iter()
+                .map(|span| (span.content.into_owned(), span.style == dim))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            styled(marked("abcd", 0, &[within(2, 9)], dim)),
+            vec![("ab".to_owned(), false), ("cd".to_owned(), true)]
+        );
+        assert_eq!(
+            styled(marked("ef", 4, &[within(2, 9)], dim)),
+            vec![("ef".to_owned(), true)]
+        );
+        assert_eq!(
+            styled(marked("xy", 7, &[within(2, 9)], dim)),
+            vec![("xy".to_owned(), true)]
+        );
+        assert_eq!(
+            styled(marked("abcd", 0, &[], dim)),
+            vec![("abcd".to_owned(), false)]
+        );
+        assert_eq!(
+            styled(marked("", 0, &[], dim)),
+            vec![(String::new(), false)]
+        );
     }
 
     #[test]
