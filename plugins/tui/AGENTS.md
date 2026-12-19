@@ -39,7 +39,11 @@ behavior is `spec/tech/surfaces.md`, and the user-facing pages are
   told from a pasted one. `Input::replace` (history, the editor, a refused `!`,
   a `!` line shown before it runs) drops every range, so recalled or edited text
   counts as typed, and such a `!` line comes back with its held pastes written out
-  in full.
+  in full. The one draft that is not recalled text is the one a history walk
+  began from: `App::unsent` keeps its `Draft` and `Input::restore` puts it back
+  at the end of the walk with the pastes still marked (written out in full), so
+  a pasted `!` or `@` is not a command or a mention for having been walked away
+  from.
 - **The completion list is derived, never stored.** `App::list` rebuilds it from
   `(text, cursor)` on every draw and key. The only things kept beside the field
   are `closed` (Esc) and `walk` (the pick), both keyed by `(Input::edits(),
@@ -81,8 +85,11 @@ behavior is `spec/tech/surfaces.md`, and the user-facing pages are
 - **A mentioned file is opened once and checked again.** Checking a path and then
   reading it by name let a process that can write in the workspace swap the file
   for a link to a credential in between, and the credential went to the model.
-  `mention::read` opens the canonical path once with `O_NOFOLLOW` (no link at its
-  end) and `O_NONBLOCK` (a pipe does not hold the surface), asks type and size of
+  `mention::read` opens the canonical path once through `pinned`, which walks it
+  from `/` one directory at a time with `openat` and `O_NOFOLLOW` on every name
+  (so a directory above the file swapped for a link is refused, which
+  `O_NOFOLLOW` on the last name alone does not do) and `O_NONBLOCK` on the file
+  (a pipe does not hold the surface), asks type and size of
   the opened file, reads at most the limit plus one byte, and `open` then requires
   the path to canonicalize to the same place and to be the same device and inode,
   else the mention is sent as typed ("it changed while it was being read"). A name
@@ -94,12 +101,16 @@ behavior is `spec/tech/surfaces.md`, and the user-facing pages are
   `\n\n<file path="rel">\nBODY\n</file>` per file, with `</file>` and
   `<file path=` escaped in a body. `mention::split` reads it back for the
   transcript, live and on resume, because the log records no mention. Change
-  `OPEN` and `CLOSE` and `split` together. The tags a body could forge
-  (`</file>`, `<file path=`) are neutralised in any letter case, because a model
-  does not read tags as a parser does. `mention_notes` holds `(typed line, notes)`
-  pairs: a note is drawn under the line it was typed in when that line's
-  `UserMessage` commits, so a line that queues behind a turn gets its own when its
-  turn starts, matched by the typed text.
+  `OPEN` and `CLOSE` and `split` together. Any `<file` or `</file` in a body is
+  neutralised in any letter case and whatever follows it, because a model does not
+  read tags as a parser does. `split` also takes the `\n[redacted N secret(s)]`
+  count host redaction appends after the last block and keeps it with the typed
+  words. `mention_notes` holds `(typed line, notes)` pairs: a note is drawn under
+  the line it was typed in when that line's `UserMessage` commits, so a line that
+  queues behind a turn gets its own when its turn starts. The message is the line
+  after host redaction, so `accepted` matches by the words around each
+  `[redacted]`; a `UserMessage` hook that rewrites a line otherwise leaves its
+  notes unshown, and `App::unsent` drops a line's notes when it is put back.
 - **A `!` line is a tool block with `person` set.** `App::submit` hands a typed
   leading `!` to `shell()`, which returns `Action::Shell`; the block comes from
   the committed `shell.*` events, not from the action. The top of `App::event`
@@ -107,7 +118,10 @@ behavior is `spec/tech/surfaces.md`, and the user-facing pages are
   kind. `person` heads the block by the command, opens it, keeps it out of
   condensed groups (`groupable`), and makes `after_command` settle to `Idle` (or
   `Thinking` when a line waits) instead of `Working`. A change to a `tool.*` arm
-  must still hold for both. The status is `Executing` while it runs, which is
+  must still hold for both. A person block never holds `output_path`: it is drawn
+  open, host redaction changes `output_inline` and not the capture on disk, and
+  reading the capture back at `shell.finished` would redraw what the live output
+  held out. The status is `Executing` while it runs, which is
   what lets Ctrl+C reach `interrupt()`. Busy without a turn behind it: the loop
   does not start its turn monitor while `App::person_running` (set at
   `shell.started`, cleared at `shell.finished`), because the session has no
@@ -144,9 +158,11 @@ behavior is `spec/tech/surfaces.md`, and the user-facing pages are
   terminal escapes, control characters other than line breaks and tabs, and
   bidirectional overrides (what the screen already hides), and the success line
   says how many were left out. The escape is written to stdout between frames,
-  which is safe only because one task draws and runs commands. A reply is the last non-empty
-  assistant text before the next user message, so a folded `<shell>` message
-  ends one.
+  which is safe only because one task draws and runs commands. Replies are read from the log, not the
+  transcript (`clipboard::said` drains `subscribe(Some(0))`): the last non-empty
+  `model.response` between one `turn.started` and the next. The transcript cannot
+  tell a steered message from the one that opened a turn, so a reply read from it
+  would end at a steer; a `!` command belongs to no turn.
 - **`/clear` is `/new`.** `New` lists `clear` as an alias and prints the
   previous-session note through `services.print` before `switch_to`, only when
   the snapshot has turns or a session record (the session committed anything, a

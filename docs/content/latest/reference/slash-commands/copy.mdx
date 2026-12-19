@@ -14,8 +14,9 @@ copied as written.
 
 A reply is what the model said last in a turn, so a turn that wrote a few words
 before running a command and gave its answer after it has one reply, the answer.
-The newest reply is the newest turn that said something, which skips a turn that
-only ran commands.
+A line you steered into a turn is part of that turn, so what the model said before
+it does not count as a reply of its own. The newest reply is the newest turn that
+said something, which skips a turn that only ran commands.
 
 ```text
 /copy
