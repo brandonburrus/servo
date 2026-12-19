@@ -117,18 +117,20 @@ impl Index {
     /// one whose name holds it, and one whose path does. Within each, the
     /// shallower the better, and then the order of the paths. An empty query is
     /// every path, which is the top of the workspace first. Matching ignores ASCII
-    /// case, and a path that is the query itself offers nothing: it is already
-    /// what was typed.
-    pub(crate) fn matching(&self, query: &str) -> Vec<&Entry> {
-        let query = query.to_ascii_lowercase();
+    /// case, but a path that is the query spelled exactly offers nothing: it is
+    /// already what was typed. A path that differs from it only in case is still
+    /// offered, because on a filesystem that tells the two apart the query names
+    /// nothing, and taking the row is what corrects the spelling.
+    pub(crate) fn matching(&self, typed: &str) -> Vec<&Entry> {
+        let query = typed.to_ascii_lowercase();
         if let Some((kept, rows)) = &*self.last.borrow()
-            && *kept == query
+            && kept == typed
         {
             return rows.iter().map(|&at| &self.entries[at]).collect();
         }
         let mut hits: Vec<(u8, usize, usize)> = Vec::new();
         for (at, entry) in self.entries.iter().enumerate() {
-            if entry.lower == query {
+            if entry.path == typed {
                 continue;
             }
             let tier = if entry.lower.starts_with(&query) {
@@ -148,16 +150,16 @@ impl Index {
         hits.truncate(ROWS);
         let rows: Vec<usize> = hits.into_iter().map(|(_, _, at)| at).collect();
         let answer = rows.iter().map(|&at| &self.entries[at]).collect();
-        *self.last.borrow_mut() = Some((query, rows));
+        *self.last.borrow_mut() = Some((typed.to_owned(), rows));
         answer
     }
 
-    /// Whether `query` spells a file in full, which leaves nothing to choose.
+    /// Whether `query` spells a file in full, exactly as the workspace does, which
+    /// leaves nothing to choose.
     pub(crate) fn names_file(&self, query: &str) -> bool {
-        let query = query.to_ascii_lowercase();
         self.entries
             .iter()
-            .any(|entry| !entry.dir && entry.lower == query)
+            .any(|entry| !entry.dir && entry.path == query)
     }
 }
 
@@ -311,12 +313,30 @@ mod tests {
     fn a_path_spelled_in_full_leaves_nothing_to_choose() {
         let index = index();
         assert!(index.names_file("src/main.rs"));
-        assert!(index.names_file("SRC/MAIN.RS"));
         assert!(
             !index.names_file("src/"),
             "a directory is still walked into"
         );
         assert!(!index.names_file("src/mai"));
+    }
+
+    /// A path typed in another case is not a path on a filesystem that tells the two
+    /// apart: it is still offered, spelled as it is, so that taking the row mends it.
+    #[test]
+    fn a_path_in_the_wrong_case_is_offered_in_the_right_one() {
+        let index = Index::new([("README.md".to_owned(), false)]);
+        assert!(!index.names_file("readme.md"));
+        assert_eq!(paths(index.matching("readme.md")), vec!["README.md"]);
+        assert!(index.names_file("README.md"));
+        assert!(
+            index.matching("README.md").is_empty(),
+            "spelled exactly, nothing is left to choose"
+        );
+        assert_eq!(
+            paths(index.matching("readme.md")),
+            vec!["README.md"],
+            "a query kept from the exact spelling is not the answer for this one"
+        );
     }
 
     /// A path a line could not carry back is not offered, and a directory is
@@ -349,7 +369,7 @@ mod tests {
         assert_eq!(
             paths(index.matching("Men")),
             first,
-            "case is not a new query"
+            "case changes nothing about what matches"
         );
         assert_eq!(
             paths(index.matching("main")).len(),
