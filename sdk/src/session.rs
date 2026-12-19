@@ -391,6 +391,32 @@ pub trait SessionHandle: Send + Sync {
             "this session cannot be reloaded from this handle".to_owned(),
         ))
     }
+
+    /// Run `command` for the person driving this session, outside any turn, and
+    /// return its id as soon as it has started.
+    ///
+    /// The command runs through the session's own executor with the environment a
+    /// `bash` call gets, so the sandbox applies to it exactly as it does to the
+    /// model's commands. It is not a model call: no `ToolBefore` or `ToolAfter`
+    /// hook sees it. The session commits `shell.started` before this returns,
+    /// broadcasts `shell.output` while it runs, and commits `shell.finished` when
+    /// it ends; that record folds into a message the model reads before its next
+    /// turn.
+    ///
+    /// Refused while a turn is running or queued, and while another command of
+    /// this kind is running. [`interrupt`](SessionHandle::interrupt) stops it, and
+    /// the `shell.finished` it commits says it was interrupted. A
+    /// [`send`](SessionHandle::send) made while it runs queues behind it.
+    ///
+    /// Only the handle a frontend drives implements this. The one a command runs
+    /// with, and a child's, keep this refusal, and the driven handle also refuses
+    /// a caller that is running inside the session, so a command the model started
+    /// can never reach it.
+    async fn run_shell(&self, _command: &str) -> Result<crate::protocol::CallId> {
+        Err(crate::Error::Other(
+            "this session handle cannot run a shell command for a person".to_owned(),
+        ))
+    }
 }
 
 /// What an explicit session reload refreshed.
@@ -597,6 +623,59 @@ mod tests {
             bare.commands,
             CommandFilter::All,
             "the filter is a separate wish"
+        );
+    }
+
+    /// A handle that implements only what the trait requires, which is how a
+    /// command's `CurrentSession`, a child's handle, and most test stubs read.
+    struct Bare;
+
+    #[async_trait]
+    impl SessionHandle for Bare {
+        fn id(&self) -> SessionId {
+            SessionId::from("bare")
+        }
+        fn depth(&self) -> u8 {
+            0
+        }
+        async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
+            Err(crate::Error::Other("no children".to_owned()))
+        }
+        async fn ask(&self, _task: &str) -> Result<String> {
+            Err(crate::Error::Other("no asking".to_owned()))
+        }
+        async fn send(&self, _input: &str) -> Result<TurnId> {
+            Err(crate::Error::Other("no sending".to_owned()))
+        }
+        async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+            Err(crate::Error::Other("no events".to_owned()))
+        }
+        async fn snapshot(&self) -> Result<SessionSnapshot> {
+            Err(crate::Error::Other("no snapshot".to_owned()))
+        }
+        async fn interrupt(&self) -> Result<()> {
+            Ok(())
+        }
+        async fn wait_idle(&self) -> Result<TurnOutcome> {
+            Err(crate::Error::Other("no turn".to_owned()))
+        }
+        async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
+            Err(crate::Error::Other("no models".to_owned()))
+        }
+    }
+
+    /// Running a command for a person is a frontend's call, so a handle that does
+    /// not drive a session says so instead of running anything: this is what keeps
+    /// a command's own handle, and a child's, from reaching it.
+    #[tokio::test]
+    async fn a_handle_that_does_not_drive_a_session_refuses_to_run_a_persons_command() {
+        let refused = Bare
+            .run_shell("echo hi")
+            .await
+            .expect_err("the default runs nothing");
+        assert!(
+            matches!(&refused, crate::Error::Other(message) if message.contains("cannot run a shell command")),
+            "{refused:?}"
         );
     }
 

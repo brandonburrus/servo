@@ -496,6 +496,11 @@ impl SessionStore {
                 output_path: Some(path),
                 output_inline,
                 ..
+            }
+            | EventPayload::ShellFinished {
+                output_path: Some(path),
+                output_inline,
+                ..
             } = &event.payload
                 && spill_file(path, source).is_some()
                 && output_inline.contains(path.as_str())
@@ -563,6 +568,10 @@ impl SessionStore {
                     *forked_from = Some(from.clone());
                 }
                 EventPayload::ToolFinished {
+                    output_path: Some(path),
+                    ..
+                }
+                | EventPayload::ShellFinished {
                     output_path: Some(path),
                     ..
                 } => {
@@ -1203,6 +1212,8 @@ impl LogSink {
                     meta.updated_at = now;
                 });
             }
+            // A command a person ran is conversation, since the model reads it.
+            EventPayload::ShellFinished { .. } => self.set(|meta| meta.updated_at = now),
             // Not activity: renaming an old session does not make it the one a
             // bare resume picks, so `updated_at` is left where it was.
             EventPayload::SessionRenamed { title, generated } => {
@@ -1987,6 +1998,10 @@ fn blob_name(blob: &BlobRef) -> Result<&str, StoreError> {
 fn spill_name<'a>(payload: &'a EventPayload, session: &SessionId) -> Option<&'a str> {
     match payload {
         EventPayload::ToolFinished {
+            output_path: Some(path),
+            ..
+        }
+        | EventPayload::ShellFinished {
             output_path: Some(path),
             ..
         } => spill_file(path, session),
@@ -4079,6 +4094,41 @@ mod tests {
         (id, meta, dir)
     }
 
+    /// A command a person ran is activity, unlike a rename: the session the
+    /// listing shows as newest is the one they last did something in.
+    #[test]
+    fn a_persons_command_dates_the_session_live_and_after_a_rebuild() {
+        let (_home, store) = store();
+        let ran = Event::committed(
+            3,
+            "2026-12-21T10:00:00.000Z",
+            EventPayload::ShellFinished {
+                shell_id: CallId::from("shell_3"),
+                msg_id: MsgId::from("msg_4"),
+                command: "make".to_owned(),
+                exit_code: Some(0),
+                signal: None,
+                timed_out: false,
+                interrupted: false,
+                duration_ms: 1,
+                output_inline: String::new(),
+                output_path: None,
+                output_bytes: 0,
+                output_lines: 0,
+                binary: false,
+            },
+        );
+        let (id, live, dir) = titled_live(&store, &[ran]);
+        assert_eq!(live.updated_at, "2026-12-21T10:00:00.000Z", "live");
+
+        fs::remove_file(dir.join(META_FILE)).expect("remove the index");
+        assert_eq!(
+            store.open(&id).expect("open").meta().updated_at,
+            "2026-12-21T10:00:00.000Z",
+            "rebuilt"
+        );
+    }
+
     #[test]
     fn a_generated_title_replaces_the_first_message_and_survives_a_rebuild() {
         let (_home, store) = store();
@@ -4492,6 +4542,94 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600, "{}", file.display());
         }
         assert!(!dir.join(format!("{EVENTS_FILE}.tmp")).exists());
+    }
+
+    /// A source whose person ran a command between two turns: the first turn's
+    /// fork keeps that command's records, and its saved output is a file the
+    /// result names.
+    fn forkable_with_a_persons_command(store: &SessionStore) -> (SessionId, PathBuf, PathBuf) {
+        let (id, dir) = leftover(store);
+        let prompt = blob(&dir, "the prompt");
+        fs::create_dir_all(dir.join(OUTPUTS_DIR)).expect("outputs");
+        let spill = dir.join(OUTPUTS_DIR).join("bash-1.txt");
+        fs::write(&spill, "everything the command printed").expect("a spill");
+        let records = [
+            serde_json::json!({"type": "session.created", "schema_version": 1,
+                "session_id": id, "depth": 0, "cwd": "/work", "model": "m", "provider": "p",
+                "api": "chat_completions", "executor": "none", "servo_version": "0.0.0",
+                "plugins": [], "system_prompt_sha256": "abc", "system_prompt_blob": prompt}),
+            serde_json::json!({"type": "user.message", "msg_id": "msg_1",
+                "content": [{"type": "text", "text": "first"}]}),
+            serde_json::json!({"type": "turn.started", "turn_id": "turn_2"}),
+            serde_json::json!({"type": "turn.finished", "turn_id": "turn_2", "reason": "completed"}),
+            serde_json::json!({"type": "shell.started", "shell_id": "shell_3",
+                "command": "make", "timeout_s": 120}),
+            serde_json::json!({"type": "shell.finished", "shell_id": "shell_3", "msg_id": "msg_4",
+                "command": "make", "exit_code": 0, "timed_out": false, "interrupted": false,
+                "duration_ms": 1, "output_inline": "cut; full output: $SESSION/outputs/bash-1.txt",
+                "output_path": spill.display().to_string(), "output_bytes": 30,
+                "output_lines": 1, "binary": false}),
+            serde_json::json!({"type": "user.message", "msg_id": "msg_5",
+                "content": [{"type": "text", "text": "second"}]}),
+        ];
+        let events: Vec<Event> = records
+            .into_iter()
+            .enumerate()
+            .map(|(index, mut record)| {
+                record["seq"] = serde_json::json!(index + 1);
+                record["ts"] = serde_json::json!(format!("2026-12-18T10:00:{index:02}.000Z"));
+                serde_json::from_value(record).expect("a record")
+            })
+            .collect();
+        append(&dir, &jsonl(&events));
+        (id, dir, spill)
+    }
+
+    /// The command's records go with the turn they follow, and so does the file its
+    /// result tells the model to read: the fork holds its own copy and the record
+    /// names it, or the fork's model would be sent to a file that is not there.
+    #[test]
+    fn a_fork_copies_the_saved_output_of_a_persons_command() {
+        let (_home, store) = store();
+        let (source, _dir, _spill) = forkable_with_a_persons_command(&store);
+
+        let forked = store.fork(&source, Some(1)).expect("a fork");
+        let events = store.committed(&forked.id).expect("the fork");
+        let copy = store
+            .dir(&forked.id)
+            .expect("the fork's directory")
+            .join(OUTPUTS_DIR)
+            .join("bash-1.txt");
+        assert_eq!(events.len(), 6, "the command's two records are kept");
+        assert!(
+            matches!(
+                &events[5].payload,
+                EventPayload::ShellFinished { output_path: Some(path), .. }
+                    if path == &copy.display().to_string()
+            ),
+            "the record names the fork's copy: {:?}",
+            events[5]
+        );
+        assert_eq!(
+            fs::read_to_string(&copy).expect("the copy"),
+            "everything the command printed"
+        );
+    }
+
+    /// A source that lost the file its result cites cannot be copied whole, for a
+    /// person's command as for a model's.
+    #[test]
+    fn a_fork_is_refused_when_a_persons_command_lost_its_saved_output() {
+        let (_home, store) = store();
+        let (source, _dir, spill) = forkable_with_a_persons_command(&store);
+        fs::remove_file(&spill).expect("lose the spill");
+        assert!(matches!(
+            store.fork(&source, Some(1)),
+            Err(StoreError::Fork {
+                refusal: ForkRefusal::Missing { .. },
+                ..
+            })
+        ));
     }
 
     #[test]

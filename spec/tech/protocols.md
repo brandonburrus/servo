@@ -95,6 +95,9 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 | `tool.output` | no | `call_id`, `data` (text chunk) |
 | `tool.vetoed` | yes | `call_id`, `plugin`, `reason` |
 | `tool.finished` | yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
+| `shell.started` | yes | `shell_id`, `command`, `timeout_s`. A command a person asked the session to run, outside any turn ([ADR-0027](../adr/0027-person-run-shell-commands.md)). `shell_id` is minted as `shell_<n>` from the counter messages and turns share. `command` is the redacted copy. |
+| `shell.output` | no | `shell_id`, `data` (text chunk, redacted) |
+| `shell.finished` | yes | `shell_id`, `msg_id`, `command`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary`. The `tool.finished` fields less `shell_reset` and `cwd`, plus the command and the id of the message it folds to. |
 | `command.reaped` | yes | `pid`, `outcome` (`stopped`\|`unverified`), `reason?` (present only when unverified). A command a killed Servo left running, recorded when a resume reconciles it ([ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md)). |
 | `command.invoked` | yes | `call_id?`, `invocation_id`, `name`, `argv` |
 | `command.finished` | yes | `invocation_id`, `exit_code`, `duration_ms` |
@@ -109,7 +112,9 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 
 `plugin.event` is the session-visible notification a plugin emits about its own domain. The `sandbox` plugin's `macos` executor emits `{ plugin: "sandbox", kind: "network.denied", data: { ts_ms, session_id?, command_id?, host, port, reason } }` when the egress broker refuses a destination; destination host, reason, and `command_id` are redacted before the session commits the event, and the same redacted metadata is appended as JSONL to host-wide `<servo_home>/logs/network-denials.jsonl` (a `0600` file in a real `0700` directory opened without following symlinks, `event: "sandbox.network.denied"`). If that append fails, the broker emits a `warning` event with code `sandbox.audit` carrying a redacted message instead of discarding the failure. No request or response content is recorded. The event is metadata only and grants nothing. The same `warning` code reports that the executor cannot read kernel refusals.
 
-`approval.requested` and `approval.resolved` record a request to rerun a `bash` call the sandbox refused ([executors](executors.md#escalation-on-denial)). `detail.grant` is the narrow grant on offer, absent when only an unsandboxed run would get past the denials; `network` is `"open"` or `{"hosts": ["host:port"]}`. Both are persisted and neither adds a message.
+`approval.requested` and `approval.resolved` record a request to rerun a `bash` call the sandbox refused ([executors](executors.md#escalation-on-denial)), or a command a person ran, whose `call_id` is its `shell_id` ([executors](executors.md#person-run-commands)). `detail.grant` is the narrow grant on offer, absent when only an unsandboxed run would get past the denials; `network` is `"open"` or `{"hosts": ["host:port"]}`. Both are persisted and neither adds a message.
+
+`shell.started`, `shell.output`, and `shell.finished` are one command a person ran, which has no `call_id` because the model did not call it. The start and the end are committed and the output is broadcast only; a command that ended has exactly one `shell.finished`, and a resume writes the one a dead process owed it. A `command.invoked` from inside the command carries its `shell_id` as `call_id`. The three types are new in the log format, so a log holding them cannot be opened by an older build, which reads a line it does not know as a corrupt log.
 
 `ContentPart` is `{"type":"text","text":…}`. The image form
 `{"type":"image","media_type":…,"blob":…}` is reserved for planned image input.
@@ -147,6 +152,9 @@ The default view (`core.identity` policy) builds the request messages in log ord
 | `model.response` | `{role:"assistant", content: text, reasoning?, tool_calls}`. Reasoning is carried only when the reply had some, so a resume draws the thought the live turn drew and the next request can echo it back. Tool calls are dropped when `interrupted` and the call never got a `tool.started`, in which case the synthesized result covers it. |
 | `tool.finished` / `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`. A vetoed call's content is `denied by <plugin>: <reason>`. |
 | `tool.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running when a `command.reaped` record says it was still there. |
+| `shell.finished` | One `{role:"user"}` message at the log position of the event, with the event's `msg_id`: `<shell command="…">`, a newline, what a `tool.finished` of the same outcome folds to (the result header and `output_inline`), a newline, `</shell>`. The command is an attribute with `&`, `"`, `<`, `>`, and line breaks escaped (`&amp;`, `&quot;`, `&lt;`, `&gt;`, `&#10;`, `&#13;`); the result has its `</shell` and `<shell` turned into `<\/shell` and `<\shell`, and its trailing newlines dropped, so neither can close or reopen the block. It is a user message because a tool message is paired with the call in an assistant message that made it, and a person's command has no call ([ADR-0027](../adr/0027-person-run-shell-commands.md)). It has an id, so `context.edit` can drop or summarize it. |
+| `shell.started` | Nothing: only the end of a command is a message. |
+| `shell.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running, as for a `bash` call. |
 | `context.edit` | Nothing in the fold itself: the transcript stays whole and the edit is carried on `SessionSnapshot.edits`, in log order, for the context policy to apply. Live and after a resume the same log gives the same edits. |
 | `approval.requested` / `approval.resolved` | Nothing: the call's result carries what the model is told. The snapshot lists each request with its resolution. |
 | `command.invoked` / `command.finished` | Nothing: an invocation is a record of a plugin command, not a message. A resume writes the missing `command.finished` (exit code 1) before the synthesized `tool.finished` of the call that hosted it. |
@@ -175,6 +183,7 @@ names below are provisional and may change when the RPC is chosen.
 | `session.interrupt` | `{session_id}` | `{}` |
 | `session.snapshot` | `{session_id}` | `{snapshot}` |
 | `session.subscribe` | `{session_id, from_seq?}` | `{}`, then `event` notifications. `from_seq` replays committed events first. |
+| `session.shell` | `{session_id, command}` | `{shell_id}` (`SessionHandle::run_shell`; returns once the command has started, refused while a turn runs) |
 | `approval.resolve` | `{session_id, approval_id, decision}` | `{}` |
 | `slash.run` | `{session_id, name, args}` | `{}` (output arrives as events) |
 | `inspect.request` | `{session_id, seq}` | `{body, verified}` |

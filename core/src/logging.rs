@@ -790,6 +790,59 @@ impl LocalLogHandle {
                 };
                 (level, "tool.finished", fields)
             }
+            EventPayload::ShellStarted {
+                shell_id,
+                command,
+                timeout_s,
+            } => {
+                let mut fields = fields()
+                    .string("shell_id", shell_id.as_str())
+                    .uint("timeout_s", *timeout_s);
+                if self.include_content {
+                    fields = fields.string("command", command);
+                }
+                (LogLevel::Info, "shell.started", fields)
+            }
+            EventPayload::ShellFinished {
+                shell_id,
+                exit_code,
+                signal,
+                timed_out,
+                interrupted,
+                duration_ms,
+                output_inline,
+                output_bytes,
+                output_lines,
+                binary,
+                command,
+                ..
+            } => {
+                let mut fields = fields()
+                    .string("shell_id", shell_id.as_str())
+                    .opt_int("exit_code", *exit_code)
+                    .opt_int("signal", *signal)
+                    .bool("timed_out", *timed_out)
+                    .bool("interrupted", *interrupted)
+                    .uint("duration_ms", *duration_ms)
+                    .uint("output_bytes", *output_bytes)
+                    .uint("output_lines", *output_lines)
+                    .bool("binary", *binary);
+                if self.include_content {
+                    fields = fields
+                        .string("command", command)
+                        .string("output", output_inline);
+                }
+                let level = if *timed_out
+                    || *interrupted
+                    || exit_code.is_none_or(|code| code != 0)
+                    || signal.is_some()
+                {
+                    LogLevel::Error
+                } else {
+                    LogLevel::Info
+                };
+                (level, "shell.finished", fields)
+            }
             EventPayload::ToolVetoed {
                 call_id,
                 plugin,
@@ -932,7 +985,9 @@ impl LocalLogHandle {
                 }
                 (LogLevel::Warn, "warning", fields)
             }
-            EventPayload::ModelDelta { .. } | EventPayload::ToolOutput { .. } => return None,
+            EventPayload::ModelDelta { .. }
+            | EventPayload::ToolOutput { .. }
+            | EventPayload::ShellOutput { .. } => return None,
         };
         Some((level, name, fields))
     }
@@ -1314,6 +1369,93 @@ mod tests {
             assert!(text.contains(r#"by="policy""#), "{text}");
             assert_eq!(text.contains("/opt/private/a"), include_content, "{text}");
         }
+    }
+
+    /// A command a person ran is logged like a model's: that it started and how it
+    /// ended always, what was typed and what it printed only when content is
+    /// wanted, and the live output never.
+    #[test]
+    fn a_persons_command_is_logged_without_its_text_unless_content_is_wanted() {
+        for include_content in [false, true] {
+            let (dir, _clock, _log, handle) = setup(LogLevel::Info, include_content, 0);
+            handle.observe(
+                &session(),
+                &EventPayload::ShellStarted {
+                    shell_id: CallId::from("shell_1"),
+                    command: "cat private.txt".to_owned(),
+                    timeout_s: 120,
+                },
+            );
+            handle.observe(
+                &session(),
+                &EventPayload::ShellOutput {
+                    shell_id: CallId::from("shell_1"),
+                    data: "live chunk".to_owned(),
+                },
+            );
+            handle.observe(
+                &session(),
+                &EventPayload::ShellFinished {
+                    shell_id: CallId::from("shell_1"),
+                    msg_id: MsgId::from("msg_2"),
+                    command: "cat private.txt".to_owned(),
+                    exit_code: Some(2),
+                    signal: None,
+                    timed_out: false,
+                    interrupted: false,
+                    duration_ms: 9,
+                    output_inline: "secret contents".to_owned(),
+                    output_path: None,
+                    output_bytes: 15,
+                    output_lines: 1,
+                    binary: false,
+                },
+            );
+
+            let text = fs::read_to_string(log_path(&dir)).expect("log");
+            assert!(text.contains("shell.started"), "{text}");
+            assert!(text.contains(r#"shell_id="shell_1""#), "{text}");
+            assert!(text.contains("shell.finished"), "{text}");
+            assert!(text.contains("exit_code=2"), "{text}");
+            assert!(
+                !text.contains("live chunk"),
+                "live output is not logged: {text}"
+            );
+            assert_eq!(text.contains("cat private.txt"), include_content, "{text}");
+            assert_eq!(text.contains("secret contents"), include_content, "{text}");
+        }
+    }
+
+    /// A command a person ran that failed is an error line, the way a model's is.
+    #[test]
+    fn a_persons_command_that_failed_is_logged_as_an_error() {
+        let (dir, _clock, _log, handle) = setup(LogLevel::Error, false, 0);
+        for (exit_code, interrupted) in [(Some(0), false), (Some(1), false), (None, true)] {
+            handle.observe(
+                &session(),
+                &EventPayload::ShellFinished {
+                    shell_id: CallId::from("shell_1"),
+                    msg_id: MsgId::from("msg_2"),
+                    command: "x".to_owned(),
+                    exit_code,
+                    signal: None,
+                    timed_out: false,
+                    interrupted,
+                    duration_ms: 1,
+                    output_inline: String::new(),
+                    output_path: None,
+                    output_bytes: 0,
+                    output_lines: 0,
+                    binary: false,
+                },
+            );
+        }
+        let text = fs::read_to_string(log_path(&dir)).expect("log");
+        assert_eq!(
+            text.matches("shell.finished").count(),
+            2,
+            "a clean exit is below the error level and the other two are not: {text}"
+        );
     }
 
     fn log_path(dir: &tempfile::TempDir) -> PathBuf {

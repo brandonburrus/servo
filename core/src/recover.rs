@@ -12,8 +12,8 @@
 //! was hosting is closed the same way, before the call that hosted it.
 
 use servo_agent_sdk::{
-    ApprovalBy, ApprovalDecision, ApprovalId, CallId, Event, EventPayload, InvocationId, TurnId,
-    TurnReason,
+    ApprovalBy, ApprovalDecision, ApprovalId, CallId, Event, EventPayload, InvocationId, MsgId,
+    TurnId, TurnReason,
 };
 
 /// The log as a store found it on disk, which is what a resume is built from.
@@ -123,8 +123,17 @@ pub fn recovery(events: &[Event]) -> Recovery {
 /// The same repair, with what opening the session found of the command the dead
 /// process was running. The log alone cannot say, so a caller that has asked the
 /// executor passes the answer in, and the one call it can belong to says so.
+///
+/// A command a person ran is outside every turn, so it is closed whatever state
+/// the last turn was in, after the turn's own repair.
 #[must_use]
 pub fn recovery_with(events: &[Event], leftover: Option<Leftover>) -> Recovery {
+    let mut recovery = turn_recovery(events, leftover);
+    close_shells(events, leftover, &mut recovery);
+    recovery
+}
+
+fn turn_recovery(events: &[Event], leftover: Option<Leftover>) -> Recovery {
     let last_seq = events
         .iter()
         .filter_map(|event| event.seq)
@@ -313,6 +322,120 @@ pub fn recovery_with(events: &[Event], leftover: Option<Leftover>) -> Recovery {
     recovery
 }
 
+fn payloads(events: &[Event]) -> impl Iterator<Item = &EventPayload> {
+    events.iter().map(|event| &event.payload)
+}
+
+/// What the log, or the repair so far, already says ended.
+struct Settled<'a> {
+    payloads: Vec<&'a EventPayload>,
+}
+
+impl Settled<'_> {
+    fn invocation(&self, id: &InvocationId) -> bool {
+        self.payloads.iter().any(|payload| {
+            matches!(payload, EventPayload::CommandFinished { invocation_id, .. } if invocation_id == id)
+        })
+    }
+
+    fn approval(&self, id: &ApprovalId) -> bool {
+        self.payloads.iter().any(|payload| {
+            matches!(payload, EventPayload::ApprovalResolved { approval_id, .. } if approval_id == id)
+        })
+    }
+}
+
+/// Close every command a person ran that the log started and never finished.
+///
+/// The result is the one a live interrupt writes, with the note a model's command
+/// would get: the executor's verdict on the process group when there is one, which
+/// can only belong to the last command the log started. Anything the command had
+/// open is closed ahead of it: the plugin commands it was hosting, unless the
+/// turn's repair already closed them, and a request to rerun it, which granted
+/// nothing. The message a result becomes gets an id above everything the log used.
+fn close_shells(events: &[Event], leftover: Option<Leftover>, recovery: &mut Recovery) {
+    let open: Vec<(&CallId, &str)> = payloads(events)
+        .filter_map(|payload| match payload {
+            EventPayload::ShellStarted {
+                shell_id, command, ..
+            } if !payloads(events).any(|later| {
+                matches!(later, EventPayload::ShellFinished { shell_id: done, .. } if done == shell_id)
+            }) =>
+            {
+                Some((shell_id, command.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+
+    for (index, (shell_id, command)) in open.iter().enumerate() {
+        let (closing, waiting) = {
+            let settled = Settled {
+                payloads: payloads(events).chain(&recovery.repair).collect(),
+            };
+            let mut closing = Vec::new();
+            let mut waiting = false;
+            for payload in payloads(events) {
+                match payload {
+                    EventPayload::CommandInvoked {
+                        call_id: Some(call_id),
+                        invocation_id,
+                        ..
+                    } if call_id == *shell_id && !settled.invocation(invocation_id) => {
+                        closing.push(EventPayload::CommandFinished {
+                            invocation_id: invocation_id.clone(),
+                            exit_code: 1,
+                            duration_ms: 0,
+                        });
+                    }
+                    EventPayload::ApprovalRequested {
+                        approval_id,
+                        call_id,
+                        ..
+                    } if call_id == *shell_id && !settled.approval(approval_id) => {
+                        waiting = true;
+                        closing.push(EventPayload::ApprovalResolved {
+                            approval_id: approval_id.clone(),
+                            decision: ApprovalDecision::Deny,
+                            by: ApprovalBy::Policy,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            (closing, waiting)
+        };
+        recovery.repair.extend(closing);
+
+        // A verdict is about one group, and the record it came from names no
+        // command: it is the newest command's, since each one is closed or
+        // reconciled before the next begins.
+        let note = if waiting {
+            UNANSWERED_APPROVAL_NOTE
+        } else if index + 1 == open.len() {
+            leftover.map_or(NO_VERDICT_NOTE, Leftover::note)
+        } else {
+            NO_VERDICT_NOTE
+        };
+        recovery.last_counter += 1;
+        recovery.repair.push(EventPayload::ShellFinished {
+            shell_id: (*shell_id).clone(),
+            msg_id: MsgId::from(format!("msg_{}", recovery.last_counter)),
+            command: (*command).to_owned(),
+            exit_code: None,
+            signal: None,
+            timed_out: false,
+            interrupted: true,
+            duration_ms: 0,
+            output_inline: note.to_owned(),
+            output_path: None,
+            output_bytes: note.len() as u64,
+            output_lines: 1,
+            binary: false,
+        });
+    }
+}
+
 /// The tool calls the turn's replies announced, in order, with every repeat kept
 /// so each occurrence is paired with its own result.
 fn calls(events: &[&Event]) -> Vec<CallId> {
@@ -325,9 +448,17 @@ fn calls(events: &[&Event]) -> Vec<CallId> {
     calls
 }
 
-/// The number in `msg_7`/`req_7`/`turn_7`, so a resumed session does not reissue
+/// The number in `msg_7`/`req_7`/`turn_7`/`shell_7`, so a resumed session does not reissue
 /// an id it already used.
 fn counter_of(event: &Event) -> u64 {
+    // The one event that carries two ids: the command's own and the message it
+    // became.
+    if let EventPayload::ShellFinished {
+        shell_id, msg_id, ..
+    } = &event.payload
+    {
+        return number_in(shell_id.as_str()).max(number_in(msg_id.as_str()));
+    }
     let id = match &event.payload {
         EventPayload::UserMessage { msg_id, .. } | EventPayload::ModelResponse { msg_id, .. } => {
             msg_id.as_str()
@@ -340,8 +471,13 @@ fn counter_of(event: &Event) -> u64 {
         | EventPayload::ModelRetry { req_id, .. }
         | EventPayload::ModelDelta { req_id, .. } => req_id.as_str(),
         EventPayload::ApprovalRequested { approval_id, .. } => approval_id.as_str(),
+        EventPayload::ShellStarted { shell_id, .. } => shell_id.as_str(),
         _ => return 0,
     };
+    number_in(id)
+}
+
+fn number_in(id: &str) -> u64 {
     id.rsplit('_')
         .next()
         .and_then(|n| n.parse().ok())
@@ -971,6 +1107,228 @@ mod tests {
             assert_eq!(results.iter().filter(|result| *result == call).count(), 1);
         }
         assert_eq!(snapshot.turns[0].reason, Some(TurnReason::Interrupted));
+    }
+
+    fn shell_started(shell_id: &str, command: &str) -> EventPayload {
+        EventPayload::ShellStarted {
+            shell_id: CallId::from(shell_id),
+            command: command.to_owned(),
+            timeout_s: 120,
+        }
+    }
+
+    fn shell_finished(shell_id: &str, msg_id: &str) -> EventPayload {
+        EventPayload::ShellFinished {
+            shell_id: CallId::from(shell_id),
+            msg_id: MsgId::from(msg_id),
+            command: "make".to_owned(),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            duration_ms: 3,
+            output_inline: "ok".to_owned(),
+            output_path: None,
+            output_bytes: 2,
+            output_lines: 1,
+            binary: false,
+        }
+    }
+
+    /// A person's command between two turns, which the process died in.
+    fn a_command_the_process_died_in() -> Vec<Event> {
+        vec![
+            committed(1, created()),
+            committed(2, user("msg_1")),
+            committed(3, started("turn_2")),
+            committed(4, reply("req_3", "msg_4", &[])),
+            committed(5, finished("turn_2", TurnReason::Completed)),
+            committed(6, shell_started("shell_5", "make")),
+        ]
+    }
+
+    /// The command a person ran has no turn to be closed with, so a log whose last
+    /// turn is over still has an open start. It gets the result a live interrupt
+    /// would have written, so the model does not read a conversation in which the
+    /// person's command never ended, and the id it is given is one nothing used.
+    #[test]
+    fn a_persons_command_the_process_died_in_is_closed_as_interrupted() {
+        let recovery = recovery(&a_command_the_process_died_in());
+
+        assert_eq!(recovery.repair.len(), 1, "{:?}", recovery.repair);
+        let EventPayload::ShellFinished {
+            shell_id,
+            msg_id,
+            command,
+            exit_code,
+            signal,
+            timed_out,
+            interrupted,
+            output_inline,
+            output_bytes,
+            output_lines,
+            ..
+        } = &recovery.repair[0]
+        else {
+            panic!("a result for the command: {:?}", recovery.repair);
+        };
+        assert_eq!(shell_id.as_str(), "shell_5");
+        assert_eq!(command, "make");
+        assert_eq!((*exit_code, *signal, *timed_out), (None, None, false));
+        assert!(interrupted);
+        assert_eq!(output_inline.as_str(), NO_VERDICT_NOTE);
+        assert_eq!(*output_bytes, NO_VERDICT_NOTE.len() as u64);
+        assert_eq!(*output_lines, 1);
+        assert_eq!(msg_id.as_str(), "msg_6", "the next id above shell_5");
+        assert_eq!(recovery.last_counter, 6, "and nothing mints it again");
+    }
+
+    /// What the executor found of the command's group is what the result says, the
+    /// way it is for a model's command.
+    #[test]
+    fn a_persons_command_reports_what_became_of_its_process_group() {
+        for (leftover, said) in [
+            (Leftover::Stopped, "was stopped"),
+            (Leftover::LeftAlone, "could not be confirmed stopped"),
+            (Leftover::Ended, "may have finished"),
+        ] {
+            let recovery = recovery_with(&a_command_the_process_died_in(), Some(leftover));
+            let EventPayload::ShellFinished { output_inline, .. } = &recovery.repair[0] else {
+                panic!("a result for the command: {:?}", recovery.repair);
+            };
+            assert!(
+                output_inline.contains(said),
+                "{leftover:?}: {output_inline}"
+            );
+        }
+    }
+
+    /// A command that ended needs nothing, and closing it again would give the log
+    /// two accounts of one command.
+    #[test]
+    fn a_persons_command_that_finished_is_not_closed_again() {
+        let mut events = a_command_the_process_died_in();
+        events.push(committed(7, shell_finished("shell_5", "msg_6")));
+        let recovery = recovery(&events);
+        assert!(recovery.is_empty(), "{:?}", recovery.repair);
+        assert_eq!(
+            recovery.last_counter, 6,
+            "the ids the command used are counted, so none is issued twice"
+        );
+    }
+
+    /// A session that has not had a turn can still have run a command, and its log
+    /// has no `turn.started` to hang a repair on.
+    #[test]
+    fn a_persons_command_in_a_session_with_no_turn_is_closed() {
+        let events = vec![
+            committed(1, created()),
+            committed(2, shell_started("shell_1", "pwd")),
+        ];
+        let recovery = recovery(&events);
+        assert!(matches!(
+            recovery.repair.as_slice(),
+            [EventPayload::ShellFinished { shell_id, interrupted: true, .. }] if shell_id.as_str() == "shell_1"
+        ));
+        assert_eq!(recovery.turn_id, None, "no turn was open");
+    }
+
+    /// A request to rerun the command was open when the process died: it granted
+    /// nothing, and the log says so before the command's own result, which says
+    /// it was not rerun.
+    #[test]
+    fn a_persons_command_waiting_on_an_approval_is_denied_and_says_it_was_not_rerun() {
+        let mut events = a_command_the_process_died_in();
+        events.push(committed(
+            7,
+            EventPayload::ApprovalRequested {
+                approval_id: ApprovalId::from("apr_7"),
+                call_id: CallId::from("shell_5"),
+                kind: servo_agent_sdk::ESCALATION_KIND.to_owned(),
+                detail: servo_agent_sdk::Escalation {
+                    exit_code: Some(1),
+                    denials: Vec::new(),
+                    grant: None,
+                },
+            },
+        ));
+        let recovery = recovery(&events);
+
+        assert_eq!(
+            recovery.repair[0],
+            EventPayload::ApprovalResolved {
+                approval_id: ApprovalId::from("apr_7"),
+                decision: ApprovalDecision::Deny,
+                by: ApprovalBy::Policy,
+            }
+        );
+        let EventPayload::ShellFinished {
+            output_inline,
+            msg_id,
+            ..
+        } = &recovery.repair[1]
+        else {
+            panic!(
+                "the command is closed after the approval: {:?}",
+                recovery.repair
+            );
+        };
+        assert_eq!(output_inline.as_str(), UNANSWERED_APPROVAL_NOTE);
+        assert_eq!(msg_id.as_str(), "msg_8", "above apr_7");
+    }
+
+    /// A plugin command the person's command was hosting is closed once, before the
+    /// result of the command that hosted it, whether or not a turn ever started to
+    /// scan for it.
+    #[test]
+    fn an_invocation_a_persons_command_was_hosting_is_closed_once() {
+        let invoked = EventPayload::CommandInvoked {
+            call_id: Some(CallId::from("shell_1")),
+            invocation_id: InvocationId::from("inv_1"),
+            name: "context".to_owned(),
+            argv: Vec::new(),
+        };
+        let closed = EventPayload::CommandFinished {
+            invocation_id: InvocationId::from("inv_1"),
+            exit_code: 1,
+            duration_ms: 0,
+        };
+        for (name, turns) in [("with no turn", false), ("after a turn", true)] {
+            let mut events = vec![committed(1, created())];
+            if turns {
+                events.push(committed(2, started("turn_2")));
+                events.push(committed(3, finished("turn_2", TurnReason::Completed)));
+            }
+            let at = events.len() as u64;
+            events.push(committed(at + 1, shell_started("shell_1", "context")));
+            events.push(committed(at + 2, invoked.clone()));
+
+            let repair = recovery(&events).repair;
+            assert_eq!(repair.len(), 2, "{name}: {repair:?}");
+            assert_eq!(repair[0], closed, "{name}");
+            assert!(
+                matches!(&repair[1], EventPayload::ShellFinished { .. }),
+                "{name}: {repair:?}"
+            );
+        }
+    }
+
+    /// The repaired log folds to the message the live interrupt would have, so the
+    /// resumed model is told what became of a command the person ran.
+    #[test]
+    fn a_repaired_persons_command_folds_to_an_interrupted_user_message() {
+        let mut events = a_command_the_process_died_in();
+        for payload in recovery_with(&events, Some(Leftover::Stopped)).repair {
+            let seq = events.len() as u64 + 1;
+            events.push(committed(seq, payload));
+        }
+        let snapshot = crate::fold::fold(events);
+        let last = snapshot.messages.last().expect("a message").text();
+        assert!(
+            last.starts_with("<shell command=\"make\">\ninterrupted by user\nservo was killed"),
+            "{last}"
+        );
+        assert_eq!(snapshot.last_message_id, Some(MsgId::from("msg_6")));
     }
 
     /// A store that hands over a slice rather than a vector is read the same way,

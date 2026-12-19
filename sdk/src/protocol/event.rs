@@ -514,6 +514,45 @@ pub enum EventPayload {
         /// Why, in the plugin's own words.
         reason: String,
     },
+    /// A command a person asked the session to run, outside any turn. The model
+    /// did not call it, so it has no `call_id` and no reply announcing it: the id
+    /// is the session's own, minted as `shell_<n>` from the counter messages and
+    /// turns share.
+    #[serde(rename = "shell.started")]
+    ShellStarted {
+        shell_id: CallId,
+        command: String,
+        timeout_s: u64,
+    },
+    /// Broadcast only: that command's output as it arrives, already redacted.
+    #[serde(rename = "shell.output")]
+    ShellOutput { shell_id: CallId, data: String },
+    /// How that command ended, and the message it became. It is the one record a
+    /// fold reads: it folds to a user message the model reads before its next turn,
+    /// addressed by `msg_id` the way a `user.message` is.
+    #[serde(rename = "shell.finished")]
+    ShellFinished {
+        shell_id: CallId,
+        /// The message this result folds to, so `context.edit` can drop or
+        /// summarize it.
+        msg_id: MsgId,
+        /// The command as it was recorded, after redaction.
+        command: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
+        /// POSIX signal number when the command was killed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signal: Option<i32>,
+        timed_out: bool,
+        interrupted: bool,
+        duration_ms: u64,
+        output_inline: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_path: Option<String>,
+        output_bytes: u64,
+        output_lines: u64,
+        binary: bool,
+    },
     /// A plugin's hook raised, panicked, or ran past its timeout, so how it
     /// answered cannot be trusted. Its hooks are off for the rest of the session;
     /// the loop went on as if it had said `continue`.
@@ -1053,6 +1092,114 @@ mod tests {
             serde_json::json!("call_1")
         );
         assert_eq!(CallId::from("call_1").as_str(), "call_1");
+    }
+
+    /// A command a person ran is three flat dotted lines: its start, its live
+    /// output, and its end. The end is the `tool.finished` fields plus the message
+    /// it became and the command itself, and an absent exit code or signal is
+    /// omitted rather than written as `null`.
+    #[test]
+    fn a_persons_command_is_flat_dotted_lines_that_round_trip() {
+        let started = EventPayload::ShellStarted {
+            shell_id: CallId::from("shell_3"),
+            command: "ls -la".to_owned(),
+            timeout_s: 120,
+        };
+        let json = serde_json::to_value(&started).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "type": "shell.started",
+                "shell_id": "shell_3",
+                "command": "ls -la",
+                "timeout_s": 120,
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            started
+        );
+
+        let output = EventPayload::ShellOutput {
+            shell_id: CallId::from("shell_3"),
+            data: "total 0\n".to_owned(),
+        };
+        let json = serde_json::to_value(&output).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"type": "shell.output", "shell_id": "shell_3", "data": "total 0\n"})
+        );
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            output
+        );
+
+        let finished = EventPayload::ShellFinished {
+            shell_id: CallId::from("shell_3"),
+            msg_id: MsgId::from("msg_4"),
+            command: "ls -la".to_owned(),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            duration_ms: 12,
+            output_inline: "total 0\n".to_owned(),
+            output_path: None,
+            output_bytes: 8,
+            output_lines: 1,
+            binary: false,
+        };
+        let json = serde_json::to_value(&finished).unwrap();
+        assert_eq!(json["type"], "shell.finished");
+        assert_eq!(json["msg_id"], "msg_4");
+        assert_eq!(json["command"], "ls -la");
+        assert!(json.get("signal").is_none(), "an absent signal is omitted");
+        assert!(json.get("output_path").is_none());
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            finished
+        );
+    }
+
+    /// A result with every optional field set reads back whole, so a command a
+    /// signal killed and a spilled output survive a resume.
+    #[test]
+    fn a_persons_command_that_was_killed_keeps_its_signal_and_spill() {
+        let finished = EventPayload::ShellFinished {
+            shell_id: CallId::from("shell_9"),
+            msg_id: MsgId::from("msg_10"),
+            command: "sleep 99".to_owned(),
+            exit_code: None,
+            signal: Some(15),
+            timed_out: true,
+            interrupted: false,
+            duration_ms: 30_000,
+            output_inline: "[output omitted]".to_owned(),
+            output_path: Some("/s/outputs/bash-2.txt".to_owned()),
+            output_bytes: 900_000,
+            output_lines: 20_000,
+            binary: false,
+        };
+        let json = serde_json::to_value(&finished).unwrap();
+        assert_eq!(json["signal"], 15);
+        assert_eq!(json["output_path"], "/s/outputs/bash-2.txt");
+        assert!(json.get("exit_code").is_none());
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            finished
+        );
+    }
+
+    /// The message a result became is how the model's view of it is edited, so a
+    /// result with no `msg_id` is a corrupt line, not a message with a missing id.
+    #[test]
+    fn a_persons_command_result_without_its_message_id_is_not_read() {
+        let line = serde_json::json!({
+            "type": "shell.finished", "shell_id": "shell_1", "command": "true",
+            "timed_out": false, "interrupted": false, "duration_ms": 1,
+            "output_inline": "", "output_bytes": 0, "output_lines": 0, "binary": false,
+        });
+        assert!(serde_json::from_value::<EventPayload>(line).is_err());
     }
 
     /// A hosted invocation nests in the tool call's log: `call_id` when a bash
