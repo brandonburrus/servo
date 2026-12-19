@@ -1819,6 +1819,59 @@ fn read_log(dir: &Path) -> Result<Read, StoreError> {
     })
 }
 
+/// The lines of the committed records numbered `wanted`, verbatim, as the log at
+/// `path` holds them.
+///
+/// It reads the way an inspector reads: with no lock, so a session another process is
+/// running is the one it can look at, and through the same no-follow open the store
+/// uses, so a link planted where the log should be is not followed. A line with no
+/// newline is a write cut off mid-record and was never committed, so it is not
+/// returned; a complete line that does not parse names no record and is passed over.
+/// A seq the log does not hold is missing from the answer, and the caller says so. A
+/// log that does not exist holds nothing.
+///
+/// The whole log is read for each call, which is the ceiling: an inspector that
+/// asked more often than a person opens a view would want an index of where each
+/// record starts.
+///
+/// # Errors
+///
+/// When the log exists and cannot be read.
+pub(crate) fn raw_records(
+    path: &Path,
+    wanted: &std::collections::BTreeSet<u64>,
+) -> Result<std::collections::BTreeMap<u64, String>, StoreError> {
+    #[derive(serde::Deserialize)]
+    struct Numbered {
+        seq: Option<u64>,
+    }
+    let bytes = match read_private(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(std::collections::BTreeMap::new());
+        }
+        Err(error) => return Err(StoreError::io(path, error)),
+    };
+    let mut found = std::collections::BTreeMap::new();
+    for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+        let Some(text) = line.strip_suffix(b"\n") else {
+            break;
+        };
+        let Ok(Numbered { seq: Some(seq) }) = serde_json::from_slice(text) else {
+            continue;
+        };
+        if wanted.contains(&seq) {
+            found
+                .entry(seq)
+                .or_insert_with(|| String::from_utf8_lossy(text).into_owned());
+        }
+        if found.len() == wanted.len() {
+            break;
+        }
+    }
+    Ok(found)
+}
+
 /// Drop the torn tail of a log this process holds the lock on.
 ///
 /// Only an incomplete final record is dropped; a complete record that does not
@@ -2311,6 +2364,86 @@ mod tests {
         let home = tempfile::tempdir().expect("temp dir");
         let store = SessionStore::new(home.path());
         (home, store)
+    }
+
+    /// A log of `lines`, written as the store writes it, in a directory of its own.
+    fn raw_log(text: &[u8]) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join(EVENTS_FILE);
+        fs::write(&path, text).expect("the log is written");
+        (dir, path)
+    }
+
+    fn wanted(seqs: &[u64]) -> std::collections::BTreeSet<u64> {
+        seqs.iter().copied().collect()
+    }
+
+    /// The lines asked for come back whole and byte for byte, with what a parse would
+    /// have dropped, and the ones not asked for do not.
+    #[test]
+    fn raw_records_returns_the_wanted_lines_verbatim() {
+        let (_dir, path) = raw_log(
+            b"{\"seq\":1,\"type\":\"a\"}\n{\"seq\":2,\"type\":\"b\",\"later\":[1, 2]}\n{\"seq\":3,\"type\":\"c\"}\n",
+        );
+        let found = raw_records(&path, &wanted(&[2, 3])).expect("the log reads");
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[&2], "{\"seq\":2,\"type\":\"b\",\"later\":[1, 2]}");
+        assert_eq!(found[&3], "{\"seq\":3,\"type\":\"c\"}");
+    }
+
+    /// A seq the log does not hold is missing from the answer, and a log that is not
+    /// there holds nothing: neither is a failure to read.
+    #[test]
+    fn raw_records_leaves_out_what_the_log_does_not_hold() {
+        let (dir, path) = raw_log(b"{\"seq\":1}\n");
+        let found = raw_records(&path, &wanted(&[1, 7])).expect("the log reads");
+        assert_eq!(found.keys().copied().collect::<Vec<_>>(), [1]);
+        assert!(
+            raw_records(&dir.path().join("gone.jsonl"), &wanted(&[1]))
+                .expect("a missing log is empty")
+                .is_empty()
+        );
+        assert!(
+            raw_records(&path, &wanted(&[]))
+                .expect("nothing wanted")
+                .is_empty()
+        );
+    }
+
+    /// A write cut off mid-record was never committed, and a complete line that is not a
+    /// record names none: the records behind them are still found.
+    #[test]
+    fn raw_records_skips_a_torn_tail_and_a_line_that_is_no_record() {
+        let (_dir, path) = raw_log(
+            b"{\"seq\":1}\nnot json at all\n{\"no_seq\":true}\n{\"seq\":2}\n{\"seq\":3,\"cut\":",
+        );
+        let found = raw_records(&path, &wanted(&[1, 2, 3])).expect("the log reads");
+        assert_eq!(found.keys().copied().collect::<Vec<_>>(), [1, 2]);
+    }
+
+    /// A seq written twice is read as the first line says, as a fold would, and a line
+    /// that is not valid UTF-8 comes back with the replacement character instead of
+    /// failing the read.
+    #[test]
+    fn raw_records_keeps_the_first_of_a_repeated_seq_and_survives_bad_utf8() {
+        let (_dir, path) =
+            raw_log(b"{\"seq\":1,\"n\":\"first\"}\n{\"seq\":1,\"n\":\"second\"}\n{\"seq\":2,\"n\":\"\xff\"}\n");
+        let found = raw_records(&path, &wanted(&[1, 2])).expect("the log reads");
+        assert_eq!(found[&1], "{\"seq\":1,\"n\":\"first\"}");
+        assert!(found[&2].contains('\u{fffd}'), "{:?}", found[&2]);
+    }
+
+    /// A link planted where the log should be is not followed, so what it points at is
+    /// not read: the same open the store reads its own files with.
+    #[cfg(unix)]
+    #[test]
+    fn raw_records_does_not_follow_a_link_planted_in_place_of_the_log() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let secret = dir.path().join("secret");
+        fs::write(&secret, b"{\"seq\":1,\"leak\":true}\n").expect("a file");
+        let path = dir.path().join(EVENTS_FILE);
+        std::os::unix::fs::symlink(&secret, &path).expect("a link");
+        assert!(raw_records(&path, &wanted(&[1])).is_err());
     }
 
     /// A session directory with no handle on it: what a process killed before

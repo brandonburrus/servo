@@ -12,10 +12,10 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, BuildInfo, CommandDoc,
     ConfigApply, ConfigChange, ConfigEntry, CreateOpts, Error, ForkOpts, FrontendServices,
-    ListFilter, NetworkGrant, Page, PickItem, PluginApply, PluginContributionsListing,
-    PluginListing, PluginToggle, PromptReport, PromptSize, ReasoningInfo, ReloadReport, Result,
-    ResumeOpts, ResumeTarget, SessionHandle, SessionManager, SessionMeta, SlashCommand, ThemeList,
-    TurnReason,
+    InspectedMessage, Inspection, ListFilter, NetworkGrant, Page, PageRow, PickItem, PluginApply,
+    PluginContributionsListing, PluginListing, PluginToggle, PromptReport, PromptSize,
+    ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionHandle, SessionManager,
+    SessionMeta, SlashCommand, ThemeList, TurnReason,
 };
 
 use crate::clipboard::{self, Copied};
@@ -38,6 +38,7 @@ pub(crate) fn builtins_with(build_info: Option<BuildInfo>) -> Vec<Arc<dyn SlashC
         Arc::new(Copy),
         Arc::new(Model),
         Arc::new(SystemPrompt),
+        Arc::new(Inspect),
         Arc::new(Effort),
         Arc::new(Plugin),
         Arc::new(Permissions),
@@ -96,7 +97,7 @@ impl SlashCommand for Help {
 /// The editorial order `/help` and slash completion share: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and quit at
 /// the end. Skill commands slot between `/effort` and `/mcp`.
-const LISTED: [&str; 24] = [
+const LISTED: [&str; 25] = [
     "new",
     "resume",
     "fork",
@@ -114,6 +115,7 @@ const LISTED: [&str; 24] = [
     "permissions",
     "sandbox",
     "system-prompt",
+    "inspect",
     "theme",
     "keybinds",
     "config",
@@ -823,6 +825,102 @@ impl SlashCommand for SystemPrompt {
             .page(Page::text("System prompt", prompt_page(&report)))
             .await
     }
+}
+
+/// `/inspect`: every message of the session as the log holds it.
+struct Inspect;
+
+#[async_trait]
+impl SlashCommand for Inspect {
+    fn name(&self) -> &str {
+        "inspect"
+    }
+
+    fn summary(&self) -> &str {
+        "Look through the session's messages and the records behind them"
+    }
+
+    fn details(&self) -> &str {
+        "Opens a table of every message the session has committed: its id, who said it, its estimated size, the record it was written from, and the commands it ran. Opening a message shows every record about it exactly as the log stores it, with nothing cut. It is read-only, takes no arguments, and does not interrupt a running turn."
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let inspection = session.inspect().await?;
+        if inspection.messages.is_empty() {
+            services.print("This session has no messages yet");
+            return Ok(());
+        }
+        services.page(inspection_page(&inspection)).await
+    }
+}
+
+/// What `/inspect` opens: a row per message, and behind each row the records about it.
+fn inspection_page(inspection: &Inspection) -> Page {
+    let rows: Vec<PageRow> = inspection
+        .messages
+        .iter()
+        .map(|message| {
+            PageRow::new([
+                message.id.to_string(),
+                message.role.clone(),
+                format!("~{}", message.tokens),
+                format!("seq {} {}", message.seq, message.kind),
+                commands_cell(&message.commands),
+            ])
+            .with_detail(records_text(message, inspection.unread.as_deref()))
+        })
+        .collect();
+    let count = rows.len();
+    let title = format!(
+        "Session · {count} {}",
+        if count == 1 { "message" } else { "messages" }
+    );
+    Page::table(
+        title,
+        ["Message", "Role", "Tokens", "Record", "Commands"],
+        rows,
+    )
+}
+
+/// What a message ran, in the width of a cell: nothing, the one command, or how many
+/// and the first.
+fn commands_cell(commands: &[String]) -> String {
+    match commands {
+        [] => "-".to_owned(),
+        [only] => only.clone(),
+        [first, ..] => format!("{} · {first}", commands.len()),
+    }
+}
+
+/// Every record about a message, in log order, each as the line the log stores it. A
+/// record the log had no line for says so where its line would be, and a log that could
+/// not be read says why before any of them.
+fn records_text(message: &InspectedMessage, unread: Option<&str>) -> String {
+    let mut text = String::new();
+    if let Some(why) = unread {
+        let _ = write!(
+            text,
+            "The records could not be read from the log: {why}\n\n"
+        );
+    }
+    let records: Vec<String> = message
+        .records
+        .iter()
+        .map(|record| match &record.json {
+            Some(json) => format!("seq {}  {}\n{json}", record.seq, record.kind),
+            None => format!(
+                "seq {}  {}: not in the log on disk",
+                record.seq, record.kind
+            ),
+        })
+        .collect();
+    text.push_str(&records.join("\n\n"));
+    text
 }
 
 /// What the page `/system-prompt` opens says: how big the prompt is and where the
@@ -2072,6 +2170,8 @@ mod tests {
         renames: Mutex<Vec<String>>,
         /// What the session says its system prompt is.
         prompt: Option<PromptReport>,
+        /// What the session says it has committed.
+        inspection: Option<Inspection>,
     }
 
     impl Fake {
@@ -2089,6 +2189,7 @@ mod tests {
                 finished: false,
                 renames: Mutex::new(Vec::new()),
                 prompt: None,
+                inspection: None,
             })
         }
 
@@ -2108,6 +2209,7 @@ mod tests {
                 finished: false,
                 renames: Mutex::new(Vec::new()),
                 prompt: None,
+                inspection: None,
             })
         }
 
@@ -2126,6 +2228,7 @@ mod tests {
                 finished: true,
                 renames: Mutex::new(Vec::new()),
                 prompt: None,
+                inspection: None,
             })
         }
 
@@ -2143,6 +2246,7 @@ mod tests {
                 finished: false,
                 renames: Mutex::new(Vec::new()),
                 prompt: None,
+                inspection: None,
             })
         }
 
@@ -2162,6 +2266,7 @@ mod tests {
                 finished: false,
                 renames: Mutex::new(Vec::new()),
                 prompt: None,
+                inspection: None,
             })
         }
 
@@ -2196,6 +2301,7 @@ mod tests {
                 finished: false,
                 renames: Mutex::new(Vec::new()),
                 prompt: None,
+                inspection: None,
                 reload_error: false,
             })
         }
@@ -2205,6 +2311,14 @@ mod tests {
             let mut fake = Self::ready();
             let this = Arc::get_mut(&mut fake).expect("the session is not shared yet");
             this.prompt = Some(report);
+            fake
+        }
+
+        /// A session that says it has committed what `inspection` holds.
+        fn inspecting(inspection: Inspection) -> Arc<Self> {
+            let mut fake = Self::ready();
+            let this = Arc::get_mut(&mut fake).expect("the session is not shared yet");
+            this.inspection = Some(inspection);
             fake
         }
 
@@ -2272,6 +2386,12 @@ mod tests {
             self.prompt.clone().ok_or_else(|| {
                 Error::Other("the session has not published its system prompt".into())
             })
+        }
+
+        async fn inspect(&self) -> Result<Inspection> {
+            self.inspection
+                .clone()
+                .ok_or_else(|| Error::Other("this session cannot be inspected".into()))
         }
 
         // A session that will not take a model is one whose log will not take a
@@ -2897,6 +3017,149 @@ mod tests {
         assert!(error.to_string().contains("cannot show a page"), "{error}");
     }
 
+    fn inspection() -> Inspection {
+        use servo_agent_sdk::{MsgId, StoredRecord};
+        let mut said = InspectedMessage::new(MsgId::from("msg_1"), "user", 1, "user.message");
+        said.tokens = 3;
+        said.records = vec![StoredRecord::new(
+            1,
+            "user.message",
+            Some(r#"{"seq":1,"type":"user.message"}"#.to_owned()),
+        )];
+        let mut ran = InspectedMessage::new(MsgId::from("msg_2"), "assistant", 3, "model.response");
+        ran.tokens = 1_250;
+        ran.commands = vec!["ls -la".to_owned(), "cargo test".to_owned()];
+        ran.records = vec![
+            StoredRecord::new(3, "model.response", Some(r#"{"seq":3}"#.to_owned())),
+            StoredRecord::new(4, "tool.started", None),
+        ];
+        let mut one = InspectedMessage::new(MsgId::from("msg_3"), "assistant", 9, "model.response");
+        one.commands = vec!["git status".to_owned()];
+        one.records = vec![StoredRecord::new(9, "model.response", None)];
+        let mut inspection = Inspection::default();
+        inspection.messages = vec![said, ran, one];
+        inspection
+    }
+
+    /// A row is a message at a glance: its id, who said it, what it cost, the record it
+    /// came from, and what it ran, with the count when it ran more than one thing.
+    #[test]
+    fn the_inspection_page_is_a_row_per_message() {
+        let page = inspection_page(&inspection());
+        assert_eq!(page.title, "Session · 3 messages");
+        let servo_agent_sdk::PageContent::Table { columns, rows } = page.content else {
+            panic!("the inspection is a table");
+        };
+        assert_eq!(columns, ["Message", "Role", "Tokens", "Record", "Commands"]);
+        let cells: Vec<&[String]> = rows.iter().map(|row| row.cells.as_slice()).collect();
+        assert_eq!(cells[0], ["msg_1", "user", "~3", "seq 1 user.message", "-"]);
+        assert_eq!(
+            cells[1],
+            [
+                "msg_2",
+                "assistant",
+                "~1250",
+                "seq 3 model.response",
+                "2 · ls -la"
+            ]
+        );
+        assert_eq!(cells[2][4], "git status");
+    }
+
+    /// Opening a row shows every record about it in log order, each exactly as the log
+    /// stores it, and a record the log had no line for says so where its line would be.
+    #[test]
+    fn a_rows_detail_is_its_records_as_stored_and_names_the_ones_the_log_lacks() {
+        let page = inspection_page(&inspection());
+        let servo_agent_sdk::PageContent::Table { rows, .. } = page.content else {
+            panic!("the inspection is a table");
+        };
+        assert_eq!(
+            rows[0].detail.as_deref(),
+            Some("seq 1  user.message\n{\"seq\":1,\"type\":\"user.message\"}")
+        );
+        assert_eq!(
+            rows[1].detail.as_deref(),
+            Some(
+                "seq 3  model.response\n{\"seq\":3}\n\nseq 4  tool.started: not in the log on disk"
+            )
+        );
+    }
+
+    /// A log that could not be read is said at the top of every detail, so the missing
+    /// lines are not mistaken for lines that were never written.
+    #[test]
+    fn a_log_that_could_not_be_read_says_why_above_the_records() {
+        let mut unread = inspection();
+        unread.unread = Some("this session keeps no log on disk".to_owned());
+        let page = inspection_page(&unread);
+        let servo_agent_sdk::PageContent::Table { rows, .. } = page.content else {
+            panic!("the inspection is a table");
+        };
+        for row in &rows {
+            let detail = row.detail.as_deref().expect("a detail");
+            assert!(
+                detail.starts_with(
+                    "The records could not be read from the log: this session keeps no log on disk\n\nseq "
+                ),
+                "{detail}"
+            );
+        }
+    }
+
+    /// One message is a message, not "1 messages".
+    #[test]
+    fn the_title_counts_one_message_in_the_singular() {
+        let mut one = inspection();
+        one.messages.truncate(1);
+        assert_eq!(inspection_page(&one).title, "Session · 1 message");
+    }
+
+    /// `/inspect` opens the session's messages as a page and prints nothing.
+    #[tokio::test]
+    async fn inspect_opens_the_sessions_messages_as_a_page() {
+        let said = Said::new();
+        Inspect
+            .run("", &said, Fake::inspecting(inspection()))
+            .await
+            .expect("the session is inspected");
+        assert_eq!(said.pages(), [inspection_page(&inspection())]);
+        assert!(said.said().is_empty(), "the conversation is left alone");
+    }
+
+    /// A session with nothing committed has nothing to look through: the person is told
+    /// so in the conversation and no empty page is opened over it.
+    #[tokio::test]
+    async fn inspect_says_so_when_there_is_nothing_to_look_through() {
+        let said = Said::new();
+        Inspect
+            .run("", &said, Fake::inspecting(Inspection::default()))
+            .await
+            .expect("an empty session is not a failure");
+        assert!(said.pages().is_empty());
+        assert_eq!(said.said(), ["This session has no messages yet"]);
+    }
+
+    /// A session that cannot be inspected is a command that fails with the session's
+    /// reason, and a surface with no pages fails with its own.
+    #[tokio::test]
+    async fn inspect_fails_with_the_reason_of_whatever_cannot_do_it() {
+        let said = Said::new();
+        let error = Inspect
+            .run("", &said, Fake::ready())
+            .await
+            .expect_err("the session cannot be inspected");
+        assert!(error.to_string().contains("cannot be inspected"), "{error}");
+        assert!(said.pages().is_empty());
+
+        let bare = Said::new().without_pages();
+        let error = Inspect
+            .run("", &bare, Fake::inspecting(inspection()))
+            .await
+            .expect_err("the surface has no page");
+        assert!(error.to_string().contains("cannot show a page"), "{error}");
+    }
+
     /// Every spelling this surface contributes is listed, so `/help` and the
     /// routing are one list read twice — and what can be typed can be asked about.
     #[test]
@@ -3305,6 +3568,7 @@ mod tests {
                 "/permissions",
                 "/sandbox",
                 "/system-prompt",
+                "/inspect",
                 "/theme",
                 "/keybinds",
                 "/config",

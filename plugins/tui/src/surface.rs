@@ -1267,6 +1267,8 @@ mod tests {
                 "plugin",
                 "permissions",
                 "sandbox",
+                "system-prompt",
+                "inspect",
                 "theme",
                 "keybinds",
                 "config",

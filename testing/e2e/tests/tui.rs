@@ -1983,6 +1983,58 @@ fn system_prompt_opens_a_page_the_person_reads_and_closes() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// `/inspect` lists every message the session committed, opens the records behind one
+/// exactly as the log stores them, and backs out a step at a time. Like any page it
+/// spends no turn, and it answers a session that has not said anything yet.
+#[test]
+fn inspect_lists_the_messages_and_opens_the_records_behind_one() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![running("echo from-the-tool"), saying("all done")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    // Nothing is committed yet, so there is nothing to look through and no page.
+    surface.type_at("/inspect\r");
+    surface.wait_for("This session has no messages yet");
+    surface.wait_for(SETTLED);
+
+    turn(&mut surface, "run it", "all done");
+    let spent = mock.received();
+    assert_eq!(spent, 2, "the command's turn took two requests");
+
+    // The person's line, and the model's two replies: the one that ran the command
+    // and the one that answered.
+    surface.type_at("/inspect\r");
+    surface.wait_for("Session · 3 messages");
+    surface.wait_for("Commands");
+    surface.wait_for("user.message");
+    surface.wait_for("model.response");
+    surface.wait_for("echo from-the-tool");
+    surface.wait_for("Esc Close");
+
+    // The model's first reply made the call: opening it shows the records of the call
+    // as the log stores them.
+    surface.type_at("j");
+    surface.type_at("\r");
+    surface.wait_for("Session · 3 messages · msg_");
+    surface.wait_for("tool.started");
+    surface.wait_for("tool.finished");
+    surface.wait_for(r#""type":"tool.started""#);
+    surface.wait_for("Esc Back");
+
+    // Esc goes back to the table, and the next one closes the page.
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("Esc Back");
+    surface.wait_for("Esc Close");
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
+    surface.wait_until_gone("Session · 3 messages");
+    assert_eq!(mock.received(), spent, "a page spends no turn");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// `/help` is answered from the registry, so what it lists is what can be typed —
 /// including the commands other plugins contributed.
 #[test]
