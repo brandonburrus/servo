@@ -118,6 +118,10 @@ behavior is `spec/tech/surfaces.md`, and the user-facing pages are
   warning, so what runs is what was read (text pasted from a page is not always
   the text the page showed). The `Enter Run` hint reads `View::shell`, which also
   requires the `!` to be typed.
+  The `Action::Shell` arm calls `settle_placement` before `run_shell`, as a first
+  prompt does: a command run in the checkout the surface started in, ahead of a
+  first prompt that `worktree.auto` moves into a worktree, would leave its output
+  in the session the prompt is not sent to.
 - **The editor takes the terminal, and the loop waits for it.** `Ctrl+E` becomes
   `Action::Edit`, awaited inside the loop arm: `Shared::edit` resolves
   `$VISUAL` else `$EDITOR` (blank is unset), calls `Screen::suspend`, runs

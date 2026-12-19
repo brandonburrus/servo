@@ -71,7 +71,7 @@ A file is read when it is inside the project folder and outside the paths the sa
 
 Start a line with `!` to run a shell command without the model. `!git status` runs `git status` in the project folder through the same executor as the model's commands, so the same sandbox applies, and a refused command raises the same question for you. The output appears in the transcript as a command block, shown in full, and `Ctrl+C` stops one that runs long. While the line starts with a `!` you typed, the status row says `Enter Run`. If a large paste is part of the command, the first `Enter` brings the line back with the paste written out in full and a warning, and the second runs it, so you read what runs.
 
-A command you run takes no model turn, but the model reads it: what you ran and what it printed reach the model with your next message. It runs between turns only. While a turn runs, the line stays in the prompt and a warning says so. Commands run without a terminal, so interactive programs do not work. To send text that begins with `!` to the model, put a space before it.
+A command you run takes no model turn, but the model reads it: what you ran and what it printed reach the model with your next message. It runs between turns only. With [`worktree.auto`](/reference/built-in-plugins/worktree/) on, the first `!` of a session moves it into its worktree the way a first prompt does, so the command runs where your next message is sent. While a turn runs, the line stays in the prompt and a warning says so. Commands run without a terminal, so interactive programs do not work. To send text that begins with `!` to the model, put a space before it.
 
 ## Paste text
 

@@ -3689,6 +3689,57 @@ fn a_failed_editor_changes_nothing_and_no_editor_says_how_to_have_one() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// With `worktree.auto` on, a command typed before the first prompt settles where
+/// the session belongs first: it runs in the worktree, and the prompt that follows
+/// is sent in the same session, so the model is told what the command printed.
+#[test]
+fn a_command_before_the_first_prompt_runs_in_the_worktree_the_prompt_goes_to() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let base = scratch.path().canonicalize().expect("a canonical scratch");
+    let home = base.join("home");
+    let repo = base.join("proj");
+    for directory in [&home.join(".servo"), &repo] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::write(
+        home.join(".servo/config.json"),
+        r#"{ "worktree": { "auto": true } }"#,
+    )
+    .expect("a user config");
+    git_in(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    std::fs::write(repo.join("README"), "hello\n").expect("a file");
+    git_in(&repo, &["add", "README"]);
+    git_in(&repo, &["commit", "--quiet", "-m", "first"]);
+    let worktrees = home.join(".servo/worktrees/proj");
+    let mock = Mock::start(vec![asserting(
+        "answered after the command",
+        body(
+            &format!(
+                "<shell command=\\\"pwd\\\">\\n{}",
+                worktrees.to_string_lossy()
+            ),
+            None,
+        ),
+    )]);
+
+    let mut surface = Surface::start_in(&repo, &home, &[], &mock);
+    surface.wait_for("Trust this project");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    surface.type_at("!pwd\r");
+    surface.wait_for("\u{2713}");
+    surface.wait_for(SETTLED);
+    let made = worktrees_of(&home);
+    assert_eq!(made.len(), 1, "the command settled the placement: {made:?}");
+    assert_eq!(mock.received(), 0, "a command is not a model request");
+
+    surface.type_at("what did it print\r");
+    surface.wait_for("answered after the command");
+    assert_eq!(worktrees_of(&home).len(), 1, "one session, one worktree");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// A session in which the person only ran commands is a session that went well: it
 /// leaves with success, as one that ran no turn does, and clearing it names the
 /// session it kept, because the commands were committed.

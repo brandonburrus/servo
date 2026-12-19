@@ -448,7 +448,27 @@ impl Interactive {
                                 // Its block comes from the events the session commits
                                 // for it, and there is no turn to watch: the command
                                 // ending is what returns the surface to idle.
-                                if let Err(error) = session.run_shell(&command).await {
+                                //
+                                // Where the session belongs is settled first, as a
+                                // first prompt would: a command run in the checkout
+                                // the surface started in, before a first prompt moved
+                                // the session into a worktree, would leave its output
+                                // in a session the prompt is not sent to.
+                                let placed = match settle_placement(&shared, session, &*manager)
+                                    .await?
+                                {
+                                    Settled::Held(problem) => {
+                                        shared.app().unsent(format!("!{command}"), problem);
+                                        false
+                                    }
+                                    Settled::Moved(next) => {
+                                        stream = next;
+                                        monitor = Monitor::default();
+                                        true
+                                    }
+                                    Settled::Kept | Settled::AlreadyPlaced => true,
+                                };
+                                if placed && let Err(error) = session.run_shell(&command).await {
                                     shared.app().report(error.to_string(), None);
                                 }
                                 dirty = true;
