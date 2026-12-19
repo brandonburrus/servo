@@ -91,7 +91,7 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   `F7` is pulled forward because `F8` depends on it, and `F8` gives a fork the worktree `F101` creates.
   **Exit gate:**
   - [ ] Demonstrate a cancelable subagent.
-  - [ ] Demonstrate a tool-free side question.
+  - [x] Demonstrate a side question answered without running a command. ([E2E](../testing/e2e/tests/tui.rs), `a_side_question_is_answered_in_a_box_and_leaves_no_trace` and `a_side_question_asked_over_a_running_turn_leaves_the_turn_alone`)
   - [ ] Demonstrate a durable fork restored independently with automatic worktree isolation.
 - [ ] **M8 — Providers and inputs (proposed).** Run alternate and local providers, manage providers and session preferences, and accept rich media. **Requires:** `F9`, `F14`, `F94`, `F103`.
   Local provider plugin (`F98`) and expanded Chat Completions field coverage (`F112`) remain proposals assigned here and do not gate the milestone.
@@ -570,9 +570,11 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
     - [ ] **S146** — Provide an `agent` plugin command that delegates a bounded task through the existing in-process child session API with a model, context, and commands no broader than the parent's grant; it adds no new `servo run` path or loop. Review argument spelling before implementation. A child's prompt drops the prompt blocks of a plugin whose commands the child does not host, so a child without `skill` is not told about skills ([ADR-0024](adr/0024-publish-the-skills-plugin.md)).
     - [ ] **S147** — Return the child's answer and account for cancellation and failure.
     - [ ] **S464** — Load agent definitions from both `~/.servo/` and `~/.agents/`, with the same name resolving by a stated precedence and a conflict reported rather than silently picked, as `S305` does for skills.
-  - [ ] **F55 — Ephemeral side questions** (M7) (P2) (after `F5`)
-    - [ ] **S148** — Seed `/btw` from committed context, with no tools and no persistent fork log.
-    - [ ] **S149** — Display and discard the side reply without mutating the parent transcript.
+  - [x] **F55 — Ephemeral side questions** (M7) (after `F5`) ([ADR-0032](adr/0032-btw-plugin-and-ephemeral-forks.md), [plugin](../plugins/btw/src/lib.rs), [fork](../core/src/fork.rs), [box](../plugins/tui/src/aside.rs), [E2E](../testing/e2e/tests/tui.rs), `a_side_question_is_answered_in_a_box_and_leaves_no_trace`)
+    - [x] **S148** — Seed `/btw` from committed context through an in-memory fork that keeps the session's tool schema, so the provider's cache covers the transcript, and refuses every call the model makes, so no command runs, with no persistent fork log.
+    - [x] **S149** — Show the side reply in a box over the conversation that closes with a key, and discard it: nothing reaches the parent transcript or log, and the turn behind the box keeps running.
+    - [x] **S469** — Add the two additive SDK seams side questions need: `SessionHandle::ephemeral_fork` (an in-memory copy of a session that refuses every call, ended when its last handle drops) and `FrontendServices::aside` (an answer shown apart from the conversation, the surface owning the future). See [ADR-0032](adr/0032-btw-plugin-and-ephemeral-forks.md).
+    - [ ] **S470** — Publish `servo-agent-plugin-btw` as the fourteenth crate, between `servo-agent-plugin-budgeting` and `servo-agent` in `scripts/publish-crates.sh` and the release skill, at the next release. See [ADR-0032](adr/0032-btw-plugin-and-ephemeral-forks.md).
   - [ ] **F98 — Local model provider plugin (proposed)** (M8) (P3)
     - [ ] **S321** — Provide a local OpenAI-compatible provider through the existing provider contract, configured by base URL and model.
     - [ ] **S322** — Report a missing or unloadable model clearly and keep the provider removable.

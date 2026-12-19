@@ -22,10 +22,12 @@ The trait has two halves: what a command in a session asks for (`spawn`, `ask`),
 frontend drives with (`send`, `subscribe`, `snapshot`, `interrupt`, `wait_idle`, `reasoning`, `set_reasoning`, `set_model`, `run_shell`, `approval_report`,
 `resolve_approval`).
 The signatures and the rules behind them are in
-[tech/plugin-system.md](plugin-system.md#session-api). A fork a plugin drives
+[tech/plugin-system.md](plugin-system.md#session-api). A durable fork a plugin drives
 (`S246`), and a method that requests an approval (`S248`), are planned, not
 methods on today's handle; a person's fork goes through `SessionManager::fork`
-([Forks](#forks)).
+([Forks](#forks)). `ephemeral_fork` is the one fork a handle makes today: an
+in-memory copy for a question that must leave nothing behind ([Ephemeral
+forks](#ephemeral-forks)).
 
 `SessionManager` (`create`, `resume`, `list`, `models`, `fork`, `close`, and the worktree
 methods `before_first_send`, `holder`, and `remove_worktree`) is handed to frontends and to
@@ -62,7 +64,7 @@ How later features map onto the API (validation of "zero loop changes"):
 | Feature | Mechanism |
 |---|---|
 | Subagents | `agent` command → `spawn(ChildSpec)` with a task, optional model and command filter → print the returned reply |
-| `/btw` | slash command → `fork(ForkSpec{ ephemeral:true, tools:false })` → `send(question)` → render → drop |
+| `/btw` (`F55`) | slash command → `ephemeral_fork()` → `ask(framed question)` inside a future handed to `FrontendServices::aside` → the surface shows the answer in a box and drops the future, and with it the fork ([ADR-0032](../adr/0032-btw-plugin-and-ephemeral-forks.md)) |
 | Spend and length limits (`F12`) | `turn_start` / `model_request` hooks return `Stop("budget reached: …")` |
 | Model-managed context | `context` command emits `context.edit` events through the session's handle. The `core.edits` policy applies them in `view()`, live and after a resume ([ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)). |
 | Compaction (`F11`) | `compaction` plugin: `/compact` and an optional `TurnStart` hook start a summarizer child through the session's handle and commit one `context.edit`; its `compaction` policy wraps `core.edits` |
@@ -244,3 +246,61 @@ a resume resolves one.
   the fork `(forked)` after its title and leaves where it came from to `forked_from`
   in `--json`. The record is shown to a person and followed by nothing: a fork has no `parent_id` and a `depth` of 0, and
   a resume reads only the fork's own log.
+
+## Ephemeral forks
+
+An ephemeral fork is a session that exists only in memory, made for one question
+that must leave nothing behind (`F55`, [ADR-0032](../adr/0032-btw-plugin-and-ephemeral-forks.md)).
+`SessionHandle::ephemeral_fork` makes one; `/btw` is its caller. It is not a
+[fork](#forks): it has no directory, no log, no lock, and no listing, and nothing
+about it is stored, resumed, or recovered.
+
+- **The cut is the last settled point.** The fork is built from the events the
+  session's fanout has kept, cut where every announced call has its result
+  (`fork::settled`, which counts a `tool.vetoed` as an answer, matches calls to
+  results by occurrence so a reused call id works, and leaves out the call still
+  running and the reply that announced it). It works while a turn runs: an open
+  turn is closed in the fork's memory only. A cut with no `user.message` is refused
+  ("there is nothing to fork yet: send it as a message instead"), and nothing is
+  created.
+- **The session publishes what a fork needs.** While a turn runs the actor serves
+  only calls that need nothing from the session, so the session writes its settings
+  (without its store, hooks, dispatcher, or providers), prompt, provider, context
+  policy, redaction boundary, and whether its tools are disabled into a cell its
+  handle reads, at start, resume, `set_model`, `set_reasoning`, `reload`,
+  `set_context_policy`, `set_redaction`, and `disable_tools`. A fork made at the
+  instant of a switch can pair a fresh log with a seed that is microseconds stale;
+  both only change between turns.
+- **The request is the session's next request plus one message.** The fork is
+  built with `Session::resume` over the cut events, with the session's prompt,
+  provider, model, parameters, effort, cache mode, context policy, and redaction,
+  so its first request carries the same system prompt, the same tool schema, and the
+  same earlier messages, and the provider's cached prefix covers the conversation.
+  `Session::refuse_tools` keeps the schema on the wire but answers every call with
+  "tools are disabled in this session; reply in text", so nothing runs and the
+  model then answers in text. A session whose own tools are disabled forks with an
+  empty schema. The shell is an inert executor, and a fork hosts no commands:
+  `spawn` is refused ("an aside cannot start a child").
+- **Nothing reaches the session.** The fork has its own fanout over sinks that keep
+  nothing, so no log, telemetry, local log, or subscriber of the session sees it.
+  It has no hooks and no summarizer title, and `set_model` is refused. Its blobs go
+  through an overlay: a read of a blob the session holds falls through to the
+  session's store, and a write stays in memory. The session's store is held weakly,
+  so a fork, or a handle a frontend keeps after the session closed, never holds the
+  session's directory open; once the session is gone a fork of it is refused ("the
+  session is no longer running") and a fork that outlives it cannot read the
+  session's blobs.
+- **Its events are the whole conversation.** The fork's fanout starts from the cut
+  events, as a resumed session's does, so its snapshot is the conversation plus the
+  side exchange. The fork keeps the session's `depth` and `parent_id` and has an id
+  nothing stores.
+- **It ends when the last handle drops.** That cancels an answer in flight, so a
+  caller that holds the only handle inside a future abandons the question by
+  dropping the future. `ask` returns the last assistant text of the turn, as on any
+  session: `Ok("")` for a reply with no text, the text so far for a reply cut at the
+  output limit (the `truncated` warning is committed and live-only, so subscribe
+  before asking to see it), and `Err` for a failed turn even after partial text.
+- **Known ceiling: no round cap.** A model that answers every refusal with another
+  call is refused again without end, so the question never finishes on its own. The
+  box that waits for it is the bound, and closing it ends the fork. The upgrade is a
+  cap on refused rounds in the fork.

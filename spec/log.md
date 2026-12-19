@@ -2,6 +2,19 @@
 
 ## 2026-12-19
 
+- Implemented ephemeral side questions (`F55`: `S148`, `S149`, `S469`; `S470` waits for the next release,
+  [ADR-0032](adr/0032-btw-plugin-and-ephemeral-forks.md)). `/btw <question>` asks the model about the conversation
+  and shows the answer in a box over the terminal that closes with a key, while a running turn keeps drawing
+  behind it. The question goes to an in-memory fork of the session (`SessionHandle::ephemeral_fork`), cut at the
+  last point a message can follow, that keeps the session's tool schema so the provider's cache covers the
+  transcript and refuses every call the model makes, so nothing runs. Nothing reaches the session's log, store,
+  or the transcript, and closing the box before the answer lands cancels it. The box's keys are rows of the
+  keymap table. The spec's `ForkSpec` is dropped: its durable half is `SessionManager::fork`, and a fork that
+  runs tools would not be ephemeral. Added the `btw` plugin as the fourteenth published crate and the
+  `FrontendServices::aside` seam. A fork runs no hooks, so the budgeting plugin neither counts nor stops a side
+  question; the budgets page lists it with the other limits. The loop's control flow did not change, which
+  answers the open question about `/btw` fitting in a plugin.
+
 - Delivered `F118`, automatic model pricing (`S447`, `S468`,
   [ADR-0031](adr/0031-price-from-config-then-catalog-and-price-the-cache.md)). A model
   with no explicit `pricing` is priced from the models.dev catalog the context-window
