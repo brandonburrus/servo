@@ -946,8 +946,7 @@ mod tests {
 
     /// The dialect is recorded with the request and read back into the one the
     /// replay rebuilds, so a request written in a non-default dialect still
-    /// verifies. The encoder does not vary by dialect yet; the test that the
-    /// bytes change with it belongs to the commit that makes them.
+    /// verifies, and the bytes it verifies are the ones the dialect makes.
     #[test]
     fn a_request_recorded_with_a_dialect_replays_and_verifies() {
         let seeded = Seeded::new();
@@ -969,7 +968,73 @@ mod tests {
             })
             .expect("a request was recorded");
         assert_eq!(dialect.system_role, servo_agent_sdk::SystemRole::Developer);
-        assert!(seeded.replay(seq).expect("the record replays").verified());
+        let replayed = seeded.replay(seq).expect("the record replays");
+        assert!(replayed.verified());
+        let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
+        assert_eq!(body["messages"][0]["role"], "developer");
+    }
+
+    /// The echo shape is part of the dialect too: a reply's stored
+    /// `reasoning_details` go back verbatim under `reasoning_details` and the text
+    /// does not, and the replay rebuilds that from the record alone.
+    #[test]
+    fn a_request_recorded_with_a_details_echo_replays_and_verifies() {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "list the tree");
+        let first = seeded.record(Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"]));
+        let details = vec![
+            serde_json::json!({"type": "reasoning.text", "index": 0, "text": "counting", "signature": "sig"}),
+        ];
+        seeded.emitter.commit(EventPayload::ModelResponse {
+            req_id: ReqId::from("req_1"),
+            msg_id: MsgId::from("msg_2"),
+            text: "three".to_owned(),
+            reasoning: Some("counting".to_owned()),
+            thought_ms: None,
+            tool_calls: Vec::new(),
+            finish_reason: FinishReason::new(FinishReason::STOP),
+            usage: Usage::default(),
+            latency_ms: 1,
+            raw_blob: BlobRef::new("sha256:raw"),
+            interrupted: false,
+            reasoning_details: Some(details.clone()),
+            served: None,
+        });
+        seeded.say("msg_3", "and then?");
+        let transcript = vec![
+            user("list the tree"),
+            Message::Assistant {
+                content: "three".to_owned(),
+                tool_calls: Vec::new(),
+                reasoning: Some("counting".to_owned()),
+                name: None,
+                reasoning_details: Some(details.clone()),
+            },
+            user("and then?"),
+        ];
+        let second = seeded.record(Recipe {
+            dialect: servo_agent_sdk::Dialect {
+                system_role: servo_agent_sdk::SystemRole::Developer,
+                reasoning_echo: servo_agent_sdk::ReasoningEcho::ReasoningDetails,
+                strict_tools: true,
+            },
+            ..Recipe::new(PROMPT, transcript, &["msg_1", "msg_2", "msg_3"])
+        });
+
+        let replayed = seeded.replay(second).expect("the record replays");
+        assert!(replayed.verified());
+        let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
+        assert_eq!(body["messages"][0]["role"], "developer");
+        assert_eq!(
+            body["messages"][2]["reasoning_details"],
+            Value::Array(details)
+        );
+        assert!(body["messages"][2].get("reasoning_content").is_none());
+        assert_eq!(body["tools"][0]["function"]["strict"], true);
+        // The first request, recorded in the default dialect, still replays as it was.
+        let first = seeded.replay(first).expect("the first record replays");
+        assert!(first.verified());
+        assert!(first.body_text().contains("\"role\":\"system\""));
     }
 
     /// The knobs a model's profile sends ride `params`, which the record keeps, so

@@ -22,8 +22,8 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    ApiError, BlobRef, CallId, ContentPart, FinishReason, Media, Message, ModelDelta, ModelRequest,
-    ServedBy, ToolCall, Usage, WireRequest,
+    ApiError, BlobRef, CallId, ContentPart, Dialect, FinishReason, Media, Message, ModelDelta,
+    ModelRequest, ReasoningEcho, ServedBy, SystemRole, ToolCall, Usage, WireRequest,
 };
 use servo_agent_sdk::{Error, Provider, Result};
 use tokio_util::sync::CancellationToken;
@@ -180,6 +180,135 @@ fn refuse_discarded_answers(body: &Map<String, Value>) -> Result<()> {
     Ok(())
 }
 
+/// Refuse a request knob whose value the endpoint would reject.
+///
+/// The knobs a model profile sets ride `params` under their wire names, so a bad
+/// value would otherwise reach the endpoint as an opaque 400 on every turn. Only
+/// `params` is checked: `extra_body` is the endpoint's own verbatim config, and
+/// `null` is a knob unset, as it is for the discarded answers above. The two
+/// output limits are checked over the merged body, since the legacy one may come
+/// from either place and OpenAI rejects a request that names both.
+fn validate_knobs(params: &Map<String, Value>, body: &Map<String, Value>) -> Result<()> {
+    let set = |key: &str| params.get(key).filter(|value| !value.is_null());
+    let bad = |key: &str, want: &str| {
+        Err(Error::Invalid(format!(
+            "`{key}` must be {want}; fix `{key}` in the model's request settings"
+        )))
+    };
+    if let Some(value) = set("tool_choice")
+        && !matches!(value.as_str(), Some("auto" | "none" | "required"))
+    {
+        return bad("tool_choice", "one of auto, none, or required");
+    }
+    if let Some(value) = set("parallel_tool_calls")
+        && !value.is_boolean()
+    {
+        return bad("parallel_tool_calls", "true or false");
+    }
+    if let Some(value) = set("max_completion_tokens")
+        && value.as_u64().is_none_or(|tokens| tokens == 0)
+    {
+        return bad("max_completion_tokens", "a whole number above zero");
+    }
+    if let Some(value) = set("seed")
+        && !(value.is_i64() || value.is_u64())
+    {
+        return bad("seed", "a whole number");
+    }
+    if let Some(value) = set("response_format") {
+        validate_response_format(value)?;
+    }
+    let present = |key: &str| body.get(key).is_some_and(|value| !value.is_null());
+    if present("max_tokens") && present("max_completion_tokens") {
+        return Err(Error::Invalid(
+            "`max_tokens` and `max_completion_tokens` are both set, and the endpoint rejects a \
+             request that names both; remove `max_tokens` from the endpoint's extra_body or the \
+             request params"
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// A `response_format` the endpoint will take: a `type` it knows, and for
+/// `json_schema` the named schema it asks for.
+fn validate_response_format(value: &Value) -> Result<()> {
+    let bad = |want: &str| {
+        Err(Error::Invalid(format!(
+            "`response_format` {want}; fix `response_format` in the model's request settings"
+        )))
+    };
+    let Some(kind) = value.get("type").and_then(Value::as_str) else {
+        return bad("must be an object with a `type` of text, json_object, or json_schema");
+    };
+    match kind {
+        "text" | "json_object" => Ok(()),
+        "json_schema" => {
+            let named = value
+                .get("json_schema")
+                .and_then(|schema| schema.get("name"))
+                .and_then(Value::as_str)
+                .is_some_and(|name| !name.is_empty());
+            if named {
+                Ok(())
+            } else {
+                bad("of type json_schema needs a `json_schema` object with a `name`")
+            }
+        }
+        other => bad(&format!(
+            "has an unknown type `{other}`; use text, json_object, or json_schema"
+        )),
+    }
+}
+
+/// Rewrite one serialized tool definition to the form a strict endpoint validates
+/// arguments against: `strict` set, no properties beyond the declared ones, and
+/// every property required.
+///
+/// Strict mode has no optional fields, so a property that was optional becomes
+/// required but nullable, which is how the model still says "not given". A
+/// property that already has an array type, or none, is only listed as required:
+/// guessing at its shape would change what the model may send. The rewrite is
+/// idempotent and runs on the serialized copy, so the constant the model is
+/// documented against stays as it is. Only top-level properties are rewritten;
+/// nested objects keep the schema their tool declared.
+fn make_strict(tool: &mut Value) {
+    let Some(function) = tool.get_mut("function").and_then(Value::as_object_mut) else {
+        return;
+    };
+    function.insert("strict".to_owned(), Value::Bool(true));
+    let Some(parameters) = function
+        .get_mut("parameters")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    let required: BTreeSet<String> = parameters
+        .get("required")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|name| name.as_str().map(str::to_owned))
+        .collect();
+    // The map is sorted, so the order of `required` is the same on every run.
+    let mut names = Vec::new();
+    if let Some(properties) = parameters
+        .get_mut("properties")
+        .and_then(Value::as_object_mut)
+    {
+        for (name, property) in properties {
+            names.push(Value::String(name.clone()));
+            if !required.contains(name)
+                && let Some(kind) = property.get("type").and_then(Value::as_str)
+            {
+                property["type"] = json!([kind, "null"]);
+            }
+        }
+    }
+    parameters.insert("required".to_owned(), Value::Array(names));
+    parameters.insert("additionalProperties".to_owned(), Value::Bool(false));
+}
+
 /// The body the dialect sends for `req`, from the two things the endpoint adds to
 /// every request: the model id on the wire and `extra_body`.
 ///
@@ -199,6 +328,7 @@ pub(crate) fn encode_body(
         body.insert(key.clone(), value.clone());
     }
     refuse_discarded_answers(&body)?;
+    validate_knobs(&req.params, &body)?;
     body.insert("model".to_owned(), Value::String(model.to_owned()));
     // The canonical effort wins over `extra_body` and `params` for this key, and
     // an absent one leaves no stale value from either behind.
@@ -239,9 +369,13 @@ pub(crate) fn encode_body(
             .tools
             .iter()
             .map(|tool| {
-                serde_json::to_value(tool).map_err(|error| {
+                let mut tool = serde_json::to_value(tool).map_err(|error| {
                     Error::Invalid(format!("the tool definition is not serializable: {error}"))
-                })
+                })?;
+                if req.dialect.strict_tools {
+                    make_strict(&mut tool);
+                }
+                Ok(tool)
             })
             .collect::<Result<Vec<_>>>()?;
         body.insert("tools".to_owned(), Value::Array(tools));
@@ -985,21 +1119,35 @@ fn wire_messages(req: &ModelRequest) -> Result<Vec<Value>> {
             .as_ref()
             .map(|breakpoints| breakpoints.contains(&index))
     };
+    let role = match req.dialect.system_role {
+        SystemRole::System => "system",
+        SystemRole::Developer => "developer",
+    };
     let mut messages = Vec::with_capacity(req.messages.len() + 1);
     messages.push(match marking(0) {
-        None => json!({ "role": "system", "content": req.system_prompt }),
+        None => json!({ "role": role, "content": req.system_prompt }),
         Some(marked) => {
-            json!({ "role": "system", "content": [text_part(&req.system_prompt, marked)] })
+            json!({ "role": role, "content": [text_part(&req.system_prompt, marked)] })
         }
     });
     for (index, message) in req.messages.iter().enumerate() {
-        messages.push(wire_message(message, marking(index + 1), &req.media)?);
+        messages.push(wire_message(
+            message,
+            marking(index + 1),
+            &req.media,
+            req.dialect,
+        )?);
     }
     Ok(messages)
 }
 
-fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Result<Value> {
-    Ok(match message {
+fn wire_message(
+    message: &Message,
+    marking: Option<bool>,
+    media: &Media,
+    dialect: Dialect,
+) -> Result<Value> {
+    let mut wire = match message {
         // A one-part text message goes over as the plain string, the form every
         // implementation of this dialect accepts.
         Message::User { content, .. } => match (content.as_slice(), marking) {
@@ -1027,6 +1175,7 @@ fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Resu
             content,
             tool_calls,
             reasoning,
+            reasoning_details,
             ..
         } => {
             let mut object = Map::new();
@@ -1041,11 +1190,30 @@ fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Resu
             );
             // Thinking-mode endpoints reject a request that carries tools and
             // drops the reasoning of an earlier turn, so what the model thought
-            // has to go back with it. Absent stays absent: an endpoint that never
-            // reasons must not see the field at all, or the same transcript
-            // encodes differently than it did before.
-            if let Some(reasoning) = reasoning {
-                object.insert("reasoning_content".to_owned(), json!(reasoning));
+            // has to go back with it, in the shape the endpoint reads. Absent
+            // stays absent: an endpoint that never reasons must not see the
+            // field at all, or the same transcript encodes differently than it
+            // did before.
+            match dialect.reasoning_echo {
+                ReasoningEcho::ReasoningContent => {
+                    if let Some(reasoning) = reasoning {
+                        object.insert("reasoning_content".to_owned(), json!(reasoning));
+                    }
+                }
+                ReasoningEcho::Reasoning => {
+                    if let Some(reasoning) = reasoning {
+                        object.insert("reasoning".to_owned(), json!(reasoning));
+                    }
+                }
+                // The entries go back exactly as the endpoint sent them. With
+                // none stored nothing is sent: details rebuilt from the text
+                // would be a guess the endpoint can reject.
+                ReasoningEcho::ReasoningDetails => {
+                    if let Some(details) = reasoning_details {
+                        object.insert("reasoning_details".to_owned(), json!(details));
+                    }
+                }
+                ReasoningEcho::None => {}
             }
             if !tool_calls.is_empty() {
                 object.insert(
@@ -1066,7 +1234,14 @@ fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Resu
                 Some(marked) => json!([text_part(content, marked)]),
             },
         }),
-    })
+    };
+    // `name` is on user and assistant messages only: `Message::name` is `None` for
+    // a tool message, and a blank name counts as absent, so an unnamed message
+    // adds no key and encodes as it always did.
+    if let (Some(name), Value::Object(object)) = (message.name(), &mut wire) {
+        object.insert("name".to_owned(), json!(name));
+    }
+    Ok(wire)
 }
 
 fn wire_part(part: &ContentPart, media: &Media) -> Result<Value> {
@@ -1091,10 +1266,25 @@ fn wire_part(part: &ContentPart, media: &Media) -> Result<Value> {
         ContentPart::Document { media_type, .. } => Err(Error::Invalid(format!(
             "{media_type} documents are not supported by this encoder; it sends application/pdf only"
         ))),
-        // A model can be declared to take audio before the encoder can send it,
-        // so the refusal names the kind rather than calling it unknown.
-        ContentPart::Audio { .. } => {
-            Err(Error::Invalid("audio parts are not encoded yet".to_owned()))
+        // `input_audio` takes the bytes and a format word, not a media type, and
+        // knows two formats. Any other recording is refused here, naming what it
+        // was, instead of sent to be refused there.
+        ContentPart::Audio {
+            media_type, blob, ..
+        } => {
+            let format = match media_type.as_str() {
+                "audio/wav" | "audio/x-wav" => "wav",
+                "audio/mpeg" | "audio/mp3" => "mp3",
+                other => {
+                    return Err(Error::Invalid(format!(
+                        "`{other}` audio is not supported by this encoder; it sends wav and mp3 only"
+                    )));
+                }
+            };
+            Ok(json!({
+                "type": "input_audio",
+                "input_audio": { "data": BASE64.encode(attached(media, blob)?), "format": format },
+            }))
         }
         _ => Err(Error::Invalid(
             "this kind of content is not supported by this encoder".to_owned(),
@@ -1744,36 +1934,6 @@ mod tests {
             matches!(&error, Error::Invalid(message) if message.contains("sha256:missing")),
             "{error:?}"
         );
-    }
-
-    /// Audio is declarable and storable before it can be sent, so the encoder
-    /// says so by name instead of reporting a kind of content it has never heard
-    /// of, and a text message in the same request is unaffected.
-    #[test]
-    fn an_audio_part_is_refused_as_not_encoded_yet() {
-        let request = attached_request(
-            vec![
-                ContentPart::Audio {
-                    media_type: "audio/wav".to_owned(),
-                    blob: BlobRef::new("sha256:aud"),
-                    name: "memo.wav".to_owned(),
-                },
-                text("transcribe"),
-            ],
-            &[("sha256:aud", b"RIFF....WAVE")],
-        );
-        let error = subject(Map::new())
-            .encode(&request)
-            .expect_err("audio is not sent yet");
-        assert!(
-            matches!(&error, Error::Invalid(message) if message.contains("audio parts are not encoded yet")),
-            "{error:?}"
-        );
-
-        let plain = attached_request(vec![text("hello")], &[]);
-        subject(Map::new())
-            .encode(&plain)
-            .expect("text still encodes");
     }
 
     #[test]
@@ -3971,6 +4131,691 @@ mod tests {
         let quoted = format!("{error}");
         assert!(quoted.contains('…'), "{quoted}");
         assert!(!quoted.contains("tail"), "the body is cut: {quoted}");
+    }
+
+    /// What the encoder sends for the dialect a model declared. Every choice is
+    /// default-off, so a request that sets none of them is the bytes it always was.
+    mod dialect {
+        use super::*;
+        use servo_agent_sdk::{Dialect, ReasoningEcho, SystemRole};
+
+        fn developer() -> Dialect {
+            Dialect {
+                system_role: SystemRole::Developer,
+                ..Dialect::default()
+            }
+        }
+
+        fn echoing(reasoning_echo: ReasoningEcho) -> Dialect {
+            Dialect {
+                reasoning_echo,
+                ..Dialect::default()
+            }
+        }
+
+        fn assistant(reasoning: Option<&str>, reasoning_details: Option<Vec<Value>>) -> Message {
+            Message::Assistant {
+                content: "three".to_owned(),
+                tool_calls: Vec::new(),
+                reasoning: reasoning.map(str::to_owned),
+                name: None,
+                reasoning_details,
+            }
+        }
+
+        fn with_assistant(message: Message, dialect: Dialect) -> ModelRequest {
+            let mut req = request();
+            req.messages.push(message);
+            req.dialect = dialect;
+            req
+        }
+
+        fn encode_error(req: &ModelRequest) -> String {
+            match subject(Map::new()).encode(req) {
+                Ok(_) => panic!("expected the request to be refused"),
+                Err(Error::Invalid(message)) => message,
+                Err(other) => panic!("expected Error::Invalid, got {other:?}"),
+            }
+        }
+
+        /// A request that sets nothing encodes to exactly these bytes, which is
+        /// what keeps `ENCODER_VERSION` 4 valid for every stored `body_sha256`.
+        #[test]
+        fn a_default_request_encodes_to_the_pinned_bytes() {
+            let mut req = request();
+            req.tools.clear();
+            let wire = subject(Map::new()).encode(&req).expect("encodes");
+            assert_eq!(
+                String::from_utf8(wire.body).expect("utf-8"),
+                r#"{"messages":[{"content":"You are servo.","role":"system"},{"content":"make notes.txt","role":"user"}],"model":"test-model","stream":true,"stream_options":{"include_usage":true}}"#
+            );
+            assert_eq!(ENCODER_VERSION, 4);
+        }
+
+        #[test]
+        fn a_default_dialect_sends_the_system_role_and_the_untouched_tools() {
+            let body = body(&request());
+            assert_eq!(body["messages"][0]["role"], "system");
+            assert_eq!(
+                body["tools"],
+                serde_json::to_value(ToolDefinition::bash()).expect("serializes")
+            );
+        }
+
+        #[test]
+        fn a_developer_dialect_sends_the_first_message_as_developer() {
+            let mut req = request();
+            req.dialect = developer();
+            let body = body(&req);
+            assert_eq!(body["messages"][0]["role"], "developer");
+            assert_eq!(body["messages"][0]["content"], "You are servo.");
+            assert_eq!(body["messages"][1]["role"], "user");
+        }
+
+        #[test]
+        fn a_developer_dialect_with_cache_markers_keeps_the_marked_text_part() {
+            let mut req = marked(request().messages);
+            req.dialect = developer();
+            let body = body(&req);
+            assert_eq!(body["messages"][0]["role"], "developer");
+            assert_eq!(
+                body["messages"][0]["content"][0]["cache_control"]["type"],
+                "ephemeral"
+            );
+        }
+
+        #[test]
+        fn a_developer_dialect_changes_only_the_role() {
+            let plain = body(&request());
+            let mut req = request();
+            req.dialect = developer();
+            let mut changed = body(&req);
+            assert_eq!(changed["messages"][0]["role"], "developer");
+            changed["messages"][0]["role"] = json!("system");
+            assert_eq!(changed, plain);
+        }
+
+        fn named_user(name: Option<&str>) -> Message {
+            Message::User {
+                content: vec![text("hello")],
+                name: name.map(str::to_owned),
+            }
+        }
+
+        #[test]
+        fn a_named_user_and_assistant_message_carry_the_name() {
+            let mut req = request();
+            req.messages = vec![
+                named_user(Some("ada")),
+                Message::Assistant {
+                    content: "hi".to_owned(),
+                    tool_calls: Vec::new(),
+                    reasoning: None,
+                    name: Some("servo".to_owned()),
+                    reasoning_details: None,
+                },
+            ];
+            let body = body(&req);
+            assert_eq!(body["messages"][1]["name"], "ada");
+            assert_eq!(body["messages"][2]["name"], "servo");
+        }
+
+        #[test]
+        fn a_named_user_message_with_attachments_carries_the_name_too() {
+            let mut req = attached_request(
+                vec![image("sha256:img"), text("look")],
+                &[("sha256:img", PNG_BYTES)],
+            );
+            req.messages = vec![Message::User {
+                content: vec![image("sha256:img"), text("look")],
+                name: Some("ada".to_owned()),
+            }];
+            let body = body(&req);
+            assert_eq!(body["messages"][1]["name"], "ada");
+            assert!(body["messages"][1]["content"].is_array());
+        }
+
+        #[test]
+        fn an_absent_or_blank_name_adds_no_key() {
+            for name in [None, Some(""), Some("  \t")] {
+                let mut req = request();
+                req.messages = vec![named_user(name)];
+                let body = body(&req);
+                assert!(body["messages"][1].get("name").is_none(), "{name:?}");
+            }
+        }
+
+        #[test]
+        fn a_tool_message_never_carries_a_name() {
+            let mut req = request();
+            req.messages.push(Message::Tool {
+                tool_call_id: CallId::new("call_1"),
+                content: "ok".to_owned(),
+            });
+            let body = body(&req);
+            assert!(body["messages"][2].get("name").is_none());
+        }
+
+        fn with_param(key: &str, value: Value) -> ModelRequest {
+            let mut req = request();
+            req.params.insert(key.to_owned(), value);
+            req
+        }
+
+        #[test]
+        fn each_valid_knob_travels_in_the_body_under_its_wire_name() {
+            for (key, value) in [
+                ("tool_choice", json!("auto")),
+                ("tool_choice", json!("none")),
+                ("tool_choice", json!("required")),
+                ("parallel_tool_calls", json!(true)),
+                ("parallel_tool_calls", json!(false)),
+                ("max_completion_tokens", json!(4096)),
+                ("seed", json!(7)),
+                ("seed", json!(0)),
+                ("seed", json!(-3)),
+                ("response_format", json!({"type": "text"})),
+                ("response_format", json!({"type": "json_object"})),
+                (
+                    "response_format",
+                    json!({"type": "json_schema", "json_schema": {"name": "answer", "schema": {"type": "object"}, "strict": true}}),
+                ),
+            ] {
+                let body = body(&with_param(key, value.clone()));
+                assert_eq!(body[key], value, "{key}");
+            }
+        }
+
+        #[test]
+        fn a_null_knob_counts_as_unset() {
+            for key in [
+                "tool_choice",
+                "parallel_tool_calls",
+                "max_completion_tokens",
+                "seed",
+                "response_format",
+            ] {
+                subject(Map::new())
+                    .encode(&with_param(key, Value::Null))
+                    .unwrap_or_else(|error| panic!("{key}: {error}"));
+            }
+        }
+
+        #[test]
+        fn a_bad_knob_is_refused_at_encode_time_naming_the_key() {
+            for (key, value) in [
+                ("tool_choice", json!("sometimes")),
+                ("tool_choice", json!(true)),
+                ("tool_choice", json!({"type": "function"})),
+                ("parallel_tool_calls", json!("yes")),
+                ("parallel_tool_calls", json!(1)),
+                ("max_completion_tokens", json!(0)),
+                ("max_completion_tokens", json!(-5)),
+                ("max_completion_tokens", json!(1.5)),
+                ("max_completion_tokens", json!("many")),
+                ("seed", json!(1.5)),
+                ("seed", json!("seven")),
+                ("response_format", json!("json_object")),
+                ("response_format", json!({})),
+                ("response_format", json!({"type": "xml"})),
+                ("response_format", json!({"type": 7})),
+                ("response_format", json!({"type": "json_schema"})),
+                (
+                    "response_format",
+                    json!({"type": "json_schema", "json_schema": "x"}),
+                ),
+                (
+                    "response_format",
+                    json!({"type": "json_schema", "json_schema": {"schema": {}}}),
+                ),
+                (
+                    "response_format",
+                    json!({"type": "json_schema", "json_schema": {"name": ""}}),
+                ),
+            ] {
+                let message = encode_error(&with_param(key, value.clone()));
+                assert!(
+                    message.contains(&format!("`{key}`")),
+                    "{key} {value}: {message}"
+                );
+            }
+        }
+
+        /// OpenAI rejects a request that names both limits, so servo refuses it
+        /// instead of sending one that fails there with a worse message.
+        #[test]
+        fn both_output_limits_are_refused_with_a_hint() {
+            let mut req = with_param("max_completion_tokens", json!(100));
+            req.params.insert("max_tokens".to_owned(), json!(100));
+            let message = encode_error(&req);
+            assert!(
+                message.contains("max_tokens") && message.contains("max_completion_tokens"),
+                "{message}"
+            );
+            assert!(message.contains("remove"), "{message}");
+
+            // The legacy limit may come from the endpoint's extra body.
+            let extra = json!({"max_tokens": 50})
+                .as_object()
+                .cloned()
+                .expect("object");
+            let error = subject(extra).encode(&with_param("max_completion_tokens", json!(100)));
+            assert!(matches!(error, Err(Error::Invalid(_))));
+        }
+
+        #[test]
+        fn either_output_limit_alone_is_sent() {
+            assert_eq!(
+                body(&with_param("max_tokens", json!(100)))["max_tokens"],
+                100
+            );
+            let body = body(&with_param("max_completion_tokens", json!(100)));
+            assert_eq!(body["max_completion_tokens"], 100);
+            assert!(body.get("max_tokens").is_none());
+        }
+
+        fn strict() -> Dialect {
+            Dialect {
+                strict_tools: true,
+                ..Dialect::default()
+            }
+        }
+
+        fn strict_body(tools: Vec<ToolDefinition>) -> Value {
+            let mut req = request();
+            req.tools = tools;
+            req.dialect = strict();
+            body(&req)
+        }
+
+        fn tool(parameters: Value) -> ToolDefinition {
+            ToolDefinition {
+                kind: servo_agent_sdk::ToolKind::Function,
+                function: servo_agent_sdk::FunctionDefinition {
+                    name: "probe".to_owned(),
+                    description: "a probe".to_owned(),
+                    parameters,
+                },
+            }
+        }
+
+        #[test]
+        fn strict_tools_rewrite_the_bash_schema_to_the_strict_form() {
+            let mut expected =
+                serde_json::to_value(&ToolDefinition::bash()[0]).expect("serializes");
+            let function = &mut expected["function"];
+            function["strict"] = json!(true);
+            function["parameters"]["additionalProperties"] = json!(false);
+            function["parameters"]["required"] =
+                json!(["command", "description", "dir", "timeout"]);
+            function["parameters"]["properties"]["dir"]["type"] = json!(["string", "null"]);
+            function["parameters"]["properties"]["timeout"]["type"] = json!(["integer", "null"]);
+            assert_eq!(strict_body(ToolDefinition::bash())["tools"][0], expected);
+        }
+
+        /// The rewrite is the encoder's: the constant the model is documented
+        /// against, and its pinned test, stay as they are.
+        #[test]
+        fn the_strict_rewrite_leaves_the_request_and_the_constant_untouched() {
+            let mut req = request();
+            req.dialect = strict();
+            let before = req.tools.clone();
+            subject(Map::new()).encode(&req).expect("encodes");
+            assert_eq!(req.tools, before);
+            assert_eq!(ToolDefinition::bash(), before);
+            assert!(
+                before[0]
+                    .function
+                    .parameters
+                    .get("additionalProperties")
+                    .is_none(),
+                "the constant is not strict"
+            );
+        }
+
+        #[test]
+        fn a_tool_already_in_the_strict_form_is_left_as_it_is() {
+            let already = json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "depth": {"type": ["integer", "null"]}
+                },
+                "required": ["depth", "path"],
+                "additionalProperties": false
+            });
+            let tools = strict_body(vec![tool(already.clone())])["tools"].clone();
+            assert_eq!(
+                tools[0]["function"]["parameters"]["properties"],
+                already["properties"]
+            );
+            assert_eq!(
+                tools[0]["function"]["parameters"]["additionalProperties"],
+                false
+            );
+            assert_eq!(
+                tools[0]["function"]["parameters"]["required"],
+                json!(["depth", "path"])
+            );
+            assert_eq!(tools[0]["function"]["strict"], true);
+
+            // Rewriting what was already rewritten changes nothing further.
+            let again = strict_body(vec![ToolDefinition {
+                function: servo_agent_sdk::FunctionDefinition {
+                    parameters: tools[0]["function"]["parameters"].clone(),
+                    ..tool(Value::Null).function
+                },
+                ..tool(Value::Null)
+            }])["tools"]
+                .clone();
+            assert_eq!(
+                again[0]["function"]["parameters"],
+                tools[0]["function"]["parameters"]
+            );
+        }
+
+        /// A property that already has an array type, or none, is not guessed at:
+        /// it is only listed as required.
+        #[test]
+        fn an_optional_property_with_an_array_or_no_type_keeps_its_shape() {
+            let tools = strict_body(vec![tool(json!({
+                "type": "object",
+                "properties": {
+                    "either": {"type": ["string", "integer"]},
+                    "free": {"description": "anything"},
+                    "must": {"type": "string"},
+                    "opt": {"type": "boolean"}
+                },
+                "required": ["must"]
+            }))])["tools"]
+                .clone();
+            let parameters = &tools[0]["function"]["parameters"];
+            assert_eq!(
+                parameters["required"],
+                json!(["either", "free", "must", "opt"])
+            );
+            assert_eq!(
+                parameters["properties"]["either"]["type"],
+                json!(["string", "integer"])
+            );
+            assert!(parameters["properties"]["free"].get("type").is_none());
+            assert_eq!(parameters["properties"]["must"]["type"], "string");
+            assert_eq!(
+                parameters["properties"]["opt"]["type"],
+                json!(["boolean", "null"])
+            );
+        }
+
+        /// A schema with nothing to rewrite is made strict without inventing
+        /// properties, and one that is not an object schema is not touched.
+        #[test]
+        fn a_tool_with_no_properties_or_no_object_schema_is_handled() {
+            let tools =
+                strict_body(vec![tool(json!({"type": "object"})), tool(Value::Null)])["tools"]
+                    .clone();
+            assert_eq!(
+                tools[0]["function"]["parameters"]["additionalProperties"],
+                false
+            );
+            assert_eq!(tools[0]["function"]["parameters"]["required"], json!([]));
+            assert_eq!(tools[1]["function"]["parameters"], Value::Null);
+            assert_eq!(tools[1]["function"]["strict"], true);
+        }
+
+        #[test]
+        fn a_strict_request_encodes_to_the_same_bytes_every_time() {
+            let mut req = request();
+            req.dialect = strict();
+            let first = subject(Map::new()).encode(&req).expect("encodes");
+            let second = subject(Map::new()).encode(&req).expect("encodes");
+            assert_eq!(first.body, second.body);
+        }
+
+        #[test]
+        fn strict_tools_do_nothing_to_a_request_without_tools() {
+            let mut req = request();
+            req.tools.clear();
+            let plain = subject(Map::new()).encode(&req).expect("encodes").body;
+            req.dialect = strict();
+            assert_eq!(
+                subject(Map::new()).encode(&req).expect("encodes").body,
+                plain
+            );
+        }
+
+        /// The rewrite makes `dir` and `timeout` required-but-nullable, so a model
+        /// that obeys it sends `null` for them. The loop parses with `BashArgs`,
+        /// which must read that as absent.
+        #[test]
+        fn a_bash_call_with_null_optionals_parses_like_one_without_them() {
+            let nulls: servo_agent_sdk::BashArgs = serde_json::from_str(
+                r#"{"command":"ls","description":"List files","dir":null,"timeout":null}"#,
+            )
+            .expect("null optionals are accepted");
+            let absent: servo_agent_sdk::BashArgs =
+                serde_json::from_str(r#"{"command":"ls","description":"List files"}"#)
+                    .expect("absent optionals are accepted");
+            assert_eq!(nulls, absent);
+            assert!(nulls.dir.is_none() && nulls.timeout.is_none());
+        }
+
+        fn audio(media_type: &str) -> ContentPart {
+            ContentPart::Audio {
+                media_type: media_type.to_owned(),
+                blob: BlobRef::new("sha256:aud"),
+                name: "memo".to_owned(),
+            }
+        }
+
+        const AUDIO_BYTES: &[u8] = b"RIFF\x24\0\0\0WAVEfmt ";
+
+        #[test]
+        fn a_wav_and_an_mp3_go_over_as_input_audio_in_message_order() {
+            for (media_type, format) in [
+                ("audio/wav", "wav"),
+                ("audio/x-wav", "wav"),
+                ("audio/mpeg", "mp3"),
+                ("audio/mp3", "mp3"),
+            ] {
+                let req = attached_request(
+                    vec![text("transcribe"), audio(media_type)],
+                    &[("sha256:aud", AUDIO_BYTES)],
+                );
+                let body = body(&req);
+                assert_eq!(
+                    body["messages"][1]["content"],
+                    json!([
+                        { "type": "text", "text": "transcribe" },
+                        {
+                            "type": "input_audio",
+                            "input_audio": { "data": BASE64.encode(AUDIO_BYTES), "format": format }
+                        }
+                    ]),
+                    "{media_type}"
+                );
+            }
+        }
+
+        #[test]
+        fn an_audio_type_the_endpoint_cannot_take_is_refused_naming_it() {
+            for media_type in ["audio/ogg", "audio/flac", "audio/wave", ""] {
+                let req = attached_request(
+                    vec![audio(media_type), text("hi")],
+                    &[("sha256:aud", AUDIO_BYTES)],
+                );
+                let message = encode_error(&req);
+                assert!(message.contains(&format!("`{media_type}`")), "{message}");
+                assert!(
+                    message.contains("wav") && message.contains("mp3"),
+                    "{message}"
+                );
+            }
+        }
+
+        #[test]
+        fn audio_whose_bytes_were_not_supplied_is_refused_by_name() {
+            let req = attached_request(vec![audio("audio/wav"), text("hi")], &[]);
+            let message = encode_error(&req);
+            assert!(message.contains("sha256:aud"), "{message}");
+        }
+
+        /// A breakpoint goes on the text the person wrote; audio is not text and
+        /// takes none, whether it comes first or last.
+        #[test]
+        fn audio_is_never_marked_as_a_cache_breakpoint() {
+            let mut req = marked(Vec::new());
+            req.messages = vec![Message::User {
+                content: vec![audio("audio/wav"), text("transcribe")],
+                name: None,
+            }];
+            req.media
+                .insert(BlobRef::new("sha256:aud"), AUDIO_BYTES.to_vec());
+            let first = body(&req);
+            let content = &first["messages"][1]["content"];
+            assert!(content[0].get("cache_control").is_none());
+            assert_eq!(content[1]["cache_control"]["type"], "ephemeral");
+
+            req.messages = vec![Message::User {
+                content: vec![text("transcribe"), audio("audio/wav")],
+                name: None,
+            }];
+            let second = body(&req);
+            let content = &second["messages"][1]["content"];
+            assert!(content[1].get("cache_control").is_none());
+            assert!(content[0].get("cache_control").is_none());
+        }
+
+        fn details() -> Vec<Value> {
+            vec![
+                json!({"type": "reasoning.text", "index": 0, "text": "counting", "signature": "sig"}),
+                json!({"type": "reasoning.encrypted", "index": 1, "data": "opaque"}),
+            ]
+        }
+
+        fn echoed(message: &Value) -> (Option<&Value>, Option<&Value>, Option<&Value>) {
+            (
+                message.get("reasoning_content"),
+                message.get("reasoning"),
+                message.get("reasoning_details"),
+            )
+        }
+
+        #[test]
+        fn the_default_echo_is_reasoning_content() {
+            let req = with_assistant(assistant(Some("counting"), None), Dialect::default());
+            let body = body(&req);
+            assert_eq!(body["messages"][2]["reasoning_content"], "counting");
+            assert_eq!(
+                echoed(&body["messages"][2]),
+                (Some(&json!("counting")), None, None)
+            );
+        }
+
+        #[test]
+        fn the_reasoning_echo_sends_the_text_under_reasoning() {
+            let req = with_assistant(
+                assistant(Some("counting"), None),
+                echoing(ReasoningEcho::Reasoning),
+            );
+            let body = body(&req);
+            assert_eq!(
+                echoed(&body["messages"][2]),
+                (None, Some(&json!("counting")), None)
+            );
+        }
+
+        #[test]
+        fn the_details_echo_sends_the_stored_details_verbatim_and_no_text() {
+            let req = with_assistant(
+                assistant(Some("counting"), Some(details())),
+                echoing(ReasoningEcho::ReasoningDetails),
+            );
+            let body = body(&req);
+            assert_eq!(
+                echoed(&body["messages"][2]),
+                (None, None, Some(&Value::Array(details())))
+            );
+        }
+
+        /// Details the endpoint never sent are not rebuilt from the text: a
+        /// guessed `reasoning_details` is one the endpoint may reject.
+        #[test]
+        fn the_details_echo_without_stored_details_sends_nothing() {
+            let req = with_assistant(
+                assistant(Some("counting"), None),
+                echoing(ReasoningEcho::ReasoningDetails),
+            );
+            let body = body(&req);
+            assert_eq!(echoed(&body["messages"][2]), (None, None, None));
+        }
+
+        #[test]
+        fn the_none_echo_never_sends_reasoning() {
+            let req = with_assistant(
+                assistant(Some("counting"), Some(details())),
+                echoing(ReasoningEcho::None),
+            );
+            let body = body(&req);
+            assert_eq!(echoed(&body["messages"][2]), (None, None, None));
+        }
+
+        /// Details held on a message are not an echo under a text shape: the text
+        /// goes, the details stay in the log.
+        #[test]
+        fn details_on_a_message_are_not_sent_under_a_text_echo() {
+            for echo in [ReasoningEcho::ReasoningContent, ReasoningEcho::Reasoning] {
+                let req =
+                    with_assistant(assistant(Some("counting"), Some(details())), echoing(echo));
+                let body = body(&req);
+                assert!(body["messages"][2].get("reasoning_details").is_none());
+                let text = body["messages"][2]
+                    .get("reasoning_content")
+                    .or_else(|| body["messages"][2].get("reasoning"));
+                assert_eq!(text, Some(&json!("counting")), "{echo:?}");
+            }
+        }
+
+        #[test]
+        fn a_turn_that_did_not_reason_sends_none_under_every_echo() {
+            for echo in [
+                ReasoningEcho::ReasoningContent,
+                ReasoningEcho::Reasoning,
+                ReasoningEcho::ReasoningDetails,
+                ReasoningEcho::None,
+            ] {
+                let req = with_assistant(assistant(None, None), echoing(echo));
+                let body = body(&req);
+                assert_eq!(echoed(&body["messages"][2]), (None, None, None), "{echo:?}");
+            }
+        }
+
+        /// Empty text is today's behavior: the field is sent, empty.
+        #[test]
+        fn empty_reasoning_text_is_still_sent_under_the_text_shapes() {
+            let req = with_assistant(assistant(Some(""), None), Dialect::default());
+            assert_eq!(body(&req)["messages"][2]["reasoning_content"], "");
+            let req = with_assistant(assistant(Some(""), None), echoing(ReasoningEcho::Reasoning));
+            assert_eq!(body(&req)["messages"][2]["reasoning"], "");
+        }
+
+        #[test]
+        fn a_name_and_an_echo_ride_the_same_assistant_message() {
+            let mut message = assistant(Some("counting"), None);
+            if let Message::Assistant { name, .. } = &mut message {
+                *name = Some("servo".to_owned());
+            }
+            let body = body(&with_assistant(message, Dialect::default()));
+            assert_eq!(body["messages"][2]["name"], "servo");
+            assert_eq!(body["messages"][2]["reasoning_content"], "counting");
+        }
+
+        #[test]
+        fn a_name_is_encoded_in_marker_mode_as_well() {
+            let mut req = marked(vec![named_user(Some("ada"))]);
+            req.dialect = Dialect::default();
+            let body = body(&req);
+            assert_eq!(body["messages"][1]["name"], "ada");
+        }
     }
 
     /// The fields F112 reads beyond the base reply. Each is decoded from a whole

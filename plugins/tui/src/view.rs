@@ -1899,6 +1899,7 @@ fn attached(attachment: &Attachment, width: usize, ink: Ink) -> Line<'static> {
     let kind = match attachment.kind {
         AttachmentKind::Image => "Image",
         AttachmentKind::Pdf => "PDF",
+        AttachmentKind::Audio => "Audio",
         AttachmentKind::Document => "Document",
     };
     let name = attachment.name.as_deref().map(plain).unwrap_or_default();
@@ -5112,6 +5113,19 @@ mod tests {
         assert_eq!(
             rows[1], "   PD…",
             "a row with room for its kind only is cut there"
+        );
+    }
+
+    /// A recording is named by its kind and its file name, like the other files.
+    #[test]
+    fn a_turn_names_an_audio_file_like_any_other() {
+        let block = carrying(
+            "transcribe",
+            vec![file(AttachmentKind::Audio, Some("memo.wav"))],
+        );
+        assert_eq!(
+            rows_of(&block, 80),
+            [" ◆ transcribe", "   Audio · memo.wav"]
         );
     }
 

@@ -74,6 +74,7 @@ pub(crate) enum NoteKind {
 pub(crate) enum AttachmentKind {
     Image,
     Pdf,
+    Audio,
     /// A document of a kind the surface has no word for. The log can hold one
     /// that a later build wrote, and it is drawn as what it is rather than
     /// passed off as a PDF.
@@ -103,6 +104,10 @@ impl Attachment {
                     "application/pdf" => AttachmentKind::Pdf,
                     _ => AttachmentKind::Document,
                 },
+                name: Some(name.clone()),
+            }),
+            ContentPart::Audio { name, .. } => Some(Self {
+                kind: AttachmentKind::Audio,
                 name: Some(name.clone()),
             }),
             _ => None,
@@ -5166,6 +5171,31 @@ mod tests {
         assert_eq!(
             turns(&app)[0].1,
             [attachment(AttachmentKind::Document, Some("notes.txt"))]
+        );
+    }
+
+    /// A recording is a file a turn carried like an image or a PDF: it is drawn
+    /// by its kind and name, not dropped from the turn.
+    #[test]
+    fn an_audio_file_is_a_file_the_turn_carried() {
+        let mut app = app();
+        app.apply(user_message_of(
+            vec![
+                ContentPart::Audio {
+                    media_type: "audio/wav".to_owned(),
+                    blob: BlobRef::new("sha256:aud"),
+                    name: "memo.wav".to_owned(),
+                },
+                words("transcribe"),
+            ],
+            false,
+        ));
+        assert_eq!(
+            turns(&app),
+            [(
+                "transcribe",
+                [attachment(AttachmentKind::Audio, Some("memo.wav"))].as_slice()
+            )]
         );
     }
 

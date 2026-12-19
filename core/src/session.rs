@@ -10384,6 +10384,7 @@ mod tests {
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
     const PDF: &[u8] = b"%PDF-1.7\n%%EOF\n";
+    const WAV: &[u8] = b"RIFF\x24\0\0\0WAVEfmt ";
 
     fn blob_of(bytes: &[u8]) -> servo_agent_sdk::BlobRef {
         servo_agent_sdk::BlobRef::new(format!("sha256:{}", crate::hash::sha256_hex(bytes)))
@@ -10534,6 +10535,92 @@ mod tests {
             ]]
         );
         assert_eq!(provider.asked()[0].media.get(&blob_of(PDF)), Some(PDF));
+    }
+
+    #[tokio::test]
+    async fn a_wav_is_recorded_as_audio_and_its_bytes_ride_the_request() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("heard it", FinishReason::STOP)]);
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+
+        session
+            .send_with(
+                "transcribe",
+                vec![crate::Attachment::new("memo.wav", WAV.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(
+            sent_user_messages(&keeps),
+            vec![vec![
+                servo_agent_sdk::ContentPart::Audio {
+                    media_type: "audio/wav".to_owned(),
+                    blob: blob_of(WAV),
+                    name: "memo.wav".to_owned(),
+                },
+                text_part("transcribe"),
+            ]]
+        );
+        assert_eq!(provider.asked()[0].media.get(&blob_of(WAV)), Some(WAV));
+    }
+
+    /// A model declared to take text only gets the refusal and hint images and
+    /// PDFs get; one that declares audio takes the file.
+    #[tokio::test]
+    async fn audio_is_refused_for_a_model_that_does_not_declare_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let provider = Plays::new([saying("unreached", FinishReason::STOP)]);
+        let mut session = attaching(
+            &cwd,
+            &keeps,
+            &captures,
+            provider.clone(),
+            Some(&[super::Part::Text]),
+        );
+
+        let error = session
+            .send_with(
+                "transcribe",
+                vec![crate::Attachment::new("memo.wav", WAV.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("the model does not take audio");
+
+        assert!(
+            matches!(
+                &error,
+                super::Error::Invalid(message)
+                    if message.contains("declared not to accept audio")
+                        && message.contains("capabilities.parts")
+            ),
+            "{error:?}"
+        );
+        assert!(committed(&keeps).is_empty());
+        assert!(provider.asked().is_empty());
+
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut session = attaching(
+            &cwd,
+            &Keeps::default(),
+            &captures,
+            provider,
+            Some(&[super::Part::Audio]),
+        );
+        session
+            .send_with(
+                "transcribe",
+                vec![crate::Attachment::new("memo.wav", WAV.to_vec())],
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("audio is declared");
     }
 
     /// A message is refused whole: no file of it is kept, nothing is recorded, and

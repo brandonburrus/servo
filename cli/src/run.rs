@@ -733,7 +733,10 @@ mod tests {
             (missing.clone(), "could not be read"),
             (dir.path().to_path_buf(), "is not a file"),
             (empty, "is empty"),
-            (words, "is not a PNG, JPEG, GIF, WebP, or PDF file"),
+            (
+                words,
+                "is not a PNG, JPEG, GIF, WebP, PDF, WAV, or MP3 file",
+            ),
         ] {
             let fail = read_attachment(&path).expect_err("refused");
             assert!(fail.to_string().contains(said), "{path:?}: {fail}");
