@@ -405,6 +405,117 @@ pub trait SessionHandle: Send + Sync {
             "this session handle cannot report its system prompt".to_owned(),
         ))
     }
+
+    /// Every message the session has committed, with what it cost and the records it
+    /// was written from, for a surface that shows the session as it is stored.
+    ///
+    /// It reads the committed log and nothing the session keeps in memory, so it
+    /// answers while a turn runs and shows the same session after a resume. The
+    /// records are the log's own lines, verbatim; one the log cannot produce is
+    /// reported as missing rather than left out. A handle that cannot say answers
+    /// with an error.
+    async fn inspect(&self) -> Result<Inspection> {
+        Err(crate::Error::Other(
+            "this session handle cannot be inspected".to_owned(),
+        ))
+    }
+}
+
+/// A session's committed messages, for [`SessionHandle::inspect`].
+///
+/// The struct is `#[non_exhaustive]` so that a field added later does not stop a
+/// frontend from compiling; the session builds one from `Default` and fills it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Inspection {
+    /// One per message the log committed, in the order it did.
+    pub messages: Vec<InspectedMessage>,
+    /// Why the records could not be read from the log on disk, when they could not.
+    /// Every record's `json` is then `None`, and a surface says why once rather than
+    /// on every record.
+    pub unread: Option<String>,
+}
+
+/// One committed message: who said it, what it cost, what it ran, and what the log
+/// holds about it.
+///
+/// Built with [`InspectedMessage::new`]: the struct is `#[non_exhaustive]` so that a
+/// field added later does not stop a frontend from compiling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct InspectedMessage {
+    /// The id an edit names it by.
+    pub id: crate::protocol::MsgId,
+    /// `user` or `assistant`. A tool result is counted into the assistant message
+    /// that made the call, as it is for a context edit.
+    pub role: String,
+    /// The text the message adds to the transcript, in bytes, with the results of
+    /// its tool calls: the size `context` reports for it.
+    pub bytes: usize,
+    /// The estimated tokens for those bytes. An estimate, not a tokenizer's count.
+    pub tokens: u64,
+    /// The `seq` of the record the message was written from.
+    pub seq: u64,
+    /// The type of that record: `user.message` or `model.response`.
+    pub kind: String,
+    /// The command line of each call the message made that ran, in the order they
+    /// ran. Empty for a message that ran nothing.
+    pub commands: Vec<String>,
+    /// Every record about the message, in log order: its own, the start and the end
+    /// of each call it made, the commands those calls invoked, the approvals they
+    /// asked for, and the context edits that name it.
+    pub records: Vec<StoredRecord>,
+}
+
+impl InspectedMessage {
+    /// A message `id` said by `role`, written from the record `kind` at `seq`, with no
+    /// size, no commands and no records yet.
+    #[must_use]
+    pub fn new(
+        id: crate::protocol::MsgId,
+        role: impl Into<String>,
+        seq: u64,
+        kind: impl Into<String>,
+    ) -> Self {
+        Self {
+            id,
+            role: role.into(),
+            bytes: 0,
+            tokens: 0,
+            seq,
+            kind: kind.into(),
+            commands: Vec::new(),
+            records: Vec::new(),
+        }
+    }
+}
+
+/// One record of the log, as it is stored.
+///
+/// Built with [`StoredRecord::new`]: the struct is `#[non_exhaustive]` so that a field
+/// added later does not stop a frontend from compiling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StoredRecord {
+    /// Its place in the log, counted from 1.
+    pub seq: u64,
+    /// Its type: `tool.started`, `model.response`, and the rest of the event schema.
+    pub kind: String,
+    /// The line the log holds for it, verbatim and whole, or `None` when the log on
+    /// disk has no such line to give.
+    pub json: Option<String>,
+}
+
+impl StoredRecord {
+    /// The record `kind` at `seq`, with `json` when the log gave it.
+    #[must_use]
+    pub fn new(seq: u64, kind: impl Into<String>, json: Option<String>) -> Self {
+        Self {
+            seq,
+            kind: kind.into(),
+            json,
+        }
+    }
 }
 
 /// What one named part of the prompt, or of the tool schema, costs.

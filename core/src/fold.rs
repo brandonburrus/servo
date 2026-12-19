@@ -6,12 +6,75 @@
 //! `spec/tech/protocols.md`; anything the log does not answer is absent on
 //! purpose rather than guessed.
 
+use std::collections::BTreeMap;
+
 use servo_agent_sdk::{
-    ApprovalRecord, ContextEdit, Event, EventPayload, Message, ReapedRecord, SessionInfo,
-    SessionSnapshot, TurnRecord, answered_calls,
+    ApprovalRecord, CallId, ContextEdit, Event, EventPayload, Message, MsgId, ReapedRecord,
+    SessionInfo, SessionSnapshot, TurnRecord, answered_calls,
 };
 
 use crate::shell::result_header;
+
+/// One message an edit can name, with what it adds to the transcript.
+pub(crate) struct Sized {
+    pub(crate) id: MsgId,
+    /// `user` or `assistant`.
+    pub(crate) role: &'static str,
+    /// The text the message adds, in bytes, with the results of its tool calls.
+    pub(crate) bytes: usize,
+}
+
+/// The messages an edit can name, in transcript order, and what each adds.
+///
+/// `messages` pairs each message with the id the log addresses it by. A tool result
+/// has none, and neither has a message the log does not hold, so neither gets an
+/// entry. A tool result is counted into the assistant message that made its call,
+/// which is also what an edit of that message removes.
+///
+/// This is the one rule for what a message costs: `context` reports it to the model
+/// and `/inspect` shows it to a person, and two copies of it would drift.
+pub(crate) fn sized<'a>(
+    messages: impl IntoIterator<Item = (Option<&'a MsgId>, &'a Message)>,
+) -> Vec<Sized> {
+    let mut sizes: Vec<Sized> = Vec::new();
+    let mut owners: BTreeMap<&CallId, usize> = BTreeMap::new();
+    for (id, message) in messages {
+        if let Message::Tool {
+            tool_call_id,
+            content,
+        } = message
+        {
+            if let Some(owner) = owners.get(tool_call_id) {
+                sizes[*owner].bytes += content.len();
+            }
+            continue;
+        }
+        let Some(id) = id else {
+            continue;
+        };
+        let (role, bytes) = match message {
+            Message::User { .. } => ("user", message.text().len()),
+            Message::Assistant {
+                content,
+                tool_calls,
+                ..
+            } => {
+                for call in tool_calls {
+                    owners.insert(&call.call_id, sizes.len());
+                }
+                let arguments: usize = tool_calls.iter().map(|call| call.arguments_raw.len()).sum();
+                ("assistant", content.len() + arguments)
+            }
+            Message::Tool { .. } => continue,
+        };
+        sizes.push(Sized {
+            id: id.clone(),
+            role,
+            bytes,
+        });
+    }
+    sizes
+}
 
 /// The text a tool result carries. A call that produced no result at all — it
 /// was interrupted, its arguments would not parse, or it never ran — has no

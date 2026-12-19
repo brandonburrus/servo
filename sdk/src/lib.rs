@@ -92,7 +92,7 @@ pub use secrets::{
     Redaction, Redactor, SecretEntry, SecretStore, SecretValue, SecretsHandle, StreamRedaction,
 };
 pub use session::{
-    ApprovalReport, ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, Delivery, EventStream, ModelInfo,
-    ModelRole, PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionHandle,
-    Spawned, StreamItem, TurnOutcome,
+    ApprovalReport, ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, Delivery, EventStream,
+    InspectedMessage, Inspection, ModelInfo, ModelRole, PromptReport, PromptSize, ReasoningInfo,
+    ReloadReport, ReplyEnd, SessionHandle, Spawned, StoredRecord, StreamItem, TurnOutcome,
 };

@@ -1086,48 +1086,27 @@ impl Session {
     /// The messages an edit can name. A tool result has no id of its own, so its
     /// size is counted into the assistant message that made the call.
     fn context_entries(&self) -> Vec<ContextEntry> {
-        let mut entries: Vec<ContextEntry> = Vec::new();
-        let mut owners: BTreeMap<&CallId, usize> = BTreeMap::new();
+        // A message is addressable once the log holds it: the ids the session
+        // logged are in transcript order, so one cursor walks them as the
+        // transcript does, and a tool result is never one of them.
         let mut logged = 0;
-        for (id, message) in &self.transcript {
-            if let Message::Tool {
-                tool_call_id,
-                content,
-            } = message
-            {
-                if let Some(owner) = owners.get(tool_call_id) {
-                    entries[*owner].bytes += content.len();
-                }
-                continue;
+        let addressable = self.transcript.iter().map(|(id, message)| {
+            let held =
+                !matches!(message, Message::Tool { .. }) && self.logged.get(logged) == Some(id);
+            if held {
+                logged += 1;
             }
-            if self.logged.get(logged) != Some(id) {
-                continue;
-            }
-            logged += 1;
-            let (role, bytes) = match message {
-                Message::User { .. } => ("user", message.text().len()),
-                Message::Assistant {
-                    content,
-                    tool_calls,
-                    ..
-                } => {
-                    for call in tool_calls {
-                        owners.insert(&call.call_id, entries.len());
-                    }
-                    let arguments: usize =
-                        tool_calls.iter().map(|call| call.arguments_raw.len()).sum();
-                    ("assistant", content.len() + arguments)
-                }
-                Message::Tool { .. } => continue,
-            };
-            entries.push(ContextEntry {
-                id: id.clone(),
-                role,
-                bytes,
-                steered: self.steered.contains(id),
-            });
-        }
-        entries
+            (held.then_some(id), message)
+        });
+        crate::fold::sized(addressable)
+            .into_iter()
+            .map(|size| ContextEntry {
+                steered: self.steered.contains(&size.id),
+                id: size.id,
+                role: size.role,
+                bytes: size.bytes,
+            })
+            .collect()
     }
 
     /// Hand the session the selector a surface reads the reasoning effort from.

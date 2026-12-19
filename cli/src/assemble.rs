@@ -466,6 +466,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         FANOUT_CAPACITY,
         open.events().to_vec(),
     );
+    // So a surface that shows the session as it is stored can read the lines behind
+    // the events it was sent.
+    fanout.set_log(open.dir().join(servo_agent_core::EVENTS_FILE));
     let emitter = Emitter::new(fanout.clone());
     if let Some(telemetry) = &telemetry {
         emitter.attach_telemetry(telemetry, &open.meta().id);

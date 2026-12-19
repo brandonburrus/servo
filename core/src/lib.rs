@@ -25,6 +25,7 @@ mod fork;
 mod hash;
 mod hooks;
 mod id;
+mod inspect;
 mod logging;
 mod plugins;
 mod prompt;

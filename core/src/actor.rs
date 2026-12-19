@@ -334,6 +334,12 @@ impl SessionHandle for Driven {
         self.hosted.system_prompt().await
     }
 
+    // From the committed events the fanout keeps and the log on disk, never from the
+    // session the turn that is running owns, so it answers while a turn runs.
+    async fn inspect(&self) -> Result<servo_agent_sdk::Inspection> {
+        Ok(crate::inspect::inspect_fanout(&self.fanout).await)
+    }
+
     // The same hosted handle: a name is a record in the log, not a call the turn
     // that is running has to answer.
     async fn rename(&self, title: &str) -> Result<()> {
