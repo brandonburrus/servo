@@ -82,16 +82,31 @@ somewhere other than where the process started. `project_trusted()` is the trust
 store's answer for the project root; register content from the project's own
 files only when it is true.
 
-`HostContext::pricing()` returns the `PriceTable` the user's config states, empty
-when it states none. Prices are user-only, so a project cannot add to it.
-`PriceTable::get(provider, model)` returns the model's `Pricing`, else the one
-stated for its provider, and `None` when neither exists, so a plugin can tell a
-free model (a `Pricing` of zero) from an unpriced one. `Pricing` holds
+`HostContext::pricing()` returns the `PriceTable` the user's config and the cached
+models.dev catalog state, empty when neither states a price. Prices are user-only, so a
+project cannot add to it. `PriceTable::get(provider, model)` returns the model's
+`Pricing`: the model's own, else the one stated for its provider, else the catalog's,
+and `None` when none exists, so a plugin can tell a free model (a `Pricing` of zero)
+from an unpriced one. A price stated in config replaces the catalog's for that model
+entirely, and the cache rates stated under `caching` refine whichever price is
+returned.
+
+A `Pricing` is a base set of `Rates` and a list of `Tier`s. `Rates` holds
 `input_micros_per_mtok` and `output_micros_per_mtok`, whole micro-USD per million
-tokens. `Pricing::per_mtok(input_usd, output_usd)` builds one and returns a
-`PricingError` for a negative, non-finite, or too-large rate, and
-`cost_usd(input_tokens, output_tokens)` prices a reply. The table is taken when the
-plugin registers, so a plugin that keeps it sees a price change after `/reload`.
+tokens, and optional `cache_read_micros_per_mtok` and `cache_write_micros_per_mtok`;
+`cache_read_micros()` and `cache_write_micros()` give the rate that applies, the input
+rate when the cache rate is `None`. A `Tier` has `over_input_tokens` and the `Rates` a
+request pays when its `input_tokens` is more than that, for every token of the request.
+`Pricing::rates_for(input_tokens)` returns the rates that apply to a request, `rates()`
+the base rates, and `tiers()` the tiers in ascending order. `Pricing::per_mtok(input_usd,
+output_usd)` builds a flat one and returns a `PricingError` for a negative, non-finite,
+or too-large rate, `with_tiers` and `with_cache_rates` (taking `CacheRates`) add the
+rest, and `cost_usd(input_tokens, output_tokens)` prices a reply with every input token
+at the input rate; a plugin that prices the cache splits `input_tokens` itself, as the
+budgeting plugin does. `Pricing` is `Clone` and not `Copy`, because the tiers are shared.
+`PriceCatalog` is the shared, cheap-to-clone set of catalog prices that `PriceTable::with_catalog`
+takes. The table is taken when the plugin registers, so a plugin that keeps it sees a
+price change after `/reload`.
 
 ## Registry
 

@@ -1,0 +1,74 @@
+# A cost limit priced by the models.dev catalog, through the real binary.
+#
+# No `pricing` is configured. The first action finds the model's price in the
+# cached catalog (written into the servo home before the process starts, with the
+# fetch turned off by the harness, so the file is all there is):
+#
+#   input $10, output $40, cache reads $1 per million tokens, and past 100,000
+#   input tokens a tier of $20, $60, and $2 for the whole request.
+#
+# The mock's first reply reports 195,000 prompt tokens, 100,000 of them read from
+# the prompt cache, and 1,000 completion tokens. The request is past the tier, so:
+#
+#   fresh input   95,000 x $20/M = $1.90
+#   cache reads  100,000 x  $2/M = $0.20
+#   output         1,000 x $60/M = $0.06
+#                                  $2.16
+#
+# which is over the $2.00 cap, so the second request is refused before it is sent.
+# The figure is one only the tier AND the cache rate together reach: at the base
+# rates with no cache discount the same reply costs $1.99, under the cap, and with
+# the cache discount but no tier it costs $1.09.
+#
+# The second action states a price of zero, which replaces the catalog's entirely,
+# tier and cache rates with it: the same reply costs nothing, the cap is never
+# reached, and the run finishes. Three requests reach the endpoint in all.
+reply:
+  - usage:
+      prompt_tokens: 195000
+      completion_tokens: 1000
+      prompt_tokens_details: { cached_tokens: 100000 }
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo first"
+          description: "First look"
+  - usage:
+      prompt_tokens: 195000
+      completion_tokens: 1000
+      prompt_tokens_details: { cached_tokens: 100000 }
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo second"
+          description: "Second look"
+  - text: "done"
+actions:
+  - write:
+      .servo/cache/models-dev.json: '{"fetched_at":1,"attempted_at":1,"windows":{},"prices":{"mock":{"scenario":{"input":10,"output":40,"cache_read":1,"tiers":[{"over":100000,"input":20,"output":60,"cache_read":2}]}}}}'
+    run:
+      - "-c"
+      - "budgeting.limits.cost=2"
+      - "run"
+      - "--json"
+      - "spend carefully"
+  - run:
+      - "-c"
+      - "providers.mock.models.scenario.pricing.input_per_mtok=0"
+      - "-c"
+      - "providers.mock.models.scenario.pricing.output_per_mtok=0"
+      - "-c"
+      - "budgeting.limits.cost=2"
+      - "run"
+      - "spend freely"
+expect:
+  requests: 3
+  processes:
+    - exit: 4
+      stdout_contains:
+        - '"stopped_by":{"plugin":"budgeting","reason":"budget reached: $2.16 of $2.00"}'
+      stderr_contains:
+        - "Error: budget reached: $2.16 of $2.00"
+    - exit: 0
+      stdout_contains:
+        - "done"

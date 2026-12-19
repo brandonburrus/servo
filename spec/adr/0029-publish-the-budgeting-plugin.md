@@ -9,7 +9,7 @@ generated: { by: "claude-code/sonnet-5-5", at: "2026-12-18T00:00:00Z" }
 
 # ADR-0029: Publish the budgeting plugin as the thirteenth crate, and let it rebuild its totals from the session log
 
-**Status**: Proposed
+**Status**: Proposed, amended by [ADR-0031](0031-price-from-config-then-catalog-and-price-the-cache.md)
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0016](0016-publish-the-sandbox-plugin.md) · [ADR-0020](0020-publish-the-context-and-compaction-plugins.md) · [ADR-0022](0022-publish-the-context-files-plugin.md) · [ADR-0024](0024-publish-the-skills-plugin.md) · [ADR-0026](0026-publish-the-mcp-plugin.md) · [ADR-0028](0028-worktree-plugin.md)
@@ -50,8 +50,10 @@ prices and the model additively.
   and the release skill carry the thirteen-crate list. The release procedure in
   [ADR-0014](0014-local-releases-with-the-release-skill.md) is otherwise unchanged.
 - **Prices:** `HostContext::pricing()` returns the `PriceTable` the host built from
-  the config, empty when none is stated. The plugin takes it when it registers, so
-  a price change reaches a session with a reload, as every other setting does.
+  the config and, since [ADR-0031](0031-price-from-config-then-catalog-and-price-the-cache.md),
+  the cached models.dev catalog, empty when neither states a price. The plugin takes
+  it when it registers, so a price change reaches a session with a reload, as every
+  other setting does.
 - **The model:** `SessionCtx::model()` returns the provider and model the session
   asks now, kept current by the host across a model switch and a reload.
 - **Totals from the log:** the plugin reads `<servo_home>/sessions/<id>/events.jsonl`
@@ -99,7 +101,8 @@ prices and the model additively.
   in its place is unreadable (the hooks fail closed, and `servo usage` leaves the
   session out and names it) and cannot make another session's records count twice.
 - **Limits:** `turns` (Servo turns that sent a request), `requests` (model rounds),
-  `tokens` (input plus output), and `cost` (USD at the configured prices), each
+  `tokens` (input plus output), and `cost` (USD at the model's price, cache rates and
+  context tiers included, [ADR-0031](0031-price-from-config-then-catalog-and-price-the-cache.md)), each
   optional. Cost is counted in whole units of a trillionth of a dollar (tokens times
   micro-USD per million tokens), the configured limit is converted once with
   rounding, and the stop and the usage report both use those units, so
@@ -204,19 +207,40 @@ where there is one.
 9. Auto-title requests have no record of their own, so they are not counted; a title
    is one short request to the summarizer model per new session, and the way up is
    for the titler to record its usage.
-10. Cache-discounted pricing is not applied to the budget's cost. `Usage.input_tokens`
-    is the whole prompt, and `cached_tokens` and `cache_write_tokens` are parts of it
-    (`F102`), so the plugin prices every input token at `input_per_mtok` and ignores
-    the two cache counts, and `tokens` counts cached tokens like any other. `cost`
-    therefore overstates a provider that bills cache reads for less than the input
-    rate, so a cost cap stops a session sooner than the bill would, and understates
-    one that bills cache writes above it. The way up is `S468`: `caching.read_per_mtok`
-    and `caching.write_per_mtok` priced against `cached_tokens` and `cache_write_tokens`.
+10. The cost of a reply follows the cache counts it reports (`S468`).
+    `Usage.input_tokens` is the whole prompt, and `cached_tokens` and
+    `cache_write_tokens` are parts of it (`F102`), charged at the cache read and write
+    rates (the input rate where the price has none). A provider that reports neither
+    is therefore priced in full at the input rate however much its cache hit, so
+    `cost` overstates it, and `tokens` counts cached tokens like any other. The estimate
+    behind `predictive_stopping` cannot know whether the next request will hit, so it
+    prices all of its input at the input rate of its tier and can refuse a request that
+    would have fit; turning `predictive_stopping` off is the way round it.
 11. The input estimate behind `predictive_stopping` counts the system prompt, messages,
     and tools, not the bytes of an attached image or PDF (`F14`), which travel beside
     the messages as `ModelRequest.media`, so a request carrying a large file is
     estimated low and can cross `tokens` or `cost` unrefused; the provider's count
     for it is recorded afterwards. The way up is to add the media bytes to the estimate.
+12. A context tier applies only to a price the catalog supplies (`F118`/`S447`). An
+    explicit `pricing` is flat, replaces the catalog's price entirely, and loses its
+    tiers, so a model priced in config is charged the base rate on a request past a tier
+    boundary. The way up is a way to state tiers in config.
+13. Prices are those in force when a report or a cap is worked out, not when a session
+    was charged: `servo usage` and a resumed or reloaded session's totals reprice stored
+    usage at the prices of now. An inferred price follows the catalog cache, so a
+    refresh that changes a model's price reprices past usage in later reports. The way
+    up is to record the price on each reply.
+14. A provider named like a catalog provider but pointed at another endpoint (a proxy
+    or gateway with its own rates) is priced at the catalog's rates for that name, and a
+    model id every catalog provider that lists it agrees on is priced under any provider
+    name. Stating `pricing`, even zeros, overrides it.
+15. Inferred prices make a cost cap bind for models that were unpriced before: a model
+    with no `pricing` once added nothing to `cost` and earned one warning, and now adds
+    what the catalog says it costs, so a `cost` limit written for the old behavior stops
+    a session sooner. A model the catalog does not list still adds nothing, and a missing
+    or unreadable cache (a first session, an offline machine, the fetch turned off) leaves
+    it unpriced until a session reads one, so whether a cap counts a model can differ
+    between sessions.
 
 ## Revisit When
 
@@ -224,8 +248,8 @@ where there is one.
   the runtime thread or a running total kept beside the log.
 - Child sessions (a summarizer, subagents) must count against their parent, which
   asks for a roll-up the per-session log does not give.
-- Cache rates (`S468`) exist, which changes how the cached part of the input is priced.
+- Usage reports reasoning or audio tokens apart from input and output, which asks for the rates the catalog already carries and the cost math ignores today (see [ADR-0031](0031-price-from-config-then-catalog-and-price-the-cache.md)).
 
 ## Related
 
-[ADR-0003](0003-fixed-loop-drivable-sessions.md) · [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0024](0024-publish-the-skills-plugin.md) · [ADR-0026](0026-publish-the-mcp-plugin.md) · [ADR-0028](0028-worktree-plugin.md) · [Tech spec: Config](../tech/config.md) · [Tech spec: Plugin system](../tech/plugin-system.md) · [Tech spec: Sessions](../tech/sessions.md) · [Roadmap: F12](../ROADMAP.md)
+[ADR-0003](0003-fixed-loop-drivable-sessions.md) · [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0024](0024-publish-the-skills-plugin.md) · [ADR-0026](0026-publish-the-mcp-plugin.md) · [ADR-0028](0028-worktree-plugin.md) · [ADR-0031](0031-price-from-config-then-catalog-and-price-the-cache.md) · [Tech spec: Config](../tech/config.md) · [Tech spec: Plugin system](../tech/plugin-system.md) · [Tech spec: Sessions](../tech/sessions.md) · [Roadmap: F12](../ROADMAP.md)

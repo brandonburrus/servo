@@ -1,8 +1,8 @@
 //! The usage report: what stored sessions say they used, by day and model.
 //!
 //! This reads the same records the budget is rebuilt from, and prices them at the
-//! prices the config states now, so it can answer for sessions that ended long ago
-//! without asking a provider anything. The CLI resolves which sessions to report
+//! prices in force now (the config's, else the models.dev catalog's), so it can
+//! answer for sessions that ended long ago without asking a provider anything. The CLI resolves which sessions to report
 //! on and hands over where their logs are; reading, grouping, pricing, and the
 //! text and JSON the report is printed as all live here, so they are testable
 //! without a CLI.
@@ -112,6 +112,15 @@ struct Figures {
     requests: u64,
     input_tokens: u64,
     output_tokens: u64,
+    /// Input tokens served from the provider's cache; `None` when no request counted
+    /// here reported it, which says nothing about whether a cache was used.
+    cached_tokens: Option<u64>,
+    /// Input tokens written into the provider's cache; `None` as `cached_tokens` is.
+    cache_write_tokens: Option<u64>,
+    /// The share of input tokens served from the cache, `0.0..=1.0`, over the
+    /// requests that reported `cached_tokens`; `None` when none did or they sent no
+    /// input.
+    cache_hit_rate: Option<f64>,
     /// `None` when none of what this counts has a price.
     cost_usd: Option<f64>,
 }
@@ -141,7 +150,7 @@ pub struct Report {
     sessions: usize,
     rows: Vec<Row>,
     total: Figures,
-    /// Requests on a model the config states no price for.
+    /// Requests on a model neither the config nor the catalog has a price for.
     unpriced_requests: u64,
     /// Requests whose reply reported no input and no output tokens.
     no_usage_requests: u64,
@@ -181,6 +190,9 @@ impl Report {
                 "REQUESTS",
                 "INPUT",
                 "OUTPUT",
+                "CACHE READ",
+                "CACHE WRITE",
+                "HIT RATE",
                 "COST",
             ]
             .map(str::to_owned)
@@ -247,11 +259,10 @@ impl Report {
         match self.unpriced_requests {
             0 => {}
             1 => notes.push(
-                "1 request used a model with no pricing configured; its cost is not counted"
-                    .to_owned(),
+                "1 request used a model with no known price; its cost is not counted".to_owned(),
             ),
             count => notes.push(format!(
-                "{} requests used models with no pricing configured; their cost is not counted",
+                "{} requests used models with no known price; their cost is not counted",
                 grouped(count)
             )),
         }
@@ -336,6 +347,17 @@ fn cost_cell(cost_usd: Option<f64>) -> String {
     format!("${}.{fraction}", group_digits(whole))
 }
 
+/// A token count the provider may not have reported, as the table shows it: `-`
+/// for none, so it is not read as a count of zero.
+fn count_cell(count: Option<u64>) -> String {
+    count.map_or_else(|| "-".to_owned(), grouped)
+}
+
+/// A hit rate as the table shows it: `-` for none, else a percentage to a tenth.
+fn hit_rate_cell(rate: Option<f64>) -> String {
+    rate.map_or_else(|| "-".to_owned(), |rate| format!("{:.1}%", rate * 100.0))
+}
+
 /// Text a terminal cannot act on, spelled out: a session's title is whatever its
 /// first message said, and a control character in it could clear the screen or
 /// end the line the report's scope is named on.
@@ -364,6 +386,9 @@ fn figures_json(figures: &Figures) -> serde_json::Map<String, Value> {
         "requests": figures.requests,
         "input_tokens": figures.input_tokens,
         "output_tokens": figures.output_tokens,
+        "cached_tokens": figures.cached_tokens,
+        "cache_write_tokens": figures.cache_write_tokens,
+        "cache_hit_rate": figures.cache_hit_rate,
         "cost_usd": figures.cost_usd,
     }) else {
         unreachable!("a JSON object literal is an object")
@@ -380,6 +405,9 @@ fn cells(day: &str, model: &str, figures: &Figures) -> Vec<String> {
         grouped(figures.requests),
         grouped(figures.input_tokens),
         grouped(figures.output_tokens),
+        count_cell(figures.cached_tokens),
+        count_cell(figures.cache_write_tokens),
+        hit_rate_cell(figures.cache_hit_rate),
         cost_cell(figures.cost_usd),
     ]
 }
@@ -392,6 +420,14 @@ struct Tally {
     requests: u64,
     input_tokens: u64,
     output_tokens: u64,
+    /// Cache read and write tokens, `None` until a request reports one: the provider
+    /// sends them only sometimes, and a total with nothing behind it is not a zero.
+    cached_tokens: Option<u64>,
+    cache_write_tokens: Option<u64>,
+    /// What the hit rate is taken over: the cached tokens, held to the input they are
+    /// part of, and the input, of the requests that reported cached tokens only.
+    hit_cached: u64,
+    hit_input: u64,
     /// Requests on a model with a price, and with none.
     priced: u64,
     unpriced: u64,
@@ -405,7 +441,7 @@ struct Tally {
 }
 
 impl Tally {
-    fn add(&mut self, session: usize, record: &ledger::RequestRecord, price: Option<Pricing>) {
+    fn add(&mut self, session: usize, record: &ledger::RequestRecord, price: Option<&Pricing>) {
         self.turns.insert((session, record.turn_id.clone()));
         self.requests += 1;
         let usage = record.usage.unwrap_or_default();
@@ -417,6 +453,18 @@ impl Tally {
         }
         self.input_tokens = self.input_tokens.saturating_add(usage.input_tokens);
         self.output_tokens = self.output_tokens.saturating_add(usage.output_tokens);
+        if let Some(cached) = usage.cached_tokens {
+            self.cached_tokens = Some(self.cached_tokens.unwrap_or(0).saturating_add(cached));
+            // The count is part of the input, so a share cannot pass all of it.
+            self.hit_cached = self
+                .hit_cached
+                .saturating_add(cached.min(usage.input_tokens));
+            self.hit_input = self.hit_input.saturating_add(usage.input_tokens);
+        }
+        if let Some(written) = usage.cache_write_tokens {
+            self.cache_write_tokens =
+                Some(self.cache_write_tokens.unwrap_or(0).saturating_add(written));
+        }
         match price {
             Some(price) => {
                 self.priced += 1;
@@ -438,6 +486,10 @@ impl Tally {
             requests: self.requests,
             input_tokens: self.input_tokens,
             output_tokens: self.output_tokens,
+            cached_tokens: self.cached_tokens,
+            cache_write_tokens: self.cache_write_tokens,
+            cache_hit_rate: (self.hit_input > 0)
+                .then(|| self.hit_cached as f64 / self.hit_input as f64),
             cost_usd: self.cost_usd(),
         }
     }
@@ -487,8 +539,8 @@ pub fn report(query: &Query, prices: &PriceTable) -> Outcome {
             let price = prices.get(&record.provider, &record.model);
             rows.entry((record.day.clone(), model))
                 .or_default()
-                .add(index, record, price);
-            total.add(index, record, price);
+                .add(index, record, price.as_ref());
+            total.add(index, record, price.as_ref());
         }
     }
 
@@ -847,7 +899,7 @@ mod tests {
         assert_eq!(rows(&report), [("2026-12-18", "openai/gpt-5", 1, 1, 0, 0)]);
     }
 
-    use servo_agent_sdk::Pricing;
+    use servo_agent_sdk::{PriceCatalog, Pricing, Rates, Tier};
 
     /// `openai/gpt-5` at $1 per million tokens in and $10 per million out.
     fn priced() -> PriceTable {
@@ -856,6 +908,155 @@ mod tests {
 
     fn one_session(sessions: &Sessions, log: &Log) -> Query {
         all(vec![sessions.source("s1", None, log)], None)
+    }
+
+    /// A round like [`round`] whose reply also says how much of its input the
+    /// provider's cache served and took in, for the providers that say.
+    fn cached_round(
+        log: Log,
+        (turn, req): (&str, &str),
+        ts: &str,
+        (input, output): (u64, u64),
+        (cached, written): (Option<u64>, Option<u64>),
+    ) -> Log {
+        let mut record = request_record(turn, req, 1, "openai", "gpt-5");
+        record["ts"] = json!(ts);
+        log.push(record)
+            .reply_with_cache(req, input, output, cached, written)
+    }
+
+    const NOON: &str = "2026-12-18T12:00:00.000Z";
+
+    #[test]
+    fn cache_reads_and_writes_are_summed_per_row_and_the_hit_rate_is_cached_over_input() {
+        let sessions = Sessions::new();
+        let log = Log::default().created().turn("turn_1");
+        let log = cached_round(
+            log,
+            ("turn_1", "req_1"),
+            NOON,
+            (1_000, 10),
+            (Some(600), Some(100)),
+        );
+        let log = cached_round(
+            log,
+            ("turn_1", "req_2"),
+            NOON,
+            (3_000, 10),
+            (Some(1_800), Some(200)),
+        );
+
+        let report = report(&one_session(&sessions, &log), &PriceTable::new()).report;
+
+        let row = &report.rows[0].figures;
+        assert_eq!(row.cached_tokens, Some(2_400));
+        assert_eq!(row.cache_write_tokens, Some(300));
+        assert_eq!(row.cache_hit_rate, Some(0.6), "2,400 of 4,000 input tokens");
+        assert_eq!(report.total.cached_tokens, Some(2_400));
+        assert_eq!(report.total.cache_hit_rate, Some(0.6));
+    }
+
+    /// A provider that never reports cache counts says nothing about its cache, so
+    /// the report shows nothing and not a zero that claims it was never hit.
+    #[test]
+    fn a_row_where_no_request_reported_cache_counts_has_none_and_no_hit_rate() {
+        let sessions = Sessions::new();
+        let log = Log::default().created().turn("turn_1");
+        let log = round(log, "turn_1", "req_1", "gpt-5", NOON, (1_000, 10));
+
+        let report = report(&one_session(&sessions, &log), &PriceTable::new()).report;
+
+        for figures in [&report.rows[0].figures, &report.total] {
+            assert_eq!(figures.cached_tokens, None);
+            assert_eq!(figures.cache_write_tokens, None);
+            assert_eq!(figures.cache_hit_rate, None);
+        }
+    }
+
+    /// The rate is over the requests that said, so a request that did not report
+    /// cannot drag it down: the figure is what the provider reported, not a guess
+    /// about the rest.
+    #[test]
+    fn a_row_mixing_requests_that_reported_cache_counts_and_ones_that_did_not_uses_the_reporting_ones()
+     {
+        let sessions = Sessions::new();
+        let log = Log::default().created().turn("turn_1");
+        let log = cached_round(log, ("turn_1", "req_1"), NOON, (1_000, 10), (None, None));
+        let log = cached_round(
+            log,
+            ("turn_1", "req_2"),
+            NOON,
+            (3_000, 10),
+            (Some(1_800), None),
+        );
+
+        let report = report(&one_session(&sessions, &log), &PriceTable::new()).report;
+
+        let row = &report.rows[0].figures;
+        assert_eq!(row.cached_tokens, Some(1_800));
+        assert_eq!(row.cache_write_tokens, None, "no request reported writes");
+        assert_eq!(
+            row.cache_hit_rate,
+            Some(0.6),
+            "1,800 of the 3,000 that reported, not of all 4,000"
+        );
+    }
+
+    /// A reply that reported `0` cached tokens did say, so the count is a zero; with
+    /// no input there is nothing to take a share of.
+    #[test]
+    fn a_reporting_request_with_no_input_has_a_zero_count_and_no_hit_rate() {
+        let sessions = Sessions::new();
+        let log = Log::default().created().turn("turn_1");
+        let log = cached_round(log, ("turn_1", "req_1"), NOON, (0, 10), (Some(0), Some(0)));
+
+        let report = report(&one_session(&sessions, &log), &PriceTable::new()).report;
+
+        let row = &report.rows[0].figures;
+        assert_eq!(row.cached_tokens, Some(0));
+        assert_eq!(row.cache_write_tokens, Some(0));
+        assert_eq!(row.cache_hit_rate, None, "0 of 0 is not a rate");
+    }
+
+    /// A cache count past the input is a provider's bad number: the count is shown as
+    /// reported but the rate is a share, which cannot pass all of the input.
+    #[test]
+    fn a_hit_rate_never_passes_one_whatever_a_provider_reports() {
+        let sessions = Sessions::new();
+        let log = Log::default().created().turn("turn_1");
+        let log = cached_round(
+            log,
+            ("turn_1", "req_1"),
+            NOON,
+            (1_000, 10),
+            (Some(5_000), None),
+        );
+
+        let report = report(&one_session(&sessions, &log), &PriceTable::new()).report;
+
+        assert_eq!(report.total.cached_tokens, Some(5_000));
+        assert_eq!(report.total.cache_hit_rate, Some(1.0));
+    }
+
+    #[test]
+    fn cache_counts_at_the_top_of_their_range_saturate_and_keep_the_rate_a_share() {
+        let sessions = Sessions::new();
+        let mut log = Log::default().created().turn("turn_1");
+        for req in ["req_1", "req_2"] {
+            log = cached_round(
+                log,
+                ("turn_1", req),
+                NOON,
+                (u64::MAX, 0),
+                (Some(u64::MAX), Some(u64::MAX)),
+            );
+        }
+
+        let report = report(&one_session(&sessions, &log), &PriceTable::new()).report;
+
+        assert_eq!(report.total.cached_tokens, Some(u64::MAX));
+        assert_eq!(report.total.cache_write_tokens, Some(u64::MAX));
+        assert_eq!(report.total.cache_hit_rate, Some(1.0));
     }
 
     #[test]
@@ -1136,6 +1337,157 @@ mod tests {
         assert_eq!(report.rows[1].figures.cost_usd, Some(1.0));
     }
 
+    /// A catalog that prices `openai/gpt-5` and nothing else.
+    fn catalog_of(price: Pricing) -> PriceTable {
+        PriceTable::new().with_catalog(PriceCatalog::new(BTreeMap::from([(
+            "openai".to_owned(),
+            BTreeMap::from([("gpt-5".to_owned(), price)]),
+        )])))
+    }
+
+    /// One `openai/gpt-5` round answered with `usage`, the way `report` reads it.
+    fn one_round(sessions: &Sessions, input: u64, output: u64, cache: (u64, u64)) -> Query {
+        let log = Log::default().created().turn("turn_1");
+        let log = cached_round(
+            log,
+            ("turn_1", "req_1"),
+            NOON,
+            (input, output),
+            (Some(cache.0), Some(cache.1)),
+        );
+        one_session(sessions, &log)
+    }
+
+    #[test]
+    fn a_cached_and_a_written_part_of_the_input_cost_their_own_rates_in_the_report() {
+        let sessions = Sessions::new();
+        let prices = PriceTable::new().with_model(
+            "openai",
+            "gpt-5",
+            Pricing::new(Rates::per_mtok(1.0, 10.0, Some(0.1), Some(1.25)).unwrap()),
+        );
+
+        let report = report(
+            &one_round(&sessions, 1_000_000, 0, (600_000, 100_000)),
+            &prices,
+        )
+        .report;
+
+        // 0.3M fresh at $1, 0.6M cached at $0.10, 0.1M written at $1.25.
+        assert_eq!(report.total.cost_usd, Some(0.485));
+        assert_eq!(report.rows[0].figures.cost_usd, Some(0.485));
+    }
+
+    /// The same tokens at a price with no cache rates cost the input rate for all
+    /// of it: what a report said before cache rates existed.
+    #[test]
+    fn with_no_cache_rates_stated_the_cached_part_costs_the_input_rate_as_before() {
+        let sessions = Sessions::new();
+
+        let report = report(
+            &one_round(&sessions, 1_000_000, 0, (600_000, 100_000)),
+            &priced(),
+        )
+        .report;
+
+        assert_eq!(report.total.cost_usd, Some(1.0));
+    }
+
+    #[test]
+    fn a_model_only_the_catalog_prices_is_costed_and_not_counted_as_unpriced() {
+        let sessions = Sessions::new();
+        let catalog = catalog_of(Pricing::per_mtok(1.0, 10.0).unwrap());
+        let log = round(
+            Log::default().created().turn("turn_1"),
+            "turn_1",
+            "req_1",
+            "gpt-5",
+            NOON,
+            (1_000_000, 100_000),
+        );
+
+        let report = report(&one_session(&sessions, &log), &catalog).report;
+
+        assert_eq!(report.total.cost_usd, Some(2.0));
+        assert_eq!(report.unpriced_requests, 0);
+    }
+
+    #[test]
+    fn a_model_in_neither_the_config_nor_the_catalog_is_unpriced_beside_one_the_catalog_knows() {
+        let sessions = Sessions::new();
+        let catalog = catalog_of(Pricing::per_mtok(1.0, 10.0).unwrap());
+        let log = round(
+            Log::default().created().turn("turn_1"),
+            "turn_1",
+            "req_1",
+            "gpt-5",
+            NOON,
+            (1_000_000, 0),
+        );
+        let log = round(log, "turn_1", "req_2", "mystery", NOON, (1_000_000, 0));
+
+        let report = report(&one_session(&sessions, &log), &catalog).report;
+
+        assert_eq!(report.total.cost_usd, Some(1.0), "the catalog's model only");
+        assert_eq!(report.unpriced_requests, 1);
+        assert_eq!(report.rows[1].figures.cost_usd, None);
+    }
+
+    /// A price the config states, even a free one, is the whole price: nothing of the
+    /// catalog's output rate, cache rates, or tiers is kept.
+    #[test]
+    fn a_price_the_config_states_replaces_the_catalogs_in_the_report() {
+        let sessions = Sessions::new();
+        let catalog = catalog_of(Pricing::per_mtok(1.0, 10.0).unwrap()).with_model(
+            "openai",
+            "gpt-5",
+            Pricing::per_mtok(0.0, 0.0).unwrap(),
+        );
+
+        let report = report(&one_round(&sessions, 1_000_000, 100_000, (0, 0)), &catalog).report;
+
+        assert_eq!(report.total.cost_usd, Some(0.0), "free, not the catalog's");
+        assert_eq!(report.unpriced_requests, 0);
+    }
+
+    #[test]
+    fn a_request_past_a_catalog_tier_is_costed_at_the_tier_and_one_at_the_threshold_is_not() {
+        let sessions = Sessions::new();
+        let tiered = Pricing::per_mtok(1.0, 10.0).unwrap().with_tiers([Tier {
+            over_input_tokens: 200_000,
+            rates: Rates::per_mtok(2.0, 15.0, None, None).unwrap(),
+        }]);
+        let at = round(
+            Log::default().created().turn("turn_1"),
+            "turn_1",
+            "req_1",
+            "gpt-5",
+            NOON,
+            (200_000, 10_000),
+        );
+        let past = round(
+            Log::default().created().turn("turn_1"),
+            "turn_1",
+            "req_1",
+            "gpt-5",
+            NOON,
+            (200_001, 10_000),
+        );
+
+        let costs: Vec<_> = [at, past]
+            .iter()
+            .map(|log| {
+                report(&one_session(&sessions, log), &catalog_of(tiered.clone()))
+                    .report
+                    .total
+                    .cost_usd
+            })
+            .collect();
+
+        // $0.20 + $0.10, then $0.400002 + $0.15.
+        assert_eq!(costs, [Some(0.3), Some(0.550_002)]);
+    }
+
     use crate::ledger::fixtures::fork_through;
 
     fn simple(turn: &str, req: &str, input: u64) -> Log {
@@ -1414,6 +1766,9 @@ mod tests {
             requests,
             input_tokens: input,
             output_tokens: output,
+            cached_tokens: None,
+            cache_write_tokens: None,
+            cache_hit_rate: None,
             cost_usd: cost,
         }
     }
@@ -1451,9 +1806,10 @@ mod tests {
         assert_eq!(
             text,
             "Usage across all 3 sessions\n\
-             DAY (UTC) | MODEL | TURNS | REQUESTS | INPUT | OUTPUT | COST\n\
-             2026-12-18 | openai/gpt-5 | 2 | 5 | 1,234,567 | 89 | $0.0123\n\
-             TOTAL |  | 2 | 5 | 1,234,567 | 89 | $0.0123\n"
+             DAY (UTC) | MODEL | TURNS | REQUESTS | INPUT | OUTPUT | CACHE READ | CACHE WRITE | \
+             HIT RATE | COST\n\
+             2026-12-18 | openai/gpt-5 | 2 | 5 | 1,234,567 | 89 | - | - | - | $0.0123\n\
+             TOTAL |  | 2 | 5 | 1,234,567 | 89 | - | - | - | $0.0123\n"
         );
     }
 
@@ -1575,7 +1931,7 @@ mod tests {
         report.total.cost_usd = None;
         let text = report.render_text(draw);
         assert!(
-            text.contains("| 89 | -\n"),
+            text.contains("| 89 | - | - | - | -\n"),
             "the row and the total both say `-`: {text}"
         );
     }
@@ -1585,7 +1941,58 @@ mod tests {
         let mut report = simple_report();
         report.rows[0].figures.cost_usd = Some(0.0);
         report.total.cost_usd = Some(0.0);
-        assert!(report.render_text(draw).contains("| 89 | $0.0000\n"));
+        assert!(
+            report
+                .render_text(draw)
+                .contains("| 89 | - | - | - | $0.0000\n")
+        );
+    }
+
+    #[test]
+    fn the_cache_columns_sit_between_output_and_cost_and_show_counts_and_the_hit_rate() {
+        let mut report = simple_report();
+        let reported = with_cache(
+            report.total.clone(),
+            Some(900_000),
+            Some(40_000),
+            Some(0.729),
+        );
+        report.rows[0].figures = reported.clone();
+        report.total = reported;
+
+        let text = report.render_text(draw);
+
+        assert!(
+            text.contains("| 89 | 900,000 | 40,000 | 72.9% | $0.0123\n"),
+            "{text}"
+        );
+        assert_eq!(text.matches("900,000").count(), 2, "the row and the total");
+    }
+
+    /// A column is a dash for the figure no request reported, apart from the others:
+    /// reads without writes, or counts with no input to take a share of.
+    #[test]
+    fn a_cache_column_nothing_reported_is_a_dash_whatever_the_others_say() {
+        let mut report = simple_report();
+        report.rows[0].figures = with_cache(report.total.clone(), Some(0), None, None);
+
+        let text = report.render_text(draw);
+
+        assert!(text.contains("| 89 | 0 | - | - | $0.0123\n"), "{text}");
+    }
+
+    #[test]
+    fn a_hit_rate_shows_as_a_percentage_to_a_tenth() {
+        for (rate, shown) in [
+            (0.0, "0.0%"),
+            (0.6, "60.0%"),
+            (0.729, "72.9%"),
+            (0.999_4, "99.9%"),
+            (1.0, "100.0%"),
+        ] {
+            assert_eq!(hit_rate_cell(Some(rate)), shown, "{rate}");
+        }
+        assert_eq!(hit_rate_cell(None), "-");
     }
 
     #[test]
@@ -1620,13 +2027,15 @@ mod tests {
         let mut report = simple_report();
         report.unpriced_requests = 7;
         assert!(report.render_text(draw).ends_with(
-            "\n7 requests used models with no pricing configured; their cost is not counted\n"
+            "\n7 requests used models with no known price; their cost is not counted\n"
         ));
 
         report.unpriced_requests = 1;
-        assert!(report.render_text(draw).ends_with(
-            "\n1 request used a model with no pricing configured; its cost is not counted\n"
-        ));
+        assert!(
+            report.render_text(draw).ends_with(
+                "\n1 request used a model with no known price; its cost is not counted\n"
+            )
+        );
     }
 
     #[test]
@@ -1794,6 +2203,9 @@ mod tests {
         assert_eq!(
             keys(&json["rows"][0]),
             [
+                "cache_hit_rate",
+                "cache_write_tokens",
+                "cached_tokens",
                 "cost_usd",
                 "day",
                 "input_tokens",
@@ -1806,6 +2218,9 @@ mod tests {
         assert_eq!(
             keys(&json["total"]),
             [
+                "cache_hit_rate",
+                "cache_write_tokens",
+                "cached_tokens",
                 "cost_usd",
                 "input_tokens",
                 "output_tokens",
@@ -1823,14 +2238,66 @@ mod tests {
         assert_eq!(
             json["rows"][0],
             json!({"day": "2026-12-18", "model": "openai/gpt-5", "turns": 2, "requests": 5,
-                "input_tokens": 1_234_567, "output_tokens": 89, "cost_usd": 0.0123})
+                "input_tokens": 1_234_567, "output_tokens": 89, "cached_tokens": null,
+                "cache_write_tokens": null, "cache_hit_rate": null, "cost_usd": 0.0123})
         );
         assert_eq!(
             json["total"],
             json!({"turns": 2, "requests": 5, "input_tokens": 1_234_567,
-                "output_tokens": 89, "cost_usd": 0.0123})
+                "output_tokens": 89, "cached_tokens": null, "cache_write_tokens": null,
+                "cache_hit_rate": null, "cost_usd": 0.0123})
         );
         assert_eq!(json["unpriced_requests"], 0);
+    }
+
+    /// `figures` with the cache counts and share a provider that reports them leaves.
+    fn with_cache(
+        figures: Figures,
+        cached: Option<u64>,
+        written: Option<u64>,
+        rate: Option<f64>,
+    ) -> Figures {
+        Figures {
+            cached_tokens: cached,
+            cache_write_tokens: written,
+            cache_hit_rate: rate,
+            ..figures
+        }
+    }
+
+    #[test]
+    fn the_json_carries_the_cache_counts_as_numbers_and_the_hit_rate_as_a_share() {
+        let mut report = simple_report();
+        let reported = with_cache(
+            report.total.clone(),
+            Some(900_000),
+            Some(40_000),
+            Some(0.729),
+        );
+        report.rows[0].figures = reported.clone();
+        report.total = reported;
+
+        let json = report.to_json();
+
+        for figures in [&json["rows"][0], &json["total"]] {
+            assert_eq!(figures["cached_tokens"], 900_000);
+            assert_eq!(figures["cache_write_tokens"], 40_000);
+            assert_eq!(figures["cache_hit_rate"], 0.729);
+        }
+    }
+
+    /// Each of the three is null on its own: a provider can report reads and not
+    /// writes, and a row of requests with no input has counts but no share.
+    #[test]
+    fn each_cache_figure_is_null_on_its_own_when_nothing_reported_it() {
+        let mut report = simple_report();
+        report.rows[0].figures = with_cache(report.total.clone(), Some(0), None, None);
+
+        let row = &report.to_json()["rows"][0];
+
+        assert_eq!(row["cached_tokens"], 0, "a reported zero is not null");
+        assert_eq!(row["cache_write_tokens"], Value::Null);
+        assert_eq!(row["cache_hit_rate"], Value::Null);
     }
 
     #[test]

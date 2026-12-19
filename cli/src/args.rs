@@ -1867,10 +1867,14 @@ Options:
                    unpriced_requests) instead of a table
 
 The first line says what the report covers. The table has a row for each UTC day
-and model, then a TOTAL. Cost uses the prices configured now, under
-`providers.<name>.pricing` or `providers.<name>.models.<id>.pricing`; a model
-with no price shows `-` and is counted below the table. Needs the `budgeting`
-plugin, which `servo plugin enable budgeting` turns on.
+and model, then a TOTAL. Cost uses the prices known now: the config's, under
+`providers.<name>.pricing` or `providers.<name>.models.<id>.pricing`, with
+`caching.read_per_mtok` and `caching.write_per_mtok` for cached and written
+input, else the models.dev catalog's for a model the config does not price; a
+model with no known price shows `-` and is counted below the table. CACHE READ,
+CACHE WRITE, and HIT RATE show what the providers reported; `-` means no request
+in the row reported it. Needs the `budgeting` plugin, which `servo plugin enable
+budgeting` turns on.
 ";
 
 const RUN_HELP: &str = "\

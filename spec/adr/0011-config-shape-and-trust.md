@@ -102,11 +102,12 @@ owning roadmap slice until the code that reads it ships:
   `default_reasoning_effort` under the model (no top-level `reasoning` root),
   capabilities, and explicit pricing/caching. Explicit declarations are
   authoritative; unconfigured endpoint capabilities are sniffed once per endpoint
-  and recorded rather than re-guessed per reply. Explicit pricing wins; P4
-  `F118`/`S447` adds models.dev catalog fetch/caching as an offline-tolerant
-  inference fallback. Explicit pricing shipped with `F12`/`S31`
-  ([ADR-0029](0029-publish-the-budgeting-plugin.md)), and `caching.mode` with
-  `F102`; cache rates stay rejected until `S468`.
+  and recorded rather than re-guessed per reply. Explicit pricing wins;
+  `F118`/`S447` infers a price from the cached models.dev catalog when none is
+  stated, offline-tolerantly. Explicit pricing shipped with `F12`/`S31`
+  ([ADR-0029](0029-publish-the-budgeting-plugin.md)), `caching.mode` with
+  `F102`, and the cache rates `caching.read_per_mtok` and `caching.write_per_mtok`
+  with `F118`/`S468`, user-only like `pricing`.
 - **Sandbox network** is `{ mode, allow, deny }`, deny wins (implemented in `F35`; see [ADR-0015](0015-macos-containment-policy-and-egress.md)). A project `sandbox` block may narrow the effective policy but never widen it.
 
 ### Writes and trust

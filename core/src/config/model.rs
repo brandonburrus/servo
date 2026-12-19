@@ -175,6 +175,7 @@ mod tests {
     use super::*;
     use crate::config::{ModelProfile, ProviderCapabilities};
     use serde_json::Map;
+    use servo_agent_sdk::CacheRates;
 
     fn providers(names: &[&str]) -> BTreeMap<String, ProviderConfig> {
         names
@@ -191,6 +192,7 @@ mod tests {
                         headers: BTreeMap::new(),
                         capabilities: ProviderCapabilities::default(),
                         pricing: None,
+                        cache_rates: CacheRates::default(),
                         models: BTreeMap::<String, ModelProfile>::new(),
                         caching: None,
                     },

@@ -39,7 +39,8 @@ pub(crate) struct Config {
     pub generation: u64,
     pub limits: Limits,
     pub predictive_stopping: bool,
-    /// The prices the config states, taken when the plugin registered.
+    /// The prices in force (the config's, else the models.dev catalog's), taken when
+    /// the plugin registered.
     pub prices: PriceTable,
     /// Where sessions are kept, when the host knows.
     pub servo_home: Option<PathBuf>,
@@ -144,7 +145,7 @@ fn seed(config: &Config, ctx: &SessionCtx) -> Result<(), String> {
     Ok(())
 }
 
-/// What the session's current model charges, when the config says.
+/// What the session's current model charges, when the config or the catalog says.
 fn price_of(config: &Config, ctx: &SessionCtx) -> Option<Pricing> {
     let model = ctx.model()?;
     config.prices.get(&model.provider, &model.model)
@@ -230,7 +231,7 @@ impl Hook for GateRequest {
             // model decides to write, so a request that fits can still overshoot,
             // and the check after that reply is what stops the one after it.
             let input = totals::scaled(estimate, ratio);
-            if let Some(reason) = totals.would_exceed(&config.limits, input, price) {
+            if let Some(reason) = totals.would_exceed(&config.limits, input, price.as_ref()) {
                 return stop(reason);
             }
         }
@@ -245,7 +246,7 @@ impl Hook for GateRequest {
             });
             if first {
                 ctx.warn(&format!(
-                    "budgeting.limits.cost is set but no pricing is configured for {provider}/{model}, \
+                    "budgeting.limits.cost is set but {provider}/{model} has no known price, \
                      so its spend is not counted; set providers.{provider}.models.{model}.pricing",
                     provider = model.provider,
                     model = model.model,
@@ -303,7 +304,7 @@ impl Hook for RecordReply {
             }
         }
         ctx.with_state(|budget: &mut Budget| {
-            budget.totals.add_reply(reply.usage, price);
+            budget.totals.add_reply(reply.usage, price.as_ref());
             // The estimate belongs to the request this reply answers, and is spent
             // by it. A reply that reports no input tokens measured nothing.
             if let Some(estimate) = budget.last_estimate.take()
@@ -322,7 +323,9 @@ mod tests {
     use std::sync::Mutex;
 
     use servo_agent_sdk::protocol::{FinishReason, ModelReply, ModelRequest, SessionId, Usage};
-    use servo_agent_sdk::{ModelRef, Pricing, SessionState};
+    use std::collections::BTreeMap;
+
+    use servo_agent_sdk::{ModelRef, PriceCatalog, Pricing, Rates, SessionState, Tier};
 
     use super::*;
     use crate::ledger::fixtures::Log;
@@ -450,6 +453,16 @@ mod tests {
         }
 
         async fn answer(&self, input_tokens: u64, output_tokens: u64) -> HookOutcome {
+            self.answer_cached(input_tokens, output_tokens, None).await
+        }
+
+        /// A reply that read `cached_tokens` of its input from the provider's cache.
+        async fn answer_cached(
+            &self,
+            input_tokens: u64,
+            output_tokens: u64,
+            cached_tokens: Option<u64>,
+        ) -> HookOutcome {
             let reply = ModelReply {
                 text: "ok".to_owned(),
                 tool_calls: Vec::new(),
@@ -457,7 +470,7 @@ mod tests {
                 usage: Usage {
                     input_tokens,
                     output_tokens,
-                    cached_tokens: None,
+                    cached_tokens,
                     cache_write_tokens: None,
                 },
             };
@@ -729,6 +742,93 @@ mod tests {
         );
     }
 
+    /// A price the catalog states, for `openai/gpt-5` and nothing else.
+    fn catalog_of(price: Pricing) -> PriceTable {
+        PriceTable::new().with_catalog(PriceCatalog::new(BTreeMap::from([(
+            "openai".to_owned(),
+            BTreeMap::from([("gpt-5".to_owned(), price)]),
+        )])))
+    }
+
+    /// A model the config states no price for but the catalog knows is priced, so
+    /// its spend counts against the cap and there is nothing to warn about.
+    #[tokio::test]
+    async fn a_model_only_the_catalog_prices_counts_toward_the_cost_limit_without_a_warning() {
+        let rig = Setup {
+            limits: cost(1.0),
+            predictive: false,
+            prices: catalog_of(Pricing::per_mtok(10.0, 30.0).unwrap()),
+            model: Some(("openai", "gpt-5")),
+            ..Setup::default()
+        }
+        .build();
+        rig.start_turn("turn_1").await;
+
+        rig.ask_small().await;
+        rig.answer(99_999, 0).await;
+        assert_eq!(rig.ask_small().await, HookOutcome::Continue);
+        rig.answer(1, 0).await;
+
+        assert_eq!(
+            rig.ask_small().await,
+            stopped("budget reached: $1.00 of $1.00")
+        );
+        assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
+    }
+
+    /// The price a request will pay depends on how long it is, so the projection
+    /// before it is sent has to use the catalog's tier for a long prompt.
+    #[tokio::test]
+    async fn a_catalog_tier_raises_the_cost_projection_of_a_long_request() {
+        let tiered = Pricing::per_mtok(1.0, 4.0).unwrap().with_tiers([Tier {
+            over_input_tokens: 200_000,
+            rates: Rates::per_mtok(4.0, 8.0, None, None).unwrap(),
+        }]);
+        let rig = Setup {
+            limits: cost(1.0),
+            prices: catalog_of(tiered),
+            model: Some(("openai", "gpt-5")),
+            ..Setup::default()
+        }
+        .build();
+        rig.start_turn("turn_1").await;
+
+        // 1,200,000 bytes is about 300,000 input tokens: $0.30 at the base $1 per
+        // million, which would fit, and $1.20 at the tier's $4, which does not.
+        assert_eq!(
+            rig.ask(request_of_bytes(1_200_000)).await,
+            stopped("budget reached: the next request would bring cost to about $1.20 of $1.00")
+        );
+    }
+
+    /// A reply that read most of its prompt from the cache cost a fraction of one
+    /// that did not, so a cost cap counting it at the input rate would stop early.
+    #[tokio::test]
+    async fn a_reply_that_read_its_prompt_from_the_cache_costs_the_cache_read_rate() {
+        let read_at_a_tenth = PriceTable::new().with_model(
+            "openai",
+            "gpt-5",
+            Pricing::new(Rates::per_mtok(10.0, 30.0, Some(1.0), None).unwrap()),
+        );
+        let rig = Setup {
+            limits: cost(1.0),
+            predictive: false,
+            prices: read_at_a_tenth,
+            model: Some(("openai", "gpt-5")),
+            ..Setup::default()
+        }
+        .build();
+        rig.start_turn("turn_1").await;
+        rig.ask_small().await;
+
+        rig.answer_cached(100_000, 0, Some(90_000)).await;
+
+        // 10,000 fresh at $10 per million and 90,000 cached at $1: $0.19, where the
+        // input rate for all of it would be $1.00 and the cap.
+        assert_eq!(rig.totals().cost_units, crate::cost::from_usd(0.19));
+        assert_eq!(rig.ask_small().await, HookOutcome::Continue);
+    }
+
     /// At $1 per million input tokens each of these is exactly $0.10 and the ten are
     /// exactly the cap. Summed as floats they come to 0.9999999999999999, which is
     /// under it, and an eleventh request goes out that the owner capped away.
@@ -955,8 +1055,8 @@ mod tests {
         assert_eq!(
             rig.warnings(),
             [
-                "budgeting: budgeting.limits.cost is set but no pricing is configured for \
-              openai/mystery, so its spend is not counted; set \
+                "budgeting: budgeting.limits.cost is set but openai/mystery has no known \
+              price, so its spend is not counted; set \
               providers.openai.models.mystery.pricing"
             ],
             "once, before the spend"

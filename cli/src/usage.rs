@@ -255,7 +255,9 @@ mod tests {
 
     use serde_json::json;
     use servo_agent_core::PluginSettings;
-    use servo_agent_sdk::Pricing;
+    use std::collections::BTreeMap;
+
+    use servo_agent_sdk::{PriceCatalog, Pricing, Rates};
 
     use super::*;
     use crate::plugins;
@@ -601,7 +603,8 @@ mod tests {
         assert_eq!(
             lines[1].split_whitespace().collect::<Vec<_>>(),
             [
-                "DAY", "(UTC)", "MODEL", "TURNS", "REQUESTS", "INPUT", "OUTPUT", "COST"
+                "DAY", "(UTC)", "MODEL", "TURNS", "REQUESTS", "INPUT", "OUTPUT", "CACHE", "READ",
+                "CACHE", "WRITE", "HIT", "RATE", "COST"
             ]
         );
         assert!(lines[2].starts_with("2026-12-18  mock/scenario"), "{out}");
@@ -635,11 +638,112 @@ mod tests {
 
         assert!(
             out.ends_with(
-                "\n1 request used a model with no pricing configured; its cost is not counted\n"
+                "\n1 request used a model with no known price; its cost is not counted\n"
             ),
             "{out}"
         );
         assert!(out.lines().nth(2).unwrap().ends_with("  -"), "{out}");
+    }
+
+    /// The usage the stored session `id`'s one reply reported, in place of the
+    /// ten tokens in and two out `store_session` wrote.
+    fn report_usage(store: &SessionStore, id: &str, usage: serde_json::Value) {
+        let path = store.root().join(id).join(EVENTS_FILE);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let rewritten: String = text
+            .lines()
+            .map(|line| {
+                let mut record: serde_json::Value = serde_json::from_str(line).unwrap();
+                if record["type"] == "model.response" {
+                    record["usage"] = usage.clone();
+                }
+                format!("{record}\n")
+            })
+            .collect();
+        std::fs::write(&path, rewritten).unwrap();
+    }
+
+    /// `mock/scenario` at $100 per million tokens in, $10 for a cache read, and $150
+    /// for a cache write.
+    fn priced_with_cache_rates() -> PriceTable {
+        PriceTable::new().with_model(
+            "mock",
+            "scenario",
+            Pricing::new(Rates::per_mtok(100.0, 100.0, Some(10.0), Some(150.0)).unwrap()),
+        )
+    }
+
+    #[test]
+    fn a_session_that_reported_cache_tokens_shows_them_a_hit_rate_and_the_cache_rate_cost() {
+        let (_home, store) = store_with(&[("01AAA", None)]);
+        report_usage(
+            &store,
+            "01AAA",
+            json!({"input_tokens": 1000, "output_tokens": 0,
+                "cached_tokens": 750, "cache_write_tokens": 50}),
+        );
+
+        let out = said(&store, &priced_with_cache_rates(), None, None, false).stdout;
+
+        // 200 fresh at $100, 750 cached at $10, 50 written at $150 per million.
+        for line in [2, 3] {
+            let cells: Vec<_> = out.lines().nth(line).unwrap().split_whitespace().collect();
+            assert_eq!(
+                cells[cells.len() - 6..],
+                ["1,000", "0", "750", "50", "75.0%", "$0.0350"],
+                "the row and the total: {out}"
+            );
+        }
+    }
+
+    #[test]
+    fn json_carries_the_cache_figures_for_a_session_that_reported_them_and_null_for_one_that_did_not()
+     {
+        let (_home, store) = store_with(&[("01AAA", None), ("01BBB", None)]);
+        report_usage(
+            &store,
+            "01AAA",
+            json!({"input_tokens": 1000, "output_tokens": 0,
+                "cached_tokens": 750, "cache_write_tokens": 50}),
+        );
+
+        let reported: serde_json::Value =
+            serde_json::from_str(&said(&store, &priced(), Some("01AAA"), None, true).stdout)
+                .unwrap();
+        let silent: serde_json::Value =
+            serde_json::from_str(&said(&store, &priced(), Some("01BBB"), None, true).stdout)
+                .unwrap();
+
+        for figures in [&reported["rows"][0], &reported["total"]] {
+            assert_eq!(figures["cached_tokens"], 750);
+            assert_eq!(figures["cache_write_tokens"], 50);
+            assert_eq!(figures["cache_hit_rate"], 0.75);
+        }
+        for figures in [&silent["rows"][0], &silent["total"]] {
+            assert_eq!(figures["cached_tokens"], serde_json::Value::Null);
+            assert_eq!(figures["cache_write_tokens"], serde_json::Value::Null);
+            assert_eq!(figures["cache_hit_rate"], serde_json::Value::Null);
+        }
+    }
+
+    /// The catalog prices a model the config states nothing for, so the report costs
+    /// it and has no unpriced request to name.
+    #[test]
+    fn a_model_only_the_catalog_prices_is_costed_and_leaves_no_unpriced_note() {
+        let (_home, store) = store_with(&[("01AAA", None)]);
+        let catalog = PriceTable::new().with_catalog(PriceCatalog::new(BTreeMap::from([(
+            "mock".to_owned(),
+            BTreeMap::from([(
+                "scenario".to_owned(),
+                Pricing::per_mtok(100.0, 100.0).unwrap(),
+            )]),
+        )])));
+
+        let out = said(&store, &catalog, None, None, false).stdout;
+
+        assert!(out.lines().nth(2).unwrap().ends_with("$0.0012"), "{out}");
+        assert!(!out.contains("no known price"), "{out}");
+        assert_eq!(out.lines().count(), 4, "no notes: {out}");
     }
 
     #[test]

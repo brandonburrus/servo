@@ -914,7 +914,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         Session::start(settings, prompt, provider, shell, emitter)
     };
     if let Some((url, path)) = models_dev_refresh(&prepared, std::time::SystemTime::now()) {
-        // Never awaited: a failure leaves the cache as it was and the window unknown.
+        // Never awaited: a failure leaves the cache as it was, and what it lacks unknown.
         tokio::spawn(async move {
             let _ = servo_agent_core::refresh_models_dev(&url, &path, std::time::SystemTime::now())
                 .await;
@@ -1226,11 +1226,14 @@ pub(crate) fn hook_timeouts(
 }
 
 /// The catalog to fetch and the cache file to write, when this session should ask
-/// models.dev for a fresher list of context windows.
+/// models.dev for a fresher list of context windows and prices.
 ///
-/// Only a model whose window the config does not state needs it: a configured
-/// `context_window` wins and means no request. The fetch is skipped while the
-/// cache is fresh, within a day of the last attempt (a failed one included), when `SERVO_MODELS_DEV_URL` is empty, and, outside a release
+/// A model needs it unless the config states both its `context_window` and its
+/// `pricing`: a stated window or price wins over the catalog's and settles that
+/// half, but the other half is still the catalog's to supply. Cache rates alone do
+/// not price a model. The fetch is skipped while the cache is fresh and has prices
+/// (one an older build wrote has none), within a day of the last attempt (a failed
+/// one included), when `SERVO_MODELS_DEV_URL` is empty, and, outside a release
 /// build's tests, when it is unset. What it fetches is read by the next session:
 /// this one never waits for it.
 pub(crate) fn models_dev_refresh(
@@ -1243,16 +1246,15 @@ pub(crate) fn models_dev_refresh(
         None if cfg!(test) => return None,
         None => servo_agent_core::MODELS_DEV_URL.to_owned(),
     };
-    // Only a window the config states is settled: one the cache supplies is the
-    // very thing a refresh keeps current.
-    let configured = prepared
-        .config
-        .configured_context_window(&prepared.config.model)
-        .is_some();
-    let path = servo_agent_core::ContextWindows::cache_path(prepared.home.as_deref()?);
+    // Only what the config states is settled: a window or a price the cache
+    // supplies is the very thing a refresh keeps current.
+    let model = &prepared.config.model;
+    let configured = prepared.config.configured_context_window(model).is_some()
+        && prepared.config.configured_pricing(model);
+    let path = servo_agent_core::ModelCatalog::cache_path(prepared.home.as_deref()?);
     let due = prepared
         .config
-        .context_windows
+        .catalog
         .refresh_due(now, servo_agent_core::MODELS_DEV_MAX_AGE);
     (!configured && due).then_some((url, path))
 }
@@ -3041,11 +3043,11 @@ pub(crate) mod tests {
         );
     }
 
-    /// A window the cache supplies is the one a refresh keeps current, so a stale
-    /// cache that lists the model is still refreshed; and an attempt that failed
+    /// A window or price the cache supplies is the one a refresh keeps current, so a
+    /// stale cache that lists the model is still refreshed; and an attempt that failed
     /// is not repeated by every session that starts within the day.
     #[tokio::test]
-    async fn a_cached_window_is_still_refreshed_and_a_failed_attempt_is_not_repeated() {
+    async fn a_cached_window_and_price_are_still_refreshed_and_a_failed_attempt_is_not_repeated() {
         let dir = tempfile::tempdir().expect("temp dir");
         let url = "http://127.0.0.1:1/api.json";
         let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
@@ -3053,8 +3055,9 @@ pub(crate) mod tests {
         prepared
             .env
             .insert("SERVO_MODELS_DEV_URL".to_owned(), url.to_owned());
-        prepared.config.context_windows = servo_agent_core::ContextWindows::from_catalog(
-            r#"{"openai": {"models": {"gpt-5": {"limit": {"context": 1000}}}}}"#,
+        prepared.config.catalog = servo_agent_core::ModelCatalog::from_catalog(
+            r#"{"openai": {"models": {"gpt-5": {"limit": {"context": 1000},
+                "cost": {"input": 1, "output": 2}}}}}"#,
             10_000_000 - 90_000,
         )
         .expect("an old catalog");
@@ -3066,12 +3069,20 @@ pub(crate) mod tests {
             Some(1000),
             "the cache already gives the model a window"
         );
+        assert!(
+            prepared
+                .config
+                .price_table()
+                .get("openai", "gpt-5")
+                .is_some(),
+            "and a price"
+        );
         let (_, path) = models_dev_refresh(&prepared, now).expect("refreshed anyway");
 
         servo_agent_core::refresh_models_dev(url, &path, now)
             .await
             .expect_err("nothing listens there");
-        prepared.config.context_windows = servo_agent_core::ContextWindows::load(&path);
+        prepared.config.catalog = servo_agent_core::ModelCatalog::load(&path);
 
         assert!(
             models_dev_refresh(&prepared, now + Duration::from_secs(60)).is_none(),
@@ -3101,11 +3112,11 @@ pub(crate) mod tests {
         assert_eq!(overridden.get("compaction"), Some(&Duration::from_secs(7)));
     }
 
-    /// The catalog is fetched for a model nothing gives a window to, once the cache
-    /// is stale, and never for a model the config states, with the fetch turned off,
-    /// or while the cache is fresh.
+    /// The catalog is fetched while the config leaves either the model's window or
+    /// its price to it, once the cache is stale, and never with the fetch turned
+    /// off, while the cache is fresh, or when the config states both.
     #[test]
-    fn the_catalog_is_fetched_only_for_an_unknown_window_with_a_stale_cache() {
+    fn the_catalog_is_fetched_only_for_an_unstated_window_or_price_with_a_stale_cache() {
         let dir = tempfile::tempdir().expect("temp dir");
         let with_url = |mut prepared: crate::app::Prepared, url: &str| {
             prepared
@@ -3129,35 +3140,98 @@ pub(crate) mod tests {
             "an empty variable turns it off"
         );
 
-        let stated = with_url(
-            prepared_with(
-                dir.path(),
-                r#"{
-                    "model": {"default": "openai/gpt-5"},
-                    "providers": {"openai": {
-                        "base_url": "https://api.example.test/v1",
-                        "api_key_env": "PATH",
-                        "models": {"gpt-5": {"context_window": 200000}}
-                    }}
-                }"#,
-            ),
-            "http://catalog.test/api.json",
-        );
-        assert!(
-            models_dev_refresh(&stated, now).is_none(),
-            "the config wins"
-        );
-
         let mut fresh = with_url(prepared(dir.path()), "http://catalog.test/api.json");
-        fresh.config.context_windows = servo_agent_core::ContextWindows::from_catalog(
-            r#"{"other": {"models": {"m": {"limit": {"context": 1000}}}}}"#,
-            10_000_000 - 60,
-        )
-        .expect("a catalog");
+        let priced = r#"{"other": {"models": {"m": {"limit": {"context": 1000},
+            "cost": {"input": 1, "output": 2}}}}}"#;
+        fresh.config.catalog =
+            servo_agent_core::ModelCatalog::from_catalog(priced, 10_000_000 - 60)
+                .expect("a catalog");
         assert!(
             models_dev_refresh(&fresh, now).is_none(),
             "a fresh cache is not asked again, even for a model it does not list"
         );
+
+        // What a build that kept no prices wrote: windows fetched a minute ago,
+        // and an attempt that has long since aged out.
+        let old_cache = dir.path().join("old-cache.json");
+        fs::write(
+            &old_cache,
+            json!({
+                "fetched_at": 10_000_000 - 60,
+                "attempted_at": 1,
+                "windows": {"other": {"m": 1000}}
+            })
+            .to_string(),
+        )
+        .expect("an old cache");
+        fresh.config.catalog = servo_agent_core::ModelCatalog::load(&old_cache);
+        assert!(
+            models_dev_refresh(&fresh, now).is_some(),
+            "a fresh cache without prices, as an older build wrote it, is asked once more"
+        );
+    }
+
+    /// A stated window and a stated price each settle one half of what the catalog
+    /// supplies; only both settle the fetch. A cache rate is not a price, and a
+    /// free price is one.
+    #[test]
+    fn a_stated_window_alone_or_a_stated_price_alone_still_asks_the_catalog() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
+        let window = r#""context_window": 200000"#;
+        let price = r#""pricing": {"input_per_mtok": 1, "output_per_mtok": 2}"#;
+        let free = r#""pricing": {"input_per_mtok": 0, "output_per_mtok": 0}"#;
+        let cache_rates = r#""caching": {"read_per_mtok": 0.1, "write_per_mtok": 1}"#;
+        let config = |provider: &str, model: &str| {
+            format!(
+                r#"{{
+                    "model": {{"default": "openai/gpt-5"}},
+                    "providers": {{"openai": {{
+                        "base_url": "https://api.example.test/v1",
+                        "api_key_env": "PATH",
+                        {provider}
+                        "models": {{"gpt-5": {{{model}}}}}
+                    }}}}
+                }}"#
+            )
+        };
+
+        for (provider, model, asks, why) in [
+            ("", "", true, "neither is stated"),
+            (
+                "",
+                window,
+                true,
+                "the window is stated and the price is not",
+            ),
+            ("", price, true, "the price is stated and the window is not"),
+            (
+                &format!("{price},"),
+                window,
+                false,
+                "the window on the model and the price on its provider",
+            ),
+            (
+                "",
+                &format!("{window}, {price}"),
+                false,
+                "both on the model",
+            ),
+            ("", &format!("{window}, {free}"), false, "free is a price"),
+            (
+                &format!("{cache_rates},"),
+                window,
+                true,
+                "cache rates alone price nothing",
+            ),
+        ] {
+            let mut prepared = prepared_with(dir.path(), &config(provider, model));
+            prepared.env.insert(
+                "SERVO_MODELS_DEV_URL".to_owned(),
+                "http://catalog.test/".to_owned(),
+            );
+            assert_eq!(models_dev_refresh(&prepared, now).is_some(), asks, "{why}");
+        }
     }
 
     /// A zero would switch every hook off, so the floor is one second.

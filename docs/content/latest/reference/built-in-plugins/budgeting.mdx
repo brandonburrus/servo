@@ -54,7 +54,7 @@ stops the session from starting with one of the messages below.
 | `limits.turns` | integer | none | At least 1. Turns that sent at least one model request. |
 | `limits.requests` | integer | none | At least 1. Model rounds; the retries of one round are one. |
 | `limits.tokens` | integer | none | At least 1. Input plus output tokens as the providers report them. |
-| `limits.cost` | number | none | Above 0, in USD. Priced from `providers.*.pricing`. |
+| `limits.cost` | number | none | Above 0, in USD. Priced at the model's `pricing`, else the models.dev catalog's price, with its cache rates. |
 | `predictive_stopping` | boolean | `true` | Refuse a request whose estimated input alone would cross `tokens` or `cost`. |
 
 A `null` limit is the same as leaving the key out, and a `null` `predictive_stopping`
@@ -86,9 +86,11 @@ Hint: check the budgeting entry in the config; if the settings are right, this i
 | `plugin settings: unknown field limit, expected limits or predictive_stopping` | A key the plugin does not have, at the top of the block or inside `limits`. |
 
 The prices a cost limit uses are not settings of this plugin. They are
-`providers.<name>.pricing` and `providers.<name>.models.<id>.pricing`, in USD per
-million tokens, user-only, described under
-[pricing](/reference/configuration/config-json/#pricing).
+`providers.<name>.pricing` and `providers.<name>.models.<id>.pricing`, with the cache
+rates `providers.<name>.caching.read_per_mtok` and `write_per_mtok` (and the same under
+a model), in USD per million tokens, user-only, described under
+[pricing](/reference/configuration/config-json/#pricing). A model none of them prices
+takes the price in the cached models.dev catalog, when there is one.
 
 A trusted project's `.servo.json` may set the block only as a tightening: it may
 add a limit the user left unset, lower one (an equal value is allowed), and turn
@@ -137,15 +139,38 @@ by what the provider counted against what was estimated, held between a quarter
 and four times. Output tokens cannot be known before the reply, so the estimate is
 a floor, and the next check stops a request whose reply overshot.
 
+## How cost is counted
+
+A reply's cost is worked out from its usage and the model's price. The price's rates
+are those of the tier the request's `input_tokens` falls in: the highest tier whose
+size the input is more than, else the base rates. Tiers come from the catalog only, and
+a tier charges every token of the request at its rates, not only the ones past its size.
+
+| Part | Tokens | Rate |
+|---|---|---|
+| Fresh input | `input_tokens` less the cached and written tokens | Input rate. |
+| Cache reads | `usage.cached_tokens`, at most the input | Cache read rate, else the input rate. |
+| Cache writes | `usage.cache_write_tokens`, at most the input left after the reads | Cache write rate, else the input rate. |
+| Output | `output_tokens` | Output rate. |
+
+The cached and written tokens are parts of `input_tokens`, not additions to it, and a
+reply that reports none is priced as all fresh input. The units are those described under
+[Stop reasons](#stop-reasons). Before a request, the predictive check cannot know whether
+the request will hit the provider's cache, so it prices all of the estimated input at the
+input rate of its tier. [Pricing](/docs/concepts/budgets/#pricing) and
+[Cached tokens](/docs/concepts/budgets/#cached-tokens) show the arithmetic with a worked
+example.
+
 ## Warnings
 
 Each of these is one `warning` event with the code `budgeting`, once for each
 provider and model in a session.
 
-When `limits.cost` is set and the session's model has no price:
+When `limits.cost` is set and the session's model has no known price, because
+config does not state one and the catalog does not list the model or is not cached:
 
 ```text
-warning: budgeting.limits.cost is set but no pricing is configured for openai/gpt-4o, so its spend is not counted; set providers.openai.models.gpt-4o.pricing
+warning: budgeting.limits.cost is set but openai/gpt-4o has no known price, so its spend is not counted; set providers.openai.models.gpt-4o.pricing
 ```
 
 When a reply reports zero input and zero output tokens under a `tokens` or `cost`
@@ -185,7 +210,8 @@ Servo adds.
   with no tokens.
 - A request is priced at the prices the plugin took when it registered, so a price
   change reaches a running session with `/reload`, which also prices what the
-  session already spent at the new prices.
+  session already spent at the new prices. A catalog refreshed in the background is read
+  by the next session.
 - A `/reload` rebuilds the totals from the log, so a request that was counted and
   then refused before it went out is forgotten, and a session that sent requests
   while a reload had left the plugin with no limit is judged on what it sent.
@@ -210,8 +236,8 @@ resume. The terminal interface shows the stop and exits `0` when you quit. See
 - `Hook`, `HookEvent`, and `HookOutcome::Stop` for the three hook points.
 - `SessionCtx::with_state` for the totals, `SessionCtx::model()` for the provider and
   model the next request goes to, and `SessionCtx::warn` for the unpriced warning.
-- `HostContext::pricing()` for the `PriceTable`, and `HostContext::servo_home()` for
-  where the logs are.
+- `HostContext::pricing()` for the `PriceTable`, which holds the config's prices and the
+  cached catalog's, and `HostContext::servo_home()` for where the logs are.
 
 ## Turning it off
 

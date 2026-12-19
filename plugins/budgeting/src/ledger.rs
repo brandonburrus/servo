@@ -251,10 +251,31 @@ pub(crate) mod fixtures {
         }
 
         pub(crate) fn reply(self, req_id: &str, input_tokens: u64, output_tokens: u64) -> Self {
+            self.reply_with_cache(req_id, input_tokens, output_tokens, None, None)
+        }
+
+        /// A reply that says how much of its input the provider's cache served
+        /// (`cached`) and took in (`written`), as a provider that reports them does;
+        /// one that does not leaves the keys out.
+        pub(crate) fn reply_with_cache(
+            self,
+            req_id: &str,
+            input_tokens: u64,
+            output_tokens: u64,
+            cached: Option<u64>,
+            written: Option<u64>,
+        ) -> Self {
+            let mut usage = json!({"input_tokens": input_tokens, "output_tokens": output_tokens});
+            if let Some(cached) = cached {
+                usage["cached_tokens"] = json!(cached);
+            }
+            if let Some(written) = written {
+                usage["cache_write_tokens"] = json!(written);
+            }
             self.push(
                 json!({"type": "model.response", "req_id": req_id, "msg_id": "msg_9",
                 "text": "ok", "tool_calls": [], "finish_reason": "stop",
-                "usage": {"input_tokens": input_tokens, "output_tokens": output_tokens},
+                "usage": usage,
                 "latency_ms": 1, "raw_blob": "sha256:abc", "interrupted": false}),
             )
         }

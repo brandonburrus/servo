@@ -47,7 +47,7 @@ fields control the request:
 - `api` is optional and defaults to `chat_completions`. After plugins load, every configured provider's `api` must match an enabled provider factory; an unknown id fails with a hint naming the registered ids.
 - `headers` and `extra_body` add fields to every request for gateways and proxies. Setting an encoder header such as `authorization` or `content-type` is an error. A canonical reasoning effort overrides `extra_body.reasoning_effort` and request params; when no effort is set, any configured `reasoning_effort` is removed from the body.
 - `capabilities.reasoning.efforts` declares the reasoning levels the endpoint accepts, and `models.<id>` sets a per-model `default_reasoning_effort` or overrides the declared levels. These keys are user-only.
-- `caching.mode` is `prefix` (the default), `markers`, or `none`, on the provider or on one model. Most providers cache a request's longest shared prefix on their own, which is `prefix`. A provider that caches only where it is told to, such as Claude behind a gateway, wants `markers`. See [prompt caching](/reference/configuration/config-json/#prompt-caching).
+- `caching.mode` is `prefix` (the default), `markers`, or `none`, on the provider or on one model. Most providers cache a request's longest shared prefix on their own, which is `prefix`. A provider that caches only where it is told to, such as Claude behind a gateway, wants `markers`. See [prompt caching](/reference/configuration/config-json/#prompt-caching). `caching.read_per_mtok` and `caching.write_per_mtok` beside it are what cache reads and writes cost; see [Pricing](#pricing).
 - `capabilities.parts` declares which of `text`, `image`, and `pdf` the endpoint's models take, so Servo can refuse a file a model cannot read instead of sending it. See [Images and PDFs](#images-and-pdfs).
 
 You can use [secrets](/docs/concepts/secrets/) to store provider API keys in the
@@ -94,9 +94,10 @@ configured default.
 
 ## Pricing
 
-Servo does not know what a model costs unless you say so. Give a provider, or one
-of its models, a price in US dollars per million input and output tokens and Servo
-can work out what a session spent:
+Servo prices a model from your config when you state a price, and otherwise from the
+[models.dev](https://models.dev) catalog it keeps cached, so a model the catalog lists
+has a price without any setting. To state one, give a provider, or one of its models, a
+price in US dollars per million input and output tokens:
 
 ```jsonc
 {
@@ -111,11 +112,14 @@ can work out what a session spent:
 ```
 
 A price on a provider covers every model of it that has none of its own, and a
-model's price wins. Both rates are required, and `0` marks a free model. Prices are
-yours alone: a project file cannot set them. They feed the `cost` limit of the
-[budgeting plugin](/docs/concepts/budgets/) and the cost column of
-[`servo usage`](/reference/commands/usage/). A model with no price has no cost, and
-those two say so rather than guess.
+model's price wins. Both rates are required, and `0` marks a free model. A price you
+state replaces the catalog's for that model entirely, and the cache rates
+`caching.read_per_mtok` and `caching.write_per_mtok` refine it when a provider bills
+cached tokens at rates of their own. Prices are yours alone: a project file cannot set
+them. They feed the `cost` limit of the [budgeting plugin](/docs/concepts/budgets/) and
+the cost column of [`servo usage`](/reference/commands/usage/). A model with no known
+price, one you have not priced and the catalog does not list, has no cost, and those
+two say so rather than guess.
 
 ## Images and PDFs
 

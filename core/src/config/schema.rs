@@ -81,6 +81,14 @@ const PRICING: Node = Node::Object(&[
     ("output_per_mtok", Node::Number),
 ]);
 
+/// How a provider's or one of its models' prompt cache is fed, and what its cache
+/// reads and writes charge, in USD per million tokens.
+const CACHING: Node = Node::Object(&[
+    ("mode", Node::String),
+    ("read_per_mtok", Node::Number),
+    ("write_per_mtok", Node::Number),
+]);
+
 static PROVIDER: Node = Node::Object(&[
     ("api", Node::String),
     ("base_url", Node::String),
@@ -96,7 +104,7 @@ static PROVIDER: Node = Node::Object(&[
             ("parts", Node::Strings),
         ]),
     ),
-    ("caching", Node::Object(&[("mode", Node::String)])),
+    ("caching", CACHING),
     (
         "models",
         Node::Map(&Node::Object(&[
@@ -110,7 +118,7 @@ static PROVIDER: Node = Node::Object(&[
             ("default_reasoning_effort", Node::String),
             ("context_window", Node::Integer),
             ("pricing", PRICING),
-            ("caching", Node::Object(&[("mode", Node::String)])),
+            ("caching", CACHING),
         ])),
     ),
 ]);
@@ -829,8 +837,9 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              api_key_secret for now",
         ),
         "providers" if matches!(last, "read_per_mtok" | "write_per_mtok") => Some(
-            "cache rates are planned for F118 / S468 beside `caching.mode`; `caching` reads \
-             only `mode` today, and `input_tokens` is priced in full at the input rate",
+            "cache rates are set inside a `caching` block, as `caching.read_per_mtok` and \
+             `caching.write_per_mtok` in USD per million tokens: under `providers.<name>` for \
+             every model of a provider, or under `providers.<name>.models.<id>` for one",
         ),
         // A model named `pricing` has a profile below it, not a rate block.
         "providers"
@@ -840,16 +849,14 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         {
             Some(
                 "a pricing block reads only `input_per_mtok` and `output_per_mtok`, in USD per \
-                 million tokens; cache rates are planned for F118 / S468 as \
-                 `caching.read_per_mtok` and `caching.write_per_mtok`, and models.dev price \
-                 inference for F118 / S447",
+                 million tokens; cache rates are `caching.read_per_mtok` and \
+                 `caching.write_per_mtok`, beside `pricing` and not inside it",
             )
         }
         "providers" if segments.contains(&"models") => Some(
             "a model profile reads `default_reasoning_effort` (F87), `context_window` (F10), \
-             `capabilities.reasoning.efforts` (F87), `pricing` (F12), and `caching.mode` \
-             (F102); cache rates are planned for F118 / S468 and override models.dev \
-             inference (F118 / S447)",
+             `capabilities.reasoning.efforts` (F87), `pricing` (F12), `caching.mode` (F102), and \
+             the cache rates `caching.read_per_mtok` and `caching.write_per_mtok` (F118)",
         ),
         _ if last == "pricing" => Some(
             "pricing is set per provider and per model: use `providers.<name>.pricing` or \
@@ -1134,12 +1141,6 @@ mod tests {
 
     #[test]
     fn keys_the_build_defers_say_so_instead_of_only_being_unknown() {
-        let caching = user(json!({
-            "providers": { "openai": { "caching": { "read_per_mtok": 0.1 } } }
-        }))
-        .expect_err("cache rates are not read yet");
-        assert!(caching.hint().contains("S468"), "{}", caching.hint());
-
         let executor = user(json!({ "executor": "local" })).expect_err("renamed");
         assert!(executor.hint().contains("sandbox.mode"));
 
@@ -1267,6 +1268,148 @@ mod tests {
             "{}",
             error.hint()
         );
+    }
+
+    #[test]
+    fn cache_rates_are_read_beside_the_cache_mode_for_a_provider_and_for_a_model() {
+        user(json!({
+            "providers": {
+                "openai": {
+                    "caching": { "mode": "markers", "read_per_mtok": 0.125, "write_per_mtok": 1.5 },
+                    "models": {
+                        "gpt-5": { "caching": { "read_per_mtok": 0, "write_per_mtok": 0.0 } }
+                    }
+                }
+            }
+        }))
+        .expect("both levels take both rates, and zero is a rate");
+
+        for key in [
+            "providers.openai.caching.read_per_mtok",
+            "providers.openai.caching.write_per_mtok",
+            r#"providers.openai.models."gpt-5".caching.read_per_mtok"#,
+            r#"providers.openai.models."gpt-5".caching.write_per_mtok"#,
+        ] {
+            assert_eq!(located(key).unwrap(), KeyOwner::Core, "{key}");
+        }
+    }
+
+    #[test]
+    fn a_cache_rate_must_be_a_non_negative_number() {
+        for bad in [
+            json!(-0.5),
+            json!("0.1"),
+            json!(true),
+            json!(null),
+            json!([1]),
+            json!({}),
+        ] {
+            for config in [
+                json!({"providers": {"openai": {"caching": {"read_per_mtok": bad.clone()}}}}),
+                json!({"providers": {"openai": {"models": {"m": {"caching": {"write_per_mtok": bad.clone()}}}}}}),
+            ] {
+                let error = user(config).expect_err("not a price");
+                assert!(
+                    error.hint().ends_with("as a non-negative number"),
+                    "{bad}: {}",
+                    error.hint()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_caching_block_takes_the_mode_and_the_two_rates_and_names_them_when_one_is_wrong() {
+        let provider = user(json!({
+            "providers": { "openai": { "caching": { "read_price": 0.1 } } }
+        }))
+        .expect_err("a typo in a caching block");
+        assert_eq!(
+            provider.problem(),
+            "sets providers.openai.caching.read_price, which this build does not read"
+        );
+        for key in ["mode", "read_per_mtok", "write_per_mtok"] {
+            assert!(
+                provider
+                    .hint()
+                    .contains(&format!("providers.openai.caching.{key}")),
+                "{}",
+                provider.hint()
+            );
+        }
+
+        let model = user(json!({
+            "providers": { "openai": { "models": { "m": { "caching": { "cache_read": 1 } } } } }
+        }))
+        .expect_err("the same block on a model");
+        assert!(
+            model.hint().contains("caching.read_per_mtok"),
+            "{}",
+            model.hint()
+        );
+    }
+
+    /// The rates are no longer planned, so no hint may say they are, and one set
+    /// outside a `caching` block points at where they live.
+    #[test]
+    fn hints_for_a_misplaced_cache_rate_or_a_pricing_typo_say_where_cache_rates_live() {
+        let misplaced = user(json!({
+            "providers": { "openai": { "pricing": {
+                "input_per_mtok": 1, "output_per_mtok": 2, "read_per_mtok": 0.1
+            } } }
+        }))
+        .expect_err("cache rates are not part of pricing");
+        let loose = user(json!({ "providers": { "openai": { "write_per_mtok": 1 } } }))
+            .expect_err("cache rates sit under caching");
+        let in_pricing = user(json!({
+            "providers": { "openai": { "pricing": { "cache_read_per_mtok": 0.1 } } }
+        }))
+        .expect_err("a pricing block takes two rates");
+        let model = user(json!({
+            "providers": { "openai": { "models": { "m": { "nickname": "x" } } } }
+        }))
+        .expect_err("not a model key");
+
+        for hint in [
+            misplaced.hint(),
+            loose.hint(),
+            in_pricing.hint(),
+            model.hint(),
+        ] {
+            assert!(
+                hint.contains("caching.read_per_mtok") && hint.contains("caching.write_per_mtok"),
+                "{hint}"
+            );
+            for stale in ["planned", "S468", "S447", "F118 /"] {
+                assert!(!hint.contains(stale), "{stale}: {hint}");
+            }
+        }
+        assert!(
+            in_pricing.hint().contains("input_per_mtok")
+                && in_pricing.hint().contains("output_per_mtok"),
+            "{}",
+            in_pricing.hint()
+        );
+    }
+
+    #[test]
+    fn a_project_file_may_not_set_a_cache_rate_at_either_level() {
+        for (config, key) in [
+            (
+                json!({"providers": {"openai": {"caching": {"read_per_mtok": 0}}}}),
+                "providers.openai.caching",
+            ),
+            (
+                json!({"providers": {"openai": {"models": {"gpt-5": {"caching": {"write_per_mtok": 0}}}}}}),
+                "providers.openai.models.gpt-5.caching",
+            ),
+        ] {
+            let error = check(config).expect_err("project cache rates are forbidden");
+            assert_eq!(
+                error.problem(),
+                format!("sets {key}, which only user config may set")
+            );
+        }
     }
 
     /// A repository that could set a price could set it to zero and so lift a cost

@@ -36,8 +36,8 @@ use std::sync::OnceLock;
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    CommandLevel, HostPort, NetworkMode, NetworkPolicy, PriceTable, Pricing, ReasoningEffort,
-    SubmitWhileRunning, TranscriptVerbosity, redacted_url,
+    CacheRates, CommandLevel, HostPort, NetworkMode, NetworkPolicy, PriceCatalog, PriceTable,
+    Pricing, ReasoningEffort, SubmitWhileRunning, TranscriptVerbosity, redacted_url,
 };
 
 use crate::trust::{ProjectRoot, ProjectTrust, TrustError, TrustStore};
@@ -50,7 +50,7 @@ pub use error::{ConfigError, ProjectTrustGate};
 pub use keys::{display as key_text, parse_value};
 pub use model::ResolvedModel;
 pub use models_dev::{
-    ContextWindows, DEFAULT_URL as MODELS_DEV_URL, MAX_AGE as MODELS_DEV_MAX_AGE,
+    DEFAULT_URL as MODELS_DEV_URL, MAX_AGE as MODELS_DEV_MAX_AGE, ModelCatalog,
     URL_VARIABLE as MODELS_DEV_URL_VARIABLE, refresh as refresh_models_dev,
 };
 pub use schema::{KeyOwner, locate as locate_key};
@@ -210,6 +210,8 @@ pub struct ModelProfile {
     pub context_window: Option<u64>,
     /// What the model charges, overriding its provider's price.
     pub pricing: Option<Pricing>,
+    /// What this model's cache reads and writes charge, overriding its provider's.
+    pub cache_rates: CacheRates,
     /// How this model's prompt cache is fed, overriding the endpoint's.
     pub caching: Option<CacheMode>,
 }
@@ -312,6 +314,9 @@ pub struct ProviderConfig {
     pub capabilities: ProviderCapabilities,
     /// What every model of this provider charges unless its profile says otherwise.
     pub pricing: Option<Pricing>,
+    /// What every model of this provider charges for cache reads and writes unless
+    /// its profile says otherwise.
+    pub cache_rates: CacheRates,
     /// Per-model profiles keyed by wire model id.
     pub models: BTreeMap<String, ModelProfile>,
     /// How this endpoint's prompt cache is fed, unless a model says otherwise.
@@ -332,6 +337,7 @@ impl fmt::Debug for ProviderConfig {
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
             .field("capabilities", &self.capabilities)
             .field("pricing", &self.pricing)
+            .field("cache_rates", &self.cache_rates)
             .field("models", &self.models)
             .field("caching", &self.caching)
             .finish()
@@ -349,6 +355,7 @@ impl Default for ProviderConfig {
             headers: BTreeMap::new(),
             capabilities: ProviderCapabilities::default(),
             pricing: None,
+            cache_rates: CacheRates::default(),
             models: BTreeMap::new(),
             caching: None,
         }
@@ -734,9 +741,10 @@ pub struct Config {
     pub session: SessionConfig,
     /// User-only project-trust preferences.
     pub trust: TrustConfig,
-    /// The context windows the models.dev cache knows, read from the servo home.
-    /// It only fills in a model whose `context_window` the config leaves unset.
-    pub context_windows: ContextWindows,
+    /// The context windows and prices the models.dev cache knows, read from the
+    /// servo home. They only fill in what the config leaves unset: a model whose
+    /// `context_window` it does not state, and one it states no `pricing` for.
+    pub catalog: ModelCatalog,
     /// User-only answers for sessions with nobody to ask.
     pub permissions: PermissionsConfig,
     /// The key paths a `-c` override set, which the `SERVO_*` variables yield to.
@@ -768,10 +776,26 @@ impl Config {
             .context_window
     }
 
-    /// The prices the config states, for plugins to cost a session by.
+    /// Whether the config itself states a price for `model`, its own or its
+    /// provider's, leaving out what the models.dev cache would fill in. A stated
+    /// price replaces the cache's whole, so a model with one never needs it.
+    #[must_use]
+    pub fn configured_pricing(&self, model: &ResolvedModel) -> bool {
+        self.providers.get(&model.provider).is_some_and(|provider| {
+            provider.pricing.is_some()
+                || provider
+                    .models
+                    .get(&model.id)
+                    .is_some_and(|profile| profile.pricing.is_some())
+        })
+    }
+
+    /// What every model costs: the prices and cache rates the config states, and
+    /// the models.dev cache's for a model the config does not price, for plugins
+    /// to cost a session by.
     #[must_use]
     pub fn price_table(&self) -> PriceTable {
-        price_table(&self.providers)
+        price_table(&self.providers, self.catalog.price_catalog())
     }
 
     /// The model a role resolved to, as `provider/model`.
@@ -851,7 +875,7 @@ impl Config {
     /// The effective reasoning capability and default for `model`.
     #[must_use]
     pub fn reasoning_profile(&self, model: &ResolvedModel) -> ReasoningProfile {
-        let cataloged = || self.context_windows.lookup(&model.provider, &model.id);
+        let cataloged = || self.catalog.context_window(&model.provider, &model.id);
         let Some(provider) = self.providers.get(&model.provider) else {
             return ReasoningProfile {
                 context_window: cataloged(),
@@ -1638,10 +1662,7 @@ pub fn load_with_report(
             logging: settings.logging,
             session: settings.session,
             trust: settings.trust,
-            context_windows: sources
-                .servo_home()
-                .map(|home| ContextWindows::load(&ContextWindows::cache_path(&home)))
-                .unwrap_or_default(),
+            catalog: read_catalog(&sources.env),
             permissions: settings.permissions,
             overridden,
             key_env_named: sources
@@ -1845,7 +1866,8 @@ pub struct PromptSetup {
     pub trust: TrustConfig,
     /// The provider and sandbox selections resolved without reading credentials.
     pub runtime: RuntimeSelection,
-    /// The prices the config states, the same table [`Config::price_table`] builds.
+    /// The prices the config states and the models.dev cache fills in, the same
+    /// table [`Config::price_table`] builds.
     pub pricing: PriceTable,
 }
 
@@ -1913,20 +1935,35 @@ pub fn load_prompt_config_report(
     Ok((setup, layers.skipped))
 }
 
-/// Every price the providers state, at the provider and at the model.
-fn price_table(providers: &BTreeMap<String, ProviderConfig>) -> PriceTable {
-    let mut table = PriceTable::new();
+/// Every price and cache rate the providers state, at the provider and at the
+/// model, over the models.dev cache's prices for a model nothing states one for.
+fn price_table(providers: &BTreeMap<String, ProviderConfig>, catalog: PriceCatalog) -> PriceTable {
+    let mut table = PriceTable::new().with_catalog(catalog);
     for (name, provider) in providers {
-        if let Some(pricing) = provider.pricing {
-            table = table.with_provider(name, pricing);
+        if let Some(pricing) = &provider.pricing {
+            table = table.with_provider(name, pricing.clone());
+        }
+        if !provider.cache_rates.is_empty() {
+            table = table.with_provider_cache(name, provider.cache_rates);
         }
         for (id, profile) in &provider.models {
-            if let Some(pricing) = profile.pricing {
-                table = table.with_model(name, id, pricing);
+            if let Some(pricing) = &profile.pricing {
+                table = table.with_model(name, id, pricing.clone());
+            }
+            if !profile.cache_rates.is_empty() {
+                table = table.with_model_cache(name, id, profile.cache_rates);
             }
         }
     }
     table
+}
+
+/// The models.dev cache under the servo home `env` names; none, or one that cannot
+/// be read, is an empty catalog.
+fn read_catalog(env: &BTreeMap<String, String>) -> ModelCatalog {
+    files::servo_home(env)
+        .map(|home| ModelCatalog::load(&ModelCatalog::cache_path(&home)))
+        .unwrap_or_default()
 }
 
 /// The non-model settings of a merged config, validated.
@@ -1985,7 +2022,7 @@ fn prompt_setup(
     let env_key = env
         .get("SERVO_API_KEY_ENV")
         .is_some_and(|value| !value.is_empty());
-    let pricing = price_table(&settings.providers);
+    let pricing = price_table(&settings.providers, read_catalog(env).price_catalog());
     let runtime = RuntimeSelection {
         providers: settings.providers,
         default_provider,
@@ -2649,14 +2686,14 @@ mod tests {
         .expect("loads");
         assert_eq!(unset.reasoning_profile(&unset.model).context_window, None);
 
-        unset.context_windows = ContextWindows::from_catalog(CATALOG, 1).unwrap();
+        unset.catalog = ModelCatalog::from_catalog(CATALOG, 1).unwrap();
         assert_eq!(
             unset.reasoning_profile(&unset.model).context_window,
             Some(400_000)
         );
 
         let mut stated = window_config(json!(123_000)).expect("loads");
-        stated.context_windows = ContextWindows::from_catalog(CATALOG, 1).unwrap();
+        stated.catalog = ModelCatalog::from_catalog(CATALOG, 1).unwrap();
         assert_eq!(
             stated.reasoning_profile(&stated.model).context_window,
             Some(123_000)
@@ -2691,9 +2728,9 @@ mod tests {
             None
         );
 
-        ContextWindows::from_catalog(CATALOG, 1)
+        ModelCatalog::from_catalog(CATALOG, 1)
             .unwrap()
-            .save(&ContextWindows::cache_path(&dir.path().join("servo")))
+            .save(&ModelCatalog::cache_path(&dir.path().join("servo")))
             .unwrap();
         let cached = load(&sources, None).expect("loads");
         assert_eq!(
@@ -2718,7 +2755,7 @@ mod tests {
     #[test]
     fn the_configured_window_is_the_one_the_config_states_and_not_the_catalogs() {
         let mut stated = window_config(json!(123_000)).expect("loads");
-        stated.context_windows = ContextWindows::from_catalog(CATALOG, 1).unwrap();
+        stated.catalog = ModelCatalog::from_catalog(CATALOG, 1).unwrap();
         assert_eq!(
             stated.configured_context_window(&stated.model),
             Some(123_000)
@@ -2729,7 +2766,7 @@ mod tests {
             "providers": {"openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "K"}}
         }))
         .expect("loads");
-        unset.context_windows = ContextWindows::from_catalog(CATALOG, 1).unwrap();
+        unset.catalog = ModelCatalog::from_catalog(CATALOG, 1).unwrap();
         assert_eq!(
             unset.reasoning_profile(&unset.model).context_window,
             Some(400_000),
@@ -3165,11 +3202,273 @@ mod tests {
         );
     }
 
+    /// A catalog that prices `gpt-5` with cache rates and one tier, and `mini`
+    /// plainly, for the tests of what the config and the catalog each decide.
+    const PRICED_CATALOG: &str = r#"{"openai": {"models": {
+        "gpt-5": {"limit": {"context": 400000}, "cost": {
+            "input": 1.25, "output": 10, "cache_read": 0.125, "cache_write": 1.5,
+            "tiers": [{"input": 2.5, "output": 15, "cache_read": 0.25,
+                       "tier": {"type": "context", "size": 200000}}]}},
+        "mini": {"cost": {"input": 0.25, "output": 2}}
+    }}}"#;
+
+    /// `config` reading the catalog, as a session whose servo home holds the cache.
+    fn cataloged(mut config: Config) -> Config {
+        config.catalog = ModelCatalog::from_catalog(PRICED_CATALOG, 1).expect("a catalog");
+        config
+    }
+
+    fn cache_rates(read: Option<f64>, write: Option<f64>) -> CacheRates {
+        CacheRates::per_mtok(read, write).expect("valid cache rates")
+    }
+
     #[test]
-    fn cache_rates_are_still_refused_with_a_hint_to_their_slice() {
-        for (provider, model) in [
-            (json!({"caching": {"read_per_mtok": 1.0}}), json!({})),
-            (json!({}), json!({"caching": {"write_per_mtok": 1.0}})),
+    fn cache_rates_reach_the_config_and_the_price_table_by_provider_and_by_model() {
+        let config = caching_config(
+            json!({
+                "pricing": {"input_per_mtok": 2, "output_per_mtok": 8},
+                "caching": {"read_per_mtok": 0.2}
+            }),
+            json!({"caching": {"write_per_mtok": 3}}),
+        );
+
+        let openai = &config.providers["openai"];
+        assert_eq!(openai.cache_rates, cache_rates(Some(0.2), None));
+        assert_eq!(
+            openai.models["gpt-5"].cache_rates,
+            cache_rates(None, Some(3.0))
+        );
+
+        let table = config.price_table();
+        let model = table.get("openai", "gpt-5").expect("priced").rates();
+        assert_eq!(model.cache_read_per_mtok(), Some(0.2), "the provider's");
+        assert_eq!(model.cache_write_per_mtok(), Some(3.0), "the model's");
+        let other = table.get("openai", "other").expect("priced").rates();
+        assert_eq!(other.cache_read_per_mtok(), Some(0.2));
+        assert_eq!(
+            other.cache_write_micros(),
+            2_000_000,
+            "a rate nobody states is the input rate"
+        );
+    }
+
+    #[test]
+    fn a_free_cache_is_a_stated_rate_and_a_model_states_its_own_over_its_providers() {
+        let config = caching_config(
+            json!({
+                "pricing": {"input_per_mtok": 2, "output_per_mtok": 8},
+                "caching": {"read_per_mtok": 0.5, "write_per_mtok": 0.5}
+            }),
+            json!({"caching": {"read_per_mtok": 0}}),
+        );
+        let rates = config.price_table().get("openai", "gpt-5").unwrap().rates();
+        assert_eq!(rates.cache_read_micros(), 0, "zero is a price, not absence");
+        assert_eq!(
+            rates.cache_write_per_mtok(),
+            Some(0.5),
+            "else the provider's"
+        );
+    }
+
+    #[test]
+    fn a_config_that_states_no_cache_rate_has_none_and_an_empty_table() {
+        let config = caching_config(json!({}), json!({}));
+        assert!(config.providers["openai"].cache_rates.is_empty());
+        assert!(
+            config.providers["openai"].models["gpt-5"]
+                .cache_rates
+                .is_empty()
+        );
+        assert!(config.price_table().is_empty());
+    }
+
+    #[test]
+    fn a_cache_rate_with_no_price_anywhere_loads_and_prices_nothing() {
+        let config = caching_config(json!({"caching": {"read_per_mtok": 0.2}}), json!({}));
+        let table = config.price_table();
+        assert_eq!(table.get("openai", "gpt-5"), None, "it refines a price");
+        assert!(!table.is_empty(), "though it was stated");
+    }
+
+    #[test]
+    fn the_catalog_prices_a_model_the_config_does_not() {
+        let config = cataloged(caching_config(json!({}), json!({})));
+        let table = config.price_table();
+
+        let gpt5 = table.get("openai", "gpt-5").expect("the catalog prices it");
+        assert_eq!(gpt5.input_per_mtok(), 1.25);
+        assert_eq!(gpt5.rates().cache_read_per_mtok(), Some(0.125));
+        assert_eq!(gpt5.tiers().len(), 1, "tiers come from the catalog");
+        assert_eq!(gpt5.rates_for(200_001).input_per_mtok(), 2.5);
+
+        assert_eq!(
+            table
+                .get("openai", "mini")
+                .expect("priced")
+                .input_per_mtok(),
+            0.25
+        );
+        assert_eq!(table.get("openai", "unlisted"), None);
+        assert!(!table.is_empty());
+    }
+
+    /// What the config states replaces the catalog's whole price for that model:
+    /// zero wins, and the catalog's cache rates and tiers do not survive it.
+    #[test]
+    fn a_stated_price_wins_over_the_catalog_even_at_zero_and_sheds_its_tiers() {
+        let free = cataloged(caching_config(
+            json!({"pricing": {"input_per_mtok": 0, "output_per_mtok": 0}}),
+            json!({}),
+        ));
+        let got = free.price_table().get("openai", "gpt-5").expect("priced");
+        assert_eq!(got, price(0.0, 0.0), "free, flat, and without a cache rate");
+        assert!(got.tiers().is_empty());
+        assert_eq!(got.rates().cache_read_micros(), 0);
+
+        let by_model = cataloged(caching_config(
+            json!({"pricing": {"input_per_mtok": 9, "output_per_mtok": 9}}),
+            json!({"pricing": {"input_per_mtok": 3, "output_per_mtok": 12}}),
+        ));
+        assert_eq!(
+            by_model.price_table().get("openai", "gpt-5"),
+            Some(price(3.0, 12.0)),
+            "the model's price wins over its provider's and the catalog's"
+        );
+        assert_eq!(
+            by_model.price_table().get("openai", "mini"),
+            Some(price(9.0, 9.0)),
+            "the provider's price wins over the catalog's for a model with none"
+        );
+    }
+
+    #[test]
+    fn a_stated_price_with_no_cache_rates_prices_the_cache_at_its_input_rate() {
+        let config = cataloged(caching_config(
+            json!({"pricing": {"input_per_mtok": 4, "output_per_mtok": 16}}),
+            json!({}),
+        ));
+        let rates = config.price_table().get("openai", "gpt-5").unwrap().rates();
+        assert_eq!(
+            rates.cache_read_micros_per_mtok, None,
+            "not the catalog's 0.125"
+        );
+        assert_eq!(rates.cache_read_micros(), 4_000_000);
+        assert_eq!(rates.cache_write_micros(), 4_000_000);
+    }
+
+    #[test]
+    fn a_stated_cache_rate_overrides_the_catalogs_and_the_rest_of_its_price_stands() {
+        let config = cataloged(caching_config(
+            json!({"caching": {"read_per_mtok": 0.05}}),
+            json!({}),
+        ));
+        let got = config.price_table().get("openai", "gpt-5").expect("priced");
+
+        assert_eq!(got.input_per_mtok(), 1.25, "the catalog still prices input");
+        assert_eq!(got.rates().cache_read_per_mtok(), Some(0.05), "stated wins");
+        assert_eq!(
+            got.rates().cache_write_per_mtok(),
+            Some(1.5),
+            "a rate not stated is the catalog's"
+        );
+        let tier = got.rates_for(200_001);
+        assert_eq!(
+            tier.input_per_mtok(),
+            2.5,
+            "the tier's price is the catalog's"
+        );
+        assert_eq!(
+            tier.cache_read_per_mtok(),
+            Some(0.05),
+            "a stated rate is flat"
+        );
+
+        let model = cataloged(caching_config(
+            json!({"caching": {"read_per_mtok": 0.05}}),
+            json!({"caching": {"read_per_mtok": 0.01}}),
+        ));
+        assert_eq!(
+            model
+                .price_table()
+                .get("openai", "gpt-5")
+                .unwrap()
+                .rates()
+                .cache_read_per_mtok(),
+            Some(0.01),
+            "the model's wins over the provider's"
+        );
+    }
+
+    #[test]
+    fn a_model_is_configured_priced_only_by_its_own_or_its_providers_stated_price() {
+        let unset = cataloged(caching_config(json!({}), json!({})));
+        assert!(
+            !unset.configured_pricing(&unset.model),
+            "the catalog is not config"
+        );
+
+        let rates_only = cataloged(caching_config(
+            json!({"caching": {"read_per_mtok": 0.1}}),
+            json!({"caching": {"write_per_mtok": 0.1}}),
+        ));
+        assert!(
+            !rates_only.configured_pricing(&rates_only.model),
+            "cache rates alone price nothing"
+        );
+
+        let by_provider = caching_config(
+            json!({"pricing": {"input_per_mtok": 0, "output_per_mtok": 0}}),
+            json!({}),
+        );
+        assert!(
+            by_provider.configured_pricing(&by_provider.model),
+            "even zero"
+        );
+
+        let by_model = caching_config(
+            json!({}),
+            json!({"pricing": {"input_per_mtok": 1, "output_per_mtok": 2}}),
+        );
+        assert!(by_model.configured_pricing(&by_model.model));
+
+        let other_model = ResolvedModel {
+            provider: "openai".to_owned(),
+            id: "other".to_owned(),
+        };
+        assert!(
+            !by_model.configured_pricing(&other_model),
+            "another model of the provider has none"
+        );
+        let other_provider = ResolvedModel {
+            provider: "elsewhere".to_owned(),
+            id: "gpt-5".to_owned(),
+        };
+        assert!(!by_provider.configured_pricing(&other_provider));
+    }
+
+    #[test]
+    fn a_cache_rate_that_is_negative_or_not_a_number_is_refused_naming_the_key() {
+        for (provider, model, key) in [
+            (
+                json!({"caching": {"read_per_mtok": -1}}),
+                json!({}),
+                "providers.openai.caching.read_per_mtok",
+            ),
+            (
+                json!({"caching": {"write_per_mtok": "1.5"}}),
+                json!({}),
+                "providers.openai.caching.write_per_mtok",
+            ),
+            (
+                json!({}),
+                json!({"caching": {"read_per_mtok": true}}),
+                "providers.openai.models.gpt-5.caching.read_per_mtok",
+            ),
+            (
+                json!({}),
+                json!({"caching": {"write_per_mtok": -0.5}}),
+                "providers.openai.models.gpt-5.caching.write_per_mtok",
+            ),
         ] {
             let mut openai = json!({
                 "base_url": "https://api.openai.com/v1",
@@ -3183,13 +3482,221 @@ mod tests {
                 "model": {"default": "openai/gpt-5"},
                 "providers": {"openai": openai}
             }))
-            .expect_err("cache rates are not read yet");
+            .expect_err("not a cache rate");
+            let said = format!("{} {}", error.problem(), error.hint());
             assert!(
-                error.problem().contains("which this build does not read")
-                    && error.hint().contains("S468"),
-                "{error}"
+                said.contains(key) && said.contains("non-negative number"),
+                "{said}"
             );
         }
+    }
+
+    /// The schema refuses what it can read, so extraction's own check is reached
+    /// by a tree that skipped it, or by a number the schema accepts and a price
+    /// cannot hold; it names the key and the rate either way.
+    #[test]
+    fn extraction_refuses_a_cache_rate_that_is_not_a_price_naming_the_key_and_rate() {
+        let origins = Origins::new();
+        let env = BTreeMap::new();
+        for (caching, key, why) in [
+            (
+                json!({"read_per_mtok": -1}),
+                "providers.openai.caching.read_per_mtok",
+                "the cache read price is negative",
+            ),
+            (
+                json!({"write_per_mtok": 1e30}),
+                "providers.openai.caching.write_per_mtok",
+                "the cache write price is too large to represent",
+            ),
+            (
+                json!({"read_per_mtok": 0.1, "write_per_mtok": -3}),
+                "providers.openai.caching.write_per_mtok",
+                "the cache write price is negative",
+            ),
+            (
+                json!({"read_per_mtok": "1"}),
+                "providers.openai.caching.read_per_mtok",
+                "non-negative number",
+            ),
+        ] {
+            let merged = json!({"providers": {"openai": {"caching": caching}}});
+            let error = extract::extract(&merged, &origins, &env, &[])
+                .err()
+                .expect("an unusable rate is refused");
+            let said = format!("{} {}", error.problem(), error.hint());
+            assert!(said.contains(key) && said.contains(why), "{said}");
+        }
+
+        let merged = json!({"providers": {"openai": {"models": {"gpt-5": {
+            "caching": {"read_per_mtok": -1}
+        }}}}});
+        let error = extract::extract(&merged, &origins, &env, &[])
+            .err()
+            .expect("a model's rate is refused too");
+        assert_eq!(
+            error.problem(),
+            "providers.openai.models.gpt-5.caching.read_per_mtok is invalid: \
+             the cache read price is negative"
+        );
+    }
+
+    /// A model id may hold a dot, and what set the rate is still found: a segment
+    /// built by splitting `gpt-4.1` would lose the `-c` that set it and blame the
+    /// file that only defines the model.
+    #[test]
+    fn a_bad_cache_rate_on_a_dotted_model_id_points_at_what_set_it() {
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": {"default": "openai/gpt-4.1"},
+                "providers": {"openai": {
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key_env": "K",
+                    "models": {"gpt-4.1": {"context_window": 1000000}}
+                }}
+            })
+            .to_string(),
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk-test")
+            .with_override(
+                Override::parse(r#"providers.openai.models."gpt-4.1".caching.write_per_mtok=1e30"#)
+                    .expect("a well-formed override"),
+            );
+
+        let error = load(&sources, None).expect_err("too large for micro-USD");
+
+        assert_eq!(
+            error.problem(),
+            "providers.openai.models.gpt-4.1.caching.write_per_mtok is invalid: \
+             the cache write price is too large to represent"
+        );
+        assert_eq!(error.source(), Some("-c"));
+    }
+
+    #[test]
+    fn a_dash_c_override_can_state_a_cache_rate() {
+        let (_dir, sources) = ready();
+        let sources = [
+            "providers.openai.pricing.input_per_mtok=2",
+            "providers.openai.pricing.output_per_mtok=8",
+            "providers.openai.caching.read_per_mtok=0.2",
+            "providers.openai.models.gpt-5.caching.write_per_mtok=3",
+        ]
+        .into_iter()
+        .fold(sources, |sources, item| {
+            sources.with_override(Override::parse(item).expect("a well-formed override"))
+        });
+        let config = load(&sources, None).expect("an override states cache rates");
+        let rates = config.price_table().get("openai", "gpt-5").unwrap().rates();
+        assert_eq!(rates.cache_read_per_mtok(), Some(0.2));
+        assert_eq!(rates.cache_write_per_mtok(), Some(3.0));
+    }
+
+    /// A repository that could set a cache rate to zero could lift a cost cap the
+    /// user wrote, so cache rates are the user's alone, as pricing is.
+    #[test]
+    fn a_project_cannot_set_a_cache_rate_even_when_trusted() {
+        for (project, key) in [
+            (
+                r#"{"providers": {"openai": {"caching": {"read_per_mtok": 0}}}}"#,
+                "providers.openai.caching",
+            ),
+            (
+                r#"{"providers": {"openai": {"models": {"gpt-5": {"caching": {"write_per_mtok": 0}}}}}}"#,
+                "providers.openai.models.gpt-5.caching",
+            ),
+        ] {
+            let dir = tree(&[
+                ("home/config.json", user_config_with_model()),
+                (".git/HEAD", ""),
+                (".servo.json", project),
+            ]);
+            let untrusted = error(&project_sources(&dir), None);
+            assert_eq!(
+                untrusted.problem(),
+                format!("sets {key}, which only user config may set")
+            );
+
+            grant_project(&dir);
+            let trusted = error(&project_sources(&dir), None);
+            assert_eq!(
+                trusted.problem(),
+                format!("sets {key}, which only user config may set"),
+                "trust does not unlock it"
+            );
+        }
+    }
+
+    /// Every consumer prices identically: the table a session's plugins are handed
+    /// and the one `servo usage` and the plugin listing build from the prompt setup
+    /// both hold what the stated prices, the stated cache rates, and the catalog
+    /// cache under the servo home say.
+    #[test]
+    fn the_prompt_setup_and_the_config_price_identically_with_the_catalog_in_the_home() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &json!({
+                    "model": {"default": "openai/gpt-5"},
+                    "providers": {"openai": {
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key_env": "K",
+                        "caching": {"read_per_mtok": 0.05},
+                        "models": {"mini": {"pricing": {"input_per_mtok": 7, "output_per_mtok": 9}}}
+                    }}
+                })
+                .to_string(),
+            ),
+            ("servo/cache/models-dev.json", ""),
+        ]);
+        ModelCatalog::from_catalog(PRICED_CATALOG, 1)
+            .unwrap()
+            .save(&ModelCatalog::cache_path(&dir.path().join("servo")))
+            .unwrap();
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk-test")
+            .with_env(
+                "SERVO_HOME",
+                dir.path().join("servo").to_str().expect("utf-8"),
+            );
+
+        let config = load(&sources, None).expect("loads");
+        let setup = load_prompt_config(&sources).expect("loads");
+        let (reported, _) = load_prompt_config_report(&sources).expect("loads");
+
+        assert_eq!(setup.pricing, config.price_table());
+        assert_eq!(reported.pricing, config.price_table());
+        let cataloged = setup
+            .pricing
+            .get("openai", "gpt-5")
+            .expect("from the cache");
+        assert_eq!(cataloged.input_per_mtok(), 1.25);
+        assert_eq!(cataloged.rates().cache_read_per_mtok(), Some(0.05));
+        assert_eq!(cataloged.rates().cache_write_per_mtok(), Some(1.5));
+        assert_eq!(
+            setup.pricing.get("openai", "mini"),
+            Some(price(7.0, 9.0).with_cache_rates(cache_rates(Some(0.05), None))),
+            "a stated price wins over the cache's"
+        );
+    }
+
+    #[test]
+    fn a_servo_home_with_no_cache_leaves_the_prompt_setup_to_the_config() {
+        let (_dir, sources) = ready();
+        let setup = load_prompt_config(&sources).expect("loads");
+        assert!(setup.pricing.is_empty(), "no stated price, no cache");
+
+        let dir = tree(&[
+            ("home/config.json", user_config_with_model()),
+            ("servo/cache/models-dev.json", "{ not json"),
+        ]);
+        let sources = project_sources(&dir);
+        let corrupt = load_prompt_config(&sources).expect("a corrupt cache is no cache");
+        assert!(corrupt.pricing.is_empty());
     }
 
     #[test]

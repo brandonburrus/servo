@@ -137,9 +137,9 @@ and `decision` roles stay where they are.
 | `extra_body` | No | object | Merged into every request body for the endpoint. A canonical `reasoning_effort` the session asks for overrides this object and request `params` for that key; when no effort is in force, any configured `reasoning_effort` is removed from the body. A `reasoning_effort` set here is therefore never sent, and Servo warns about it at startup. Other keys pass through untouched. |
 | `headers` | Yes | object | Extra request headers sent on every request. Names are case-insensitive and stored lowercased. Setting an encoder-owned header is an error. |
 | `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`, the reasoning levels this provider's models accept, and `capabilities.parts`, the kinds of input they take (see below). |
-| `caching` | Yes | object | `caching.mode` says how the endpoint's prompt cache is fed (see [Prompt caching](#prompt-caching)). |
-| `pricing` | Yes | object | What the provider charges for every model that has no `pricing` of its own: `input_per_mtok` and `output_per_mtok`, both required (see [Pricing](#pricing)). |
-| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `pricing`, `caching.mode`, `capabilities.reasoning.efforts`, and `capabilities.parts` (see below). |
+| `caching` | Yes | object | `caching.mode` says how the endpoint's prompt cache is fed (see [Prompt caching](#prompt-caching)); `caching.read_per_mtok` and `caching.write_per_mtok` say what cache reads and writes cost (see [Pricing](#pricing)). |
+| `pricing` | Yes | object | What the provider charges for every model that has no `pricing` of its own: `input_per_mtok` and `output_per_mtok`, both required. A model nothing prices takes the models.dev catalog's price (see [Pricing](#pricing)). |
+| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `pricing`, `caching` (`mode` and the cache rates), `capabilities.reasoning.efforts`, and `capabilities.parts` (see below). |
 
 Encoder-owned headers that config may not replace: `authorization`,
 `content-type`, `accept`, `host`, `content-length`, `connection`, and
@@ -183,7 +183,7 @@ plugins can register more `api` factories.
 
 A provider ignores a breakpoint on a prefix shorter than its minimum cacheable length, which the gateways document as between 512 and 4096 tokens depending on the model, so a short session caches nothing in `markers` mode either.
 
-Markers live on the wire only. The session log records that a request was marked, never the markers, and `servo session inspect request` builds them again. Gateways differ in what they accept: the ones this was written against document markers on system and user text, and do not say whether a tool result can carry one, so `markers` is opt-in. LiteLLM notes that a marker on a Gemini request takes that prefix out of Gemini's own implicit cache, so leave those endpoints on `prefix`. A mode other than the three is an error naming the key. `caching.read_per_mtok` and `caching.write_per_mtok` are rejected until pricing ships.
+Markers live on the wire only. The session log records that a request was marked, never the markers, and `servo session inspect request` builds them again. Gateways differ in what they accept: the ones this was written against document markers on system and user text, and do not say whether a tool result can carry one, so `markers` is opt-in. LiteLLM notes that a marker on a Gemini request takes that prefix out of Gemini's own implicit cache, so leave those endpoints on `prefix`. A mode other than the three is an error naming the key. `caching.read_per_mtok` and `caching.write_per_mtok` sit beside `mode` and set what the provider charges for cache reads and writes; they are described under [Pricing](#pricing).
 
 ### Attachments
 
@@ -200,7 +200,13 @@ at load, with the accepted names in the message.
 
 `models.<id>.context_window` is the model's context window as a positive whole number of tokens, for example `200000`. The `context` plugin's `context usage` and the percentage meter on tool results measure the session against it. When it is unset the window is unknown and Servo says so rather than guessing; zero, a negative or fractional number, and a non-number are refused at load. It follows the model: a `/model` switch or a `/reload` measures against the new model's value.
 
-When it is unset, Servo uses the model's window from the [models.dev](https://models.dev) catalog if it has one cached. A background task refreshes the cache at most once a day into `<servo home>/cache/models-dev.json`, including a window the cache already supplies once it goes stale; a catalog that cannot be reached is also tried once a day and not by every session. It never delays or fails a turn, and what it fetches is read by the next session. A response is read as it arrives and refused past 16 MiB. Offline, the last cache is used, and a model the cache does not list has an unknown window. Set `SERVO_MODELS_DEV_URL` to another catalog URL, or empty to turn the fetch off. A `context_window` in config always wins.
+When it is unset, Servo uses the model's window from the [models.dev catalog](#the-modelsdev-catalog) if it has one cached, and a model the cache does not list has an unknown window. A `context_window` in config always wins.
+
+### The models.dev catalog
+
+The [models.dev](https://models.dev) catalog is where Servo reads a model's context window when `context_window` is unset and its price when no `pricing` states one. A background task refreshes a cache of it at most once a day into `<servo home>/cache/models-dev.json`, and it runs while the default model's window is unset or its price is not stated, including once a window or price the cache already supplies goes stale. A catalog that cannot be reached is also tried once a day and not by every session. The task never delays or fails a turn, and what it fetches is read by the next session. A response is read as it arrives and refused past 16 MiB. A cache written before prices were cached holds none, so it counts as stale and the next refresh, within the same once-a-day bound, replaces it. Offline, the last cache is used, and a model the cache does not list has an unknown window and no known price. Set `SERVO_MODELS_DEV_URL` to another catalog URL, or empty to turn the fetch off.
+
+The catalog is keyed by its own provider names, such as `openai` or `anthropic`. A provider you named differently still matches a model when every catalog provider that lists the model id agrees on its window, or on its whole price.
 
 ### Pricing
 
@@ -219,16 +225,22 @@ under `models.<id>`, where it wins over the provider's.
   non-finite, or non-number rate is refused at load with a message that names the key.
   A rate is rounded to the nearest millionth of a dollar, and one too large to hold is
   refused.
-- Every input token is priced at `input_per_mtok`, including the ones a reply reports as
-  read from or written to the [prompt cache](#prompt-caching). There is no separate rate
-  for cached tokens, so a provider that bills them for less is overestimated, and a
-  `caching` block takes `mode` only.
+- A model that neither it nor its provider prices takes the price in the
+  [models.dev catalog](#the-modelsdev-catalog) when the catalog lists it: its input and
+  output rates, its cache read and write rates, and, for a model that charges more for
+  a long request, the input size past which the higher rates apply.
+- A price you state, a zero one included, replaces the catalog's for that model
+  entirely: the catalog's cache rates and long-request rates do not carry over, so a
+  model priced here is charged one rate however long the request. A price on a provider
+  stands for every model of it that has none of its own, so the catalog does not price
+  them.
 - `pricing` is user-only, trusted project or not: a repository that could set a price
   could zero a cost limit you set. A project file that sets it is refused naming the file
   and key, and a `pricing` key anywhere else, such as `bash.pricing`, is refused with
   the two places it can live.
-- A model with no price, and a provider with none, has no cost. `limits.cost` does not
-  count it and warns once, and [`servo usage`](/reference/commands/usage/) shows `-`.
+- A model with no price anywhere, not stated and not in the catalog (or the catalog has
+  not been cached yet), has no known price. `limits.cost` does not count it and warns
+  once, and [`servo usage`](/reference/commands/usage/) shows `-`.
 - A refused block names the key and tells you how to write it:
 
 ```text
@@ -237,6 +249,46 @@ Hint: state both rates in USD per million tokens, for example { "input_per_mtok"
 ```
 
 Unknown keys on a provider or model entry are errors naming the key.
+
+### Cache rates
+
+`caching.read_per_mtok` and `caching.write_per_mtok` are what the provider charges for
+input tokens it read from, and wrote to, its [prompt cache](#prompt-caching), in US
+dollars per million tokens. They sit beside `caching.mode` on a provider and under a
+model:
+
+```jsonc
+{
+  "providers": {
+    "openrouter": {
+      "pricing": { "input_per_mtok": 3.0, "output_per_mtok": 15.0 },
+      "caching": { "mode": "markers", "read_per_mtok": 0.3, "write_per_mtok": 3.75 },
+      "models": {
+        "openai/gpt-5": {
+          "pricing": { "input_per_mtok": 1.25, "output_per_mtok": 10.0 },
+          "caching": { "mode": "prefix", "read_per_mtok": 0.125 }
+        }
+      }
+    }
+  }
+}
+```
+
+- Each rate is optional, a finite number of at least 0, and `0` means free. A model's
+  rate wins over its provider's, one rate at a time: the second model above takes its own
+  read rate and, having no write rate of its own, the provider's `3.75`. A negative,
+  non-finite, or non-number rate is refused at load with a message that names the key.
+- They refine whichever price the model has, stated or from the catalog. A rate you
+  state is flat, and it replaces the catalog's cache rate in the base price and in every
+  long-request rate. A rate you leave out is the catalog's when the price is the
+  catalog's, and the input rate when you stated the price.
+- With no price at all, a cache rate prices nothing, and that is not an error.
+- Like `pricing` and `caching.mode`, they are user-only and a project file may not set
+  them, trusted or not.
+- Servo applies them to the tokens a reply reports as read from or written to the cache,
+  and the rest of the input at the input rate; see
+  [Cached tokens](/docs/concepts/budgets/#cached-tokens) for the arithmetic. A provider
+  that reports no cache figures is priced at the input rate throughout.
 
 ## `budgets`
 
@@ -576,7 +628,7 @@ system prompt.
 | `limits.turns` | integer | none | Stop after this many turns that sent a request. At least 1. |
 | `limits.requests` | integer | none | Stop after this many model requests. At least 1. |
 | `limits.tokens` | integer | none | Stop after this many input plus output tokens. At least 1. |
-| `limits.cost` | number | none | Stop after this many US dollars, at the prices in `providers.*.pricing`. Above 0. |
+| `limits.cost` | number | none | Stop after this many US dollars, at the prices in `providers.*.pricing` or, for a model with none, the models.dev catalog's. Above 0. |
 | `predictive_stopping` | boolean | `true` | Refuse a request whose estimated input alone would cross `tokens` or `cost`. |
 
 ```jsonc

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    CommandLevel, HostPort, NetworkMode, NetworkPolicy, Pricing, ReasoningEffort,
+    CacheRates, CommandLevel, HostPort, NetworkMode, NetworkPolicy, Pricing, ReasoningEffort,
     SubmitWhileRunning, TranscriptVerbosity,
 };
 
@@ -142,6 +142,12 @@ fn extract_providers(
             &field("caching"),
             &format!("providers.{name}"),
         )?;
+        let cache_rates = extract_cache_rates(
+            value.get("caching"),
+            origins,
+            &field("caching"),
+            &format!("providers.{name}"),
+        )?;
         result.insert(
             name.clone(),
             ProviderConfig {
@@ -153,6 +159,7 @@ fn extract_providers(
                 headers,
                 capabilities,
                 pricing,
+                cache_rates,
                 models,
                 caching,
             },
@@ -191,6 +198,54 @@ fn extract_caching(
                 "use one of: {}",
                 CacheMode::ALL.map(CacheMode::as_str).join(", ")
             ),
+        )
+    })
+}
+
+/// What a refused cache rate points at, so the fix is a paste away.
+const CACHE_RATES_HINT: &str = "state a cache rate in USD per million tokens, for example \
+    { \"read_per_mtok\": 0.125, \"write_per_mtok\": 1.5 }; either may be left out, and 0 is a \
+    valid rate for a free cache";
+
+/// A `caching` block's `read_per_mtok` and `write_per_mtok`, each optional: a rate
+/// left out is not stated, so the model's other price source decides it. `owner`
+/// names the provider or model the block sits under, for the message.
+fn extract_cache_rates(
+    value: Option<&Value>,
+    origins: &Origins,
+    path: &KeyPath,
+    owner: &str,
+) -> Result<CacheRates, ConfigError> {
+    let Some(block) = value.and_then(Value::as_object) else {
+        return Ok(CacheRates::default());
+    };
+    let rate = |field: &str| -> Result<Option<f64>, ConfigError> {
+        let field_path = append(path, field);
+        match block.get(field) {
+            None => Ok(None),
+            Some(value) => value.as_f64().map(Some).ok_or_else(|| {
+                wrong_type(
+                    origins,
+                    &field_path,
+                    &format!("{owner}.caching.{field}"),
+                    "a non-negative number",
+                )
+            }),
+        }
+    };
+    let read = rate("read_per_mtok")?;
+    let write = rate("write_per_mtok")?;
+    CacheRates::per_mtok(read, write).map_err(|error| {
+        let field = if error.rate() == "cache read" {
+            "read_per_mtok"
+        } else {
+            "write_per_mtok"
+        };
+        located(
+            origins,
+            &append(path, field),
+            format!("{owner}.caching.{field} is invalid: {error}"),
+            CACHE_RATES_HINT,
         )
     })
 }
@@ -339,6 +394,16 @@ fn extract_models(
             &append(&model_path, "caching"),
             &format!("providers.{provider}.models.{id}"),
         )?;
+        // Built from the id as one segment, as the price's is: see above.
+        let mut caching_path = path.clone();
+        caching_path.push(id.clone());
+        caching_path.push("caching".to_owned());
+        let cache_rates = extract_cache_rates(
+            profile.get("caching"),
+            origins,
+            &caching_path,
+            &format!("providers.{provider}.models.{id}"),
+        )?;
         result.insert(
             id.clone(),
             ModelProfile {
@@ -346,6 +411,7 @@ fn extract_models(
                 capabilities,
                 context_window,
                 pricing,
+                cache_rates,
                 caching,
             },
         );

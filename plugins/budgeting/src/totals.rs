@@ -28,7 +28,7 @@ pub(crate) struct Totals {
 }
 
 impl Totals {
-    /// What a session's log says it used, at the prices the config states today.
+    /// What a session's log says it used, at the prices in force today.
     ///
     /// A request on a model with no price adds its tokens and nothing to the cost.
     pub(crate) fn from_ledger(ledger: &Ledger, prices: &PriceTable) -> Self {
@@ -38,7 +38,7 @@ impl Totals {
             totals.requests += 1;
             turns.insert(&record.turn_id);
             if let Some(usage) = record.usage {
-                totals.add_reply(usage, prices.get(&record.provider, &record.model));
+                totals.add_reply(usage, prices.get(&record.provider, &record.model).as_ref());
             }
         }
         totals.turns = turns.len() as u64;
@@ -52,7 +52,10 @@ impl Totals {
     }
 
     /// A reply came back with `usage`, from a model priced at `price` or not at all.
-    pub(crate) fn add_reply(&mut self, usage: Usage, price: Option<Pricing>) {
+    ///
+    /// `tokens` counts input plus output once: the cached and written tokens are
+    /// parts of the input, so only the cost tells them apart.
+    pub(crate) fn add_reply(&mut self, usage: Usage, price: Option<&Pricing>) {
         self.tokens = self
             .tokens
             .saturating_add(usage.input_tokens)
@@ -108,7 +111,7 @@ impl Totals {
         &self,
         limits: &Limits,
         next_input_tokens: u64,
-        price: Option<Pricing>,
+        price: Option<&Pricing>,
     ) -> Option<String> {
         let tokens = limits.tokens.and_then(|limit| {
             let after = self.tokens.saturating_add(next_input_tokens);
@@ -223,7 +226,10 @@ pub(crate) fn scaled(estimate: u64, ratio: f64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use servo_agent_sdk::protocol::{Message, ToolDefinition};
+    use servo_agent_sdk::{PriceCatalog, Rates, Tier};
 
     use super::*;
     use crate::ledger::RequestRecord;
@@ -357,11 +363,115 @@ mod tests {
     #[test]
     fn a_live_reply_adds_tokens_and_priced_cost() {
         let mut totals = Totals::default();
-        totals.add_reply(usage(2_000_000, 100_000), Pricing::per_mtok(1.0, 10.0).ok());
+        totals.add_reply(
+            usage(2_000_000, 100_000),
+            Pricing::per_mtok(1.0, 10.0).ok().as_ref(),
+        );
         totals.add_reply(usage(10, 5), None);
 
         assert_eq!(totals.tokens, 2_100_015);
         assert_eq!(totals.cost_units, cost::from_usd(3.0));
+    }
+
+    /// `input_tokens` already holds the cached tokens, so `tokens` must not count
+    /// them again, while the cost prices them at the cache read rate.
+    #[test]
+    fn a_live_reply_counts_its_cached_tokens_once_in_tokens_and_at_the_cache_rate_in_cost() {
+        let price = Pricing::new(Rates::per_mtok(1.0, 10.0, Some(0.1), None).unwrap());
+        let mut totals = Totals::default();
+
+        totals.add_reply(
+            Usage {
+                cached_tokens: Some(1_500_000),
+                ..usage(2_000_000, 100_000)
+            },
+            Some(&price),
+        );
+
+        assert_eq!(totals.tokens, 2_100_000);
+        // 0.5M fresh at $1, 1.5M cached at $0.10, 0.1M out at $10.
+        assert_eq!(totals.cost_units, cost::from_usd(1.65));
+    }
+
+    /// A catalog entry for `openai/gpt-5`, the only thing that prices it.
+    fn catalog_pricing(price: Pricing) -> PriceTable {
+        PriceTable::new().with_catalog(PriceCatalog::new(BTreeMap::from([(
+            "openai".to_owned(),
+            BTreeMap::from([("gpt-5".to_owned(), price)]),
+        )])))
+    }
+
+    #[test]
+    fn a_request_on_a_model_only_the_catalog_prices_is_counted_toward_the_cost() {
+        let catalog = catalog_pricing(Pricing::per_mtok(1.0, 10.0).unwrap());
+        let ledger = Ledger {
+            requests: vec![record(
+                "turn_1",
+                "req_1",
+                "gpt-5",
+                Some(usage(1_000_000, 100_000)),
+            )],
+        };
+
+        let totals = Totals::from_ledger(&ledger, &catalog);
+
+        // $1.00 in and $1.00 out, from a table that states no price of its own.
+        assert_eq!(totals.cost_units, cost::from_usd(2.0));
+    }
+
+    #[test]
+    fn a_price_the_config_states_beats_the_catalogs_in_the_totals() {
+        let catalog = catalog_pricing(Pricing::per_mtok(1.0, 10.0).unwrap()).with_model(
+            "openai",
+            "gpt-5",
+            Pricing::per_mtok(0.5, 0.0).unwrap(),
+        );
+        let ledger = Ledger {
+            requests: vec![record(
+                "turn_1",
+                "req_1",
+                "gpt-5",
+                Some(usage(1_000_000, 100_000)),
+            )],
+        };
+
+        let totals = Totals::from_ledger(&ledger, &catalog);
+
+        assert_eq!(totals.cost_units, cost::from_usd(0.5), "no catalog output");
+    }
+
+    #[test]
+    fn a_request_past_a_catalog_tier_is_priced_at_the_tier_and_one_below_it_is_not() {
+        let tiered = Pricing::per_mtok(1.0, 10.0).unwrap().with_tiers([Tier {
+            over_input_tokens: 200_000,
+            rates: Rates::per_mtok(2.0, 15.0, None, None).unwrap(),
+        }]);
+        let ledger = Ledger {
+            requests: vec![
+                record("turn_1", "req_1", "gpt-5", Some(usage(200_000, 10_000))),
+                record("turn_1", "req_2", "gpt-5", Some(usage(200_001, 10_000))),
+            ],
+        };
+
+        let totals = Totals::from_ledger(&ledger, &catalog_pricing(tiered));
+
+        // $0.20 + $0.10 at the base, then $0.400002 + $0.15 at the tier.
+        assert_eq!(totals.cost_units, 850_002_000_000);
+    }
+
+    #[test]
+    fn a_cost_projection_is_priced_at_the_tier_the_input_falls_in() {
+        let tiered = Pricing::per_mtok(1.0, 10.0).unwrap().with_tiers([Tier {
+            over_input_tokens: 200_000,
+            rates: Rates::per_mtok(2.0, 15.0, None, None).unwrap(),
+        }]);
+        let capped = limits(None, None, None, Some(0.5));
+        let used = Totals::default();
+
+        // 250,000 in at the tier's $2 is exactly $0.50; at the base $1 it would be
+        // $0.25 and a hundred thousand more tokens would still fit.
+        assert_eq!(used.would_exceed(&capped, 250_000, Some(&tiered)), None);
+        assert!(used.would_exceed(&capped, 250_001, Some(&tiered)).is_some());
     }
 
     #[test]
@@ -600,11 +710,12 @@ mod tests {
 
         // 130,000 input tokens at $10 per million is $1.30: $3.20 in all.
         assert_eq!(
-            used.would_exceed(&capped, 130_000, price).as_deref(),
+            used.would_exceed(&capped, 130_000, price.as_ref())
+                .as_deref(),
             Some("budget reached: the next request would bring cost to about $3.20 of $2.00")
         );
         assert_eq!(
-            used.would_exceed(&capped, 10_000, price),
+            used.would_exceed(&capped, 10_000, price.as_ref()),
             None,
             "$2.00 exactly fits"
         );
@@ -618,9 +729,13 @@ mod tests {
         let capped = limits(None, None, None, Some(0.000_001));
         let used = Totals::default();
 
-        assert_eq!(used.would_exceed(&capped, 1_000_000, cheapest), None);
+        assert_eq!(
+            used.would_exceed(&capped, 1_000_000, cheapest.as_ref()),
+            None
+        );
         assert!(
-            used.would_exceed(&capped, 1_000_001, cheapest).is_some(),
+            used.would_exceed(&capped, 1_000_001, cheapest.as_ref())
+                .is_some(),
             "one token, one unit, over"
         );
     }
@@ -631,29 +746,34 @@ mod tests {
         let capped = limits(None, None, None, Some(1.0));
         let mut used = Totals::default();
         for _ in 0..9 {
-            used.add_reply(usage(100_000, 0), price);
+            used.add_reply(usage(100_000, 0), price.as_ref());
         }
 
-        assert_eq!(used.would_exceed(&capped, 100_000, price), None);
-        assert!(used.would_exceed(&capped, 100_001, price).is_some());
+        assert_eq!(used.would_exceed(&capped, 100_000, price.as_ref()), None);
+        assert!(
+            used.would_exceed(&capped, 100_001, price.as_ref())
+                .is_some()
+        );
     }
 
     #[test]
     fn the_largest_counts_at_the_largest_price_saturate_the_cost_and_reach_any_limit() {
-        let top = Pricing {
+        let top = Pricing::new(Rates {
             input_micros_per_mtok: u64::MAX,
             output_micros_per_mtok: u64::MAX,
-        };
+            cache_read_micros_per_mtok: None,
+            cache_write_micros_per_mtok: None,
+        });
         let mut used = Totals::default();
-        used.add_reply(usage(u64::MAX, u64::MAX), Some(top));
-        used.add_reply(usage(u64::MAX, u64::MAX), Some(top));
+        used.add_reply(usage(u64::MAX, u64::MAX), Some(&top));
+        used.add_reply(usage(u64::MAX, u64::MAX), Some(&top));
         let capped = limits(None, None, None, Some(1e20));
 
         assert_eq!(used.cost_units, u128::MAX, "saturated, not wrapped");
         assert!(used.reached(&capped, true).is_some());
         assert!(
             Totals::default()
-                .would_exceed(&capped, u64::MAX, Some(top))
+                .would_exceed(&capped, u64::MAX, Some(&top))
                 .is_some()
         );
     }
@@ -681,10 +801,13 @@ mod tests {
         let both = limits(None, None, Some(100), Some(2.0));
 
         let reason = used
-            .would_exceed(&both, 50, price)
+            .would_exceed(&both, 50, price.as_ref())
             .expect("both would be crossed");
         assert!(reason.contains("tokens"), "{reason}");
-        assert_eq!(used.would_exceed(&Limits::default(), u64::MAX, price), None);
+        assert_eq!(
+            used.would_exceed(&Limits::default(), u64::MAX, price.as_ref()),
+            None
+        );
     }
 
     #[test]
