@@ -7,6 +7,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-19
+
+### Added
+
+- Give every session its own git worktree. `servo run --worktree[=<name>]` runs
+  a task in a new worktree on a new `servo/<name>` branch, and `/worktree` and
+  `/branch` report, create, list, remove, and switch checkouts from the terminal.
+  Set `worktree.auto: true` to give each new top-level session a worktree when its
+  first prompt is sent, and `servo run --no-worktree` opts a run out. A worktree
+  takes the trust decision of the checkout it came from, and resuming a session
+  reopens it in its worktree. `servo session ls` has a `BRANCH` column. Worktrees
+  go under `worktree.root` (default `~/.servo/worktrees`); `worktree.default_prefix`
+  sets the path segment a drawn name gets.
+- Cap what a session may use. Under `budgeting.limits`, set any of `turns`,
+  `requests`, `tokens`, or `cost` (US dollars), and a session stops at whichever
+  it reaches first. The count covers the whole session, so resuming never resets
+  it. A stopped `servo run` exits `4` and says which limit was reached. Nothing is
+  capped until you set a limit; set `budgeting.disabled: true` to remove the plugin.
+- Report what sessions used. `servo usage` adds up turns, requests, tokens, cache
+  reads and writes, cache hit rate, and cost by UTC day and model, for every
+  stored session, one session (`--session`), or since a date (`--since`), as a
+  table or `--json`.
+- Price models automatically. A model with no `pricing` in your config is priced
+  from the [models.dev](https://models.dev) catalog, including its cache rates and
+  the higher rates some models charge for long requests, so a `cost` limit binds
+  without you stating a price. `pricing` (`input_per_mtok`, `output_per_mtok`) can
+  be set on a provider or a model and replaces the catalog's price entirely, and
+  `caching.read_per_mtok` and `caching.write_per_mtok` set the cache rates.
+  `SERVO_MODELS_DEV_URL` now also governs the price fetch.
+- Mention files with `@`. Typing `@` opens a list of the project's files, and each
+  file you name is read when you send the line and goes to the model with your
+  words. A path with spaces is written `@"my notes.txt"`.
+- Run a shell command yourself. A line that starts with `!` runs through the
+  session's executor, under the same sandbox, without a model turn, and the model
+  reads the command and its output with your next message.
+- Write a prompt in your editor with `Ctrl+E` (`$VISUAL`, else `$EDITOR`).
+- Large pastes show as one `[Pasted N lines]` placeholder and are sent whole.
+  Pasted text is never a command, a shell line, or a mention.
+- Copy a reply with `/copy` (`/copy 2` for the one before). It copies the Markdown
+  the model wrote, through `pbcopy`, `wl-copy`, `xclip`, or an OSC 52 escape over
+  `ssh`.
+- `/clear` is an alias of `/new`. The transcript of the new session names the one
+  you left and how to resume it.
+- Change the terminal's keys. `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json`)
+  moves any action that is not fixed, and `/keybinds [filter]` opens a screen that
+  lists every key, searches them, rebinds one, and writes the file for you with no
+  restart.
+
+### Changed
+
+- While an approval question is up, every transcript scroll key scrolls the
+  transcript, not only `PageUp`, `PageDown`, `Home`, and `End`.
+- A modified `Enter` that nothing is bound to, such as `Ctrl+Shift+Enter`, does
+  nothing instead of sending the line or inserting a newline.
+- `End` moves to the end of the line in the prompt, and `Ctrl+E` now opens your
+  editor instead.
+- The completion list serves commands, skills, and files, with its sources named on
+  its top edge.
+- The sandbox lets commands read the Servo home's `cache` but not write it.
+
 ## [0.7.0] - 2026-12-18
 
 ### Added
@@ -429,7 +489,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/brandonburrus/servo/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/brandonburrus/servo/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/brandonburrus/servo/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/brandonburrus/servo/compare/v0.4.1...v0.5.0

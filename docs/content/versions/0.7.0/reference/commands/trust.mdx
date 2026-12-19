@@ -1,0 +1,82 @@
+---
+title: servo trust
+description: "Inspect, grant, and revoke project trust for the current repository root."
+order: 50
+---
+
+`servo trust` manages the user trust decision for the current project. Trust is
+keyed by the canonical local project root (symlinks resolved, nearest ancestor
+with `.git`, or the canonical working directory outside a repository) and stored
+outside config in `$SERVO_HOME/trust.json` (`~/.servo/trust.json` when
+`SERVO_HOME` is unset).
+
+## Synopsis
+
+```text
+servo trust [status [--json] | grant | revoke]
+```
+
+Without a subcommand it prints status, the same as `servo trust status`.
+
+## `servo trust status [--json]`
+
+Prints the canonical project root and whether it is trusted:
+
+```text
+Project: /path/to/project
+Trusted: yes
+```
+
+`--json` prints one object: `{"root":"/path/to/project","trusted":true}`.
+
+## `servo trust grant`
+
+Records the current project root in the trust store and prints
+`Trusted /path/to/project.`; granting an already trusted root says so and still
+exits 0. Trusting a project lets its `.servo.json` set plugin/built-in entries. Security-owned keys (provider endpoints and credentials, sandbox,
+telemetry, logging, `bash.env_strip`, host-owned plugin controls, `experimental`,
+and `trust.*`) remain user-only even for a trusted project.
+
+The store is versioned JSON (`version: 1`, sorted `trusted_roots`) and is
+written atomically with owner-only permissions. A missing store trusts nothing.
+A corrupt or unknown-version store is reported only when trust is consulted, for
+a headless project with gated config keys or before the TUI asks its startup
+trust question.
+
+## `servo trust revoke`
+
+Removes the current project root from the store. Revoking a root that was not
+trusted says so and exits 0.
+
+## Prompts and denial
+
+Headless runs (`servo run`) never prompt: an untrusted project whose config sets
+gated keys exits 2 with an error naming the root and keys and a hint to run
+`servo trust grant`. Bare `servo` asks inside the TUI before opening a session:
+a question box replaces the prompt field and offers `Trust` and `Decline`
+(`j`/`k` or the arrow keys move, Enter or Space chooses, and Esc or Ctrl-C
+declines). It asks for any untrusted project workspace (a repository or a
+directory with project config), even when the config sets no gated keys.
+Accepting records the root and loads the project's config. Declining follows the
+user-only `trust.deny_behavior`:
+
+- `quit` (default): exit without starting a session.
+- `no_config`: start with every layer of the untrusted project's config skipped
+  and a visible notice naming its keys.
+
+A child session inherits the parent surface's policy and never prompts on its
+own. Security-key violations remain hard errors regardless of trust or deny
+behavior.
+
+## Agent access
+
+`servo trust` changes a person's trust decision, so it is hidden from the root
+help and refused under a bash tool call (`SERVO_BASH`). `SERVO_BASH` is an
+implicit guardrail, not a security boundary; the real boundary is ownership and
+permissions on the trust store.
+
+## Related
+
+- [Configuration and trust](/docs/concepts/configuration-and-trust/)
+- [config.json reference](/reference/configuration/config-json/)
+- [servo secret](/reference/commands/secret/)

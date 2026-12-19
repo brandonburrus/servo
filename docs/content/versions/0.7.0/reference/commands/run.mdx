@@ -1,0 +1,124 @@
+---
+title: servo run
+description: "Run one task headlessly, with flags, streams, exit codes, and JSON event output."
+order: 10
+---
+
+`servo run` sends one task to the model, lets the turn finish, prints the
+answer, and exits. Use it for scripts, pipelines, or any task that has no person
+watching a terminal.
+
+## Synopsis
+
+```text
+servo run <task|-> [options]
+```
+
+`<task>` is the text you want carried out. `-` reads the task from standard
+input.
+
+## Examples
+
+```sh
+servo run "explain the failing test"
+printf 'summarize this repo' | servo run -
+servo run --attach error.png "what does this error mean?"
+servo run --attach spec.pdf --attach diagram.png "does the diagram match the spec?"
+```
+
+## Options
+
+| Flag | Meaning |
+|---|---|
+| `--json` | Write every event to stdout as one JSON line per event. |
+| `--no-stream` | Request the reply whole instead of streaming deltas. The answer prints when the turn ends. |
+| `--bash-verbosity LEVEL` | Command block detail: `description`, `command`, or `output`. Overrides `tui.bash_verbosity` for this run. |
+| `-q`, `--quiet` | Keep the command block, drop its output and progress. |
+| `--attach <path>` | Send a file with the task: a PNG, JPEG, GIF, or WebP image, or a PDF. Repeat the flag for more than one; the model reads them in the order given, ahead of the task. See [Attach files](#attach-files). |
+| `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
+| `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level it declares. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
+| `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session a person started in this directory, never one a plugin spawned. |
+| `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. |
+
+## Attach files
+
+`--attach <path>` puts a file in front of the model along with the task. Servo
+reads the file's first bytes to decide what it is, so the name does not matter:
+a PDF called `photo.png` is sent as a PDF, and a text file called `scan.pdf` is
+refused. Each file can be at most 32 MiB, and your endpoint may enforce a lower
+limit of its own.
+
+A file is checked before the run starts. A path that is missing, is not a regular
+file, cannot be read, is empty, is too large, or is not one of the five kinds ends
+the run with exit code `2`, a line saying why, and no session. So does a kind that
+your config declares the model does not take; see
+[`capabilities.parts`](/reference/configuration/config-json/#attachments).
+
+The session keeps a copy of each file, so `--resume` sends it again with every
+later turn, and a [fork](/reference/commands/session/) keeps its own copy. Servo
+removes secrets from the text of a message, not from a file: a key shown in a
+screenshot, or written in a PDF, is sent as it is.
+
+## Refused commands
+
+A headless run never waits for approval. When a command fails and the sandbox
+refused something, stderr shows `warning: sandbox denied: …` and then whether the
+command is rerun; `-q` keeps the warning and drops the second line, and `--json`
+reports both as events instead. With
+`never`, the command is not rerun. With `always`, it is rerun once with the
+narrow grant when one exists, and never unsandboxed. The log records
+`approval.requested` and `approval.resolved` either way. `--approve always` is
+refused inside a `bash` tool call. See
+[Sandboxing](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command).
+
+## Resuming a killed run
+
+`servo run --resume` first stops any command the killed run left running, and
+says so on stderr: `warning: a command from the interrupted turn was still
+running (pid N) and was stopped`. When the killed run was waiting on a child
+session, the resume also stops what that child, and any session below it, left
+running, and names the session: `warning: a command left by session <id> was
+still running (pid N) and was stopped`. A command that cannot be confirmed
+stopped warns instead and gives the reason. A session that another process holds
+open, or that cannot be opened or read, gets a `warning:` line of its own. The
+child then lists as `interrupted` in `servo session ls`.
+
+## Streams and exit codes
+
+Without `--json`, the answer goes to stdout and progress (command blocks,
+warnings, retries) goes to stderr. With `--json`, stdout is an event log and the
+plain answer stream stays empty. `model.error` and `command.reaped` also print a
+human line on stderr in JSON mode so a failure or a reaped command is not hidden
+inside the log, while stdout remains parseable JSONL.
+
+| Exit | Meaning |
+|---|---|
+| `0` | The turn completed. |
+| `1` | A model or tool failure. |
+| `2` | Usage or configuration problem. |
+| `3` | Interrupted (`Ctrl-C`). |
+
+## Event JSON lines
+
+Every line is an `Event`: optional `seq` and `ts` (present only for committed
+events), plus a tagged payload with `"type"`:
+
+```json
+{"seq":4,"ts":"2026-12-15T12:00:00.000Z","type":"tool.started","call_id":"call_1","description":"Run the test suite","command":"./scripts/test.sh","timeout_s":120}
+{"type":"model.delta","req_id":"req_2","text":"The test"}
+{"seq":7,"ts":"2026-12-15T12:00:02.000Z","type":"turn.finished","turn_id":"turn_1","reason":"completed"}
+```
+
+Committed events have gap-free `seq` starting at 1 and are written to
+`events.jsonl`. Transient events (`model.delta` and `tool.output`) exist only on
+the live stream and carry neither `seq` nor `ts`. `model.delta` has
+`req_id` plus whichever of `reasoning`, `text`, or `tool_call_delta` the delta
+carries. The complete vocabulary is on the [Servo Events
+reference](/reference/servo-events/).
+
+## Related
+
+- [servo command](/reference/commands/)
+- [Sandboxing](/docs/concepts/sandboxing/)
+- [servo session](/reference/commands/session/)
+- [Configuration reference](/reference/configuration/)
