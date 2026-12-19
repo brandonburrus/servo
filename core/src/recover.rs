@@ -465,6 +465,13 @@ fn close_shells(
 
     for (index, (shell_id, command)) in open.iter().enumerate() {
         let (closing, waiting, hosting) = {
+            // What the log itself says is open names who was hosting, and what the
+            // turn's repair has closed since only says what is left to close: a
+            // command the turn's repair settled was still hosting when the process
+            // died, and the sessions below it were still running.
+            let logged = Settled {
+                payloads: payloads(events).collect(),
+            };
             let settled = Settled {
                 payloads: payloads(events).chain(&recovery.repair).collect(),
             };
@@ -477,13 +484,15 @@ fn close_shells(
                         call_id: Some(call_id),
                         invocation_id,
                         ..
-                    } if call_id == *shell_id && !settled.invocation(invocation_id) => {
+                    } if call_id == *shell_id && !logged.invocation(invocation_id) => {
                         hosting = true;
-                        closing.push(EventPayload::CommandFinished {
-                            invocation_id: invocation_id.clone(),
-                            exit_code: 1,
-                            duration_ms: 0,
-                        });
+                        if !settled.invocation(invocation_id) {
+                            closing.push(EventPayload::CommandFinished {
+                                invocation_id: invocation_id.clone(),
+                                exit_code: 1,
+                                duration_ms: 0,
+                            });
+                        }
                     }
                     EventPayload::ApprovalRequested {
                         approval_id,
@@ -2072,6 +2081,40 @@ mod tests {
             ),
             "the invocation it hosted is closed first"
         );
+    }
+
+    /// After a finished turn the turn's own repair already closes the plugin command
+    /// the person's command was hosting, which says nothing about whether the
+    /// sessions below it were still running: the log did, and the command is
+    /// still named as the one that waited on them, with the invocation closed once.
+    #[test]
+    fn a_hosting_command_still_names_the_sessions_below_when_the_turn_repair_closed_its_invocation()
+    {
+        let events = vec![
+            committed(1, created()),
+            committed(2, started("turn_2")),
+            committed(3, finished("turn_2", TurnReason::Completed)),
+            committed(4, shell_started("shell_5", "make")),
+            committed(5, invoked(Some("shell_5"), "inv_1")),
+        ];
+        let recovery = recovery_with(&events, Some(Leftover::Ended), &[left_stopped("c1")]);
+        let closed = recovery
+            .repair
+            .iter()
+            .filter(|payload| {
+                matches!(payload, EventPayload::CommandFinished { invocation_id, .. } if invocation_id.as_str() == "inv_1")
+            })
+            .count();
+        assert_eq!(closed, 1, "{:?}", recovery.repair);
+        let said = recovery
+            .repair
+            .iter()
+            .find_map(|payload| match payload {
+                EventPayload::ShellFinished { output_inline, .. } => Some(output_inline.clone()),
+                _ => None,
+            })
+            .expect("a result for the command");
+        assert!(said.contains("waiting on session c1"), "{said}");
     }
 
     /// A command that hosted nothing cannot have been waiting on a child, so the
