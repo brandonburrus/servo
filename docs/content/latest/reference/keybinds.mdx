@@ -10,7 +10,7 @@ The terminal interface uses different keys depending on what has focus: the prom
 
 | Key | Action |
 |---|---|
-| `Enter` | Submit the prompt. While a turn runs, steer the line into that turn, or queue it for the next one if `tui.submit_while_running` is `"queue"`. If the completion list is open, accept the selected row instead. A line you typed that starts with `!` runs as a shell command instead of reaching the model, and the status row says `Enter Run`. |
+| `Enter` | Submit the prompt. While a turn runs, steer the line into that turn, or queue it for the next one if `tui.submit_while_running` is `"queue"`. If the completion list is open, accept the selected row instead. A line you typed that starts with `!` runs as a shell command instead of reaching the model, and the status row says `Enter Run`. If a large paste is part of that command, the first `Enter` shows the paste in full and the second runs it. |
 | `Ctrl+Enter` | Submit the prompt without accepting a selected row. While a turn runs, do the other of steering and queueing than `Enter` does. Only terminals that report the modifier can tell it from `Enter`. |
 | `Alt+Enter` | The same alternate submit, for terminals that cannot send `Ctrl+Enter` (it arrives as a plain `Enter`). On macOS, `Option+Enter`. The status row names whichever key your terminal can send. |
 | `Shift+Enter` | Insert a newline. |

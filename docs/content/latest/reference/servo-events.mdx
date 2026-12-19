@@ -148,7 +148,7 @@ The default `core.identity` view builds the next request in log order:
 | `user.message` | `{role:"user", content}`; a steered message reads the same, at the place it sits in the log |
 | `model.response` | `{role:"assistant", content: text, reasoning?, tool_calls}` |
 | `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`; a vetoed call reads `denied by <plugin>: <reason>` |
-| `shell.finished` | `{role:"user", content}` at the place the event sits in the log, with the event's `msg_id`: `<shell command="…">`, the result header and `output_inline` as a `tool.finished` writes them, then `</shell>`. A person's command has no call to answer, so it is a user message and not a tool result. |
+| `shell.finished` | `{role:"user", content}` at the place the event sits in the log, with the event's `msg_id`: `<shell command="…">`, the result header and `output_inline` as a `tool.finished` writes them, then `</shell>`. A `<shell` or `</shell` in the output is turned into text that is not a tag, in any letter case, so output cannot close the block. A person's command has no call to answer, so it is a user message and not a tool result. |
 | `shell.started` | Nothing; only the end of a command is a message |
 | `approval.requested`, `approval.resolved` | Nothing; the call's result carries what the model is told |
 | `command.invoked`, `command.finished` | Nothing; an invocation is a record, not a message |
