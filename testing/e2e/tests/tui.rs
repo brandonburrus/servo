@@ -710,6 +710,14 @@ fn alternate_key() -> String {
     )
 }
 
+/// Wait until the turn or command in flight has ended. The status row offers the
+/// queue key only while one runs, and the hints `SETTLED` names are there throughout,
+/// so a test that types or leaves straight after a reply would otherwise land on a
+/// turn that is still finishing.
+fn finished(surface: &mut Surface) {
+    surface.wait_until_gone(&alternate_key());
+}
+
 /// A reply that asks for one command.
 fn running(command: &str) -> Reply {
     Reply {
@@ -3294,7 +3302,7 @@ fn a_pasted_path_is_a_turn_and_a_large_paste_is_sent_whole() {
     );
     surface.type_at("\r");
     surface.wait_for("path received");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
 
     let rows: Vec<String> = (1..=50).map(|n| format!("row {n}")).collect();
     surface.type_at(&pasted(&rows.join("\r\n")));
@@ -3305,7 +3313,7 @@ fn a_pasted_path_is_a_turn_and_a_large_paste_is_sent_whole() {
     );
     surface.type_at("\r");
     surface.wait_for("rows received");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     let requests = mock.requests();
@@ -3375,7 +3383,7 @@ fn a_mention_sends_the_file_after_the_line_and_a_missing_one_is_said() {
     .expect("a file");
     let mock = Mock::start(vec![
         saying("the entrypoint prints"),
-        saying("no such file"),
+        saying("the second answer"),
     ]);
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_for(SETTLED);
@@ -3387,12 +3395,12 @@ fn a_mention_sends_the_file_after_the_line_and_a_missing_one_is_said() {
     surface.type_at("please\r");
     surface.wait_for("the entrypoint prints");
     surface.wait_for("File · src/main.rs, 1 line");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
 
     surface.type_at("and @missing.txt\r");
-    surface.wait_for("no such file");
+    surface.wait_for("the second answer");
     surface.wait_for("`@missing.txt` was sent as typed");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
 
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     let requests = mock.requests();
@@ -3425,7 +3433,7 @@ fn clear_starts_over_and_names_the_session_it_leaves() {
     surface.wait_for(SETTLED);
     surface.type_at("first question\r");
     surface.wait_for("the first answer");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
 
     surface.type_at("/clear\r");
     surface.wait_for("The previous session is");
@@ -3491,10 +3499,10 @@ fn copy_pipes_the_reply_as_it_was_written_to_the_clipboard_tool() {
     surface.wait_for(SETTLED);
     surface.type_at("what now\r");
     surface.wait_for("run cargo test first");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
     surface.type_at("and then\r");
     surface.wait_for("a later answer");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
 
     surface.type_at("/copy 2\r");
     surface.wait_for(&format!("with {tool}."));
@@ -3539,7 +3547,7 @@ fn copy_asks_the_terminal_over_ssh() {
     surface.wait_for(SETTLED);
     surface.type_at("greet\r");
     surface.wait_for("hello");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
 
     surface.type_at("/copy\r");
     surface.wait_for("Asked the terminal to copy the reply, 5 characters");
@@ -3570,18 +3578,18 @@ fn a_bang_line_runs_a_command_without_a_turn_and_the_model_reads_it_next() {
     surface.wait_for("output");
     // Done when its mark says so: Ctrl+C is a stop key while a command runs.
     surface.wait_for("\u{2713}");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
     assert_eq!(mock.received(), 0, "a command is not a turn");
 
     surface.type_at("!sleep 30\r");
     surface.wait_for("$ sleep 30");
     surface.type_at("\u{3}");
     surface.wait_for("\u{25a0}");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
 
     surface.type_at("what did that print\r");
     surface.wait_for("the command printed output");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 
     let requests = mock.requests();
@@ -3728,7 +3736,7 @@ fn a_command_before_the_first_prompt_runs_in_the_worktree_the_prompt_goes_to() {
     surface.wait_for(SETTLED);
     surface.type_at("!pwd\r");
     surface.wait_for("\u{2713}");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
     let made = worktrees_of(&home);
     assert_eq!(made.len(), 1, "the command settled the placement: {made:?}");
     assert_eq!(mock.received(), 0, "a command is not a model request");
@@ -3753,7 +3761,7 @@ fn a_session_of_only_commands_exits_cleanly_and_is_named_when_cleared() {
     surface.wait_for("donenow");
     // Finished, not just printing: Ctrl+C stops a command that is still running.
     surface.wait_for("\u{2713}");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0, "a command is not a failed turn");
     assert_eq!(mock.received(), 0);
@@ -3763,7 +3771,7 @@ fn a_session_of_only_commands_exits_cleanly_and_is_named_when_cleared() {
     surface.type_at("!printf 'again%s' now\r");
     surface.wait_for("againnow");
     surface.wait_for("\u{2713}");
-    surface.wait_for(SETTLED);
+    finished(&mut surface);
     surface.type_at("/clear\r");
     surface.wait_for("The previous session is");
     surface.type_at("\u{3}");
