@@ -120,12 +120,19 @@ components:
 > **Scope.** This file records the visual system the terminal surfaces ship
 > today. It is additive: product truth lives in [`spec/PRD.md`](PRD.md), the
 > surfaces are specified in [`spec/tech/surfaces.md`](tech/surfaces.md), and
-> neither is restated or overruled here. The tokens are read from
-> [`sdk/src/palette.rs`](../sdk/src/palette.rs) and the drawing from
+> neither is restated or overruled here. The role table and the five built-in
+> themes are read from [`sdk/src/palette.rs`](../sdk/src/palette.rs) and
+> [`sdk/src/palette/themes.rs`](../sdk/src/palette/themes.rs), and the drawing from
 > [`plugins/tui/src/view.rs`](../plugins/tui/src/view.rs),
-> [`plugins/tui/src/markdown.rs`](../plugins/tui/src/markdown.rs) and
-> [`cli/src/sink.rs`](../cli/src/sink.rs); the code theme is
-> [`plugins/tui/src/neonchalk.rs`](../plugins/tui/src/neonchalk.rs). A user theme is `~/.servo/themes/<theme_name>.json` (`$SERVO_HOME/themes/<theme_name>.json` when set), selected by the top-level `theme` stem; keybinding overrides live in `~/.servo/keybinds.json` rather than config.
+> [`plugins/tui/src/markdown.rs`](../plugins/tui/src/markdown.rs),
+> [`plugins/tui/src/highlight.rs`](../plugins/tui/src/highlight.rs) and
+> [`cli/src/sink.rs`](../cli/src/sink.rs). The frontmatter tokens and the tables
+> below are the `dark` and `light` themes; the other built-ins and user themes
+> are described under [Themes](#themes). The theme is the user-only top-level
+> `theme` key, and a user theme is `~/.servo/themes/<name>.json`
+> (`$SERVO_HOME/themes/<name>.json` when set), as
+> [configuration](tech/config.md#themes) specifies and
+> [ADR-0033](adr/0033-themes.md) records.
 
 ## Overview
 
@@ -143,26 +150,33 @@ brightest of the three because it is the one thing you look at while you wait,
 and a reply's frames sit a step quieter.
 
 Colour is spent on jobs, not on decoration: thirteen roles, each named for the
-thing it says. The surface draws on the terminal's own page and leaves it alone
-except for two fills — the turn band and the row under the completion cursor.
+thing it says. The page is the theme's: a theme that paints one draws on it, and a
+theme that does not (or a terminal that cannot take it) leaves the terminal's own
+background showing. Over the page the surface spends two fills, the turn band and
+the row under the completion cursor.
 
 **Key Characteristics:**
 
 - Terminal-native: monospace, one-cell grid, no fonts, no images, no shadows.
-- One role table for every surface, including `servo run`.
+- One role table for every surface, including `servo run`, read from the active theme.
 - Hierarchy from weight, dim, indent and glyphs; there is no size scale.
-- One fill for a turn, one for a selection, and no third.
+- One fill for a turn and one for a selection over the page, and no third.
 - Fallback is designed, not tolerated: 24-bit, then the 16 slots, then attributes.
 - Motion is one 120 ms wedge on a 60 ms tick, and nothing else moves.
 
 ## Colors
 
-Twelve roles, each resolved once per process by
-`Palette::detect` from `COLORTERM` (`truecolor`/`24bit`), `SERVO_THEME=light`,
-and the presence of `NO_COLOR`. Nothing behind a role's back picks a color: a new
+Thirteen roles, each resolved once per process by `Palette::for_terminal` from
+the active theme, `COLORTERM` (`truecolor`/`24bit`) and the presence of
+`NO_COLOR`. The palette reads no theme name: the theme is the user-only top-level
+`theme` key, and `SERVO_THEME` is only that key's environment layer, read by core
+through config. Nothing behind a role's back picks a color: a new
 hue is a new role, and that is a decision.
 
-| Role | Dark | Paper | Says |
+The table is the `dark` and `light` themes. The frontmatter tokens suffixed
+`-paper` are `light`.
+
+| Role | `dark` | `light` | Says |
 |---|---|---|---|
 | `Prose` | `#e8e8e8` | `#201d26` | the model's words, your words, the model's name |
 | `Dim` | `#989898` | `#5f5a66` | a command, a state word, a verb in a hint, the field's border |
@@ -171,19 +185,67 @@ hue is a new role, and that is a decision.
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
 | `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it |
 | `Steer` | `#02a7ff` | `#0d5f8f` | the `→` that starts or steers a turn, the `Steering Messages` dock, odd headings (H1, H3, H5) |
-| `Alert` | `#ff5050` | `#b3261e` | a failure — the `!` of a problem that stopped what was asked |
-| `Warn` | `#e0b050` | `#7d5c0a` | a warning — the `■` of a stopped tool, a retry, the `!` of a problem the surface carried on past |
+| `Alert` | `#ff5050` | `#b3261e` | a failure: the `!` of a problem that stopped what was asked |
+| `Warn` | `#e0b050` | `#7d5c0a` | a warning: the `■` of a stopped tool, a retry, the `!` of a problem the surface carried on past |
 | `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
 | `Band` | `#26222d` | `#f7f1e1` | the fill behind a turn |
 | `Selected` | `#332d3f` | `#efe5cd` | the fill under the completion cursor |
+| `Page` | `#201d26` | `#fdf6e3` | the page the whole surface is drawn on, where the theme paints one |
 
-**Contrast.** Against `#201d26` / `#fdf6e3`: prose 13.55 / 15.39, dim 5.75 / 6.20,
-faint 3.60 / 4.97, accent 7.51 / 5.13, user 8.38 / 5.78, queued 7.12 / 5.46, steer
-6.30 / 6.38, alert 5.15 / 6.06, warn 8.30 / 5.71, heading 6.91 / 5.71. Faint is
-metadata and holds the 3:1 floor rather than the 4.5:1 text floor; prose on the
-band is 12.52 and on the selected row 10.79. The band holds a lower light than
-the page it sits beside by design: it is a grouping hint, so it is the page plus
-a step, not a second surface competing with the words on it.
+**Contrast.** Against the page, `dark` (`#201d26`) / `light` (`#fdf6e3`): prose
+13.55 / 15.39, dim 5.75 / 6.20, faint 3.60 / 4.97, accent 7.51 / 5.13, user 8.38 /
+5.78, queued 7.12 / 5.46, steer 6.30 / 6.38, alert 5.15 / 6.06, warn 8.30 / 5.71,
+heading 6.91 / 5.71. Faint is metadata and holds the 3:1 floor rather than the 4.5:1
+text floor (3.38 / 4.75 on the band). Prose on the band is 12.70 / 14.72 and on the
+selected row 10.79 / 13.25, and dim is 5.40 / 5.93 on the band and 4.58 / 5.34 on
+the selected row. The tests hold each hue to 4.4:1 over the fill it is drawn on, and
+faint to 3:1. The band holds a lower light than the page it sits beside by design:
+it is a grouping hint, so it is the page plus a step (1.07 / 1.05 against it), not a
+second surface competing with the words on it.
+
+### Themes
+
+A theme is a complete table: twelve role tones, fourteen code-group tones (see
+[Markdown](#markdown)), and a page that may be absent. Five are built in, and their
+names are reserved.
+
+| Theme | Page | Prose | What it is |
+|---|---|---|---|
+| `dark` (default) | `#201d26` | `#e8e8e8` | the neonchalk scheme on its own background: the tables in this file |
+| `light` | `#fdf6e3` | `#201d26` | the same roles re-derived for paper, with the code tones scaled down until each clears 4.6:1 |
+| `dark-high-contrast` | `#000000` | `#ffffff` | `dark`'s hues lightened until text holds 7:1 |
+| `light-high-contrast` | `#ffffff` | `#000000` | `light`'s hues darkened until text holds 7:1 |
+| `ansi` | none | the terminal's default ink | no exact tone: every role and code group is one of the terminal's 16 colours |
+
+**High contrast.** In both high-contrast themes every text role holds 7:1 against
+the page, the band and the selected row (the lowest is 7.30 in each), faint holds
+4.5:1 against all three (4.73 and 4.74), and every code group holds 7:1 against the
+page (7.30 and 7.32). Prose is 21.00 against the page. The fills sit a step off it:
+the band `#151515` and the selected row `#2a2a2a` on black, `#f0f0f0` and
+`#d9d9d9` on white.
+
+**Code tones.** `light` clears 4.58:1 against its page
+for every code group. `dark` keeps the editor scheme's hues exactly and is not held
+to a floor: its lowest group is `Special` at 2.72:1.
+
+**`ansi` is the terminal's own scheme.** It asks for a slot for every role and
+code group even on a 24-bit terminal, so the user's terminal scheme decides every
+hue. Its prose and `Normal` code are the terminal's default ink rather than white or
+black, because it does not guess which way round the background is, and it never
+paints a page. Its band is no fill (a turn is marked by its `◆` alone) and its
+selected row is reversed, as on any 16-colour terminal. A theme that asks the
+terminal for every hue has no contrast to promise.
+
+**A user theme extends a built-in.** `$SERVO_HOME/themes/<name>.json` names a
+built-in other than `ansi` in `extends`, then overrides any role tone, code-group
+tone, or the page, all as `#rrggbb`; a tone it does not set is the base's, including
+the base's ink for the 16-colour fallback, so a theme extending `light` keeps
+paper's black prose slot. A role added to the system later reaches every user theme
+through its base without the file changing. There is no contrast check on a user
+theme: the file is the user's and so is the call, and the built-ins' floors above
+are held in tests, not promised for a theme someone wrote. A user file named like a
+built-in is ignored. The file format and errors are in
+[configuration](tech/config.md#themes).
 
 ### Named Rules
 
@@ -192,16 +254,39 @@ Green is your turn and even headings, never a success. Blue is the send control
 and odd headings. Cyan is `$`, the spinner, inline code and a key moved off its
 default, never a command's outcome.
 
-**The Two Fill Rule.** There are two backgrounds in the system: the turn band and
-the selected completion row. A third fill is a design change.
+**The Two Fill Rule.** There are two fills over the page: the turn band and the
+selected completion row. The page itself is the theme's, and optional: `dark`,
+`light` and both high-contrast themes paint one, `ansi` never does, and a user
+theme may. It is painted only where the terminal takes an exact tone, which is
+24-bit colour with colour on. With 16 colours no slot is a page, with `NO_COLOR`
+there is no colour at all, and a written stream such as `servo run` has no cell to
+fill, so in each case the terminal's own background shows. A third fill over the
+page is a design change.
 
 **The Floor Rule.** With 16 colours, roles fall back to the slot they belong to
-(`Prose` → `White`/`Black`, `Accent` → `Cyan`, `User` → `Green`, `Queued` →
-`Yellow`, `Steer` → `LightBlue`, `Alert` → `LightRed`, `Warn` → `LightYellow`,
-`Heading` → `LightGreen`, `Dim` → `Gray`, `Faint` → `DarkGray`).
-Where a slot cannot carry the job at all, a band and a selected row become an
-attribute instead of a different hue. With no colour at all, everything becomes
-an attribute and the glyphs carry the meaning.
+(`Prose` → `White` (`Black` for a theme made for paper, the terminal's default ink
+for `ansi`), `Accent` → `Cyan`, `User` → `Green`, `Queued` → `Yellow`, `Steer` →
+`LightBlue`, `Alert` → `LightRed`, `Warn` → `LightYellow`, `Heading` → `LightGreen`,
+`Dim` → `Gray`, `Faint` → `DarkGray`). The hues keep their names on either
+background, and only the ink flips. Where a slot cannot carry the job at all, a band
+and a selected row become an attribute instead of a different hue, and the page
+paints nothing. A code group falls back the same way, to the slot its hue family has
+in the editor:
+
+| Group | Slot | | Group | Slot |
+|---|---|---|---|---|
+| Keyword (italic) | `Magenta` | | Constant | `LightMagenta` |
+| String | `Red` | | Regex | `Cyan` |
+| Function | `LightBlue` | | Special | `Blue` |
+| Variable | `LightGreen` | | PreProc | `DarkGray` |
+| Comment | `Green` | | Error | `LightRed` |
+| Delimiter | `Gray` | | Title | `LightGreen` |
+| Type | `Cyan` | | Normal | `White`, `Black` on paper, the terminal's default on `ansi` |
+
+The italic keyword is an attribute, so it survives every palette. `ansi` takes this
+path on every terminal, and every other theme takes it when `COLORTERM` does not
+say `truecolor` or `24bit`. With no colour at all, everything becomes an attribute
+and the glyphs carry the meaning.
 
 ## Typography
 
@@ -284,9 +369,10 @@ status row         1       the model, then the keys
 
 ## Elevation & Depth
 
-There is no elevation: the terminal has one plane. Depth is two fills — the turn
-band, which is the turn's own text rows and nothing else, and the selected row in
-the completion list — and it is used for exactly those two jobs. The blank rows
+There is no elevation: the terminal has one plane, painted by the theme when it
+has a page and the terminal's own when it does not. Depth is two fills over it, the
+turn band, which is the turn's own text rows and nothing else, and the selected row
+in the completion list, and it is used for exactly those two jobs. The blank rows
 between blocks are page and never band. Rank elsewhere comes from `DIM` (recede) and `BOLD` (advance) and
 from indent, which caps at twelve cells.
 
@@ -648,8 +734,14 @@ inferred from the words, and the two never trade places.
   spans exactly the inner width and there is never a bar at the box's edge with
   the rows stopping short of it. The box is re-measured on every frame, so a
   resize while it is open repaints at the new width.
-- **The selection is the completion list's**, from the same code: `#332d3f` fill
-  and a bright left edge, plain right edge — one row, not two.
+- **The selection is the completion list's**, from the same code: the active
+  theme's `Selected` fill (`#332d3f` on `dark`) and a bright left edge, plain right
+  edge, one row and not two.
+- **A choice that can be seen is previewed.** A command may ask for a picker that
+  opens on a given row and shows the effect of the row under the cursor each time
+  it moves (`FrontendServices::pick_previewing`). `/theme` is the one that does:
+  the whole screen is restyled as the cursor moves, `Enter` keeps the theme, and
+  `Esc` puts the original back. What the preview changed is the command's to undo.
 - **It never takes the screen.** At most ten rows, and a longer list puts its
   window on the bottom edge as `1–10 of 24` in `FAINT`. The box is drawn over the
   transcript and never over the status row.
@@ -1041,14 +1133,16 @@ inferred from the words, and the two never trade places.
   rule rather than sitting inside it, and is clipped or dropped when it does not
   fit. Blank source lines keep an outlined row; an empty block is just its
   outline, and a terminal narrower than five cells falls back to plain wrapped
-  code. The body uses the author's editor scheme as nvim's tree-sitter captures
-  paint it: `plugins/tui/src/highlight.rs` reads the scopes syntect's grammars
-  produce — `two-face` supplies the extra grammars, including TypeScript and
-  TSX — and classifies each token by meaning rather than by a theme's scope
-  order, adding the few contextual rules the stack does not carry (constructors
-  after `new`, imported versus type names, decorators, embedded expressions and
-  template/regex delimiters). `plugins/tui/src/neonchalk.rs` paints the fourteen
-  resulting groups:
+  code. The body uses the author's editor scheme (neonchalk) as nvim's tree-sitter
+  captures paint it: `plugins/tui/src/highlight.rs` reads the scopes syntect's
+  grammars produce (`two-face` supplies the extra grammars, including TypeScript
+  and TSX) and classifies each token by meaning rather than by a syntect theme's
+  scope order, adding the few contextual rules the stack does not carry
+  (constructors after `new`, imported versus type names, decorators, embedded
+  expressions and template/regex delimiters). Each of the fourteen resulting
+  `Code` groups is painted in the active theme's tone for it
+  (`Palette::code`), from the tables in `sdk/src/palette/themes.rs`. These are
+  the `dark` theme's:
 
 | Group | Colour | | Group | Colour |
 |---|---|---|---|---|
@@ -1063,10 +1157,13 @@ inferred from the words, and the two never trade places.
 The captures put regex bodies on cyan and spend the scheme's violet `#364ded`
 on TypeScript's optional `?` and template-interpolation delimiters, so those
 are the groups' colours here rather than the scheme's own `Regex`/`Special`
-names. Italic keyword survives as a terminal attribute. On paper, each hue's
-luminance is scaled down until it clears 4.6:1 against the page, so a block is
-the same scheme on either background; the dark theme keeps the scheme's hues
-exactly.
+names. Italic keyword survives as a terminal attribute in every palette. `dark`
+keeps the scheme's hues exactly. In `light` each hue's luminance is scaled down
+until it clears 4.6:1 against the page, so a block is the same scheme on either
+background, and the high-contrast tables move the hues until 7:1 holds; those
+tables are in `themes.rs` and are not repeated here. On a terminal with fewer than
+24-bit colours a group goes to its slot instead, as the Floor Rule lists, and in
+`ansi` it always does.
 
 ### `servo run` stream
 
@@ -1074,7 +1171,7 @@ exactly.
   and the command, indented output, and the same `✓`/`✗`/`■` outcomes and
   `◜◝◞◟` while a command runs. `--quiet` keeps the block and drops the output and
   the progress lines.
-- **Colour:** the same roles, per stream. `$` is `ACCENT`, the command, the output
+- **Colour:** the same roles, from the same active theme, per stream. `$` is `ACCENT`, the command, the output
   and a `hint:` are `DIM`, `error:` and `✗` are `ALERT`, `warning:` is `WARN`,
   and a retry is `DIM`. An inline value in a warning, error, or hint takes
   `ACCENT` without its source backticks, the hint's or error's outer tone
@@ -1084,7 +1181,8 @@ exactly.
   command — id included — in `ACCENT`.
 - **Per stream, not per process:** stdout and stderr are each painted only when
   that stream is a terminal and `NO_COLOR` is unset, so a redirected log gets no
-  escape sequences at all.
+  escape sequences at all. A stream has no cell to fill, so it never paints the
+  page, the band or the selected row, whatever the theme.
 - **The reply is plain, and arrives early:** the answer stream gets the deltas as
   they come, so the text grows while the turn runs. It carries no markdown or
   syntax chrome — a line already written cannot be restyled — and `--no-stream`
@@ -1095,8 +1193,9 @@ exactly.
 
 ### Do
 
-- **Do** read a colour through `Palette::style(role)`. A call site that picks a
-  `Color` is a bug even when the color is right.
+- **Do** read a colour through the palette: `Palette::style(role)` for a role and
+  `Palette::code_style(group)` for a code group. A call site that picks a `Color`
+  is a bug even when the color is right, and so is one that reads a theme name.
 - **Do** carry meaning in a glyph as well as a hue, so 16 colours and no colour
   both read correctly.
 - **Do** keep the blank rows between blocks outside every fill: page above, page

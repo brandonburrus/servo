@@ -16,13 +16,14 @@ Later layers override earlier ones, key by key:
 |---|---|---|
 | 1 (lowest) | User file: `~/.servo/config.json` | Everything, including user-only keys. |
 | 2 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys; `sandbox` may only narrow the user's policy, and plugin and built-in blocks apply only when the canonical project root is trusted. Nearer files override farther ones. Outside a repository only the working directory is checked. |
-| 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_LOG_LEVEL` | See [Environment Variables](/reference/configuration/environment-variables/). `SERVO_API_KEY_ENV` overrides either provider key source. |
+| 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_LOG_LEVEL`, `SERVO_THEME` | See [Environment Variables](/reference/configuration/environment-variables/). `SERVO_API_KEY_ENV` overrides either provider key source. |
 | 4 | `-c <key>=<value>` before the command, repeatable | Any key, including user-only keys, for that invocation only; never written to a file. A `-c` of a key beats the environment variable for the same key. See [`servo config`](/reference/commands/config/#one-run-overrides-with--c). |
 | 5 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, and `--approve never\|always` on `servo run` | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), or the headless approval policy. |
 
 `SERVO_CONFIG` replaces the user file path. `SERVO_HOME` replaces `~/.servo`
 for config, sessions, history, logs, the project trust store (`trust.json`),
-and the default [`worktree.root`](#worktree), `~/.servo/worktrees`.
+user [theme files](/reference/themes/#write-a-theme), and the default
+[`worktree.root`](#worktree), `~/.servo/worktrees`.
 
 [`servo config`](/reference/commands/config/) and
 [`/config`](/reference/slash-commands/config/) read and write the user file key
@@ -55,6 +56,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 | `sandbox` | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
 | `bash` | `env_strip` is user-only | object | see below |
 | `tui` | `disabled`, `hook_timeout_s`, and `submit_while_running` are user-only | object | see below |
+| `theme` | Yes | string | `"dark"` |
 | `context_files` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | see below |
 | `budgeting` | Trusted project only, and only to tighten; host-owned `disabled`, `hook_timeout_s` are user-only | object | no limits; see below |
 | `telemetry` | Yes | object | disabled |
@@ -423,6 +425,33 @@ config read by core, accepted even in a build without the TUI plugin linked. `di
 invalid verbosity names its accepted values. Unknown `tui` keys are errors
 naming the key.
 
+## `theme`
+
+A string: the name of the theme Servo draws with. It is user-only, so a project
+`.servo.json` that sets it is refused with the standard error naming the file and
+key.
+
+```jsonc title="~/.servo/config.json"
+{ "theme": "light" }
+```
+
+| Value | Meaning |
+|---|---|
+| `dark` | The default. |
+| `light`, `dark-high-contrast`, `light-high-contrast`, `ansi` | The other built-in themes. |
+| any other name | The theme file `~/.servo/themes/<name>.json` (`$SERVO_HOME/themes/<name>.json` when `SERVO_HOME` is set). |
+
+A name is lower-case letters, digits, `-`, and `_`, starts with a letter or
+digit, and is at most 64 characters. The `SERVO_THEME` environment variable
+overrides the file, and `-c theme=<name>` overrides both. A name that matches no
+built-in theme and no readable file is a configuration error that lists the
+themes available.
+
+Servo reads the theme once at startup, so `servo config set theme <name>` reports
+`Applies: restart`. `/theme` applies a theme to the running terminal interface
+and saves the key. Themes, the theme file format, and what a theme looks like on a
+terminal with 16 colours are on the [Themes](/reference/themes/) page.
+
 ## `telemetry`
 
 An absent `telemetry.otlp` disables tracing and exports nothing.
@@ -711,6 +740,9 @@ left out below except where shown for the host-owned keys they still accept.
     "disabled": false,
     "hook_timeout_s": 5
   },
+
+  // A built-in theme name, or the name of a file in ~/.servo/themes/.
+  "theme": "dark",
 
   // No otlp block: tracing exports nothing.
   "telemetry": {},

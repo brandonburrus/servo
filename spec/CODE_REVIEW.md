@@ -170,7 +170,7 @@ Ordered by exploitability times impact. "Accepted" means an ADR already records 
 - **COR-21 [medium] Child sessions print straight to stderr** (`child.rs:169,193,201`), while `assemble::build` returns warnings precisely because printing would draw over the surface. Compaction spawns a child, so `/compact` with any standing warning writes raw text onto the alternate screen.
 - **COR-22 [medium] Admin verbs use `println!`, which panics on a closed pipe** (about 27 sites, for example `servo session ls --all --json | head -1` can exit 101). Fix: one checked stdout writer that treats `BrokenPipe` as a quiet exit.
 - **COR-23 [low] Shim detection is "argv0 is not the program name"**, so a renamed or symlinked install (`sv`, `servo-nightly`) exits 69 with a shim error. Require `SERVO_SOCKET` and that argv0 sits in the session bin directory.
-- **COR-24 [medium] Syntax colours ignore the 16-colour fallback.** Fenced code always emits `Color::Rgb` unless `plain`, while the palette falls back to slots without `COLORTERM=truecolor`.
+- **COR-24 [medium] Syntax colours ignore the 16-colour fallback.** Fenced code always emits `Color::Rgb` unless `plain`, while the palette falls back to slots without `COLORTERM=truecolor`. **Fixed** by `F27`: without 24-bit colour, code groups use fixed 16-colour slots.
 - **COR-25 [low] `--json` carries its schema version only on `session.created`**, so a resumed run's stream has none. Leads: `servo -c ... mcp add|rm` writes user config but is absent from `writes_config`; `SERVO_BASE_URL`, `SERVO_CONFIG`, `SERVO_HOME`, and `SERVO_MODEL` are honored under `SERVO_BASH` while `-c` is refused (a nested `servo run` pointed at a local listener may hand over the provider key; not traced); the shim reads stdin to EOF before connecting; the sink's 1 s `SETTLE` can drop the tail of a slow `--json` consumer's stream; session `send/steer/interrupt` errors end the TUI with `?`.
 
 ### 5.5 Plugins
@@ -391,7 +391,6 @@ All are "read from code", not measured. Write the benchmarks first (`quality.md`
 | F40 container executor | Shims are symlinks to `current_exe`; caller `cwd` and process-group reaping assume host paths |
 | F23 session library (S60, S61, S283, S284, S443) | Streaming reader with a type prefilter and probably a rebuildable prompt sidecar (revisits A8); pruning needs a delete protocol (lock lives inside the directory being removed, so lock, rename to tombstone, then remove; prune by subtree since a child resumes from its ancestors' logs); archive must be a log event or a location (a `meta.json` field is erased by the rebuild); export needs relative paths (logs embed absolute paths); "oldest inactive" depends on COR-12; PERF-4, PERF-5, PERF-6 set how fast the 32 GiB cap fills |
 | F99 `/init`, F96 templates, F97 agent files | ARCH-40 (frontmatter, discovery, argv helpers) |
-| F27 themes | `neonchalk.rs:68-108` is a second hard-coded colour source with a process-wide `OnceLock`; palette tone tables are static; COR-24 first |
 | S300 modal editing | `Context` has no mode dimension; "plain characters cannot be bound" must become per mode |
 | F26 `/inspect`, `/cost`, `/usage`, S72 jobs; F115 diff review | ARCH-29; ARCH-39 for `/cost` and `/usage` |
 | S229 image attach | ARCH-30 |
