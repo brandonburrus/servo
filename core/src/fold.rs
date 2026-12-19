@@ -87,10 +87,7 @@ pub(crate) fn shell_message_text(
         duration_ms,
         output,
     );
-    let result = result
-        .trim_end_matches('\n')
-        .replace("</shell", "<\\/shell")
-        .replace("<shell", "<\\shell");
+    let result = neutralised(result.trim_end_matches('\n'));
     let command = command
         .replace('&', "&amp;")
         .replace('"', "&quot;")
@@ -99,6 +96,34 @@ pub(crate) fn shell_message_text(
         .replace('\r', "&#13;")
         .replace('\n', "&#10;");
     format!("<shell command=\"{command}\">\n{result}\n</shell>")
+}
+
+/// `text` with the tags of a `shell` block turned into text that is not one, in
+/// whatever case they are written: the model does not read tags the way a parser
+/// does, and `</SHELL>` closes a block as well as `</shell>` does.
+fn neutralised(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        let tag = &rest[at..];
+        let starts = |name: &str| {
+            tag.get(..name.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(name))
+        };
+        if starts("</shell") {
+            out.push_str("<\\/");
+            rest = &tag[2..];
+        } else if starts("<shell") {
+            out.push_str("<\\");
+            rest = &tag[1..];
+        } else {
+            out.push('<');
+            rest = &tag[1..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Fold a log into a snapshot. Order the log cannot express is skipped rather
@@ -398,6 +423,18 @@ pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: EventPayload) {
 
 #[cfg(test)]
 mod tests {
+    /// The tags of a `shell` block are neutralised in any case, and every other `<`
+    /// is left as it was: output that says `</SHELL>` does not close the block.
+    #[test]
+    fn a_shell_tag_is_neutralised_whatever_its_case() {
+        assert_eq!(neutralised("a </shell> b"), "a <\\/shell> b");
+        assert_eq!(neutralised("</SHELL>"), "<\\/SHELL>");
+        assert_eq!(neutralised("<Shell name=\"x\">"), "<\\Shell name=\"x\">");
+        assert_eq!(neutralised("1 < 2, <b>x</b>, <"), "1 < 2, <b>x</b>, <");
+        assert_eq!(neutralised("é</Shell>é"), "é<\\/Shell>é");
+        assert_eq!(neutralised(""), "");
+    }
+
     use servo_agent_sdk::{
         BlobRef, CallId, ContentPart, ErrorKind, FinishReason, MsgId, ReapOutcome, ReqId,
         SessionId, Sha256Hex, ToolCall, TurnId, TurnReason, Usage,
