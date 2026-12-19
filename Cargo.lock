@@ -3387,6 +3387,7 @@ dependencies = [
  "futures",
  "ignore",
  "insta",
+ "jsonc-parser",
  "nix 0.31.4",
  "pulldown-cmark",
  "ratatui",
