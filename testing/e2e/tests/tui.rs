@@ -2849,3 +2849,58 @@ fn one_list_completes_files_and_commands_and_names_where_its_rows_come_from() {
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
+
+/// The whole mention journey, against the real binary and a scripted model: a path
+/// completed into the line is read and sent after it, the transcript shows the
+/// typed words with one row for the file, and a mention that names nothing is
+/// sent as the words it was with a warning under them.
+#[test]
+fn a_mention_sends_the_file_after_the_line_and_a_missing_one_is_said() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    std::fs::create_dir_all(scratch.path().join("src")).expect("a directory");
+    std::fs::write(
+        scratch.path().join("src/main.rs"),
+        "fn main() { println!(\"hi\"); }\n",
+    )
+    .expect("a file");
+    let mock = Mock::start(vec![
+        saying("the entrypoint prints"),
+        saying("no such file"),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("look at @src/ma");
+    surface.wait_for("@src/main.rs");
+    surface.type_at("\t");
+    surface.wait_for("look at @src/main.rs ");
+    surface.type_at("please\r");
+    surface.wait_for("the entrypoint prints");
+    surface.wait_for("Attached src/main.rs, 1 line");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("and @missing.txt\r");
+    surface.wait_for("no such file");
+    surface.wait_for("`@missing.txt` was sent as typed");
+    surface.wait_for(SETTLED);
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        last_message(&requests[0]),
+        (
+            "user".to_owned(),
+            "look at @src/main.rs please\n\n<file path=\"src/main.rs\">\n\
+             fn main() { println!(\"hi\"); }\n\n</file>"
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        last_message(&requests[1]),
+        ("user".to_owned(), "and @missing.txt".to_owned())
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}

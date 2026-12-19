@@ -1,0 +1,18 @@
+---
+source: plugins/tui/src/view.rs
+expression: drawn
+---
+~/src/servo ⤷ agents/tui-visual-design
+
+ ◆ explain the entrypoint
+ ◌ Attached src/main.rs, 120 lines
+ ◌ Attached notes.txt, 1 line
+ ◌ Attached a/very/deep/d…nd/on/file.rs, 7 lines
+
+
+
+╭──────────────────────────────────────────────╮
+│ run the tests                              → │
+╰──────────────────────────────────────────────╯
+
+claude-sonnet-5                    Ctrl+O Expand

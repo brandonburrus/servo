@@ -270,6 +270,7 @@ impl Interactive {
             Some(info) => app.opened(&info.cwd),
             None => app.rooted(),
         }
+        app.protected = protected(&**session);
         app.commands = start.commands;
         app.transcript = start.transcript;
         app.submit_while_running = start.submit_while_running;
@@ -394,7 +395,8 @@ impl Interactive {
                             Action::Send(line) => {
                                 shared.app().clear_startup_warnings();
                                 shared.app().sent(line.clone());
-                                session.send(&line).await?;
+                                let wire = shared.app().wire(&line);
+                                session.send(&wire).await?;
                                 monitor.watch(Arc::clone(session));
                                 dirty = true;
                             }
@@ -403,7 +405,8 @@ impl Interactive {
                                 // a send is: the answer says which dock the line
                                 // waits in, because a turn that had already decided
                                 // its last reply cannot take it.
-                                let delivery = session.steer(&line).await?;
+                                let wire = shared.app().wire(&line);
+                                let delivery = session.steer(&wire).await?;
                                 shared.app().delivered(line, &delivery);
                                 monitor.watch(Arc::clone(session));
                                 dirty = true;
@@ -832,6 +835,7 @@ async fn switch(
         Some(info) => app.opened(&info.cwd),
         None => app.rooted(),
     }
+    app.protected = protected(&*next);
     apply_presentation(&mut app, manager, info.as_ref());
     app.replay(drain(&mut stream), &[]);
     app.effort = next.reasoning().effort;
@@ -865,6 +869,15 @@ async fn switch(
 }
 
 /// Apply the destination workspace's presentation settings to a switched session.
+/// What the session's sandbox keeps from commands, which the surface keeps from
+/// a mention as well.
+fn protected(session: &dyn SessionHandle) -> Vec<std::path::PathBuf> {
+    session
+        .sandbox()
+        .map(|posture| posture.protected_paths)
+        .unwrap_or_default()
+}
+
 fn apply_presentation(app: &mut App, manager: &dyn SessionManager, info: Option<&SessionInfo>) {
     let presentation = info.map_or_else(Default::default, |info| {
         manager.presentation(Path::new(&info.cwd))

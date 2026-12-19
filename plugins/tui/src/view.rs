@@ -2362,7 +2362,7 @@ fn block_lines_stream(
     let mut thought_height = 0;
     let mut drawn_thought_height = 0;
     match block {
-        Block::User { text, ran } => {
+        Block::User { text, ran, files } => {
             // The band is the line's own base style, so every span that does not
             // name a background — the text, the padding, the mark — sits on it.
             // Bold on top of the fill would be two signals for one thing.
@@ -2382,6 +2382,12 @@ fn block_lines_stream(
             out.push(turned(Some("◆"), &first, width, ink, mark));
             for row in rows {
                 out.push(turned(None, &row, width, ink, mark));
+            }
+            // The files the line named went to the model beside it, and the reader
+            // gets a row each rather than their text: one under the band, in the
+            // way a skill the person loaded is a row and not the skill.
+            for file in files {
+                out.push(attached_row(file, width, ink));
             }
         }
         Block::Reply {
@@ -2603,6 +2609,22 @@ fn block_lines_stream(
 /// It is drawn the way a finished thought is, a dim row that says what happened and
 /// not what it was made of, because a skill is working the reader asked for and the
 /// model reads rather than something they have to.
+/// The one row a file a line named is drawn as: `Attached src/main.rs, 120 lines`.
+fn attached_row(file: &crate::mention::Attached, width: usize, ink: Ink) -> Line<'static> {
+    let size = match file.lines {
+        1 => "1 line".to_owned(),
+        lines => format!("{lines} lines"),
+    };
+    let room = width.saturating_sub(MARK).max(1);
+    // The path is what the row is for, so it is the part that gives way: the size
+    // is short and says how much the model was given.
+    let path = crate::list::mid(
+        &file.path,
+        room.saturating_sub("Attached , ".len() + size.len()),
+    );
+    heading(&format!("Attached {path}, {size}"), None, width, ink)
+}
+
 fn skill_row(said: &str, name: &str, width: usize, ink: Ink) -> Line<'static> {
     let row = format!("{said} 1 skill: {name}");
     heading(
@@ -3257,6 +3279,7 @@ mod tests {
         Block::User {
             text: text.to_owned(),
             ran: true,
+            files: Vec::new(),
         }
     }
 
@@ -5433,6 +5456,7 @@ mod tests {
         let failed = vec![Block::User {
             text: "run the tests".to_owned(),
             ran: false,
+            files: Vec::new(),
         }];
         let frame = probe_at(&view(&failed, &Status::Idle), 80, 16);
         let (x, y) = (0..16)
@@ -6430,6 +6454,40 @@ mod tests {
         // The corners are rounded and the edges straight.
         assert!(frame.row(7).starts_with('╭') && frame.row(7).ends_with('╮'));
         assert!(frame.row(9).starts_with('╰') && frame.row(9).ends_with('╯'));
+    }
+
+    /// The files a line named are a row each under the turn, in the way a skill the
+    /// person loaded is a row and not the skill: the reader is told what the model
+    /// was given, not handed all of it.
+    #[test]
+    fn the_files_a_line_named_are_a_row_each_under_it() {
+        let blocks = vec![Block::User {
+            text: "explain the entrypoint".to_owned(),
+            ran: true,
+            files: vec![
+                crate::mention::Attached {
+                    path: "src/main.rs".to_owned(),
+                    lines: 120,
+                },
+                crate::mention::Attached {
+                    path: "notes.txt".to_owned(),
+                    lines: 1,
+                },
+                crate::mention::Attached {
+                    path: "a/very/deep/directory/tree/that/goes/on/and/on/file.rs".to_owned(),
+                    lines: 7,
+                },
+            ],
+        }];
+        let drawn = drawn_at(&view(&blocks, &Status::Idle), 48, 14);
+        assert!(drawn.contains("◆ explain the entrypoint"), "{drawn}");
+        assert!(drawn.contains("Attached src/main.rs, 120 lines"), "{drawn}");
+        assert!(drawn.contains("Attached notes.txt, 1 line\n"), "{drawn}");
+        assert!(
+            drawn.contains("Attached a/very/deep/d…nd/on/file.rs, 7 lines"),
+            "{drawn}"
+        );
+        insta::assert_snapshot!(drawn);
     }
 
     /// A byte range, spelled so that a list of one is not mistaken for a range of

@@ -24,6 +24,7 @@ use crate::compose::ComposingCall;
 use crate::files::Index;
 use crate::history::History;
 use crate::input::Input;
+use crate::mention::{self, Attached};
 use crate::menu::{Candidate, Menu};
 use servo_agent_sdk::palette::Palette;
 
@@ -79,6 +80,9 @@ pub(crate) enum Block {
         /// the alert tone on its `◆`, so the mark cannot promise success over the
         /// failure printed under it.
         ran: bool,
+        /// The files the line named, which went to the model beside it and which
+        /// the reader gets one row each of instead of their text.
+        files: Vec<Attached>,
     },
     /// What the model thought, what it said, whether it is still saying it, and
     /// how long it spent thinking.
@@ -788,6 +792,14 @@ pub(crate) struct App {
     pub(crate) candidates: Vec<Candidate>,
     /// The files a mention can name, as the completion list offers them.
     pub(crate) files: Index,
+    /// What the sandbox keeps from commands, which a mention is kept from too.
+    pub(crate) protected: Vec<PathBuf>,
+    /// The files the line just handed to the frontend named, to follow it to the
+    /// session: set by [`App::submit`] and taken by [`App::wire`] in the same pass.
+    attached: Option<String>,
+    /// What to say about a mention that was sent as typed, once the line it is in
+    /// shows in the transcript.
+    mention_notes: Vec<String>,
     /// The directory the session runs in, which is where mentions are read from.
     /// Empty until the session says, and while it is nothing is scanned.
     pub(crate) workspace: PathBuf,
@@ -906,6 +918,9 @@ impl App {
             expanded_group: None,
             candidates: Vec::new(),
             files: Index::default(),
+            protected: Vec::new(),
+            attached: None,
+            mention_notes: Vec::new(),
             workspace: PathBuf::new(),
             scan: None,
             scanned: None,
@@ -1397,15 +1412,27 @@ impl App {
                     })
                     .collect::<Vec<_>>()
                     .join(" ");
+                let (typed, files) = match mention::split(&text) {
+                    Some((typed, files)) => (typed.to_owned(), files),
+                    None => (text.clone(), Vec::new()),
+                };
                 if steered {
-                    self.committed_steer(&text);
+                    self.committed_steer(&typed);
                 }
                 if let Some(name) = skill_turn(&text) {
                     self.push_block(Block::Skill {
                         name: name.to_owned(),
                     });
-                } else if !text.trim().is_empty() {
-                    self.push_block(Block::User { text, ran: true });
+                } else if !typed.trim().is_empty() {
+                    self.push_block(Block::User {
+                        text: typed,
+                        ran: true,
+                        files,
+                    });
+                    // What was said about the line goes under the line it is about.
+                    for note in std::mem::take(&mut self.mention_notes) {
+                        self.warning(note);
+                    }
                 }
                 self.reply = None;
                 true
@@ -2165,10 +2192,16 @@ impl App {
         // pasted is not a command the person typed: a path pasted into the field is
         // text for the model, not a command that does not exist.
         let typed = draft.typed_at(0);
-        let line = draft.text;
-        if typed && line.starts_with('/') {
-            return Action::Slash(line);
+        if typed && draft.text.starts_with('/') {
+            return Action::Slash(draft.text);
         }
+        // The files the line names are read now, while the person is looking, and
+        // follow the line to the session. The line itself stays as typed: it is
+        // what the history keeps and what the docks show.
+        let named = mention::attach(&draft, &self.workspace, &self.protected);
+        self.attached = (!named.suffix.is_empty()).then_some(named.suffix);
+        self.mention_notes = named.warnings;
+        let line = draft.text;
         let mode = match alternate {
             true => self.submit_while_running.inverse(),
             false => self.submit_while_running,
@@ -2176,6 +2209,15 @@ impl App {
         match self.status.busy() && mode == SubmitWhileRunning::Steer {
             true => Action::Steer(line),
             false => Action::Send(line),
+        }
+    }
+
+    /// What goes to the session for `line`, the line the surface just handed to
+    /// the frontend: the line, and after it the files it named.
+    pub(crate) fn wire(&mut self, line: &str) -> String {
+        match self.attached.take() {
+            Some(files) => format!("{line}{files}"),
+            None => line.to_owned(),
         }
     }
 
@@ -2336,6 +2378,7 @@ impl App {
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,
+            files: Vec::new(),
         });
     }
 
@@ -6137,6 +6180,113 @@ last line\n",
         assert!(app.scan.is_none(), "a pasted mention");
     }
 
+    fn workspace_with(files: &[(&str, &str)]) -> (tempfile::TempDir, App) {
+        let root = tempfile::tempdir().expect("a workspace");
+        for (name, text) in files {
+            std::fs::write(root.path().join(name), text).expect("a file");
+        }
+        let mut app = app();
+        app.opened(&root.path().display().to_string());
+        (root, app)
+    }
+
+    /// A line that names a file is handed over as typed, and the file follows it to
+    /// the session exactly once: the history, the docks and the transcript are the
+    /// typed words, and only the session is sent the file.
+    #[test]
+    fn a_named_file_follows_the_line_to_the_session_and_not_to_the_history() {
+        let (_root, mut app) = workspace_with(&[("notes.txt", "one\ntwo")]);
+        chars(&mut app, "explain @notes.txt");
+        let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is sent");
+        };
+        assert_eq!(
+            line, "explain @notes.txt",
+            "what is handed over is what was typed"
+        );
+        assert_eq!(
+            app.wire(&line),
+            "explain @notes.txt\n\n<file path=\"notes.txt\">\none\ntwo\n</file>"
+        );
+        assert_eq!(app.wire(&line), line, "the files went once");
+        app.sent(line);
+        assert_eq!(app.history.entries(), ["explain @notes.txt"]);
+        assert_eq!(app.queued, ["explain @notes.txt"]);
+    }
+
+    /// What the session committed is what the transcript is built from: the typed
+    /// line as the turn and one row per file, and a mention that could not be read
+    /// is said under the line it was in.
+    #[test]
+    fn the_transcript_shows_the_typed_line_with_a_row_for_each_file() {
+        let (_root, mut app) = workspace_with(&[("notes.txt", "one\ntwo")]);
+        chars(&mut app, "see @notes.txt and @missing.txt");
+        let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is sent");
+        };
+        let wire = app.wire(&line);
+        app.apply(user_said(&wire));
+        let Some(Block::User { text, files, .. }) = app.blocks.first() else {
+            panic!("the line is a turn: {}", app.blocks.len());
+        };
+        assert_eq!(text, "see @notes.txt and @missing.txt");
+        assert_eq!(
+            files,
+            &[crate::mention::Attached {
+                path: "notes.txt".to_owned(),
+                lines: 2
+            }]
+        );
+        assert!(
+            matches!(
+                app.blocks.get(1),
+                Some(Block::Note { kind: NoteKind::Warning, text })
+                    if text.contains("`@missing.txt` was sent as typed")
+            ),
+            "the warning is under the line it is about"
+        );
+        assert_eq!(app.blocks.len(), 2);
+    }
+
+    /// A line steered into a running turn waits in its dock as typed, and leaves it
+    /// when the session commits it with its files after it.
+    #[test]
+    fn a_steered_line_with_a_file_leaves_the_dock_when_it_is_committed() {
+        let (_root, mut app) = workspace_with(&[("notes.txt", "x")]);
+        started_turn(&mut app, "t1");
+        chars(&mut app, "use @notes.txt");
+        let Action::Steer(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is steered while a turn runs");
+        };
+        let wire = app.wire(&line);
+        app.steered(line, turn_id("t1"));
+        assert_eq!(waiting(&app), ["use @notes.txt"]);
+        app.apply(user_message(&wire, true));
+        assert!(waiting(&app).is_empty());
+        assert_eq!(user_blocks(&app), ["use @notes.txt"]);
+    }
+
+    /// A pasted `@` is read by nothing, and a line without a workspace is sent as
+    /// typed and says nothing.
+    #[test]
+    fn a_pasted_mention_and_an_unknown_workspace_attach_nothing() {
+        let (_root, mut app) = workspace_with(&[("notes.txt", "x")]);
+        app.paste("@notes.txt");
+        let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is sent");
+        };
+        assert_eq!(app.wire(&line), "@notes.txt");
+        assert!(app.mention_notes.is_empty());
+
+        let mut app = super::tests::app();
+        chars(&mut app, "@notes.txt");
+        let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is sent");
+        };
+        assert_eq!(app.wire(&line), "@notes.txt");
+        assert!(app.mention_notes.is_empty());
+    }
+
     /// A line that names nothing keeps its hint, and does not take the keys a
     /// list of rows takes.
     ///
@@ -6722,6 +6872,7 @@ last line\n",
             .map(|at| Block::User {
                 text: format!("line {at}"),
                 ran: true,
+                files: Vec::new(),
             })
             .chain(std::iter::once(Block::Reply {
                 text: "done".to_owned(),
@@ -6763,6 +6914,7 @@ last line\n",
         app.blocks.push(Block::User {
             text: "arrived later".to_owned(),
             ran: true,
+            files: Vec::new(),
         });
         draw(&mut app);
         let unseen = app.unseen;

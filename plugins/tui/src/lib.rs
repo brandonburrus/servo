@@ -18,6 +18,7 @@ mod history;
 mod input;
 mod list;
 mod markdown;
+mod mention;
 mod menu;
 mod neonchalk;
 mod notice;
