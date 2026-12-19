@@ -428,9 +428,12 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   `Ctrl+C` stop. `Alt+Enter` is the alternate submit on a terminal that cannot
   send `Ctrl+Enter`, which it delivers as a plain Enter or a bare newline.
   With nothing running, every one of them starts a turn. The newline is the
-  shift-enter alone; `Ctrl+J` answers nothing. What the status row advertises is the
-  `control_hints` component's business, not this one's; the field only answers
-  the keys.
+  shift-enter alone; `Ctrl+J` answers nothing, and neither does a modified Enter
+  nothing is bound to (`Ctrl+Shift+Enter`). These are the defaults of the `prompt`
+  context, which `keybinds.json` can move (only `Esc` and `Ctrl+C` stay), and the
+  send control follows the modifiers of whatever the alternate submit is bound to.
+  What the status row advertises is the `control_hints` component's business, not
+  this one's; the field only answers the keys.
 
 ### Completion list
 
@@ -595,7 +598,9 @@ inferred from the words, and the two never trade places.
   plugin asks with — is centred by the same measurement.
 - **The question carries the keys**, on the top edge: `╭ Resume which session?
   ↑↓ choose · Enter select · Esc cancel ──╮`. At 60 columns the key group is what
-  gives way, not the question.
+  gives way, not the question. The group is read from the keymap rather than
+  written here, so those words are exactly what the defaults draw; a key moved in
+  `keybinds.json` is the key named, and a part whose action has no key is left out.
 - **One line per row.** The label at the left, the row's detail beside it in
   `FAINT`, and the trailing column against the right edge in `DIM` — `/resume`
   puts the session id there. Nothing doubles the height of a row.
@@ -617,7 +622,10 @@ inferred from the words, and the two never trade places.
 - **It never takes the screen.** At most ten rows, and a longer list puts its
   window on the bottom edge as `1–10 of 24` in `FAINT`. The box is drawn over the
   transcript and never over the status row.
-- **Keys:** `j`/`k`, Down/Up, `Enter`/Space, Esc. Nothing else.
+- **Keys:** `j`/`k`, Down/Up, `Enter`/Space, Esc (and `Ctrl+C`). Nothing else.
+  These are the `picker` context's defaults and the only context where a plain
+  letter can be bound, because a box has nothing to type into; a modifier held
+  with a bound key is ignored, so `Ctrl+J` moves like `j`.
 - **It scrolls** rather than growing past the terminal, and the field's caret is
   not drawn while it is up.
 - **A row with no title of its own reads `untitled session`.** That is the store
@@ -857,7 +865,10 @@ inferred from the words, and the two never trade places.
   (`Alt+Enter`, or `Option+Enter` on a Mac, on a terminal that cannot send it) with
   the verb `Enter` does not
   (`Queue` or `Steer`) only while a turn runs,
-  because that is the only time it changes anything. `Ctrl+C Stop` is
+  because that is the only time it changes anything. Every cap is read from the
+  keymap, not written here: those strings are exactly what the defaults draw, a key
+  moved in `keybinds.json` is the one taught, and a hint whose action has no key is
+  left out. `Ctrl+C Stop` is
   deliberately not among them: a hint is for a key you
   would not find, and a stop key is one you reach for in a hurry, not read. The
   set is a function of focus, not of a keystroke, so a hint can never describe a

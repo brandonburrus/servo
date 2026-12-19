@@ -26,7 +26,7 @@ Config is loaded in layers. Each layer overrides the ones before it:
 | 4 | `-c <key>=<value>`, global and repeatable before the command | One invocation only: every config read in the process (the surface, a run, an in-process child, `/reload`) sees it, nothing writes it, and a command the session spawns does not inherit it. It is the person's command line, so it may set user-only keys and is not narrowed as a project is. A `SERVO_*` variable yields to a `-c` of the same key (`-c model.default` over `SERVO_MODEL`, `-c providers.<resolved>.base_url` over `SERVO_BASE_URL`, `-c providers.<resolved>.api_key_env`/`api_key_secret` over `SERVO_API_KEY_ENV`, `-c logging.level` over `SERVO_LOG_LEVEL`). It is checked as a user layer, and an error names `-c` as its source. Refused under `SERVO_BASH`. Key and value grammar as `servo config` below. |
 | 5 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL`, `--effort LEVEL`/`--thinking LEVEL`, `--approve never\|always` | Model value (`provider/model` or `model`); a `tui.bash_verbosity` level (`description`, `command`, `output`); or a reasoning effort level the resolved model declares (`--effort` and `--thinking` set the same override, which outranks `default_reasoning_effort` and, on resume, a stored override) |
 
-Every config file is parsed as **JSONC**: `//` and `/* */` comments and trailing commas are valid. Other JSON5 extensions are not accepted; single quotes, bare property names, missing commas, and non-JSON numbers are syntax errors naming the file and line/column. A UTF-8 BOM is ignored, and a comments-only file is an empty settings object. The same parser is the intended parser for the dedicated keybind and theme files; wire payloads, session records, and plugin payloads remain strict JSON.
+Every config file is parsed as **JSONC**: `//` and `/* */` comments and trailing commas are valid. Other JSON5 extensions are not accepted; single quotes, bare property names, missing commas, and non-JSON numbers are syntax errors naming the file and line/column. A UTF-8 BOM is ignored, and a comments-only file is an empty settings object. The same strict dialect reads the dedicated keybinds file (`keybinds.json`, shipped; see Dedicated user files) and will read the planned theme files; wire payloads, session records, and plugin payloads remain strict JSON.
 
 The following minimal file loads as written against the current build:
 
@@ -127,7 +127,7 @@ The setting arrives with background jobs (`F33`).
   | Variable | Meaning |
   |---|---|
   | `SERVO_CONFIG` | Replaces the user config file path (`~/.servo/config.json`). |
-  | `SERVO_HOME` | Replaces `~/.servo` for config, sessions, history, logs, and future keybind and theme paths. An empty value counts as unset. |
+  | `SERVO_HOME` | Replaces `~/.servo` for config, sessions, history, logs, the keybinds file, and future theme paths. An empty value counts as unset. |
   | `SERVO_MODEL` | Overrides `model` (or only the default role when `model` is a role object). |
   | `SERVO_BASE_URL` | Overrides the resolved provider's `base_url`. |
   | `SERVO_API_KEY_ENV` | Overrides the resolved provider's key source (`api_key_env` or `api_key_secret`); its value names another environment variable, it is not the key itself. |
@@ -234,13 +234,26 @@ The setting arrives with background jobs (`F33`).
   `tui.submit_while_running`, while those host-owned keys require the TUI plugin. Likewise, the `sandbox` block is shared: the host owns `mode` and `network` (narrowable by a project), while the `sandbox` plugin reads only `disabled` and `hook_timeout_s`, and unknown keys are shape errors.
 - **Dedicated user files.** Two surfaces do not live in `config.json`:
   - Keybinds live in `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json` when
-    `SERVO_HOME` is set). There is no `keybinds` config key and no project-level
-    keybind file.
+    `SERVO_HOME` is set), delivered under `F93`/`S299`. There is no `keybinds`
+    config key and no project-level keybind file. The terminal surface reads the
+    file once at startup, before the startup question, and does not reload it; a
+    missing file, or no home directory, is the defaults and says nothing. The
+    shape is context (`prompt`, `transcript`, `completion`, `picker`, `approval`),
+    then action id, then a key string or an array of them:
+    `{ "prompt": { "newline": ["shift+enter", "alt+j"] } }`. An entry replaces that
+    action's default keys, `[]` leaves it with none, and an action the file does
+    not name keeps its defaults. `Esc` and `Ctrl+C` belong to no other action, the
+    actions that interrupt, cancel, close, choose, and deny are fixed, and a plain
+    character cannot be bound where a line is typed (a `picker` can). A syntax
+    error, an unknown name, an unusable key, or a conflict is a startup warning and
+    never stops the surface; an override on a key a default holds wins, and two
+    overrides on one key leave it with neither. The key grammar, the context sets,
+    resolution, and every warning are in [surfaces](surfaces.md#tui-keymap).
   - Themes live in `~/.servo/themes/<theme_name>.json` (`$SERVO_HOME/themes/` when
     set). The top-level `theme` selector is the file stem (without `.json`), never a
     project-supplied path. Theme selection is planned (`S75`/`S353`).
 
-  Both files parse with the same strict JSONC parser as config. Config never points
+  Both files use the same strict JSONC dialect as config. Config never points
   outside these fixed user locations.
 - **Config keys and plugin ids use underscores.** Every config key is lower-case
   words joined by underscores (`api_key_env`, `hook_timeout_s`, `read_nested`), and a
@@ -503,9 +516,10 @@ Future domains, owned by existing roadmap slices, are:
   scanned recursively, and a missing directory is not an error), and
   external plugins declared directly with `command` and `args` (`F53`/`S142`,
   rejected until the subprocess host exists).
-- **TUI** (`F76`/`F114`/`F117`): dedicated `~/.servo/keybinds.json`, theme files in
+- **TUI** (`F76`/`F114`/`F117`): theme files in
   `~/.servo/themes/<theme_name>.json` selected by stem, `tui.transcript_verbosity`,
-  and `tui.components.titleline`/`statusline` segments. `tui.submit_while_running`
+  and `tui.components.titleline`/`statusline` segments; the dedicated
+  `~/.servo/keybinds.json` already ships (`F93`/`S299`). `tui.submit_while_running`
   (`F92`) is user-only session behavior.
 - **Writes:** config writers preserve JSONC and target user config, with one
   exception: the plugin settings writer (`servo_agent_core::edit_plugin_setting`, or

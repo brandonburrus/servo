@@ -424,7 +424,7 @@ fn create_temporary(path: &Path, stem: &str) -> std::io::Result<(PathBuf, fs::Fi
 /// `SERVO_HOME` replaces it and an empty value counts as unset, which is the rule
 /// the config files read, so a session's history and its config never disagree
 /// about which home is in use.
-fn home() -> Option<PathBuf> {
+pub(crate) fn home() -> Option<PathBuf> {
     let value = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
     if let Some(home) = value("SERVO_HOME") {
         return Some(PathBuf::from(home));

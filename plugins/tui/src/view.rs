@@ -18,6 +18,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::time::Duration;
 
+use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -29,6 +30,7 @@ use crate::app::{
     App, Attachment, AttachmentKind, Block, NoteKind, Status, Summary, Tool, ToolState, Unit,
     carried_thought, group_normal_start, group_summary_stats, plain, unit_expandable, units,
 };
+use crate::keymap::{KeyAction, Keymap};
 use crate::menu::Menu;
 use crate::palette_style::PaletteStyle;
 use crate::picker::Picker;
@@ -102,6 +104,8 @@ pub(crate) struct View<'a> {
     pub(crate) enhanced_keys: bool,
     /// Whether Ctrl or Alt is held, which makes `Enter` the alternate submit.
     pub(crate) alternate_held: bool,
+    /// The keys the status row and a picker's edge teach.
+    pub(crate) keys: &'a Keymap,
     /// How long the turn in flight has run, which is the time the model has been
     /// working on the line the reader is waiting on.
     ///
@@ -169,6 +173,7 @@ impl<'a> From<&'a App> for View<'a> {
             submit_while_running: app.submit_while_running,
             enhanced_keys: crate::terminal::enhanced_keys(),
             alternate_held: app.alternate_held(),
+            keys: &app.keymap,
             turn_ms: app.turn_ms,
             commands: app.commands,
             menu: app.list(),
@@ -348,7 +353,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     // transcript's own band, and the rows below it belong to the field and the
     // status line whether or not a command is asking something.
     if let Some(open) = view.picker {
-        crate::picker::draw(frame, layout[1], open, view.palette);
+        crate::picker::draw(frame, layout[1], open, view.palette, view.keys);
     }
     settled
 }
@@ -591,7 +596,7 @@ fn hint_piece(palette: &Palette, hint: &Hint) -> Piece {
         if index > 0 {
             piece.push(Span::styled("+", palette.style(Role::Dim)));
         }
-        piece.push(Span::styled((*key).to_owned(), palette.style(Role::Prose)));
+        piece.push(Span::styled(key.clone(), palette.style(Role::Prose)));
     }
     piece.push(Span::raw(" "));
     piece.push(Span::styled(hint.verb.to_owned(), palette.style(Role::Dim)));
@@ -601,18 +606,10 @@ fn hint_piece(palette: &Palette, hint: &Hint) -> Piece {
 /// One control the status row teaches: the keys that do it, and what it does.
 struct Hint {
     /// Each cap of the chord, joined with `+` when it is drawn.
-    keys: &'static [&'static str],
+    keys: Vec<String>,
     /// What it does, one word, in the dim tone behind the caps.
     verb: &'static str,
 }
-
-/// The cap the hint draws for the Alt key: a Mac keyboard calls it Option, and a
-/// hint that names a key the reader cannot find on theirs teaches nothing.
-const ALT: &str = if cfg!(target_os = "macos") {
-    "Option"
-} else {
-    "Alt"
-};
 
 /// The keys worth teaching right now, at most three, chosen by what has the
 /// keyboard.
@@ -629,88 +626,95 @@ const ALT: &str = if cfg!(target_os = "macos") {
 /// thing `Enter` does not. A verb starts with a capital, like every other word the
 /// surface writes about itself.
 ///
+/// The keys are the ones the keymap holds, so a person who moved one is taught
+/// where it went, and a hint whose action has no key is left out rather than
+/// teaching a key that does nothing.
+///
 /// Order is read left to right and shed from the front, so each list ends on the
 /// key that leaves: `Esc` out of a list, and the field's own last word.
 fn control_hints(view: &View<'_>) -> Vec<Hint> {
+    let keys = view.keys;
+    let hint = |action: KeyAction, verb: &'static str| {
+        keys.first(action).map(|key| Hint {
+            keys: key.caps(),
+            verb,
+        })
+    };
     if view.startup.is_some() {
-        let moves: &'static [&'static str] = if view.approving {
-            &["↑/↓"]
+        let (previous, next, choose, leave, refuse) = if view.approving {
+            (
+                KeyAction::ApprovalPrevious,
+                KeyAction::ApprovalNext,
+                KeyAction::ApprovalChoose,
+                KeyAction::ApprovalDeny,
+                "Deny",
+            )
         } else {
-            &["j", "k"]
+            (
+                KeyAction::PickerPrevious,
+                KeyAction::PickerNext,
+                KeyAction::PickerChoose,
+                KeyAction::PickerCancel,
+                "Decline",
+            )
         };
-        return vec![
-            Hint {
-                keys: moves,
-                verb: "Move",
-            },
-            Hint {
-                keys: &["Enter"],
-                verb: "Choose",
-            },
-            Hint {
-                keys: &["Esc"],
-                verb: if view.approving { "Deny" } else { "Decline" },
-            },
-        ];
+        // Only the question the surface asks of a person who might type a line is
+        // answered by arrows alone: `j` and `k` are text in an approval request.
+        return [
+            moving(keys, previous, next, !view.approving),
+            hint(choose, "Choose"),
+            hint(leave, refuse),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
     }
     if view.picker.is_some() {
-        return vec![
-            Hint {
-                keys: &["j", "k"],
-                verb: "Move",
-            },
-            Hint {
-                keys: &["Enter"],
-                verb: "Choose",
-            },
-            Hint {
-                keys: &["Esc"],
-                verb: "Close",
-            },
-        ];
+        return [
+            moving(keys, KeyAction::PickerPrevious, KeyAction::PickerNext, true),
+            hint(KeyAction::PickerChoose, "Choose"),
+            hint(KeyAction::PickerCancel, "Close"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
     }
     if let Some(menu) = &view.menu {
         // A list with nothing to offer draws the box that says so, and the arrows
         // walk the line's history rather than rows that are not there: the only
         // key it can teach is the one that closes it.
         if menu.rows.is_empty() {
-            return vec![Hint {
-                keys: &["Esc"],
-                verb: "Close",
-            }];
+            return hint(KeyAction::CompletionClose, "Close")
+                .into_iter()
+                .collect();
         }
-        return vec![
-            Hint {
-                keys: &["↑/↓"],
-                verb: "Move",
-            },
-            Hint {
-                keys: &["Tab"],
-                verb: "Complete",
-            },
-            Hint {
-                keys: &["Esc"],
-                verb: "Close",
-            },
-        ];
+        return [
+            moving(
+                keys,
+                KeyAction::CompletionPrevious,
+                KeyAction::CompletionNext,
+                false,
+            ),
+            hint(KeyAction::Complete, "Complete"),
+            hint(KeyAction::CompletionClose, "Close"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
     }
-    let mut hints = vec![
-        Hint {
-            keys: &["Shift", "Enter"],
-            verb: "Newline",
-        },
-        Hint {
-            keys: &["Ctrl", "O"],
-            verb: "Expand",
-        },
-    ];
-    if view.status.busy() {
+    let mut hints: Vec<Hint> = [
+        hint(KeyAction::Newline, "Newline"),
+        hint(KeyAction::ToggleOutput, "Expand"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if view.status.busy()
+        && let Some(key) = keys.teachable(KeyAction::SubmitAlternate, view.enhanced_keys)
+    {
         // The alternate submit teaches what it does that `Enter` does not.
         hints.push(Hint {
-            keys: match view.enhanced_keys {
-                true => &["Ctrl", "Enter"],
-                false => &[ALT, "Enter"],
-            },
+            keys: key.caps(),
             verb: match view.submit_while_running.inverse() {
                 SubmitWhileRunning::Steer => "Steer",
                 SubmitWhileRunning::Queue => "Queue",
@@ -718,6 +722,49 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         });
     }
     hints
+}
+
+/// The hint for moving a pick up and down, from the keys that do it.
+///
+/// Where the arrows are the keys it is the one cap `↑/↓`. Otherwise it names the
+/// down key and then the up key, preferring `letters` — the keys a picker is read
+/// with by a hand that stays on the home row, which is why its row has always read
+/// `j+k` — and the other kind when the preferred one is not bound.
+fn moving(keys: &Keymap, previous: KeyAction, next: KeyAction, letters: bool) -> Option<Hint> {
+    // Both ends are named by the same kind of key, so a partly moved pair does not
+    // draw as `Down+k`: the preferred kind when both have one, the other kind when
+    // both have that, and the first key of each otherwise.
+    let of_kind = |action: KeyAction, typing: bool| {
+        keys.keys(action)
+            .iter()
+            .copied()
+            .find(|key| key.is_typing() == typing)
+    };
+    let first = |action: KeyAction| keys.first(action);
+    let pair = [letters, !letters]
+        .into_iter()
+        .find_map(|typing| Some((of_kind(previous, typing)?, of_kind(next, typing)?)))
+        .or_else(|| Some((first(previous)?, first(next)?)));
+    let caps = match pair {
+        Some((previous, next))
+            if previous.is_plain(KeyCode::Up) && next.is_plain(KeyCode::Down) =>
+        {
+            vec!["\u{2191}/\u{2193}".to_owned()]
+        }
+        Some((previous, next)) => {
+            let (down, up) = (next.caps(), previous.caps());
+            match (down.as_slice(), up.as_slice()) {
+                ([down], [up]) => vec![down.clone(), up.clone()],
+                _ => vec![format!("{}/{}", down.join("+"), up.join("+"))],
+            }
+        }
+        // Only one end has a key: it is the one to teach.
+        None => first(previous).or_else(|| first(next))?.caps(),
+    };
+    Some(Hint {
+        keys: caps,
+        verb: "Move",
+    })
 }
 
 fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settled {
@@ -926,7 +973,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     drop(rendered);
     frame.render_widget(Paragraph::new(visible), area);
     if unseen > 0 && height > 0 {
-        draw_unseen(frame, area, unseen, view.palette);
+        draw_unseen(frame, area, unseen, view.palette, view.keys);
     }
     Settled {
         top,
@@ -945,17 +992,20 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
 
 /// A row that says how much has arrived below a frozen view, over the last row of
 /// the transcript without moving any of its rows.
-fn draw_unseen(frame: &mut Frame<'_>, area: Rect, unseen: usize, palette: &Palette) {
+fn draw_unseen(frame: &mut Frame<'_>, area: Rect, unseen: usize, palette: &Palette, keys: &Keymap) {
     let width = area.width as usize;
     if width == 0 || area.height == 0 {
         return;
     }
     let rows = format!("{unseen} new row{}", if unseen == 1 { "" } else { "s" });
-    let full = format!("{rows} · Ctrl+End to follow");
-    let body = if 2 + cells(&full) <= width {
-        full
-    } else {
-        rows
+    // The key that follows is a person's to move, so the row names the one it has
+    // and says nothing of following when it has none.
+    let full = keys
+        .first(KeyAction::Follow)
+        .map(|key| format!("{rows} · {} to follow", key.caps().join("+")));
+    let body = match full {
+        Some(full) if 2 + cells(&full) <= width => full,
+        _ => rows,
     };
     let room = width.saturating_sub(2);
     let line = Line::from(vec![
@@ -3228,6 +3278,7 @@ mod tests {
     use servo_agent_sdk::PickItem;
 
     use super::*;
+    use crate::keymap::ALT;
 
     /// One palette for every test, fixed rather than detected: a snapshot is the
     /// rows a terminal is given, and which colours they are given in depends on
@@ -3372,6 +3423,7 @@ mod tests {
             submit_while_running: SubmitWhileRunning::default(),
             enhanced_keys: true,
             alternate_held: false,
+            keys: Keymap::standard(),
             turn_ms: None,
             commands: CommandLevel::Command,
             menu: None,
@@ -7669,5 +7721,63 @@ mod tests {
         assert!(drawn.contains("Thought for 1.2s"), "{drawn}");
         assert!(drawn.contains("cargo test"), "{drawn}");
         assert!(!drawn.contains("and ran"), "{drawn}");
+    }
+
+    /// The status row teaches the keys the keymap holds: where a person moved a key
+    /// it names the new one, and an action with no key is left out rather than
+    /// taught as a key that does nothing.
+    #[test]
+    fn the_status_row_teaches_the_keys_a_person_gave_the_actions() {
+        let (keys, warnings) = crate::keymap_file::from_text(
+            r#"{ "prompt": { "newline": "alt+j" }, "transcript": { "toggle_output": [] } }"#,
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let blocks = vec![turn("run the tests")];
+        let status = Status::Idle;
+        let view = View {
+            keys: &keys,
+            ..view(&blocks, &status)
+        };
+        let frame = probe_at(&view, 64, 12);
+        let row = frame.row(11);
+        assert!(row.contains(&format!("{ALT}+J Newline")), "{row}");
+        assert!(!row.contains("Shift+Enter"), "{row}");
+        assert!(!row.contains("Expand"), "{row}");
+    }
+
+    #[test]
+    fn the_alternate_hint_names_the_key_the_alternate_submit_was_moved_to() {
+        let (keys, warnings) =
+            crate::keymap_file::from_text(r#"{ "prompt": { "submit_alternate": "alt+s" } }"#);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let blocks = vec![turn("run the tests")];
+        let status = Status::Executing;
+        let view = View {
+            keys: &keys,
+            ..view(&blocks, &status)
+        };
+        let frame = probe_at(&view, 64, 12);
+        let row = frame.row(11);
+        assert!(row.contains(&format!("{ALT}+S Queue")), "{row}");
+    }
+
+    #[test]
+    fn a_picker_teaches_the_keys_it_was_moved_to() {
+        let (keys, warnings) = crate::keymap_file::from_text(
+            r#"{ "picker": { "next": "ctrl+n", "previous": "ctrl+p" } }"#,
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let status = Status::Idle;
+        let mut view = View {
+            keys: &keys,
+            ..view(&[], &status)
+        };
+        let open =
+            crate::picker::Picker::new("Resume which session?", vec![PickItem::new("one")], 3);
+        view.picker = Some(&open);
+        let drawn = drawn_at(&view, 80, 10);
+        let row = drawn.lines().last().unwrap_or_default();
+        assert!(row.contains("Ctrl+N/Ctrl+P Move"), "{row}");
+        assert!(!row.contains("j+k"), "{row}");
     }
 }

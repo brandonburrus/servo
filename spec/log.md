@@ -2,6 +2,25 @@
 
 ## 2026-12-18
 
+- Delivered keybinding overrides for the terminal (`F93`/`S299`). Every key the
+  surface answers is now a row of one table in `plugins/tui/src/keymap.rs`, which the
+  key handlers, the status-row hints, and the picker's key line all read.
+  `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json`) moves any action that is not
+  fixed: it is read once at startup, before the startup question, in the config's JSONC
+  dialect, with no config key and no project file, and an entry replaces an action's
+  keys while `[]` leaves it with none. A bad file is a startup warning and never a
+  refusal to start. A syntax error names its line and column and keeps every default;
+  an unknown name, a fixed action, or an unusable key (`Esc`, `Ctrl+C`, a plain
+  character where a line is typed, a key a fixed action holds) drops that entry or key;
+  an override on a key a default holds wins and names both actions; and two overrides on
+  one key leave it with neither. Two default behaviors changed: while an approval
+  request is up every key of the transcript now scrolls it (it was `PageUp`, `PageDown`,
+  `Home`, and `End`), and a modified Enter nothing is bound to, such as
+  `Ctrl+Shift+Enter`, now does nothing instead of sending or inserting a newline. The
+  `/keybinds` screen and its writer (`S412`) and modal editing (`S300`) are still
+  planned. See [surfaces](tech/surfaces.md#tui-keymap) and
+  [configuration](tech/config.md).
+
 - Completed nested cancellation and recovery (`F6`, [ADR-0027](adr/0027-settle-descendants-on-resume.md)).
   Interruption propagates to the child turn a parent is waiting on (`S16`). A hosted
   command is now stopped when its call's turn is cancelled, not only when its shim hangs

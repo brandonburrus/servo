@@ -51,7 +51,7 @@ You can keep typing while a turn runs. Pressing `Enter` steers your message into
 
 While the transcript follows the newest output, a streaming block that grows lifts the transcript and leaves the rows above it in place when it folds, so the screen does not bounce. Scroll up to freeze earlier output; scrolling back to the bottom or pressing `Ctrl+End` follows the newest output again.
 
-Press `Esc` or `Ctrl+C` to interrupt the running turn. The [keybinds reference](/reference/keybinds/) lists every terminal shortcut.
+Press `Esc` or `Ctrl+C` to interrupt the running turn. The [keybinds reference](/reference/keybinds/) lists every terminal shortcut and how to change them.
 
 Lines that start with `/` control the terminal interface itself instead of reaching the model. Use `/help` to list commands, `/new` or `/resume` to change sessions, `/model` to switch models between turns, and `/effort` to set the reasoning effort. `/sandbox` shows what confines the session's commands, and `/permissions` shows what has been granted beyond that. The [slash commands reference](/reference/slash-commands/) covers every built-in command and how each one behaves.
 
@@ -63,7 +63,7 @@ keys and choose with `Enter`: allow the named access for one more run, run the
 command once without the sandbox, or deny it. Letters and `Space` do nothing,
 and `Enter` is ignored for the first half second, so typing cannot approve
 anything by accident. The whole command runs again. `Esc` denies, and `Ctrl+C`
-interrupts the turn. See
+interrupts the turn. The transcript keys still scroll while the question is up. See
 [Sandboxing](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command).
 
 ## Resume a session

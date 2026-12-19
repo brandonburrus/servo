@@ -19,12 +19,14 @@
 //! Held by the app, not by the command: the loop draws on a tick whether or not a
 //! command is waiting, and the box has to be in the frame either way.
 
+use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::PickItem;
 
+use crate::keymap::{KeyAction, Keymap};
 use crate::list;
 use crate::palette_style::PaletteStyle;
 use servo_agent_sdk::palette::{Palette, Role};
@@ -47,10 +49,6 @@ const DETAIL: usize = 14;
 /// blank row above the field, the field's three, the blank below it, and the status
 /// row's one.
 const CHROME: u16 = 1 + 1 + 3 + 1 + 1;
-
-/// The keys the box answers to, on its top edge so that no row of the box is spent
-/// saying what to do with it.
-const KEYS: &str = "↑↓ choose · Enter select · Esc cancel";
 
 /// A list of rows, one of which `Enter` takes.
 pub(crate) struct Picker {
@@ -192,7 +190,13 @@ pub(crate) fn boxed(area: Rect, picker: &Picker) -> Rect {
 }
 
 /// Draw the box over whatever is behind it, and the rows it is showing.
-pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, picker: &Picker, palette: &Palette) {
+pub(crate) fn draw(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    picker: &Picker,
+    palette: &Palette,
+    keymap: &Keymap,
+) {
     let area = boxed(area, picker);
     if area.width < 8 || area.height < 3 {
         return;
@@ -211,7 +215,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, picker: &Picker, palette: 
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(area.height as usize);
     // The question belongs on the edge, so no row of the box is spent saying what
     // is being asked or which keys answer it.
-    drawn.push(top(width, picker, palette));
+    drawn.push(top(width, picker, &keys_line(keymap), palette));
     for (index, row) in shown {
         drawn.push(line(width, row, index == picker.window.picked, palette));
     }
@@ -250,13 +254,48 @@ fn seam(
     Line::from(spans)
 }
 
+/// The keys the box answers to, on its top edge so that no row of the box is spent
+/// saying what to do with it: `↑↓ choose · Enter select · Esc cancel` until a person
+/// moves one.
+fn keys_line(keymap: &Keymap) -> String {
+    let first = |action: KeyAction| keymap.first(action).map(|key| key.caps().join("+"));
+    let arrows = keymap
+        .keys(KeyAction::PickerPrevious)
+        .iter()
+        .any(|key| key.is_plain(KeyCode::Up))
+        && keymap
+            .keys(KeyAction::PickerNext)
+            .iter()
+            .any(|key| key.is_plain(KeyCode::Down));
+    let moving = match arrows {
+        true => Some("\u{2191}\u{2193}".to_owned()),
+        false => match (
+            first(KeyAction::PickerPrevious),
+            first(KeyAction::PickerNext),
+        ) {
+            (Some(previous), Some(next)) => Some(format!("{previous}/{next}")),
+            (Some(key), None) | (None, Some(key)) => Some(key),
+            (None, None) => None,
+        },
+    };
+    [
+        moving.map(|keys| format!("{keys} choose")),
+        first(KeyAction::PickerChoose).map(|keys| format!("{keys} select")),
+        first(KeyAction::PickerCancel).map(|keys| format!("{keys} cancel")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" \u{b7} ")
+}
+
 /// The box's top edge: what is being chosen, the keys that choose it, and a rule
 /// filling what is left.
-fn top(width: usize, picker: &Picker, palette: &Palette) -> Line<'static> {
+fn top(width: usize, picker: &Picker, keys: &str, palette: &Palette) -> Line<'static> {
     let dim = palette.style(Role::Dim);
     // The question is the box; the keys are the same on every box. The rule gives
     // way first, then the keys, and the question is what stays.
-    let with_keys = width > 8 + list::cells(&picker.title) + list::cells(KEYS);
+    let with_keys = width > 8 + list::cells(&picker.title) + list::cells(keys);
     let question = match with_keys {
         true => picker.title.clone(),
         false => list::fit(&picker.title, width.saturating_sub(5)),
@@ -268,7 +307,7 @@ fn top(width: usize, picker: &Picker, palette: &Palette) -> Line<'static> {
     match with_keys {
         true => {
             ahead.push(Span::raw("  "));
-            ahead.push(Span::styled(KEYS.to_owned(), dim));
+            ahead.push(Span::styled(keys.to_owned(), dim));
             ahead.push(Span::raw(" "));
         }
         false => ahead.push(Span::raw(" ")),
@@ -359,6 +398,25 @@ mod tests {
             .collect()
     }
 
+    const DEFAULT_KEYS: &str = "\u{2191}\u{2193} choose \u{b7} Enter select \u{b7} Esc cancel";
+
+    /// The edge teaches the keys the box answers to, so it reads the keymap: the
+    /// defaults are the line it has always carried, and a moved key is named.
+    #[test]
+    fn the_edge_names_the_keys_the_box_answers_to() {
+        assert_eq!(keys_line(&Keymap::default()), DEFAULT_KEYS);
+
+        let mut keys = Keymap::default_keys();
+        keys[KeyAction::PickerNext as usize] = vec![crate::keymap::Key::parse("ctrl+n").unwrap()];
+        keys[KeyAction::PickerPrevious as usize] =
+            vec![crate::keymap::Key::parse("ctrl+p").unwrap()];
+        assert_eq!(
+            keys_line(&Keymap::from_keys(keys)),
+            "Ctrl+P/Ctrl+N choose \u{b7} Enter select \u{b7} Esc cancel",
+            "no arrow is bound, so the keys are named"
+        );
+    }
+
     /// The box is one width. Every edge and every row is exactly the box's, so a
     /// corner cannot land inside the rows' own edge and read as a second border.
     #[test]
@@ -366,7 +424,7 @@ mod tests {
         let open = Picker::new("Resume which session?", sessions(41), 10);
         for width in 8..=200 {
             assert_eq!(
-                top(width, &open, palette()).width(),
+                top(width, &open, DEFAULT_KEYS, palette()).width(),
                 width,
                 "top at {width}"
             );
