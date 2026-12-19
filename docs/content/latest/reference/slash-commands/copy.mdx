@@ -38,7 +38,8 @@ Servo uses the first of these that applies:
 | None of the above, or the tool is not installed | The terminal is asked with an OSC 52 escape. |
 
 A clipboard tool that fails, or that has not finished within 5 seconds, is
-reported as an error naming its exit status. Servo does not then try the
+reported as an error naming its exit status, followed by the first line the tool
+printed on its error output when it printed one. Servo does not then try the
 terminal, so a refusal never turns into a second copy you did not ask for.
 
 An OSC 52 request cannot be confirmed. The line says the terminal was asked and
