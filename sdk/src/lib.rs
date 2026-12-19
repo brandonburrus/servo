@@ -68,9 +68,9 @@ pub use executor::{
     ExecChild, Executor, ExecutorInfo, ExitStatus, ProcessSignal, Reaped, Signal, SpawnSpec, Stdin,
 };
 pub use frontend::{
-    CommandDoc, CommandLevel, Frontend, FrontendServices, FrontendStart, PickItem, PromptAdornment,
-    PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SubmitWhileRunning,
-    TranscriptVerbosity,
+    CommandDoc, CommandLevel, Frontend, FrontendServices, FrontendStart, Page, PageContent,
+    PageRow, PickItem, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
+    PromptAdornmentSpan, SlashCommand, SubmitWhileRunning, TranscriptVerbosity,
 };
 pub use hooks::{
     BashCall, BashOutput, ElicitationOutcome, ElicitationRequest, EndReason, Hook, HookEvent,

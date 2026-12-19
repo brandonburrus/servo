@@ -375,6 +375,101 @@ impl PickItem {
     }
 }
 
+/// Something to read or look through that a slash command asks the frontend to
+/// show until the person closes it.
+///
+/// [`print`](FrontendServices::print) adds to the conversation and
+/// [`pick`](FrontendServices::pick) offers a few rows to choose from. A page is for
+/// what is neither: text too long for the conversation, or a table of more rows than
+/// a choice has room for, looked at and left. Nothing on it is logged and nothing on
+/// it reaches the model.
+///
+/// A frontend builds none of its own; a command builds one with [`Page::text`] or
+/// [`Page::table`]. The struct is `#[non_exhaustive]` so that a field added later does
+/// not stop a frontend from compiling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Page {
+    /// What the page is, drawn on its top edge.
+    pub title: String,
+    /// What it holds.
+    pub content: PageContent,
+}
+
+impl Page {
+    /// A page of text, drawn exactly as given.
+    #[must_use]
+    pub fn text(title: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            content: PageContent::Text(text.into()),
+        }
+    }
+
+    /// A page of rows under `columns`, one line each.
+    #[must_use]
+    pub fn table(
+        title: impl Into<String>,
+        columns: impl IntoIterator<Item = impl Into<String>>,
+        rows: Vec<PageRow>,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            content: PageContent::Table {
+                columns: columns.into_iter().map(Into::into).collect(),
+                rows,
+            },
+        }
+    }
+}
+
+/// What a [`Page`] holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PageContent {
+    /// Text drawn exactly as given: wrapped to the width, never cut, scrolled. It is
+    /// not Markdown, so what a record says is what the person reads.
+    Text(String),
+    /// Rows under column headings. The person moves through the rows and opens one
+    /// that has a detail, which is shown as text and closed back to the table.
+    Table {
+        /// One heading per column.
+        columns: Vec<String>,
+        /// One line each, in the order given.
+        rows: Vec<PageRow>,
+    },
+}
+
+/// One row of a table page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PageRow {
+    /// One cell per column, one line each. A row with fewer cells than the table has
+    /// columns leaves the rest empty; extra cells are not drawn.
+    pub cells: Vec<String>,
+    /// What opening the row shows, as text drawn exactly as given. A row with none
+    /// does nothing when it is opened.
+    pub detail: Option<String>,
+}
+
+impl PageRow {
+    /// A row of `cells` with nothing to open.
+    #[must_use]
+    pub fn new(cells: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self {
+            cells: cells.into_iter().map(Into::into).collect(),
+            detail: None,
+        }
+    }
+
+    /// The same row with something to open.
+    #[must_use]
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+}
+
 /// A command a frontend runs when the owner types `/<name>`.
 ///
 /// The name is the whole registration: a command that answers to `/exit` as well as
@@ -572,6 +667,19 @@ pub trait FrontendServices: Send + Sync {
         let _ = theme;
         Err(crate::Error::Invalid(
             "this surface cannot change its theme".to_owned(),
+        ))
+    }
+
+    /// Show `page` until the person closes it, and return once they have.
+    ///
+    /// The frontend draws it and moves through it, so which keys scroll, open a row,
+    /// and close belong to the frontend rather than to the command. Nothing on it is
+    /// logged. The default refuses, for a surface with nowhere to show one; a
+    /// command that meets the refusal can print what it has instead.
+    async fn page(&self, page: Page) -> Result<()> {
+        let _ = page;
+        Err(crate::Error::Invalid(
+            "this surface cannot show a page".to_owned(),
         ))
     }
 
@@ -919,5 +1027,57 @@ mod tests {
             matches!(&error, crate::Error::Invalid(message) if message.contains("cannot send a turn")),
             "{error}"
         );
+    }
+
+    /// A surface with nowhere to show a page says so, so a command can print what it
+    /// has instead of showing nothing.
+    #[tokio::test]
+    async fn a_surface_with_no_pages_refuses_to_show_one() {
+        let error = Bare::default()
+            .page(Page::text("Title", "body"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, crate::Error::Invalid(message) if message.contains("cannot show a page")),
+            "{error}"
+        );
+    }
+
+    /// A text page holds the text as given, and a table keeps its headings and its
+    /// rows in the order they were handed over.
+    #[test]
+    fn a_page_is_built_from_its_title_and_what_it_holds() {
+        let text = Page::text("System prompt", "line one\nline two");
+        assert_eq!(text.title, "System prompt");
+        assert_eq!(
+            text.content,
+            PageContent::Text("line one\nline two".to_owned())
+        );
+
+        let table = Page::table(
+            "Messages",
+            ["Id", "Role"],
+            vec![PageRow::new(["msg_1", "user"]), PageRow::new(["msg_2"])],
+        );
+        let PageContent::Table { columns, rows } = table.content else {
+            panic!("a table page holds a table");
+        };
+        assert_eq!(columns, ["Id", "Role"]);
+        assert_eq!(rows[0].cells, ["msg_1", "user"]);
+        assert_eq!(
+            rows[1].cells,
+            ["msg_2"],
+            "a short row is kept as it was given"
+        );
+    }
+
+    /// A row has nothing to open until it is given something.
+    #[test]
+    fn a_page_row_opens_only_when_it_has_a_detail() {
+        let bare = PageRow::new(["a"]);
+        assert_eq!(bare.detail, None);
+        let rich = PageRow::new(["a"]).with_detail("the whole record");
+        assert_eq!(rich.detail.as_deref(), Some("the whole record"));
+        assert_eq!(rich.cells, bare.cells, "a detail leaves the cells alone");
     }
 }

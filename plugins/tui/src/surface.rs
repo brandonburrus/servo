@@ -20,7 +20,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CommandDoc, CommandLevel, Error, FrontendServices, PickItem, PromptAdornment, Result,
+    CommandDoc, CommandLevel, Error, FrontendServices, Page, PickItem, PromptAdornment, Result,
     SessionHandle, SessionManager, SlashCommand, StatusContribution, StreamItem,
 };
 
@@ -31,6 +31,7 @@ use crate::history;
 use crate::keybinds::{Editor, Outcome};
 use crate::keymap::{KeyAction, Keymap};
 use crate::menu::{Candidate, Kind};
+use crate::pager::{Control, Pager};
 use crate::picker::{self, Picker};
 use crate::terminal::Screen;
 use crate::view::{self, View};
@@ -594,6 +595,41 @@ impl Shared {
         }
     }
 
+    /// Move through the page until it closes.
+    ///
+    /// The page is the app's while it is up, so the frame the loop draws and the keys
+    /// this waits for are the same page: one draw path, one set of keys, and a resize
+    /// that reaches both. The frame comes first on every pass, because what a key
+    /// moves through is what the last frame measured.
+    async fn paging(&self) -> Result<()> {
+        loop {
+            self.draw()?;
+            let event = match tokio::time::timeout(TICK, self.next_key()).await {
+                Ok(Some(event)) => event,
+                Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
+                // Nothing was typed: the wait is resumed rather than ended, for the
+                // same reasons an ask's is.
+                Err(_) => continue,
+            };
+            match event {
+                Input::Key(key) => {
+                    if key.kind == KeyEventKind::Release {
+                        continue;
+                    }
+                    let control = self.app().page.as_mut().map(|page| page.key(key));
+                    if control != Some(Control::Stay) {
+                        return Ok(());
+                    }
+                }
+                Input::Resize(_, _)
+                | Input::Paste(_)
+                | Input::FocusGained
+                | Input::FocusLost
+                | Input::Mouse(_) => {}
+            }
+        }
+    }
+
     /// How many rows the terminal has, for a box that has to be sized before the
     /// frame that draws it is built.
     ///
@@ -733,6 +769,24 @@ impl FrontendServices for Shared {
     fn set_theme(&self, theme: Theme) -> Result<()> {
         self.app().set_theme(theme);
         self.draw()
+    }
+
+    /// Show the page, and give the surface back when it is closed.
+    ///
+    /// Nothing is printed first and nothing is logged: a page is something looked at,
+    /// and the transcript keeps the turn that asked for it.
+    async fn page(&self, page: Page) -> Result<()> {
+        {
+            let mut app = self.app();
+            app.page = Some(Pager::new(page, self.height()));
+            app.input.clear();
+        }
+        let shown = self.paging().await;
+        // The page comes down whatever ended it, and the frame that follows is the
+        // surface the person was looking at before they asked.
+        self.app().page = None;
+        self.draw()?;
+        shown
     }
 
     fn submit(&self, text: String) -> Result<()> {

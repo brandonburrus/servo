@@ -1085,6 +1085,8 @@ pub(crate) struct App {
     pub(crate) picker: Option<crate::picker::Picker>,
     /// The answer floated over the transcript, while one is open.
     pub(crate) aside: Option<crate::aside::Aside>,
+    /// The page a command is showing until the person closes it, while it waits.
+    pub(crate) page: Option<crate::pager::Pager>,
     /// The question blocking the session from opening, while the surface waits.
     pub(crate) startup: Option<StartupQuestion>,
     /// The approval request on screen, if one is waiting.
@@ -1227,6 +1229,7 @@ impl App {
             closed: None,
             picker: None,
             aside: None,
+            page: None,
             startup: None,
             approval: None,
             question: None,
