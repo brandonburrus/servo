@@ -178,6 +178,16 @@ impl Input {
         self.pastes.insert(place, Paste { range, held });
     }
 
+    /// `range` drawn in so that neither end is inside a placeholder.
+    ///
+    /// A placeholder is one character with spaces in its label, and a word that is
+    /// read from the text would end in the middle of it: replacing that range would
+    /// leave the rest of the label as ordinary text and the paste it stood for gone.
+    pub(crate) fn outside(&self, range: Range<usize>) -> Range<usize> {
+        let start = self.outside_held(range.start, false);
+        start..self.outside_held(range.end, false).max(start)
+    }
+
     /// Whether the byte at `at` was typed rather than pasted.
     pub(crate) fn typed_at(&self, at: usize) -> bool {
         !self.pastes.iter().any(|paste| paste.range.contains(&at))
@@ -780,5 +790,31 @@ mod tests {
         input.paste("kept");
         input.clear();
         assert!(input.draft().pasted.is_empty());
+    }
+
+    /// A range read out of the text that ends inside a placeholder is drawn in to
+    /// its edge, so replacing it never cuts the placeholder in two.
+    #[test]
+    fn a_range_is_drawn_in_to_the_edge_of_a_placeholder() {
+        let mut input = Input::default();
+        input.insert("@sr");
+        input.paste(&lines(12));
+        assert_eq!(input.text(), "@sr[Pasted 12 lines]");
+        // The word `@sr[Pasted` read from the text ends inside the label.
+        assert_eq!(input.outside(0..10), 0..3);
+        assert_eq!(
+            input.outside(0..3),
+            0..3,
+            "a range that is clear is as it was"
+        );
+        assert_eq!(
+            input.outside(0..20),
+            0..20,
+            "and one that takes the whole of it"
+        );
+        assert_eq!(input.outside(10..12), 3..3, "one wholly inside is nothing");
+        input.replace_range(input.outside(0..10), "@src/");
+        assert_eq!(input.draft().text, format!("@src/{}", lines(12)));
+        assert_eq!(input.held().len(), 1, "the placeholder is still one");
     }
 }

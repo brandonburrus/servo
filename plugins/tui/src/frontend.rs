@@ -336,7 +336,13 @@ impl Interactive {
                 if shared.app().quit {
                     break;
                 }
-                if shared.app().status.busy() && monitor.watching.is_none() {
+                // A command the person ran is busy and is no turn: the session has
+                // no outcome to report for it, so watching for one would end the
+                // run as a turn that could not be reported on.
+                if shared.app().status.busy()
+                    && monitor.watching.is_none()
+                    && !shared.app().person_running()
+                {
                     monitor.watch(Arc::clone(session));
                 }
                 if monitor.watching.is_some() {
@@ -895,7 +901,6 @@ async fn switch(
     Ok(stream)
 }
 
-/// Apply the destination workspace's presentation settings to a switched session.
 /// What the session's sandbox keeps from commands, which the surface keeps from
 /// a mention as well.
 fn protected(session: &dyn SessionHandle) -> Vec<std::path::PathBuf> {
@@ -905,6 +910,7 @@ fn protected(session: &dyn SessionHandle) -> Vec<std::path::PathBuf> {
         .unwrap_or_default()
 }
 
+/// Apply the destination workspace's presentation settings to a switched session.
 fn apply_presentation(app: &mut App, manager: &dyn SessionManager, info: Option<&SessionInfo>) {
     let presentation = info.map_or_else(Default::default, |info| {
         manager.presentation(Path::new(&info.cwd))

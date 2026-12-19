@@ -2621,11 +2621,6 @@ fn block_lines_stream(
     out.len() - before
 }
 
-/// The one row a skill leaves in the transcript: `Loaded 1 skill: fix`.
-///
-/// It is drawn the way a finished thought is, a dim row that says what happened and
-/// not what it was made of, because a skill is working the reader asked for and the
-/// model reads rather than something they have to.
 /// The one row a file a line named is drawn as: `Attached src/main.rs, 120 lines`.
 fn attached_row(file: &crate::mention::Attached, width: usize, ink: Ink) -> Line<'static> {
     let size = match file.lines {
@@ -2642,6 +2637,11 @@ fn attached_row(file: &crate::mention::Attached, width: usize, ink: Ink) -> Line
     heading(&format!("Attached {path}, {size}"), None, width, ink)
 }
 
+/// The one row a skill leaves in the transcript: `Loaded 1 skill: fix`.
+///
+/// It is drawn the way a finished thought is, a dim row that says what happened and
+/// not what it was made of, because a skill is working the reader asked for and the
+/// model reads rather than something they have to.
 fn skill_row(said: &str, name: &str, width: usize, ink: Ink) -> Line<'static> {
     let row = format!("{said} 1 skill: {name}");
     heading(

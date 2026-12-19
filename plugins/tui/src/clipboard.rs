@@ -118,7 +118,7 @@ pub(crate) async fn copy(text: &str) -> Result<Copied, String> {
     let route = route(&Surroundings::read(&on_path));
     match route {
         Route::Tool { program, args } => {
-            pipe(program, args, text).await?;
+            pipe(program, args, text, TOOL_PATIENCE).await?;
             Ok(Copied::Tool(program))
         }
         Route::Terminal => {
@@ -130,16 +130,18 @@ pub(crate) async fn copy(text: &str) -> Result<Copied, String> {
     }
 }
 
-/// Pipe `text` to `program` and wait for it to finish.
-async fn pipe(program: &str, args: &[&str], text: &str) -> Result<(), String> {
-    // Nothing is read back from the tool: one that forks to keep serving the
-    // selection leaves a child holding any pipe it was given, and reading it would
-    // wait for as long as that child lives.
+/// Pipe `text` to `program` and wait up to `patience` for it to finish.
+///
+/// What the tool printed on its error output is not kept while it runs, and is read
+/// for a line of explanation only when it failed: one that forks to keep serving the
+/// selection leaves a child holding a pipe, and waiting on it would wait for as long
+/// as that child lives.
+async fn pipe(program: &str, args: &[&str], text: &str, patience: Duration) -> Result<(), String> {
     let mut child = tokio::process::Command::new(program)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .map_err(|error| format!("`{program}` could not start: {error}"))?;
@@ -149,15 +151,38 @@ async fn pipe(program: &str, args: &[&str], text: &str) -> Result<(), String> {
             .await
             .map_err(|error| format!("`{program}` did not take the text: {error}"))?;
     }
-    match tokio::time::timeout(TOOL_PATIENCE, child.wait()).await {
+    let mut stderr = child.stderr.take();
+    match tokio::time::timeout(patience, child.wait()).await {
         Ok(Ok(status)) if status.success() => Ok(()),
-        Ok(Ok(status)) => Err(format!("`{program}` exited with {status}")),
+        Ok(Ok(status)) => {
+            let why = explanation(stderr.as_mut()).await;
+            Err(format!("`{program}` exited with {status}{why}"))
+        }
         Ok(Err(error)) => Err(format!("`{program}` could not be waited for: {error}")),
         Err(_) => Err(format!(
             "`{program}` did not finish within {} seconds",
-            TOOL_PATIENCE.as_secs()
+            patience.as_secs().max(1)
         )),
     }
+}
+
+/// The first line of what a tool that failed said, as `: line`, or nothing.
+async fn explanation(stderr: Option<&mut tokio::process::ChildStderr>) -> String {
+    use tokio::io::AsyncReadExt;
+    let Some(stderr) = stderr else {
+        return String::new();
+    };
+    let mut said = vec![0u8; 512];
+    let read = tokio::time::timeout(Duration::from_millis(200), stderr.read(&mut said)).await;
+    let Ok(Ok(count)) = read else {
+        return String::new();
+    };
+    let line = String::from_utf8_lossy(&said[..count]);
+    let line = servo_agent_sdk::without_escapes(&line);
+    line.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map_or_else(String::new, |line| format!(": {line}"))
 }
 
 /// The escape that asks a terminal to put `text` on its clipboard.
@@ -376,6 +401,9 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_tool_is_piped_the_text_and_its_failure_is_reported() {
+        // Plenty: the production limit is for a person waiting, and a test under
+        // load is not one.
+        let patience = Duration::from_secs(60);
         let dir = tempfile::tempdir().expect("a directory");
         let out = dir.path().join("copied");
         let script = dir.path().join("tool");
@@ -384,7 +412,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("a mode");
         let program = script.to_str().expect("utf-8");
-        pipe(program, &[], "the reply\nwith lines")
+        pipe(program, &[], "the reply\nwith lines", patience)
             .await
             .expect("copied");
         assert_eq!(
@@ -392,18 +420,38 @@ mod tests {
             "the reply\nwith lines"
         );
 
-        std::fs::write(&script, "#!/bin/sh\nexit 3\n").expect("a script");
-        let error = pipe(program, &[], "x")
+        std::fs::write(
+            &script,
+            "#!/bin/sh\necho 'cannot open display' >&2\nexit 3\n",
+        )
+        .expect("a script");
+        let error = pipe(program, &[], "x", patience)
             .await
             .expect_err("a tool that fails");
         assert!(
             error.contains("exited with") && error.contains('3'),
             "{error}"
         );
-        let error = pipe("/nonexistent/clipboard-tool", &[], "x")
+        assert!(
+            error.ends_with(": cannot open display"),
+            "what the tool said comes with it: {error}"
+        );
+        std::fs::write(&script, "#!/bin/sh\nexit 4\n").expect("a script");
+        let error = pipe(program, &[], "x", patience)
+            .await
+            .expect_err("a tool that fails quietly");
+        assert!(error.ends_with("exit status: 4"), "{error}");
+
+        let error = pipe("/nonexistent/clipboard-tool", &[], "x", patience)
             .await
             .expect_err("a tool that is not there");
         assert!(error.contains("could not start"), "{error}");
+
+        std::fs::write(&script, "#!/bin/sh\nsleep 30\n").expect("a script");
+        let error = pipe(program, &[], "x", Duration::from_millis(300))
+            .await
+            .expect_err("a tool that never finishes");
+        assert!(error.contains("did not finish"), "{error}");
     }
 
     /// A reply is copied as the words the screen showed: what a terminal or an

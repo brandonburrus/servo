@@ -298,9 +298,12 @@ impl SlashCommand for New {
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         // Asked before the switch, because the session is closed by it. One that
-        // never ran a turn has no log to come back to, and is not named.
+        // committed nothing has no log to come back to, and is not named: a session
+        // that only ran commands for the person committed those.
         let previous = match session.snapshot().await {
-            Ok(snapshot) if !snapshot.turns.is_empty() => Some(session.id()),
+            Ok(snapshot) if !snapshot.turns.is_empty() || snapshot.session.is_some() => {
+                Some(session.id())
+            }
             _ => None,
         };
         let opened = services

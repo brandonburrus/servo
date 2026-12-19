@@ -132,10 +132,15 @@ pub(crate) fn mention_at(text: &str, cursor: usize) -> Option<Mention> {
     if let Some(open) = before.rfind("@\"") {
         let typed = &before[open + 2..];
         if begins(open) && !typed.contains(['"', '\n']) {
-            let end = match text[cursor..].find(['"', '\n']) {
-                Some(at) if text[cursor + at..].starts_with('"') => cursor + at + 1,
-                Some(at) => cursor + at,
-                None => text.len(),
+            // To the quote that closes it on this line, or to the cursor when none
+            // does: the rest of the line is not the path just because a quote was
+            // opened, and replacing it would delete what was written after.
+            let line_end = text[cursor..]
+                .find('\n')
+                .map_or(text.len(), |at| cursor + at);
+            let end = match text[cursor..line_end].find('"') {
+                Some(at) => cursor + at + 1,
+                None => cursor,
             };
             return Some(Mention {
                 range: open..end,
@@ -725,5 +730,31 @@ mod tests {
             .map(|span| span.content.as_ref())
             .collect();
         assert_eq!(tight, "╭──────╮", "no room for a name: the plain edge");
+    }
+
+    /// A quote that is never closed ends where the cursor is: what follows it on the
+    /// line is not part of the path, and taking a row must not take it away.
+    #[test]
+    fn an_unclosed_quote_ends_at_the_cursor() {
+        let text = r#"look @"my di and more words, then send"#;
+        let cursor = r#"look @"my di"#.len();
+        assert_eq!(
+            mention_at(text, cursor),
+            Some(Mention {
+                range: 5..cursor,
+                query: "my di".to_owned()
+            })
+        );
+        let two_lines = "look @\"my di\nand a second line";
+        assert_eq!(
+            mention_at(two_lines, "look @\"my di".len()).map(|mention| mention.range),
+            Some(5..12)
+        );
+        let closed = r#"look @"my di" and more"#;
+        assert_eq!(
+            mention_at(closed, cursor).map(|mention| mention.range),
+            Some(5..13),
+            "a quote that does close it still ends it"
+        );
     }
 }

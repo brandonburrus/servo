@@ -3186,3 +3186,30 @@ fn a_failed_editor_changes_nothing_and_no_editor_says_how_to_have_one() {
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
+
+/// A session in which the person only ran commands is a session that went well: it
+/// leaves with success, as one that ran no turn does, and clearing it names the
+/// session it kept, because the commands were committed.
+#[test]
+fn a_session_of_only_commands_exits_cleanly_and_is_named_when_cleared() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("!printf 'done%s' now\r");
+    surface.wait_for("donenow");
+    surface.wait_for(SETTLED);
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0, "a command is not a failed turn");
+    assert_eq!(mock.received(), 0);
+
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("!printf 'again%s' now\r");
+    surface.wait_for("againnow");
+    surface.wait_for(SETTLED);
+    surface.type_at("/clear\r");
+    surface.wait_for("The previous session is");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}

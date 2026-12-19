@@ -830,6 +830,8 @@ pub(crate) struct App {
     /// they were typed in, once that line shows in the transcript: a line that
     /// queues behind a turn shows later, and another may be sent before it does.
     mention_notes: Vec<(String, Vec<String>)>,
+    /// The command the person ran with `!` that has not finished, if one has not.
+    person: Option<CallId>,
     /// The directory the session runs in, which is where mentions are read from.
     /// Empty until the session says, and while it is nothing is scanned.
     pub(crate) workspace: PathBuf,
@@ -949,6 +951,7 @@ impl App {
             candidates: Vec::new(),
             files: Index::default(),
             protected: Vec::new(),
+            person: None,
             attached: None,
             mention_notes: Vec::new(),
             workspace: PathBuf::new(),
@@ -1194,12 +1197,21 @@ impl App {
         self.status = status;
     }
 
+    /// Whether a command the person ran with `!` is running, which is busy without
+    /// a turn behind it.
+    pub(crate) fn person_running(&self) -> bool {
+        self.person.is_some()
+    }
+
     /// What the surface is doing once a command is over.
     ///
     /// A command the model asked for leaves the turn waiting on the model. One the
     /// person ran has no turn behind it: the surface is idle again, unless a line
     /// typed while it ran is waiting to become the turn that starts next.
     fn after_command(&mut self, person: bool) {
+        if person {
+            self.person = None;
+        }
         self.status = match (person, self.queued.is_empty()) {
             (false, _) => Status::Working,
             (true, true) => Status::Idle,
@@ -1676,6 +1688,9 @@ impl App {
                 // composed into it running, in the place the reader watched it fill
                 // in. A call that arrives with nothing composed — a replay, or a
                 // provider that sent no fragments — opens its own row.
+                if person {
+                    self.person = Some(call_id.clone());
+                }
                 let tool = Tool {
                     call_id,
                     description,
@@ -2746,6 +2761,10 @@ impl App {
             self.input.text(),
             self.input.cursor(),
         )?;
+        // A word read from the text can run into a placeholder, which is one
+        // character: what a row replaces stops at its edge.
+        let mut menu = menu;
+        menu.range = self.input.outside(menu.range.clone());
         let anchor = menu.range.start;
         // A pasted slash or `@` names nothing: it is text, and offers nothing.
         if !self.input.typed_at(anchor) || self.closed == Some((self.input.edits(), anchor)) {
@@ -6751,6 +6770,25 @@ last line\n",
                 .any(|block| matches!(block, Block::User { ran: true, .. })),
             "the turn above kept its mark"
         );
+    }
+
+    /// Taking a row beside a placeholder replaces the word and not the paste: the
+    /// placeholder's label has spaces in it, and a word read from the text ends in
+    /// the middle of it.
+    #[test]
+    fn completing_a_mention_never_cuts_a_paste() {
+        let mut app = mentions();
+        chars(&mut app, "@sr");
+        let pasted = (1..=12)
+            .map(|n| format!("row {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.paste(&pasted);
+        key(&mut app, KeyCode::Left);
+        assert!(app.list().is_some(), "the mention is still being typed");
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.input.text(), "@src/[Pasted 12 lines]");
+        assert_eq!(app.input.draft().text, format!("@src/{pasted}"));
     }
 
     /// A line that names nothing keeps its hint, and does not take the keys a
