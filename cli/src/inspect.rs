@@ -272,6 +272,7 @@ pub(crate) fn response_report(session: &str, reply: &StoredReply) -> serde_json:
             "usage": {
                 "input_tokens": reply.usage.input_tokens,
                 "output_tokens": reply.usage.output_tokens,
+                "reasoning_tokens": reply.usage.reasoning_tokens,
                 "cached_tokens": reply.usage.cached_tokens,
                 "cache_write_tokens": reply.usage.cache_write_tokens,
             },
@@ -350,9 +351,10 @@ pub(crate) fn human_response(reply: &StoredReply) -> String {
     let count = |tokens: Option<u64>| tokens.map_or_else(|| "-".to_owned(), |n| n.to_string());
     let _ = writeln!(
         out,
-        "usage:     input {}  output {}  cached {}  cache written {}",
+        "usage:     input {}  output {}  reasoning {}  cached {}  cache written {}",
         reply.usage.input_tokens,
         reply.usage.output_tokens,
+        count(reply.usage.reasoning_tokens),
         count(reply.usage.cached_tokens),
         count(reply.usage.cache_write_tokens),
     );
@@ -643,7 +645,7 @@ mod tests {
                 output_tokens: 5,
                 cached_tokens: Some(4),
                 cache_write_tokens: Some(6),
-                reasoning_tokens: None,
+                reasoning_tokens: Some(3),
             },
             latency_ms: 90,
             interrupted: false,
@@ -678,6 +680,7 @@ mod tests {
         assert_eq!(report["response"]["usage"]["output_tokens"], 5);
         assert_eq!(report["response"]["usage"]["cached_tokens"], 4);
         assert_eq!(report["response"]["usage"]["cache_write_tokens"], 6);
+        assert_eq!(report["response"]["usage"]["reasoning_tokens"], 3);
         assert_eq!(report["response"]["latency_ms"], 90);
         assert_eq!(report["response"]["interrupted"], false);
     }
@@ -702,7 +705,7 @@ mod tests {
         );
         assert!(text.contains("latency 90 ms  thought 40 ms"), "{text}");
         assert!(
-            text.contains("input 20  output 5  cached 4  cache written 6"),
+            text.contains("input 20  output 5  reasoning 3  cached 4  cache written 6"),
             "{text}"
         );
     }
@@ -715,6 +718,7 @@ mod tests {
         reply.tool_calls.clear();
         reply.usage.cached_tokens = None;
         reply.usage.cache_write_tokens = None;
+        reply.usage.reasoning_tokens = None;
         reply.interrupted = true;
         let text = human_response(&reply);
         assert!(!text.contains("reasoning:"), "{text}");
@@ -724,17 +728,26 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("thought -"), "{text}");
-        assert!(text.contains("cached -  cache written -"), "{text}");
+        assert!(
+            text.contains("output 5  reasoning -  cached -  cache written -"),
+            "{text}"
+        );
     }
 
-    /// A provider that reports no cache counts leaves the JSON field null rather
-    /// than zero: a missing report and a miss are different things to a reader.
+    /// A provider that reports no cache or reasoning counts leaves the JSON field
+    /// null rather than zero: a missing report and a miss are different things to
+    /// a reader.
     #[test]
-    fn an_unreported_cache_count_is_null_in_the_json_report_and_zero_stays_zero() {
+    fn an_unreported_count_is_null_in_the_json_report_and_zero_stays_zero() {
         let mut reply = stored_reply();
         reply.usage.cached_tokens = None;
         reply.usage.cache_write_tokens = Some(0);
+        reply.usage.reasoning_tokens = None;
         let report = response_report("01ABC", &reply);
+        assert_eq!(
+            report["response"]["usage"]["reasoning_tokens"],
+            serde_json::Value::Null
+        );
         assert_eq!(
             report["response"]["usage"]["cached_tokens"],
             serde_json::Value::Null

@@ -4,8 +4,9 @@
 # rather than saying zero. It is read from the same nested object whether the
 # reply is streamed (the default) or whole (`--no-stream`).
 #
-# `servo session inspect response` does not print the count yet (its usage line
-# and `--json` report carry the cache fields only), so it is not asserted here.
+# `servo session inspect response` carries the count too, in its `--json` report
+# and in the human `usage:` line, and prints it as unreported rather than zero for
+# a reply that gave none.
 reply:
   - text: "thought it through"
     usage:
@@ -25,6 +26,8 @@ actions:
   - run: ["run", "--json", "think hard"]
   - run: ["run", "-r", "--json", "answer fast"]
   - run: ["run", "-r", "--json", "--no-stream", "think hard again"]
+  - run: ["session", "inspect", "response", "{session}", "5", "--json"]
+  - run: ["session", "inspect", "response", "{session}", "5"]
 expect:
   requests: 3
   processes:
@@ -41,3 +44,9 @@ expect:
       stdout_contains:
         - "thought it through, whole"
         - '"input_tokens":70,"output_tokens":12,"reasoning_tokens":9'
+    - exit: 0
+      stdout_contains:
+        - '"reasoning_tokens": 22'
+    - exit: 0
+      stdout_contains:
+        - "output 30  reasoning 22  cached -  cache written -"

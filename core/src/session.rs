@@ -1644,9 +1644,9 @@ impl Session {
     /// Take one user message with files attached to it.
     ///
     /// Each file is checked and stored before anything is recorded, so a file
-    /// that cannot be taken (empty, too large, not an image or a PDF, or a kind
-    /// the model is declared not to accept) refuses the whole message and leaves
-    /// the log as it was.
+    /// that cannot be taken (empty, too large, not an image, a PDF, or a WAV or
+    /// MP3 recording, or a kind the model is declared not to accept) refuses the
+    /// whole message and leaves the log as it was.
     pub async fn send_with(
         &mut self,
         input: &str,
@@ -2765,7 +2765,7 @@ impl Session {
                         code: ATTACHMENTS_WARNING.to_owned(),
                         message: format!(
                             "the endpoint refused a request that carried an attachment; if \
-                             `{}` cannot read images or PDFs, {PARTS_CAPABILITIES_HINT} so \
+                             `{}` cannot read images, PDFs, or audio, {PARTS_CAPABILITIES_HINT} so \
                              servo refuses them before sending",
                             self.settings.model
                         ),

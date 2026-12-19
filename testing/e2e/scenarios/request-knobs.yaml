@@ -72,7 +72,9 @@ expect:
         - "Hint: add tool_choice to providers.mock.models.scenario.capabilities.request_params"
     - exit: 2
       stderr_contains:
-        - "n asks for 3 answers"
+        - "the provider could not be set up: Invalid: n asks for 3 answers"
         - "remove n from the endpoint's extra_body"
+      stderr_absent:
+        - "Invalid: Invalid"
     - exit: 0
       stdout_contains: ["one answer asked for is fine"]

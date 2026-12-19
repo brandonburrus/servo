@@ -67,9 +67,15 @@ pub fn create_provider(
     endpoint: &ProviderEndpoint,
     model: &str,
 ) -> Result<Arc<dyn Provider>> {
-    factory
-        .create(endpoint, model)
-        .map_err(|error| Error::Invalid(scrub(error.to_string(), endpoint)))
+    factory.create(endpoint, model).map_err(|error| {
+        // `Error::Invalid` prints its own prefix, so a refusal is unwrapped
+        // before it is wrapped again rather than reported as `Invalid: Invalid:`.
+        let message = match error {
+            Error::Invalid(message) => message,
+            other => other.to_string(),
+        };
+        Error::Invalid(scrub(message, endpoint))
+    })
 }
 
 /// `message` with every credential `endpoint` carries replaced.
@@ -676,6 +682,45 @@ mod tests {
             .err()
             .expect("the factory refuses")
             .to_string()
+    }
+
+    /// A factory that refuses with a fixed error, to pin how that error is worded
+    /// once it is wrapped.
+    struct Refusing(fn() -> Error);
+
+    impl ProviderFactory for Refusing {
+        fn api(&self) -> &str {
+            "refusing"
+        }
+
+        fn create(&self, _: &ProviderEndpoint, _: &str) -> Result<Arc<dyn Provider>> {
+            Err((self.0)())
+        }
+    }
+
+    fn refused(error: fn() -> Error) -> String {
+        super::create_provider(
+            &Refusing(error),
+            &ProviderEndpoint::new("refusing"),
+            "qwen3",
+        )
+        .err()
+        .expect("the factory refuses")
+        .to_string()
+    }
+
+    #[test]
+    fn a_factory_refusal_is_prefixed_once() {
+        let said = refused(|| Error::Invalid("n asks for 3 answers".to_owned()));
+
+        assert_eq!(said, "Invalid: n asks for 3 answers");
+    }
+
+    #[test]
+    fn a_factory_failure_that_is_not_a_refusal_is_still_reported_as_one() {
+        let said = refused(|| Error::Other("could not build the http client".to_owned()));
+
+        assert_eq!(said, "Invalid: could not build the http client");
     }
 
     #[test]
