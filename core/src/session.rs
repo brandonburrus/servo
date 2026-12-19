@@ -1483,7 +1483,14 @@ impl Session {
             })
             .collect();
         let mut report = PromptReport::default();
-        report.text = self.prompt.text().to_owned();
+        // A request redacts its system prompt with the values the boundary knows when it
+        // is sent, so the report is redacted the same way as it is published: what it
+        // shows is what a request sent now would carry.
+        let mut text = self.prompt.text().to_owned();
+        if let Some(pass) = self.redaction.pass() {
+            pass.text(&mut text);
+        }
+        report.text = text;
         report.contributions = self
             .prompt
             .sizes()
@@ -15018,6 +15025,28 @@ mod tests {
                 super::estimate_tokens(bytes)
             )]
         );
+    }
+
+    /// A value the session's redaction knows is redacted from the published prompt as it
+    /// is from a request, so the page cannot show what the model is never sent.
+    #[tokio::test]
+    async fn a_known_secret_is_redacted_from_the_published_prompt() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let mut session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("deploy with key-12345-abcde please"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(Keeps::default())),
+        );
+        session.set_redaction(test_redaction().with_seeds(["key-12345-abcde"]));
+        let shared = super::SharedContext::default();
+        session.share_context(&shared);
+        let report = shared.prompt().expect("published");
+        assert_eq!(report.text, "deploy with [redacted] please");
     }
 
     /// Nothing is published until a cell is shared, and the cell reports that it has

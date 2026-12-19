@@ -587,9 +587,11 @@ pub trait SessionHandle: Send + Sync {
 pub struct Inspection {
     /// One per message the log committed, in the order it did.
     pub messages: Vec<InspectedMessage>,
-    /// Why the records could not be read from the log on disk, when they could not.
-    /// Every record's `json` is then `None`, and a surface says why once rather than
-    /// on every record.
+    /// What is wrong with the log on disk, when something is: it could not be read, it
+    /// is gone, the session keeps none, or some of its lines are not records. Every
+    /// record's `json` is `None` when it could not be read at all, and only some are
+    /// when it could be read in part. A surface says it once, where the person will
+    /// see it before they wonder why a record is missing.
     pub unread: Option<String>,
 }
 

@@ -39,11 +39,40 @@ pub(crate) async fn inspect_fanout(fanout: &Fanout) -> Inspection {
     // A log can be long and the read is blocking, so it is not done on the task that
     // answers a surface that is drawing.
     match tokio::task::spawn_blocking(move || raw_records(&path, &wanted)).await {
-        Ok(Ok(lines)) => attach(&mut inspection, &lines),
+        Ok(Ok(raw)) => {
+            attach(&mut inspection, &raw.lines);
+            inspection.unread = damage(&raw.damaged);
+        }
         Ok(Err(error)) => inspection.unread = Some(error.to_string()),
         Err(error) => inspection.unread = Some(format!("the log could not be read: {error}")),
     }
     inspection
+}
+
+/// What to tell a person about lines of the log that are not records, or nothing when
+/// there are none. The first few are named: a log damaged in many places says so, and
+/// the person is not handed a page of line numbers.
+fn damage(damaged: &[usize]) -> Option<String> {
+    const NAMED: usize = 5;
+    let (first, rest) = damaged.split_at(damaged.len().min(NAMED));
+    let numbers = first
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = match rest.len() {
+        0 => String::new(),
+        left => format!(" and {left} more"),
+    };
+    match damaged.len() {
+        0 => None,
+        1 => Some(format!(
+            "line {numbers} of the log is not a record, so a record may be missing or misread"
+        )),
+        _ => Some(format!(
+            "lines {numbers}{more} of the log are not records, so records may be missing or misread"
+        )),
+    }
 }
 
 /// The messages `events` committed, each with the records about it, and no line of the
@@ -190,7 +219,8 @@ fn kind_of(event: &Event) -> String {
     serde_json::to_value(&event.payload)
         .ok()
         .and_then(|value| value.get("type")?.as_str().map(str::to_owned))
-        .unwrap_or_default()
+        // Never a blank: a record with no type to show says it has none.
+        .unwrap_or_else(|| "unknown".to_owned())
 }
 
 /// Every record the inspection lists, which is the set of lines to read.
@@ -677,13 +707,121 @@ mod tests {
                 .flat_map(|message| &message.records)
                 .all(|record| record.json.is_none())
         );
+    }
 
+    /// A log that has gone from under a session that holds committed events is a log
+    /// that was lost, and the inspection says so rather than naming every record
+    /// missing one at a time.
+    #[tokio::test]
+    async fn a_log_that_has_gone_is_said_once_and_the_messages_still_list() {
         let dir = tempfile::tempdir().expect("temp dir");
         let gone = dir.path().join("events.jsonl");
         let inspection = inspect_fanout(&fanout_over(turn(), Some(&gone))).await;
-        assert_eq!(inspection.unread, None, "an absent log is no failure");
+        let why = inspection.unread.expect("the log is gone");
+        assert!(why.contains("events.jsonl"), "{why}");
         assert_eq!(inspection.messages.len(), 2);
         assert!(inspection.messages[0].records[0].json.is_none());
+    }
+
+    /// A line of the log that is not a record is said once, with its number, and the
+    /// records the log does hold still come back.
+    #[tokio::test]
+    async fn a_damaged_line_is_named_and_the_other_records_still_come_back() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let log = dir.path().join("events.jsonl");
+        let events = turn();
+        let lines = log_of(&events);
+        let mut kept: Vec<&str> = lines.lines().collect();
+        kept[1] = "{ this line was damaged after the session opened";
+        std::fs::write(&log, kept.join("\n") + "\n").expect("the log is written");
+
+        let inspection = inspect_fanout(&fanout_over(events, Some(&log))).await;
+        assert_eq!(
+            inspection.unread.as_deref(),
+            Some("line 2 of the log is not a record, so a record may be missing or misread")
+        );
+        let held: Vec<(u64, bool)> = inspection
+            .messages
+            .iter()
+            .flat_map(|message| &message.records)
+            .map(|record| (record.seq, record.json.is_some()))
+            .collect();
+        assert_eq!(held, [(1, true), (2, false), (3, true), (4, true)]);
+    }
+
+    /// The first few damaged lines are named and the rest are counted, so a log damaged
+    /// in many places does not hand the person a page of numbers.
+    #[test]
+    fn damage_names_the_first_few_lines_and_counts_the_rest() {
+        assert_eq!(damage(&[]), None);
+        assert_eq!(
+            damage(&[3]).as_deref(),
+            Some("line 3 of the log is not a record, so a record may be missing or misread")
+        );
+        assert_eq!(
+            damage(&[3, 9]).as_deref(),
+            Some("lines 3, 9 of the log are not records, so records may be missing or misread")
+        );
+        assert_eq!(
+            damage(&[1, 2, 3, 4, 5, 6, 7]).as_deref(),
+            Some(
+                "lines 1, 2, 3, 4, 5 and 2 more of the log are not records, so records may be missing or misread"
+            )
+        );
+    }
+
+    /// A message steered into a running turn is a message like any other: listed, with
+    /// its record, in the place the log put it.
+    #[test]
+    fn a_steered_message_is_listed_where_the_log_put_it() {
+        let steered = EventPayload::UserMessage {
+            msg_id: MsgId::from("msg_3"),
+            content: vec![ContentPart::Text {
+                text: "use the v2 api".to_owned(),
+            }],
+            steered: true,
+        };
+        let events = vec![
+            committed(1, user("msg_1", "start the build")),
+            committed(2, response("msg_2", "", vec![call("call_1")], false)),
+            committed(3, started("call_1", "make")),
+            committed(4, finished("call_1")),
+            committed(5, steered),
+            committed(6, response("msg_4", "on it", Vec::new(), false)),
+        ];
+        let inspection = inspect(&events);
+        let listed: Vec<(&str, &str)> = inspection
+            .messages
+            .iter()
+            .map(|message| (message.id.as_str(), message.role.as_str()))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("msg_1", "user"),
+                ("msg_2", "assistant"),
+                ("msg_3", "user"),
+                ("msg_4", "assistant")
+            ]
+        );
+        assert_eq!(kinds(&inspection.messages[2]), [(5, "user.message")]);
+    }
+
+    /// A very long record comes back whole through the whole path: nothing between the
+    /// log and the page caps it.
+    #[tokio::test]
+    async fn a_very_long_record_is_listed_whole() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let log = dir.path().join("events.jsonl");
+        let events = vec![committed(1, user("msg_1", &"word ".repeat(60_000)))];
+        std::fs::write(&log, log_of(&events)).expect("the log is written");
+        let inspection = inspect_fanout(&fanout_over(events, Some(&log))).await;
+        let line = inspection.messages[0].records[0]
+            .json
+            .as_deref()
+            .expect("the line is read");
+        assert!(line.len() > 300_000, "{} bytes", line.len());
+        assert!(line.ends_with(r#"word "}]}"#), "the end of it is there");
     }
 
     /// A log that exists and cannot be read is the reason the lines are missing, said

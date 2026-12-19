@@ -28,14 +28,15 @@ commands those calls invoked, the approvals they asked for, and the context edit
 name the message. `Esc` goes back to the table and `Esc` again closes the page. See
 [Keybinds](/reference/keybinds/#page).
 
-A record the log has no line for is named as missing where its line would be. If the log
-on disk cannot be read at all, the page says why above the records, once, and the
-messages are still listed.
+A record the log has no line for is named as missing where its line would be. If something
+is wrong with the log on disk (it cannot be read, it is gone, or some of its lines are not
+records) the page title ends `· log problem` and each opened row says what is wrong above
+its records. The messages are still listed, and the lines that could be read are shown.
 
 The lines are read from the log on disk, so they are the bytes that were written,
 including fields a later version of Servo may have added. A character a terminal would
-act on, such as an escape in a command's output, is shown spelled out (`\u{1b}`) rather
-than sent. Nothing on the page is logged or sent to the model.
+act on, such as an escape in a command's output, or that draws as nothing, such as a
+zero-width or tag character, is shown spelled out (`\u{1b}`) rather than sent or hidden. Nothing on the page is logged or sent to the model.
 
 `/inspect` is read-only, takes no arguments, and works while a turn is running; it shows
 what had been committed when you opened it, and does not update while the page is up. The

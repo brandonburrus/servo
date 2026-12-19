@@ -9,9 +9,10 @@
 //! and come back as they were.
 //!
 //! The text on a page is drawn exactly as given. It is wrapped to the width and
-//! never cut, and a character a terminal would act on rather than draw (an escape,
-//! a bidirectional override) is spelled out where it stands, so a record a person
-//! reads here cannot move the cursor or reorder what they are reading. What a table
+//! never cut, and a character a terminal would act on rather than draw (an escape), or
+//! one that draws as nothing (a bidirectional override, a tag character), is spelled out
+//! where it stands, so a record a person reads here cannot move the cursor, reorder what
+//! they are reading, or hide text from them. What a table
 //! cell says is cut to its column with the mark that says it was cut; the detail of
 //! a row is where the whole of it is.
 //!
@@ -28,7 +29,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{Page, PageContent};
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::list;
 use crate::palette_style::PaletteStyle;
@@ -558,6 +559,12 @@ fn columns_for(natural: &[usize], room: usize) -> Vec<usize> {
 /// width itself: a record is one long token as often as it is prose, and a page that
 /// only broke at spaces would let it run off the edge. Nothing is dropped, so what
 /// is on the page is what was given, blank lines included.
+///
+/// A line is measured the way the renderer measures it, as a string, and not as a
+/// sum of its characters: a variation selector widens the symbol before it (`⚠` is
+/// one cell and `⚠️` is two), so it is carried to the next line with that symbol or
+/// not at all. A character that no longer fits after a break is broken before, not
+/// squeezed in.
 fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     let mut lines = Vec::new();
@@ -567,30 +574,62 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
         let mut used = 0;
         // Where the last space left the line, in bytes and in cells.
         let mut space: Option<(usize, usize)> = None;
-        for ch in raw.chars() {
-            let taken = UnicodeWidthChar::width(ch).unwrap_or(0);
-            if used + taken > width && !line.is_empty() {
+        for cluster in clusters(&raw) {
+            let taken = UnicodeWidthStr::width(cluster);
+            // A break can leave the cluster still too wide for what is left of the
+            // line it breaks to, so it is asked again until it fits or the line is
+            // empty.
+            while used + taken > width && !line.is_empty() {
                 match space.take() {
                     Some((at, cells)) => {
                         let rest = line.split_off(at);
                         lines.push(std::mem::replace(&mut line, rest));
                         used -= cells;
                     }
-                    _ => {
+                    None => {
                         lines.push(std::mem::take(&mut line));
                         used = 0;
                     }
                 }
             }
-            line.push(ch);
+            line.push_str(cluster);
             used += taken;
-            if ch == ' ' {
+            if cluster == " " {
                 space = Some((line.len(), used));
             }
         }
         lines.push(line);
     }
     lines
+}
+
+/// The most characters that follow a base in one cluster: a run of combining marks
+/// longer than this is not one symbol, and measuring it as one would be quadratic in
+/// the length of a line of nothing else.
+const CLUSTER: usize = 32;
+
+/// `line` as the pieces it can be broken between: each character that takes a cell
+/// with the characters that take none after it, a variation selector or a combining
+/// mark, which belong to it.
+fn clusters(line: &str) -> impl Iterator<Item = &str> {
+    let mut start = 0;
+    let mut chars = line.char_indices().peekable();
+    std::iter::from_fn(move || {
+        let (_, first) = chars.next()?;
+        let mut end = start + first.len_utf8();
+        let mut followers = 0;
+        while let Some(&(at, next)) = chars.peek() {
+            if UnicodeWidthChar::width(next).unwrap_or(0) > 0 || followers == CLUSTER {
+                break;
+            }
+            chars.next();
+            end = at + next.len_utf8();
+            followers += 1;
+        }
+        let cluster = &line[start..end];
+        start = end;
+        Some(cluster)
+    })
 }
 
 /// `text` with every character a terminal would act on spelled out in place of
@@ -603,7 +642,7 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 fn spell(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
-        if ch != '\n' && ch != '\t' && (ch.is_control() || reorders(ch)) {
+        if ch != '\n' && ch != '\t' && (ch.is_control() || invisible(ch)) {
             let _ = write!(out, "\\u{{{:x}}}", ch as u32);
         } else {
             out.push(ch);
@@ -612,11 +651,41 @@ fn spell(text: &str) -> String {
     out
 }
 
-/// Whether a character changes the direction the text around it is read in.
-fn reorders(ch: char) -> bool {
+/// Whether a character has no glyph of its own, so that drawing it hides it: the format
+/// characters of Unicode (`Cf`: bidirectional marks and overrides, zero-width and joiner
+/// characters, word joiners, soft hyphens, tag characters) and the line and paragraph
+/// separators.
+///
+/// A page that says it shows text exactly as given cannot let a reader audit a prompt
+/// or a record while a tag character spells out an instruction in nothing at all, or
+/// a bidirectional override reorders what is read. The one exception is the zero-width
+/// joiner, which an emoji sequence is made of and which is drawn, as part of the emoji,
+/// by the terminal that has one.
+fn invisible(ch: char) -> bool {
     matches!(
         ch,
-        '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        '\u{ad}'
+            | '\u{600}'..='\u{605}'
+            | '\u{61c}'
+            | '\u{6dd}'
+            | '\u{70f}'
+            | '\u{890}'..='\u{891}'
+            | '\u{8e2}'
+            | '\u{180e}'
+            | '\u{200b}'..='\u{200c}'
+            | '\u{200e}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{110bd}'
+            | '\u{110cd}'
+            | '\u{13430}'..='\u{1343f}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0001}'
+            | '\u{e0020}'..='\u{e007f}'
     )
 }
 
@@ -702,9 +771,25 @@ mod tests {
         assert_eq!(spelled, "a\\u{1b}[2Jb\\u{9b}c\\u{202e}d\\u{d}e\nf\tg");
     }
 
+    /// A character that draws as nothing is spelled too, so text cannot hide on a page
+    /// that claims to show it as given: tag characters that spell an instruction, zero
+    /// width marks, the byte-order mark, a line separator and the Arabic letter mark.
+    #[test]
+    fn a_character_that_draws_as_nothing_is_spelled_out() {
+        let hidden = "a\u{e0049}\u{e0067}b\u{200b}c\u{2060}d\u{feff}e\u{2028}f\u{61c}g\u{ad}h";
+        assert_eq!(
+            spell(hidden),
+            "a\\u{e0049}\\u{e0067}b\\u{200b}c\\u{2060}d\\u{feff}e\\u{2028}f\\u{61c}g\\u{ad}h"
+        );
+        // Nothing but the spelled text is left to draw as nothing.
+        assert!(spell(hidden).chars().all(|ch| !invisible(ch)));
+    }
+
     #[test]
     fn plain_text_and_wide_characters_are_spelled_as_themselves() {
-        let text = "日本語 and é, a ⏎ and a 🙂";
+        // An emoji sequence is made with the zero-width joiner and a variation selector,
+        // which are drawn as part of it.
+        let text = "日本語 and é, a ⏎ and a 🙂 and a 👨\u{200d}👩\u{200d}👧 and ❤\u{fe0f}";
         assert_eq!(spell(text), text);
         assert_eq!(spell(""), "");
     }
@@ -724,6 +809,48 @@ mod tests {
         assert_eq!(wrap("a\n\nb", 8), ["a", "", "b"]);
         assert_eq!(wrap("", 8), [""]);
         assert_eq!(wrap("a\tb", 8), ["a    b"]);
+    }
+
+    /// A variation selector widens the symbol before it, and a line is measured as the
+    /// renderer measures it: a line of `⚠️` is two cells each, and breaks like it.
+    #[test]
+    fn a_wrapped_line_is_measured_as_a_string_so_a_variation_selector_counts() {
+        let text = "⚠\u{fe0f}".repeat(5);
+        assert_eq!(list::cells("⚠\u{fe0f}"), 2);
+        for width in 2..=12 {
+            let lines = wrap(&text, width);
+            assert_eq!(lines.concat(), text, "width {width}");
+            for line in &lines {
+                assert!(list::cells(line) <= width, "{line:?} at {width}");
+                // The selector never starts a line: it goes with its symbol.
+                assert!(!line.starts_with('\u{fe0f}'), "{line:?} at {width}");
+            }
+        }
+    }
+
+    /// A wide character after a break that kept little of the line is broken before, not
+    /// squeezed in a cell past the edge.
+    #[test]
+    fn a_wide_character_after_a_space_break_is_not_squeezed_past_the_edge() {
+        for width in 2..=8 {
+            let text = format!(" {}日 {}日日", "a".repeat(width - 1), "b".repeat(width - 1));
+            let lines = wrap(&text, width);
+            assert_eq!(lines.concat(), text, "width {width}");
+            for line in &lines {
+                assert!(list::cells(line) <= width, "{line:?} at {width}");
+            }
+        }
+    }
+
+    /// A very long line wraps whole, and a base with a great many combining marks after
+    /// it does not make the measure of it quadratic or lose one.
+    #[test]
+    fn a_very_long_text_wraps_without_losing_a_character() {
+        let long = "word ".repeat(40_000);
+        let lines = wrap(&long, 76);
+        assert_eq!(lines.concat(), long);
+        let marks = format!("e{}", "\u{301}".repeat(100_000));
+        assert_eq!(wrap(&marks, 76).concat(), marks);
     }
 
     /// The text is whole after it is wrapped, and no line is wider than the room.
@@ -904,9 +1031,21 @@ mod tests {
         assert_eq!(press(&mut pager, KeyCode::Char('x')), Control::Stay);
         assert_eq!(press(&mut pager, KeyCode::Tab), Control::Stay);
         let alt = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::ALT);
-        let before = pager.scroll;
         assert_eq!(pager.key(alt), Control::Stay);
-        assert_eq!(pager.scroll, before, "a chord is not the plain key");
+    }
+
+    /// A chord is not the plain key: Alt+j and Ctrl+j do not scroll where `j` does.
+    #[test]
+    fn a_chord_is_not_the_plain_key() {
+        let mut pager = reading(100);
+        pager.measure(Rect::new(0, 0, 80, 22));
+        press(&mut pager, KeyCode::Char('j'));
+        assert_eq!(pager.scroll, 1, "the plain key scrolls");
+        for modifier in [KeyModifiers::ALT, KeyModifiers::CONTROL] {
+            pager.key(KeyEvent::new(KeyCode::Char('j'), modifier));
+            pager.key(KeyEvent::new(KeyCode::Char('k'), modifier));
+            assert_eq!(pager.scroll, 1, "{modifier:?} did not scroll");
+        }
     }
 
     /// Text scrolls a line at a time and a page at a time, and stops at both ends.
