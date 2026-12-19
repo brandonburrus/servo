@@ -12,7 +12,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::TurnReason;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, Frontend, FrontendStart, Opened, Result, ResumeOpts,
+    CreateOpts, EndReason, Error, Frontend, FrontendStart, Opened, Placed, Result, ResumeOpts,
     ResumeTarget, SessionHandle, SessionManager,
 };
 use tokio::task::JoinHandle;
@@ -60,6 +60,39 @@ impl Frontend for Headless {
             eprintln!("{}", style::resume(&id));
             return Ok(0);
         };
+        // Where the session belongs is settled before its first prompt: with
+        // `worktree.auto` set, that can be a replacement in a worktree of its own.
+        let session = match manager.before_first_send(&session).await {
+            Ok(Placed::Kept { note }) => {
+                if let Some(note) = note {
+                    eprintln!("{}", style::stderr(note));
+                }
+                session
+            }
+            Ok(Placed::Moved { opened, note }) => {
+                for warning in &opened.warnings {
+                    eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
+                }
+                eprintln!("{}", style::stderr(note));
+                // The session it replaces never sent a prompt, so closing it
+                // commits nothing and leaves no log behind.
+                if let Err(error) = manager.close(session, EndReason::Completed).await {
+                    unclosed(&error);
+                }
+                opened.session
+            }
+            Err(error) => {
+                if let Err(error) = manager.close(Arc::clone(&session), EndReason::Error).await {
+                    unclosed(&error);
+                }
+                eprintln!(
+                    "{}",
+                    style::error(format_args!("the session could not be placed: {error}"))
+                );
+                return Ok(1);
+            }
+        };
+        let id = session.id();
         // What the log held before the turn: a resume can carry the failures of
         // the run that ended, and printing those again would blame this one.
         let before = failures(&session).await;
@@ -578,11 +611,20 @@ mod tests {
         }
     }
 
+    /// What the manager answers when the run asks where its session belongs.
+    enum Placing {
+        /// A replacement in a worktree, which takes over the first session's script.
+        Move(String),
+        /// git could not make the worktree.
+        Fail(String),
+    }
+
     struct LocalManager {
         sessions: Mutex<Vec<Arc<LocalSession>>>,
         script: Mutex<VecDeque<LocalTurn>>,
         refuse_wait: Option<String>,
         refuse_close: Option<String>,
+        placing: Mutex<Option<Placing>>,
     }
 
     impl LocalManager {
@@ -592,7 +634,13 @@ mod tests {
                 script: Mutex::new(VecDeque::new()),
                 refuse_wait: None,
                 refuse_close: None,
+                placing: Mutex::new(None),
             }
+        }
+
+        fn placing(self, placing: Placing) -> Self {
+            *self.placing.lock().unwrap() = Some(placing);
+            self
         }
 
         fn scripting(mut self, turns: impl IntoIterator<Item = LocalTurn>) -> Self {
@@ -643,6 +691,34 @@ mod tests {
             Vec::new()
         }
 
+        async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed> {
+            let placing = self.placing.lock().unwrap().take();
+            match placing {
+                None => Ok(Placed::Kept { note: None }),
+                Some(Placing::Fail(message)) => Err(Error::Invalid(message)),
+                Some(Placing::Move(note)) => {
+                    let plan = self
+                        .opened()
+                        .iter()
+                        .find(|local| local.id() == session.id())
+                        .and_then(|local| local.state.lock().unwrap().plan.take());
+                    let moved = Arc::new(LocalSession::new(
+                        "moved-session",
+                        plan,
+                        self.refuse_wait.clone(),
+                    ));
+                    self.sessions.lock().unwrap().push(Arc::clone(&moved));
+                    Ok(Placed::Moved {
+                        opened: Opened {
+                            session: moved,
+                            warnings: Vec::new(),
+                        },
+                        note,
+                    })
+                }
+            }
+        }
+
         async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
             if let Some(message) = &self.refuse_close {
                 return Err(Error::Other(message.clone()));
@@ -668,9 +744,7 @@ mod tests {
     fn ending_the_first_turn(manager: Arc<LocalManager>) -> JoinHandle<()> {
         tokio::spawn(async move {
             loop {
-                if let Some(session) = manager.opened().first()
-                    && session.is_busy()
-                {
+                if let Some(session) = manager.opened().iter().find(|local| local.is_busy()) {
                     session.finish_turn();
                     return;
                 }
@@ -758,6 +832,56 @@ mod tests {
             "a close that failed does not turn an interrupted run into a failure"
         );
         assert_eq!(code, 3);
+    }
+
+    /// A session the manager moved into a worktree is the one the task goes to,
+    /// and the one it replaced, which committed nothing, is closed.
+    #[tokio::test]
+    async fn a_session_moved_into_a_worktree_runs_the_task_there() {
+        let manager = Arc::new(
+            LocalManager::new()
+                .scripting([LocalTurn::new("hello", "hi")])
+                .placing(Placing::Move("Working in worktree `/w`".to_owned())),
+        );
+        let ending = ending_the_first_turn(Arc::clone(&manager));
+        let code = Headless
+            .run(manager.clone(), start("hello"))
+            .await
+            .expect("a run");
+        ending.await.expect("the turn the run waited for was ended");
+        assert_eq!(code, 0);
+        let opened = manager.opened();
+        assert_eq!(opened.len(), 2, "the replacement was opened");
+        assert_eq!(opened[0].closed(), Some(EndReason::Completed));
+        assert_eq!(opened[1].id().as_str(), "moved-session");
+        assert_eq!(
+            opened[1].closed(),
+            Some(EndReason::Completed),
+            "the replacement ran the turn and was closed after it"
+        );
+    }
+
+    /// A placement git could not make fails the run before anything is sent,
+    /// rather than quietly running in the checkout the setting meant to keep clean.
+    #[tokio::test]
+    async fn a_session_that_could_not_be_placed_fails_without_a_turn() {
+        let manager = Arc::new(
+            LocalManager::new()
+                .scripting([LocalTurn::new("hello", "hi")])
+                .placing(Placing::Fail("git worktree failed".to_owned())),
+        );
+        let ending = ending_the_first_turn(Arc::clone(&manager));
+        let code = Headless
+            .run(manager.clone(), start("hello"))
+            .await
+            .expect("a run that reports its own failure");
+        ending.abort();
+        assert_eq!(code, 1);
+        assert_eq!(manager.opened()[0].closed(), Some(EndReason::Error));
+        assert!(
+            manager.opened()[0].state.lock().unwrap().plan.is_some(),
+            "the task was never sent"
+        );
     }
 
     #[test]

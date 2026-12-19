@@ -7,7 +7,9 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use servo_agent_core::{ForkRefusal, SessionStore, Skipped, Sources, StoreError};
+use servo_agent_plugin_worktree::git;
 use servo_agent_sdk::{SessionMeta, SessionStatus, TurnReason};
 
 use crate::args::Fail;
@@ -152,10 +154,10 @@ pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
             crate::style::stderr(format_args!("warning: {}", skipped_message(skipped)))
         );
     }
-    let metas = listed.entries;
+    let rows = rows(&listed.entries);
     if json {
-        for meta in &metas {
-            match serde_json::to_string(meta) {
+        for row in &rows {
+            match serde_json::to_string(row) {
                 Ok(line) => println!("{line}"),
                 Err(error) => {
                     return Err(Fail::new(
@@ -166,9 +168,34 @@ pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
             }
         }
     } else {
-        print!("{}", table(&metas, all));
+        print!("{}", table(&rows, all));
     }
     Ok(0)
+}
+
+/// A stored session as a listing shows it: its index, and the branch its
+/// directory is on now.
+#[derive(Debug, Serialize)]
+struct Row<'a> {
+    #[serde(flatten)]
+    meta: &'a SessionMeta,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    branch: Option<String>,
+}
+
+/// The rows for `metas`, each with the branch its directory is on now.
+///
+/// Read live rather than recorded: the branch is git's state, and a checkout
+/// switched since the session started would otherwise be listed on a branch it
+/// has left. Detection reads files only, so a listing starts no process.
+fn rows(metas: &[SessionMeta]) -> Vec<Row<'_>> {
+    metas
+        .iter()
+        .map(|meta| Row {
+            meta,
+            branch: git::branch_at(Path::new(&meta.cwd)),
+        })
+        .collect()
 }
 
 /// Copy a stored session up to a finished turn into a new one, and say how to
@@ -242,21 +269,23 @@ pub(crate) fn lineage(meta: &SessionMeta) -> Option<String> {
 /// was about — and a ULID is a fixed 26 cells of noise ahead of all of that. It
 /// stays on the row because the id is what `resume` takes, and the end of a line
 /// is where a handle nobody reads unprompted belongs.
-fn table(metas: &[SessionMeta], all: bool) -> String {
+fn table(rows: &[Row<'_>], all: bool) -> String {
     let mut headers = vec!["LAST-ACTIVITY".to_owned(), "STATUS".to_owned()];
     if all {
         headers.push("DIR".to_owned());
     }
+    headers.push("BRANCH".to_owned());
     headers.push("TITLE".to_owned());
     headers.push("ID".to_owned());
 
-    let rows: Vec<Vec<String>> = metas
+    let rows: Vec<Vec<String>> = rows
         .iter()
-        .map(|meta| {
+        .map(|Row { meta, branch }| {
             let mut row = vec![stamp(&meta.updated_at), status_text(meta.status).to_owned()];
             if all {
                 row.push(meta.cwd.clone());
             }
+            row.push(branch.clone().unwrap_or_else(|| "-".to_owned()));
             let title = meta.title.clone().unwrap_or_default();
             row.push(match lineage(meta) {
                 Some(lineage) if title.is_empty() => lineage,
@@ -379,6 +408,78 @@ mod tests {
         assert_eq!(absolute_home(&elsewhere).expect("resolve"), elsewhere);
     }
 
+    /// The branch is a column of its own between what the session is doing and
+    /// what it was about, and a directory on no branch reads `-`.
+    #[test]
+    fn a_listing_names_the_branch_each_session_is_on() {
+        let on_branch = meta("b", Some("fix it"), "2026-01-02T03:04:05.000Z");
+        let off_branch = meta("a", None, "2026-01-01T00:00:00.000Z");
+        let listed = [
+            Row {
+                meta: &on_branch,
+                branch: Some("servo/fix".to_owned()),
+            },
+            Row {
+                meta: &off_branch,
+                branch: None,
+            },
+        ];
+        assert_eq!(
+            table(&listed, false),
+            "LAST-ACTIVITY     STATUS  BRANCH     TITLE   ID\n\
+             2026-01-02 03:04  idle    servo/fix  fix it  b\n\
+             2026-01-01 00:00  idle    -                  a\n"
+        );
+        let all = table(&listed, true);
+        assert!(
+            all.starts_with("LAST-ACTIVITY     STATUS  DIR    BRANCH     TITLE"),
+            "{all}"
+        );
+    }
+
+    /// A script reads the same keys as before, and `branch` only when the
+    /// directory is on one.
+    #[test]
+    fn a_json_row_adds_the_branch_only_when_there_is_one() {
+        let session = meta("a", Some("fix it"), "2026-01-01T00:00:00.000Z");
+        let bare = serde_json::to_string(&session).expect("json");
+        let without = serde_json::to_string(&Row {
+            meta: &session,
+            branch: None,
+        })
+        .expect("json");
+        assert_eq!(without, bare, "no branch, no key");
+        let with = serde_json::to_string(&Row {
+            meta: &session,
+            branch: Some("servo/fix".to_owned()),
+        })
+        .expect("json");
+        assert_eq!(
+            with,
+            format!("{},\"branch\":\"servo/fix\"}}", &bare[..bare.len() - 1]),
+            "the stored keys first, in their order, then the branch"
+        );
+    }
+
+    /// The branch is read from the directory now, not from the log, so a
+    /// session whose checkout switched branches shows where it is.
+    #[test]
+    fn the_branch_is_read_live_from_the_sessions_directory() {
+        let temp = tempfile::tempdir().expect("temp");
+        let repo = temp.path().join("proj");
+        crate::worktree::testing::repository(&repo, false);
+        crate::worktree::testing::git_in(&repo, &["switch", "--quiet", "-c", "feature"]);
+        let mut in_repo = meta("a", None, "2026-01-01T00:00:00.000Z");
+        in_repo.cwd = repo.to_string_lossy().into_owned();
+        let mut gone = meta("b", None, "2026-01-01T00:00:00.000Z");
+        gone.cwd = temp.path().join("gone").to_string_lossy().into_owned();
+
+        let metas = [in_repo, gone];
+        let listed = rows(&metas);
+        assert_eq!(listed[0].branch.as_deref(), Some("feature"));
+        assert_eq!(listed[1].branch, None);
+    }
+
     #[test]
     fn a_fork_is_listed_as_forked() {
         let source = meta(
@@ -399,12 +500,13 @@ mod tests {
         let mut untitled = fork.clone();
         untitled.id = SessionId::from("c");
         untitled.title = None;
+        let metas = [source, fork, untitled];
         assert_eq!(
-            table(&[source, fork, untitled], false),
-            "LAST-ACTIVITY     STATUS  TITLE                     ID\n\
-             2026-01-02 03:04  idle    write the store           01ARZ3NDEKTSV4RRFFQ69G5FAV\n\
-             2026-01-01 00:00  idle    write the store (forked)  01ARZ3NDEKTSV4RRFFQ69G5FAW\n\
-             2026-01-01 00:00  idle    (forked)                  c\n"
+            table(&rows(&metas), false),
+            "LAST-ACTIVITY     STATUS  BRANCH  TITLE                     ID\n\
+             2026-01-02 03:04  idle    -       write the store           01ARZ3NDEKTSV4RRFFQ69G5FAV\n\
+             2026-01-01 00:00  idle    -       write the store (forked)  01ARZ3NDEKTSV4RRFFQ69G5FAW\n\
+             2026-01-01 00:00  idle    -       (forked)                  c\n"
         );
     }
 
@@ -465,23 +567,23 @@ mod tests {
     #[test]
     fn a_listing_names_its_columns_when_it_is_empty() {
         let text = table(&[], false);
-        assert_eq!(text, "LAST-ACTIVITY  STATUS  TITLE  ID\n");
+        assert_eq!(text, "LAST-ACTIVITY  STATUS  BRANCH  TITLE  ID\n");
     }
 
     #[test]
     fn a_listing_pads_to_the_widest_cell() {
         let text = table(
-            &[
+            &rows(&[
                 meta("b", Some("do the thing"), "2026-01-02T03:04:05.000Z"),
                 meta("a", None, "2026-01-01T00:00:00.000Z"),
-            ],
+            ]),
             false,
         );
         assert_eq!(
             text,
-            "LAST-ACTIVITY     STATUS  TITLE         ID\n\
-             2026-01-02 03:04  idle    do the thing  b\n\
-             2026-01-01 00:00  idle                  a\n"
+            "LAST-ACTIVITY     STATUS  BRANCH  TITLE         ID\n\
+             2026-01-02 03:04  idle    -       do the thing  b\n\
+             2026-01-01 00:00  idle    -                     a\n"
         );
     }
 
@@ -499,7 +601,7 @@ mod tests {
             "2026-01-01T00:00:00.000Z",
         );
         second.cwd = "/work/servo-with-a-longer-name".to_owned();
-        insta::assert_snapshot!(table(&[first, second], true));
+        insta::assert_snapshot!(table(&rows(&[first, second]), true));
     }
 
     /// A title comes from task text, which can come from stdin, and a directory
@@ -509,17 +611,17 @@ mod tests {
     #[test]
     fn a_cell_carries_no_control_character_to_the_terminal() {
         let text = table(
-            &[meta(
+            &rows(&[meta(
                 "a",
                 Some("\u{1b}[2J\n\t\u{9b}"),
                 "2026-01-01T00:00:00.000Z",
-            )],
+            )]),
             false,
         );
         assert_eq!(
             text,
-            "LAST-ACTIVITY     STATUS  TITLE                      ID\n\
-             2026-01-01 00:00  idle    \\u{1b}[2J\\u{a}\\u{9}\\u{9b}  a\n"
+            "LAST-ACTIVITY     STATUS  BRANCH  TITLE                      ID\n\
+             2026-01-01 00:00  idle    -       \\u{1b}[2J\\u{a}\\u{9}\\u{9b}  a\n"
         );
         assert!(
             !text.lines().any(|line| line.chars().any(char::is_control)),
@@ -537,12 +639,12 @@ mod tests {
         let mut plain = meta("b", Some("second"), "2026-01-01T00:00:00.000Z");
         plain.cwd = "xxxxxx".to_owned();
 
-        let text = table(&[escaped, plain], true);
+        let text = table(&rows(&[escaped, plain]), true);
         assert_eq!(
             text,
-            "LAST-ACTIVITY     STATUS  DIR     TITLE   ID\n\
-             2026-01-01 00:00  idle    \\u{9b}  first   a\n\
-             2026-01-01 00:00  idle    xxxxxx  second  b\n"
+            "LAST-ACTIVITY     STATUS  DIR     BRANCH  TITLE   ID\n\
+             2026-01-01 00:00  idle    \\u{9b}  -       first   a\n\
+             2026-01-01 00:00  idle    xxxxxx  -       second  b\n"
         );
         assert!(
             !text.lines().any(|line| line.chars().any(char::is_control)),
@@ -603,11 +705,11 @@ mod tests {
         .collect();
 
         assert_eq!(
-            table(&listed, false),
-            "LAST-ACTIVITY     STATUS       TITLE  ID\n\
-             2026-01-01 00:00  active              active\n\
-             2026-01-01 00:00  interrupted         interrupted\n\
-             2026-01-01 00:00  error               error\n"
+            table(&rows(&listed), false),
+            "LAST-ACTIVITY     STATUS       BRANCH  TITLE  ID\n\
+             2026-01-01 00:00  active       -              active\n\
+             2026-01-01 00:00  interrupted  -              interrupted\n\
+             2026-01-01 00:00  error        -              error\n"
         );
     }
 

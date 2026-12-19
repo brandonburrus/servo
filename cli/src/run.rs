@@ -13,11 +13,11 @@ use servo_agent_core::{LockedDir, NewSession, Session, SinkError, StoreError, Tu
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::Reaped;
 use servo_agent_sdk::{EndReason, Error};
-use servo_agent_sdk::{Message, TurnReason};
+use servo_agent_sdk::{Message, TurnReason, WorktreeChoice};
 use tokio_util::sync::CancellationToken;
 
 use crate::app;
-use crate::args::{Fail, RunArgs, Task};
+use crate::args::{Access, Fail, RunArgs, Task};
 use crate::assemble::{self, Opening};
 
 use crate::logging::LoggingCell;
@@ -27,6 +27,7 @@ use crate::style;
 use crate::telemetry::TelemetryCell;
 
 use crate::version::VERSION as SERVO_VERSION;
+use crate::worktree::{Placement, Worktrees};
 
 /// The level a run shows: the flag when it was given, and `tui.bash_verbosity` when it
 /// was not.
@@ -39,7 +40,7 @@ fn command_level(flag: Option<CommandLevel>, tui: &TuiConfig) -> CommandLevel {
 }
 
 /// Run one task and return the exit code it earned.
-pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
+pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
     let RunArgs {
         task,
         json,
@@ -50,6 +51,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         effort,
         resume,
         approve,
+        worktree,
         attach,
     } = args;
     // `--no-stream` is one request knob, so it travels as one: in `params`, where
@@ -121,6 +123,32 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     let spec = assemble::spec(model.as_deref(), stored.as_ref());
     let stored_cwd = stored.as_ref().map(|open| open.meta().cwd);
     let prepared = assemble::prepare(spec.as_deref(), stored_cwd.as_deref())?;
+    // A resumed session keeps its workspace. A fresh one is placed only now,
+    // after its task was read, so a run that ends on an empty task leaves no
+    // checkout behind. git runs on the blocking pool, off the runtime's thread.
+    let prepared = if resuming {
+        prepared
+    } else {
+        let spec = spec.clone();
+        let (prepared, lines) = tokio::task::spawn_blocking(move || {
+            placed(prepared, &worktree, access, |path| {
+                assemble::prepare(spec.as_deref(), Some(path))
+            })
+        })
+        .await
+        .map_err(|error| {
+            Fail::new(
+                format!("the run's worktree could not be settled: {error}"),
+                "this is a servo bug; run it again with `--no-worktree`",
+            )
+        })??;
+        if !quiet {
+            for line in &lines {
+                eprintln!("{}", style::stderr(line));
+            }
+        }
+        prepared
+    };
     let workspace = assemble::workspace(stored_cwd, &prepared, &cwd);
     check_declared_parts(
         &prepared.config.reasoning_profile(&prepared.config.model),
@@ -244,6 +272,37 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         named && parent_failure.is_some(),
         code,
     ))
+}
+
+/// The session a fresh run works in, and what to tell the person about where.
+///
+/// The source directory's config decides, from the flag or `worktree.auto`;
+/// when a worktree is made, `prepare_in` prepares the session again there, so its
+/// project config is the worktree's. A worktree whose own config `prepare_in`
+/// then refuses (an untrusted project, a model this run cannot resolve there) is
+/// discarded rather than left on disk for the next run to find and leave a
+/// second one beside: nothing about the worktree survives a step after it
+/// failing, since `git worktree add` is the one step this can cleanly retry.
+fn placed(
+    prepared: app::Prepared,
+    choice: &WorktreeChoice,
+    access: Access,
+    prepare_in: impl FnOnce(&str) -> Result<app::Prepared, Fail>,
+) -> Result<(app::Prepared, Vec<String>), Fail> {
+    let worktrees = Worktrees::of(&prepared)?;
+    match worktrees.for_run(choice, access, &prepared.cwd)? {
+        Placement::Kept(note) => Ok((prepared, note.into_iter().collect())),
+        Placement::Made(made) => {
+            let workspace = made.workspace()?.to_owned();
+            match prepare_in(&workspace) {
+                Ok(next) => Ok((next, made.lines())),
+                Err(error) => {
+                    worktrees.discard(&prepared.cwd, &made.created);
+                    Err(error)
+                }
+            }
+        }
+    }
 }
 
 /// Settle every command a killed servo left running, and keep what was found.
@@ -682,7 +741,7 @@ mod tests {
 
     use super::{
         Pending, StoreError, answer_since, check_declared_parts, command_level, exit_code,
-        failure_lines, merge_verdict, pending_outcomes, read_attachment, read_attachments,
+        failure_lines, merge_verdict, pending_outcomes, placed, read_attachment, read_attachments,
         read_task, reconcile, report_teardown_failure, same_pid, torn_log_warning, turn_answer,
     };
     use servo_agent_sdk::{CallId, Message, TurnReason};
@@ -1485,6 +1544,77 @@ mod tests {
             fs::read_dir(&run).expect("the run directory").count(),
             1,
             "the record the pass never reached is left for the next resume"
+        );
+    }
+
+    /// A source prepared from a test config, working in `repo`.
+    fn source_in(config: &std::path::Path, repo: &std::path::Path) -> crate::app::Prepared {
+        let mut prepared = crate::assemble::tests::prepared(config);
+        prepared.cwd = repo.to_path_buf();
+        prepared
+    }
+
+    /// `--worktree=NAME` makes the worktree from the directory the run started in
+    /// and prepares the session there, so the run's workspace is the worktree.
+    #[test]
+    fn a_run_that_asks_for_a_worktree_is_prepared_in_it() {
+        let temp = tempfile::tempdir().expect("temp");
+        let base = fs::canonicalize(temp.path()).expect("canonical");
+        let repo = base.join("proj");
+        crate::worktree::testing::repository(&repo, false);
+        let config = base.join("config");
+        fs::create_dir_all(&config).expect("config dir");
+
+        let (prepared, lines) = placed(
+            source_in(&config, &repo),
+            &servo_agent_sdk::WorktreeChoice::New(Some("fix".to_owned())),
+            crate::args::Access::Human,
+            |path| Ok(source_in(&config, std::path::Path::new(path))),
+        )
+        .expect("placed");
+        let worktree = config.join("home/worktrees/proj/fix");
+        assert_eq!(prepared.cwd, worktree);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("servo/fix"), "{lines:?}");
+    }
+
+    /// `--no-worktree` is the run as it always was: the session prepared where it
+    /// started, nothing made, nothing said.
+    #[test]
+    fn a_run_that_stays_put_keeps_its_session_and_says_nothing() {
+        let temp = tempfile::tempdir().expect("temp");
+        let base = fs::canonicalize(temp.path()).expect("canonical");
+        let repo = base.join("proj");
+        crate::worktree::testing::repository(&repo, false);
+
+        let (prepared, lines) = placed(
+            source_in(&base, &repo),
+            &servo_agent_sdk::WorktreeChoice::Off,
+            crate::args::Access::Human,
+            |_| panic!("nothing is prepared again"),
+        )
+        .expect("placed");
+        assert_eq!(prepared.cwd, repo);
+        assert!(lines.is_empty(), "{lines:?}");
+    }
+
+    /// A worktree that cannot be made fails the run as a usage error, before a
+    /// session is prepared anywhere.
+    #[test]
+    fn a_run_whose_worktree_is_refused_fails_before_preparing() {
+        let temp = tempfile::tempdir().expect("temp");
+        let plain = fs::canonicalize(temp.path()).expect("canonical");
+
+        let failure = placed(
+            source_in(&plain, &plain),
+            &servo_agent_sdk::WorktreeChoice::New(None),
+            crate::args::Access::Human,
+            |_| panic!("nothing is prepared again"),
+        )
+        .expect_err("not a checkout");
+        assert!(
+            failure.to_string().contains("is not in a git checkout"),
+            "{failure}"
         );
     }
 }

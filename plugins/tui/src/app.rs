@@ -797,6 +797,9 @@ pub(crate) struct App {
     pub(crate) cwd: String,
     /// The branch the working tree at [`App::cwd`] is on, when it is a checkout.
     pub(crate) branch: Option<String>,
+    /// [`App::cwd`] as a path rather than as the title shows it, so the branch
+    /// can be read from it again.
+    checkout: Option<PathBuf>,
     /// The tones every mark is drawn from.
     pub(crate) palette: Palette,
     /// What the last reply said it cost, which the title row shows.
@@ -843,6 +846,12 @@ pub(crate) struct App {
     /// store discards when it closes, and a `resume` naming it would name a
     /// directory that is already gone.
     pub(crate) committed: bool,
+    /// Whether the manager has said where the session belongs, which it is asked
+    /// before the first prompt the session is sent and not again.
+    ///
+    /// It is the app's because a switch replaces the app: the session shown next
+    /// is asked about its own first prompt.
+    pub(crate) placed: bool,
     /// Turns sent that have not started yet, newest last.
     pub(crate) queued: Vec<String>,
     /// Lines steered into a turn that it has not committed yet, oldest first, each
@@ -971,6 +980,7 @@ impl App {
             effort: None,
             cwd: cwd(),
             branch: branch(),
+            checkout: std::env::current_dir().ok(),
             palette: Palette::detect(),
             usage: None,
             status: Status::Idle,
@@ -985,6 +995,7 @@ impl App {
             viewport: 0,
             command: None,
             committed: false,
+            placed: false,
             queued: Vec::new(),
             steering: Vec::new(),
             submit_while_running: SubmitWhileRunning::default(),
@@ -1059,6 +1070,7 @@ impl App {
         let path = Path::new(cwd);
         self.cwd = shorten(path);
         self.branch = branch_at(path);
+        self.checkout = Some(path.to_path_buf());
         // Another workspace has other files: what was read of the last one is not
         // offered in this one while the scan of it runs.
         if self.workspace != path {
@@ -1116,6 +1128,16 @@ impl App {
             self.files = Index::scanning();
         }
         self.scan = Some(crate::files::scan_in_background(self.workspace.clone()));
+    }
+
+    /// Read the title row's branch again, from `dir` when the session can name
+    /// the directory it works in and from the one the title was opened on when
+    /// it cannot.
+    ///
+    /// A slash command or a turn can move the branch under the title: `/branch`
+    /// switches it, and so does a `git switch` the agent ran.
+    pub(crate) fn read_branch(&mut self, dir: Option<&Path>) {
+        self.branch = dir.or(self.checkout.as_deref()).and_then(branch_at);
     }
 
     /// Move the clocks and the marks that turn inside the transcript.
@@ -2606,6 +2628,20 @@ impl App {
         });
     }
 
+    /// A prompt the surface did not send, put back in the field with the reason
+    /// printed above it, so Enter tries it again.
+    ///
+    /// The failure is printed as [`App::failed`] prints one, but no line on screen
+    /// is marked with it: the prompt never became a turn, and the last line that
+    /// did run is not the one that failed.
+    pub(crate) fn unsent(&mut self, line: String, problem: impl Into<String>) {
+        self.push_block(Block::Failure {
+            problem: problem.into(),
+            hint: None,
+        });
+        self.input.replace(line);
+    }
+
     /// The answer an ask was given, and the walk that recalled it.
     ///
     /// An ask leaves the prompt as a prompt. A walk still armed on the answer
@@ -3785,6 +3821,81 @@ mod tests {
         app.opened(&dir.display().to_string());
         assert_eq!(app.cwd, shorten(&dir));
         assert_eq!(app.branch.as_deref(), Some("another/project"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A checkout in a scratch directory whose `HEAD` says `head`.
+    fn checkout(name: &str, head: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("servo-agent-tui-{name}-{}", std::process::id()));
+        let git = dir.join(".git");
+        std::fs::create_dir_all(&git).expect("mkdir");
+        std::fs::write(git.join("HEAD"), head).expect("write");
+        dir
+    }
+
+    /// A `git switch` made after the session opened shows when the branch is read
+    /// again, rather than the branch the title was opened on.
+    #[test]
+    fn the_branch_is_read_again_from_the_workspace_it_opened_on() {
+        let dir = checkout("reread", "ref: refs/heads/main\n");
+        let mut app = app();
+        app.opened(&dir.display().to_string());
+        std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/feature\n").expect("write");
+
+        app.read_branch(None);
+
+        assert_eq!(app.branch.as_deref(), Some("feature"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The directory the session names is the one read, not the one the title
+    /// was opened on: a session moved into a worktree is on the worktree's branch.
+    #[test]
+    fn the_branch_is_read_from_the_directory_the_session_names() {
+        let opened = checkout("reread-opened", "ref: refs/heads/main\n");
+        let worktree = checkout("reread-worktree", "ref: refs/heads/servo/fix\n");
+        let mut app = app();
+        app.opened(&opened.display().to_string());
+
+        app.read_branch(Some(&worktree));
+
+        assert_eq!(app.branch.as_deref(), Some("servo/fix"));
+        let _ = std::fs::remove_dir_all(&opened);
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// A checkout that left its branch for a commit has no branch to show, and
+    /// the one it was on is not kept as though it still were.
+    #[test]
+    fn a_detached_head_read_again_shows_no_branch() {
+        let dir = checkout("reread-detached", "ref: refs/heads/main\n");
+        let mut app = app();
+        app.opened(&dir.display().to_string());
+        std::fs::write(
+            dir.join(".git/HEAD"),
+            "0123456789abcdef0123456789abcdef01234567\n",
+        )
+        .expect("write");
+
+        app.read_branch(None);
+
+        assert_eq!(app.branch, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A directory whose git directory is gone is not a checkout any more, so
+    /// the branch it was on goes with it rather than staying on the title.
+    #[test]
+    fn a_directory_that_stopped_being_a_checkout_shows_no_branch() {
+        let dir = checkout("reread-gone", "ref: refs/heads/main\n");
+        let mut app = app();
+        app.opened(&dir.display().to_string());
+        std::fs::remove_dir_all(dir.join(".git")).expect("rm");
+
+        app.read_branch(None);
+
+        assert_eq!(app.branch, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

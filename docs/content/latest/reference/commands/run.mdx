@@ -22,6 +22,7 @@ input.
 ```sh
 servo run "explain the failing test"
 printf 'summarize this repo' | servo run -
+servo run --worktree=fix-login "fix the failing login test"
 servo run --attach error.png "what does this error mean?"
 servo run --attach spec.pdf --attach diagram.png "does the diagram match the spec?"
 ```
@@ -38,6 +39,8 @@ servo run --attach spec.pdf --attach diagram.png "does the diagram match the spe
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
 | `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level it declares. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
 | `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session a person started in this directory, never one a plugin spawned. |
+| `--worktree[=<name>]` | Run in a new git worktree on its own `servo/<name>` branch. See [Worktrees](#worktrees). |
+| `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
 | `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. |
 
 ## Attach files
@@ -70,6 +73,44 @@ narrow grant when one exists, and never unsandboxed. The log records
 `approval.requested` and `approval.resolved` either way. `--approve always` is
 refused inside a `bash` tool call. See
 [Sandboxing](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command).
+
+## Worktrees
+
+`--worktree` builds the session in a new git worktree at
+`<worktree.root>/<repo>/<name>`, on a new branch `servo/<name>` branched from this
+directory's HEAD, and runs the task there. The name rides on `=`, like
+`--resume`'s id, because the next word is the task: `--worktree=fix-login`.
+Without a name, Servo draws one from a word list (`mechanical-dragon-7d2`), under
+the `worktree.default_prefix` path segment (`agents` by default). A name you give
+yourself follows the
+[naming rules](/reference/built-in-plugins/worktree/#where-a-worktree-goes) and
+ignores the prefix.
+
+The worktree is created after the task is read, so an empty task leaves no
+checkout. One line on stderr names the worktree's path, its branch, and what it
+was branched from; `-q` drops it. The new worktree takes this directory's trust
+decision, so a trusted project's config applies there too.
+
+With [`worktree.auto`](/reference/built-in-plugins/worktree/#automatic-worktrees)
+on, a run without `--resume` gets a worktree the same way without the flag. When
+this directory is not a git checkout, is already a linked worktree, or has no
+commit, the run stays here instead and prints one note on stderr. `--no-worktree`
+runs here either way.
+
+A resumed run keeps the directory its session was recorded in, so a session
+started with `--worktree` resumes in its worktree and never gets a second one.
+
+`--worktree` is a usage error, exit `2` with nothing created, when:
+
+- it is given with `--resume` or with `--no-worktree`;
+- this directory is not a git checkout;
+- the repository has no commit yet (an unborn HEAD);
+- the name breaks the naming rules, or the worktree or its `servo/<name>` branch
+  already exists;
+- the `worktree` plugin is disabled (`worktree.disabled: true`);
+- the run was started by the agent's `bash` tool (`SERVO_BASH`). The flag is also
+  left out of `servo run --help` there, and `worktree.auto` is ignored, so such a
+  run always stays in its directory.
 
 ## Resuming a killed run
 
@@ -121,4 +162,5 @@ reference](/reference/servo-events/).
 - [servo command](/reference/commands/)
 - [Sandboxing](/docs/concepts/sandboxing/)
 - [servo session](/reference/commands/session/)
+- [Worktree plugin](/reference/built-in-plugins/worktree/)
 - [Configuration reference](/reference/configuration/)

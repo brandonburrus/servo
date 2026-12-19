@@ -352,6 +352,15 @@ pub trait SessionManager: Send + Sync + 'static {
     fn config_set(&self, key: &str, value: &str) -> Result<ConfigChange>;  // value: JSON, else text
     fn config_unset(&self, key: &str) -> Result<ConfigChange>;
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+    /// Where a session created with `WorktreeChoice::Auto` belongs, asked once
+    /// before its first prompt is sent: `Moved` is a replacement in a new
+    /// worktree the frontend switches to and sends to. Defaults to `Kept`.
+    async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed>;
+    /// The process holding a session open, by a lock probe that never waits.
+    /// Defaults to `None`.
+    async fn holder(&self, id: &SessionId) -> Result<Option<u32>>;
+    /// Remove a worktree Servo created, never forced. Defaults to unsupported.
+    async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved>;
 }
 
 pub struct SettingEdit {
@@ -388,7 +397,24 @@ pub struct Listing {
     pub warnings: Vec<String>,              // stored sessions the walk had to leave out
 }
 
-pub struct CreateOpts { pub cwd: Option<PathBuf>, pub model: Option<String> }
+pub struct CreateOpts {
+    pub cwd: Option<PathBuf>,
+    pub model: Option<String>,
+    pub worktree: WorktreeChoice,          // Auto unless asked otherwise
+}
+/// `Auto` follows `worktree.auto` on the first prompt; `Off` stays in `cwd`;
+/// `New` creates a worktree branched from `cwd` now, named or random.
+pub enum WorktreeChoice { Auto, Off, New(Option<String>) }
+pub enum Placed {
+    Kept { note: Option<String> },        // why the session stays where it is
+    Moved { opened: Opened, note: String },
+}
+pub struct WorktreeRemoved {
+    pub path: PathBuf,
+    pub branch: Option<String>,           // the branch the worktree had checked out
+    pub branch_deleted: bool,
+    pub kept_because: Option<String>,     // why the branch stayed, when it did
+}
 pub enum ResumeTarget { Latest, Id(String) }   // Id accepts a unique prefix
 /// `cwd` is the directory the target is resolved in: `Latest` is the newest
 /// session a person started there, never a child a plugin started. `model` is applied before the stored provider is set up,
@@ -409,6 +435,9 @@ pub trait SessionHandle: Send + Sync {
     fn depth(&self) -> u8;                 // 0 is the session a person started
     /// The model the next turn asks, as `provider/model`; empty when unsayable.
     fn model(&self) -> String;
+    /// The directory the session works in, even before its first turn commits
+    /// `session.created`; `None` when unsayable.
+    fn cwd(&self) -> Option<PathBuf>;
     /// The reasoning effort the next turn asks for and the levels the model supports.
     fn reasoning(&self) -> ReasoningInfo;
     /// Start a child, run `spec`'s task as its first turn, and report the answer.
@@ -504,7 +533,7 @@ pub struct ForkSpec {
 - **Only a driven session answers approvals.** `approval_report` says whether a person is asked and what the headless policy is, and `resolve_approval` answers the request it names while the asking turn waits; a request that is not pending, already answered, or given `allow_once` with no narrow grant on offer is refused. The handle a hosted command receives keeps the defaults, so a command cannot approve its own rerun.
 - **`reasoning` and `set_reasoning` mirror `set_model`.** `reasoning` reports the effort the next turn carries (the stored override or the model's configured default, absent for no control) and the configured supported levels. `set_reasoning(Some(level))` parses the level, refuses one the model does not declare or the encoder does not accept, and remembers it for the current provider/model; `set_reasoning(None)` clears the override and forgets that model's level. A change applies between turns and commits `reasoning.changed` after validation — before the first turn it updates the pending session identity instead — and selecting a level never changes the transcript. Both methods are defaulted: a log-stub or test handle reports an empty `ReasoningInfo` and refuses `set_reasoning` with `Invalid` ("this session handle cannot change reasoning effort").
 - **`context` and `edit_context` read and change what the model is shown.** The session that owns the transcript is blocked on the command that is running, so it cannot be asked: it publishes the messages an edit can name (id, `user` or `assistant`, and the bytes the message and the results of its calls add), the input tokens the last reply reported, and the model's limit into a cell its handle shares, and refreshes it before each call runs and when a turn ends. The handle a command runs with and the handle a frontend drives (which delegates to it) implement both; a child's handle does not, and answers with the default error. `context` adds the edits the log holds. `edit_context` checks the edit against what the session published, commits `context.edit`, and reports a log that could not take it; the next request carries an accepted edit. The input tokens are known only after a reply has landed: a resumed session reports none until its first reply.
-- **`run_shell` runs a command for the person, and only a driven handle does it ([ADR-0028](../adr/0028-person-run-shell-commands.md)).** It goes through the session's executor like a `bash` call, outside any turn, commits `shell.started` before it returns and `shell.finished` when the command ends, and broadcasts `shell.output` between. It is refused while a turn is running or queued or another command is running, counts as busy until it ends (so `wait_idle` covers it and `reload` is refused), is stopped by `interrupt` or by ending the session, and queues a `send` made meanwhile behind it. The handle a hosted command receives and a child's keep the default refusal, and the driven handle refuses a caller running inside the session with `Error::Reentrant`, so nothing the model started can reach it. An empty command is `Error::Invalid`. The model reads the result at its next turn as one user message ([protocols](protocols.md#fold-to-messages)).
+- **`run_shell` runs a command for the person, and only a driven handle does it ([ADR-0029](../adr/0029-person-run-shell-commands.md)).** It goes through the session's executor like a `bash` call, outside any turn, commits `shell.started` before it returns and `shell.finished` when the command ends, and broadcasts `shell.output` between. It is refused while a turn is running or queued or another command is running, counts as busy until it ends (so `wait_idle` covers it and `reload` is refused), is stopped by `interrupt` or by ending the session, and queues a `send` made meanwhile behind it. The handle a hosted command receives and a child's keep the default refusal, and the driven handle refuses a caller running inside the session with `Error::Reentrant`, so nothing the model started can reach it. An empty command is `Error::Invalid`. The model reads the result at its next turn as one user message ([protocols](protocols.md#fold-to-messages)).
 - **`rename` names the session without driving it.** It commits a `session.renamed` through the handle the session hosts, as `edit_context` commits an edit, so it does not wait for the turn that is running and works while one runs. The name crosses the session's redaction boundary like a message does, then is trimmed and cut to the title length; an empty name or one with a control character is refused, and so is a session that has not started, because its first record would be a rename ahead of `session.created`. A child's handle answers with the default error.
 - **`context_text` reads messages as text.** `context_text(ids)` renders the named messages in transcript order as `[<id> <role>]` blocks, with an assistant message followed by `called <tool>: <arguments>` and `result: <output>` lines, each piece shortened to 4000 characters; an id the session does not hold is refused. The session publishes a copy of its transcript, extended by what it appended, into the same cell as the sizes, so a plugin that summarizes reads it without asking the session.
 - **`ChildSpec` can ask a model role.** `model_role` is `Default` or `Summarizer`; with no `model` named, the child runs on the role's model from its own config (`model.summarizer`, which falls back to the default role). A role on a provider other than the child's own is prepared without the default-only `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` overrides, so it keeps its provider's endpoint and key source, the way `Config::endpoint_for_role` resolves it, and the parent's log records a role other than the default in `child.spawned{spec}`.
@@ -542,6 +571,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `secrets` | servo-agent-plugin-secrets | OS keychain `SecretStore`, `Redactor`, `SessionStart`/`UserMessage`/`ModelRequest`/`ToolAfter` redaction hooks |
 | `sandbox` | servo-agent-plugin-sandbox | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection, and per-spawn grants (`F36`) |
 | `compaction` | servo-agent-plugin-compaction | `compaction` context policy, `/compact`, optional `ModelResponse` and `TurnStart` hooks |
+| `worktree` | servo-agent-plugin-worktree | `/worktree` and `/branch`; the CLI calls its library to create worktrees and read branches |
 | `context_files` | servo-agent-plugin-context-files | Prompt contributions `context_files.files` and `context_files.rules`; `ModelRequest`/`ToolBefore`/`ToolAfter` hooks attaching nested context files and glob rules |
 | `skills` | servo-agent-plugin-skills | `skill` command (installed only when a skill exists), the `skills.index` prompt block, and one yielding slash command per skill |
 | `mcp` | servo-agent-plugin-mcp | `mcp-<server>` commands (one per configured server), session lifecycle hooks that start and stop the connections, `/mcp` slash command ([MCP client](mcp.md)) |

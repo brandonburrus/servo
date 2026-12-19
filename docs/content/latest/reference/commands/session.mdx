@@ -19,11 +19,17 @@ Without a subcommand it lists sessions, newest first.
 ## `servo session ls [--all] [--json]`
 
 Aliases: `list`. By default only sessions started in the current directory,
-including the ones a plugin spawned. `--all` includes every directory. `--json` prints
-one JSON object per line, not an array:
+including the ones a plugin spawned. `--all` includes every directory.
+
+The table's `BRANCH` column shows the git branch each session's directory is on
+now. It is read from git when you list, not recorded with the session, so a branch switched
+since the session ran shows the new branch, and a session in a
+[worktree](/reference/built-in-plugins/worktree/) shows that worktree's branch.
+
+`--json` prints one JSON object per line, not an array:
 
 ```json
-{"id":"01J...","cwd":"/work/repo","title":"Fix the failing test","created_at":"2026-12-15T11:58:00.000Z","updated_at":"2026-12-15T12:00:02.000Z","model":"gpt-5","provider":"openai","api":"chat_completions","parent_id":"01H...","depth":1,"status":"idle","servo_version":"0.2.0"}
+{"id":"01J...","cwd":"/work/repo","title":"Fix the failing test","created_at":"2026-12-15T11:58:00.000Z","updated_at":"2026-12-15T12:00:02.000Z","model":"gpt-5","provider":"openai","api":"chat_completions","parent_id":"01H...","depth":1,"status":"idle","servo_version":"0.2.0","branch":"servo/fix-login"}
 {"id":"01K...","cwd":"/work/repo","title":"Fix the failing test","created_at":"2026-12-15T11:58:00.000Z","updated_at":"2026-12-15T11:59:40.000Z","model":"gpt-5","provider":"openai","api":"chat_completions","depth":0,"forked_from":{"session_id":"01J...","turn":2,"seq":41},"status":"idle","servo_version":"0.5.0"}
 ```
 
@@ -36,6 +42,7 @@ one JSON object per line, not an array:
 | `depth` | Spawn depth: `0` for a session a person started. |
 | `forked_from` | Present for a fork: the `session_id` it was copied from, the `turn` it ends on (counted from 1), and the `seq` of the last record it copied. |
 | `status` | `active`, `idle`, `interrupted`, or `error`. |
+| `branch` | The branch the session's directory is on now, read when you list. Absent when it is on none, such as a detached HEAD or a directory outside git. |
 
 The table marks a fork with `(forked)` after its title, because a fork starts
 with its source's first message. `--json` has `forked_from` for where it came
@@ -48,7 +55,8 @@ most recent session a person started in this directory; a session a plugin
 spawned (one with a `parent_id`) is never chosen, and resumes by its id while the
 session that started it is still stored. The
 terminal surface and configuration layers come from the session's stored
-working directory, not the current one.
+working directory, not the current one. A session started in a worktree
+resumes in that worktree, and a resume never creates another one.
 
 ## `servo session fork <id> [--at <turn>]`
 

@@ -27,7 +27,8 @@ The signatures and the rules behind them are in
 methods on today's handle; a person's fork goes through `SessionManager::fork`
 ([Forks](#forks)).
 
-`SessionManager` (`create`, `resume`, `list`, `models`, `fork`, `close`) is handed to frontends and to
+`SessionManager` (`create`, `resume`, `list`, `models`, `fork`, `close`, and the worktree
+methods `before_first_send`, `holder`, and `remove_worktree`) is handed to frontends and to
 plugins that need top-level sessions. `servo-agent` implements it once, over the same assembly
 `servo run` goes through, so a surface and a script cannot open a session differently. `list`
 returns the sessions it read together with the diagnostics for the ones it could not, so a
@@ -67,6 +68,7 @@ How later features map onto the API (validation of "zero loop changes"):
 | Compaction (`F11`) | `compaction` plugin: `/compact` and an optional `TurnStart` hook start a summarizer child through the session's handle and commit one `context.edit`; its `compaction` policy wraps `core.edits` |
 | Dynamic workflows | Plugin that orchestrates multiple child sessions |
 | Desktop | `serve` frontend: JSON-RPC over stdio mapped to `SessionManager` and `SessionHandle` |
+| Worktrees (`F101`) | `CreateOpts::worktree` and `SessionManager::before_first_send` build a session in a new worktree before its first prompt; the old handle committed nothing and is discarded. The session's `cwd` is the worktree, so nothing else is recorded ([ADR-0028](../adr/0028-worktree-plugin.md)) |
 
 ## Filesystem layout
 
@@ -152,7 +154,7 @@ How later features map onto the API (validation of "zero loop changes"):
    - append synthetic results for each unexecuted tool call
    - append `turn.finished{reason:"interrupted"}`
 
-   A command a person ran is outside every turn, so it is repaired whatever state the last turn was in, after the turn's own repair: each `shell.started` with no `shell.finished` gets one marked `interrupted`, with the same note a `bash` call gets from step 2's verdict (the newest command's, since a verdict names no command), and a `msg_id` above every id the log holds. An approval the command was waiting on is denied first, with the result saying it was not rerun, and a plugin command it was hosting is closed ([ADR-0028](../adr/0028-person-run-shell-commands.md)).
+   A command a person ran is outside every turn, so it is repaired whatever state the last turn was in, after the turn's own repair: each `shell.started` with no `shell.finished` gets one marked `interrupted`, with the same note a `bash` call gets from step 2's verdict (the newest command's, since a verdict names no command), and a `msg_id` above every id the log holds. An approval the command was waiting on is denied first, with the result saying it was not rerun, and a plugin command it was hosting is closed ([ADR-0029](../adr/0029-person-run-shell-commands.md)).
 
    Step 2 answers the one question this repair cannot: what became of the command. When it stopped a group, left one alone, or found one already gone, the result of the call the log says was running — the last `tool.started` with no `tool.finished` after it, and the first unanswered occurrence of that id when a reply announced it more than once — says so in its `output_inline` instead of claiming nothing happened. When no verdict is available at all, the same result says its outcome is unknown and that the command should be checked rather than run again, because the record is deleted as the last thing a finished call does and a `kill -9` before that deletion leaves a started call nobody can settle. A verdict always wins over that note. A call that never started keeps an empty result, and the note survives the renderer: an interrupted result keeps whatever output it had, so `interrupted by user` no longer drops the sentence explaining it. When more than one record survives, the records cannot be told apart by turn, so the weakest verdict is used and a stopped group is never claimed beside an unverified one ([ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md)). A record step 2 could not settle produces no verdict at all and is likewise unattributable, so it is ranked before every verdict: it leaves the outcome unknown while it might still be running.
 
