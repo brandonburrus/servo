@@ -1226,13 +1226,16 @@ pub(crate) fn hook_timeouts(
 }
 
 /// The catalog to fetch and the cache file to write, when this session should ask
-/// models.dev for a fresher list of context windows.
+/// models.dev for a fresher list of context windows and capability facts.
 ///
-/// Only a model whose window the config does not state needs it: a configured
-/// `context_window` wins and means no request. The fetch is skipped while the
-/// cache is fresh, within a day of the last attempt (a failed one included), when `SERVO_MODELS_DEV_URL` is empty, and, outside a release
-/// build's tests, when it is unset. What it fetches is read by the next session:
-/// this one never waits for it.
+/// A configured `context_window` does not settle this: the facts the encoder
+/// reads (reasoning echo shape, audio input, tool and structured-output support)
+/// come from the same cache, so a model whose window is stated still needs the
+/// catalog, and a cache that is missing, empty, or predates the facts is stale
+/// whatever the config says. The fetch is skipped while the cache is fresh, within
+/// a day of the last attempt (a failed one included), when `SERVO_MODELS_DEV_URL`
+/// is empty, and, outside a release build's tests, when it is unset. What it
+/// fetches is read by the next session: this one never waits for it.
 pub(crate) fn models_dev_refresh(
     prepared: &app::Prepared,
     now: std::time::SystemTime,
@@ -1243,18 +1246,12 @@ pub(crate) fn models_dev_refresh(
         None if cfg!(test) => return None,
         None => servo_agent_core::MODELS_DEV_URL.to_owned(),
     };
-    // Only a window the config states is settled: one the cache supplies is the
-    // very thing a refresh keeps current.
-    let configured = prepared
-        .config
-        .configured_context_window(&prepared.config.model)
-        .is_some();
     let path = servo_agent_core::ContextWindows::cache_path(prepared.home.as_deref()?);
     let due = prepared
         .config
         .context_windows
         .refresh_due(now, servo_agent_core::MODELS_DEV_MAX_AGE);
-    (!configured && due).then_some((url, path))
+    due.then_some((url, path))
 }
 
 /// Each plugin's hook timeout: what its manifest declares, then what the config
@@ -3103,23 +3100,53 @@ pub(crate) mod tests {
         assert_eq!(overridden.get("compaction"), Some(&Duration::from_secs(7)));
     }
 
-    /// The catalog is fetched for a model nothing gives a window to, once the cache
-    /// is stale, and never for a model the config states, with the fetch turned off,
-    /// or while the cache is fresh.
+    fn with_url(mut prepared: crate::app::Prepared, url: &str) -> crate::app::Prepared {
+        prepared
+            .env
+            .insert("SERVO_MODELS_DEV_URL".to_owned(), url.to_owned());
+        prepared
+    }
+
+    /// A model whose context window the config states, so the window is settled and
+    /// only the capability facts the catalog carries can still be missing.
+    fn with_configured_window(dir: &std::path::Path, url: &str) -> crate::app::Prepared {
+        with_url(
+            prepared_with(
+                dir,
+                r#"{
+                    "model": {"default": "openai/gpt-5"},
+                    "providers": {"openai": {
+                        "base_url": "https://api.example.test/v1",
+                        "api_key_env": "PATH",
+                        "models": {"gpt-5": {"context_window": 200000}}
+                    }}
+                }"#,
+            ),
+            url,
+        )
+    }
+
+    const CATALOG_URL: &str = "http://catalog.test/api.json";
+
+    fn fetched_at(seconds_ago: u64) -> servo_agent_core::ContextWindows {
+        servo_agent_core::ContextWindows::from_catalog(
+            r#"{"other": {"models": {"m": {"limit": {"context": 1000}}}}}"#,
+            10_000_000 - seconds_ago,
+        )
+        .expect("a catalog")
+    }
+
+    /// The catalog is fetched once the cache is stale, to learn a window and the
+    /// capability facts, and never with the fetch turned off or while the cache is
+    /// fresh.
     #[test]
-    fn the_catalog_is_fetched_only_for_an_unknown_window_with_a_stale_cache() {
+    fn the_catalog_is_fetched_with_a_stale_cache_and_never_when_off_or_fresh() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let with_url = |mut prepared: crate::app::Prepared, url: &str| {
-            prepared
-                .env
-                .insert("SERVO_MODELS_DEV_URL".to_owned(), url.to_owned());
-            prepared
-        };
         let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
 
-        let unknown = with_url(prepared(dir.path()), "http://catalog.test/api.json");
+        let unknown = with_url(prepared(dir.path()), CATALOG_URL);
         let (url, path) = models_dev_refresh(&unknown, now).expect("asked for");
-        assert_eq!(url, "http://catalog.test/api.json");
+        assert_eq!(url, CATALOG_URL);
         assert_eq!(path, dir.path().join("home/cache/models-dev.json"));
 
         assert!(
@@ -3131,34 +3158,79 @@ pub(crate) mod tests {
             "an empty variable turns it off"
         );
 
-        let stated = with_url(
-            prepared_with(
-                dir.path(),
-                r#"{
-                    "model": {"default": "openai/gpt-5"},
-                    "providers": {"openai": {
-                        "base_url": "https://api.example.test/v1",
-                        "api_key_env": "PATH",
-                        "models": {"gpt-5": {"context_window": 200000}}
-                    }}
-                }"#,
-            ),
-            "http://catalog.test/api.json",
-        );
-        assert!(
-            models_dev_refresh(&stated, now).is_none(),
-            "the config wins"
-        );
-
-        let mut fresh = with_url(prepared(dir.path()), "http://catalog.test/api.json");
-        fresh.config.context_windows = servo_agent_core::ContextWindows::from_catalog(
-            r#"{"other": {"models": {"m": {"limit": {"context": 1000}}}}}"#,
-            10_000_000 - 60,
-        )
-        .expect("a catalog");
+        let mut fresh = with_url(prepared(dir.path()), CATALOG_URL);
+        fresh.config.context_windows = fetched_at(60);
         assert!(
             models_dev_refresh(&fresh, now).is_none(),
             "a fresh cache is not asked again, even for a model it does not list"
+        );
+    }
+
+    /// Capability facts come from the same cache as windows, so a model whose window
+    /// is configured still needs the catalog: without a refresh its facts stay empty
+    /// or stale for as long as the config states that window.
+    #[test]
+    fn a_configured_window_does_not_stop_a_stale_cache_from_refreshing() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
+
+        let mut stated = with_configured_window(dir.path(), CATALOG_URL);
+        assert!(
+            stated
+                .config
+                .configured_context_window(&stated.config.model)
+                .is_some(),
+            "the window is the config's"
+        );
+        let (url, path) = models_dev_refresh(&stated, now).expect("no cache at all is stale");
+        assert_eq!(url, CATALOG_URL);
+        assert_eq!(path, dir.path().join("home/cache/models-dev.json"));
+
+        stated.config.context_windows = fetched_at(2 * 24 * 3600);
+        assert!(
+            models_dev_refresh(&stated, now).is_some(),
+            "a cache older than a day is stale whatever the config states"
+        );
+    }
+
+    #[test]
+    fn a_configured_window_with_a_fresh_cache_of_facts_is_not_refreshed() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
+        let mut stated = with_configured_window(dir.path(), CATALOG_URL);
+        stated.config.context_windows = fetched_at(60);
+        assert!(models_dev_refresh(&stated, now).is_none());
+    }
+
+    /// A catalog that cannot be reached is tried once a day, not by every session,
+    /// and the empty variable that turns the fetch off wins over everything else.
+    #[test]
+    fn a_configured_window_keeps_the_one_attempt_a_day_rule_and_the_opt_out() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let now = std::time::UNIX_EPOCH + Duration::from_secs(10_000_000);
+
+        let off = with_configured_window(dir.path(), "");
+        assert!(
+            models_dev_refresh(&off, now).is_none(),
+            "an empty variable turns it off for a stale cache too"
+        );
+
+        let mut tried = with_configured_window(dir.path(), CATALOG_URL);
+        let cache = dir.path().join("home/cache/models-dev.json");
+        std::fs::create_dir_all(cache.parent().expect("a parent")).expect("cache dir");
+        std::fs::write(
+            &cache,
+            r#"{"fetched_at": 1, "attempted_at": 9999990, "windows": {}}"#,
+        )
+        .expect("a cache after a failed attempt");
+        tried.config.context_windows = servo_agent_core::ContextWindows::load(&cache);
+        assert!(
+            models_dev_refresh(&tried, now).is_none(),
+            "an attempt ten seconds ago is not repeated"
+        );
+        assert!(
+            models_dev_refresh(&tried, now + Duration::from_secs(2 * 24 * 3600)).is_some(),
+            "tried again two days later"
         );
     }
 
