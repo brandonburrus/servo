@@ -377,7 +377,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   Exactly one blank row sits between any two blocks, except successive command
   blocks at `description`, and the band contributes none of it.
 - **A line that did not run turns red.** The `◆` takes `ALERT` and the text stays
-  on the band when the line it carried failed — a `/clear` this build does not
+  on the band when the line it carried failed — a `/nonesuch` this build does not
   have, a command that panicked. The turn's own block carries the outcome, set in
   the same call that prints the failure; nothing reads a neighbour to decide it,
   so a note that arrives for another reason cannot recolour a turn.
@@ -389,6 +389,12 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   behind a `STEER` `◆`, on the same band, then `+ N more`. It leaves the dock when
   the turn commits it and is drawn in the transcript where the turn read it; a
   line its turn never read moves to the front of the queued dock when that turn ends.
+- **Files the line named are a row each under the band**, `◌ Attached src/main.rs,
+  120 lines`, in the thought's `DIM` italic and the same mark column: what the
+  model was given, not the files. The band keeps the words as typed. A path too
+  long for the row is cut in the middle so the line count survives, and one line
+  reads `1 line`. A mention that could not be read is a `!` note in `WARN` under
+  the turn, saying it was sent as typed and why.
 
 ### Field and send control
 
@@ -407,9 +413,18 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   and a word is a claim about one key of two.
 - **The caret is the real terminal cursor**, inside the frame, clear of the `→`,
   and it stays in the field while a turn runs.
+- **A paste too large to read in the field is one dim word.** It stands as
+  `[Pasted 42 lines]` (`[Pasted 1001 characters]` when its lines are short) in
+  `DIM`, so it reads as a stand-in rather than as typed text. The caret crosses it
+  and a delete removes it as one character, and the words it stands for go to the
+  model whole.
+- **A line that starts with `!` runs rather than sends.** The field does not
+  change; the status row says `Enter Run`, and the line becomes a command block
+  (see Command block).
 - **Keys:** `Enter` steer or queue, as `tui.submit_while_running` says (steer by
   default) · `Ctrl+Enter` or `Alt+Enter` the other · `Shift+Enter` newline ·
-  `Ctrl+C` stop. `Alt+Enter` is the alternate submit on a terminal that cannot
+  `Ctrl+E` the line in `$VISUAL` or `$EDITOR`, between turns · `Ctrl+C` stop.
+  `Alt+Enter` is the alternate submit on a terminal that cannot
   send `Ctrl+Enter`, which it delivers as a plain Enter or a bare newline.
   With nothing running, every one of them starts a turn. The newline is the
   shift-enter alone; `Ctrl+J` answers nothing. What the status row advertises is the
@@ -433,7 +448,18 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   edit it was made on, so a new line opens at its own top.
 - **A box with nothing in it takes no keys.** A line that names nothing draws
   one dim row saying so, and Up/Down go on walking the history while it is
-  there.
+  there. The row says what happened (`no command matches`, `no file matches`, or
+  `reading the workspace` while the first read of the files runs) with `enter
+  sends it as text` against the right edge.
+- **Its top edge names where the rows come from.** `╭─ Commands and skills ─╮`
+  over command and skill names after a leading `/`, `╭─ Files ─╮` over paths after
+  a typed `@`, in `DIM`; the seam below carries no name. A box too narrow for its
+  name draws the plain edge, because a name that does not fit is worth less than
+  an edge that is the box's own width.
+- **A file row is `@path`.** The typed part is `BOLD` wherever it falls in the
+  path, a long path is cut from its middle (`@src/…/main.rs`) because a path is
+  known by where it starts and the file it ends in, a directory ends in `/`, and
+  there is no summary column. Nothing is tinted.
 
 ### The reply's state mark and its thought
 
@@ -634,10 +660,11 @@ inferred from the words, and the two never trade places.
   no room for — what the arguments do, what it refuses — and the other spellings
   it answers to. A name nothing answers to is reported as a name this build does
   not have, and the table is one keystroke away.
-- **The order is the order a session is used:** `/new`, `/resume`, `/model`,
-  `/effort`, `/help`, `/quit`. A command a plugin registered is none of these six,
-  so it keeps its registered place after them rather than being sorted among names
-  this file does not own.
+- **The order is the order a session is used:** `/new`, `/resume`, `/fork`,
+  `/rename`, `/copy`, `/model`, `/sandbox`, `/permissions`, `/effort`, `/reload`,
+  `/plugin`, `/config`, `/help`, `/quit`. A command a plugin registered is none of
+  these, so it keeps its registered place after them rather than being sorted among
+  names this file does not own.
 - **The columns are the reply table's grid and fall back with it.** The `╭ ┬ ╮` /
   `│` / `╰ ┴ ╯` frame and its `─` rules are `FAINT`. Each column starts as wide
   as the widest cell in it, measured once the whole table has been read, then
@@ -731,6 +758,12 @@ inferred from the words, and the two never trade places.
   closes it. One unit at a time, because a reader who wants one command's output,
   one thought, or one group's detail is not asking to turn the transcript into a
   log.
+- **A command the person ran with `!`** is the same block with the command as its
+  description: `$` in `ACCENT` like every command's (no tone of its own), the
+  command in `PROSE`, no `↳` row because it would say the same thing twice, and
+  the output shown from the start at every level, as an expanded block shows it.
+  It is never folded into a condensed group. Running and settled marks are the
+  model's: `◜` with its clock, then `✓`, `✗` or `■`.
 - **Level:** `tui.bash_verbosity` = `description`, `command` (default) or `output`;
   `--bash-verbosity LEVEL` overrides it. A failure always shows its output, because the
   output is the failure. At `description`, successive command blocks sit directly
@@ -841,7 +874,9 @@ inferred from the words, and the two never trade places.
   (`Alt+Enter`, or `Option+Enter` on a Mac, on a terminal that cannot send it) with
   the verb `Enter` does not
   (`Queue` or `Steer`) only while a turn runs,
-  because that is the only time it changes anything. `Ctrl+C Stop` is
+  because that is the only time it changes anything. A line that starts with `!`
+  teaches `Enter Run` and `Shift+Enter Newline` instead while no turn runs, since
+  `Enter` then runs a command rather than sending a turn. `Ctrl+C Stop` is
   deliberately not among them: a hint is for a key you
   would not find, and a stop key is one you reach for in a hurry, not read. The
   set is a function of focus, not of a keystroke, so a hint can never describe a

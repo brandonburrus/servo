@@ -197,13 +197,14 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 |---|---|---|---|
 | `SessionStart` / `SessionEnd` | no | none | Setup, teardown, job cleanup |
 | `TurnStart` | no | `Stop` | Spend and length limits |
-| `UserMessage` | input | `Stop` | Expanding `@file` mentions |
+| `UserMessage` | input | `Stop` | Redacting secrets from the input |
 | `ModelRequest` | request | `Stop` | Spend and length limits, request params injection, reasoning effort rewrite |
 | `ModelResponse` | no | none | Cost tracking |
 | `ToolBefore` | call | `Deny` | Policy, approvals, command rewrite |
 | `ToolAfter` | output | none | Context meter, output rewriting |
 
 - **The event is the permission.** A variant that hands out `&mut` is the point's permission to change that thing; `HookEvent` is `#[non_exhaustive]`, so a new point is not a breaking change for a plugin that matches on it.
+- **`UserMessage` is not where `@file` mentions are read.** The hook sees every message that opens or joins a turn, including the ones a plugin or a `delegate` child sends, and it runs on the host outside the executor's sandbox, so a hook that read files named in the text would read them for the model's own words too. The terminal surface reads the files a person typed `@` mentions for when the line is sent, inside the workspace ([surfaces](surfaces.md)), and the session receives one ordinary message.
 - **`TurnStart` carries the transcript**, not a folded snapshot: a live session holds the transcript, and everything else a log reader sees is derived from it.
 - **A `ModelRequest` hook may set or clear `reasoning_effort`**, and the core validates the canonical effort after the hooks return and before it builds or sends anything: the level must be one of the model's declared levels and be accepted by the provider's encoder. A hook cannot inject an undeclared level, and a refused round sends nothing to the provider.
 - **`ModelResponse` is read-only.** A reply is what the model said; a plugin that rewrote it would be putting words in the model's mouth in the transcript.
