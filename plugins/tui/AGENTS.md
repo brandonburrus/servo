@@ -62,6 +62,15 @@ in `spec/ROADMAP.md`.
   are bindable only in the picker, because everywhere else a letter is text.
   Loosening either risks a surface with no key that interrupts a turn or denies
   an escalation.
+- **One `EventStream` for the life of the process.** The startup question's
+  stream is handed to the surface that follows (`Shared::into_terminal`,
+  `KeptTerminal::keys`) and never dropped while keys are still read. Dropping a
+  crossterm `EventStream` wakes its global reader, and a wake nobody was blocked
+  on stays pending; the next read returns on it (`WAKE_TOKEN` returns
+  `Interrupted` from the middle of the batch), and when a key's readiness is in
+  the same batch it is skipped. The terminal is edge-triggered, so that key sits
+  unread and nothing says it is there: Ctrl+C typed just after the trust question
+  never exited, about 3 runs in 100 under load. Do not create a second stream.
 - `View` is a pure function of `App`: hints and the picker edge take the keymap
   through `View.keys`, so a snapshot depends on keys the test gives it
   (`Keymap::standard()` in tests).

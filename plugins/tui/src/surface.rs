@@ -73,6 +73,7 @@ impl Shared {
         app: App,
         screen: Screen,
         terminal: Tty,
+        keys: Option<EventStream>,
         commands: Vec<Arc<dyn SlashCommand>>,
         manager: Arc<dyn SessionManager>,
     ) -> Self {
@@ -82,7 +83,7 @@ impl Shared {
             app: Mutex::new(app),
             screen: Mutex::new(screen),
             terminal: Mutex::new(terminal),
-            keys: tokio::sync::Mutex::new(None),
+            keys: tokio::sync::Mutex::new(keys),
             commands: Mutex::new(commands),
             level,
             manager,
@@ -153,7 +154,7 @@ impl Shared {
             },
         )
         .expect("a fixed viewport needs no terminal");
-        Self::new(app, Screen::untaken(), terminal, Vec::new(), manager)
+        Self::new(app, Screen::untaken(), terminal, None, Vec::new(), manager)
     }
 
     /// The app, for a caller that might be holding nothing else.
@@ -162,8 +163,16 @@ impl Shared {
     }
 
     /// Take back the terminal and its screen so another surface can keep drawing
-    /// on the same alternate screen instead of leaving and re-entering it.
-    pub(crate) fn into_terminal(self) -> (Screen, Tty) {
+    /// on the same alternate screen instead of leaving and re-entering it, and the
+    /// stream of keys with them.
+    ///
+    /// The stream goes on with the terminal because it must never be dropped while
+    /// the process still reads keys: dropping one wakes the terminal's reader, and
+    /// a wake nobody was waiting for is still pending when the next stream reads. A
+    /// key that arrived with it shares its batch of events, and the reader gives up
+    /// the batch on the wake, so the key is lost: it sits unread in the terminal
+    /// and nothing ever says it is there.
+    pub(crate) fn into_terminal(self) -> (Screen, Tty, Option<EventStream>) {
         (
             self.screen
                 .into_inner()
@@ -171,6 +180,7 @@ impl Shared {
             self.terminal
                 .into_inner()
                 .unwrap_or_else(|poison| poison.into_inner()),
+            self.keys.into_inner(),
         )
     }
 

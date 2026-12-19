@@ -219,10 +219,12 @@ impl Stops {
     }
 }
 
-/// A screen and terminal already taken by the startup question.
+/// A screen and terminal already taken by the startup question, with the stream of
+/// keys that was reading them (see `Shared::into_terminal` for why it is kept).
 struct KeptTerminal {
     screen: Screen,
     terminal: Tty,
+    keys: Option<crossterm::event::EventStream>,
 }
 
 /// What the startup question leaves for the session surface.
@@ -248,10 +250,17 @@ impl Interactive {
         let mut app = App::new(start.model.clone().unwrap_or_default(), History::load());
         app.keymap = Arc::clone(keymap);
         app.asking(question);
-        let shared = Shared::new(app, screen, terminal, Vec::new(), manager);
+        let shared = Shared::new(app, screen, terminal, None, Vec::new(), manager);
         let accept = shared.startup().await?;
-        let (screen, terminal) = shared.into_terminal();
-        Ok((accept, KeptTerminal { screen, terminal }))
+        let (screen, terminal, keys) = shared.into_terminal();
+        Ok((
+            accept,
+            KeptTerminal {
+                screen,
+                terminal,
+                keys,
+            },
+        ))
     }
 
     /// Draw, fold, and answer keys until the surface quits.
@@ -301,18 +310,19 @@ impl Interactive {
         }
 
         trace::install();
-        let (screen, terminal) = match handoff.terminal {
-            Some(kept) => (kept.screen, kept.terminal),
+        let (screen, terminal, keys) = match handoff.terminal {
+            Some(kept) => (kept.screen, kept.terminal, kept.keys),
             None => {
                 let screen = Screen::enter().map_err(terminal_error)?;
                 let terminal = tty().map_err(terminal_error)?;
-                (screen, terminal)
+                (screen, terminal, None)
             }
         };
         let shared = Shared::new(
             app,
             screen,
             terminal,
+            keys,
             handoff.commands,
             Arc::clone(&manager),
         );
