@@ -92,7 +92,8 @@ What the person typed and what the command printed are both the model's input,
 and the block is the only thing that says where they end, so neither can close it
 early. The command goes in an attribute with `&`, `"`, `<`, `>` and line breaks
 escaped, and the output has its `</shell` and `<shell` neutralized the way the
-`context_files` block does.
+`context_files` block does, in any letter case, because a model does not read
+tags the way a parser does and `</SHELL>` closes a block as well as `</shell>`.
 
 ### No hooks, redaction applied
 

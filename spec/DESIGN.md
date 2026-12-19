@@ -418,9 +418,12 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   `DIM`, so it reads as a stand-in rather than as typed text. The caret crosses it
   and a delete removes it as one character, and the words it stands for go to the
   model whole.
-- **A line that starts with `!` runs rather than sends.** The field does not
-  change; the status row says `Enter Run`, and the line becomes a command block
-  (see Command block).
+- **A line that starts with a typed `!` runs rather than sends.** The field does
+  not change; the status row says `Enter Run`, and the line becomes a command
+  block (see Command block). A pasted `!` is the model's and keeps the ordinary
+  hints. When a held paste is part of the command, the first `Enter` brings the
+  line back with the paste written out in full and a `WARN` note, and the second
+  runs it: a command is the one place where what runs must be what was read.
 - **Keys:** `Enter` steer or queue, as `tui.submit_while_running` says (steer by
   default) · `Ctrl+Enter` or `Alt+Enter` the other · `Shift+Enter` newline ·
   `Ctrl+E` the line in `$VISUAL` or `$EDITOR`, between turns · `Ctrl+C` stop.
@@ -874,7 +877,7 @@ inferred from the words, and the two never trade places.
   (`Alt+Enter`, or `Option+Enter` on a Mac, on a terminal that cannot send it) with
   the verb `Enter` does not
   (`Queue` or `Steer`) only while a turn runs,
-  because that is the only time it changes anything. A line that starts with `!`
+  because that is the only time it changes anything. A line that starts with a typed `!`
   teaches `Enter Run` and `Shift+Enter Newline` instead while no turn runs, since
   `Enter` then runs a command rather than sending a turn. `Ctrl+C Stop` is
   deliberately not among them: a hint is for a key you
