@@ -1,0 +1,97 @@
+# A configured MCP server is one command in the index and a set of tools behind
+# it. The model asks for the list, calls a tool with flags, with JSON, and with
+# JSON on stdin, sees a tool-level failure as exit 1 and a misspelled tool as exit
+# 2 with a hint, and no tool schema reaches the prompt until it asks for one.
+reply:
+  - assert:
+      messages: 2
+      tools: true
+      # The command index names the command with the server's own summary...
+      body: "- mcp-fixture: Call the fixture MCP server's tools\\."
+      # ...and nothing about its tools: not a description, not a schema, and
+      # not a tool definition beside `bash`.
+      body_not: 'Return the text it is given|Add two integers|inputSchema|input_schema|"name":\s*"(echo|add|fail)"'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "mcp-fixture"
+          description: "List the fixture server's tools"
+  - assert:
+      last_tool_result: '(?s)^exit=0 .*\nfixture: stdio server, 12 tools\n\nadd +Add two integers\.\n.*\necho +Return the text it is given\.\n'
+      # Only the first line of a description is listed.
+      body_not: "A second line the listing does not show"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "mcp-fixture echo --text hello"
+          description: "Echo through a flag"
+  - assert:
+      last_tool_result: '^exit=0 [0-9.]+s\nhello\n$'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "mcp-fixture add --a 2 --b 3"
+          description: "Add through two flags"
+  - assert:
+      last_tool_result: '^exit=0 [0-9.]+s\n5\n$'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "printf '{\"text\":\"piped json\"}' | mcp-fixture echo --json -"
+          description: "Echo through JSON on stdin"
+  - assert:
+      last_tool_result: '^exit=0 [0-9.]+s\npiped json\n$'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "mcp-fixture image"
+          description: "Call a tool that returns binary content"
+  - assert:
+      # The payload is a hint of its size, not eight bytes of base64 the model
+      # could do nothing with.
+      last_tool_result: '"data":"<8 bytes elided>","mimeType":"image/png","type":"image"'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "mcp-fixture fail"
+          description: "Call a tool that reports an error"
+  - assert:
+      last_tool_result: '(?s)^exit=1 .*the fixture failed on purpose'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "mcp-fixture nope"
+          description: "Call a tool that does not exist"
+  - assert:
+      last_tool_result: '(?s)^exit=2 .*error: `nope` is not a tool of the `fixture` server\nhint: run `mcp-fixture` to list its tools'
+    text: "the fixture server answered every call"
+actions:
+  - run: ["run", "--json", "use the fixture server"]
+    write:
+      .servo/config.json: |
+        {
+          "mcp": {
+            "servers": {
+              "fixture": {
+                "command": "{mcp_fixture}",
+                "description": "Call the fixture MCP server's tools."
+              }
+            }
+          }
+        }
+expect:
+  requests: 8
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"name":"mcp-fixture"'
+        - "the fixture server answered every call"
+  events:
+    - type: session.created
+    - type: turn.started
+    - type: tool.started
+    - type: command.invoked
+    - type: command.finished
+    - type: tool.finished
+    - type: turn.finished
+      reason: completed

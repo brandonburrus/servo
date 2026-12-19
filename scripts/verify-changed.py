@@ -168,6 +168,10 @@ def main() -> int:
                 )
             if run_e2e:
                 commands.append(["cargo", "build", "-p", "servo-agent", "-p", "servo-agent-e2e", "--bins"])
+                # The MCP end-to-end tests start this example as their MCP server.
+                commands.append(
+                    ["cargo", "build", "-p", "servo-agent-plugin-mcp", "--example", "mcp_fixture"]
+                )
                 commands.append(
                     ["cargo", "nextest", "run", "-p", "servo-agent-e2e", "--no-fail-fast", "--no-tests=pass"]
                 )

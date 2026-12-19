@@ -65,7 +65,7 @@ TOTAL                          4      4         37,300  3,300   $0.0122
 | `MODEL` | `provider/model` as the session asked for it. |
 | `TURNS` | Turns that sent at least one request in this row. |
 | `REQUESTS` | Model requests, one for each round trip; a retry is not another. |
-| `INPUT`, `OUTPUT` | Tokens the provider reported for the replies. |
+| `INPUT`, `OUTPUT` | Tokens the provider reported for the replies. `INPUT` is the whole prompt, including any tokens read from or written to a prompt cache, and `COST` prices all of it at the input rate. |
 | `COST` | USD at today's configured prices: four decimals under a dollar, two from a dollar up. `-` when the model has no price. |
 
 The `TOTAL` row adds the rows. A turn that sent requests on more than one day or

@@ -55,7 +55,7 @@ load, and refuses duplicate ids. A different sandbox is still a different
 
 ## Built-in plugins
 
-The default build links ten plugins:
+The default build links eleven plugins:
 
 | Plugin | Required | Contributes |
 |---|---|---|
@@ -68,11 +68,12 @@ The default build links ten plugins:
 | [`sandbox`](/reference/built-in-plugins/sandbox/) | No, enabled by default | The `macos` executor factory (`sandbox-exec`), loopback egress broker, and denial audit |
 | [`context_files`](/reference/built-in-plugins/context-files/) | No, enabled by default | Repository context files and Cursor and Copilot rule files in the system prompt, with nested files attached to command output |
 | [`skills`](/reference/built-in-plugins/skills/) | No, enabled by default | Agent skills: the `skill` command, a slash command per skill, and the prompt index |
+| [`mcp`](/reference/built-in-plugins/mcp/) | No, enabled by default | One `mcp-<server>` command per configured MCP server, session start and end hooks, and `/mcp` |
 | [`budgeting`](/reference/built-in-plugins/budgeting/) | No, enabled by default | Turns, requests, tokens, and cost limits that stop a session, and `servo usage` |
 
 ## Loading and startup checks
 
-Plugins register in a fixed order: `core`, `headless`, `secrets`, `context`, `compaction`, `tui` when its feature is compiled in, `sandbox`, `context_files`, `skills`, then `budgeting`. The composition root lists the plugins for the build.
+Plugins register in a fixed order: `core`, `headless`, `secrets`, `context`, `compaction`, `tui` when its feature is compiled in, `sandbox`, `context_files`, `skills`, `mcp`, then `budgeting`. The composition root lists the plugins for the build.
 A plugin's manifest priority orders its own contributions within a kind, such as
 prompt blocks or hooks at the same point. It does not reorder the plugin list.
 
@@ -128,13 +129,16 @@ inside the same block. A disabled plugin still appears in `servo plugin ls`,
 with `enabled: false`, and its contributions stay out of the session. An
 unknown plugin block stops startup with the list of plugins the build installs.
 
-Project `.servo.json` files cannot disable plugins or change plugin settings. A
-repository can adjust presentation settings such as `tui.bash_verbosity` and `tui.transcript_verbosity`, but
-plugin setup stays in user config.
+A project `.servo.json` cannot disable a plugin or change its host-owned keys
+(`disabled` and `hook_timeout_s`). A repository can adjust presentation settings
+such as `tui.bash_verbosity` and `tui.transcript_verbosity`, and once you trust the
+project it can set a plugin's own settings, such as the MCP servers under
+`mcp.servers`. Which plugins load stays in user config.
 
 ## Where to go next
 
 - [Secrets](/docs/concepts/secrets/) explains keychain storage, provider key resolution, and redaction.
+- [MCP servers](/docs/concepts/mcp/) explains how the `mcp` plugin turns MCP servers into commands.
 - [Plugin architecture](/docs/architecture/plugin-architecture/) covers crates, dependencies, and the boundaries behind the contract.
 - [Plugin SDK reference](/reference/plugin-sdk/) documents manifests, traits, and every contribution type.
 - [Built-in plugins](/reference/built-in-plugins/) describes the plugins linked into the default build.

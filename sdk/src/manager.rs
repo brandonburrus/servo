@@ -10,7 +10,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::admin::{ConfigChange, ConfigEntry, PluginListing, PluginToggle};
+use crate::admin::{
+    ConfigChange, ConfigEntry, PluginListing, PluginToggle, SettingEdit, SettingEditReport,
+};
 use crate::frontend::{CommandLevel, SlashCommand, SubmitWhileRunning, TranscriptVerbosity};
 use crate::protocol::{ForkedFrom, SessionId, SessionMeta, TurnReason};
 use crate::session::SessionHandle;
@@ -87,7 +89,9 @@ impl CreateOpts {
 /// Which stored session to bring back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResumeTarget {
-    /// The newest session in the directory asked about.
+    /// The newest session a person started in the directory asked about. A child
+    /// session a plugin started is never chosen; it is resumed by its id, while the
+    /// session that started it is still stored.
     Latest,
     /// A session by id, or by a prefix of one long enough to name it alone.
     Id(String),
@@ -328,9 +332,10 @@ pub trait SessionManager: Send + Sync + 'static {
     /// Bring back a stored session, in the options' `cwd` unless the target names
     /// one.
     ///
-    /// `Latest` is the newest session started in `cwd`. An `Id` prefix that names
-    /// more than one session is refused rather than resolved to the first of them:
-    /// a frontend that was given an ambiguous argument is told so.
+    /// `Latest` is the newest session a person started in `cwd`, never a child
+    /// session a plugin started. An `Id` prefix that names more than one session
+    /// is refused rather than resolved to the first of them: a frontend that was
+    /// given an ambiguous argument is told so.
     ///
     /// A session another process holds is refused with
     /// [`Error::Locked`](crate::Error::Locked) naming the process: only one process
@@ -439,6 +444,19 @@ pub trait SessionManager: Send + Sync + 'static {
         self.set_plugin_enabled(name, enabled)
     }
 
+    /// Change one plugin's settings in the user's config, or in the trusted project's.
+    ///
+    /// The file is edited in place with its comments and formatting kept. A project
+    /// edit is refused for a project that is not trusted, and for a file the
+    /// session's configuration does not read. The change reaches a session on its
+    /// next reload.
+    fn edit_plugin_setting(&self, edit: &SettingEdit) -> Result<SettingEditReport> {
+        let _ = edit;
+        Err(Error::Invalid(
+            "this manager cannot change plugin settings".to_owned(),
+        ))
+    }
+
     /// Every leaf the user config file holds, sorted by key.
     ///
     /// The user file only: project files, the environment, and `-c` are not
@@ -508,6 +526,8 @@ pub trait SessionManager: Send + Sync + 'static {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::admin::SettingChange;
+    use crate::plugin::ConfigScope;
 
     #[test]
     fn a_resume_target_reads_the_argument_it_was_given() {
@@ -543,6 +563,38 @@ mod tests {
 
         async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
             Ok(())
+        }
+    }
+
+    fn edit(scope: ConfigScope, change: SettingChange) -> SettingEdit {
+        SettingEdit {
+            plugin: "mcp".to_owned(),
+            path: vec!["servers".to_owned(), "github".to_owned()],
+            change,
+            scope,
+            file: None,
+        }
+    }
+
+    /// A manager that does not override the edit has no way to write a file, so it
+    /// refuses rather than reporting a change it did not make.
+    #[test]
+    fn a_manager_that_does_not_edit_settings_refuses_every_edit() {
+        let manager = Bare;
+        for scope in [ConfigScope::User, ConfigScope::Project] {
+            for change in [
+                SettingChange::Set(serde_json::json!({ "command": "gh-mcp" })),
+                SettingChange::Remove,
+            ] {
+                let error = manager
+                    .edit_plugin_setting(&edit(scope, change))
+                    .expect_err("the default writes nothing");
+                assert!(
+                    matches!(&error, Error::Invalid(message)
+                        if message == "this manager cannot change plugin settings"),
+                    "{scope:?}: {error}"
+                );
+            }
         }
     }
 

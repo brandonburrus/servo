@@ -192,6 +192,7 @@ mod tests {
                         capabilities: ProviderCapabilities::default(),
                         pricing: None,
                         models: BTreeMap::<String, ModelProfile>::new(),
+                        caching: None,
                     },
                 )
             })

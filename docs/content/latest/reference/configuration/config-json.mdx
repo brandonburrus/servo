@@ -67,7 +67,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
-`headless`, `secrets`, `context`, `compaction`, `tui`, `sandbox`, `context_files`, `skills`, and `budgeting`.
+`headless`, `secrets`, `context`, `compaction`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, and `budgeting`.
 
 ## `model`
 
@@ -112,13 +112,14 @@ and `decision` roles stay where they are.
       "extra_body": { "parallel_tool_calls": false },
       "headers": { "x-opencode-session": "servo-local" },
       "capabilities": {
-        "reasoning": { "efforts": ["low", "medium", "high"] }
+        "reasoning": { "efforts": ["low", "medium", "high"] },
+        "parts": ["text", "image", "pdf"]
       },
       "pricing": { "input_per_mtok": 1.25, "output_per_mtok": 10.0 },
       "models": {
         "gpt-5": { "default_reasoning_effort": "medium" },
         "gpt-5-mini": {
-          "capabilities": { "reasoning": { "efforts": [] } },
+          "capabilities": { "reasoning": { "efforts": [] }, "parts": ["text"] },
           "pricing": { "input_per_mtok": 0.25, "output_per_mtok": 2.0 }
         }
       }
@@ -135,9 +136,10 @@ and `decision` roles stay where they are.
 | `api_key_secret` | Yes | string | Logical secret name in the `secrets` plugin's keychain store, 1–200 characters from letters, digits, `.`, `_`, `/`, and `-`. Mutually exclusive with `api_key_env`. When neither key source is set, the provider reads `provider/<name>`. `SERVO_API_KEY_ENV` overrides either source. |
 | `extra_body` | No | object | Merged into every request body for the endpoint. A canonical `reasoning_effort` the session asks for overrides this object and request `params` for that key; when no effort is in force, any configured `reasoning_effort` is removed from the body. A `reasoning_effort` set here is therefore never sent, and Servo warns about it at startup. Other keys pass through untouched. |
 | `headers` | Yes | object | Extra request headers sent on every request. Names are case-insensitive and stored lowercased. Setting an encoder-owned header is an error. |
-| `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`: the reasoning levels this provider's models accept (see below). |
+| `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`, the reasoning levels this provider's models accept, and `capabilities.parts`, the kinds of input they take (see below). |
+| `caching` | Yes | object | `caching.mode` says how the endpoint's prompt cache is fed (see [Prompt caching](#prompt-caching)). |
 | `pricing` | Yes | object | What the provider charges for every model that has no `pricing` of its own: `input_per_mtok` and `output_per_mtok`, both required (see [Pricing](#pricing)). |
-| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `pricing`, and `capabilities.reasoning.efforts` (see below). |
+| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `pricing`, `caching.mode`, `capabilities.reasoning.efforts`, and `capabilities.parts` (see below). |
 
 Encoder-owned headers that config may not replace: `authorization`,
 `content-type`, `accept`, `host`, `content-length`, `connection`, and
@@ -154,7 +156,45 @@ plugins can register more `api` factories.
 - A model's `capabilities.reasoning.efforts` overrides the provider's even when the list is empty, so an empty model list disables reasoning for that model. A model `reasoning` object without `efforts` inherits the provider's levels. With neither declared, the model supports no levels and every effort is refused.
 - `models.<id>.default_reasoning_effort` is the default for new sessions using that model. It must be one of the model's effective declared levels or config load fails with a message naming the provider, model, and supported levels. It applies only when the session has no override; `--effort`/`--thinking`, `/effort`, and a resumed session's stored override take precedence.
 - Levels are authoritative and never sniffed. There is no top-level `reasoning` root.
-- Provider `capabilities`, provider `models`, and model `capabilities`/`default_reasoning_effort`/`context_window` are user-only and rejected in project files.
+- Provider `capabilities`, provider `caching`, provider `models`, and model `capabilities`/`default_reasoning_effort`/`context_window`/`caching` are user-only and rejected in project files.
+
+### Prompt caching
+
+`caching.mode` on a provider, and on a model under `models.<id>`, says how the endpoint's prompt cache is fed. A model's mode overrides its provider's, and the default is `prefix`.
+
+| Mode | What Servo sends |
+|---|---|
+| `prefix` | Nothing extra. For providers that cache the longest shared prefix by themselves, which is most of them. |
+| `markers` | The same request with `cache_control` breakpoints on the system message, the end of the previous request, and the last message. For providers that cache only where they are told to, such as Claude behind OpenRouter or LiteLLM. |
+| `none` | The same bytes as `prefix`, and none of the notices Servo prints when something invalidates the cache. For endpoints with no cache worth hearing about. |
+
+```jsonc
+{
+  "providers": {
+    "openrouter": {
+      "caching": { "mode": "markers" },
+      "models": {
+        "openai/gpt-5": { "caching": { "mode": "prefix" } }
+      }
+    }
+  }
+}
+```
+
+A provider ignores a breakpoint on a prefix shorter than its minimum cacheable length, which the gateways document as between 512 and 4096 tokens depending on the model, so a short session caches nothing in `markers` mode either.
+
+Markers live on the wire only. The session log records that a request was marked, never the markers, and `servo session inspect request` builds them again. Gateways differ in what they accept: the ones this was written against document markers on system and user text, and do not say whether a tool result can carry one, so `markers` is opt-in. LiteLLM notes that a marker on a Gemini request takes that prefix out of Gemini's own implicit cache, so leave those endpoints on `prefix`. A mode other than the three is an error naming the key. `caching.read_per_mtok` and `caching.write_per_mtok` are rejected until pricing ships.
+
+### Attachments
+
+`capabilities.parts` (provider and model) declares which kinds of input the model
+takes, as an array of `"text"`, `"image"`, and `"pdf"`. Anything else is refused
+at load, with the accepted names in the message.
+
+- A model's `capabilities.parts` replaces the provider's, even when the list is empty. An empty list says the model takes text only. `"text"` is always accepted, whether or not it is listed.
+- With nothing declared, Servo sends every kind it is given and does not guess. If the endpoint then answers `400`, `415`, or `422` to a request that carried a file, Servo adds one `attachments` warning to the session that names these keys.
+- With a kind left out, `servo run --attach` refuses that kind before the session starts. A file of that kind already in a session's history, such as after a `/model` switch to a model that does not take it, is replaced in each request by a note (`[image shot.png omitted: model <id> does not accept images]`) and the session says so once per turn. The file stays in the log, and a switch back to a model that takes it sends the file again.
+- Declarations are authoritative and never sniffed from the endpoint. They are user-only and rejected in project files.
 
 ### Context window
 
@@ -179,8 +219,10 @@ under `models.<id>`, where it wins over the provider's.
   non-finite, or non-number rate is refused at load with a message that names the key.
   A rate is rounded to the nearest millionth of a dollar, and one too large to hold is
   refused.
-- Every input token is priced at `input_per_mtok`. There is no separate rate for cached
-  tokens, so a provider that bills them for less is overestimated.
+- Every input token is priced at `input_per_mtok`, including the ones a reply reports as
+  read from or written to the [prompt cache](#prompt-caching). There is no separate rate
+  for cached tokens, so a provider that bills them for less is overestimated, and a
+  `caching` block takes `mode` only.
 - `pricing` is user-only, trusted project or not: a repository that could set a price
   could zero a cost limit you set. A project file that sets it is refused naming the file
   and key, and a `pricing` key anywhere else, such as `bash.pricing`, is refused with
@@ -416,7 +458,54 @@ accept no plugin-owned settings. `context_files` declares its own settings
 `sandbox` is a shared block: the host owns
 `mode` and `network`, the plugin reads `disabled` and `hook_timeout_s`, and the
 plugin declares no settings of its own. The same split applies to `tui`, where
-the host owns rendering keys.
+the host owns rendering keys. `mcp` owns one setting, `servers`, described below.
+
+Commands that edit configuration write user config. One writer may also write a
+project file: the plugin settings writer behind `servo mcp add` and `servo mcp rm`
+with `--scope project`, and behind `/mcp add` and `/mcp rm`. It writes the trusted
+project's `.servo.json`, creating it at the project root when it is absent, and
+removes an entry from the nearest project file that defines it. It refuses an
+untrusted project with a hint to run `servo trust grant`, refuses a file the
+session's configuration does not read, and refuses `disabled`, `hook_timeout_s`,
+`command`, and `args` as the first key under a plugin's block. Its lock file goes
+under `<SERVO_HOME>/locks/`, so none lands in the repository. No other command
+writes a project file.
+
+### `mcp`
+
+`mcp` configures the [MCP client plugin](/reference/built-in-plugins/mcp/).
+
+| Key | User-only | Type | Default | Meaning |
+|---|---|---|---|---|
+| `servers` | No | object keyed by server name | `{}` | The MCP servers to connect to. Each entry is a `stdio`, `http`, or `sse` server; the [plugin reference](/reference/built-in-plugins/mcp/#settings) lists every entry key. |
+
+```jsonc title="~/.servo/config.json"
+{
+  "mcp": {
+    "servers": {
+      "github": {
+        "command": "github-mcp-server",
+        "args": ["stdio"],
+        "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": { "secret": "github-pat" } }
+      },
+      "linear": { "type": "http", "url": "https://mcp.linear.app/mcp" }
+    }
+  }
+}
+```
+
+A value in an entry's `env` or `headers`, and `oauth.client_secret`, may be a
+secret reference, `{ "secret": "<name>" }`, in place of a string. Use a reference
+for anything secret, so the value stays in the keychain and out of the file.
+
+`servers` follows its own precedence rather than the merge described above.
+Objects merge key by key, which would build a server that neither file wrote, so
+the plugin reads each file's `mcp` block on its own. When a name is defined in
+more than one file, the definition in the file nearest the working directory wins
+whole, a project file beats the user file, and the definitions that lose are
+reported as `shadowed`. Project entries need the project to be trusted. Each
+file's block is validated on its own, and an error names the file and key path,
+such as `mcp.servers.github.command`.
 
 ## `context_files`
 

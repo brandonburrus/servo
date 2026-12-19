@@ -35,6 +35,7 @@ servo-agent-plugin-budgeting.workspace = true
 servo-agent-plugin-compaction.workspace = true
 servo-agent-plugin-context.workspace = true
 servo-agent-plugin-context-files.workspace = true
+servo-agent-plugin-mcp.workspace = true
 servo-agent-plugin-sandbox.workspace = true
 servo-agent-plugin-secrets.workspace = true
 servo-agent-plugin-skills.workspace = true

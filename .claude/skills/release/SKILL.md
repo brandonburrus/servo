@@ -49,10 +49,10 @@ Both phases require a clean checkout synced from `main`.
 2. **Choose the version.** Inspect the changes with `git log --no-merges --format='%h %s%n%b' "$PREV_TAG..HEAD"` and `git diff --stat "$PREV_TAG..HEAD"`. Review what changed and choose minor or patch per the rules above, and state the chosen version plus the commits that drove it. If there are no changes, stop.
    - Check local and remote tags: both `git tag --list "v$VERSION"` and `git ls-remote --tags origin "refs/tags/v$VERSION"` must be empty.
    - Check for an open release PR with `gh pr list --head "release/v$VERSION" --state open --json number,url`. If one exists, report it and stop instead of creating another.
-   - Check the crates.io sparse index for all eleven published crates:
+   - Check the crates.io sparse index for all twelve published crates:
 
      ```sh
-     for crate in servo-agent-sdk servo-agent-core servo-agent-tui servo-agent-plugin-secrets servo-agent-plugin-sandbox servo-agent-plugin-context servo-agent-plugin-compaction servo-agent-plugin-context-files servo-agent-plugin-skills servo-agent-plugin-budgeting servo-agent; do
+     for crate in servo-agent-sdk servo-agent-core servo-agent-tui servo-agent-plugin-secrets servo-agent-plugin-sandbox servo-agent-plugin-context servo-agent-plugin-compaction servo-agent-plugin-context-files servo-agent-plugin-skills servo-agent-plugin-mcp servo-agent-plugin-budgeting servo-agent; do
        index_path="${crate:0:2}/${crate:2:2}/$crate"
        if curl -fsSL "https://index.crates.io/$index_path" | grep -Fq "\"vers\":\"$VERSION\""; then
          echo "published: $crate $VERSION"
@@ -143,7 +143,7 @@ Run this only from a clean checkout synced from `main`.
    - Resolve `RELEASE_COMMIT` with the same subject lookup as Phase 1, using `VERSION`. It must be non-empty and an ancestor of `HEAD` (`git merge-base --is-ancestor "$RELEASE_COMMIT" HEAD`). If `main` advanced past the release commit, tag `$RELEASE_COMMIT`, not `HEAD`.
    - Check local and remote tags. If the remote tag exists and the local tag does not, fetch it with `git fetch origin "refs/tags/v$VERSION:refs/tags/v$VERSION"`. If `v$VERSION` exists, verify `git rev-list -n 1 "v$VERSION"` equals `$RELEASE_COMMIT`; stop if not. If the tag and the GitHub Release both exist, report that the release is already complete and stop. If the tag exists but the GitHub Release does not, skip publishing and continue at step 3.
 
-2. **Publish the eleven crates locally.** From the clean tree run `scripts/publish-crates.sh` with no `--allow-dirty`. It publishes `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, `servo-agent-plugin-context`, `servo-agent-plugin-compaction`, `servo-agent-plugin-context-files`, `servo-agent-plugin-skills`, `servo-agent-plugin-budgeting`, then `servo-agent`, skipping versions already in the sparse index and waiting for each new version before its dependents. If it fails partway, fix the cause, return to clean synced `main`, and rerun the same command; published versions are skipped. Never delete or move a tag to recover.
+2. **Publish the twelve crates locally.** From the clean tree run `scripts/publish-crates.sh` with no `--allow-dirty`. It publishes `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, `servo-agent-plugin-context`, `servo-agent-plugin-compaction`, `servo-agent-plugin-context-files`, `servo-agent-plugin-skills`, `servo-agent-plugin-mcp`, `servo-agent-plugin-budgeting`, then `servo-agent`, skipping versions already in the sparse index and waiting for each new version before its dependents. If it fails partway, fix the cause, return to clean synced `main`, and rerun the same command; published versions are skipped. Never delete or move a tag to recover.
 
 3. **Tag and create the GitHub Release.**
    - Create the annotated tag on the release commit when it does not exist, then push it:
@@ -169,10 +169,10 @@ Run this only from a clean checkout synced from `main`.
 ## Recovery
 
 - **Release PR needs changes:** push updates to the release branch. Keep one release commit while the PR is open (`git commit --amend --no-edit` is fine); if the version changes, close the PR, delete the branch, and restart Phase 1 on clean synced `main`.
-- **Publish failed partway:** rerun `scripts/publish-crates.sh` from clean synced `main`. It skips versions already in the sparse index and resumes at the first missing crate. Do not create the tag until all eleven crates are published.
+- **Publish failed partway:** rerun `scripts/publish-crates.sh` from clean synced `main`. It skips versions already in the sparse index and resumes at the first missing crate. Do not create the tag until all twelve crates are published.
 - **Tag pushed but GitHub Release missing:** create the GitHub Release with `gh release create ... --verify-tag` from the changelog. Do not republish.
 - **Mistake after publish:** crates.io versions are immutable. Stop, do not reuse the version, and cut a new version with the normal flow.
 
 ## Related
 
-`spec/adr/0014-local-releases-with-the-release-skill.md` · `spec/adr/0013-publish-the-secrets-plugin.md` · `spec/adr/0016-publish-the-sandbox-plugin.md` · `spec/adr/0020-publish-the-context-and-compaction-plugins.md` · `docs/README.md` · `spec/tech/quality.md`
+`spec/adr/0014-local-releases-with-the-release-skill.md` · `spec/adr/0013-publish-the-secrets-plugin.md` · `spec/adr/0016-publish-the-sandbox-plugin.md` · `spec/adr/0020-publish-the-context-and-compaction-plugins.md` · `spec/adr/0022-publish-the-context-files-plugin.md` · `spec/adr/0024-publish-the-skills-plugin.md` · `spec/adr/0026-publish-the-mcp-plugin.md` · `docs/README.md` · `spec/tech/quality.md`

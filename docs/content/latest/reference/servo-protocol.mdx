@@ -72,7 +72,7 @@ shim that is not reading.
 | `-32600` | Not a valid `command.invoke` | stderr message, exit `1` |
 | `-32001` | Token mismatch | `servo: the session token does not match`, exit `126` |
 | `-32002` | Unknown command | ``servo: `<name>` is not a command this session hosts``, exit `127` |
-| `-32003` | Command failed (plugin error or panic) | stderr message, exit `1` |
+| `-32003` | Command failed (plugin error, panic, or the call that invoked it was interrupted) | stderr message, exit `1` |
 | `-32004` | Session closing | stderr message, exit `75` |
 
 If the socket is missing, the shim prints

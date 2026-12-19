@@ -36,6 +36,13 @@ impl Scenario {
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("reading {}: {error}", path.display()));
         let text = text.replace("{version}", env!("CARGO_PKG_VERSION"));
+        // Only a scenario that names the MCP fixture server needs it built.
+        let text = if text.contains("{mcp_fixture}") {
+            let server = super::harness::binary(super::harness::MCP_FIXTURE);
+            text.replace("{mcp_fixture}", &server.display().to_string())
+        } else {
+            text
+        };
         serde_saphyr::from_str(&text)
             .unwrap_or_else(|error| panic!("parsing {}: {error}", path.display()))
     }
@@ -63,30 +70,11 @@ pub struct Reply {
     /// Hold the answer back, so an interrupt has something to land in.
     #[serde(default)]
     pub delay_ms: u64,
-    /// The tokens the endpoint says this reply used, in place of one in and one
-    /// out. For a scenario whose point is what a spend adds up to.
+    /// The `usage` object the endpoint sends, spelled the way that endpoint spells
+    /// it, in place of the default of one token each way. For a scenario about
+    /// what the client reads out of it.
     #[serde(default)]
-    pub usage: Option<Usage>,
-}
-
-/// The token counts a reply reports, as the Chat Completions wire names them.
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Usage {
-    /// Tokens in the request.
-    pub prompt_tokens: u64,
-    /// Tokens in the reply.
-    pub completion_tokens: u64,
-}
-
-impl Default for Usage {
-    /// What a reply reports when a scenario says nothing: a token each way.
-    fn default() -> Self {
-        Self {
-            prompt_tokens: 1,
-            completion_tokens: 1,
-        }
-    }
+    pub usage: Option<serde_json::Value>,
 }
 
 /// Assertions on the request a reply answers.
@@ -109,6 +97,12 @@ pub struct Assert {
     pub body_not: Option<String>,
     /// The exact `Authorization` header the request must carry.
     pub authorization: Option<String>,
+    /// Whether the request must be the previous request with more after it: the
+    /// same tool schema and the same messages, in the same order, byte for byte
+    /// once parsed. This is what a provider's prompt cache reads, so a request
+    /// that fails it starts the cache cold. It needs an earlier request.
+    #[serde(default)]
+    pub extends_previous: bool,
 }
 
 /// One call the assistant asks for.
@@ -186,6 +180,13 @@ pub struct Signal {
     /// What the clock counts from.
     #[serde(default)]
     pub after: Since,
+    /// With `after: request`, how many requests the endpoint must have received
+    /// before the countdown starts. Absent means the first, which is the moment
+    /// the process is certainly inside its turn; a larger number is for a kill
+    /// that has to land after a session below it has started, which a nested
+    /// scenario cannot say by the clock alone.
+    #[serde(default)]
+    pub requests: Option<usize>,
     pub after_ms: u64,
     pub signal: Name,
 }
@@ -261,6 +262,12 @@ pub struct ProcessExpect {
     /// a value that did not reach stdout.
     #[serde(default)]
     pub stderr_absent: Vec<String>,
+    /// A file under the scratch directory that must have stopped changing once
+    /// this process exited, checked before the next one starts. `Expect::quiet`
+    /// only holds at the end, where a later process may be what stopped the
+    /// command, so this is the one that shows a process stopped it itself.
+    #[serde(default)]
+    pub quiet: Option<String>,
 }
 
 /// One event the log must carry.

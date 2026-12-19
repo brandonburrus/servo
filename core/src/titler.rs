@@ -61,6 +61,10 @@ async fn generate_within(
         tools: Vec::new(),
         params: serde_json::Map::new(),
         reasoning_effort: None,
+        // A title is one small request with its own prompt, so there is no prefix
+        // to keep warm.
+        cache_markers: false,
+        media: servo_agent_sdk::Media::default(),
     };
     let wire = provider
         .encode(&request)

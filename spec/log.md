@@ -3,12 +3,12 @@
 ## 2026-12-18
 
 - Delivered `F12`, the budgeting plugin (`S31`, `S32`, `S33`, `S328`, `S329`,
-  [ADR-0025](adr/0025-publish-the-budgeting-plugin.md)), closing the `M15` exit-gate item
+  [ADR-0028](adr/0028-publish-the-budgeting-plugin.md)), closing the `M15` exit-gate item
   that enforces a budget plugin. Config reads explicit `pricing` (USD per million input
   and output tokens, both required, user-only) under a provider and under a model, the
   model's winning; the host hands the table to plugins as `HostContext::pricing()` and
   the model in use as `SessionCtx::model()`. `servo-agent-plugin-budgeting`, the
-  eleventh published crate, counts `turns`, `requests`, `tokens`, and `cost` over the
+  twelfth published crate, counts `turns`, `requests`, `tokens`, and `cost` over the
   whole session under `budgeting.limits`, rebuilding the totals from the session's own
   `events.jsonl` so a resume cannot reset a cap, and stops a turn or request from a
   hook. With `budgeting.predictive_stopping` (default on) a request whose estimated
@@ -23,6 +23,69 @@
   was dropped by owner decision, because budgets are for the user, not the model.
   Retargeted `S290` (`--max-turns`) to `budgeting.limits.requests`, since a headless
   run is one Servo turn; it stays open with `S74` and `S330`.
+  Prompt caching (`F102`) reports cached tokens inside `input_tokens`, and the budget
+  prices `input_tokens` in full at the input rate, so a cost cap overstates a provider
+  that bills cache reads for less and understates one that bills cache writes above
+  the input rate; cache
+  rates (`caching.read_per_mtok`, `caching.write_per_mtok`) and the hit rate in
+  `servo usage` moved to a new `S468` under `F118`, and the ceiling is recorded in
+  [ADR-0028](adr/0028-publish-the-budgeting-plugin.md).
+
+- Completed nested cancellation and recovery (`F6`, [ADR-0027](adr/0027-settle-descendants-on-resume.md)).
+  Interruption propagates to the child turn a parent is waiting on (`S16`). A hosted
+  command is now stopped when its call's turn is cancelled, not only when its shim hangs
+  up, so a shim that ignores SIGINT or was put in the background no longer holds the
+  child; an abandoned `ask` interrupts the turn it started (and one still queued behind
+  another never starts), as a dropped `spawn` already did; and the rule repeats at every
+  level because each child has its own dispatcher. The shim of an interrupted call is
+  told "the call was interrupted". Replaced the stale known gap in the
+  [plugin system](tech/plugin-system.md) with the rule and dropped the deferral in the
+  interactive requirements.
+  Resuming any session now settles the whole tree below it (`S17`). The resumed
+  ancestor, not the child, stops the process groups every descendant left running before
+  anything that can fail, records each in its own log as `command.reaped` with a new
+  `session_id` (the descendant's own log keeps its own groups without one), and then
+  closes each descendant's open turn, ancestor first, so a child a crash left no longer
+  lists as `active`. The call that was waiting on a child says
+  whether the child's work was stopped, could not be confirmed stopped, or only had its
+  turn closed, instead of "may have finished". `servo run -r`, `servo session resume`,
+  and the terminal's resume of the latest take the newest session a person started and
+  skip every session that has a parent; children stay listed and resume by id while the
+  session that started them is stored. Breaking: `Session::resume` takes a
+  `ResumeFindings`, `recovery_with` takes the descendants, `StoreError::NothingToResume`
+  is a struct variant, and `command.reaped` and `ReapedRecord` gain `session_id`. A
+  resume of a user fork (`F7`) walks only the children the fork started itself, not the
+  `child.spawned` records it copied from its source, which are the source's to settle.
+  Amends [ADR-0008](adr/0008-reconcile-an-orphaned-command.md) and
+  [ADR-0009](adr/0009-record-a-reaped-command-in-the-log.md).
+
+- Delivered `F14`, image and document inputs. A person's message can carry PNG, JPEG,
+  GIF, WebP, and PDF files: each is checked by its first bytes, stored as a blob before
+  anything is committed, and cited by `user.message` as an `image` or `document` part
+  ahead of the text. `ContentPart` is now non-exhaustive and `ModelRequest` carries the
+  bytes beside the messages in a never-serialized `media` map (a breaking SDK change);
+  `chat_completions` sends them as `image_url` and `file` data URLs with no new encoder
+  version. `providers.<name>.capabilities.parts` and its per-model form (user-only) pull
+  the `parts` declaration forward from `S425`: a kind it rules out refuses a new
+  attachment, becomes a note for one already in the history, and earns one `attachments`
+  warning per turn, while an undeclared model is sent everything and a refused request
+  earns a hint naming the key. Replay reads attachments back by hash and a fork copies
+  them. `servo run --attach` (`S465`) and a dim row per file in the TUI (`S466`) are the
+  surfaces; attaching from the TUI stays in `S229`. Redaction is a text pass and never
+  reads a file.
+
+- Delivered `F105`, command surface conventions (`S377`, `S378`). `list` now answers
+  wherever `ls` did alone (`servo session|skill|plugin`, `/plugin`, `/permissions`),
+  and `ls` leads on every page, `servo config` included. Every command-line verb is
+  declared once in `cli/src/verbs.rs` with its aliases and the help page it opens;
+  the parser and `servo help <path>` resolve through that table, so a spelling the
+  parser takes is one help can be held to. One inventory test fails a verb that lacks
+  the whole of its `ls`/`list` or `rm`/`remove`/`delete` family, is not listed with a
+  help line and its `(alias: ..)` note, or is listed with no table row, and it checks
+  every slash command in the build for a summary and the `quit`/`exit` pair. A slash
+  command's sub-verbs are matched inside its own `run`, so each command's tests pin
+  them; a defaulted `SlashCommand::verbs()` is the upgrade path. No SDK, ADR, or
+  config change.
 
 - Delivered `F7`, durable user forks. `SessionStore::fork` copies a session's log up
   to a finished turn (any reason; the cut keeps what was committed after the turn
@@ -108,9 +171,45 @@
   cancel a slow command with Esc or Ctrl-C, the terminal surface races such a command
   against a wait that keeps drawing and drops it on a cancel (which stops the summarizer
   child), and other keys typed meanwhile are ignored.
+- Implemented prompt caching (`F102`, `S346`–`S351`): `providers.<name>.caching.mode`
+  and the model's own override choose how an endpoint's cache is fed (`prefix`,
+  `markers`, `none`), `markers` puts `cache_control` breakpoints on at most three
+  messages and `model.request.cache_markers` records the fact so a replay builds the
+  same bytes, `Usage` gains `cache_write_tokens` read from the three spellings
+  gateways use, and everything that rewrites the prefix says so where it happens
+  unless the mode is `none`. The mock endpoint's `extends_previous` assertion holds
+  every request to the previous one through tool rounds and a resume. Hit rate and
+  discounted cost moved to the cost surfaces (`S74`, `S328`, `S330`, with the
+  cache rates of `S468`), because a surface the model reads cannot show whether a request hit
+  without breaking `S350`. The `messages` api hint now names `F9`/`S23`, and the
+  prompt's `date` is documented as the day it was rendered, which a resume renders
+  again.
 
 ## 2026-12-17
 
+- Added the MCP client (`F50`, `S134`-`S136`, `S241`, `S306`-`S308`, `S357`,
+  `S465`-`S467`, [ADR-0025](adr/0025-mcp-client.md),
+  [ADR-0026](adr/0026-publish-the-mcp-plugin.md), [MCP client](tech/mcp.md)): the
+  `mcp` plugin (`servo-agent-plugin-mcp`) turns each server in the top-level
+  `mcp.servers` map, which replaces the config spec's array placeholder, into one
+  `mcp-<server>` command with the server's tools as subcommands. It connects over
+  stdio, Streamable HTTP, and legacy SSE through `rmcp`, and runs the OAuth flow
+  for remote servers, keeping credentials in the secret `mcp/<server>`. Servers
+  run on the host, outside the sandbox: user config and a trusted project's config
+  are the boundary, and the nearest definition of a name wins whole. Four additive
+  SDK seams carry it (`Command::help`, `PluginConfig::layers`,
+  `Registry::secrets`, `SessionManager::edit_plugin_setting`). The `add` and `rm`
+  verbs of `servo mcp` and `/mcp` may write a trusted project's `.servo.json`
+  (amending [ADR-0011](adr/0011-config-shape-and-trust.md)), and the `macos`
+  executor write-protects every `.servo.json` under the working directory and from
+  the project root down to it (amending
+  [ADR-0015](adr/0015-macos-containment-policy-and-egress.md)). That protection is
+  defense in depth with a known limit: a sandboxed command can build a directory
+  tree outside the workspace and rename it in, as it can with the `.git`
+  protections. `servo-agent-plugin-mcp` becomes the eleventh published crate, and
+  `scripts/publish-crates.sh` and the release skill gain it. Updated the plugin
+  system, config, extensions, and agent loop specs, the architecture, the ADR
+  index, and the roadmap.
 - Implemented skills (`F49`, `S133`, `S240`, `S305`, `S463`, `S460`,
   [ADR-0024](adr/0024-publish-the-skills-plugin.md)): the `skills` plugin finds
   `SKILL.md` directories per the Agent Skills specification in configurable

@@ -37,6 +37,7 @@ use subtle::ConstantTimeEq as _;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 use crate::events::Emitter;
 use crate::external_command::granted;
@@ -88,7 +89,8 @@ impl fmt::Display for DispatchError {
 
 impl std::error::Error for DispatchError {}
 
-/// The `bash` call that is running, while it runs.
+/// The `bash` call that is running, while it runs, and the token that interrupts
+/// it.
 ///
 /// A plugin invocation that arrives during one is recorded against it, which is
 /// what lets a log reader tie a command's output to the tool call that caused it.
@@ -96,13 +98,18 @@ impl std::error::Error for DispatchError {}
 /// The scope owns the guard: whether the call ends at an exit code, an error or a
 /// cancellation, dropping it is what says no call is running.
 pub(crate) struct CallScope {
-    active: Arc<Mutex<Option<CallId>>>,
+    active: Arc<Mutex<Option<(CallId, CancellationToken)>>>,
 }
 
 impl CallScope {
-    pub(crate) fn new(dispatcher: Arc<Dispatcher>, call_id: &CallId) -> Self {
+    pub(crate) fn new(
+        dispatcher: Arc<Dispatcher>,
+        call_id: &CallId,
+        cancel: &CancellationToken,
+    ) -> Self {
         let active = Arc::clone(&dispatcher.active);
-        *active.lock().unwrap_or_else(PoisonError::into_inner) = Some(call_id.clone());
+        *active.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((call_id.clone(), cancel.clone()));
         Self { active }
     }
 }
@@ -115,9 +122,9 @@ impl Drop for CallScope {
 
 impl fmt::Debug for CallScope {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let call_id = self.active.lock().unwrap_or_else(PoisonError::into_inner);
+        let active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
         f.debug_struct("CallScope")
-            .field("call_id", &*call_id)
+            .field("call_id", &active.as_ref().map(|(call_id, _)| call_id))
             .finish()
     }
 }
@@ -148,7 +155,7 @@ pub struct Dispatcher {
     token: String,
     bin: Option<PathBuf>,
     session_id: Option<SessionId>,
-    active: Arc<Mutex<Option<CallId>>>,
+    active: Arc<Mutex<Option<(CallId, CancellationToken)>>>,
     closed: Arc<AtomicBool>,
     warnings: Mutex<Vec<String>>,
     /// The commands this session hosts, as the shims name them.
@@ -944,7 +951,7 @@ struct Server {
     gate: Arc<Mutex<()>>,
     reloading: Arc<AtomicBool>,
     token: String,
-    active: Arc<Mutex<Option<CallId>>>,
+    active: Arc<Mutex<Option<(CallId, CancellationToken)>>>,
     closed: Arc<AtomicBool>,
     emitter: Emitter,
     session: Option<Arc<dyn SessionHandle>>,
@@ -1282,11 +1289,15 @@ impl Server {
         };
 
         let invocation_id = id::new_invocation_id();
-        let call_id = self
+        // The call's token is taken with its id, here at the start: an invocation
+        // left running in the background is stopped by the turn it was invoked
+        // in, and by no later one.
+        let (call_id, call) = self
             .active
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+            .clone()
+            .unzip();
         let boundary = self
             .redaction
             .lock()
@@ -1318,10 +1329,8 @@ impl Server {
         }
 
         let started = Instant::now();
-        let exit_code = if wants_help(&params.argv) {
-            emit(frames, Stream::Stdout, help_text(&spec.help));
-            0
-        } else {
+        let exit_code = {
+            let wants_help = wants_help(&params.argv);
             let invocation =
                 match invocation_for(params, stdin, self.session.clone(), &spec, &self.host_env) {
                     Ok(invocation) => invocation,
@@ -1352,32 +1361,65 @@ impl Server {
             //
             // It runs on the invocation runtime rather than this one, so a command
             // that blocks its thread leaves the deadline above pollable.
+            //
+            // A lone `--help` goes to the command first, so a command whose help
+            // depends on something it only learns at run time can say it; `None`
+            // leaves the answer to the spec, printed below.
             let running_in = self.session.as_ref().map(|session| session.id());
             let mut ran = invocations().spawn(async move {
-                let invoke = command.invoke(invocation, io);
+                let work = async move {
+                    if wants_help {
+                        command.help(invocation, io).await
+                    } else {
+                        command.invoke(invocation, io).await.map(Some)
+                    }
+                };
                 match running_in {
-                    Some(session) => crate::child::EXECUTING.scope(session, invoke).await,
-                    None => invoke.await,
+                    Some(session) => crate::child::EXECUTING.scope(session, work).await,
+                    None => work.await,
                 }
             });
             // Named before it is waited on, so a shutdown that arrives while it
             // runs stops it and lets it record its own completion.
             self.running.hand(tracked.id, ran.abort_handle());
+            // An interrupted call stops the command as well as a shim that hung
+            // up does: a shim that ignores SIGINT, or that was put in the
+            // background, never hangs up, and a child turn the command waits on
+            // would outlive the interrupt until the shell's SIGKILL, or forever.
+            // An invocation from outside any call has nothing to interrupt it.
+            let interrupted = async {
+                match &call {
+                    Some(cancel) => cancel.cancelled().await,
+                    None => std::future::pending().await,
+                }
+            };
             let joined = tokio::select! {
                 joined = &mut ran => Some(joined),
                 () = hung_up => None,
+                () = interrupted => {
+                    // Said before the command is stopped, while the shim may
+                    // still be there to read it: one that ignored SIGINT prints
+                    // this instead of a connection closed without an answer.
+                    reply(frames, refuse(id, Refusal::Failed, "the call was interrupted"));
+                    None
+                }
             };
             let Some(joined) = joined else {
-                // Nothing will read the answer, so the command is stopped rather
-                // than left running for a session that is not watching. Its
-                // record still closes: `command.invoked` was written.
+                // Nothing will read the answer, or the call that wanted it was
+                // interrupted, so the command is stopped rather than left running
+                // for a session that is not watching. Its record still closes:
+                // `command.invoked` was written.
                 ran.abort();
                 let _ = ran.await;
                 self.finish(&invocation_id, 1, started, tracked);
                 return Ok(());
             };
             match joined {
-                Ok(Ok(code)) => code,
+                Ok(Ok(Some(code))) => code,
+                Ok(Ok(None)) => {
+                    emit(frames, Stream::Stdout, help_text(&spec.help));
+                    0
+                }
                 Ok(Err(error)) => {
                     self.finish(&invocation_id, 1, started, tracked);
                     reply(frames, refuse(id, Refusal::Failed, error.to_string()));
@@ -1549,10 +1591,11 @@ fn help_text(help: &str) -> Vec<u8> {
     text.into_bytes()
 }
 
-/// Whether the invocation asked the host to print the spec's help.
+/// Whether the invocation asked for the command's help.
 ///
-/// The host answers this rather than the plugin, so `--help` costs the plugin
-/// nothing and cannot disagree with the summary the prompt already showed.
+/// The host prints the spec's help unless the command answers with its own
+/// ([`Command::help`]), so `--help` costs a plugin nothing by default and cannot
+/// disagree with the summary the prompt already showed.
 fn wants_help(argv: &[String]) -> bool {
     matches!(argv, [flag] if flag == "--help" || flag == "-h")
 }
@@ -2595,6 +2638,280 @@ pub(crate) mod tests {
         panic!("the command was left running after its shim went away");
     }
 
+    /// The commands a test's events say finished, by exit code.
+    fn finished_codes(fanout: &Fanout) -> Vec<i32> {
+        fanout
+            .committed()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                EventPayload::CommandFinished { exit_code, .. } => Some(exit_code),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A dispatcher whose events a test can read back.
+    fn recorded(commands: Vec<Arc<dyn Command>>) -> (Arc<Fanout>, Arc<Dispatcher>) {
+        let fanout = Fanout::new(
+            Arc::new(DiscardEvents),
+            Arc::new(DiscardEvents),
+            8,
+            Vec::new(),
+        );
+        let dispatcher = Dispatcher::start(
+            Some(SessionId::from("01J0000000000000000000000A")),
+            None,
+            &registered(commands),
+            Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
+            None,
+        )
+        .expect("a dispatcher starts");
+        (fanout, Arc::new(dispatcher))
+    }
+
+    /// An interrupted call stops the command it invoked even while the shim is
+    /// still connected: a shim that ignores SIGINT, or one in the background,
+    /// never hangs up, and a child turn the command waits on would outlive the
+    /// interrupt.
+    #[tokio::test]
+    async fn a_command_whose_call_is_interrupted_is_stopped_while_its_shim_stays_connected() {
+        let started = Arc::new(Notify::new());
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (fanout, dispatcher) = recorded(vec![Arc::new(Hangs(
+            Arc::clone(&started),
+            Arc::clone(&stopped),
+        ))]);
+        let cancel = CancellationToken::new();
+        let _scope = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &cancel);
+        let token = dispatcher.token().to_owned();
+        // `call` keeps its end of the connection open until the answer is read,
+        // so the shim never hangs up here.
+        let calling = {
+            let dispatcher = Arc::clone(&dispatcher);
+            tokio::spawn(async move { call(&dispatcher, "hangs", &[], &token).await })
+        };
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .expect("the command starts");
+
+        cancel.cancel();
+
+        let frames = tokio::time::timeout(Duration::from_secs(5), calling)
+            .await
+            .expect("the interrupted call stops the command and answers the shim")
+            .expect("the shim task did not panic");
+        assert!(stopped.load(Ordering::SeqCst), "the command was dropped");
+        assert_eq!(
+            frames.len(),
+            1,
+            "the shim gets one answer and nothing after it: {frames:?}"
+        );
+        assert_eq!(
+            frames[0]["error"]["message"], "the call was interrupted",
+            "the shim is told why it was stopped: {frames:?}"
+        );
+        assert_eq!(
+            finished_codes(&fanout),
+            vec![1],
+            "the stopped invocation recorded one failed completion"
+        );
+    }
+
+    /// Runs until it is released, having first said it started.
+    struct Gated {
+        started: Arc<Notify>,
+        release: Arc<Notify>,
+    }
+
+    #[async_trait::async_trait]
+    impl Command for Gated {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("gated", "runs until it is released", "gated")
+        }
+
+        async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> Result<i32> {
+            self.started.notify_one();
+            self.release.notified().await;
+            Ok(0)
+        }
+    }
+
+    /// An invocation from outside any call has no call to be interrupted by: the
+    /// token of a call that ended before it arrived does not stop it.
+    #[tokio::test]
+    async fn an_invocation_outside_any_call_runs_to_its_end_whatever_is_cancelled() {
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let (fanout, dispatcher) = recorded(vec![Arc::new(Gated {
+            started: Arc::clone(&started),
+            release: Arc::clone(&release),
+        })]);
+        let cancel = CancellationToken::new();
+        drop(CallScope::new(
+            Arc::clone(&dispatcher),
+            &CallId::from("call_1"),
+            &cancel,
+        ));
+        let token = dispatcher.token().to_owned();
+        let calling = {
+            let dispatcher = Arc::clone(&dispatcher);
+            tokio::spawn(async move { call(&dispatcher, "gated", &[], &token).await })
+        };
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .expect("the command starts");
+
+        cancel.cancel();
+        // Room for a dispatcher that wrongly watched the token to act on it
+        // before the command is let go.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        release.notify_one();
+
+        let frames = tokio::time::timeout(Duration::from_secs(5), calling)
+            .await
+            .expect("the command answers once released")
+            .expect("the shim task did not panic");
+        assert_eq!(exit_of(&frames), 0, "the command ran to its own end");
+        assert_eq!(finished_codes(&fanout), vec![0]);
+    }
+
+    /// A call interrupted after its command already answered changes nothing: the
+    /// invocation is over, and its record keeps the code it ended with.
+    #[tokio::test]
+    async fn a_call_interrupted_after_its_command_finished_keeps_the_commands_exit_code() {
+        let (fanout, dispatcher) = recorded(vec![Arc::new(Echo)]);
+        let cancel = CancellationToken::new();
+        let _scope = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &cancel);
+        let frames = call(&dispatcher, "echo", &["hi"], dispatcher.token()).await;
+        assert_eq!(exit_of(&frames), 0);
+
+        cancel.cancel();
+        // Room for anything still watching the token to act on it.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        assert_eq!(
+            finished_codes(&fanout),
+            vec![0],
+            "the one completion recorded is the command's own"
+        );
+    }
+
+    /// A command left running past its call belongs to the turn it was invoked in:
+    /// a later call's interrupt is not its interrupt, even though that call is the
+    /// one in progress when it arrives.
+    #[tokio::test]
+    async fn a_command_that_outlives_its_call_survives_a_later_calls_interrupt() {
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let (fanout, dispatcher) = recorded(vec![Arc::new(Gated {
+            started: Arc::clone(&started),
+            release: Arc::clone(&release),
+        })]);
+        let first = CallScope::new(
+            Arc::clone(&dispatcher),
+            &CallId::from("call_1"),
+            &CancellationToken::new(),
+        );
+        let token = dispatcher.token().to_owned();
+        let calling = {
+            let dispatcher = Arc::clone(&dispatcher);
+            tokio::spawn(async move { call(&dispatcher, "gated", &[], &token).await })
+        };
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .expect("the command starts");
+        drop(first);
+        let later = CancellationToken::new();
+        let _second = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_2"), &later);
+
+        later.cancel();
+        // Room for a dispatcher that wrongly read the token of the call in progress
+        // to act on it before the command is let go.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        release.notify_one();
+
+        let frames = tokio::time::timeout(Duration::from_secs(5), calling)
+            .await
+            .expect("the command answers once released")
+            .expect("the shim task did not panic");
+        assert_eq!(exit_of(&frames), 0, "the command ran to its own end");
+        assert_eq!(finished_codes(&fanout), vec![0]);
+    }
+
+    /// The turn that invoked a command is still the one that stops it after the
+    /// call has ended, whichever call is in progress by then.
+    #[tokio::test]
+    async fn a_command_that_outlives_its_call_is_stopped_by_that_calls_interrupt() {
+        let started = Arc::new(Notify::new());
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (fanout, dispatcher) = recorded(vec![Arc::new(Hangs(
+            Arc::clone(&started),
+            Arc::clone(&stopped),
+        ))]);
+        let own = CancellationToken::new();
+        let first = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &own);
+        let token = dispatcher.token().to_owned();
+        let calling = {
+            let dispatcher = Arc::clone(&dispatcher);
+            tokio::spawn(async move { call(&dispatcher, "hangs", &[], &token).await })
+        };
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .expect("the command starts");
+        drop(first);
+        let _second = CallScope::new(
+            Arc::clone(&dispatcher),
+            &CallId::from("call_2"),
+            &CancellationToken::new(),
+        );
+
+        own.cancel();
+
+        let frames = tokio::time::timeout(Duration::from_secs(5), calling)
+            .await
+            .expect("the interrupt of the call that invoked it stops the command")
+            .expect("the shim task did not panic");
+        assert!(stopped.load(Ordering::SeqCst), "the command was dropped");
+        assert_eq!(
+            frames.len(),
+            1,
+            "the shim gets one answer and nothing after it: {frames:?}"
+        );
+        assert_eq!(frames[0]["error"]["message"], "the call was interrupted");
+        assert_eq!(finished_codes(&fanout), vec![1]);
+    }
+
+    /// A call interrupted before its command reached the dispatcher leaves the
+    /// command nothing to run for: it is stopped as it starts, not left until the
+    /// next interrupt that will never come.
+    #[tokio::test]
+    async fn a_command_invoked_by_an_already_interrupted_call_is_stopped_at_once() {
+        let started = Arc::new(Notify::new());
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (fanout, dispatcher) = recorded(vec![Arc::new(Hangs(
+            Arc::clone(&started),
+            Arc::clone(&stopped),
+        ))]);
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let _scope = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"), &cancel);
+
+        let frames = tokio::time::timeout(
+            Duration::from_secs(5),
+            call(&dispatcher, "hangs", &[], dispatcher.token()),
+        )
+        .await
+        .expect("a command whose call is already interrupted does not run on");
+
+        assert_eq!(
+            frames.len(),
+            1,
+            "the shim gets one answer and nothing after it: {frames:?}"
+        );
+        assert_eq!(frames[0]["error"]["message"], "the call was interrupted");
+        assert_eq!(finished_codes(&fanout), vec![1]);
+    }
+
     /// Anything the shim could get wrong comes back as one refusal naming its id,
     /// so the client reports a protocol problem instead of hanging on a read.
     #[tokio::test]
@@ -3004,6 +3321,71 @@ pub(crate) mod tests {
         }
     }
 
+    /// What a command's `help` does when the host asks it.
+    enum Helps {
+        /// Writes its run-time help to stdout and exits 0.
+        Writes,
+        /// Writes to stderr and exits with the given code.
+        Exits(i32),
+        /// Fails, as a server that cannot be reached would.
+        Fails,
+        /// Panics.
+        Panics,
+        /// Asks the session it runs in and writes whether that session was in scope.
+        AsksSession,
+        /// Answers `Ok(None)` outright, leaving the help to the spec.
+        Declines,
+    }
+
+    /// A command whose `help` is answered at run time. Its `invoke` says what it
+    /// was given, so a call that reached it is told apart from one that did not.
+    struct Live(Helps);
+
+    #[async_trait::async_trait]
+    impl Command for Live {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("live", "help known at run time", "live <tool> [args]")
+        }
+
+        async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
+            use tokio::io::AsyncWriteExt as _;
+            let line = format!("invoked:{}", invocation.argv.join(" "));
+            io.stdout().write_all(line.as_bytes()).await.unwrap();
+            Ok(0)
+        }
+
+        async fn help(&self, invocation: Invocation, mut io: CommandIo) -> Result<Option<i32>> {
+            use tokio::io::AsyncWriteExt as _;
+            match self.0 {
+                Helps::Writes => {
+                    io.stdout()
+                        .write_all(b"tools: search, fetch\n")
+                        .await
+                        .unwrap();
+                    Ok(Some(0))
+                }
+                Helps::Exits(code) => {
+                    io.stderr()
+                        .write_all(b"the server is down\n")
+                        .await
+                        .unwrap();
+                    Ok(Some(code))
+                }
+                Helps::Fails => Err(servo_agent_sdk::Error::Other(
+                    "the server could not be reached".to_owned(),
+                )),
+                Helps::Panics => panic!("a help that crashes is the plugin's bug"),
+                Helps::AsksSession => {
+                    let session = invocation.session.clone().expect("a session hosts it");
+                    let answer = session.ask("anything").await?;
+                    io.stdout().write_all(answer.as_bytes()).await.unwrap();
+                    Ok(Some(0))
+                }
+                Helps::Declines => Ok(None),
+            }
+        }
+    }
+
     /// A command that writes faster than its shim reads waits for room instead of
     /// queuing without bound: one command whose reader stopped must not take the
     /// session's memory with it.
@@ -3073,7 +3455,11 @@ pub(crate) mod tests {
     async fn a_call_in_flight_is_what_a_shutdown_can_name() {
         let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
         let dispatcher = Arc::new(dispatcher);
-        let scope = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"));
+        let scope = CallScope::new(
+            Arc::clone(&dispatcher),
+            &CallId::from("call_1"),
+            &CancellationToken::new(),
+        );
         assert!(
             format!("{scope:?}").contains("call_1"),
             "a call that is running says which one: {scope:?}"
@@ -3202,6 +3588,179 @@ pub(crate) mod tests {
             vec![("stdout".to_owned(), "echo [text]...\n".to_owned())],
             "the usage line, ended with a newline the spec left off"
         );
+    }
+
+    fn stdout_of(frames: &[serde_json::Value]) -> String {
+        outputs(frames)
+            .into_iter()
+            .filter(|(stream, _)| stream == "stdout")
+            .map(|(_, text)| text)
+            .collect()
+    }
+
+    /// A command whose help depends on something it learns at run time says it
+    /// itself, and the spec's static text stays unprinted.
+    #[tokio::test]
+    async fn a_command_that_overrides_help_answers_a_lone_help_flag_itself() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Live(Helps::Writes))]);
+        let token = dispatcher.token().to_owned();
+        for flag in ["--help", "-h"] {
+            let frames = call(&dispatcher, "live", &[flag], &token).await;
+            assert_eq!(exit_of(&frames), 0, "{flag}: {frames:?}");
+            assert_eq!(
+                outputs(&frames),
+                vec![("stdout".to_owned(), "tools: search, fetch\n".to_owned())],
+                "{flag}: the command's help, not the spec's usage line, and not a run"
+            );
+        }
+    }
+
+    /// The code the override returns is the call's code, and the help it wrote to
+    /// stderr is not joined by the spec's text on stdout.
+    #[tokio::test]
+    async fn an_override_that_returns_a_nonzero_code_ends_the_call_with_it() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Live(Helps::Exits(3)))]);
+        let token = dispatcher.token().to_owned();
+        let frames = call(&dispatcher, "live", &["--help"], &token).await;
+
+        assert_eq!(exit_of(&frames), 3, "{frames:?}");
+        assert_eq!(
+            outputs(&frames),
+            vec![("stderr".to_owned(), "the server is down\n".to_owned())]
+        );
+    }
+
+    /// An override that errors is a failed call, like a failed `invoke`, and does
+    /// not quietly fall back to the spec's text.
+    #[tokio::test]
+    async fn an_override_that_fails_refuses_the_call_without_printing_the_spec() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Live(Helps::Fails))]);
+        let token = dispatcher.token().to_owned();
+        let frames = call(&dispatcher, "live", &["-h"], &token).await;
+
+        assert_eq!(frames.len(), 1, "a refusal and no output: {frames:?}");
+        assert_eq!(frames[0]["error"]["code"], Refusal::Failed.code());
+        assert_eq!(
+            frames[0]["error"]["message"],
+            "the server could not be reached"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_override_that_panics_fails_its_own_call_and_the_socket_survives() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Live(Helps::Panics)), Arc::new(Echo)]);
+        let token = dispatcher.token().to_owned();
+
+        let frames = call(&dispatcher, "live", &["--help"], &token).await;
+        assert_eq!(frames[0]["error"]["code"], Refusal::Failed.code());
+        assert_eq!(frames[0]["error"]["message"], "the command panicked");
+
+        let frames = call(&dispatcher, "echo", &["still here"], &token).await;
+        assert_eq!(exit_of(&frames), 0, "the next call is answered");
+    }
+
+    /// `Ok(None)` is how an override says it has nothing to add, and it must read
+    /// as the default: the spec's help, exit 0, no run.
+    #[tokio::test]
+    async fn an_override_that_declines_leaves_the_help_to_the_spec() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Live(Helps::Declines))]);
+        let token = dispatcher.token().to_owned();
+        let frames = call(&dispatcher, "live", &["--help"], &token).await;
+
+        assert_eq!(exit_of(&frames), 0);
+        assert_eq!(
+            outputs(&frames),
+            vec![("stdout".to_owned(), "live <tool> [args]\n".to_owned())]
+        );
+    }
+
+    /// `--help` after anything else is the command's own argument (a tool name
+    /// followed by `--help` asks that tool), so only a lone flag is the host's.
+    #[tokio::test]
+    async fn help_beside_other_arguments_is_an_ordinary_call() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Live(Helps::Writes))]);
+        let token = dispatcher.token().to_owned();
+
+        for argv in [
+            vec!["search", "--help"],
+            vec!["--help", "search"],
+            vec!["-h", "--help"],
+            vec!["search", "-h"],
+        ] {
+            let frames = call(&dispatcher, "live", &argv, &token).await;
+            assert_eq!(exit_of(&frames), 0, "{argv:?}: {frames:?}");
+            assert_eq!(
+                stdout_of(&frames),
+                format!("invoked:{}", argv.join(" ")),
+                "{argv:?} reaches invoke, not help"
+            );
+        }
+    }
+
+    /// No arguments, or any that are not a help flag, never consult `help`.
+    #[tokio::test]
+    async fn a_call_that_is_not_asking_for_help_never_asks_the_override() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Live(Helps::Writes))]);
+        let token = dispatcher.token().to_owned();
+
+        let frames = call(&dispatcher, "live", &[], &token).await;
+        assert_eq!(stdout_of(&frames), "invoked:");
+
+        let frames = call(&dispatcher, "live", &["--helpful"], &token).await;
+        assert_eq!(stdout_of(&frames), "invoked:--helpful");
+    }
+
+    /// The help runs on the same task as `invoke` would, so the session that hosts
+    /// the command is in scope for it, and a handle on that session can tell.
+    #[tokio::test]
+    async fn an_override_runs_with_its_own_session_in_scope() {
+        let home = tempfile::tempdir().expect("temp dir");
+        let hosted = SessionId::from("01J0000000000000000000000B");
+        let dispatcher = Dispatcher::start(
+            Some(SessionId::from("01J0000000000000000000000A")),
+            Some(home.path().join("bin")),
+            &registered(vec![Arc::new(Live(Helps::AsksSession))]),
+            Emitter::new(Arc::new(DiscardEvents)),
+            Some(Arc::new(Scoped(hosted.clone()))),
+        )
+        .expect("a dispatcher starts");
+
+        let frames = call(&dispatcher, "live", &["--help"], dispatcher.token()).await;
+
+        assert_eq!(exit_of(&frames), 0, "{frames:?}");
+        assert_eq!(stdout_of(&frames), hosted.to_string(), "{frames:?}");
+    }
+
+    /// The record of a help call carries the code the call exited with, whoever
+    /// chose it: the override for its own, the host for the spec's.
+    #[tokio::test]
+    async fn a_help_call_is_recorded_with_the_exit_code_it_ended_with() {
+        let fanout = Fanout::new(
+            Arc::new(DiscardEvents),
+            Arc::new(DiscardEvents),
+            8,
+            Vec::new(),
+        );
+        let dispatcher = Dispatcher::start(
+            Some(SessionId::from("01J0000000000000000000000A")),
+            None,
+            &registered(vec![Arc::new(Live(Helps::Exits(3))), Arc::new(Echo)]),
+            Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
+            None,
+        )
+        .expect("a dispatcher starts");
+        call(&dispatcher, "live", &["--help"], dispatcher.token()).await;
+        call(&dispatcher, "echo", &["--help"], dispatcher.token()).await;
+
+        let codes: Vec<i32> = fanout
+            .committed()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                EventPayload::CommandFinished { exit_code, .. } => Some(exit_code),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(codes, vec![3, 0], "the override's code, then the spec's");
     }
 
     /// Stdin is decoded before anything runs, so a shim that encoded it wrongly or

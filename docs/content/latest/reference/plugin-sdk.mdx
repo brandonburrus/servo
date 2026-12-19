@@ -12,7 +12,7 @@ Plugins may depend only on `servo-agent-sdk`. `task deps:rule` enforces that.
 
 The crate root re-exports three areas:
 
-- **Seams and wire types** at the root: `Plugin`, `Registry`, `Command`, `CommandSpec`, `Hook`, `PromptContribution`, `Frontend`, `FrontendServices`, `SlashCommand`, `SessionManager`, `SessionHandle`, `ReasoningInfo`, `ReloadReport`, `Provider`, `ProviderFactory`, `ProviderEndpoint`, `ContextPolicy`, `IdentityContextPolicy`, `Executor`, `ExecutorFactory`, `ExecutorContext`, `ProcessExecutor`, the admin listing/toggle types, the sandbox policy types (`NetworkMode`, `NetworkPolicy`, `HostPort`, `SandboxPosture`, `NetworkDenial`, `AuditSink`), the price types (`PriceTable`, `Pricing`, `PricingError`), `ModelRef`, `TurnOutcome`, and all protocol types. `BoxStream` and `CancellationToken` are re-exported so a plugin needs only this crate.
+- **Seams and wire types** at the root: `Plugin`, `Registry`, `Command`, `CommandSpec`, `Hook`, `PromptContribution`, `Frontend`, `FrontendServices`, `SlashCommand`, `SessionManager`, `SessionHandle`, `ReasoningInfo`, `ReloadReport`, `Provider`, `ProviderFactory`, `ProviderEndpoint`, `ContextPolicy`, `IdentityContextPolicy`, `Executor`, `ExecutorFactory`, `ExecutorContext`, `ProcessExecutor`, the admin listing/toggle types, the plugin setting edit types (`SettingEdit`, `SettingChange`, `SettingEditReport`), the per-file settings types (`ConfigScope`, `SettingsLayer`), `SecretsHandle`, the sandbox policy types (`NetworkMode`, `NetworkPolicy`, `HostPort`, `SandboxPosture`, `NetworkDenial`, `AuditSink`), the price types (`PriceTable`, `Pricing`, `PricingError`), `ModelRef`, `TurnOutcome`, and all protocol types. `BoxStream` and `CancellationToken` are re-exported so a plugin needs only this crate.
 - **`servo_agent_sdk::protocol`**: serializable event, message, session, snapshot, hook, prompt, and usage types.
 - **`servo_agent_sdk::palette`**: the role-based colour tokens both terminal surfaces share, including the light/plain selection.
 
@@ -20,11 +20,11 @@ The crate root re-exports three areas:
 
 | Page | Covers |
 |---|---|
-| [Registration](/reference/plugin-sdk/registration/) | Manifest, `Plugin` contract, plugin settings, `Registry` (provider, executor, context-policy, and external-command contributions) |
-| [Commands](/reference/plugin-sdk/commands/) | `Command`, `CommandSpec`, `env_allowlist`, external executables, `Invocation`, `CommandIo` |
+| [Registration](/reference/plugin-sdk/registration/) | Manifest, `Plugin` contract, plugin settings and their per-file layers, `Registry` (provider, executor, context-policy, and external-command contributions), and the secrets handle |
+| [Commands](/reference/plugin-sdk/commands/) | `Command`, `Command::help`, `CommandSpec`, `env_allowlist`, external executables, `Invocation`, `CommandIo` |
 | [Prompts](/reference/plugin-sdk/prompts/) | `PromptContribution`, `PromptEnv`, ordering and budgets |
 | [Hooks](/reference/plugin-sdk/hooks/) | Hook points, outcomes, per-session state, failure handling |
-| [Front-ends](/reference/plugin-sdk/frontends/) | `Frontend`, `SlashCommand`, `FrontendServices`, `SessionManager`, `SessionHandle::reload`, and plugin administration |
+| [Front-ends](/reference/plugin-sdk/frontends/) | `Frontend`, `SlashCommand`, `FrontendServices`, `SessionManager`, `SessionHandle::reload`, plugin administration, and plugin setting edits |
 | [Providers](/reference/plugin-sdk/providers/) | `Provider` / `ProviderFactory`, `ContextPolicy`, and the `Executor` / `ExecutorFactory` contract |
 | [Error Handling](/reference/plugin-sdk/errors/) | `Error`, retry classification, error reporting |
 

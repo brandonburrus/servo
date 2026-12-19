@@ -98,7 +98,13 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
         StoreError::InvalidId(_) => "session ids come from `servo session ls`",
         StoreError::InvalidBlob(_) => "a blob is named by the sha256 of its own bytes",
         StoreError::NotInitialized(_) => "start a new session instead of resuming this one",
-        StoreError::NothingToResume(_) => "start one without `--resume`",
+        StoreError::NothingToResume {
+            only_children: true,
+            ..
+        } => {
+            "a child session is never the latest; resume one by its id, which `servo session ls` lists, while the session that started it is still stored"
+        }
+        StoreError::NothingToResume { .. } => "start one without `--resume`",
         StoreError::Ambiguous { .. } => "type more of the id to name one session",
         StoreError::Fork { refusal, .. } => match refusal {
             ForkRefusal::NoFinishedTurn => "fork it once a turn has finished",
@@ -323,6 +329,30 @@ mod tests {
         );
         assert!(line.contains(skipped.id.as_str()), "{line}");
         assert!(line.contains("expected value at line 1"), "{line}");
+    }
+
+    /// A directory holding only children is not an empty one, and the person is
+    /// told where they went; an empty one keeps the advice to start a session.
+    /// A child resumes by id only while the session that started it is stored, so
+    /// the hint does not promise the id works once that session is deleted.
+    #[test]
+    fn a_resume_with_only_children_is_pointed_at_their_ids() {
+        let only_children = StoreError::NothingToResume {
+            cwd: "/work".to_owned(),
+            only_children: true,
+        };
+        let hint = hint(&only_children);
+        assert_eq!(
+            hint,
+            "a child session is never the latest; resume one by its id, which \
+             `servo session ls` lists, while the session that started it is still stored"
+        );
+
+        let empty = StoreError::NothingToResume {
+            cwd: "/work".to_owned(),
+            only_children: false,
+        };
+        assert_eq!(super::hint(&empty), "start one without `--resume`");
     }
 
     #[test]

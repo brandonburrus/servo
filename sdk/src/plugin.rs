@@ -16,7 +16,7 @@ use crate::pricing::PriceTable;
 use crate::prompt::PromptContribution;
 use crate::provider::ProviderFactory;
 use crate::sandbox::ExecutorFactory;
-use crate::secrets::{Redactor, SecretStore};
+use crate::secrets::{Redactor, SecretStore, SecretsHandle};
 use crate::{Error, Result};
 
 /// One compiled-in plugin.
@@ -150,7 +150,43 @@ impl HostContext {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginConfig {
     settings: Map<String, Value>,
+    layers: Vec<SettingsLayer>,
     host: HostContext,
+}
+
+/// Where a configuration file sits in the lookup order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfigScope {
+    /// The user's own configuration file.
+    User,
+    /// A `.servo.json` in the project, admitted by project trust.
+    Project,
+}
+
+impl ConfigScope {
+    /// The word surfaces print for the scope: `user` or `project`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Project => "project",
+        }
+    }
+}
+
+/// One configuration file's own settings for a plugin, before layers are merged.
+///
+/// Core merges objects key by key, so two files that define the same entry under a
+/// plugin's block produce one entry neither file wrote. A plugin that must apply
+/// its own precedence, such as naming which file won, reads these instead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingsLayer {
+    /// Whether the file is the user's or a project's.
+    pub scope: ConfigScope,
+    /// The file that supplied the settings.
+    pub file: PathBuf,
+    /// The plugin's block in that file, minus the keys the host reserves.
+    pub settings: Map<String, Value>,
 }
 
 impl PluginConfig {
@@ -159,8 +195,26 @@ impl PluginConfig {
     pub fn new(settings: Map<String, Value>) -> Self {
         Self {
             settings,
+            layers: Vec::new(),
             host: HostContext::default(),
         }
+    }
+
+    /// Attach the per-file settings the host read, farthest from the working
+    /// directory first: the user's file, then each project file down to the
+    /// directory.
+    #[must_use]
+    pub fn with_layers(mut self, layers: Vec<SettingsLayer>) -> Self {
+        self.layers = layers;
+        self
+    }
+
+    /// Each file's own settings for this plugin, nearest last. Empty when the host
+    /// supplied none, which is not the same as no settings: [`settings`](Self::settings)
+    /// is always the merged answer.
+    #[must_use]
+    pub fn layers(&self) -> &[SettingsLayer] {
+        &self.layers
     }
 
     /// The same settings, for a set built in `host`.
@@ -227,6 +281,7 @@ impl PluginConfig {
 pub struct Registry {
     plugin: String,
     priority: i32,
+    secrets: SecretsHandle,
     contributions: Contributions,
 }
 
@@ -237,8 +292,28 @@ impl Registry {
         Self {
             plugin: plugin.into(),
             priority: 0,
+            secrets: SecretsHandle::new(),
             contributions: Contributions::default(),
         }
+    }
+
+    /// Give the plugin the handle the host fills with the build's secret store once
+    /// every plugin has registered. A registry made without one holds an empty
+    /// handle, as a build with no secret store does.
+    #[must_use]
+    pub fn with_secrets(mut self, secrets: SecretsHandle) -> Self {
+        self.secrets = secrets;
+        self
+    }
+
+    /// The build's secret store, reachable once registration is over.
+    ///
+    /// A plugin that resolves a stored value when a command runs keeps a clone of
+    /// this; calling [`SecretsHandle::store`] inside `register` finds nothing, because
+    /// the plugin that owns the store may not have registered yet.
+    #[must_use]
+    pub fn secrets(&self) -> SecretsHandle {
+        self.secrets.clone()
     }
 
     /// Tag what this plugin adds with the priority its manifest declares.
@@ -1043,6 +1118,186 @@ mod tests {
             matches!(&error, Error::Invalid(message) if message.contains("watcher")),
             "{error}"
         );
+    }
+
+    fn object(value: Value) -> Map<String, Value> {
+        value.as_object().cloned().expect("a JSON object")
+    }
+
+    fn layer(scope: ConfigScope, file: &str, settings: Value) -> SettingsLayer {
+        SettingsLayer {
+            scope,
+            file: PathBuf::from(file),
+            settings: object(settings),
+        }
+    }
+
+    #[test]
+    fn a_scope_is_named_for_the_word_surfaces_print() {
+        assert_eq!(ConfigScope::User.as_str(), "user");
+        assert_eq!(ConfigScope::Project.as_str(), "project");
+    }
+
+    #[test]
+    fn a_config_given_layers_returns_them_nearest_last_beside_the_merged_settings() {
+        let user = layer(
+            ConfigScope::User,
+            "/home/u/.servo/config.json",
+            serde_json::json!({ "root": "/user" }),
+        );
+        let project = layer(
+            ConfigScope::Project,
+            "/repo/.servo.json",
+            serde_json::json!({ "watchers": 2 }),
+        );
+        let config = PluginConfig::new(object(
+            serde_json::json!({ "root": "/user", "watchers": 2 }),
+        ))
+        .with_layers(vec![user.clone(), project.clone()]);
+
+        assert_eq!(config.layers(), [user, project], "the order given is kept");
+        assert_eq!(
+            config.settings(),
+            &object(serde_json::json!({ "root": "/user", "watchers": 2 })),
+            "settings stay the merged answer"
+        );
+    }
+
+    /// The doc on `layers` is explicit that empty means the host supplied none, not
+    /// that the plugin has no settings.
+    #[test]
+    fn a_config_the_host_gave_no_layers_has_none_but_keeps_its_settings() {
+        let config = PluginConfig::new(object(serde_json::json!({ "root": "/repo" })));
+        assert!(config.layers().is_empty());
+        assert_eq!(config.settings().len(), 1);
+        assert!(PluginConfig::default().layers().is_empty());
+    }
+
+    #[test]
+    fn attaching_layers_again_replaces_the_earlier_ones() {
+        let first = layer(ConfigScope::User, "/u.json", serde_json::json!({}));
+        let second = layer(ConfigScope::Project, "/p.json", serde_json::json!({}));
+        let config = PluginConfig::default()
+            .with_layers(vec![first])
+            .with_layers(vec![second.clone()]);
+
+        assert_eq!(config.layers(), [second]);
+        let cleared = config.with_layers(Vec::new());
+        assert!(cleared.layers().is_empty());
+    }
+
+    /// A layer is context about where settings came from, not a setting: a plugin
+    /// that reads none must not be told it was given some.
+    #[test]
+    fn layers_do_not_count_as_settings() {
+        let config = PluginConfig::default().with_layers(vec![layer(
+            ConfigScope::User,
+            "/u.json",
+            serde_json::json!({ "root": "/repo" }),
+        )]);
+
+        config
+            .expect_no_settings()
+            .expect("no merged settings were given");
+        assert_eq!(config.parse::<Settings>().unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn two_configs_are_equal_only_when_settings_and_layers_both_match() {
+        let settings = object(serde_json::json!({ "root": "/repo" }));
+        let a = layer(
+            ConfigScope::User,
+            "/u.json",
+            serde_json::json!({ "root": "/repo" }),
+        );
+        let with = PluginConfig::new(settings.clone()).with_layers(vec![a.clone()]);
+
+        assert_eq!(
+            with,
+            PluginConfig::new(settings.clone()).with_layers(vec![a])
+        );
+        assert_ne!(
+            with,
+            PluginConfig::new(settings.clone()),
+            "the same settings without the layers is a different config"
+        );
+        let elsewhere = layer(
+            ConfigScope::Project,
+            "/u.json",
+            serde_json::json!({ "root": "/repo" }),
+        );
+        assert_ne!(
+            with,
+            PluginConfig::new(settings).with_layers(vec![elsewhere]),
+            "the same file under another scope is a different layer"
+        );
+    }
+
+    /// A store that only names itself: the registry tests never read a value.
+    struct NamedStore(&'static str);
+
+    impl SecretStore for NamedStore {
+        fn id(&self) -> &str {
+            self.0
+        }
+
+        fn get(&self, _: &str) -> Result<Option<crate::secrets::SecretValue>> {
+            Ok(None)
+        }
+
+        fn set(&self, _: &str, _: &crate::secrets::SecretValue) -> Result<()> {
+            Ok(())
+        }
+
+        fn remove(&self, _: &str) -> Result<bool> {
+            Ok(false)
+        }
+
+        fn list(&self) -> Result<Vec<crate::secrets::SecretEntry>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[test]
+    fn a_registry_built_without_a_handle_holds_an_empty_one() {
+        let registry = Registry::new("mcp");
+        assert!(registry.secrets().store().is_none());
+    }
+
+    #[test]
+    fn a_registry_given_a_handle_shares_it_with_the_host_and_its_plugin() {
+        let handle = SecretsHandle::new();
+        let registry = Registry::new("mcp").with_secrets(handle.clone());
+        let kept_by_the_plugin = registry.secrets();
+        assert!(
+            kept_by_the_plugin.store().is_none(),
+            "nothing is behind the handle while the set registers"
+        );
+
+        handle.provide(Some(Arc::new(NamedStore("keychain"))));
+
+        assert_eq!(
+            kept_by_the_plugin.store().expect("the host filled it").id(),
+            "keychain"
+        );
+        assert_eq!(
+            registry.secrets().store().expect("same handle").id(),
+            "keychain"
+        );
+    }
+
+    /// The host builds one registry per plugin around one handle, so what one
+    /// plugin kept must name the same store as what the next plugin kept.
+    #[test]
+    fn registries_built_around_one_handle_all_see_the_store_the_host_provides() {
+        let handle = SecretsHandle::new();
+        let first = Registry::new("core").with_secrets(handle.clone());
+        let second = Registry::new("mcp").with_secrets(handle.clone());
+
+        handle.provide(Some(Arc::new(NamedStore("keychain"))));
+
+        assert_eq!(first.secrets().store().unwrap().id(), "keychain");
+        assert_eq!(second.secrets().store().unwrap().id(), "keychain");
     }
 
     #[test]

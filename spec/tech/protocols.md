@@ -61,7 +61,7 @@ Output travels in frames of at most 64 KiB, one per write of that size, so a com
 | `-32600` | Not a `command.invoke` this protocol defines | stderr message, exit 1 |
 | `-32001` | Bad token | stderr `servo: the session token does not match`, exit 126 |
 | `-32002` | Unknown command | stderr ``servo: `<name>` is not a command this session hosts``, exit 127 |
-| `-32003` | Command failed (plugin `Err`, or a panic) | stderr message, exit 1 |
+| `-32003` | Command failed (plugin `Err`, a panic, or the call that invoked it was interrupted) | stderr message, exit 1 |
 | `-32004` | Session closing | stderr message, exit 75 |
 
 The shim prints the server's message on one line, prefixed `servo: `, the way a command reports its own failure. Output already streamed stays streamed: a refusal is not a rollback.
@@ -82,10 +82,12 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 | `session.renamed` | yes | `title`, `generated?`. The session was named: by a person (`/rename`, `servo session rename`), or with `generated: true` by the summarizer from the first message (`session.auto_title`). The title is the latest name a person gave, else the latest generated one, else the first line of the first message, so a generated name never replaces a person's, whichever landed first. The title is stored as it is shown: trimmed, one line with no control character, and cut to 60 characters with a trailing ellipsis. It is not conversation: it does not date the session. |
 | `user.message` | yes | `msg_id`, `content` [ContentPart], `steered?`. `steered` is `true` for a message delivered into a turn that was already running (`F88`) and absent for the one that opens a turn, so a log written before steering reads as it always did. A steered message is committed between rounds, after the results of the reply's calls and before the next `model.request`, and sits inside its turn between that turn's `turn.started` and `turn.finished`. |
 | `turn.started` | yes | `turn_id` |
-| `model.request` | yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `message_ids` [msg_id], `messages_blob`?, `tools_blob`?, `params` (object), `reasoning_effort?`, `system_prompt_sha256`, `body_sha256`, `body_len`. `reasoning_effort` is the post-hook canonical effort the round asked for, present when one is in force. |
+| `model.request` | yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `message_ids` [msg_id], `messages_blob`?, `tools_blob`?, `params` (object), `reasoning_effort?`, `cache_markers?`, `system_prompt_sha256`, `body_sha256`, `body_len`. `reasoning_effort` is the post-hook canonical effort the round asked for, present when one is in force. `cache_markers` is true, and otherwise absent, when the encoder marked the request for the provider's prompt cache; the markers themselves are in the wire bytes only and are never stored. |
 | `model.delta` | no | `req_id`, `reasoning?`, `text?`, `tool_call_delta?` {`index`, `id?`, `name?`, `arguments?`} |
 | `model.retry` | yes | `req_id`, `attempt`, `error_kind`, `status?`, `retry_in_ms` |
-| `model.response` | yes | `req_id`, `msg_id`, `text`, `reasoning?`, `thought_ms?`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`}, `latency_ms`, `raw_blob`, `interrupted` (bool) |
+| `model.response` | yes | `req_id`, `msg_id`, `text`, `reasoning?`, `thought_ms?`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`, `cache_write_tokens?`}, `latency_ms`, `raw_blob`, `interrupted` (bool) |
+
+`usage.input_tokens` is the whole prompt. `cached_tokens` (read from the provider's prompt cache) and `cache_write_tokens` (written into it) are parts of it, never added to it, and absent when the provider reports none: a zero is a report, a missing field is not. `chat_completions` reads `prompt_tokens_details.cached_tokens` and `.cache_write_tokens` (OpenAI, OpenRouter), `prompt_cache_hit_tokens` (DeepSeek), and `cache_creation_input_tokens` (Anthropic through LiteLLM), the nested form winning where an endpoint sends both.
 
 `raw_blob` on `model.response` is the legacy wire key for Servo's parsed-reply blob (`text`, `reasoning` when present, `tool_calls`, effective `finish_reason`, and `usage`), not provider wire bytes; the parsed-reply shape and verification rules are in [sessions](sessions.md).
 | `model.error` | yes | `req_id`, `error_kind`, `status?`, `message` |
@@ -93,7 +95,7 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 | `tool.output` | no | `call_id`, `data` (text chunk) |
 | `tool.vetoed` | yes | `call_id`, `plugin`, `reason` |
 | `tool.finished` | yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
-| `command.reaped` | yes | `pid`, `outcome` (`stopped`\|`unverified`), `reason?` (present only when unverified). A command a killed Servo left running, recorded when a resume reconciles it ([ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md)). |
+| `command.reaped` | yes | `pid`, `outcome` (`stopped`\|`unverified`), `reason?` (present only when unverified), `session_id?` (present only when the group belonged to a descendant session that the resumed session settled, at any depth; the descendant's own log records its own groups without it, so absent means the command was the session's own, and a log written before the field reads the same). A command a killed Servo left running, recorded when a resume reconciles it ([ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md), [ADR-0027](../adr/0027-settle-descendants-on-resume.md)). |
 | `command.invoked` | yes | `call_id?`, `invocation_id`, `name`, `argv` |
 | `command.finished` | yes | `invocation_id`, `exit_code`, `duration_ms` |
 | `turn.finished` | yes | `turn_id`, `reason` (`completed`\|`interrupted`\|`error`\|`stopped`), `stopped_by?` {`plugin`, `reason`} |
@@ -103,14 +105,21 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 | `approval.resolved` | yes | `approval_id`, `decision` (`allow_once`\|`allow_unsandboxed`\|`deny`), `by` (`user`\|`policy`) |
 | `plugin.error` | yes | `plugin`, `point`, `message` |
 | `plugin.event` | yes | `plugin`, `kind`, `data` (opaque; namespaced by plugin) |
-| `warning` | yes | `code`, `message`. A plugin's `SessionCtx::warn` commits one with the plugin's id as `code`. |
+| `warning` | yes | `code`, `message`. A plugin's `SessionCtx::warn` commits one with the plugin's id as `code`. A resume commits one with code `prompt_cache` when the provider's prompt cache starts cold: the prompt is not the one the last request sent, or the encoder version moved (never when `caching.mode` is `none`, and never when the log holds no `model.request`). |
 
 `plugin.event` is the session-visible notification a plugin emits about its own domain. The `sandbox` plugin's `macos` executor emits `{ plugin: "sandbox", kind: "network.denied", data: { ts_ms, session_id?, command_id?, host, port, reason } }` when the egress broker refuses a destination; destination host, reason, and `command_id` are redacted before the session commits the event, and the same redacted metadata is appended as JSONL to host-wide `<servo_home>/logs/network-denials.jsonl` (a `0600` file in a real `0700` directory opened without following symlinks, `event: "sandbox.network.denied"`). If that append fails, the broker emits a `warning` event with code `sandbox.audit` carrying a redacted message instead of discarding the failure. No request or response content is recorded. The event is metadata only and grants nothing. The same `warning` code reports that the executor cannot read kernel refusals.
 
 `approval.requested` and `approval.resolved` record a request to rerun a `bash` call the sandbox refused ([executors](executors.md#escalation-on-denial)). `detail.grant` is the narrow grant on offer, absent when only an unsandboxed run would get past the denials; `network` is `"open"` or `{"hosts": ["host:port"]}`. Both are persisted and neither adds a message.
 
-`ContentPart` is `{"type":"text","text":…}`. The image form
-`{"type":"image","media_type":…,"blob":…}` is reserved for planned image input.
+`ContentPart` is `{"type":"text","text":…}`, or an attachment that names a blob in
+the session's store instead of carrying bytes: `{"type":"image","media_type":…,"blob":…,"name"?:…}`
+for an image and `{"type":"document","media_type":…,"blob":…,"name":…}` for a PDF.
+`blob` is a `sha256:` reference and `name` is the file name the person gave; an image
+logged before attachments shipped has no `name` and reads and writes as it did. The enum
+is non-exhaustive in the SDK, so a provider plugin's wildcard arm is where it reports a
+part its dialect cannot send. The bytes behind a reference ride beside the messages in
+`ModelRequest.media`, which is never serialized: a hook, the log, and a stored
+`messages_blob` see references only ([providers](providers.md)).
 
 A `model.delta` carries exactly one kind — `text`, `reasoning`, or
 `tool_call_delta` — so a reader never guesses whether a fragment is a thought or
@@ -144,7 +153,7 @@ The default view (`core.identity` policy) builds the request messages in log ord
 | `user.message` | `{role:"user", content}`. A steered message folds exactly like the one that opened its turn: where it sits in the log is where the model reads it, so a resume rebuilds the conversation the live turn saw. |
 | `model.response` | `{role:"assistant", content: text, reasoning?, tool_calls}`. Reasoning is carried only when the reply had some, so a resume draws the thought the live turn drew and the next request can echo it back. Tool calls are dropped when `interrupted` and the call never got a `tool.started`, in which case the synthesized result covers it. |
 | `tool.finished` / `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`. A vetoed call's content is `denied by <plugin>: <reason>`. |
-| `tool.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running when a `command.reaped` record says it was still there. |
+| `tool.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running when a `command.reaped` record says it was still there. When that call was hosting a command and a session below it left something behind (a running group, an open turn, or a session the resume could not settle), it names the sessions it was waiting on and says what became of their work instead. |
 | `context.edit` | Nothing in the fold itself: the transcript stays whole and the edit is carried on `SessionSnapshot.edits`, in log order, for the context policy to apply. Live and after a resume the same log gives the same edits. |
 | `approval.requested` / `approval.resolved` | Nothing: the call's result carries what the model is told. The snapshot lists each request with its resolution. |
 | `command.invoked` / `command.finished` | Nothing: an invocation is a record of a plugin command, not a message. A resume writes the missing `command.finished` (exit code 1) before the synthesized `tool.finished` of the call that hosted it. |

@@ -128,7 +128,9 @@ By default Servo does not wait for a limit to be crossed. With
 next request will cost to send and refuses one whose input alone would take
 `tokens` or `cost` past its limit. The estimate is a quarter of the bytes the
 request carries, its system prompt, messages, and tool list, corrected by how far
-the provider's last count was from the estimate for the same request.
+the provider's last count was from the estimate for the same request. Attached
+images and PDFs are not part of that count, so a request that carries a large file
+is estimated low.
 
 ```jsonc
 {
@@ -267,6 +269,12 @@ against one that is working around it. These are the places it does not hold:
   one short request to the summarizer model for each new session.
 - A model whose endpoint reports no token usage is invisible to `tokens` and
   `cost`, as described above, so a `requests` limit is the one that always holds.
+- Prompt caching is not discounted. The input tokens a reply reports include the
+  ones the provider read from or wrote to its
+  [prompt cache](/reference/configuration/config-json/#prompt-caching), so `tokens`
+  counts them and `cost` prices them at the full input rate. For a provider that
+  bills cache reads for less, a `cost` limit stops a session sooner than the bill
+  would, and for one that bills cache writes above the input rate it stops later.
 - A session's first turn reads its whole log in one step that holds up everything
   else Servo is doing, the terminal interface's drawing included, and that no
   timeout can interrupt. It takes about half a second for a 150 MB log in a release

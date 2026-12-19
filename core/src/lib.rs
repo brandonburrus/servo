@@ -12,6 +12,7 @@
 
 mod actor;
 pub mod admin;
+mod attachment;
 mod child;
 mod clock;
 mod config;
@@ -44,23 +45,26 @@ mod titler;
 mod trust;
 
 pub use actor::{Closer, Started, start};
+pub use attachment::{
+    Attachment, AttachmentError, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,
+};
 pub use child::{
     ChildHost, ChildRequest, ChildSession, Children, CurrentSession, Hosting, ModelSelector,
     ReasoningSelector, SharedContext, commands_from, granted_from,
 };
 pub use clock::{rfc3339_millis, today};
 pub use config::{
-    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, Config, ConfigEdit,
+    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, Config, ConfigEdit,
     ConfigError, ContextWindows, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel,
     LoggingConfig, MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE,
-    ModelCapabilities, ModelProfile, ModelRoles, OtlpConfig, OtlpProtocol, ProjectConfigPolicy,
-    ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig,
+    ModelCapabilities, ModelProfile, ModelRoles, OtlpConfig, OtlpProtocol, PARTS_CAPABILITIES_HINT,
+    Part, ProjectConfigPolicy, ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig,
     REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, ResolvedModel,
     RuntimeSelection, SandboxConfig, SandboxSetup, SessionConfig, Sources, StoredKey,
     TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode,
-    in_repository, load, load_prompt_config, load_prompt_config_report, load_sandbox_config,
-    load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
-    set_plugin_disabled,
+    edit_plugin_setting, in_repository, load, load_prompt_config, load_prompt_config_report,
+    load_sandbox_config, load_tui_config, load_with, load_with_report, project_config_files,
+    refresh_models_dev, set_plugin_disabled,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, Override as ConfigOverride, UserConfig, applies as config_applies,
@@ -93,14 +97,16 @@ pub use prompt::{
 pub use provider::{
     ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, create_provider, resolve_key,
 };
-pub use recover::{Leftover, Recovery, StoredLog, recovery, recovery_with};
+pub use recover::{
+    Descendant, Leftover, Recovery, StoredLog, recovery, recovery_with, turn_left_open,
+};
 pub use replay::{Replay, ReplayError, replay};
 pub use response::{ResponseError, StoredReply, response};
 pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
 pub use servo_agent_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{
-    BlobStore, Identity, Ids, ModelChoice, Providers, SCHEMA_VERSION, Session, SessionRefresh,
-    SessionRefresher, SessionSettings, Turn,
+    BlobStore, Identity, Ids, ModelChoice, Providers, ResumeFindings, SCHEMA_VERSION, Session,
+    SessionRefresh, SessionRefresher, SessionSettings, Turn,
 };
 pub use shell::{
     BASH_ENV, DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, SESSION_ENV, Shell, ShellCall,

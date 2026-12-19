@@ -378,6 +378,11 @@ pub enum EventPayload {
         /// The effort the request asked for, when one was in force.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning_effort: Option<ReasoningEffort>,
+        /// Whether the encoder marked the request for the provider's prompt
+        /// cache. Only the fact is recorded: the markers themselves are part of
+        /// the wire bytes and never of the transcript. Absent means no markers.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cache_markers: bool,
         message_ids: Vec<MsgId>,
         /// The messages a `ModelRequest` hook left in the request, as the JSON
         /// array of the canonical `Message` list, when the hook changed them.
@@ -559,6 +564,11 @@ pub enum EventPayload {
         /// Why nothing was signalled. Present exactly when `unverified`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+        /// The descendant session the group belonged to. Present only when the
+        /// group was one a resumed session settled on behalf of a descendant;
+        /// absent means the command was this session's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<SessionId>,
     },
     /// A plugin command a `servo` shim asked the session to run. It nests inside
     /// the `tool.started`/`tool.finished` pair of the bash call that ran it, and
@@ -832,6 +842,7 @@ mod tests {
             pid: 4711,
             outcome: ReapOutcome::Stopped,
             reason: None,
+            session_id: None,
         };
         let json = serde_json::to_value(&stopped).unwrap();
         assert_eq!(
@@ -847,6 +858,7 @@ mod tests {
             pid: 4711,
             outcome: ReapOutcome::Unverified,
             reason: Some("the group started 3600s away from the record".to_owned()),
+            session_id: None,
         };
         let json = serde_json::to_value(&unverified).unwrap();
         assert_eq!(json["type"], "command.reaped");
@@ -859,6 +871,55 @@ mod tests {
             serde_json::from_value::<EventPayload>(json).unwrap(),
             unverified
         );
+    }
+
+    /// A resumed session that settles a descendant's group records whose it was,
+    /// and the id survives a write and a read of the log.
+    #[test]
+    fn a_reaped_descendants_command_names_its_session() {
+        let json = serde_json::json!({
+            "type": "command.reaped",
+            "pid": 4711,
+            "outcome": "stopped",
+            "session_id": "ses_child"
+        });
+        let payload: EventPayload = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&payload).unwrap(),
+            json,
+            "the session the group belonged to is part of the record"
+        );
+    }
+
+    /// Logs written before the field existed hold records without it. They must
+    /// still read, and reading then writing one must not add a key, so a log
+    /// rewritten by a newer reader is the log an older one wrote.
+    #[test]
+    fn a_reaped_record_without_a_session_reads_and_writes_back_unchanged() {
+        for old in [
+            r#"{"type":"command.reaped","pid":4711,"outcome":"stopped"}"#,
+            r#"{"type":"command.reaped","pid":4711,"outcome":"unverified","reason":"gone"}"#,
+        ] {
+            let payload: EventPayload = serde_json::from_str(old).unwrap();
+            assert_eq!(serde_json::to_string(&payload).unwrap(), old);
+        }
+        let explicit_null: EventPayload = serde_json::from_str(
+            r#"{"type":"command.reaped","pid":4711,"outcome":"stopped","session_id":null}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_string(&explicit_null).unwrap(),
+            r#"{"type":"command.reaped","pid":4711,"outcome":"stopped"}"#,
+            "a null reads as absent and is not written back"
+        );
+    }
+
+    /// An id is a string: a record that names the session some other way is
+    /// refused rather than read as the session's own command.
+    #[test]
+    fn a_reaped_record_with_a_session_that_is_not_an_id_is_refused() {
+        let wrong = r#"{"type":"command.reaped","pid":4711,"outcome":"stopped","session_id":7}"#;
+        assert!(serde_json::from_str::<EventPayload>(wrong).is_err());
     }
 
     /// A resume before anything was recovered, and without a model override, is
@@ -945,13 +1006,25 @@ mod tests {
             system_prompt_sha256: Sha256Hex::new("abc"),
             body_sha256: Sha256Hex::new("def"),
             body_len: 12,
+            cache_markers: false,
         };
         let json = serde_json::to_value(&request).unwrap();
         assert_eq!(json["reasoning_effort"], "high");
+        // Off is absent, so a log written before the field existed reads back the
+        // same and its recorded fingerprint still verifies.
+        assert!(json.get("cache_markers").is_none(), "{json}");
         assert_eq!(
-            serde_json::from_value::<EventPayload>(json).unwrap(),
+            serde_json::from_value::<EventPayload>(json.clone()).unwrap(),
             request
         );
+        let mut marked = json;
+        marked["cache_markers"] = true.into();
+        let EventPayload::ModelRequest { cache_markers, .. } =
+            serde_json::from_value::<EventPayload>(marked).unwrap()
+        else {
+            panic!("a request reads back as a request");
+        };
+        assert!(cache_markers);
     }
 
     /// `-m` on a resume has to be readable from the log, or a reader cannot tell

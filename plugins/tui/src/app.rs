@@ -69,6 +69,47 @@ pub(crate) enum NoteKind {
     Warning,
 }
 
+/// The kind of file a turn carried, which is the word the transcript draws for it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum AttachmentKind {
+    Image,
+    Pdf,
+    /// A document of a kind the surface has no word for. The log can hold one
+    /// that a later build wrote, and it is drawn as what it is rather than
+    /// passed off as a PDF.
+    Document,
+}
+
+/// A file a person's message carried, as the transcript names it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Attachment {
+    pub(crate) kind: AttachmentKind,
+    /// What the log called it, usually the file name. An image may have none.
+    pub(crate) name: Option<String>,
+}
+
+impl Attachment {
+    /// The attachment a part of a message is, when it is one.
+    fn of(part: &ContentPart) -> Option<Self> {
+        match part {
+            ContentPart::Image { name, .. } => Some(Self {
+                kind: AttachmentKind::Image,
+                name: name.clone(),
+            }),
+            ContentPart::Document {
+                media_type, name, ..
+            } => Some(Self {
+                kind: match media_type.as_str() {
+                    "application/pdf" => AttachmentKind::Pdf,
+                    _ => AttachmentKind::Document,
+                },
+                name: Some(name.clone()),
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// One piece of the transcript.
 pub(crate) enum Block {
     /// What the person asked for, and what became of it.
@@ -78,6 +119,9 @@ pub(crate) enum Block {
         /// the alert tone on its `◆`, so the mark cannot promise success over the
         /// failure printed under it.
         ran: bool,
+        /// The files the message carried, in the order it was sent. A line the
+        /// surface typed itself carries none.
+        attachments: Vec<Attachment>,
     },
     /// What the model thought, what it said, whether it is still saying it, and
     /// how long it spent thinking.
@@ -1316,10 +1360,12 @@ impl App {
                     .iter()
                     .filter_map(|part| match part {
                         ContentPart::Text { text } => Some(text.as_str()),
-                        ContentPart::Image { .. } => None,
+                        _ => None,
                     })
                     .collect::<Vec<_>>()
                     .join(" ");
+                let attachments: Vec<Attachment> =
+                    content.iter().filter_map(Attachment::of).collect();
                 if steered {
                     self.committed_steer(&text);
                 }
@@ -1327,8 +1373,14 @@ impl App {
                     self.push_block(Block::Skill {
                         name: name.to_owned(),
                     });
-                } else if !text.trim().is_empty() {
-                    self.push_block(Block::User { text, ran: true });
+                } else if !text.trim().is_empty() || !attachments.is_empty() {
+                    // A message of files alone is still a turn: dropping it
+                    // would leave the reply that answers it with nothing above.
+                    self.push_block(Block::User {
+                        text,
+                        ran: true,
+                        attachments,
+                    });
                 }
                 self.reply = None;
                 true
@@ -1625,19 +1677,28 @@ impl App {
                 pid,
                 outcome,
                 reason,
+                session_id,
             } => {
+                // A descendant's leftover is named for it: "the last session" is
+                // the resumed session's own predecessor, which did not leave it.
+                // The id comes out of a log file, so a terminal sequence in it is
+                // dropped rather than drawn.
+                let owner = match session_id {
+                    Some(session) => format!("session {}", without_escapes(session.as_str())),
+                    None => "the last session".to_owned(),
+                };
                 // Stopping the leftover is the machine tidying up after itself,
                 // and it worked; failing to confirm it is a thing to look twice
                 // at, because nothing else on the surface says the workspace may
                 // still be changing under it.
                 match outcome {
                     ReapOutcome::Stopped => self.remark(format!(
-                        "stopped the command the last session left running (process group {pid})"
+                        "stopped the command {owner} left running (process group {pid})"
                     )),
                     ReapOutcome::Unverified => {
                         let reason = reason.as_deref().unwrap_or("it could not be confirmed");
                         self.warning(format!(
-                            "could not confirm the command the last session left was stopped ({reason}): process group {pid} may still be running"
+                            "could not confirm the command {owner} left was stopped ({reason}): process group {pid} may still be running"
                         ));
                     }
                 }
@@ -2244,6 +2305,7 @@ impl App {
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,
+            attachments: Vec::new(),
         });
     }
 
@@ -3521,6 +3583,7 @@ mod tests {
             pid: 4711,
             outcome: ReapOutcome::Stopped,
             reason: None,
+            session_id: None,
         }));
         assert!(
             notes(&app).iter().any(|note| note.contains("4711")
@@ -3532,6 +3595,7 @@ mod tests {
             pid: 4712,
             outcome: ReapOutcome::Unverified,
             reason: Some("the group leader is not this pid".to_owned()),
+            session_id: None,
         }));
         let said = notes(&app).join("\n");
         assert!(
@@ -3541,6 +3605,68 @@ mod tests {
         assert!(
             said.contains("the group leader is not this pid"),
             "the reason the stop could not be confirmed is kept: {said}"
+        );
+    }
+
+    fn reaped(outcome: ReapOutcome, reason: Option<&str>, session: Option<&str>) -> StreamItem {
+        event(EventPayload::CommandReaped {
+            pid: 4711,
+            outcome,
+            reason: reason.map(str::to_owned),
+            session_id: session.map(|id| SessionId::from(id.to_owned())),
+        })
+    }
+
+    /// A resume that settled a descendant's command says whose it was: "the last
+    /// session" would name the resumed session's own predecessor, which did not
+    /// leave it.
+    #[test]
+    fn a_descendants_leftover_command_names_the_session_that_left_it() {
+        let mut app = app();
+        app.apply(reaped(ReapOutcome::Stopped, None, Some("ses_child")));
+        app.apply(reaped(
+            ReapOutcome::Unverified,
+            Some("the group leader is not this pid"),
+            Some("ses_child"),
+        ));
+        assert_eq!(
+            notes(&app),
+            vec![
+                "stopped the command session ses_child left running (process group 4711)",
+                "could not confirm the command session ses_child left was stopped (the group leader is not this pid): process group 4711 may still be running",
+            ]
+        );
+    }
+
+    /// A session id comes out of a log file, so one a hand-edited log filled with
+    /// a terminal sequence is shown without it: the note is for reading.
+    #[test]
+    fn a_descendants_session_id_cannot_carry_a_terminal_escape() {
+        let mut app = app();
+        app.apply(reaped(
+            ReapOutcome::Stopped,
+            None,
+            Some("ses_\u{1b}]0;owned\u{7}child"),
+        ));
+        assert_eq!(
+            notes(&app),
+            vec!["stopped the command session ses_child left running (process group 4711)"]
+        );
+    }
+
+    /// The session's own leftover reads exactly as it did before a record could
+    /// name a session.
+    #[test]
+    fn a_sessions_own_leftover_command_reads_as_it_always_did() {
+        let mut app = app();
+        app.apply(reaped(ReapOutcome::Stopped, None, None));
+        app.apply(reaped(ReapOutcome::Unverified, None, None));
+        assert_eq!(
+            notes(&app),
+            vec![
+                "stopped the command the last session left running (process group 4711)",
+                "could not confirm the command the last session left was stopped (it could not be confirmed): process group 4711 may still be running",
+            ]
         );
     }
 
@@ -4911,6 +5037,158 @@ mod tests {
         app.apply(user_message("a new turn", false));
         assert_eq!(waiting(&app), ["waiting"]);
         assert_eq!(user_blocks(&app), ["a new turn"]);
+    }
+
+    /// A `user.message` as the core writes one that carries files: the files
+    /// first, in the order they were sent, then the words.
+    fn user_message_of(content: Vec<ContentPart>, steered: bool) -> StreamItem {
+        event(EventPayload::UserMessage {
+            msg_id: MsgId::from("m3".to_owned()),
+            content,
+            steered,
+        })
+    }
+
+    fn image(name: Option<&str>) -> ContentPart {
+        ContentPart::Image {
+            media_type: "image/png".to_owned(),
+            blob: BlobRef::new("sha256:img"),
+            name: name.map(str::to_owned),
+        }
+    }
+
+    fn document(media_type: &str, name: &str) -> ContentPart {
+        ContentPart::Document {
+            media_type: media_type.to_owned(),
+            blob: BlobRef::new("sha256:doc"),
+            name: name.to_owned(),
+        }
+    }
+
+    fn words(text: &str) -> ContentPart {
+        ContentPart::Text {
+            text: text.to_owned(),
+        }
+    }
+
+    fn attachment(kind: AttachmentKind, name: Option<&str>) -> Attachment {
+        Attachment {
+            kind,
+            name: name.map(str::to_owned),
+        }
+    }
+
+    /// The words and files of every turn the transcript holds, in order.
+    fn turns(app: &App) -> Vec<(&str, &[Attachment])> {
+        app.blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::User {
+                    text, attachments, ..
+                } => Some((text.as_str(), attachments.as_slice())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A live or resumed session shows what was submitted: the turn carries each
+    /// file in the order it was sent, and the words are only the words.
+    #[test]
+    fn a_message_with_files_becomes_a_turn_that_carries_them_in_order() {
+        let message = || {
+            user_message_of(
+                vec![
+                    image(Some("shot.png")),
+                    document("application/pdf", "spec.pdf"),
+                    image(None),
+                    words("compare these"),
+                ],
+                false,
+            )
+        };
+        let expected = [
+            attachment(AttachmentKind::Image, Some("shot.png")),
+            attachment(AttachmentKind::Pdf, Some("spec.pdf")),
+            attachment(AttachmentKind::Image, None),
+        ];
+
+        let mut live = app();
+        live.apply(message());
+        assert_eq!(turns(&live), [("compare these", expected.as_slice())]);
+
+        let mut resumed = self::app();
+        resumed.replay([message()], &[]);
+        assert_eq!(turns(&resumed), [("compare these", expected.as_slice())]);
+    }
+
+    /// Files with no words are still a turn, with or without the empty text part
+    /// a writer may leave after them, so the reply that answers them is not
+    /// drawn over nothing.
+    #[test]
+    fn a_message_of_files_alone_is_still_a_turn() {
+        for content in [
+            vec![image(Some("shot.png"))],
+            vec![image(Some("shot.png")), words("")],
+            vec![image(Some("shot.png")), words("  \n")],
+        ] {
+            let mut app = app();
+            app.apply(user_message_of(content.clone(), false));
+            let turns = turns(&app);
+            assert_eq!(turns.len(), 1, "{content:?}");
+            assert!(turns[0].0.trim().is_empty(), "{content:?}");
+            assert_eq!(
+                turns[0].1,
+                [attachment(AttachmentKind::Image, Some("shot.png"))],
+                "{content:?}"
+            );
+        }
+    }
+
+    /// A message with neither words nor files has nothing to draw, as before, and
+    /// one with words alone is the turn it always was.
+    #[test]
+    fn a_text_only_message_is_unchanged_and_an_empty_one_still_draws_nothing() {
+        let mut app = app();
+        app.apply(user_message("just words", false));
+        app.apply(user_message_of(vec![words("   ")], false));
+        app.apply(user_message_of(Vec::new(), false));
+        assert_eq!(turns(&app), [("just words", [].as_slice())]);
+    }
+
+    /// The log decides what a document is: only a PDF is called one.
+    #[test]
+    fn a_document_that_is_not_a_pdf_is_not_drawn_as_one() {
+        let mut app = app();
+        app.apply(user_message_of(
+            vec![document("text/plain", "notes.txt"), words("read")],
+            false,
+        ));
+        assert_eq!(
+            turns(&app)[0].1,
+            [attachment(AttachmentKind::Document, Some("notes.txt"))]
+        );
+    }
+
+    /// The steering dock matches on the words alone, so a steered message that
+    /// carried files leaves it exactly as one without them does.
+    #[test]
+    fn a_steered_message_with_files_leaves_the_dock_by_its_words() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        app.steered("first".to_owned(), turn_id("t1"));
+        app.steered("second".to_owned(), turn_id("t1"));
+        app.apply(user_message_of(
+            vec![image(Some("shot.png")), words("second")],
+            true,
+        ));
+        assert_eq!(waiting(&app), ["first"], "the same words went");
+        assert_eq!(
+            turns(&app),
+            [(
+                "second",
+                [attachment(AttachmentKind::Image, Some("shot.png"))].as_slice()
+            )]
+        );
     }
 
     /// Lines the turn ended without reading are queued by the session as turns of
@@ -6321,6 +6599,7 @@ last line\n",
             .map(|at| Block::User {
                 text: format!("line {at}"),
                 ran: true,
+                attachments: Vec::new(),
             })
             .chain(std::iter::once(Block::Reply {
                 text: "done".to_owned(),
@@ -6362,6 +6641,7 @@ last line\n",
         app.blocks.push(Block::User {
             text: "arrived later".to_owned(),
             ran: true,
+            attachments: Vec::new(),
         });
         draw(&mut app);
         let unseen = app.unseen;

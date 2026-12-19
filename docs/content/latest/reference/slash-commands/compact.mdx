@@ -1,7 +1,7 @@
 ---
 title: /compact
 description: "Summarize the older conversation to free the model's context window."
-order: 45
+order: 42
 ---
 
 `/compact` replaces the older part of the conversation with one summary, so a long
@@ -56,6 +56,9 @@ request used 7000 tokens. The last turn and pinned messages are kept as they wer
 The provider's prompt cache is invalidated from the first replaced message on, so
 the next request is a cache miss from there.
 ```
+
+The cache sentence is left out for a model whose
+[`caching.mode`](/reference/configuration/config-json/#prompt-caching) is `none`.
 
 The freed figure is an estimate at four bytes a token. The next reply's
 `input_tokens` is the real number.

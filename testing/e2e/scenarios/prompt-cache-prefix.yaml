@@ -1,0 +1,51 @@
+# A provider's prompt cache reads the longest prefix two requests share, so every
+# request must be the one before it with more after it: the same tool schema, the
+# same system prompt, and every earlier message untouched. This runs a turn with
+# two tool rounds, with the context meter writing a line into the first result,
+# and then resumes the session in a new process, which re-renders the prompt and
+# rebuilds the transcript from the log. Neither the meter nor the resume may move
+# a byte of what was already sent.
+reply:
+  - assert:
+      messages: 2
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo first"
+          description: "Print the first line"
+  - assert:
+      messages: 4
+      extends_previous: true
+      # The meter's line was written once, into the committed result.
+      last_tool_result: "(?s)first\\n\\[context 50%\\]\\s*$"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo second"
+          description: "Print the second line"
+  - assert:
+      messages: 6
+      extends_previous: true
+    text: "the first turn is done"
+  - assert:
+      # The resumed process rebuilt all of it from the log: the system prompt,
+      # both tool rounds, the reply, and the new task.
+      messages: 8
+      extends_previous: true
+    text: "the second turn is done"
+actions:
+  - run: ["run", "--json", "run two commands"]
+    write:
+      .servo/config.json: |
+        { "providers": { "mock": { "models": { "scenario": { "context_window": 2 } } } } }
+  - run: ["run", "-r", "--json", "and then answer again"]
+expect:
+  requests: 4
+  processes:
+    - exit: 0
+      stdout_contains:
+        - the first turn is done
+    - exit: 0
+      stdout_contains:
+        - session.resumed
+        - the second turn is done

@@ -91,18 +91,26 @@ static PROVIDER: Node = Node::Object(&[
     ("pricing", PRICING),
     (
         "capabilities",
-        Node::Object(&[("reasoning", Node::Object(&[("efforts", Node::Strings)]))]),
+        Node::Object(&[
+            ("reasoning", Node::Object(&[("efforts", Node::Strings)])),
+            ("parts", Node::Strings),
+        ]),
     ),
+    ("caching", Node::Object(&[("mode", Node::String)])),
     (
         "models",
         Node::Map(&Node::Object(&[
             (
                 "capabilities",
-                Node::Object(&[("reasoning", Node::Object(&[("efforts", Node::Strings)]))]),
+                Node::Object(&[
+                    ("reasoning", Node::Object(&[("efforts", Node::Strings)])),
+                    ("parts", Node::Strings),
+                ]),
             ),
             ("default_reasoning_effort", Node::String),
             ("context_window", Node::Integer),
             ("pricing", PRICING),
+            ("caching", Node::Object(&[("mode", Node::String)])),
         ])),
     ),
 ]);
@@ -410,6 +418,7 @@ fn check_project_security(
                             "headers",
                             "capabilities",
                             "pricing",
+                            "caching",
                         ] {
                             if provider.contains_key(key) {
                                 return Err(user_only_error(
@@ -427,6 +436,7 @@ fn check_project_security(
                                         "default_reasoning_effort",
                                         "context_window",
                                         "pricing",
+                                        "caching",
                                     ] {
                                         if profile.contains_key(key) {
                                             return Err(user_only_error(
@@ -809,17 +819,18 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              for F101 / S342",
         ),
         "providers" if segments.contains(&"capabilities") => Some(
-            "provider/model capabilities beyond reasoning are planned for F112 / S421 / S424 / \
-             S425: roles, parts, request params, and reasoning echo; F87 reads only explicitly \
-             declared capabilities.reasoning.efforts and never sniffs the endpoint",
+            "provider/model capabilities beyond reasoning efforts and parts are planned for \
+             F112 / S421 / S424 / S425: roles, request params, and reasoning echo; this build \
+             reads only explicitly declared capabilities.reasoning.efforts and \
+             capabilities.parts and never sniffs the endpoint",
         ),
         "providers" if last == "credential" => Some(
             "credential references are planned for F13 / S362; use api_key_env or \
              api_key_secret for now",
         ),
-        "providers" if last == "caching" => Some(
-            "caching configuration is planned for F102 / S348; model profiles are planned for \
-             F12 / F102",
+        "providers" if matches!(last, "read_per_mtok" | "write_per_mtok") => Some(
+            "cache rates are planned for F118 / S468 beside `caching.mode`; `caching` reads \
+             only `mode` today, and `input_tokens` is priced in full at the input rate",
         ),
         // A model named `pricing` has a profile below it, not a rate block.
         "providers"
@@ -829,14 +840,16 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         {
             Some(
                 "a pricing block reads only `input_per_mtok` and `output_per_mtok`, in USD per \
-                 million tokens; cache pricing is planned for F102 / S349, and models.dev price \
+                 million tokens; cache rates are planned for F118 / S468 as \
+                 `caching.read_per_mtok` and `caching.write_per_mtok`, and models.dev price \
                  inference for F118 / S447",
             )
         }
         "providers" if segments.contains(&"models") => Some(
-            "per-model profiles are planned for F12 / F102, with \
-             default_reasoning_effort owned by F87 / S277 / S278 / S301; cache pricing for \
-             F102 / S349 overrides models.dev inference (F118 / S447)",
+            "a model profile reads `default_reasoning_effort` (F87), `context_window` (F10), \
+             `capabilities.reasoning.efforts` (F87), `pricing` (F12), and `caching.mode` \
+             (F102); cache rates are planned for F118 / S468 and override models.dev \
+             inference (F118 / S447)",
         ),
         _ if last == "pricing" => Some(
             "pricing is set per provider and per model: use `providers.<name>.pricing` or \
@@ -1032,6 +1045,44 @@ mod tests {
     }
 
     #[test]
+    fn parts_are_user_layer_only_and_the_planned_hint_no_longer_lists_them() {
+        user(json!({
+            "providers": {
+                "openai": {
+                    "capabilities": {"parts": ["text", "image"]},
+                    "models": {"gpt-5": {"capabilities": {"parts": ["pdf"]}}}
+                }
+            }
+        }))
+        .expect("parts are accepted in user config");
+
+        let error = check(json!({
+            "providers": {"openai": {"capabilities": {"parts": ["image"]}}}
+        }))
+        .expect_err("project provider parts are forbidden");
+        assert_eq!(
+            error.problem(),
+            "sets providers.openai.capabilities, which only user config may set"
+        );
+
+        let error = check(json!({
+            "providers": {"openai": {"models": {"gpt-5": {"capabilities": {"parts": ["image"]}}}}}
+        }))
+        .expect_err("project model parts are forbidden");
+        assert_eq!(
+            error.problem(),
+            "sets providers.openai.models.gpt-5.capabilities, which only user config may set"
+        );
+
+        let error = user(json!({
+            "providers": {"openai": {"capabilities": {"roles": ["default"]}}}
+        }))
+        .expect_err("roles stay deferred");
+        assert!(error.hint().contains("F112"), "{}", error.hint());
+        assert!(!error.hint().contains("parts,"), "{}", error.hint());
+    }
+
+    #[test]
     fn an_empty_object_is_a_valid_config() {
         user(json!({})).expect("nothing is required by the shape");
     }
@@ -1084,10 +1135,10 @@ mod tests {
     #[test]
     fn keys_the_build_defers_say_so_instead_of_only_being_unknown() {
         let caching = user(json!({
-            "providers": { "openai": { "caching": { "mode": "auto" } } }
+            "providers": { "openai": { "caching": { "read_per_mtok": 0.1 } } }
         }))
-        .expect_err("caching is not read yet");
-        assert!(caching.hint().contains("F102"), "{}", caching.hint());
+        .expect_err("cache rates are not read yet");
+        assert!(caching.hint().contains("S468"), "{}", caching.hint());
 
         let executor = user(json!({ "executor": "local" })).expect_err("renamed");
         assert!(executor.hint().contains("sandbox.mode"));

@@ -1,22 +1,42 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::protocol::{CallId, ToolDefinition};
+use crate::protocol::{BlobRef, CallId, ToolDefinition};
 
 /// A piece of user content.
 ///
-/// Image input is M1, but the variant exists now because the event schema
-/// already defines it: adding a case later would make old logs unreadable.
+/// An attachment never carries its bytes: `blob` names a payload in the
+/// session's blob store, so the log stays small and a fork or a replay finds the
+/// same bytes by hash. A request carries the bytes beside its messages, in
+/// [`ModelRequest::media`].
+///
+/// Non-exhaustive so a provider plugin's wildcard arm is where it reports a
+/// part its dialect cannot send, and a later kind of part does not break it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ContentPart {
     Text {
         text: String,
     },
     Image {
         media_type: String,
-        /// Base64 image bytes, or a blob ref once blobs exist (F4).
-        blob: String,
+        blob: BlobRef,
+        /// What the person called it, usually the file name. Absent in a log
+        /// written before attachments shipped.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// A document the model reads whole, such as a PDF.
+    Document {
+        media_type: String,
+        blob: BlobRef,
+        /// The name the endpoint is told and a surface shows.
+        name: String,
     },
 }
 
@@ -89,7 +109,7 @@ impl Message {
         }
     }
 
-    /// The text of a message. Image parts contribute nothing, since there is no
+    /// The text of a message. Attachments contribute nothing, since there is no
     /// faithful text rendering of them.
     #[must_use]
     pub fn text(&self) -> String {
@@ -98,7 +118,7 @@ impl Message {
                 .iter()
                 .filter_map(|part| match part {
                     ContentPart::Text { text } => Some(text.as_str()),
-                    ContentPart::Image { .. } => None,
+                    ContentPart::Image { .. } | ContentPart::Document { .. } => None,
                 })
                 .collect(),
             Self::Assistant { content, .. } => content.clone(),
@@ -108,12 +128,20 @@ impl Message {
 }
 
 /// Token counts reported by the provider.
+///
+/// `input_tokens` is the whole prompt, whether or not any of it came from or went
+/// into the provider's prompt cache: `cached_tokens` and `cache_write_tokens` say
+/// how much of it did, and are part of it rather than added to it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// Input tokens the provider read from its prompt cache, when it says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cached_tokens: Option<u64>,
+    /// Input tokens the provider wrote into its prompt cache, when it says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_tokens: Option<u64>,
 }
 
 /// Why the model stopped. Providers report reasons servo does not enumerate, so
@@ -212,6 +240,49 @@ impl<'de> Deserialize<'de> for ReasoningEffort {
     }
 }
 
+/// The bytes of the attachments a request cites, by the blob that names each.
+///
+/// The transcript holds references and an encoder holds no store, so the host
+/// fills this in once the request is final and an encoder reads the bytes it
+/// needs from it. It is never serialized: a hook sees only references, and the
+/// log, a replay, and a stored `messages_blob` hold the same references the
+/// request does.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Media(BTreeMap<BlobRef, Arc<[u8]>>);
+
+impl Media {
+    /// Hold `bytes` as the content `blob` names, replacing any earlier copy.
+    pub fn insert(&mut self, blob: BlobRef, bytes: impl Into<Arc<[u8]>>) {
+        self.0.insert(blob, bytes.into());
+    }
+
+    /// The bytes `blob` names, when the host supplied them.
+    #[must_use]
+    pub fn get(&self, blob: &BlobRef) -> Option<&[u8]> {
+        self.0.get(blob).map(|bytes| &**bytes)
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+/// Shows what is held and how large it is, never the bytes: a request is
+/// debug-printed in logs, and a payload does not belong in one.
+impl fmt::Debug for Media {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_map()
+            .entries(self.0.iter().map(|(blob, bytes)| (blob, bytes.len())))
+            .finish()
+    }
+}
+
 /// The whole request the model answers, in servo's own shape.
 ///
 /// `params` holds provider knobs (temperature, reasoning effort) and is the only
@@ -226,6 +297,15 @@ pub struct ModelRequest {
     /// control. Absent means the model's own default or no control at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// Whether the encoder marks this request for a provider whose prompt cache
+    /// only caches where it is told to. It is an input to the encoding, like the
+    /// effort: the session sets it from the model's `caching.mode`, and the
+    /// record of the request keeps it, so the same bytes can be built again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cache_markers: bool,
+    /// The bytes behind the attachments in `messages`. See [`Media`].
+    #[serde(skip)]
+    pub media: Media,
 }
 
 /// A reply the model gave, in servo's own shape: what `model.response` records,
@@ -351,6 +431,8 @@ mod tests {
             tools: Vec::new(),
             params,
             reasoning_effort: None,
+            cache_markers: false,
+            media: Media::default(),
         };
         let body = serde_json::to_string(&request).unwrap();
         let effort = body.find("effort").unwrap();
@@ -422,6 +504,64 @@ mod tests {
         assert!(serde_json::from_value::<ReasoningEffort>(serde_json::json!("")).is_err());
     }
 
+    /// A reply from before the field existed reads back with no write count, and
+    /// one that reports none serializes without the key, so every stored reply and
+    /// its blob hash are exactly what they were.
+    #[test]
+    fn usage_omits_unreported_cache_counts_and_keeps_a_reported_zero() {
+        let silent = Usage {
+            input_tokens: 7,
+            output_tokens: 2,
+            ..Usage::default()
+        };
+        let json = serde_json::to_value(silent).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"input_tokens": 7, "output_tokens": 2})
+        );
+        assert_eq!(serde_json::from_value::<Usage>(json).unwrap(), silent);
+
+        let zeroed = Usage {
+            cached_tokens: Some(0),
+            cache_write_tokens: Some(0),
+            ..silent
+        };
+        let json = serde_json::to_value(zeroed).unwrap();
+        assert_eq!(json["cached_tokens"], 0);
+        assert_eq!(json["cache_write_tokens"], 0);
+        assert_eq!(serde_json::from_value::<Usage>(json).unwrap(), zeroed);
+    }
+
+    /// A request that asks for no markers serializes exactly as it did before the
+    /// field existed, and a record from before it reads as asking for none.
+    #[test]
+    fn cache_markers_are_absent_when_off_and_default_to_off() {
+        let mut request = ModelRequest {
+            system_prompt: "sys".to_owned(),
+            messages: vec![Message::user("hi")],
+            tools: Vec::new(),
+            params: Map::new(),
+            reasoning_effort: None,
+            cache_markers: false,
+            media: Media::default(),
+        };
+        let json = serde_json::to_value(&request).unwrap();
+        assert!(json.get("cache_markers").is_none(), "{json}");
+        assert!(
+            !serde_json::from_value::<ModelRequest>(json)
+                .unwrap()
+                .cache_markers
+        );
+
+        request.cache_markers = true;
+        let json = serde_json::to_value(&request).unwrap();
+        assert_eq!(json["cache_markers"], true);
+        assert_eq!(
+            serde_json::from_value::<ModelRequest>(json).unwrap(),
+            request
+        );
+    }
+
     #[test]
     fn request_effort_is_optional_and_round_trips() {
         let mut request = ModelRequest {
@@ -430,6 +570,8 @@ mod tests {
             tools: Vec::new(),
             params: Map::new(),
             reasoning_effort: Some(ReasoningEffort::parse("high").unwrap()),
+            cache_markers: false,
+            media: Media::default(),
         };
         let json = serde_json::to_value(&request).unwrap();
         assert_eq!(json["reasoning_effort"], "high");
@@ -459,5 +601,133 @@ mod tests {
         assert!(plain.get("reasoning").is_none());
         assert_eq!(Message::assistant("done").reasoning(), None);
         assert_eq!(thought.reasoning(), Some("weighing it"));
+    }
+
+    fn image(name: Option<&str>) -> ContentPart {
+        ContentPart::Image {
+            media_type: "image/png".to_owned(),
+            blob: BlobRef::new("sha256:abc"),
+            name: name.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn an_image_part_round_trips_with_its_name() {
+        let part = image(Some("shot.png"));
+        let json = serde_json::to_value(&part).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "type": "image",
+                "media_type": "image/png",
+                "blob": "sha256:abc",
+                "name": "shot.png"
+            })
+        );
+        assert_eq!(serde_json::from_value::<ContentPart>(json).unwrap(), part);
+    }
+
+    /// A log written before attachments shipped holds the image form with no
+    /// name, and it must keep reading and keep its bytes when written again.
+    #[test]
+    fn an_image_part_without_a_name_reads_and_writes_the_original_shape() {
+        let legacy = serde_json::json!({
+            "type": "image",
+            "media_type": "image/png",
+            "blob": "sha256:abc"
+        });
+        let part = serde_json::from_value::<ContentPart>(legacy.clone()).unwrap();
+        assert_eq!(part, image(None));
+        assert_eq!(serde_json::to_value(&part).unwrap(), legacy);
+    }
+
+    #[test]
+    fn a_document_part_round_trips_and_needs_its_name() {
+        let part = ContentPart::Document {
+            media_type: "application/pdf".to_owned(),
+            blob: BlobRef::new("sha256:def"),
+            name: "spec.pdf".to_owned(),
+        };
+        let json = serde_json::to_value(&part).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "type": "document",
+                "media_type": "application/pdf",
+                "blob": "sha256:def",
+                "name": "spec.pdf"
+            })
+        );
+        assert_eq!(serde_json::from_value::<ContentPart>(json).unwrap(), part);
+
+        let nameless = serde_json::json!({
+            "type": "document",
+            "media_type": "application/pdf",
+            "blob": "sha256:def"
+        });
+        assert!(serde_json::from_value::<ContentPart>(nameless).is_err());
+    }
+
+    #[test]
+    fn message_text_skips_attachments() {
+        let message = Message::User {
+            content: vec![
+                image(None),
+                ContentPart::Document {
+                    media_type: "application/pdf".to_owned(),
+                    blob: BlobRef::new("sha256:def"),
+                    name: "spec.pdf".to_owned(),
+                },
+                ContentPart::Text {
+                    text: "look".to_owned(),
+                },
+            ],
+        };
+        assert_eq!(message.text(), "look");
+    }
+
+    /// The bytes ride beside the messages and never into the record a hook, the
+    /// log, or a stored request sees.
+    #[test]
+    fn request_media_is_never_serialized() {
+        let mut media = Media::default();
+        media.insert(BlobRef::new("sha256:abc"), vec![1u8, 2, 3]);
+        let request = ModelRequest {
+            system_prompt: "sys".to_owned(),
+            messages: vec![Message::user("hi")],
+            tools: Vec::new(),
+            params: Map::new(),
+            reasoning_effort: None,
+            cache_markers: false,
+            media,
+        };
+        let json = serde_json::to_value(&request).unwrap();
+        assert!(json.get("media").is_none(), "{json}");
+        let back = serde_json::from_value::<ModelRequest>(json).unwrap();
+        assert!(back.media.is_empty());
+    }
+
+    #[test]
+    fn media_hands_back_what_it_holds_and_nothing_else() {
+        let mut media = Media::default();
+        assert!(media.is_empty());
+        media.insert(BlobRef::new("sha256:abc"), vec![9u8, 8]);
+        assert_eq!(media.len(), 1);
+        assert_eq!(media.get(&BlobRef::new("sha256:abc")), Some(&[9u8, 8][..]));
+        assert_eq!(media.get(&BlobRef::new("sha256:other")), None);
+    }
+
+    #[test]
+    fn media_debug_prints_sizes_not_bytes() {
+        let mut media = Media::default();
+        media.insert(BlobRef::new("sha256:abc"), vec![0xAAu8; 5]);
+        let printed = format!("{media:?}");
+        assert!(printed.contains("sha256:abc"), "{printed}");
+        assert!(printed.contains('5'), "{printed}");
+        assert!(!printed.contains("170"), "{printed}");
+        assert!(
+            !printed.contains("0xAA") && !printed.contains("AA"),
+            "{printed}"
+        );
     }
 }

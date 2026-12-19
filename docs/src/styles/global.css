@@ -26,6 +26,7 @@
   --surface-strong: #f3f6fa;
   --band: #e5e9f0;
   --selected: #dce8e7;
+  --hover-bg: color-mix(in srgb, var(--surface) 93%, #000);
 
   --prose: #1c2430;
   --dim: #566173;
@@ -90,6 +91,7 @@
   --surface-strong: #1e2530;
   --band: #1c222c;
   --selected: #1f3436;
+  --hover-bg: color-mix(in srgb, var(--surface) 88%, #000);
 
   --prose: #e7ecf3;
   --dim: #a3adbc;
@@ -559,7 +561,7 @@ svg {
 }
 
 .header-nav a:hover {
-  background: color-mix(in srgb, var(--selected) 72%, transparent);
+  background: var(--hover-bg);
   color: var(--prose);
 }
 
@@ -621,7 +623,7 @@ svg {
 .search-trigger:hover,
 .icon-button:hover,
 .menu-toggle:hover {
-  background: color-mix(in srgb, var(--selected) 70%, transparent);
+  background: var(--hover-bg);
   color: var(--prose);
 }
 
@@ -634,8 +636,8 @@ svg {
 }
 
 .search-trigger:hover {
-  border-color: color-mix(in srgb, var(--accent) 34%, var(--rule));
-  background: color-mix(in srgb, var(--selected) 62%, transparent);
+  border-color: var(--rule-strong);
+  background: var(--hover-bg);
 }
 
 .search-trigger:hover svg {
@@ -714,10 +716,8 @@ svg {
   z-index: 40;
   padding: 8px;
   border-radius: 16px;
-  background: color-mix(in srgb, var(--surface-strong) 88%, transparent);
-  -webkit-backdrop-filter: blur(28px) saturate(1.4);
-  backdrop-filter: blur(28px) saturate(1.4);
-  border: 1px solid color-mix(in srgb, var(--rule) 78%, transparent);
+  background: var(--surface-strong);
+  border: 1px solid var(--rule);
   box-shadow:
     inset 0 1px 0 var(--glass-highlight),
     0 30px 70px -28px var(--glass-shadow);
@@ -799,7 +799,7 @@ svg {
 }
 
 .mobile-nav a:hover {
-  background: color-mix(in srgb, var(--selected) 70%, transparent);
+  background: var(--hover-bg);
 }
 
 .mobile-nav a:hover svg {
@@ -1110,14 +1110,6 @@ svg {
     border-color var(--dur-fast) ease;
 }
 
-.area-card:hover .icon-tile,
-.index-card:hover .icon-tile,
-.mobile-nav a:hover .icon-tile,
-.sidebar-group a:hover .icon-tile {
-  background: color-mix(in srgb, var(--accent-soft) 92%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
-}
-
 .area-card {
   --glass-highlight: rgba(255, 255, 255, 0.88);
   display: flex;
@@ -1147,7 +1139,7 @@ svg {
 .area-card:hover {
   color: var(--prose);
   background: color-mix(in srgb, var(--surface-strong) 86%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 68%, var(--rule));
+  border-color: var(--rule-strong);
   -webkit-backdrop-filter: blur(18px) saturate(1.3);
   backdrop-filter: blur(18px) saturate(1.3);
 }
@@ -1170,10 +1162,6 @@ svg {
   font-weight: 600;
   letter-spacing: -0.008em;
   transition: color var(--dur-fast) ease;
-}
-
-.area-card:hover .area-card-copy strong {
-  color: var(--accent);
 }
 
 .area-card-copy span {
@@ -1285,12 +1273,8 @@ svg {
 }
 
 .sidebar-group a:hover {
-  background: color-mix(in srgb, var(--surface) 93%, #000);
+  background: var(--hover-bg);
   color: var(--prose);
-}
-
-[data-theme='dark'] .sidebar-group a:hover {
-  background: color-mix(in srgb, var(--surface) 88%, #000);
 }
 
 .sidebar-group a[aria-current='page'] {
@@ -1341,12 +1325,8 @@ svg {
 }
 
 .sidebar-disclosure:hover {
-  background: color-mix(in srgb, var(--surface) 93%, #000);
+  background: var(--hover-bg);
   color: var(--prose);
-}
-
-[data-theme='dark'] .sidebar-disclosure:hover {
-  background: color-mix(in srgb, var(--surface) 88%, #000);
 }
 
 .sidebar-chevron {
@@ -1497,7 +1477,7 @@ svg {
 
 .index-card:hover {
   color: var(--prose);
-  background: color-mix(in srgb, var(--selected) 72%, transparent);
+  background: var(--hover-bg);
   border-top-color: transparent;
 }
 
@@ -2155,7 +2135,7 @@ summary.ft-row::-webkit-details-marker {
 }
 
 summary.ft-row:hover {
-  background: color-mix(in srgb, var(--selected) 70%, transparent);
+  background: var(--hover-bg);
 }
 
 summary.ft-row:focus-visible {
@@ -2978,8 +2958,8 @@ details[open] > summary .ft-icon--open {
 
 .pager-link:hover {
   color: var(--prose);
-  background: color-mix(in srgb, var(--selected) 60%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 32%, var(--rule));
+  background: var(--hover-bg);
+  border-color: var(--rule-strong);
 }
 
 .pager-link--next {
@@ -3203,7 +3183,7 @@ details[open] > summary .ft-icon--open {
 }
 
 .version-options a:hover {
-  background: color-mix(in srgb, var(--selected) 74%, transparent);
+  background: var(--hover-bg);
 }
 
 .version-options a[aria-current='true'] {
@@ -3342,7 +3322,7 @@ details[open] > summary .ft-icon--open {
 
 .search-close:hover {
   color: var(--prose);
-  background: color-mix(in srgb, var(--selected) 72%, transparent);
+  background: var(--hover-bg);
   border-color: var(--rule-strong);
 }
 
@@ -3440,7 +3420,7 @@ details[open] > summary .ft-icon--open {
 }
 
 .search-result:hover {
-  background: color-mix(in srgb, var(--selected) 62%, transparent);
+  background: var(--hover-bg);
   border-color: color-mix(in srgb, var(--rule) 72%, transparent);
 }
 
@@ -3731,8 +3711,8 @@ details[open] > summary .ft-icon--open {
 
 .not-found-links a:hover {
   color: var(--prose);
-  background: color-mix(in srgb, var(--selected) 72%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 34%, var(--rule));
+  background: var(--hover-bg);
+  border-color: var(--rule-strong);
 }
 
 .not-found-links a:hover svg {

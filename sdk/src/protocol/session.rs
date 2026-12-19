@@ -31,7 +31,7 @@ pub enum SessionStatus {
 pub struct SessionMeta {
     pub id: SessionId,
     /// The directory the session was started in; `session resume` with no id
-    /// picks the newest session with this cwd.
+    /// picks the newest session a person started with this cwd.
     pub cwd: String,
     /// The first line of the first user message, shortened for a listing. Absent
     /// until the session has been given something to do.

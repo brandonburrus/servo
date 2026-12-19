@@ -272,10 +272,12 @@ pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: EventPayload) {
             pid,
             outcome,
             reason,
+            session_id,
         } => snapshot.reaped.push(ReapedRecord {
             pid,
             outcome,
             reason,
+            session_id,
         }),
         EventPayload::Warning { message, .. } => snapshot.warnings.push(message),
         EventPayload::ContextEdit { op, msg_ids, text } => {
@@ -740,6 +742,7 @@ mod tests {
                     pid: 4711,
                     outcome: ReapOutcome::Stopped,
                     reason: None,
+                    session_id: None,
                 },
             ),
             committed(
@@ -748,6 +751,7 @@ mod tests {
                     pid: 4712,
                     outcome: ReapOutcome::Unverified,
                     reason: Some("the group started 3600s away from the record".to_owned()),
+                    session_id: None,
                 },
             ),
         ];
@@ -760,14 +764,51 @@ mod tests {
                     pid: 4711,
                     outcome: ReapOutcome::Stopped,
                     reason: None,
+                    session_id: None,
                 },
                 ReapedRecord {
                     pid: 4712,
                     outcome: ReapOutcome::Unverified,
                     reason: Some("the group started 3600s away from the record".to_owned()),
+                    session_id: None,
                 },
             ]
         );
+    }
+
+    /// A resumed session that settled a descendant's group says whose it was, and
+    /// the snapshot keeps that beside the verdict: a reader of the history cannot
+    /// tell the descendant's command from the session's own without it.
+    #[test]
+    fn a_reaped_command_keeps_the_session_it_belonged_to() {
+        let events = vec![
+            committed(
+                1,
+                EventPayload::CommandReaped {
+                    pid: 4711,
+                    outcome: ReapOutcome::Stopped,
+                    reason: None,
+                    session_id: Some(SessionId::from("ses_child")),
+                },
+            ),
+            committed(
+                2,
+                EventPayload::CommandReaped {
+                    pid: 4712,
+                    outcome: ReapOutcome::Stopped,
+                    reason: None,
+                    session_id: None,
+                },
+            ),
+        ];
+
+        let snapshot = fold(events);
+        let sessions: Vec<_> = snapshot
+            .reaped
+            .iter()
+            .map(|record| record.session_id.as_ref().map(SessionId::as_str))
+            .collect();
+        assert_eq!(sessions, vec![Some("ses_child"), None]);
     }
 
     #[test]

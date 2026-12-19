@@ -13,6 +13,7 @@ mod hint;
 mod inspect;
 mod logging;
 mod manager;
+mod mcp;
 mod plugins;
 mod run;
 mod sandbox;
@@ -26,6 +27,7 @@ mod table;
 mod telemetry;
 mod trust;
 mod usage;
+mod verbs;
 mod version;
 
 use std::path::Path;
@@ -153,6 +155,10 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             Err(fail) => usage(fail),
         },
         Command::Usage(usage_args) => match usage::run(usage_args) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Mcp(mcp_args) => match mcp::run(mcp_args) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },

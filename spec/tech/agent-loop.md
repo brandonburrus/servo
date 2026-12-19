@@ -72,7 +72,9 @@ on user input:
   hooks.user_message(&mut input)  -> Continue | Stop(reason)
     (Stop at either point commits no user.message: the turn gets turn.started and
      turn.finished{stopped, stopped_by}, and the model is never asked)
-  emit user.message
+  emit user.message          (attached files first, then the text; each file was checked and
+                              stored before anything was committed, and a refused file leaves
+                              the log as it was)
   emit turn.started
   turn:
     deliver steered input, one message at a time, in arrival order:
@@ -87,6 +89,11 @@ on user input:
     hooks.model_request(&mut req)  -> Continue | Stop(reason)
     validate req.reasoning_effort against the model profile and encoder
       (a refusal fails the turn without sending a request)
+    leave out each attachment the model is declared not to take, in place of a note
+      (one `attachments` warning per turn; what `messages_blob` records is what is sent)
+    req.media = the bytes behind every attachment the messages cite, from the session's
+      copy or read back from the blob store and checked against their hashes
+      (a blob that is gone or altered fails the round before the model is asked)
     wire = provider.encode(req); emit model.request{hash, recipe}
     resp = retry(provider.send(wire)) streaming deltas to broadcast (not persisted;
       a delta is text, a reasoning step, or a tool call being written — a surface
@@ -123,6 +130,8 @@ on session end (the frontend's call, once, only if the session started):
   hooks.session_end(reason)
 on interrupt (Ctrl-C / SessionHandle::interrupt):
   cancel token fires: HTTP stream aborted, running command's process group signalled
+  a hosted command the call is running is stopped too, which drops the child turns it awaits;
+    each child's own dispatcher does the same for its turn, at every level
   partial assistant text kept (marked interrupted); incomplete tool calls dropped
   complete-but-unexecuted tool calls get synthesized results "interrupted by user"
   emit turn.finished(interrupted)
@@ -216,7 +225,7 @@ Rules:
 - Names match `^[a-z][a-z0-9-]{1,31}$`.
 - Index order is plugin priority, then name. The index is rendered into the system prompt under a `Commands` heading as `- <name>: <summary>`.
 
-MCP tools and `@tool` functions are planned adapters. MCP uses one command per server with tools as subcommands, so the index grows per server, not per tool. See [plugin-system.md](plugin-system.md#adapters).
+The `mcp` plugin adapts MCP servers: one command per server with tools as subcommands, so the index grows per server, not per tool ([MCP client](mcp.md)). `@tool` functions are a planned adapter. See [plugin-system.md](plugin-system.md#adapters).
 
 ## System prompt
 

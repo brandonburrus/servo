@@ -1,0 +1,265 @@
+---
+title: Session Events
+description: "How Servo's append-only event log, transient stream, and pure fold produce the canonical transcript."
+order: 30
+---
+
+A Servo session records what happened as a sequence of events. The transcript a
+provider sees on the next request is derived from those events by a fold, not
+stored as a separate mutable conversation. This page explains how the log is
+written, which events persist, how the fold shapes the conversation, and how
+recovery and inspection use the same records.
+
+For the event vocabulary and field list, see the
+[Servo Events reference](/reference/servo-events/). For
+the directory those records live in, see
+[Session Storage](/docs/architecture/session-storage/).
+
+## One log, one writer
+
+Each session has a single `events.jsonl` file. One process holds an exclusive
+`flock` on the session's `lock` file and appends to that log. A second process
+that tries to open the same session for writing receives `SessionLocked` with
+the holder's PID and does not touch the file.
+
+A committed event carries a gap-free `seq` starting at 1 and a `ts` timestamp.
+Servo appends the record and flushes it to disk one at a time, before delivering
+it to live subscribers. That ordering means a subscriber never observes an
+event that a crash could lose before it hit disk. The guarantee covers a
+process crash and `kill -9`. It does not claim durability across power loss,
+because Servo does not issue a full filesystem barrier on every append.
+
+Transient events are broadcast to live subscribers and never written to disk.
+`model.delta` streams model tokens as they arrive, and `tool.output` streams
+command output while it runs. While redaction is active, reply text and reasoning
+`model.delta` events still stream incrementally: each chunk is emitted with the
+longest safe prefix the redactor can release, holding back only a tail that may
+still complete a secret, so a secret split across chunks cannot be shown.
+Tool-call id and name metadata is streamed as it arrives so the live row opens,
+while argument fragments are buffered until the attempt ends and then emitted
+redacted; the committed `model.response` is also redacted. A later committed event captures
+the result: the parsed reply in `model.response` and the bounded output in
+`tool.finished`. Reconnecting to `events.jsonl` never replays token deltas or
+partial command output.
+
+Records name schema version `1` and carry the fields listed in the reference.
+Credentials are redacted before an event is written. Readers ignore unknown
+fields and unknown event types so a newer log remains readable by an older
+inspector.
+
+## The transcript is a fold over events
+
+Think of the event log as a ledger and the transcript as a running total.
+`fold(events) -> SessionSnapshot` reads the log from the beginning and produces
+the conversation state. The loop calls the same fold for a live session it
+calls on resume. Because both paths share one function, a resumed conversation
+sees exactly the messages the live one would have seen.
+
+The default view maps each event to at most one message:
+
+| Event | Contribution to the transcript |
+|---|---|
+| `session.created`, latest `session.reloaded`, latest `session.resumed` | The system message, pointing at the stored system prompt blob. |
+| `reasoning.changed` | No message. It updates the session's stored reasoning-effort override; an absent `reasoning_effort` clears it. |
+| `user.message` | A user message with its content parts. A message steered into a running turn is the same message at the position it was committed. |
+| `model.response` | An assistant message with text, reasoning when present, and any tool calls. |
+| `tool.finished`, `tool.vetoed` | A tool result keyed by call ID. A vetoed call reads `denied by <plugin>: <reason>`. |
+| `approval.requested`, `approval.resolved` | No message. These record a request to rerun a refused command; the call's result tells the model what happened. |
+| `command.invoked`, `command.finished` | No message. These record plugin command invocations inside the session. |
+| `turn.started`, `model.request`, `model.retry`, `model.error`, `turn.finished` | No message. These record the mechanics of a turn. |
+| `model.changed` | No message. It records a model switch. |
+| `session.renamed` | No message. It records a name a person gave the session; the latest one is its title. |
+
+The sequence is ordered by `seq`. Tool results match the assistant's call IDs.
+Providers reject an assistant message whose tool call has no matching result,
+so the pair stays complete across turns and across a crash. The fold also
+tracks session status, current model, the stored reasoning-effort override, and
+usage from the events it reads.
+
+The system prompt is rendered once when a session starts or resumes, and again
+only when a user runs `/reload`. Servo writes the prompt to a content-addressed
+blob and records its hash and address on `session.created`, `session.resumed`, or
+`session.reloaded`. A failed reload writes no `session.reloaded`, so the previous
+prompt remains current. The prompt never appears in `message_ids`.
+
+## A turn in the log
+
+A normal turn follows a fixed event sequence:
+
+<Steps>
+
+1. A frontend or headless run appends `user.message`, then `turn.started` with
+   the turn ID.
+2. `model.request` records the exact request recipe. It contains the provider
+   and API names, encoder version, wire model ID, `message_ids` the transcript
+   held, tool list reference, params, post-hook `reasoning_effort` when one is
+   asked for, prompt hash, and the encoded body's SHA-256 and length.
+3. The model streams `model.delta` events (while redaction is active, text and
+   reasoning stream as safe redacted prefixes; tool-call id and name metadata
+   is streamed as it arrives while argument fragments are buffered and emitted
+   redacted after the attempt).
+   Retries append `model.retry` between attempts. A final failure appends
+   `model.error`.
+4. `model.response` records the parsed reply, its tool calls, finish reason,
+   usage, latency, and the content-addressed blob that holds the parsed reply.
+5. Each requested tool call records `tool.started`, transient `tool.output`,
+   and a committed ending: `tool.finished` with exit details and bounded output,
+   `tool.vetoed` when a hook denies the call, or `tool.finished` with the
+   `interrupted` flag during recovery. When the command fails and the sandbox
+   refused something, `approval.requested` and `approval.resolved` come before
+   `tool.finished`, and an approved rerun still ends in that one record.
+6. When the model returns no tool calls, or a hook stops the turn, Servo appends
+   `turn.finished` with one of four reasons: `completed`, `interrupted`,
+   `error`, or `stopped`.
+
+</Steps>
+
+A frontend can steer input into a turn that is running with
+`SessionHandle::steer`. Between rounds, after the results of the reply's calls,
+the loop commits it as a `user.message` with `steered: true` inside the same turn,
+and the next `model.request` carries it. The turn does not start over, and a
+resume rebuilds the same conversation from the log.
+
+Command invocations within the loop record `command.invoked` and
+`command.finished` with their own invocation IDs. They describe calls into
+plugins that run inside the host process, not shell tool calls.
+
+When a hook denies a tool call, `tool.vetoed` records the plugin and reason and
+the model sees that denial as a tool result on the next request. When a model
+call retries, each attempt remains visible in the log. When a model changes in
+a resumed session, `model.changed` or the optional model fields on
+`session.resumed` record the switch without changing the session ID. Explicit
+reasoning-effort levels are remembered per provider and model: a model switch
+records `reasoning.changed` after `model.changed` when it restores the target
+model's remembered level, falls back to its configured default, or drops a
+remembered level the model no longer declares. Levels chosen on several models
+before the first message follow `session.created` as `model.changed` and
+`reasoning.changed` pairs that end on the model in use. A resume
+records `reasoning.changed` when the resolved model changes the effective
+override or does not declare the stored one. Replaying the log reconstructs each
+provider and model's remembered level.
+
+## Verifiable records
+
+The log stores enough to re-derive requests and verify replies without trusting
+the transcript or provider.
+
+For a request, `model.request` keeps the recipe, not the encoded body. Servo
+does not store the HTTP payload by default. When a hook rewrote the prompt,
+messages, or tools, the loop writes the rewritten content to a blob and cites
+it in the record. `servo session inspect request <session> <seq>` rebuilds the
+body from the recipe, re-encodes it with the named encoder version, and compares
+both `body_sha256` and `body_len`. It prints the body only when both match. An
+unverified body is never printed. Replay covers only the built-in
+`chat_completions` encoder: a request a plugin's provider encoded is refused.
+
+For a reply, Servo writes the parsed reply to a blob before committing the
+`model.response` that cites it. The stored shape holds text, reasoning when
+present, tool calls, the effective finish reason, and usage. Raw provider wire
+bytes and server-sent event frames are not stored; the event carries
+`interrupted` instead, and `servo session inspect response --json` reports
+`raw_wire_bytes: false` to make the distinction explicit.
+`servo session inspect response` reads the cited blob, verifies its SHA-256 and
+shape, and reconciles every field against the event. A mismatch fails without
+printing the response.
+
+Blob references are checked against the shape of a SHA-256 address (64
+lowercase hexadecimal characters) before Servo joins the name to the blob
+directory. A hand-edited event cannot point a reader outside the session
+directory or at a blocking file.
+
+The `extra_body` setting on a provider endpoint is the one request input the
+recipe does not carry, because the encoder merges it into every body. A request
+from such an endpoint replays as a fingerprint mismatch instead of a verified
+body, unless the only extra field was `reasoning_effort`: that key is stripped
+when no canonical effort is set and replaced by the canonical effort when one
+is, so replay reproduces the body exactly. For the same key, request params
+override `extra_body`, so a request that set that key in params replays exactly.
+Encoder version 4 added the canonical `reasoning_effort` behavior, and replay
+refuses logs written by an older encoder version for the same API.
+
+## Recovery closes an open turn
+
+A crash can leave a turn started with no `turn.finished`. On resume, Servo
+folds the committed events, then appends synthetic endings before opening the
+next turn:
+
+- every approval request with no resolution receives `approval.resolved` with
+  `deny` by `policy`, and the result of its call says it was not rerun,
+- every tool call with no result receives a tool result,
+- every started tool call without an ending receives `tool.finished` marked
+  interrupted,
+- `turn.finished` with reason `interrupted` closes the turn.
+
+The repair preserves the tool-call/result pairing invariant, so the provider
+accepts the next request. Recovery also asks what became of a command the dead
+process had started, using the process records in `run/`. When a stop was
+confirmed or the command was already gone, the synthetic tool result says so.
+When no verdict is available, the result reports the outcome as unknown and
+tells the reader to check the command rather than run it again. A call that
+never started receives an empty result. If multiple verdicts survive, the
+weakest wins, so a stopped claim is never paired with an unverified one.
+
+After the repair, resume appends `session.resumed` with the recovered event
+count, dropped byte count, Servo version, and the fresh system prompt blob.
+When the run uses a different model than the log recorded, `session.resumed`
+also carries the new model and provider. When the run's `--effort` or
+`--thinking` flag sets a supported level that differs from the stored
+override, or from the level remembered for the model in use,
+`session.resumed` carries that override. A stored override the resolved model
+does not declare is cleared with a following `reasoning.changed` that has no
+`reasoning_effort` field, and a model change with `-m` records the target model's
+remembered level with `reasoning.changed` when it differs from the stored
+override. A `/reload` whose model no longer declares the override clears it on
+its own `session.reloaded` record. `command.reaped` records each process
+group a resume stopped or could not confirm stopped. Together these records
+make a resumed session a continuous log rather than a new file.
+
+## Child sessions
+
+A parent session can ask the session API for a child. A child is a sibling
+session directory with its own log, working directory, and depth in the tree.
+`child.spawned` on the parent records the child ID and task spec. The child's own
+`session.created` carries `parent_id` and `depth`, so losing its `meta.json`
+cache does not erase the relationship.
+
+Because a child records ordinary events, every surface and inspector reads it
+the same way as any other session. The parent does not receive the child's
+events as a merged transcript.
+
+## Common assumptions
+
+A common assumption is that the text printed while a model streams is what a
+resume will show. The log persists no deltas. A resume folds the committed
+`model.response` and tool events, so it shows the settled reply and command
+results.
+
+Another assumption is that the event log is a debug trace separate from the
+real conversation. The log is the source of truth. The provider request, the
+inspector, and a resumed session all derive their view from it.
+
+A third is that `servo session inspect` opened a session for writing or repaired its tail.
+Inspector commands read committed records and blobs without taking the writer
+lock and leave the files alone. A session another process is running is
+therefore safe to inspect.
+
+## Recap
+
+| Part | Role |
+|---|---|
+| `events.jsonl` | Append-only authoritative log. Committed records carry `seq` and `ts`. |
+| Transient events | `model.delta` and `tool.output` stream live and are folded into later committed events. |
+| Fold | Pure function turning events into the canonical transcript and state, shared by live and resumed sessions. |
+| System prompt | Stored as a blob and cited by `session.created`, `session.resumed`, or `session.reloaded`; never part of `message_ids`. |
+| Reasoning effort | Stored as an override by `session.created`, `session.resumed`, and `reasoning.changed`; `model.request` records the canonical effort actually asked for. |
+| Request recipe | `model.request` holds enough to re-encode and verify a request; raw HTTP bodies are not stored. |
+| Reply blob | Content-addressed parsed reply written before `model.response`; raw wire bytes are not stored. |
+| Recovery | Synthetic tool results and `turn.finished` close a crashed turn; `session.resumed` and `command.reaped` record the repair. |
+| Concurrency | One writer holds `lock`; readers inspect committed records without taking it. |
+
+## Next
+
+Read [Session Storage](/docs/architecture/session-storage/) for the directory
+layout, cache rebuild, and lock flow, or the
+[Servo Events](/reference/servo-events/) and [Servo Protocol](/reference/servo-protocol/) references for every
+event field and the dispatcher protocol.

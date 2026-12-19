@@ -1,0 +1,285 @@
+//! A real MCP server for tests, written once with rmcp's server half.
+//!
+//! The `mcp_fixture` example serves it over stdio, so integration tests drive a real
+//! child process, and the crate's unit tests serve it over an in-process pipe. Both
+//! speak the real protocol, so a test never exercises a hand-written imitation of one.
+//!
+//! Every tool exists to give one behavior of the plugin something to observe:
+//!
+//! | Tool | What it gives the plugin |
+//! |---|---|
+//! | `echo` | a string argument coming back as text |
+//! | `add` | integer arguments converted from flags |
+//! | `fail` | a tool-level error (`isError`) |
+//! | `structured` | a result with `structuredContent` and no text |
+//! | `image` | a binary block, which the command elides |
+//! | `env` | the server's own environment, to prove env and secret resolution |
+//! | `slow` | a call that takes `ms`, to prove calls overlap |
+//! | `grow` | a new tool and `notifications/tools/list_changed` |
+//! | `die` | a server that goes away mid-call |
+//! | `sleeper` | a grandchild in the server's process group |
+//! | `cwd`, `pid` | where, and in which process, the server runs |
+#![allow(dead_code)]
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+};
+use rmcp::service::{RequestContext, RoleServer};
+use rmcp::{ErrorData, ServerHandler};
+use serde_json::{Map, Value, json};
+
+/// The first eight bytes of every PNG file: enough of an image for a binary block.
+pub(crate) const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+/// What `die` does: a process exits, an in-process server hangs up its end.
+pub(crate) type Die = Arc<dyn Fn() + Send + Sync>;
+
+/// The fixture server.
+pub(crate) struct Fixture {
+    /// Whether `grow` has run, so `grown` is listed.
+    grown: Arc<AtomicBool>,
+    /// While set, `tools/list` is never answered.
+    stall: Arc<AtomicBool>,
+    die: Die,
+}
+
+impl Fixture {
+    /// A fixture that is gone, as far as its client can tell, once `die` is called.
+    pub(crate) fn new(die: Die) -> Self {
+        Self::sharing(Arc::default(), die)
+    }
+
+    /// A fixture whose `grow` state is shared, so a reconnection finds the tool the
+    /// last connection grew.
+    pub(crate) fn sharing(grown: Arc<AtomicBool>, die: Die) -> Self {
+        Self {
+            grown,
+            stall: Arc::default(),
+            die,
+        }
+    }
+
+    /// A fixture that does not answer `tools/list` while `stall` is set.
+    pub(crate) fn stalling(mut self, stall: Arc<AtomicBool>) -> Self {
+        self.stall = stall;
+        self
+    }
+
+    /// The tools it lists right now.
+    pub(crate) fn tools(&self) -> Vec<Tool> {
+        let mut tools = vec![
+            tool(
+                "echo",
+                "Return the text it is given.\nA second line the listing does not show.",
+                json!({
+                    "type": "object",
+                    "properties": { "text": { "type": "string", "description": "What to return." } },
+                    "required": ["text"]
+                }),
+            ),
+            tool(
+                "add",
+                "Add two integers.",
+                json!({
+                    "type": "object",
+                    "properties": { "a": { "type": "integer" }, "b": { "type": "integer" } },
+                    "required": ["a", "b"]
+                }),
+            )
+            .with_title("Integer addition"),
+            tool("fail", "Report a tool-level error.", no_arguments()),
+            tool(
+                "structured",
+                "Return structured content and no text.",
+                no_arguments(),
+            ),
+            tool("image", "Return a binary block.", no_arguments()),
+            tool(
+                "env",
+                "Return the value of an environment variable of the server.",
+                json!({
+                    "type": "object",
+                    "properties": { "name": { "type": "string" } },
+                    "required": ["name"]
+                }),
+            ),
+            tool(
+                "slow",
+                "Take `ms` milliseconds to answer.",
+                json!({
+                    "type": "object",
+                    "properties": { "ms": { "type": "integer" } },
+                    "required": ["ms"]
+                }),
+            ),
+            tool(
+                "grow",
+                "Add the tool `grown` and announce that the tool list changed.",
+                no_arguments(),
+            ),
+            tool("die", "Go away without answering.", no_arguments()),
+            tool(
+                "sleeper",
+                "Start a `sleep 300` in this server's process group and return its pid.",
+                no_arguments(),
+            ),
+            tool(
+                "cwd",
+                "Return the server's working directory.",
+                no_arguments(),
+            ),
+            tool("pid", "Return the server's process id.", no_arguments()),
+        ];
+        if self.grown.load(Ordering::SeqCst) {
+            tools.push(tool(
+                "grown",
+                "A tool that appeared after `grow`.",
+                no_arguments(),
+            ));
+        }
+        tools
+    }
+}
+
+fn tool(name: &'static str, description: &'static str, schema: Value) -> Tool {
+    let Value::Object(schema) = schema else {
+        unreachable!("every schema in this file is an object");
+    };
+    Tool::new(name, description, Arc::new(schema))
+}
+
+fn no_arguments() -> Value {
+    json!({ "type": "object", "properties": {} })
+}
+
+fn text_result(text: impl Into<String>) -> CallToolResponse {
+    CallToolResult::success(vec![ContentBlock::text(text)]).into()
+}
+
+fn string_argument<'a>(arguments: &'a Map<String, Value>, key: &str) -> Result<&'a str, ErrorData> {
+    arguments.get(key).and_then(Value::as_str).ok_or_else(|| {
+        ErrorData::invalid_params(format!("`{key}` is required and must be a string"), None)
+    })
+}
+
+fn integer_argument(arguments: &Map<String, Value>, key: &str) -> Result<i64, ErrorData> {
+    arguments.get(key).and_then(Value::as_i64).ok_or_else(|| {
+        ErrorData::invalid_params(format!("`{key}` is required and must be an integer"), None)
+    })
+}
+
+impl ServerHandler for Fixture {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_tool_list_changed()
+                .build(),
+        )
+        .with_server_info(Implementation::new("mcp-fixture", "0.0.0"))
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        if self.stall.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
+        Ok(ListToolsResult::with_all_items(self.tools()))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let arguments = request.arguments.unwrap_or_default();
+        match request.name.as_ref() {
+            "echo" => Ok(text_result(string_argument(&arguments, "text")?)),
+            "add" => {
+                let sum = integer_argument(&arguments, "a")? + integer_argument(&arguments, "b")?;
+                Ok(text_result(sum.to_string()))
+            }
+            "fail" => Ok(CallToolResult::error(vec![ContentBlock::text(
+                "the fixture failed on purpose",
+            )])
+            .into()),
+            "structured" => {
+                let mut result = CallToolResult::default();
+                result.structured_content = Some(json!({ "answer": 42 }));
+                Ok(result.into())
+            }
+            "image" => {
+                use base64::Engine as _;
+                let data = base64::engine::general_purpose::STANDARD.encode(PNG_SIGNATURE);
+                Ok(CallToolResult::success(vec![ContentBlock::image(data, "image/png")]).into())
+            }
+            "env" => {
+                let name = string_argument(&arguments, "name")?;
+                Ok(text_result(
+                    std::env::var(name).unwrap_or_else(|_| "<unset>".to_owned()),
+                ))
+            }
+            "slow" => {
+                let ms = integer_argument(&arguments, "ms")?;
+                tokio::time::sleep(Duration::from_millis(ms.unsigned_abs())).await;
+                Ok(text_result(format!("slept {ms}ms")))
+            }
+            "grow" => {
+                self.grown.store(true, Ordering::SeqCst);
+                context
+                    .peer
+                    .notify_tool_list_changed()
+                    .await
+                    .map_err(|error| {
+                        ErrorData::internal_error(
+                            format!("could not announce the new tool: {error}"),
+                            None,
+                        )
+                    })?;
+                Ok(text_result("grown"))
+            }
+            "grown" if self.grown.load(Ordering::SeqCst) => {
+                Ok(text_result("the tool that appeared"))
+            }
+            "die" => {
+                (self.die)();
+                // An in-process server only hangs up, so the call is simply never answered.
+                std::future::pending().await
+            }
+            "sleeper" => {
+                // The grandchild is left running on purpose: the test is whether stopping
+                // the server stops it too. Its standard streams are closed so it holds
+                // none of the server's pipes open.
+                #[allow(clippy::zombie_processes)]
+                let child = std::process::Command::new("sleep")
+                    .arg("300")
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .map_err(|error| {
+                        ErrorData::internal_error(format!("could not start sleep: {error}"), None)
+                    })?;
+                Ok(text_result(child.id().to_string()))
+            }
+            "cwd" => {
+                let cwd = std::env::current_dir()
+                    .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+                Ok(text_result(cwd.display().to_string()))
+            }
+            "pid" => Ok(text_result(std::process::id().to_string())),
+            other => Err(ErrorData::invalid_params(
+                format!("unknown tool `{other}`"),
+                None,
+            )),
+        }
+    }
+}

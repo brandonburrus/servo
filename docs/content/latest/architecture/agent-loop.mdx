@@ -154,6 +154,11 @@ log, working directory, and depth in the session tree. `child.spawned` records
 the child ID and the task spec on the parent. A session cannot ask itself
 reentrantly; `ask` on its own session returns an error.
 
+Interrupting a turn also interrupts the child turn it is waiting on, at every
+level of the tree. The child's log closes that turn as `interrupted`. A child whose
+`ask` was interrupted stays usable for the next `ask`; a child whose opening
+`spawn` was interrupted never hands its handle back, so it ends with that turn.
+
 Child work is recorded as ordinary events in the child's log, so inspecting a
 child uses the same inspector as inspecting the parent. A child uses its own
 model profile and configured default reasoning effort; it never inherits the
