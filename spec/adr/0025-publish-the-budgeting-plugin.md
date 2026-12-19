@@ -74,9 +74,13 @@ prices and the model additively.
   which is prose and free to change; any other plugin's stop keeps exiting `0`.
 - **A project only tightens:** core narrows a trusted project's `budgeting` block
   against what is already in effect, as it narrows `sandbox`: a project may add a
-  limit or lower one and may turn `predictive_stopping` on, and raising a limit or
-  turning it off is a config error naming the file and key. A repository must not
-  lift a cap its owner wrote. `-c` is the person's own command line and is not
+  limit or lower one and may turn `predictive_stopping` on, and raising a limit,
+  removing one (a `null`, or any value that is not a number no greater than the one
+  in effect, over a limit the user set as a number), replacing the whole `limits`
+  object, or turning `predictive_stopping` off is a config error naming the file
+  and key. A repository must not lift a cap its owner wrote, and the merge lets a
+  `null` replace a number while the plugin reads a `null` as no limit, so a limit
+  is only kept by a number that is no greater. `-c` is the person's own command line and is not
   narrowed. Core does this because it is where project layers are merged; the
   plugin sees only the result.
 - **Fail closed:** a log that cannot be read stops the turn with the reason, rather
