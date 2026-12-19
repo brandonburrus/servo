@@ -522,7 +522,9 @@ mod tests {
             .expect_err("a tool that is not there");
         assert!(error.contains("could not start"), "{error}");
 
-        std::fs::write(&script, "#!/bin/sh\nsleep 30\n").expect("a script");
+        // `exec`, so the kill that ends the tool ends the sleep and not only the shell
+        // around it, which would otherwise run on for its 30 seconds.
+        std::fs::write(&script, "#!/bin/sh\nexec sleep 30\n").expect("a script");
         let error = pipe(program, &[], "x", Duration::from_millis(300))
             .await
             .expect_err("a tool that never finishes");
