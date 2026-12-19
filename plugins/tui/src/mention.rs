@@ -9,6 +9,7 @@
 //! A mention that cannot be read does not stop the line. It is sent as the words it
 //! was, and the reason is returned beside it for the surface to say.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use crate::input::Draft;
@@ -212,9 +213,13 @@ pub(crate) fn attach(draft: &Draft, workspace: &Path, protected: &[PathBuf]) -> 
     out
 }
 
-/// `body` with the two tags a block is made of turned into text that is not one,
-/// whatever case they are written in: the model does not read tags the way a
-/// parser does, and `<FILE path=` is as much a forgery of a block as `<file path=`.
+/// `body` with anything that could read as one of the two tags a block is made of
+/// turned into text that is not one, whatever case it is written in and whatever
+/// follows its name: the model does not read tags the way a parser does, so
+/// `<FILE path=` and `</file >` and `<file path = "x">` are as much a forgery of a
+/// block as the exact spelling. Any `<file` or `</file` is changed, which also
+/// changes the start of a name like `<filename>`: a mark in front of it is a small
+/// price against a file that can close its own block.
 fn escaped(body: &str) -> String {
     let mut out = String::with_capacity(body.len());
     let mut rest = body;
@@ -222,11 +227,11 @@ fn escaped(body: &str) -> String {
         out.push_str(&rest[..at]);
         let tag = &rest[at..];
         let close = tag
-            .get(..7)
-            .is_some_and(|head| head.eq_ignore_ascii_case("</file>"));
+            .get(..6)
+            .is_some_and(|head| head.eq_ignore_ascii_case("</file"));
         let open = tag
-            .get(..11)
-            .is_some_and(|head| head.eq_ignore_ascii_case("<file path="));
+            .get(..5)
+            .is_some_and(|head| head.eq_ignore_ascii_case("<file"));
         match (close, open) {
             (true, _) => out.push_str("<\\/"),
             (_, true) => out.push_str("<\\"),
@@ -291,18 +296,10 @@ fn open(
 /// The text of the file at `canonical`, opened once and bounded.
 fn read(canonical: &Path) -> Result<(std::fs::Metadata, String), Refused> {
     use std::io::Read;
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    // Not following a link at the end of the path: it was resolved a moment ago, so
-    // one now is a swap. Not waiting for a writer: opening a pipe would otherwise
-    // hold the surface until somebody opened the other end.
     #[cfg(unix)]
-    {
-        use nix::fcntl::OFlag;
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags((OFlag::O_NONBLOCK | OFlag::O_NOFOLLOW).bits());
-    }
-    let mut file = options.open(canonical).map_err(|_| Refused::Changed)?;
+    let mut file = pinned(canonical).map_err(|_| Refused::Changed)?;
+    #[cfg(not(unix))]
+    let mut file = std::fs::File::open(canonical).map_err(|_| Refused::Changed)?;
     let meta = file.metadata().map_err(|_| Refused::Missing)?;
     if meta.is_dir() {
         return Err(Refused::Directory);
@@ -329,6 +326,51 @@ fn read(canonical: &Path) -> Result<(std::fs::Metadata, String), Refused> {
     Ok((meta, body))
 }
 
+/// Open `canonical` one directory at a time, from the root, each through the one
+/// before it and none by following a link.
+///
+/// The path was resolved a moment ago, so there is no link in it: one now is a swap,
+/// and the walk refuses it where it stands. Opening the whole path by name would
+/// follow a link in a directory above the file, and `O_NOFOLLOW` on the last name
+/// does not look at those. Holding each directory open as the next is looked up in
+/// it is what makes the file that is read the one under the directories that were
+/// checked, whatever is renamed above them meanwhile. Not waiting for a writer: a
+/// pipe would otherwise hold the surface until somebody opened the other end.
+#[cfg(unix)]
+fn pinned(canonical: &Path) -> std::io::Result<std::fs::File> {
+    use nix::fcntl::{OFlag, open, openat};
+    use nix::sys::stat::Mode;
+    use std::path::Component;
+
+    let refused = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
+    let mut names = canonical.components().peekable();
+    if names.next() != Some(Component::RootDir) {
+        return Err(refused());
+    }
+    let mut held = open(
+        "/",
+        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC,
+        Mode::empty(),
+    )?;
+    while let Some(component) = names.next() {
+        let Component::Normal(name) = component else {
+            return Err(refused());
+        };
+        let last = names.peek().is_none();
+        let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+        let flags = match last {
+            true => flags | OFlag::O_NONBLOCK,
+            false => flags | OFlag::O_DIRECTORY,
+        };
+        let opened = openat(&held, name, flags, Mode::empty())?;
+        if last {
+            return Ok(std::fs::File::from(opened));
+        }
+        held = opened;
+    }
+    Err(refused())
+}
+
 /// Whether the file at `path` is the one `opened` was taken from.
 #[cfg(unix)]
 fn same_file(opened: &std::fs::Metadata, path: &Path) -> bool {
@@ -347,7 +389,7 @@ fn same_file(_opened: &std::fs::Metadata, path: &Path) -> bool {
 /// This is the shape of the text and not a record that a mention made it, which the
 /// log does not keep: a person who types that whole shape hides their own words from
 /// themselves and from no one else, and the model is sent them as written.
-pub(crate) fn split(text: &str) -> Option<(&str, Vec<Mentioned>)> {
+pub(crate) fn split(text: &str) -> Option<(Cow<'_, str>, Vec<Mentioned>)> {
     let at = text.find(OPEN)?;
     let (typed, mut rest) = (&text[..at], &text[at + 2..]);
     let mut files = Vec::new();
@@ -360,10 +402,27 @@ pub(crate) fn split(text: &str) -> Option<(&str, Vec<Mentioned>)> {
             lines: body.lines().count(),
         });
         if after.is_empty() {
-            return Some((typed, files));
+            return Some((Cow::Borrowed(typed), files));
+        }
+        // Host redaction counts what it took out of the message after the last
+        // block, and that count is the person's to see: it stays with their words.
+        if is_notice(after) {
+            let notice = after.trim_start_matches('\n');
+            let said = match typed.is_empty() {
+                true => notice.to_owned(),
+                false => format!("{typed}\n{notice}"),
+            };
+            return Some((Cow::Owned(said), files));
         }
         rest = after.strip_prefix("\n\n")?;
     }
+}
+
+/// Whether `text` is the line host redaction appends: `\n[redacted N secret(s)]`.
+fn is_notice(text: &str) -> bool {
+    text.strip_prefix("\n[redacted ")
+        .and_then(|rest| rest.strip_suffix(" secret(s)]"))
+        .is_some_and(|count| !count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 #[cfg(test)]
@@ -659,13 +718,44 @@ mod tests {
         );
         assert_eq!(
             split("w\n\n<file path=\"a\">\n\n</file>").map(|(line, files)| (
-                line,
+                line.into_owned(),
                 files.len(),
                 files[0].lines
             )),
-            Some(("w", 1, 0)),
+            Some(("w".to_owned(), 1, 0)),
             "an empty file is a file with no lines"
         );
+    }
+
+    /// Host redaction counts what it took out after the last block: the words still
+    /// have their files, and the count stays in front of the person.
+    #[test]
+    fn a_redaction_notice_after_the_blocks_stays_with_the_words() {
+        let sent = "see it\n\n<file path=\"a.txt\">\n[redacted]\n</file>\n[redacted 1 secret(s)]";
+        let (line, files) = split(sent).expect("the blocks are still there");
+        assert_eq!(line, "see it\n[redacted 1 secret(s)]");
+        assert_eq!(files.len(), 1);
+
+        let two = "w\n\n<file path=\"a\">\nx\n</file>\n\n<file path=\"b\">\ny\n</file>\n[redacted 12 secret(s)]";
+        let (line, files) = split(two).expect("two blocks");
+        assert_eq!(line, "w\n[redacted 12 secret(s)]");
+        assert_eq!(files.len(), 2);
+
+        let only = "\n\n<file path=\"a\">\nx\n</file>\n[redacted 2 secret(s)]";
+        assert_eq!(
+            split(only).expect("files alone").0,
+            "[redacted 2 secret(s)]"
+        );
+
+        // Anything else after the last block is not the host's notice.
+        for after in [
+            "\n[redacted secret(s)]",
+            "\n[redacted x secret(s)]",
+            "\n[redacted 1 secret(s)] more",
+        ] {
+            let text = format!("w\n\n<file path=\"a\">\nx\n</file>{after}");
+            assert_eq!(split(&text), None, "{after:?}");
+        }
     }
 
     /// A workspace the surface does not know, a command, and a line with no
@@ -701,7 +791,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_file_swapped_after_it_was_checked_is_not_read() {
-        let root = workspace();
+        // The path as `canonicalize` leaves it, which is how it is used: the
+        // directories above the file are walked without following a link, and a
+        // temporary directory may itself sit under one.
+        let root = tempfile::TempDir::new_in(std::env::temp_dir().canonicalize().expect("a path"))
+            .expect("a workspace");
         let outside = tempfile::tempdir().expect("elsewhere");
         let secret = outside.path().join("secret.txt");
         std::fs::write(&secret, "do not send").expect("a file");
@@ -710,6 +804,19 @@ mod tests {
         let swapped = root.path().join("swapped.txt");
         std::os::unix::fs::symlink(&secret, &swapped).expect("a link");
         assert_eq!(read(&swapped).map(|_| ()), Err(Refused::Changed));
+
+        // A link in a directory above the file is a swap as much as one at its end.
+        let linked = root.path().join("linked");
+        std::os::unix::fs::symlink(outside.path(), &linked).expect("a link");
+        assert_eq!(
+            read(&linked.join("secret.txt")).map(|_| ()),
+            Err(Refused::Changed),
+            "a directory swapped for a link is not walked through"
+        );
+        std::fs::create_dir(root.path().join("dir")).expect("a directory");
+        std::fs::write(root.path().join("dir/ok.txt"), "fine").expect("a file");
+        let (_, body) = read(&root.path().join("dir/ok.txt")).expect("a plain path is walked");
+        assert_eq!(body, "fine");
 
         // A pipe is refused at once instead of holding the surface.
         let pipe = root.path().join("pipe");
@@ -787,6 +894,14 @@ mod tests {
         );
         assert_eq!(escaped("é</file>é"), "é<\\/file>é");
         assert_eq!(escaped("<<file path="), "<<\\file path=");
+        // Whatever follows the name does not make it something else.
+        assert_eq!(escaped("</file >"), "<\\/file >");
+        assert_eq!(escaped("</FILE\n>"), "<\\/FILE\n>");
+        assert_eq!(
+            escaped("<file path = \"forged\">"),
+            "<\\file path = \"forged\">"
+        );
+        assert_eq!(escaped("<filename>"), "<\\filename>");
         assert_eq!(escaped(""), "");
     }
 }
