@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use servo_agent_core::TuiConfig;
 use servo_agent_core::{LockedDir, NewSession, Session, SinkError, StoreError};
-use servo_agent_plugin_budgeting::PLUGIN_ID;
+use servo_agent_plugin_budgeting::{PLUGIN_ID, UNCHECKABLE_PREFIX};
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::Reaped;
 use servo_agent_sdk::StoppedBy;
@@ -573,13 +573,16 @@ pub(crate) fn stop_lines(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> 
     let Some(stop) = budget_stop(reason, stopped_by) else {
         return Vec::new();
     };
-    vec![
-        style::error(&stop.reason),
-        style::hint(
-            "raise or remove the limit under `budgeting.limits` in your config, then resume \
-             the session with `servo run -r`",
-        ),
-    ]
+    // A limit that was reached is raised; a budget that could not be read at all
+    // has no limit to raise, so the way on is the log, or taking the limits off.
+    let hint = if stop.reason.starts_with(UNCHECKABLE_PREFIX) {
+        "check that the session log is readable, or remove the limits under \
+         `budgeting.limits`, then resume the session with `servo run -r`"
+    } else {
+        "raise or remove the limit under `budgeting.limits` in your config, then resume \
+         the session with `servo run -r`"
+    };
+    vec![style::error(&stop.reason), style::hint(hint)]
 }
 
 /// The stop the budgeting plugin made, when that is what ended the turn.
@@ -1222,6 +1225,41 @@ mod tests {
             "Error: budget cannot be checked: could not read events.jsonl: denied"
         );
         assert_eq!(lines.len(), 2, "{lines:?}");
+    }
+
+    /// Raising a limit does nothing for a budget that could not be read at all, so
+    /// the hint says what does: the log, or taking the limits off.
+    #[test]
+    fn a_budget_that_could_not_be_checked_says_to_check_the_log_not_to_raise_a_limit() {
+        let unreadable = stopped_by(
+            PLUGIN_ID,
+            "budget cannot be checked: could not read events.jsonl: denied",
+        );
+        let lines = stop_lines(TurnReason::Stopped, Some(&unreadable));
+        assert_eq!(
+            lines[1],
+            "Hint: check that the session log is readable, or remove the limits under \
+             budgeting.limits, then resume the session with servo run -r"
+        );
+        assert!(!lines[1].contains("raise"), "{}", lines[1]);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+    }
+
+    /// The hint follows what the plugin said and nothing else: a limit that was
+    /// reached, whatever it was, is raised.
+    #[test]
+    fn every_budget_that_was_reached_keeps_the_raise_the_limit_hint() {
+        for reason in [
+            "budget reached: 2 of 2 turns",
+            "budget reached: $2.04 of $2.00",
+            "budget reached: the next request would bring tokens to about 2,018,000 of 2,000,000",
+        ] {
+            let lines = stop_lines(TurnReason::Stopped, Some(&stopped_by(PLUGIN_ID, reason)));
+            assert!(
+                lines[1].starts_with("Hint: raise or remove the limit"),
+                "{lines:?}"
+            );
+        }
     }
 
     /// Another plugin's stop, a finish, and a failure add nothing here: each has

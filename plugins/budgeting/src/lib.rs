@@ -26,6 +26,11 @@ use settings::Settings;
 /// The manifest id, which is also the top-level config key.
 pub const PLUGIN_ID: &str = "budgeting";
 
+/// How a stop reason opens when the budget could not be read at all, as opposed to
+/// being reached. A surface words its advice by it: raising a limit does nothing for
+/// a log that cannot be read.
+pub const UNCHECKABLE_PREFIX: &str = "budget cannot be checked:";
+
 /// The plugin handle for the composition root.
 #[must_use]
 pub fn plugin() -> Arc<dyn Plugin> {

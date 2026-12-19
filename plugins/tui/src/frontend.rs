@@ -1037,7 +1037,12 @@ fn end_reason(reason: TurnReason) -> EndReason {
     }
 }
 
-/// What the build exits with, which is `servo run`'s answer for the same reason.
+/// What the build exits with: `servo run`'s answer for the same reason, except for
+/// a stopped turn.
+///
+/// `Stopped` is `0` here and `4` for a budget stop in `servo run`, on purpose: the
+/// person watched the stop note go by in the transcript, and an interactive session
+/// is not a script that needs the code to tell a limit from a clean finish.
 fn exit_code(reason: TurnReason) -> u8 {
     match reason {
         TurnReason::Completed | TurnReason::Stopped => 0,

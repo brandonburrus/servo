@@ -342,4 +342,21 @@ fn a_store_directory_with_no_readable_log_is_a_warning_and_the_report_still_runs
         said.starts_with("warning: skipped 01BADBADBADBADBADBADBADBAD: "),
         "{said}"
     );
+    // A script reading stdout alone must not take the figures for the whole store.
+    assert!(
+        text(&out.stdout).ends_with(
+            "\n1 session could not be read and is not counted: 01BADBADBADBADBADBADBADBAD\n"
+        ),
+        "{}",
+        text(&out.stdout)
+    );
+
+    let json = world.usage(&["--json"]);
+    assert_eq!(json.status.code(), Some(0), "{json:?}");
+    let parsed: serde_json::Value = serde_json::from_slice(&json.stdout).expect("one JSON object");
+    assert_eq!(
+        parsed["skipped_sessions"][0]["id"],
+        "01BADBADBADBADBADBADBADBAD"
+    );
+    assert_eq!(parsed["scope"]["sessions"], 2);
 }

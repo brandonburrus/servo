@@ -8,7 +8,7 @@ use servo_agent_core::{
     EVENTS_FILE, PluginSet, ProjectConfigPolicy, SessionStore, load_prompt_config,
 };
 use servo_agent_plugin_budgeting::PLUGIN_ID;
-use servo_agent_plugin_budgeting::usage::{Day, Query, Scope, SessionSource, report};
+use servo_agent_plugin_budgeting::usage::{Day, Query, Scope, SessionSource, Unreadable, report};
 use servo_agent_sdk::PriceTable;
 
 use crate::app::{fail_from, fail_plugin, sources_at};
@@ -23,6 +23,8 @@ struct Gathered {
     scope: Scope,
     /// One line each, without the `warning:` label.
     warnings: Vec<String>,
+    /// The sessions the store could not list, for the report to say it left out.
+    skipped: Vec<Unreadable>,
 }
 
 /// The session to report on: the flag, else the session this command runs inside.
@@ -63,6 +65,14 @@ fn gather(store: &SessionStore, requested: Option<&str>) -> Result<Gathered, Fai
                 .iter()
                 .map(sessions::skipped_message)
                 .collect(),
+            skipped: listed
+                .skipped
+                .iter()
+                .map(|skipped| Unreadable {
+                    id: skipped.id.to_string(),
+                    reason: skipped.error.to_string(),
+                })
+                .collect(),
         });
     };
     // A session asked for by name that cannot be read is the answer to the
@@ -71,6 +81,7 @@ fn gather(store: &SessionStore, requested: Option<&str>) -> Result<Gathered, Fai
         return Ok(Gathered {
             scope: Scope::Session(source),
             warnings: Vec::new(),
+            skipped: Vec::new(),
         });
     }
     match listed.skipped.into_iter().find(|skipped| skipped.id == id) {
@@ -122,6 +133,7 @@ fn say(
         prices,
     );
 
+    let report = outcome.report.with_skipped(gathered.skipped);
     let mut warnings = gathered.warnings;
     for unreadable in &outcome.unreadable {
         // The one session a person asked for cannot be passed over: an empty
@@ -142,9 +154,9 @@ fn say(
     }
 
     let stdout = if json {
-        format!("{}\n", outcome.report.to_json())
+        format!("{}\n", report.to_json())
     } else {
-        outcome.report.render_text(table::render)
+        report.render_text(table::render)
     };
     Ok(Said { stdout, warnings })
 }
@@ -525,10 +537,12 @@ mod tests {
                 "rows",
                 "schema_version",
                 "scope",
+                "skipped_sessions",
                 "total",
                 "unpriced_requests"
             ]
         );
+        assert_eq!(json["skipped_sessions"], json!([]));
         assert_eq!(json["scope"]["kind"], "all");
         assert_eq!(json["rows"][0]["model"], "mock/scenario");
         assert_eq!(json["rows"][0]["input_tokens"], 10);
@@ -596,6 +610,53 @@ mod tests {
             "{}",
             said.stdout
         );
+        assert!(
+            said.stdout
+                .ends_with("\n1 session could not be read and is not counted: 01BBB\n"),
+            "a script reading stdout alone must not take this for the whole store: {}",
+            said.stdout
+        );
+    }
+
+    #[test]
+    fn the_json_names_every_session_it_left_out_and_why_whichever_side_could_not_read_it() {
+        let (_home, store) = store_with_a_log_the_report_cannot_read();
+        std::fs::create_dir_all(store.root().join("01AAB")).unwrap();
+        std::fs::write(
+            store.root().join("01AAB").join(EVENTS_FILE),
+            "{nope}\nnope\n",
+        )
+        .unwrap();
+
+        let said = said(&store, &priced(), None, None, true);
+
+        let json: serde_json::Value = serde_json::from_str(&said.stdout).unwrap();
+        let skipped = json["skipped_sessions"].as_array().expect("an array");
+        let ids: Vec<_> = skipped
+            .iter()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            ["01AAB", "01BBB"],
+            "the store's and the report's, in order"
+        );
+        assert!(
+            skipped
+                .iter()
+                .all(|entry| !entry["reason"].as_str().unwrap().is_empty()),
+            "{skipped:?}"
+        );
+        assert_eq!(
+            json["scope"]["sessions"], 1,
+            "the count stays the sessions that were read"
+        );
+        assert_eq!(
+            said.warnings.len(),
+            2,
+            "stderr still warns: {:?}",
+            said.warnings
+        );
     }
 
     #[test]
@@ -625,5 +686,11 @@ mod tests {
         assert_eq!(said.warnings.len(), 1);
         assert!(said.warnings[0].starts_with("skipped 01BAD: "));
         assert!(said.stdout.contains("mock/scenario"));
+        assert!(
+            said.stdout
+                .ends_with("\n1 session could not be read and is not counted: 01BAD\n"),
+            "{}",
+            said.stdout
+        );
     }
 }

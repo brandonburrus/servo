@@ -145,9 +145,20 @@ pub struct Report {
     unpriced_requests: u64,
     /// Requests whose reply reported no input and no output tokens.
     no_usage_requests: u64,
+    /// Sessions that were asked about and could not be read, so are not counted.
+    skipped: Vec<Unreadable>,
 }
 
 impl Report {
+    /// The report, also naming sessions the caller could not list, so a report that
+    /// leaves them out says so.
+    #[must_use]
+    pub fn with_skipped(mut self, more: impl IntoIterator<Item = Unreadable>) -> Self {
+        self.skipped.extend(more);
+        self.skipped.sort_by(|a, b| a.id.cmp(&b.id));
+        self
+    }
+
     /// The report as text: the scope line, then `draw_table` for the table, then
     /// any notes.
     ///
@@ -162,26 +173,28 @@ impl Report {
         text.push('\n');
         if self.rows.is_empty() {
             text.push_str("No usage recorded.\n");
-            return text;
+        } else {
+            let headers = [
+                "DAY (UTC)",
+                "MODEL",
+                "TURNS",
+                "REQUESTS",
+                "INPUT",
+                "OUTPUT",
+                "COST",
+            ]
+            .map(str::to_owned)
+            .to_vec();
+            let mut rows: Vec<Vec<String>> = self
+                .rows
+                .iter()
+                .map(|row| cells(&row.day, &row.model, &row.figures))
+                .collect();
+            rows.push(cells("TOTAL", "", &self.total));
+            text.push_str(&draw_table(headers, rows));
         }
-        let headers = [
-            "DAY (UTC)",
-            "MODEL",
-            "TURNS",
-            "REQUESTS",
-            "INPUT",
-            "OUTPUT",
-            "COST",
-        ]
-        .map(str::to_owned)
-        .to_vec();
-        let mut rows: Vec<Vec<String>> = self
-            .rows
-            .iter()
-            .map(|row| cells(&row.day, &row.model, &row.figures))
-            .collect();
-        rows.push(cells("TOTAL", "", &self.total));
-        text.push_str(&draw_table(headers, rows));
+        // An empty report still has notes: "no usage" over sessions that could not
+        // be read is not the same statement as "no usage".
         let notes = self.notes();
         if !notes.is_empty() {
             text.push('\n');
@@ -253,6 +266,25 @@ impl Report {
                 grouped(count)
             )),
         }
+        let ids = |skipped: &[Unreadable]| {
+            skipped
+                .iter()
+                .map(|skipped| printable(&skipped.id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        match self.skipped.as_slice() {
+            [] => {}
+            [one] => notes.push(format!(
+                "1 session could not be read and is not counted: {}",
+                ids(std::slice::from_ref(one))
+            )),
+            many => notes.push(format!(
+                "{} sessions could not be read and are not counted: {}",
+                grouped(many.len() as u64),
+                ids(many)
+            )),
+        }
         notes
     }
 
@@ -282,6 +314,9 @@ impl Report {
             "total": figures_json(&self.total),
             "unpriced_requests": self.unpriced_requests,
             "no_usage_requests": self.no_usage_requests,
+            "skipped_sessions": self.skipped.iter().map(|skipped| {
+                json!({"id": skipped.id, "reason": skipped.reason})
+            }).collect::<Vec<_>>(),
         })
     }
 }
@@ -473,6 +508,7 @@ pub fn report(query: &Query, prices: &PriceTable) -> Outcome {
             total: total.figures(),
             unpriced_requests: total.unpriced,
             no_usage_requests: total.no_usage,
+            skipped: unreadable.clone(),
         },
         unreadable,
     }
@@ -1201,6 +1237,47 @@ mod tests {
     }
 
     #[test]
+    fn a_session_the_report_could_not_read_is_named_in_the_report_itself() {
+        let sessions = Sessions::new();
+        let good = sessions.source("good", None, &simple("turn_1", "req_1", 10));
+        let missing = SessionSource {
+            id: "missing".to_owned(),
+            title: None,
+            log: sessions.dir.path().join("nowhere.jsonl"),
+        };
+
+        let report = report(&all(vec![missing, good], None), &PriceTable::new()).report;
+
+        assert_eq!(report.sessions, 1, "the count stays the readable ones");
+        let ids: Vec<_> = report.skipped.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["missing"]);
+    }
+
+    #[test]
+    fn sessions_the_caller_could_not_list_are_added_and_all_are_kept_in_id_order() {
+        let mut report = simple_report();
+        report.skipped = vec![Unreadable {
+            id: "zzz".to_owned(),
+            reason: "line 3: bad".to_owned(),
+        }];
+
+        let report = report.with_skipped([
+            Unreadable {
+                id: "aaa".to_owned(),
+                reason: "no session.created".to_owned(),
+            },
+            Unreadable {
+                id: "mmm".to_owned(),
+                reason: "torn".to_owned(),
+            },
+        ]);
+
+        let ids: Vec<_> = report.skipped.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["aaa", "mmm", "zzz"]);
+        assert_eq!(report.sessions, 3, "what was read is not changed");
+    }
+
+    #[test]
     fn a_log_whose_last_line_was_torn_by_a_crash_still_reports_what_precedes_it() {
         let sessions = Sessions::new();
         let source = sessions.source("torn", None, &simple("turn_1", "req_1", 10));
@@ -1306,6 +1383,7 @@ mod tests {
             total: figures(2, 5, 1_234_567, 89, Some(0.0123)),
             unpriced_requests: 0,
             no_usage_requests: 0,
+            skipped: Vec::new(),
         }
     }
 
@@ -1406,6 +1484,7 @@ mod tests {
         let mut report = simple_report();
         report.sessions = 0;
         report.rows.clear();
+        report.total = figures(0, 0, 0, 0, Some(0.0));
 
         assert_eq!(
             report.render_text(draw),
@@ -1537,6 +1616,70 @@ mod tests {
         assert_eq!(report.to_json()["no_usage_requests"], 4);
     }
 
+    fn skipped(id: &str, reason: &str) -> Unreadable {
+        Unreadable {
+            id: id.to_owned(),
+            reason: reason.to_owned(),
+        }
+    }
+
+    /// A table that is short a session is wrong in a way it cannot show, so the
+    /// text says how many were left out and which.
+    #[test]
+    fn sessions_that_could_not_be_read_are_counted_and_named_below_the_table() {
+        let mut report = simple_report();
+        report.skipped = vec![skipped("01AAA", "torn"), skipped("01BBB", "bad")];
+        assert!(
+            report
+                .render_text(draw)
+                .ends_with("\n2 sessions could not be read and are not counted: 01AAA, 01BBB\n")
+        );
+
+        report.skipped = vec![skipped("01AAA", "torn")];
+        assert!(
+            report
+                .render_text(draw)
+                .ends_with("\n1 session could not be read and is not counted: 01AAA\n")
+        );
+    }
+
+    #[test]
+    fn an_empty_report_that_skipped_sessions_still_says_so() {
+        let mut report = simple_report();
+        report.rows.clear();
+        report.total = figures(0, 0, 0, 0, Some(0.0));
+        report.skipped = vec![skipped("01AAA", "torn")];
+
+        assert_eq!(
+            report.render_text(draw),
+            "Usage across all 3 sessions\nNo usage recorded.\n\n\
+             1 session could not be read and is not counted: 01AAA\n"
+        );
+    }
+
+    #[test]
+    fn a_skipped_session_id_is_spelled_out_so_it_cannot_move_the_cursor() {
+        let mut report = simple_report();
+        report.skipped = vec![skipped("01\u{1b}[2J", "bad")];
+
+        let text = report.render_text(draw);
+
+        assert!(!text.contains('\u{1b}'), "{text:?}");
+        assert!(text.contains("01\\u{1b}[2J"), "{text}");
+    }
+
+    #[test]
+    fn the_json_lists_skipped_sessions_with_why_and_is_an_empty_array_when_none() {
+        let mut report = simple_report();
+        assert_eq!(report.to_json()["skipped_sessions"], json!([]));
+
+        report.skipped = vec![skipped("01AAA", "line 3: bad")];
+        assert_eq!(
+            report.to_json()["skipped_sessions"],
+            json!([{"id": "01AAA", "reason": "line 3: bad"}])
+        );
+    }
+
     #[test]
     fn both_notes_come_after_a_blank_line_turns_first() {
         let mut report = simple_report();
@@ -1581,6 +1724,7 @@ mod tests {
                 "rows",
                 "schema_version",
                 "scope",
+                "skipped_sessions",
                 "total",
                 "unpriced_requests"
             ]

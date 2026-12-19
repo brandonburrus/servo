@@ -15,6 +15,7 @@ use servo_agent_sdk::{
     Hook, HookEvent, HookOutcome, HookPoint, PriceTable, Pricing, Result, SessionCtx,
 };
 
+use crate::UNCHECKABLE_PREFIX;
 use crate::ledger;
 use crate::settings::Limits;
 use crate::totals::{self, Totals};
@@ -104,7 +105,7 @@ fn seed(config: &Config, ctx: &SessionCtx) -> Result<(), String> {
                 Err(error) if error.is_missing() => Totals::default(),
                 Err(error) => {
                     return Err(format!(
-                        "budget cannot be checked: could not read {}: {error}",
+                        "{UNCHECKABLE_PREFIX} could not read {}: {error}",
                         path.display()
                     ));
                 }
