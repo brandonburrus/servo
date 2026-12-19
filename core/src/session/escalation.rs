@@ -744,6 +744,141 @@ mod tests {
         assert!(logged.contains("/opt/[redacted]"), "{logged}");
     }
 
+    /// Run a command for the person, which is not a model's call and has no turn.
+    async fn run_for_a_person(session: &mut Session, command: &str) {
+        session
+            .run_shell(
+                &CallId::from("shell_1"),
+                command,
+                &CancellationToken::new(),
+                || {},
+            )
+            .await
+            .expect("the command is recorded");
+    }
+
+    fn shell_results(keeps: &Keeps) -> Vec<(Option<i32>, String)> {
+        keeps
+            .payloads()
+            .into_iter()
+            .filter_map(|payload| match payload {
+                EventPayload::ShellFinished {
+                    exit_code,
+                    output_inline,
+                    ..
+                } => Some((exit_code, output_inline)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The same box the model's call raises: the request names the command's own
+    /// id, and an approved rerun is the one result the command has.
+    #[tokio::test]
+    async fn a_person_can_allow_a_refused_command_of_their_own_to_run_again() {
+        let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+        let mut session = session(&executor, &keeps, GUARDED, true, ApprovalPolicy::Never);
+        let approvals = session.approvals();
+
+        tokio::join!(run_for_a_person(&mut session, GUARDED), async {
+            let id = keeps.requested().await;
+            approvals
+                .resolve(&id, ApprovalDecision::AllowOnce)
+                .expect("pending");
+        });
+
+        assert_eq!(
+            executor.grants(),
+            vec![None, Some(Grant::Capabilities(offer().expect("offer")))]
+        );
+        let asked: Vec<CallId> = keeps
+            .payloads()
+            .into_iter()
+            .filter_map(|payload| match payload {
+                EventPayload::ApprovalRequested { call_id, .. } => Some(call_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(asked, [CallId::from("shell_1")]);
+        assert_eq!(
+            keeps.resolutions(),
+            vec![(ApprovalDecision::AllowOnce, ApprovalBy::User)]
+        );
+        let results = shell_results(&keeps);
+        assert_eq!(results.len(), 1, "one command has one result");
+        assert_eq!(results[0].0, Some(0));
+        assert_eq!(
+            results[0].1,
+            "[sandbox denied: file-write-create /opt/out/a. This is the result of running the \
+             whole command a second time with write access to /opt/out.]\nthrough\n"
+        );
+        assert!(
+            session.messages()[0].text().contains("through"),
+            "the model reads the rerun"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_person_who_refuses_leaves_their_command_unrun_and_says_so() {
+        let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+        let mut session = session(&executor, &keeps, GUARDED, true, ApprovalPolicy::Always);
+        let approvals = session.approvals();
+
+        tokio::join!(run_for_a_person(&mut session, GUARDED), async {
+            let id = keeps.requested().await;
+            approvals
+                .resolve(&id, ApprovalDecision::Deny)
+                .expect("pending");
+        });
+
+        assert_eq!(executor.grants(), vec![None], "not rerun");
+        let results = shell_results(&keeps);
+        assert_eq!(results[0].0, Some(1));
+        assert_eq!(
+            results[0].1,
+            "[sandbox denied: file-write-create /opt/out/a. Not rerun: refused by the user.]\n\
+             blocked\n"
+        );
+    }
+
+    /// A session nobody is asking answers by policy, which is `never` unless set.
+    #[tokio::test]
+    async fn a_command_of_a_session_nobody_asks_is_refused_by_policy() {
+        let (executor, keeps) = (Confined::offering(offer()), Keeps::default());
+        let mut session = session(&executor, &keeps, GUARDED, false, ApprovalPolicy::Never);
+
+        run_for_a_person(&mut session, GUARDED).await;
+
+        assert_eq!(executor.grants(), vec![None]);
+        assert_eq!(
+            keeps.resolutions(),
+            vec![(ApprovalDecision::Deny, ApprovalBy::Policy)]
+        );
+        assert!(
+            shell_results(&keeps)[0]
+                .1
+                .contains("Not rerun: refused by policy")
+        );
+    }
+
+    /// Only a person can choose to leave the sandbox, and a person typed this one.
+    #[tokio::test]
+    async fn a_person_can_allow_their_own_command_to_run_unsandboxed() {
+        let (executor, keeps) = (Confined::offering(None), Keeps::default());
+        let mut session = session(&executor, &keeps, GUARDED, true, ApprovalPolicy::Never);
+        let approvals = session.approvals();
+
+        tokio::join!(run_for_a_person(&mut session, GUARDED), async {
+            let id = keeps.requested().await;
+            approvals
+                .resolve(&id, ApprovalDecision::AllowUnsandboxed)
+                .expect("pending");
+        });
+
+        assert_eq!(executor.grants(), vec![None, Some(Grant::Unsandboxed)]);
+        assert_eq!(shell_results(&keeps)[0].0, Some(0));
+    }
+
     #[test]
     fn a_changed_report_is_what_the_next_request_sees() {
         let approvals = Approvals::default();

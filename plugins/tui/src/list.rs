@@ -28,6 +28,29 @@ pub(crate) fn edge(left: char, right: char, width: usize, style: Style) -> Line<
     ))
 }
 
+/// A border row that names what the box holds: `╭─ Files ────╮`.
+///
+/// A box too narrow for its name is the plain edge, because a name that does not
+/// fit is worth less than an edge that is the box's own width.
+pub(crate) fn titled_edge(
+    left: char,
+    right: char,
+    width: usize,
+    title: &str,
+    style: Style,
+) -> Line<'static> {
+    // The corner, a rule cell, a space either side of the name, and at least one
+    // rule cell before the other corner.
+    let spent = cells(title) + 6;
+    if width < spent {
+        return edge(left, right, width, style);
+    }
+    Line::from(Span::styled(
+        format!("{left}─ {title} {}{right}", "─".repeat(width - spent + 1)),
+        style,
+    ))
+}
+
 /// One row: `left` against the edge, `right` against the other one.
 ///
 /// The selected row is marked by the fill and by a brighter left edge, and by

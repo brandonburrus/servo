@@ -30,6 +30,7 @@ use servo_agent_sdk::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
 
 use crate::app::{Action, App, Block};
 use crate::commands;
+use crate::editor::Edited;
 use crate::history::History;
 use crate::notice;
 use crate::surface::{Shared, Tty, terminal_error, tty};
@@ -262,9 +263,11 @@ impl Interactive {
         // it is drained before the first frame; what follows arrives live.
         let mut stream = session.subscribe(Some(0)).await?;
         let mut app = App::new(model, History::load());
-        if let Some(info) = &info {
-            app.opened(&info.cwd);
+        match &info {
+            Some(info) => app.opened(&info.cwd),
+            None => app.rooted(),
         }
+        app.protected = protected(&**session);
         app.commands = start.commands;
         app.transcript = start.transcript;
         app.submit_while_running = start.submit_while_running;
@@ -331,7 +334,17 @@ impl Interactive {
                 if shared.app().quit {
                     break;
                 }
-                if shared.app().status.busy() && monitor.watching.is_none() {
+                // A command the person ran is busy and is no turn: the session has
+                // no outcome to report for it, so watching for one would end the
+                // run as a turn that could not be reported on.
+                //
+                // Asked under one lock: the mutex is not reentrant, so a second
+                // `shared.app()` in the same condition would wait for the first.
+                let turn_running = {
+                    let app = shared.app();
+                    app.status.busy() && !app.person_running()
+                };
+                if turn_running && monitor.watching.is_none() {
                     monitor.watch(Arc::clone(session));
                 }
                 if monitor.watching.is_some() {
@@ -411,9 +424,53 @@ impl Interactive {
                                 // a send is: the answer says which dock the line
                                 // waits in, because a turn that had already decided
                                 // its last reply cannot take it.
-                                let delivery = session.steer(&line).await?;
+                                let wire = shared.app().wire(&line);
+                                let delivery = session.steer(&wire).await?;
                                 shared.app().delivered(line, &delivery);
                                 monitor.watch(Arc::clone(session));
+                                dirty = true;
+                            }
+                            Action::Edit => {
+                                let draft = shared.app().input.draft().text;
+                                match shared.edit(&draft).await {
+                                    Ok(Edited::Saved(text)) => shared.app().edited(text),
+                                    // The draft is as it was, and the person is told
+                                    // why, because the editor closing would otherwise
+                                    // look like the keypress did nothing.
+                                    Ok(Edited::Failed(why)) => shared
+                                        .app()
+                                        .warning(format!("{why}, so the line is as it was")),
+                                    Err((problem, hint)) => shared.app().report(problem, hint),
+                                }
+                                dirty = true;
+                            }
+                            Action::Shell(command) => {
+                                // Its block comes from the events the session commits
+                                // for it, and there is no turn to watch: the command
+                                // ending is what returns the surface to idle.
+                                //
+                                // Where the session belongs is settled first, as a
+                                // first prompt would: a command run in the checkout
+                                // the surface started in, before a first prompt moved
+                                // the session into a worktree, would leave its output
+                                // in a session the prompt is not sent to.
+                                let placed = match settle_placement(&shared, session, &*manager)
+                                    .await?
+                                {
+                                    Settled::Held(problem) => {
+                                        shared.app().unsent(format!("!{command}"), problem);
+                                        false
+                                    }
+                                    Settled::Moved(next) => {
+                                        stream = next;
+                                        monitor = Monitor::default();
+                                        true
+                                    }
+                                    Settled::Kept | Settled::AlreadyPlaced => true,
+                                };
+                                if placed && let Err(error) = session.run_shell(&command).await {
+                                    shared.app().report(error.to_string(), None);
+                                }
                                 dirty = true;
                             }
                             Action::Slash(line) => {
@@ -430,6 +487,9 @@ impl Interactive {
                                     // that was just put away.
                                     monitor = Monitor::default();
                                 }
+                                // A `/reload` can change what the sandbox protects, and a
+                                // mention is kept from what it protects.
+                                shared.app().protected = protected(&**session);
                                 // What the command asked to send goes to the session
                                 // now on screen, the way a typed line would, placement
                                 // included: a skill submitted as the first thing typed
@@ -484,7 +544,7 @@ impl Interactive {
                             }
                         },
                         Some(Input::Paste(text)) => {
-                            shared.app().input.insert(&text);
+                            shared.app().paste(&text);
                             dirty = true;
                         }
                         // The wheel moves the transcript, and only that: a click
@@ -770,7 +830,8 @@ async fn deliver(
     // a fresh app from a move has none of its own, so clearing them is a no-op.
     shared.app().clear_startup_warnings();
     shared.app().sent(line.clone());
-    session.send(&line).await?;
+    let wire = shared.app().wire(&line);
+    session.send(&wire).await?;
     Ok(moved.map_or(Delivered::Sent, Delivered::Moved))
 }
 
@@ -958,9 +1019,11 @@ async fn switch(
         .as_ref()
         .map(|info| info.cwd.clone())
         .or_else(|| next.cwd().map(|dir| dir.display().to_string()));
-    if let Some(cwd) = &cwd {
-        app.opened(cwd);
+    match &cwd {
+        Some(cwd) => app.opened(cwd),
+        None => app.rooted(),
     }
+    app.protected = protected(&*next);
     apply_presentation(&mut app, manager, cwd.as_deref());
     app.replay(drain(&mut stream), &[]);
     app.effort = next.reasoning().effort;
@@ -991,6 +1054,15 @@ async fn switch(
             .warning(format!("the previous session could not be closed: {error}"));
     }
     Ok(stream)
+}
+
+/// What the session's sandbox keeps from commands, which the surface keeps from
+/// a mention as well.
+fn protected(session: &dyn SessionHandle) -> Vec<std::path::PathBuf> {
+    session
+        .sandbox()
+        .map(|posture| posture.protected_paths)
+        .unwrap_or_default()
 }
 
 /// Apply the destination workspace's presentation settings to a switched session.

@@ -4,20 +4,22 @@ description: "Reference every keyboard shortcut in the Servo terminal interface.
 order: 40
 ---
 
-The terminal interface uses different keys depending on what has focus: the prompt, the transcript, the command completion list, or a picker. This page lists every built-in binding.
+The terminal interface uses different keys depending on what has focus: the prompt, the transcript, the completion list, or a picker. This page lists every built-in binding.
 
 ## Prompt
 
 | Key | Action |
 |---|---|
-| `Enter` | Submit the prompt. While a turn runs, steer the line into that turn, or queue it for the next one if `tui.submit_while_running` is `"queue"`. If the completion list is open, accept the selected command instead. |
-| `Ctrl+Enter` | Submit the prompt without accepting a selected command. While a turn runs, do the other of steering and queueing than `Enter` does. Only terminals that report the modifier can tell it from `Enter`. |
+| `Enter` | Submit the prompt. While a turn runs, steer the line into that turn, or queue it for the next one if `tui.submit_while_running` is `"queue"`. If the completion list is open, accept the selected row instead. A line you typed that starts with `!` runs as a shell command instead of reaching the model, and the status row says `Enter Run`. If a large paste is part of that command, the first `Enter` shows the paste in full and the second runs it. |
+| `Ctrl+Enter` | Submit the prompt without accepting a selected row. While a turn runs, do the other of steering and queueing than `Enter` does. Only terminals that report the modifier can tell it from `Enter`. |
 | `Alt+Enter` | The same alternate submit, for terminals that cannot send `Ctrl+Enter` (it arrives as a plain `Enter`). On macOS, `Option+Enter`. The status row names whichever key your terminal can send. |
 | `Shift+Enter` | Insert a newline. |
 | `Up` / `Down` | Move through earlier prompts when the cursor is on the first or last line; otherwise move between lines in the draft. |
 | `Left` / `Right` | Move the cursor one character. |
 | `Home` / `Ctrl+A` | Move to the start of the current line. |
-| `End` / `Ctrl+E` | Move to the end of the current line. |
+| `End` | Move to the end of the current line. |
+| `Ctrl+E` | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) and take what you save back into the prompt. Works between turns; while a turn runs it says so and does nothing. A failing editor leaves the prompt as it was. |
+| Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one dim `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question is up is dropped. |
 | `Backspace` | Delete the character before the cursor. |
 | `Delete` | Delete the character at the cursor. |
 | `Ctrl+W` | Delete the word before the cursor. |
@@ -37,18 +39,18 @@ The terminal interface uses different keys depending on what has focus: the prom
 | `Ctrl+End` | Follow the newest output again. |
 | `Ctrl+O` | Open or close the newest expandable command output, reasoning, or reply in view. |
 
-The mouse wheel scrolls the transcript by two rows per notch.
+The mouse wheel scrolls the transcript by two rows per notch. Servo has no click or drag actions. While it holds the mouse, most terminals still let you select text with `Shift` held (`Option` on some macOS terminals); `/copy` copies the last reply without selecting.
 
-## Command completion
+## Completion
 
-The completion list opens when the prompt starts with `/` and the command name is not complete yet.
+The completion list opens while the text under the cursor is naming something it can finish. A prompt that starts with `/` names a command or skill, and the list's top edge says `Commands and skills`. A typed `@` that begins a word, anywhere else in the prompt, names a file in the session's workspace, and the edge says `Files`. A prompt that starts with `!` is offered nothing, and neither is pasted text.
 
 | Key | Action |
 |---|---|
-| `Up` / `Down` | Move through matching commands. |
-| `Tab` | Complete the line with the selected command. |
-| `Enter` | Complete the line with the selected command. Press `Enter` again to run it. |
-| `Esc` | Close the list and keep the current line. |
+| `Up` / `Down` | Move through the matching rows. |
+| `Tab` | Take the selected row. A command becomes the line, with the space its arguments start after. A file replaces the mention with `@path` and a space (`@"my notes.txt"` when the path has whitespace). A directory goes on into it as `@src/`, with no space, and the list opens again on what is inside. |
+| `Enter` | Take the selected row, as `Tab` does. Press `Enter` again to run a command or send the line. A file you spelled out in full closes the list, so `Enter` sends the line. |
+| `Esc` | Close the list and keep the current line. Editing the line opens it again. |
 
 ## Picker
 

@@ -1,0 +1,24 @@
+---
+source: plugins/tui/src/view.rs
+expression: drawn
+---
+~/src/servo ⤷ agents/tui-visual-design
+
+ $ ls                                     ✓ 1.4s
+   src
+   Cargo.toml
+   README.md
+
+
+
+
+
+
+
+
+
+╭──────────────────────────────────────────────╮
+│ run the tests                              → │
+╰──────────────────────────────────────────────╯
+
+claude-sonnet-5                    Ctrl+O Expand

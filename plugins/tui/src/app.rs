@@ -21,8 +21,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::compose::ComposingCall;
+use crate::files::Index;
 use crate::history::History;
-use crate::input::Input;
+use crate::input::{Draft, Input};
+use crate::mention::{self, Mentioned};
 use crate::menu::{Candidate, Menu};
 use servo_agent_sdk::palette::Palette;
 
@@ -119,6 +121,9 @@ pub(crate) enum Block {
         /// the alert tone on its `◆`, so the mark cannot promise success over the
         /// failure printed under it.
         ran: bool,
+        /// The files the line named with `@`, which went to the model beside it and
+        /// which the reader gets one row each of instead of their text.
+        files: Vec<Mentioned>,
         /// The files the message carried, in the order it was sent. A line the
         /// surface typed itself carries none.
         attachments: Vec<Attachment>,
@@ -216,6 +221,12 @@ pub(crate) struct Tool {
     /// call once it is over, and a reader watching one wants the number moving now
     /// rather than the word `running` in the place the time goes.
     pub(crate) started: Option<Instant>,
+    /// Whether the person ran it with `!`, rather than the model asking for it.
+    ///
+    /// Such a command is headed by itself and shows its output, because both are
+    /// what the person asked for, and it is never folded into a summary of the
+    /// model's work.
+    pub(crate) person: bool,
 }
 
 /// How a command ended.
@@ -232,6 +243,22 @@ pub(crate) enum ToolState {
 }
 
 impl Tool {
+    /// Whether the block draws the command under its description. A command the
+    /// person ran is its own description, so a second row would say it twice.
+    pub(crate) fn shows_command(&self, commands: CommandLevel) -> bool {
+        !self.person && (self.expanded || commands != CommandLevel::Description)
+    }
+
+    /// Whether the block draws what the command printed. Output is what a reader
+    /// opts into, except when there is something to answer for — a failure's
+    /// output is the failure — and what a person ran is what they came to see.
+    pub(crate) fn shows_output(&self, commands: CommandLevel) -> bool {
+        self.expanded
+            || self.person
+            || matches!(self.state, ToolState::Failed)
+            || commands == CommandLevel::Output
+    }
+
     /// The skill this command loaded, when loading one is all it did.
     ///
     /// The model loads a skill by running `skill load <name>`, and what that
@@ -251,6 +278,51 @@ impl Tool {
         };
         is_skill_name(name).then_some(name)
     }
+}
+
+/// Whether `sent`, the words of a message as the session committed it, is `line`, the
+/// words that were typed.
+///
+/// The session redacts what it is sent before it commits it, so a line with a
+/// secret in it comes back with each one written `[redacted]` and the count the host
+/// appends after the words. The line is what the person wrote and the message is
+/// what the session kept, and a warning about the first belongs under the second.
+fn accepted(line: &str, sent: &str) -> bool {
+    if line == sent {
+        return true;
+    }
+    let sent = match sent.rsplit_once("\n[redacted ") {
+        Some((words, count))
+            if count
+                .strip_suffix(" secret(s)]")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) =>
+        {
+            words
+        }
+        _ => sent,
+    };
+    let mut pieces = sent.split("[redacted]");
+    let first = pieces.next().unwrap_or_default();
+    let Some(mut rest) = line.strip_prefix(first) else {
+        return false;
+    };
+    let pieces: Vec<&str> = pieces.collect();
+    let Some((last, middle)) = pieces.split_last() else {
+        return rest.is_empty();
+    };
+    // Each secret was at least a character, and the words between two of them are
+    // found where the first one ends.
+    for piece in middle {
+        let Some(skip) = rest.chars().next().map(char::len_utf8) else {
+            return false;
+        };
+        let Some(at) = rest[skip..].find(piece) else {
+            return false;
+        };
+        rest = &rest[skip + at + piece.len()..];
+    }
+    rest.strip_suffix(last)
+        .is_some_and(|secret| !secret.is_empty())
 }
 
 /// The skill a user turn loads, when the turn is one a slash command sent.
@@ -359,10 +431,13 @@ pub(crate) fn groupable(block: &Block) -> bool {
         Block::Reply {
             text, reasoning, ..
         } => text.trim().is_empty() && !reasoning.trim().is_empty(),
-        Block::Tool(tool) => matches!(
-            tool.state,
-            ToolState::Composing | ToolState::Running | ToolState::Ok
-        ),
+        Block::Tool(tool) => {
+            !tool.person
+                && matches!(
+                    tool.state,
+                    ToolState::Composing | ToolState::Running | ToolState::Ok
+                )
+        }
         Block::Skill { .. } => true,
         _ => false,
     }
@@ -596,6 +671,10 @@ pub(crate) enum Action {
     Steer(String),
     /// Run this `/name` line here rather than sending it.
     Slash(String),
+    /// Run this command for the person, without a turn: what follows a typed `!`.
+    Shell(String),
+    /// Write the line in the person's own editor.
+    Edit,
     /// Stop the turn that is running.
     Interrupt,
     /// Leave.
@@ -615,6 +694,10 @@ const GRANT_ITEMS: usize = 3;
 
 /// The most characters of the command the box shows.
 const COMMAND_CELLS: usize = 100;
+
+/// How old what was read of the workspace may be before a mention that opens reads
+/// it again. A file made a moment ago is offered by the next mention after this.
+const FILES_FRESH: Duration = Duration::from_secs(5);
 
 /// How long a box stands before `Enter` answers it. It arrives when the command
 /// says, not the reader, so a key already on its way must not approve anything.
@@ -834,23 +917,47 @@ pub(crate) struct App {
     pub(crate) expanded_group: Option<usize>,
     /// The commands a line can name, as the completion list offers them.
     pub(crate) candidates: Vec<Candidate>,
+    /// The files a mention can name, as the completion list offers them.
+    pub(crate) files: Index,
+    /// What the sandbox keeps from commands, which a mention is kept from too.
+    pub(crate) protected: Vec<PathBuf>,
+    /// The files the line just handed to the frontend named, to follow it to the
+    /// session: set by [`App::submit`] and taken by [`App::wire`] in the same pass.
+    attached: Option<String>,
+    /// What to say about the mentions of a line that were sent as typed, by the line
+    /// they were typed in, once that line shows in the transcript: a line that
+    /// queues behind a turn shows later, and another may be sent before it does.
+    mention_notes: Vec<(String, Vec<String>)>,
+    /// The draft a walk through the history was begun from, with what was pasted
+    /// into it, for the walk back to it.
+    unsent: Option<Draft>,
+    /// The command the person ran with `!` that has not finished, if one has not.
+    person: Option<CallId>,
+    /// The directory the session runs in, which is where mentions are read from.
+    /// Empty until the session says, and while it is nothing is scanned.
+    pub(crate) workspace: PathBuf,
+    /// A scan of the workspace that has not finished, and when the last one did.
+    scan: Option<crate::files::Slot>,
+    scanned: Option<Instant>,
     /// The row the completion list is on, the first row it shows, and the edit of
-    /// the line the two were made on.
+    /// the line the two were made on and where in it the list is for.
     ///
     /// The rows themselves are read from the line every time the list is asked
     /// for, so what the field says and what the list offers cannot disagree. Where
     /// the pick is does belong to the field, because keys moved it; an edit is a
-    /// different line, and a different line opens at its own top.
-    walk: Option<(u64, usize, usize)>,
-    /// The edit of the line that escape closed the list on, while that line is
-    /// still the one in the field.
+    /// different line, and a different line opens at its own top. So does another
+    /// mention in the same line, which the cursor can move to without an edit.
+    walk: Option<(u64, usize, usize, usize)>,
+    /// The edit of the line that escape closed the list on, and where in the line
+    /// it was, while that line is still the one in the field.
     ///
     /// Closing the list is how a reader keeps the rows for the transcript while
     /// the command they want is spelled out, and it is closed for that spelling
     /// only: the next edit is another line, and the list opens on it again. Being
     /// an edit rather than a flag is what makes that true of a paste, a history
-    /// walk and a deletion alike, without any of them knowing about the list.
-    closed: Option<u64>,
+    /// walk and a deletion alike, without any of them knowing about the list. It is
+    /// closed for the one mention it was closed on, so the next one still offers.
+    closed: Option<(u64, usize)>,
     /// The list a command is asking the person to choose from, while it waits.
     pub(crate) picker: Option<crate::picker::Picker>,
     /// The question blocking the session from opening, while the surface waits.
@@ -945,6 +1052,15 @@ impl App {
             transcript: TranscriptVerbosity::default(),
             expanded_group: None,
             candidates: Vec::new(),
+            files: Index::default(),
+            protected: Vec::new(),
+            person: None,
+            attached: None,
+            mention_notes: Vec::new(),
+            unsent: None,
+            workspace: PathBuf::new(),
+            scan: None,
+            scanned: None,
             walk: None,
             closed: None,
             picker: None,
@@ -1004,6 +1120,63 @@ impl App {
         self.cwd = shorten(path);
         self.branch = branch_at(path);
         self.checkout = Some(path.to_path_buf());
+        // Another workspace has other files: what was read of the last one is not
+        // offered in this one while the scan of it runs.
+        if self.workspace != path {
+            self.workspace = path.to_path_buf();
+            self.files = Index::default();
+            self.scan = None;
+            self.scanned = None;
+        }
+    }
+
+    /// Take the directory the surface was started in for the workspace, for a
+    /// session that has not committed anything to say where it runs: it runs
+    /// where the surface was started, which is also what the title row shows.
+    pub(crate) fn rooted(&mut self) {
+        if self.workspace.as_os_str().is_empty() {
+            self.workspace = std::env::current_dir().unwrap_or_default();
+        }
+    }
+
+    /// Take the scan of the workspace if it has finished.
+    ///
+    /// Whether anything changed is whether the surface has a list on screen that
+    /// should be drawn again, which is only ever a list that was waiting.
+    fn collect_files(&mut self) -> bool {
+        let Some(slot) = &self.scan else {
+            return false;
+        };
+        let Some(index) = slot.lock().ok().and_then(|mut held| held.take()) else {
+            return false;
+        };
+        self.files = index;
+        self.scan = None;
+        self.scanned = Some(Instant::now());
+        true
+    }
+
+    /// Start reading the workspace when a mention is open and what was read is
+    /// missing or old.
+    ///
+    /// Reading is on its own thread and the old answer is offered until the new one
+    /// lands. It starts on a mention rather than on a session, so a session that
+    /// never names a file never walks one.
+    fn refresh_files(&mut self) {
+        if self.scan.is_some() || self.workspace.as_os_str().is_empty() {
+            return;
+        }
+        let text = self.input.text();
+        let open = !text.starts_with(['/', '!'])
+            && crate::menu::mention_at(text, self.input.cursor())
+                .is_some_and(|mention| self.input.typed_at(mention.range.start));
+        if !open || self.scanned.is_some_and(|at| at.elapsed() < FILES_FRESH) {
+            return;
+        }
+        if self.files.is_empty() {
+            self.files = Index::scanning();
+        }
+        self.scan = Some(crate::files::scan_in_background(self.workspace.clone()));
     }
 
     /// Read the title row's branch again, from `dir` when the session can name
@@ -1024,6 +1197,7 @@ impl App {
     /// that turns every 120ms is as fast as a person reads a spinner, and a block
     /// built twice as often as it changes is a block built for nothing.
     pub(crate) fn spin(&mut self) {
+        self.collect_files();
         self.clock();
         if !self.status.busy() {
             return;
@@ -1136,6 +1310,28 @@ impl App {
     /// the turn is doing cannot drift apart.
     fn set_status(&mut self, status: Status) {
         self.status = status;
+    }
+
+    /// Whether a command the person ran with `!` is running, which is busy without
+    /// a turn behind it.
+    pub(crate) fn person_running(&self) -> bool {
+        self.person.is_some()
+    }
+
+    /// What the surface is doing once a command is over.
+    ///
+    /// A command the model asked for leaves the turn waiting on the model. One the
+    /// person ran has no turn behind it: the surface is idle again, unless a line
+    /// typed while it ran is waiting to become the turn that starts next.
+    fn after_command(&mut self, person: bool) {
+        if person {
+            self.person = None;
+        }
+        self.status = match (person, self.queued.is_empty()) {
+            (false, _) => Status::Working,
+            (true, true) => Status::Idle,
+            (true, false) => Status::Thinking,
+        };
     }
 
     /// Say that the transcript changed from `from` on.
@@ -1335,7 +1531,65 @@ impl App {
     }
 
     fn event(&mut self, event: Event) -> bool {
-        match event.payload {
+        // A command the person ran with `!` is the same block as one the model ran,
+        // told by `person`: it starts, prints and finishes the same way, so it is
+        // folded as the one it is a copy of rather than by a second set of arms.
+        let (payload, person) = match event.payload {
+            EventPayload::ShellStarted {
+                shell_id,
+                command,
+                timeout_s,
+            } => (
+                EventPayload::ToolStarted {
+                    call_id: shell_id,
+                    description: command.clone(),
+                    command,
+                    timeout_s,
+                    shell: None,
+                },
+                true,
+            ),
+            EventPayload::ShellOutput { shell_id, data } => (
+                EventPayload::ToolOutput {
+                    call_id: shell_id,
+                    data,
+                },
+                true,
+            ),
+            EventPayload::ShellFinished {
+                shell_id,
+                exit_code,
+                signal,
+                timed_out,
+                interrupted,
+                duration_ms,
+                output_inline,
+                output_path,
+                output_bytes,
+                output_lines,
+                binary,
+                ..
+            } => (
+                EventPayload::ToolFinished {
+                    call_id: shell_id,
+                    exit_code,
+                    signal,
+                    timed_out,
+                    interrupted,
+                    shell_reset: false,
+                    cwd: None,
+                    duration_ms,
+                    output_inline,
+                    output_path,
+                    output_bytes,
+                    output_lines,
+                    binary,
+                },
+                true,
+            ),
+            other => (other, false),
+        };
+        match payload {
             // A resume restates the model it is running with, and only when this
             // run's differs from the one the log recorded — that is what `-m` on a
             // resume does. Absent, the one already shown is right.
@@ -1388,21 +1642,36 @@ impl App {
                     .join(" ");
                 let attachments: Vec<Attachment> =
                     content.iter().filter_map(Attachment::of).collect();
+                let (typed, files) = match mention::split(&text) {
+                    Some((typed, files)) => (typed.into_owned(), files),
+                    None => (text.clone(), Vec::new()),
+                };
                 if steered {
-                    self.committed_steer(&text);
+                    self.committed_steer(&typed);
                 }
                 if let Some(name) = skill_turn(&text) {
                     self.push_block(Block::Skill {
                         name: name.to_owned(),
                     });
-                } else if !text.trim().is_empty() || !attachments.is_empty() {
+                } else if !typed.trim().is_empty() || !attachments.is_empty() {
                     // A message of files alone is still a turn: dropping it
                     // would leave the reply that answers it with nothing above.
+                    // What was said about the line goes under the line it is about.
+                    let notes = self
+                        .mention_notes
+                        .iter()
+                        .position(|(line, _)| accepted(line, &typed))
+                        .map(|at| self.mention_notes.remove(at).1)
+                        .unwrap_or_default();
                     self.push_block(Block::User {
-                        text,
+                        text: typed,
                         ran: true,
+                        files,
                         attachments,
                     });
+                    for note in notes {
+                        self.warning(note);
+                    }
                 }
                 self.reply = None;
                 true
@@ -1539,6 +1808,9 @@ impl App {
                 // composed into it running, in the place the reader watched it fill
                 // in. A call that arrives with nothing composed — a replay, or a
                 // provider that sent no fragments — opens its own row.
+                if person {
+                    self.person = Some(call_id.clone());
+                }
                 let tool = Tool {
                     call_id,
                     description,
@@ -1555,9 +1827,12 @@ impl App {
                     output_path: None,
                     output_whole: true,
                     binary: false,
-                    expanded: false,
+                    // What a person ran is what they asked to see, so it opens
+                    // with its output showing rather than behind a key.
+                    expanded: person,
                     phase: 0,
                     started: Some(Instant::now()),
+                    person,
                 };
                 match self.started_call(&tool.call_id) {
                     Some(at) => {
@@ -1566,7 +1841,9 @@ impl App {
                     }
                     None => self.push_block(Block::Tool(tool)),
                 }
-                self.finish_reply();
+                if !person {
+                    self.finish_reply();
+                }
                 true
             }
             EventPayload::ToolOutput { call_id, data } => {
@@ -1617,7 +1894,7 @@ impl App {
                             hint: None,
                         });
                     }
-                    self.set_status(Status::Working);
+                    self.after_command(person);
                     return true;
                 }
                 let Some(at) = self.tool(&call_id) else {
@@ -1628,7 +1905,12 @@ impl App {
                 };
                 tool.exit = exit_code;
                 tool.duration_ms = Some(duration_ms);
-                tool.output_path = output_path;
+                // The person's own command is drawn open from the first row, and what it
+                // printed was redacted on the way here: the capture on disk is the
+                // output as it was, so a block that read it back would show what the
+                // redaction had held out. Its inline text is the whole of what is
+                // drawn, and the capture stays for whoever opens it by name.
+                tool.output_path = if person { None } else { output_path };
                 tool.output_bytes = Some(output_bytes);
                 tool.output_lines = Some(output_lines);
                 tool.binary = binary;
@@ -1686,7 +1968,7 @@ impl App {
                 // even if the next response is slow to arrive. The turn's clock is
                 // the one that counts that wait; a reply's is the thought it spent,
                 // and is opened by the thought itself.
-                self.set_status(Status::Working);
+                self.after_command(person);
                 let from = group_start_at(&self.blocks, self.transcript, at);
                 self.mark(from);
                 true
@@ -1968,6 +2250,7 @@ impl App {
                     expanded: false,
                     phase: 0,
                     started: None,
+                    person: false,
                 }));
                 self.mark(self.blocks.len());
                 true
@@ -2145,6 +2428,73 @@ impl App {
         Some(at)
     }
 
+    /// What a line that opens with `!` asks for: its words, run as a command.
+    ///
+    /// Only a `!` that was typed counts, and a space before it makes the line the
+    /// model's, which is how a line that really begins with one is sent. A command
+    /// runs between turns: the session is working for the model, or waiting for
+    /// it, and one command at a time is what it can run, so a line that cannot go
+    /// yet stays where it was typed.
+    ///
+    /// A command that has text behind a placeholder in it is not run on the Enter
+    /// that would have sent it: the line comes back with the text in full, so what
+    /// runs is what was read. Text pasted from a page is not always the text the page
+    /// showed, and a command is the one place that matters.
+    fn shell(&mut self, line: String, hides: bool) -> Action {
+        if hides {
+            self.warning(
+                "A pasted block is part of this command, so it is shown in full: read it, then press Enter to run it",
+            );
+            self.input.replace(line);
+            return Action::None;
+        }
+        let command = line.strip_prefix('!').unwrap_or(&line).trim();
+        if command.is_empty() {
+            self.report(
+                "there is no command after the `!`",
+                Some("type the command after it, as in `!ls`".to_owned()),
+            );
+            return Action::None;
+        }
+        if self.status.busy() {
+            self.warning("A turn is running: `!` runs a command between turns, once it has ended");
+            self.input.replace(line);
+            return Action::None;
+        }
+        let command = command.to_owned();
+        self.history.push(&line).ok();
+        Action::Shell(command)
+    }
+
+    /// Open the line in an editor, between turns.
+    ///
+    /// The editor shares the surface's process group, so a turn that is running
+    /// would be sent the Ctrl+C the person types into it.
+    fn edit(&mut self) -> Action {
+        if self.status.busy() {
+            self.warning("A turn is running: the editor opens between turns, once it has ended");
+            return Action::None;
+        }
+        Action::Edit
+    }
+
+    /// What the editor left in the line: the draft, from where it was.
+    pub(crate) fn edited(&mut self, text: String) {
+        self.input.replace(text);
+        self.history.reset();
+    }
+
+    /// Paste into the field.
+    ///
+    /// While the approval box is up it takes the field's place and its keys, and a
+    /// paste is not an answer to it: it is dropped as the typing it stands for is,
+    /// rather than landing in a field nobody can see.
+    pub(crate) fn paste(&mut self, text: &str) {
+        if self.approval.is_none() {
+            self.input.paste(text);
+        }
+    }
+
     /// Turn what is in the field into the next action, leaving the field empty.
     ///
     /// `alternate` is the key that does the other thing than the setting says. It
@@ -2154,11 +2504,27 @@ impl App {
         if self.input.is_empty() {
             return Action::None;
         }
-        let line = self.input.take();
+        let hides = !self.input.held().is_empty();
+        let draft = self.input.take_draft();
         // A line that opens with a slash is the surface's, not the model's:
-        // it runs here, and the session never hears about it.
-        if line.starts_with('/') {
-            return Action::Slash(line);
+        // it runs here, and the session never hears about it. A slash that was
+        // pasted is not a command the person typed: a path pasted into the field is
+        // text for the model, not a command that does not exist.
+        let typed = draft.typed_at(0);
+        if typed && draft.text.starts_with('/') {
+            return Action::Slash(draft.text);
+        }
+        if typed && draft.text.starts_with('!') {
+            return self.shell(draft.text, hides);
+        }
+        // The files the line names are read now, while the person is looking, and
+        // follow the line to the session. The line itself stays as typed: it is
+        // what the history keeps and what the docks show.
+        let named = mention::attach(&draft, &self.workspace, &self.protected);
+        self.attached = (!named.suffix.is_empty()).then_some(named.suffix);
+        let line = draft.text;
+        if !named.warnings.is_empty() {
+            self.mention_notes.push((line.clone(), named.warnings));
         }
         let mode = match alternate {
             true => self.submit_while_running.inverse(),
@@ -2167,6 +2533,15 @@ impl App {
         match self.status.busy() && mode == SubmitWhileRunning::Steer {
             true => Action::Steer(line),
             false => Action::Send(line),
+        }
+    }
+
+    /// What goes to the session for `line`, the line the surface just handed to
+    /// the frontend: the line, and after it the files it named.
+    pub(crate) fn wire(&mut self, line: &str) -> String {
+        match self.attached.take() {
+            Some(files) => format!("{line}{files}"),
+            None => line.to_owned(),
         }
     }
 
@@ -2294,6 +2669,13 @@ impl App {
             // green diamond the failure just took away.
             self.mark(at);
         }
+        self.report(problem, hint);
+    }
+
+    /// A failure no turn of the person's is to blame for: a key that could do
+    /// nothing, a command that could not be started. It is drawn as every failure
+    /// is, and the turn above it keeps the mark it earned.
+    pub(crate) fn report(&mut self, problem: impl Into<String>, hint: Option<String>) {
         self.push_block(Block::Failure {
             problem: problem.into(),
             hint,
@@ -2307,6 +2689,9 @@ impl App {
     /// is marked with it: the prompt never became a turn, and the last line that
     /// did run is not the one that failed.
     pub(crate) fn unsent(&mut self, line: String, problem: impl Into<String>) {
+        // What was said about the line goes back with it: the next Enter reads it
+        // again and says it again, and a note left behind would be said twice.
+        self.mention_notes.retain(|(noted, _)| *noted != line);
         self.push_block(Block::Failure {
             problem: problem.into(),
             hint: None,
@@ -2341,6 +2726,7 @@ impl App {
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,
+            files: Vec::new(),
             attachments: Vec::new(),
         });
     }
@@ -2416,7 +2802,9 @@ impl App {
         self.track_modifiers(&key);
         // Typing, moving the cursor, and paging change no block, so the transcript
         // the view keeps stays good: only the handlers that change one say so.
-        self.handle(key)
+        let action = self.handle(key);
+        self.refresh_files();
+        action
     }
 
     /// Whether Ctrl or Alt is down: the keys that turn `Enter` into the alternate
@@ -2519,14 +2907,28 @@ impl App {
     /// it here means the rows on the screen are the rows for the text on the
     /// screen, whichever path put the text there.
     pub(crate) fn list(&self) -> Option<Menu> {
-        if self.closed == Some(self.input.edits()) {
+        let menu = Menu::of(
+            &self.candidates,
+            &self.files,
+            self.input.text(),
+            self.input.cursor(),
+        )?;
+        // A word read from the text can run into a placeholder, which is one
+        // character: what a row replaces stops at its edge.
+        let mut menu = menu;
+        menu.range = self.input.outside(menu.range.clone());
+        let anchor = menu.range.start;
+        // A pasted slash or `@` names nothing: it is text, and offers nothing.
+        if !self.input.typed_at(anchor) || self.closed == Some((self.input.edits(), anchor)) {
             return None;
         }
         let (picked, first) = match self.walk {
-            Some((at, picked, first)) if at == self.input.edits() => (picked, first),
+            Some((at, from, picked, first)) if at == self.input.edits() && from == anchor => {
+                (picked, first)
+            }
             _ => (0, 0),
         };
-        Menu::of(&self.candidates, self.input.text()).map(|menu| menu.at(picked, first))
+        Some(menu.at(picked, first))
     }
 
     /// Move the list's pick one row, keeping the window around it.
@@ -2539,14 +2941,22 @@ impl App {
             first: menu.first,
         };
         window.step(menu.rows.len(), menu.height(), down);
-        self.walk = Some((self.input.edits(), window.picked, window.first));
+        self.walk = Some((
+            self.input.edits(),
+            menu.range.start,
+            window.picked,
+            window.first,
+        ));
     }
 
-    /// Take the row the list has picked, which is the name and the space its
-    /// arguments start after.
+    /// Take the row the list has picked: a command's name and the space its
+    /// arguments start after, or a path put where the mention was.
     fn complete(&mut self) {
-        if let Some(line) = self.list().as_ref().and_then(Menu::completed) {
-            self.input.replace(line);
+        let done = self
+            .list()
+            .and_then(|menu| menu.completed(self.input.text()));
+        if let Some(done) = done {
+            self.input.replace_range(done.range, &done.text);
         }
     }
 
@@ -2577,7 +2987,9 @@ impl App {
                 Action::None
             }
             KeyCode::Esc if open => {
-                self.closed = Some(self.input.edits());
+                self.closed = self
+                    .list()
+                    .map(|menu| (self.input.edits(), menu.range.start));
                 Action::None
             }
             // Only an unmodified `Enter` takes a row. `Shift+Enter` and
@@ -2601,10 +3013,9 @@ impl App {
                 self.input.line_start();
                 Action::None
             }
-            KeyCode::Char('e') if ctrl => {
-                self.input.line_end();
-                Action::None
-            }
+            // The editor is the key `End` is not: the end of a line has `End`, and
+            // writing a long prompt somewhere with room is what this key is for.
+            KeyCode::Char('e') if ctrl => self.edit(),
             // A hand on the vim keys pages the transcript the same way the hand
             // on the arrows does: `ctrl-f` and `ctrl-b` are a screen and
             // `ctrl-d` and `ctrl-u` are half of one. `ctrl-u` emptied the field
@@ -2696,14 +3107,30 @@ impl App {
                 Action::None
             }
             KeyCode::Up if self.input.on_first_line() => {
-                if let Some(previous) = self.history.previous(self.input.text()) {
+                // The draft is kept whole, so coming back to it brings back what a
+                // placeholder stood for rather than the placeholder's label.
+                let starting = !self.history.walking();
+                let draft = self.input.draft();
+                if let Some(previous) = self.history.previous(&draft.text) {
+                    if starting {
+                        self.unsent = Some(draft);
+                    }
                     self.input.replace(previous);
                 }
                 Action::None
             }
             KeyCode::Down if self.input.on_last_line() => {
                 if let Some(next) = self.history.next() {
-                    self.input.replace(next);
+                    // Back at the draft the walk began from: it returns with what was
+                    // pasted into it still marked as pasted, because text that was
+                    // not typed is not a command or a mention for walking away from
+                    // it. A prompt recalled from the history is plain text.
+                    match self.unsent.take() {
+                        Some(draft) if !self.history.walking() && draft.text == next => {
+                            self.input.restore(draft);
+                        }
+                        _ => self.input.replace(next),
+                    }
                 }
                 Action::None
             }
@@ -4221,7 +4648,7 @@ mod tests {
     fn a_failure_marks_the_turn_it_followed_as_stale() {
         let mut app = app();
         app.slashed("/model");
-        app.slashed("/clear");
+        app.slashed("/nonesuch");
         let band = app.blocks.len() - 1;
         // Everything drawn, as it is after a frame at rest.
         app.settle(crate::view::Settled {
@@ -4237,7 +4664,7 @@ mod tests {
         });
         assert_eq!(app.dirty, app.blocks.len(), "nothing is left to build");
 
-        app.failed("there is no `/clear`", None);
+        app.failed("there is no `/nonesuch`", None);
         assert!(
             app.dirty <= band,
             "the band at {band} keeps stale lines: the cache starts at {}",
@@ -4249,9 +4676,9 @@ mod tests {
     fn a_failure_marks_the_turn_it_followed_as_one_that_did_not_run() {
         let mut app = app();
         app.slashed("/model");
-        app.slashed("/clear");
+        app.slashed("/nonesuch");
         app.failed(
-            "there is no `/clear`",
+            "there is no `/nonesuch`",
             Some("/help lists what this build has".to_owned()),
         );
         let turns: Vec<bool> = app
@@ -4267,7 +4694,7 @@ mod tests {
             matches!(
                 app.blocks.last(),
                 Some(Block::Failure { problem, hint: Some(hint) })
-                    if problem == "there is no `/clear`"
+                    if problem == "there is no `/nonesuch`"
                         && hint == "/help lists what this build has"
             ),
             "the problem and the next step are one block"
@@ -5912,6 +6339,7 @@ last line\n",
                 name: (*name).to_owned(),
                 summary: String::new(),
                 aliases: Vec::new(),
+                ..Candidate::default()
             })
             .collect();
         app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
@@ -5964,6 +6392,7 @@ last line\n",
                 name: (*name).to_owned(),
                 summary: String::new(),
                 aliases: Vec::new(),
+                ..Candidate::default()
             })
             .collect();
         app.settle(crate::view::Settled {
@@ -6009,11 +6438,13 @@ last line\n",
                 name: "quit".to_owned(),
                 summary: String::new(),
                 aliases: vec!["exit".to_owned()],
+                ..Candidate::default()
             },
             Candidate {
                 name: "model".to_owned(),
                 summary: String::new(),
                 aliases: Vec::new(),
+                ..Candidate::default()
             },
             // A longer name that the first row also matches: the row order must
             // not decide what `Enter` does with `/model`.
@@ -6021,6 +6452,7 @@ last line\n",
                 name: "model-set".to_owned(),
                 summary: String::new(),
                 aliases: Vec::new(),
+                ..Candidate::default()
             },
         ];
         for ch in ['/', 'e', 'x', 'i', 't'] {
@@ -6046,6 +6478,7 @@ last line\n",
             name: "help".to_owned(),
             summary: String::new(),
             aliases: Vec::new(),
+            ..Candidate::default()
         }];
         for ch in ['/', 'h', 'e'] {
             app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
@@ -6095,6 +6528,7 @@ last line\n",
                 name: (*name).to_owned(),
                 summary: String::new(),
                 aliases: Vec::new(),
+                ..Candidate::default()
             })
             .collect();
         app
@@ -6123,6 +6557,847 @@ last line\n",
         app.picker = None;
         chars(&mut app, "/q");
         assert_eq!(named(&app).as_deref(), Some(&["quit".to_owned()][..]));
+    }
+
+    /// A slash that was pasted is the model's text, and a slash that was typed
+    /// is the surface's: a path pasted into the field used to be refused as a
+    /// command that does not exist.
+    #[test]
+    fn a_pasted_slash_is_text_for_the_model_and_a_typed_one_is_a_command() {
+        let mut app = commands();
+        app.paste("/Users/me/project/src/main.rs");
+        assert_eq!(named(&app), None, "a pasted slash opens no list");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send("/Users/me/project/src/main.rs".to_owned())
+        );
+
+        chars(&mut app, "/he");
+        assert!(named(&app).is_some(), "a typed one still does");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::None,
+            "and Enter finishes the name first"
+        );
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Slash("/help ".to_owned())
+        );
+
+        // Pasting after typing a slash does not make the pasted words a command's
+        // arguments by sneaking past the check, and the line is still typed.
+        chars(&mut app, "/model ");
+        app.paste("some/model");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Slash("/model some/model".to_owned())
+        );
+    }
+
+    /// A paste lands in the field, and a large one is sent whole although the
+    /// field shows a placeholder for it.
+    #[test]
+    fn a_large_paste_is_sent_whole_behind_its_placeholder() {
+        let mut app = app();
+        chars(&mut app, "review ");
+        let pasted = (1..=30)
+            .map(|n| format!("row {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.paste(&pasted);
+        assert_eq!(app.input.text(), "review [Pasted 30 lines]");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send(format!("review {pasted}"))
+        );
+        assert!(app.input.is_empty());
+    }
+
+    /// Walking the history away from a draft and back must give the draft back
+    /// whole, not the label that stood for part of it.
+    #[test]
+    fn a_draft_with_a_placeholder_survives_a_walk_through_the_history() {
+        let mut app = app();
+        app.history.push("earlier").ok();
+        let pasted = (1..=12)
+            .map(|n| format!("row {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.paste(&pasted);
+        // The history walks from the first line of the field.
+        app.input.line_start();
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.input.text(), "earlier");
+        key(&mut app, KeyCode::Down);
+        assert_eq!(
+            app.input.text(),
+            pasted,
+            "the text, not `[Pasted 12 lines]`"
+        );
+    }
+
+    /// While the approval box stands in the field's place a paste has nowhere to
+    /// go, and is dropped rather than landing in a field nobody can see.
+    #[test]
+    fn a_paste_while_the_approval_box_is_up_is_dropped() {
+        let mut app = app();
+        app.apply(asked(narrow()));
+        app.paste("rm -rf /");
+        assert!(app.input.is_empty());
+        read(&mut app);
+        pressed(&mut app, KeyCode::Down);
+        pressed(&mut app, KeyCode::Down);
+        pressed(&mut app, KeyCode::Enter);
+        assert!(app.approval.is_none());
+        app.paste("after");
+        assert_eq!(app.input.text(), "after", "and the field takes it again");
+    }
+
+    fn mentions() -> App {
+        let mut app = app();
+        app.files = crate::files::Index::new(
+            [
+                ("README.md", false),
+                ("src", true),
+                ("src/main.rs", false),
+                ("src/menu.rs", false),
+            ]
+            .map(|(path, dir)| (path.to_owned(), dir)),
+        );
+        app
+    }
+
+    /// An `@` anywhere in the line opens the files, a directory is walked into
+    /// with the same key that finishes a file, and a finished file closes the list.
+    #[test]
+    fn a_mention_opens_the_files_and_tab_walks_into_a_directory() {
+        let mut app = mentions();
+        chars(&mut app, "read @sr");
+        assert_eq!(
+            app.list().map(|menu| menu.source),
+            Some(crate::menu::Source::Files)
+        );
+        assert_eq!(
+            named(&app).as_deref(),
+            Some(
+                &[
+                    "src/".to_owned(),
+                    "src/main.rs".to_owned(),
+                    "src/menu.rs".to_owned()
+                ][..]
+            ),
+            "the directory first: it is the shallowest path that begins with what was typed"
+        );
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.input.text(), "read @src/");
+        assert_eq!(
+            named(&app).as_deref(),
+            Some(&["src/main.rs".to_owned(), "src/menu.rs".to_owned()][..]),
+            "inside the directory it is the list that goes on"
+        );
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.input.text(), "read @src/menu.rs ");
+        assert!(
+            app.list().is_none(),
+            "a finished file has nothing left to offer"
+        );
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send("read @src/menu.rs ".to_owned()),
+            "and Enter sends the line"
+        );
+    }
+
+    /// The cursor decides which mention the list is for, with no edit to say so, and
+    /// Escape closes the list for the one it was on.
+    #[test]
+    fn the_list_follows_the_cursor_between_mentions() {
+        let mut app = mentions();
+        chars(&mut app, "see @sr and @RE");
+        assert_eq!(named(&app).as_deref(), Some(&["README.md".to_owned()][..]));
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(named(&app), None, "closed on the mention it was on");
+        for _ in 0..8 {
+            key(&mut app, KeyCode::Left);
+        }
+        assert_eq!(
+            named(&app).map(|rows| rows.len()),
+            Some(3),
+            "the other mention is not the one that was closed"
+        );
+        key(&mut app, KeyCode::Right);
+        key(&mut app, KeyCode::Right);
+        assert_eq!(
+            named(&app),
+            None,
+            "between the two there is nothing to name"
+        );
+        key(&mut app, KeyCode::Home);
+        assert_eq!(named(&app), None, "nor before the first");
+        chars(&mut app, "x");
+        assert_eq!(named(&app), None, "the first word is not a mention");
+        app.input.clear();
+        chars(&mut app, "@");
+        assert_eq!(
+            named(&app).as_deref(),
+            Some(
+                &[
+                    "README.md".to_owned(),
+                    "src/".to_owned(),
+                    "src/main.rs".to_owned(),
+                    "src/menu.rs".to_owned()
+                ][..]
+            ),
+            "a bare `@` offers the top of the workspace first"
+        );
+    }
+
+    /// Only a typed `@` is a mention, and a line that is a command or a shell line
+    /// is not read for them.
+    #[test]
+    fn a_pasted_at_and_a_command_line_offer_no_files() {
+        let mut app = mentions();
+        app.paste("@sr");
+        assert_eq!(named(&app), None, "a pasted mention is text");
+        app.input.clear();
+        chars(&mut app, "/model @sr");
+        assert_eq!(named(&app), None, "a command's arguments are its own");
+        app.input.clear();
+        chars(&mut app, "!ls @sr");
+        assert_eq!(named(&app), None, "a shell line is not read for mentions");
+        app.input.clear();
+        chars(&mut app, "@zzz");
+        assert_eq!(
+            named(&app).as_deref(),
+            Some(&[][..0]),
+            "a path nothing matches says so, and Enter still sends it"
+        );
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send("@zzz".to_owned())
+        );
+    }
+
+    /// The workspace is read when a mention opens and not before, on its own thread,
+    /// and the list says it is reading until the answer lands.
+    #[test]
+    fn a_mention_reads_the_workspace_and_the_list_waits_for_it() {
+        let root = tempfile::tempdir().expect("a workspace");
+        std::fs::write(root.path().join("notes.txt"), "").expect("a file");
+        let mut app = app();
+        app.opened(&root.path().display().to_string());
+
+        chars(&mut app, "no mention yet ");
+        assert!(app.scan.is_none(), "words that name nothing read nothing");
+        chars(&mut app, "@no");
+        assert!(app.scan.is_some(), "a mention starts the read");
+        let menu = app.list().expect("the mention's list is open");
+        assert!(
+            menu.rows.is_empty() && menu.scanning,
+            "and says it is waiting"
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !app.collect_files() {
+            assert!(Instant::now() < deadline, "the scan never finished");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(named(&app).as_deref(), Some(&["notes.txt".to_owned()][..]));
+        assert!(app.scan.is_none());
+
+        // What was read a moment ago is offered again without reading it again, and
+        // the next mention after it has gone stale reads again.
+        chars(&mut app, " @n");
+        assert!(app.scan.is_none(), "fresh enough");
+        app.scanned = Some(Instant::now() - FILES_FRESH);
+        chars(&mut app, "o");
+        assert!(app.scan.is_some(), "stale, so it reads again");
+    }
+
+    /// A line that names no file reads none: a command, a shell line, a paste, and
+    /// a session that has not said where it runs.
+    #[test]
+    fn only_a_typed_mention_in_a_workspace_reads_it() {
+        let root = tempfile::tempdir().expect("a workspace");
+        let mut app = app();
+        chars(&mut app, "@no");
+        assert!(app.scan.is_none(), "no workspace, nothing to read");
+
+        app.opened(&root.path().display().to_string());
+        app.input.clear();
+        chars(&mut app, "/model @no");
+        assert!(app.scan.is_none(), "a command's arguments");
+        app.input.clear();
+        chars(&mut app, "!ls @no");
+        assert!(app.scan.is_none(), "a shell line");
+        app.input.clear();
+        app.paste("@no");
+        key(&mut app, KeyCode::Right);
+        assert!(app.scan.is_none(), "a pasted mention");
+    }
+
+    fn workspace_with(files: &[(&str, &str)]) -> (tempfile::TempDir, App) {
+        let root = tempfile::tempdir().expect("a workspace");
+        for (name, text) in files {
+            std::fs::write(root.path().join(name), text).expect("a file");
+        }
+        let mut app = app();
+        app.opened(&root.path().display().to_string());
+        (root, app)
+    }
+
+    /// A line that names a file is handed over as typed, and the file follows it to
+    /// the session exactly once: the history, the docks and the transcript are the
+    /// typed words, and only the session is sent the file.
+    #[test]
+    fn a_named_file_follows_the_line_to_the_session_and_not_to_the_history() {
+        let (_root, mut app) = workspace_with(&[("notes.txt", "one\ntwo")]);
+        chars(&mut app, "explain @notes.txt");
+        let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is sent");
+        };
+        assert_eq!(
+            line, "explain @notes.txt",
+            "what is handed over is what was typed"
+        );
+        assert_eq!(
+            app.wire(&line),
+            "explain @notes.txt\n\n<file path=\"notes.txt\">\none\ntwo\n</file>"
+        );
+        assert_eq!(app.wire(&line), line, "the files went once");
+        app.sent(line);
+        assert_eq!(app.history.entries(), ["explain @notes.txt"]);
+        assert_eq!(app.queued, ["explain @notes.txt"]);
+    }
+
+    /// What the session committed is what the transcript is built from: the typed
+    /// line as the turn and one row per file, and a mention that could not be read
+    /// is said under the line it was in.
+    #[test]
+    fn the_transcript_shows_the_typed_line_with_a_row_for_each_file() {
+        let (_root, mut app) = workspace_with(&[("notes.txt", "one\ntwo")]);
+        chars(&mut app, "see @notes.txt and @missing.txt");
+        let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is sent");
+        };
+        let wire = app.wire(&line);
+        app.apply(user_said(&wire));
+        let Some(Block::User { text, files, .. }) = app.blocks.first() else {
+            panic!("the line is a turn: {}", app.blocks.len());
+        };
+        assert_eq!(text, "see @notes.txt and @missing.txt");
+        assert_eq!(
+            files,
+            &[crate::mention::Mentioned {
+                path: "notes.txt".to_owned(),
+                lines: 2
+            }]
+        );
+        assert!(
+            matches!(
+                app.blocks.get(1),
+                Some(Block::Note { kind: NoteKind::Warning, text })
+                    if text.contains("`@missing.txt` was sent as typed")
+            ),
+            "the warning is under the line it is about"
+        );
+        assert_eq!(app.blocks.len(), 2);
+    }
+
+    /// The session redacts a line before it commits it, so the message that comes
+    /// back is not the words that were typed. What was said about the typed line is
+    /// still said under the message it became.
+    #[test]
+    fn a_warning_follows_a_line_the_session_redacted() {
+        let (_root, mut app) = workspace_with(&[]);
+        chars(&mut app, "use hunter2 and then @missing.txt");
+        let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is sent");
+        };
+        let wire = app.wire(&line);
+        app.sent(wire);
+        app.apply(user_said(
+            "use [redacted] and then @missing.txt\n[redacted 1 secret(s)]",
+        ));
+        assert_eq!(
+            user_blocks(&app),
+            ["use [redacted] and then @missing.txt\n[redacted 1 secret(s)]"]
+        );
+        assert!(
+            matches!(
+                app.blocks.last(),
+                Some(Block::Note { kind: NoteKind::Warning, text })
+                    if text.contains("`@missing.txt` was sent as typed")
+            ),
+            "the warning is under the line it is about: {:?}",
+            app.blocks.len()
+        );
+        assert!(app.mention_notes.is_empty(), "and said once");
+    }
+
+    /// What decides that a message is a line is that the rest of it is the same
+    /// words, wherever the host put its markers.
+    #[test]
+    fn a_line_is_known_by_its_words_around_what_was_redacted() {
+        assert!(accepted("a b", "a b"));
+        assert!(accepted("key=hunter2 ok", "key=[redacted] ok"));
+        assert!(accepted(
+            "key=hunter2 ok",
+            "key=[redacted] ok\n[redacted 1 secret(s)]"
+        ));
+        assert!(accepted(
+            "é=sécret and x=y2z",
+            "é=[redacted] and x=[redacted]"
+        ));
+        assert!(!accepted("key=hunter2 ok", "key=[redacted] no"));
+        assert!(
+            !accepted("key= ok", "key=[redacted] ok"),
+            "a secret is not nothing"
+        );
+        assert!(!accepted("other", "key=[redacted]"));
+        assert!(!accepted("a", "a b"));
+    }
+
+    /// A line the session never took is back in the field, and what was said about
+    /// it goes with it rather than being said again with the next Enter.
+    #[test]
+    fn the_warnings_of_a_line_put_back_are_not_kept() {
+        let (_root, mut app) = workspace_with(&[]);
+        chars(&mut app, "see @missing.txt");
+        let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is sent");
+        };
+        assert_eq!(app.mention_notes.len(), 1);
+        app.unsent(line, "the worktree could not be made");
+        assert!(app.mention_notes.is_empty());
+        assert_eq!(app.input.text(), "see @missing.txt");
+    }
+
+    /// What was said about a line's mentions goes under that line, whenever its turn
+    /// starts: a line that queued behind a turn shows after the one sent next to it.
+    #[test]
+    fn the_warnings_of_a_queued_line_wait_for_its_own_turn() {
+        let (_root, mut app) = workspace_with(&[("notes.txt", "x")]);
+        app.submit_while_running = SubmitWhileRunning::Queue;
+        for line in ["see @first.txt", "see @second.txt"] {
+            chars(&mut app, line);
+            let Action::Send(sent) = pressed(&mut app, KeyCode::Enter) else {
+                panic!("a line is sent");
+            };
+            let wire = app.wire(&sent);
+            app.sent(sent);
+            assert_eq!(wire, line, "nothing was read");
+        }
+        app.apply(user_said("see @second.txt"));
+        let notes = |app: &App| -> Vec<String> {
+            app.blocks
+                .iter()
+                .filter_map(|block| match block {
+                    Block::Note { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(notes(&app).len(), 1);
+        assert!(notes(&app)[0].contains("@second.txt"), "{:?}", notes(&app));
+        app.apply(user_said("see @first.txt"));
+        assert_eq!(
+            notes(&app).len(),
+            2,
+            "each line has the note that is its own"
+        );
+        assert!(notes(&app)[1].contains("@first.txt"), "{:?}", notes(&app));
+        assert!(app.mention_notes.is_empty());
+    }
+
+    /// The status row says `Enter` runs a line only when the `!` was typed.
+    #[test]
+    fn the_view_says_a_line_runs_only_when_its_bang_was_typed() {
+        let mut app = app();
+        chars(&mut app, "!ls");
+        assert!(crate::view::View::from(&app).shell);
+        app.input.clear();
+        app.paste("!ls");
+        assert!(!crate::view::View::from(&app).shell);
+        app.input.clear();
+        chars(&mut app, "ls");
+        assert!(!crate::view::View::from(&app).shell);
+    }
+
+    /// A line steered into a running turn waits in its dock as typed, and leaves it
+    /// when the session commits it with its files after it.
+    #[test]
+    fn a_steered_line_with_a_file_leaves_the_dock_when_it_is_committed() {
+        let (_root, mut app) = workspace_with(&[("notes.txt", "x")]);
+        started_turn(&mut app, "t1");
+        chars(&mut app, "use @notes.txt");
+        let Action::Steer(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is steered while a turn runs");
+        };
+        let wire = app.wire(&line);
+        app.steered(line, turn_id("t1"));
+        assert_eq!(waiting(&app), ["use @notes.txt"]);
+        app.apply(user_message(&wire, true));
+        assert!(waiting(&app).is_empty());
+        assert_eq!(user_blocks(&app), ["use @notes.txt"]);
+    }
+
+    /// A pasted `@` is read by nothing, and a line without a workspace is sent as
+    /// typed and says nothing.
+    #[test]
+    fn a_pasted_mention_and_an_unknown_workspace_attach_nothing() {
+        let (_root, mut app) = workspace_with(&[("notes.txt", "x")]);
+        app.paste("@notes.txt");
+        let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is sent");
+        };
+        assert_eq!(app.wire(&line), "@notes.txt");
+        assert!(app.mention_notes.is_empty());
+
+        let mut app = super::tests::app();
+        chars(&mut app, "@notes.txt");
+        let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is sent");
+        };
+        assert_eq!(app.wire(&line), "@notes.txt");
+        assert!(app.mention_notes.is_empty());
+    }
+
+    fn shell_started(id: &str, command: &str) -> StreamItem {
+        event(EventPayload::ShellStarted {
+            shell_id: call(id),
+            command: command.to_owned(),
+            timeout_s: 120,
+        })
+    }
+
+    fn shell_finished(id: &str, command: &str, exit_code: i32, output: &str) -> StreamItem {
+        event(EventPayload::ShellFinished {
+            shell_id: call(id),
+            msg_id: MsgId::from("m9".to_owned()),
+            command: command.to_owned(),
+            exit_code: Some(exit_code),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            duration_ms: 4,
+            output_inline: output.to_owned(),
+            output_path: None,
+            output_bytes: output.len() as u64,
+            output_lines: output.lines().count() as u64,
+            binary: false,
+        })
+    }
+
+    /// Only a typed `!` at the start of the line runs it as a command: a space in
+    /// front, or a paste, makes it the model's, and a `!` with nothing after it
+    /// says what is missing.
+    #[test]
+    fn a_typed_bang_runs_the_line_as_a_command_and_nothing_else_does() {
+        let mut app = app();
+        chars(&mut app, "!ls -la");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Shell("ls -la".to_owned())
+        );
+        assert_eq!(app.history.entries(), ["!ls -la"], "recalled like any line");
+
+        chars(&mut app, " !ls");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send(" !ls".to_owned()),
+            "a space in front sends it to the model"
+        );
+        app.paste("!ls");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send("!ls".to_owned()),
+            "a pasted one is somebody else's text"
+        );
+
+        chars(&mut app, "!  ");
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+        assert!(
+            matches!(
+                app.blocks.last(),
+                Some(Block::Failure { problem, hint: Some(_) }) if problem.contains("no command")
+            ),
+            "a bare bang says what it wants"
+        );
+    }
+
+    /// A command with text behind a placeholder is shown in full before it runs: the
+    /// first Enter brings the line back expanded and the second runs what was read.
+    #[test]
+    fn a_command_with_a_hidden_paste_is_shown_before_it_runs() {
+        let mut app = app();
+        chars(&mut app, "!");
+        let pasted = (1..=12)
+            .map(|n| format!("echo {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.paste(&pasted);
+        assert_eq!(app.input.text(), "![Pasted 12 lines]");
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+        assert_eq!(app.input.text(), format!("!{pasted}"), "the whole of it");
+        assert!(
+            matches!(
+                app.blocks.last(),
+                Some(Block::Note { kind: NoteKind::Warning, text }) if text.contains("shown in full")
+            ),
+            "the note says why"
+        );
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Shell(pasted),
+            "and the second Enter runs what was shown"
+        );
+
+        // A paste small enough to be read in the field is already in full.
+        chars(&mut app, "!");
+        app.paste("ls -la");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Shell("ls -la".to_owned())
+        );
+    }
+
+    /// Walking away from a draft and back again brings the draft back as it was,
+    /// pasted parts included: text that was not typed is still not a command, and
+    /// still not a mention.
+    #[test]
+    fn a_walk_away_from_a_draft_and_back_keeps_what_was_pasted_marked() {
+        let mut app = app();
+        chars(&mut app, "earlier");
+        assert!(matches!(pressed(&mut app, KeyCode::Enter), Action::Send(_)));
+        app.history.push("earlier").ok();
+
+        // A command that was pasted whole is somebody else's text however it is
+        // walked away from and back to.
+        app.paste("!rm -rf build");
+        pressed(&mut app, KeyCode::Up);
+        assert_eq!(app.input.text(), "earlier");
+        pressed(&mut app, KeyCode::Down);
+        assert_eq!(app.input.text(), "!rm -rf build");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send("!rm -rf build".to_owned()),
+            "a pasted command is the model's words, not a command that ran"
+        );
+
+        // One that was typed, with a large block pasted into it, comes back with the
+        // block written out, which is what the first Enter would have shown.
+        chars(&mut app, "!");
+        let pasted = (1..=12)
+            .map(|n| format!("echo {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.paste(&pasted);
+        pressed(&mut app, KeyCode::Up);
+        pressed(&mut app, KeyCode::Down);
+        assert_eq!(app.input.text(), format!("!{pasted}"), "the draft, in full");
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::Shell(pasted));
+
+        // A prompt recalled from the history is plain text of the same kind it was.
+        chars(&mut app, "x");
+        pressed(&mut app, KeyCode::Up);
+        pressed(&mut app, KeyCode::Down);
+        assert_eq!(app.input.text(), "x");
+    }
+
+    /// The session runs one thing at a time, so a line that cannot run yet is kept
+    /// where it was typed and the surface says why.
+    #[test]
+    fn a_command_waits_for_the_turn_to_end() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        chars(&mut app, "!make test");
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+        assert_eq!(app.input.text(), "!make test", "still there to send again");
+        assert!(
+            matches!(
+                app.blocks.last(),
+                Some(Block::Note { kind: NoteKind::Warning, text }) if text.contains("A turn is running")
+            ),
+            "the note says why"
+        );
+        finished_turn(&mut app, "t1", TurnReason::Completed);
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Shell("make test".to_owned())
+        );
+    }
+
+    /// A command the person ran is the same block a model's is, told apart: it
+    /// shows its output, is headed by itself, stays out of the summaries of the
+    /// model's work, and hands the surface back when it ends.
+    #[test]
+    fn a_command_the_person_ran_is_a_block_that_shows_what_it_printed() {
+        let mut app = app();
+        app.transcript = TranscriptVerbosity::Condensed;
+        app.apply(shell_started("shell_1", "echo hi"));
+        assert_eq!(
+            app.status,
+            Status::Executing,
+            "Ctrl+C has something to stop"
+        );
+        app.apply(event(EventPayload::ShellOutput {
+            shell_id: call("shell_1"),
+            data: "hi\n".to_owned(),
+        }));
+        let [Block::Tool(tool)] = &app.blocks[..] else {
+            panic!("one command block: {}", app.blocks.len());
+        };
+        assert!(tool.person && tool.expanded);
+        assert_eq!(
+            (tool.description.as_str(), tool.command.as_str()),
+            ("echo hi", "echo hi")
+        );
+        assert_eq!(tool.output, "hi\n");
+
+        app.apply(shell_finished("shell_1", "echo hi", 0, "hi\n"));
+        let Some(Block::Tool(tool)) = app.blocks.first() else {
+            panic!("the block stays");
+        };
+        assert!(tool.state == ToolState::Ok);
+        assert_eq!(tool.output, "hi\n");
+        assert_eq!(app.status, Status::Idle, "there is no turn to wait for");
+        assert!(
+            !groupable(&app.blocks[0]),
+            "it is not part of the model's working"
+        );
+    }
+
+    /// What the command printed was redacted on its way to the surface, and the
+    /// capture on disk is what it printed: the block it finishes in draws the first
+    /// and never reads the second, so a secret held out of the live output does not
+    /// come back when the command ends.
+    #[test]
+    fn a_finished_command_of_the_person_does_not_read_its_raw_capture_back() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let capture = dir.path().join("out.log");
+        std::fs::write(&capture, "token=hunter2\n".repeat(400)).expect("a capture");
+        let mut app = app();
+        app.apply(shell_started("shell_1", "env"));
+        app.apply(event(EventPayload::ShellFinished {
+            shell_id: call("shell_1"),
+            msg_id: MsgId::from("m9".to_owned()),
+            command: "env".to_owned(),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            duration_ms: 4,
+            output_inline: "[output omitted: 5600 bytes, kept in the capture]\ntoken=[redacted]\n"
+                .to_owned(),
+            output_path: Some(capture.display().to_string()),
+            output_bytes: 5600,
+            output_lines: 400,
+            binary: false,
+        }));
+        let Some(Block::Tool(tool)) = app.blocks.first() else {
+            panic!("the block stays");
+        };
+        assert!(tool.output_path.is_none(), "there is nothing to read back");
+        assert!(!tool.output.contains("hunter2"), "{}", tool.output);
+        assert!(tool.output.contains("token=[redacted]"), "{}", tool.output);
+        assert!(
+            !tool.output_head.contains("hunter2"),
+            "{}",
+            tool.output_head
+        );
+    }
+
+    /// A line typed while the command ran waits for the turn it becomes, so the
+    /// surface does not say it is idle with a turn owed.
+    #[test]
+    fn a_line_typed_over_a_running_command_keeps_the_surface_busy_when_it_ends() {
+        let mut app = app();
+        app.apply(shell_started("shell_1", "sleep 1"));
+        app.queued.push("then fix it".to_owned());
+        app.apply(shell_finished("shell_1", "sleep 1", 0, ""));
+        assert_eq!(app.status, Status::Thinking);
+
+        let mut failed = super::tests::app();
+        failed.apply(shell_started("shell_2", "false"));
+        failed.apply(shell_finished("shell_2", "false", 1, ""));
+        let Some(Block::Tool(tool)) = failed.blocks.first() else {
+            panic!("a block");
+        };
+        assert!(
+            tool.state == ToolState::Failed,
+            "a nonzero exit is a failure"
+        );
+        assert_eq!(failed.status, Status::Idle);
+    }
+
+    /// `Ctrl+E` is the editor, between turns: the line is the editor's to change and
+    /// is not touched here, and `End` is the key that reaches the end of a line.
+    #[test]
+    fn ctrl_e_asks_for_the_editor_and_only_between_turns() {
+        let mut app = app();
+        chars(&mut app, "a draft");
+        key(&mut app, KeyCode::Home);
+        assert_eq!(ctrl(&mut app, 'e'), Action::Edit);
+        assert_eq!(app.input.text(), "a draft", "asking changes nothing");
+        assert_eq!(app.input.cursor(), 0, "and does not move the cursor");
+
+        started_turn(&mut app, "t1");
+        assert_eq!(ctrl(&mut app, 'e'), Action::None);
+        assert!(
+            matches!(
+                app.blocks.last(),
+                Some(Block::Note { kind: NoteKind::Warning, text }) if text.contains("between turns")
+            ),
+            "a turn is running, and the note says what to do"
+        );
+        assert_eq!(app.input.text(), "a draft");
+    }
+
+    /// What the editor left is the draft, from where it was, and the history walk
+    /// that was under way is over.
+    #[test]
+    fn the_editor_leaves_a_draft_to_send() {
+        let mut app = app();
+        app.history.push("earlier").ok();
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.input.text(), "earlier");
+        app.edited("rewritten\nover two lines".to_owned());
+        assert_eq!(app.input.text(), "rewritten\nover two lines");
+        assert_eq!(app.input.cursor(), app.input.text().len());
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send("rewritten\nover two lines".to_owned())
+        );
+        // A failure the editor had does not mark the turn above it as failed.
+        app.apply(user_said("an earlier turn"));
+        app.report("neither `$VISUAL` nor `$EDITOR` names an editor", None);
+        assert!(
+            app.blocks
+                .iter()
+                .any(|block| matches!(block, Block::User { ran: true, .. })),
+            "the turn above kept its mark"
+        );
+    }
+
+    /// Taking a row beside a placeholder replaces the word and not the paste: the
+    /// placeholder's label has spaces in it, and a word read from the text ends in
+    /// the middle of it.
+    #[test]
+    fn completing_a_mention_never_cuts_a_paste() {
+        let mut app = mentions();
+        chars(&mut app, "@sr");
+        let pasted = (1..=12)
+            .map(|n| format!("row {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.paste(&pasted);
+        key(&mut app, KeyCode::Left);
+        assert!(app.list().is_some(), "the mention is still being typed");
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.input.text(), "@src/[Pasted 12 lines]");
+        assert_eq!(app.input.draft().text, format!("@src/{pasted}"));
     }
 
     /// A line that names nothing keeps its hint, and does not take the keys a
@@ -6232,8 +7507,8 @@ last line\n",
 
         ctrl(&mut app, 'a');
         assert_eq!(app.input.cursor(), 0, "ctrl-a is the start of the line");
-        ctrl(&mut app, 'e');
-        assert_eq!(app.input.cursor(), 7, "ctrl-e is the end of it");
+        key(&mut app, KeyCode::End);
+        assert_eq!(app.input.cursor(), 7, "end is the end of it");
 
         ctrl(&mut app, 'w');
         assert_eq!(
@@ -6443,6 +7718,7 @@ last line\n",
             expanded: false,
             phase: 0,
             started: None,
+            person: false,
         };
         let mut app = app();
         app.blocks = vec![
@@ -6548,6 +7824,7 @@ last line\n",
             expanded: false,
             phase: 0,
             started: None,
+            person: false,
         };
         let mut app = app();
         app.blocks = vec![Block::Tool(tool("old")), Block::Tool(tool("new"))];
@@ -6589,6 +7866,7 @@ last line\n",
             expanded: false,
             phase: 0,
             started: None,
+            person: false,
         };
         let finish = || {
             event(EventPayload::TurnFinished {
@@ -6663,6 +7941,7 @@ last line\n",
             expanded: false,
             phase: 0,
             started: None,
+            person: false,
         };
         let mut app = app();
         app.blocks = vec![
@@ -6710,6 +7989,7 @@ last line\n",
             .map(|at| Block::User {
                 text: format!("line {at}"),
                 ran: true,
+                files: Vec::new(),
                 attachments: Vec::new(),
             })
             .chain(std::iter::once(Block::Reply {
@@ -6752,6 +8032,7 @@ last line\n",
         app.blocks.push(Block::User {
             text: "arrived later".to_owned(),
             ran: true,
+            files: Vec::new(),
             attachments: Vec::new(),
         });
         draw(&mut app);

@@ -55,6 +55,38 @@ Press `Esc` or `Ctrl+C` to interrupt the running turn. The [keybinds reference](
 
 Lines that start with `/` control the terminal interface itself instead of reaching the model. Use `/help` to list commands, `/new` or `/resume` to change sessions, `/model` to switch models between turns, and `/effort` to set the reasoning effort. `/sandbox` shows what confines the session's commands, and `/permissions` shows what has been granted beyond that. The [slash commands reference](/reference/slash-commands/) covers every built-in command and how each one behaves.
 
+## Mention files
+
+Type `@` to name a file in the project. A list of the workspace's files opens above the prompt with `Files` on its top edge. Keep typing to narrow it, move with `Up` and `Down`, and take a row with `Tab` or `Enter`. A directory, shown with a trailing `/`, opens its contents; a file ends the mention.
+
+```text
+Explain how @src/main.rs starts up
+```
+
+When you send the line, Servo reads each file you named and sends its text after your words, so the model has it without running a command. The transcript shows what you typed and one row for each file, such as `File · src/main.rs, 120 lines`.
+
+A file is read when it is inside the project folder and outside the paths the sandbox protects, is UTF-8 text, and is at most 256 KiB (1 MiB for all the files in one line). A path with spaces is written `@"my notes.txt"`. Anything that cannot be read is sent exactly as you typed it, and a warning under your line says why, so an `@` in ordinary prose never stops a message. The list leaves out hidden files and whatever `.gitignore` ignores, but that only limits what it offers: a path you type out in full is read if it passes the checks above. A mention is read only when you typed it, in a line that does not start with `/` or `!`, so pasted text and the model's own text are never read for mentions. A file that changed while it was being read, or whose name holds a quote, an angle bracket, or a line break, is sent as typed too, with a warning under the line it came from.
+
+## Run a command yourself
+
+Start a line with `!` to run a shell command without the model. `!git status` runs `git status` in the project folder through the same executor as the model's commands, so the same sandbox applies, and a refused command raises the same question for you. The output appears in the transcript as a command block, shown in full, and `Ctrl+C` stops one that runs long. While the line starts with a `!` you typed, the status row says `Enter Run`. If a large paste is part of the command, the first `Enter` brings the line back with the paste written out in full and a warning, and the second runs it, so you read what runs.
+
+A command you run takes no model turn, but the model reads it: what you ran and what it printed reach the model with your next message. It runs between turns only. With [`worktree.auto`](/reference/built-in-plugins/worktree/) on, the first `!` of a session moves it into its worktree the way a first prompt does, so the command runs where your next message is sent. While a turn runs, the line stays in the prompt and a warning says so. Commands run without a terminal, so interactive programs do not work. To send text that begins with `!` to the model, put a space before it.
+
+## Paste text
+
+A paste of more than 10 lines or 1,000 characters shows as one dim `[Pasted 42 lines]` placeholder instead of filling the prompt. The cursor moves over it and `Backspace` removes it as a single character, and the model receives the whole text. Pasted text is never a command: a pasted `/Users/me/notes.md` goes to the model as text, and a pasted `!` or `@` means nothing special. If you type `!` and then paste a large block, Servo shows the whole block in the prompt before running anything, because a command is the one place the text you paste has to be the text you read. Line breaks in a paste become newlines.
+
+## Write a prompt in your editor
+
+For a long prompt, press `Ctrl+E` between turns. Servo hands the terminal to `$VISUAL`, or `$EDITOR` when `$VISUAL` is empty, with your draft in a temporary file. Save and quit, and what the file holds replaces the prompt; it is not sent until you press `Enter`. If the editor exits with an error, the prompt stays as it was and a warning says so. With neither variable set, Servo tells you to set one, such as `EDITOR=vi`, and start again.
+
+## Copy a reply and start over
+
+`/copy` puts the last reply on your clipboard as Markdown, and `/copy 2` the one before it. See [/copy](/reference/slash-commands/copy/) for how it reaches the clipboard over `ssh`.
+
+`/clear` starts a fresh session with an empty screen, the same as `/new`. It deletes nothing: when the session you left has anything in it, the transcript names it, and `/resume` with that ID brings it back.
+
 ## Approve a refused command
 
 When a command fails because the sandbox refused something, a question replaces

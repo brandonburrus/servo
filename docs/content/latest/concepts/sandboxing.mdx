@@ -8,7 +8,7 @@ When Servo's model runs a command through its `bash` tool, the active executor
 decides what the command can read, write, signal, and reach over the network.
 On macOS the default executor is `macos`, which applies a generated Seatbelt
 profile with `/usr/bin/sandbox-exec`. Containment belongs to the executor, not
-to the tool, so every command a turn runs starts under the same boundary.
+to the tool, so every command a turn runs starts under the same boundary. A command you run yourself with `!` in the terminal interface goes through the same executor and starts under the same boundary.
 
 <Callout type="warning" label="Platform availability">
 The `macos` executor is the only sandbox executor in this build. On macOS,
@@ -153,7 +153,8 @@ exits unsuccessfully on its own: not after a timeout or an interrupt, and not
 when the command succeeds despite a refusal.
 
 In the terminal interface, the question takes the prompt's place and lists what
-was refused. `Deny` is selected first:
+was refused. It is the same question for a command you ran with `!`. `Deny` is
+selected first:
 
 | Choice | Effect |
 |---|---|
