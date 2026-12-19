@@ -45,6 +45,8 @@ export const pageIcons: Record<string, IconName> = {
   'reference/slash-commands/plugin': 'plug',
   'reference/slash-commands/config': 'settings',
   'reference/slash-commands/permissions': 'message-circle-dashed-check',
+  'reference/slash-commands/system-prompt': 'file-text',
+  'reference/slash-commands/inspect': 'file-braces',
   'reference/slash-commands/mcp': 'brand-mcp',
   'reference/configuration': 'settings',
   'reference/configuration/config-json': 'braces',

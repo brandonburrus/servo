@@ -409,15 +409,15 @@ M1, M2, and M3 are delivered, and M1 remains the agreed MVP boundary. `M4` to
   - [ ] **F94 — Session preferences** (M8) (P3) (after `S40`, `F87`, `F92`)
     - [ ] **S301** — Set and read delivery mode per session, and show the effective values as read-only in the surface when they come from config, including `providers.<name>.models.<id>.default_reasoning_effort` (reasoning level switching itself ships with `F87`; there is no top-level `reasoning` root; flags and slash commands override per session).
     - [ ] **S302** — Report which session values changed and when they take effect.
-  - [ ] **F26 — Interactive inspection and controls** (M10) (P3)
-    - [ ] **S71** — Show the rendered prompt and sizes through `/system-prompt` (after `F21`).
+  - [ ] **F26 — Interactive inspection and controls** (M10) (P3) ([page](../plugins/tui/src/pager.rs), [prompt report](../core/src/session.rs), [inspection](../core/src/inspect.rs), [E2E](../testing/e2e/tests/tui.rs))
+    - [x] **S71** — Show the rendered prompt and sizes through `/system-prompt` (after `F21`). It opens a page with the session's own prompt, exactly as the next request carries it, the size of each contribution and tool, and the budget warning when over; a hook's rewrite of one request is not in it.
     - [ ] **S72** — Show background job state in the surface (after `F33`).
     - [x] **S73** — Show the action and accept or cancel a scoped approval (after `F36`).
     - [ ] **S74** — Expose session cost and limits with `/cost`, including the cache hit rate and the discounted cost of the cache reads and writes `S349` records (after `F12`).
     - [x] **S228** — `/reload` rerenders the prompt for this session on demand and reports a refresh failure (after `S131`).
     - [ ] **S229** — Attach an image from the TUI and show what will be submitted with the next turn (after `F14`).
     - [ ] **S330** — `/usage` shows the current session's totals and toggles to the aggregate (`S328`), naming the scope in view (after `F12`).
-    - [ ] **S331** — `/inspect` opens a session view listing every committed message at a glance with its role, token size, source event, and the commands it ran. Any message drills down to its raw stored JSON, verbatim and untruncated, and a missing record is reported rather than rendered empty (after `F22`).
+    - [x] **S331** — `/inspect` opens a page listing every committed message at a glance with its role, token size, source event, and the commands it ran. Any message drills down to the records about it (its own, each call's start and end, the commands those invoked, their approvals, and the context edits naming it), each as the log's own line, verbatim and untruncated, and a missing record is reported rather than rendered empty (after `F22`).
     - [ ] **S332** — From `/inspect`, select messages to drop, summarize, or pin through the existing context edits (after `F10`), and preview the resulting prompt size before applying; the view states that pruning changes the model view, not the stored log.
     - [ ] **S333** — Keep originals intact: pruning changes only the model view, survives replay identically, and is refused when it would remove an event the current turn depends on.
   - [ ] **F28 — Editing ergonomics (proposed)** (M10) (P3)

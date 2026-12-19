@@ -4,7 +4,7 @@ description: "Reference every keyboard shortcut in the Servo terminal interface.
 order: 40
 ---
 
-The terminal interface uses different keys depending on what has focus: the prompt, the transcript, the command completion list, or a picker. This page lists every built-in binding.
+The terminal interface uses different keys depending on what has focus: the prompt, the transcript, the command completion list, a picker, or a page. This page lists every built-in binding.
 
 ## Prompt
 
@@ -60,6 +60,23 @@ Commands that ask you to choose from a list, such as `/resume` with no session I
 | `Down` / `j` | Move the selection down one row. |
 | `Enter` / `Space` | Choose the selected row. |
 | `Esc` / `Ctrl+C` | Cancel without choosing. |
+
+## Page
+
+Commands that show something to read or look through, such as `/system-prompt` and `/inspect`, open a page over everything between the title and the status row. The prompt, the transcript and its other rows are underneath and come back as they were. The keys on the page's top edge and in the status row say what the next key does.
+
+| Key | Action |
+|---|---|
+| `Up` / `k` | Move to the row above in a table, or scroll up one line. In a table this wraps from the first row to the last. |
+| `Down` / `j` | Move to the row below in a table, or scroll down one line. In a table this wraps from the last row to the first. |
+| `PageUp` / `Ctrl+B` | Move or scroll up one page, less one line of overlap. |
+| `PageDown` / `Ctrl+F` | Move or scroll down one page, less one line of overlap. |
+| `Home` / `End` | Go to the first or last row or line. |
+| `Enter` / `Space` | In a table, open the selected row if it has something to show. |
+| `Esc` | Leave an opened row and go back to the table. Otherwise close the page. |
+| `Ctrl+C` | Close the page. |
+
+Other keys do nothing while a page is up. The conversation behind it is not redrawn until you close the page, and a running turn that needs an approval waits for you there.
 
 ## Approval question
 
