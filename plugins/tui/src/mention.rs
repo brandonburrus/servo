@@ -58,6 +58,11 @@ enum Refused {
     NotText,
     Large(u64),
     Over,
+    /// The file was swapped for another, or its path was made to lead somewhere
+    /// else, between being checked and being read.
+    Changed,
+    /// A name that cannot be written inside the block that carries the file.
+    Name,
 }
 
 impl Refused {
@@ -77,6 +82,8 @@ impl Refused {
                 "the files this line names are already over {} KiB",
                 LINE_LIMIT / 1024
             ),
+            Self::Changed => "it changed while it was being read".to_owned(),
+            Self::Name => "its name has characters a mention cannot carry".to_owned(),
         }
     }
 }
@@ -195,16 +202,43 @@ pub(crate) fn attach(draft: &Draft, workspace: &Path, protected: &[PathBuf]) -> 
                     continue;
                 }
                 total += body.len();
-                out.suffix.push_str(&format!(
-                    "{OPEN}{label}\">\n{}{CLOSE}",
-                    body.replace("</file>", "<\\/file>")
-                        .replace("<file path=", "<\\file path=")
-                ));
+                out.suffix
+                    .push_str(&format!("{OPEN}{label}\">\n{}{CLOSE}", escaped(&body)));
                 read.push(canonical);
             }
             None => out.warnings.push(unread(&token.written, &refused)),
         }
     }
+    out
+}
+
+/// `body` with the two tags a block is made of turned into text that is not one,
+/// whatever case they are written in: the model does not read tags the way a
+/// parser does, and `<FILE path=` is as much a forgery of a block as `<file path=`.
+fn escaped(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        let tag = &rest[at..];
+        let close = tag
+            .get(..7)
+            .is_some_and(|head| head.eq_ignore_ascii_case("</file>"));
+        let open = tag
+            .get(..11)
+            .is_some_and(|head| head.eq_ignore_ascii_case("<file path="));
+        match (close, open) {
+            (true, _) => out.push_str("<\\/"),
+            (_, true) => out.push_str("<\\"),
+            _ => {
+                out.push('<');
+                rest = &tag[1..];
+                continue;
+            }
+        }
+        rest = &tag[if close { 2 } else { 1 }..];
+    }
+    out.push_str(rest);
     out
 }
 
@@ -214,6 +248,13 @@ fn unread(written: &str, why: &Refused) -> String {
 
 /// Read `path` under `root`, if it may be: its canonical path, how the transcript
 /// names it, and what it holds.
+///
+/// Checking a path and then reading it by name is a race a process that can write
+/// in the workspace can win: it swaps the file for a link to a credential after the
+/// check and before the read, and the credential is sent to the model. So the file
+/// is opened once, without following a link at its end and without waiting on a
+/// pipe, everything is asked of what was opened, at most the limit is read, and
+/// afterwards the path must still lead to the same file inside the workspace.
 fn open(
     root: &Path,
     path: &str,
@@ -229,7 +270,40 @@ fn open(
     if protected.iter().any(|kept| canonical.starts_with(kept)) {
         return Err(Refused::Protected);
     }
-    let meta = std::fs::metadata(&canonical).map_err(|_| Refused::Missing)?;
+    // The name is written into an attribute and read back from it, so one that
+    // could close it, or start another row, is not carried.
+    let label = relative.to_string_lossy().replace('\\', "/");
+    if label.contains(['"', '<', '>', '\n', '\r']) {
+        return Err(Refused::Name);
+    }
+    let (file, body) = read(&canonical)?;
+    // The path has to lead where it did when it was checked, to the file that was
+    // read: a swap that was undone before this point still shows in which file is
+    // there now.
+    if root.join(path).canonicalize().ok().as_deref() != Some(canonical.as_path())
+        || !same_file(&file, &canonical)
+    {
+        return Err(Refused::Changed);
+    }
+    Ok((canonical, label, body))
+}
+
+/// The text of the file at `canonical`, opened once and bounded.
+fn read(canonical: &Path) -> Result<(std::fs::Metadata, String), Refused> {
+    use std::io::Read;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    // Not following a link at the end of the path: it was resolved a moment ago, so
+    // one now is a swap. Not waiting for a writer: opening a pipe would otherwise
+    // hold the surface until somebody opened the other end.
+    #[cfg(unix)]
+    {
+        use nix::fcntl::OFlag;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags((OFlag::O_NONBLOCK | OFlag::O_NOFOLLOW).bits());
+    }
+    let mut file = options.open(canonical).map_err(|_| Refused::Changed)?;
+    let meta = file.metadata().map_err(|_| Refused::Missing)?;
     if meta.is_dir() {
         return Err(Refused::Directory);
     }
@@ -239,13 +313,32 @@ fn open(
     if meta.len() > FILE_LIMIT {
         return Err(Refused::Large(meta.len()));
     }
-    let bytes = std::fs::read(&canonical).map_err(|_| Refused::Missing)?;
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(FILE_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Refused::Missing)?;
+    // A file that grew past its size when it was looked at is over the limit too.
+    if bytes.len() as u64 > FILE_LIMIT {
+        return Err(Refused::Large(bytes.len() as u64));
+    }
     if bytes[..bytes.len().min(SNIFF)].contains(&0) {
         return Err(Refused::NotText);
     }
     let body = String::from_utf8(bytes).map_err(|_| Refused::NotText)?;
-    let label = relative.to_string_lossy().replace('\\', "/");
-    Ok((canonical, label, body))
+    Ok((meta, body))
+}
+
+/// Whether the file at `path` is the one `opened` was taken from.
+#[cfg(unix)]
+fn same_file(opened: &std::fs::Metadata, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).is_ok_and(|now| now.dev() == opened.dev() && now.ino() == opened.ino())
+}
+
+#[cfg(not(unix))]
+fn same_file(_opened: &std::fs::Metadata, path: &Path) -> bool {
+    path.is_file()
 }
 
 /// A sent line read back as the line that was typed and the files it carried, when
@@ -600,5 +693,96 @@ mod tests {
             1,
             "a workspace that is gone reads nothing"
         );
+    }
+
+    /// A file is opened once and everything is asked of what was opened: a link at
+    /// the end of the path is a swap and is not followed, a pipe is not waited on,
+    /// and a file that is not the one that was checked is refused.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_swapped_after_it_was_checked_is_not_read() {
+        let root = workspace();
+        let outside = tempfile::tempdir().expect("elsewhere");
+        let secret = outside.path().join("secret.txt");
+        std::fs::write(&secret, "do not send").expect("a file");
+
+        // What `canonicalize` answered a moment ago is now a link to the secret.
+        let swapped = root.path().join("swapped.txt");
+        std::os::unix::fs::symlink(&secret, &swapped).expect("a link");
+        assert_eq!(read(&swapped).map(|_| ()), Err(Refused::Changed));
+
+        // A pipe is refused at once instead of holding the surface.
+        let pipe = root.path().join("pipe");
+        nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::S_IRWXU).expect("a fifo");
+        assert_eq!(read(&pipe).map(|_| ()), Err(Refused::NotText));
+        assert_eq!(reason(root.path(), &[], "@pipe"), "it is not a text file");
+
+        // The file that was checked is not the one the path leads to now.
+        let first = root.path().join("first.txt");
+        std::fs::write(&first, "one").expect("a file");
+        let (checked, _) = read(&first).expect("readable");
+        assert!(same_file(&checked, &first));
+        std::fs::remove_file(&first).expect("removed");
+        std::fs::write(&first, "two").expect("a file");
+        assert!(
+            !same_file(&checked, &first),
+            "another file of the same name"
+        );
+    }
+
+    /// A file that is over the limit is refused by what was read as well as by what
+    /// its size said, and one exactly at it is read.
+    #[test]
+    fn the_limit_is_on_what_is_read() {
+        let root = tempfile::tempdir().expect("a workspace");
+        std::fs::write(root.path().join("edge.txt"), vec![b'a'; 256 * 1024]).expect("a file");
+        std::fs::write(root.path().join("over.txt"), vec![b'a'; 256 * 1024 + 1]).expect("a file");
+        let edge = attach(&typed("@edge.txt"), root.path(), &[]);
+        assert!(edge.warnings.is_empty(), "{:?}", edge.warnings);
+        assert_eq!(
+            reason(root.path(), &[], "@over.txt"),
+            "it is 257 KiB and a mention reads at most 256 KiB"
+        );
+    }
+
+    /// A name that could close the attribute it is written in, or start another
+    /// row, is not carried, so a file cannot be made to forge what follows it.
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_could_break_the_block_is_refused() {
+        let root = tempfile::tempdir().expect("a workspace");
+        for name in ["a\"b.txt", "a<b.txt", "a>b.txt", "a\nb.txt"] {
+            std::fs::write(root.path().join(name), "x").expect("a file");
+        }
+        for (mention, name) in [
+            (r#"@"a"b.txt""#, "a\"b.txt"),
+            ("@a<b.txt", "a<b.txt"),
+            ("@a>b.txt", "a>b.txt"),
+        ] {
+            let said = attach(&typed(mention), root.path(), &[]);
+            assert!(said.suffix.is_empty(), "{name}: {}", said.suffix);
+        }
+        std::fs::write(root.path().join("fine.txt"), "x").expect("a file");
+        assert_eq!(
+            attach(&typed("@fine.txt"), root.path(), &[]).warnings.len(),
+            0
+        );
+    }
+
+    /// The tags a body could forge are neutralised in any case, and every other `<`
+    /// is left alone.
+    #[test]
+    fn tags_are_neutralised_whatever_their_case() {
+        assert_eq!(escaped("a </file> b"), "a <\\/file> b");
+        assert_eq!(escaped("</FILE>"), "<\\/FILE>");
+        assert_eq!(escaped("<File PATH=\"x\">"), "<\\File PATH=\"x\">");
+        assert_eq!(escaped("<file path="), "<\\file path=");
+        assert_eq!(
+            escaped("1 < 2 && 3 > 2, <b>x</b>, <"),
+            "1 < 2 && 3 > 2, <b>x</b>, <"
+        );
+        assert_eq!(escaped("é</file>é"), "é<\\/file>é");
+        assert_eq!(escaped("<<file path="), "<<\\file path=");
+        assert_eq!(escaped(""), "");
     }
 }

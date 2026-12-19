@@ -30,6 +30,11 @@ tracing-subscriber.workspace = true
 two-face.workspace = true
 unicode-width.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# Opening a mentioned file without following a link and without waiting on a pipe,
+# which the standard library has no safe spelling for.
+nix = { workspace = true, features = ["fs"] }
+
 [dev-dependencies]
 insta.workspace = true
 tempfile.workspace = true
