@@ -18,12 +18,14 @@ use servo_agent_sdk::{
 };
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::compose::ComposingCall;
 use crate::files::Index;
 use crate::history::History;
 use crate::input::{Draft, Input};
+use crate::keymap::{Context, KeyAction, Keymap};
 use crate::mention::{self, Mentioned};
 use crate::menu::{Candidate, Menu};
 use servo_agent_sdk::palette::Palette;
@@ -909,6 +911,11 @@ pub(crate) struct App {
     /// The Ctrl and Alt keys the terminal says are down right now, which only a
     /// terminal that reports a modifier key on its own ever fills in.
     pub(crate) held: Vec<ModifierKeyCode>,
+    /// The keys the surface answers, which a person's `keybinds.json` laid over the
+    /// defaults. The surface that owns this app hands it the one it loaded.
+    pub(crate) keymap: Arc<Keymap>,
+    /// The `/keybinds` screen, while it has the keyboard.
+    pub(crate) keybinds: Option<crate::keybinds::Editor>,
     /// How much of each command the transcript shows before it is expanded.
     pub(crate) commands: CommandLevel,
     /// How much of the session's working the transcript folds into a summary.
@@ -1048,6 +1055,8 @@ impl App {
             steering: Vec::new(),
             submit_while_running: SubmitWhileRunning::default(),
             held: Vec::new(),
+            keymap: Arc::new(Keymap::default()),
+            keybinds: None,
             commands: CommandLevel::default(),
             transcript: TranscriptVerbosity::default(),
             expanded_group: None,
@@ -2807,21 +2816,27 @@ impl App {
         action
     }
 
-    /// Whether Ctrl or Alt is down: the keys that turn `Enter` into the alternate
-    /// submit, so the send control can show what it would do now.
+    /// Whether `Enter` would be the alternate submit with what is held now: the
+    /// whole chord is asked of the keymap, so the send control shows what a press
+    /// would do. `Alt` alone is not the alternate when it was moved to `Alt+S`, and
+    /// `Ctrl` alone is not when it was moved to `Ctrl+Shift+Enter`.
     pub(crate) fn alternate_held(&self) -> bool {
-        !self.held.is_empty()
+        let chord = self
+            .held
+            .iter()
+            .fold(KeyModifiers::NONE, |chord, code| chord | modifier_of(*code));
+        !chord.is_empty()
+            && self.keymap.focus(&KeyEvent::new(KeyCode::Enter, chord))
+                == Some(KeyAction::SubmitAlternate)
     }
 
-    /// Follow the Ctrl and Alt keys going down and up.
+    /// Follow the modifier keys of the alternate submit going down and up.
     fn track_modifiers(&mut self, key: &KeyEvent) {
+        // Only the modifiers its keys carry are worth following: Ctrl and Alt on
+        // the defaults, and whatever a person moved it to otherwise.
+        let watched = self.keymap.alternate_modifiers();
         match key.code {
-            KeyCode::Modifier(
-                code @ (ModifierKeyCode::LeftControl
-                | ModifierKeyCode::RightControl
-                | ModifierKeyCode::LeftAlt
-                | ModifierKeyCode::RightAlt),
-            ) => {
+            KeyCode::Modifier(code) if watches(code, watched) => {
                 // The event says which key moved and the kind says which way: the
                 // modifiers it carries are no help on a release, because they name
                 // the key that was just let go.
@@ -2834,11 +2849,7 @@ impl App {
             // Any other key says what is down as it is pressed, which corrects a
             // release the terminal never sent: the window lost focus with a key
             // held, say, and the control would otherwise stay on the other mode.
-            _ if key.kind != KeyEventKind::Release
-                && !key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-            {
+            _ if key.kind != KeyEventKind::Release && !key.modifiers.intersects(watched) => {
                 self.held.clear();
             }
             _ => {}
@@ -2849,48 +2860,45 @@ impl App {
         if key.kind == KeyEventKind::Release {
             return Action::None;
         }
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        // A handle of its own, so the map can be read while the app is changed.
+        let keymap = Arc::clone(&self.keymap);
         if self.approval.is_some() {
-            // Interrupting, and moving the view, still do what they always do.
-            let passes = (ctrl && key.code == KeyCode::Char('c'))
-                || matches!(
-                    key.code,
-                    KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End
-                );
-            if !passes {
-                return self.answer(key.code, key.modifiers);
+            if let Some(action) = keymap.approval(&key) {
+                return self.answer(action);
             }
+            // What is not an answer is the field's or the transcript's, and only
+            // the keys that interrupt or move the view still do what they always
+            // do: anything else is a line being written, which is not an answer.
+            return match keymap.focus(&key) {
+                Some(action) if holds_through_approval(action) => self.perform(action),
+                _ => Action::None,
+            };
         }
-        self.route(key, ctrl)
+        self.route(&keymap, &key)
     }
 
     /// The keys of the approval box, which takes the place of the field.
-    fn answer(&mut self, code: KeyCode, modifiers: KeyModifiers) -> Action {
+    fn answer(&mut self, action: KeyAction) -> Action {
         let Some(approval) = &mut self.approval else {
             return Action::None;
         };
         // Only the choices that were drawn can be moved to or taken.
         let count = approval.decisions.len().min(approval.shown.get()).max(1);
-        // `Shift+Up` scrolls and `Shift+Enter` starts a line: what means
-        // something else on the field answers nothing here.
-        if !modifiers.is_empty() && code != KeyCode::Esc {
-            return Action::None;
-        }
-        let decision = match code {
-            // Letters and space are what a line is typed with, so none of them
-            // moves or takes a choice here.
-            KeyCode::Down => {
+        let decision = match action {
+            // Letters and space are what a line is typed with, so no binding can
+            // give one to the box (`keybinds.json` refuses it).
+            KeyAction::ApprovalNext => {
                 approval.pick = (approval.pick + 1) % count;
                 return Action::None;
             }
-            KeyCode::Up => {
+            KeyAction::ApprovalPrevious => {
                 approval.pick = (approval.pick + count - 1) % count;
                 return Action::None;
             }
-            KeyCode::Enter if approval.opened.elapsed() >= SETTLE => {
+            KeyAction::ApprovalChoose if approval.opened.elapsed() >= SETTLE => {
                 approval.decisions[approval.pick.min(count - 1)]
             }
-            KeyCode::Esc => ApprovalDecision::Deny,
+            KeyAction::ApprovalDeny => ApprovalDecision::Deny,
             _ => return Action::None,
         };
         let id = approval.id.clone();
@@ -2960,153 +2968,65 @@ impl App {
         }
     }
 
-    fn route(&mut self, key: KeyEvent, ctrl: bool) -> Action {
-        // Whether the list answers this key is decided once, from the line: the
-        // guards below cannot ask for the list themselves, and a list with
-        // nothing to move through is not one that takes the keys of one.
-        let open = self.list().is_some();
-        let rows = self.list().is_some_and(|menu| !menu.rows.is_empty());
-        // Shift says the reader is moving the view rather than a pick, so a list
-        // standing over the field does not take those arrows from the transcript.
-        let shifted = key.modifiers.contains(KeyModifiers::SHIFT);
-        match key.code {
-            // The list is in front of the field, so it takes the keys that move
-            // through it and the keys that take a row first. Escape comes before
-            // the interrupt it would otherwise be: closing a list is not how a
-            // turn is stopped.
-            KeyCode::Up if rows && !shifted => {
-                self.step(false);
-                Action::None
+    fn route(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
+        // The list is in front of the field, so it takes the keys that move through
+        // it and the keys that take a row first. Closing it comes before the
+        // interrupt `Esc` would otherwise be: closing a list is not how a turn is
+        // stopped. A list with nothing to move through takes nothing but that, and
+        // the arrows walk the line's history instead.
+        if let Some(menu) = self.list() {
+            let rows = !menu.rows.is_empty();
+            match keymap.completion(key) {
+                Some(KeyAction::CompletionClose) => {
+                    self.closed = Some((self.input.edits(), menu.range.start));
+                    return Action::None;
+                }
+                Some(KeyAction::CompletionPrevious) if rows => {
+                    self.step(false);
+                    return Action::None;
+                }
+                Some(KeyAction::CompletionNext) if rows => {
+                    self.step(true);
+                    return Action::None;
+                }
+                // An open list only ever stands over a name that is not whole — a
+                // whole one closes it — so taking a row finishes the picked one. A
+                // line that already names its command has no list to take the key,
+                // and runs.
+                Some(KeyAction::Complete) if rows => {
+                    self.complete();
+                    return Action::None;
+                }
+                _ => {}
             }
-            KeyCode::Down if rows && !shifted => {
-                self.step(true);
-                Action::None
-            }
-            KeyCode::Tab => {
-                self.complete();
-                Action::None
-            }
-            KeyCode::Esc if open => {
-                self.closed = self
-                    .list()
-                    .map(|menu| (self.input.edits(), menu.range.start));
-                Action::None
-            }
-            // Only an unmodified `Enter` takes a row. `Shift+Enter` and
-            // `Ctrl+Enter` mean what they mean everywhere else on this field — a
-            // newline, or a send — and a list standing open is not a reason for
-            // the keyboard to change under them.
-            KeyCode::Enter if rows && key.modifiers.is_empty() => {
-                // An open list only ever stands over a name that is not whole —
-                // a whole one closes it — so `Enter` here finishes the picked row.
-                // A line that already names its command has no list to take the
-                // key, and runs.
-                self.complete();
-                Action::None
-            }
-            KeyCode::Char('c') if ctrl => self.interrupt(),
-            KeyCode::Char('o') if ctrl => {
-                self.toggle_output();
-                Action::None
-            }
-            KeyCode::Char('a') if ctrl => {
-                self.input.line_start();
-                Action::None
-            }
-            // The editor is the key `End` is not: the end of a line has `End`, and
-            // writing a long prompt somewhere with room is what this key is for.
-            KeyCode::Char('e') if ctrl => self.edit(),
-            // A hand on the vim keys pages the transcript the same way the hand
-            // on the arrows does: `ctrl-f` and `ctrl-b` are a screen and
-            // `ctrl-d` and `ctrl-u` are half of one. `ctrl-u` emptied the field
-            // before this and the other three were unbound; a reader watching a
-            // turn run is reading, and a transcript that only scrolls once the
-            // draft is put down is one that cannot be read while writing.
-            // `ctrl-c` still throws a draft away when no turn is running.
-            KeyCode::Char('f') if ctrl => {
-                self.scroll_by(false, self.viewport.max(1));
-                Action::None
-            }
-            KeyCode::Char('b') if ctrl => {
-                self.scroll_by(true, self.viewport.max(1));
-                Action::None
-            }
-            KeyCode::Char('d') if ctrl => {
-                self.scroll_by(false, self.half());
-                Action::None
-            }
-            KeyCode::Char('u') if ctrl => {
-                self.scroll_by(true, self.half());
-                Action::None
-            }
-            KeyCode::Char('w') if ctrl => {
-                self.input.delete_word();
-                Action::None
-            }
-            KeyCode::Char(ch) if !ctrl => {
-                self.input.insert(&ch.to_string());
-                Action::None
-            }
-            // One key starts a new line: the shift-enter. `Ctrl+J` was a newline too
-            // and is not any more: it reaches no arm, so a mistyped key cannot hand
-            // a half-written line to the model.
-            KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => {
-                self.input.insert("\n");
-                Action::None
-            }
+        }
+        match keymap.focus(key) {
+            Some(action) => self.perform(action),
+            // What no key claims is typed, unless Ctrl is held: a control
+            // character is never text, and `Ctrl+J` reaching no action is how a
+            // mistyped key cannot hand a half-written line to the model.
+            None => match key.code {
+                KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.input.insert(&ch.to_string());
+                    Action::None
+                }
+                _ => Action::None,
+            },
+        }
+    }
+
+    /// Do what a key of the field or the transcript is bound to.
+    fn perform(&mut self, action: KeyAction) -> Action {
+        match action {
+            KeyAction::Newline => self.input.insert("\n"),
             // The alternate submit: with a turn running, the other of steering and
-            // queueing than the setting chose. `ctrl` is only distinguishable on a
-            // terminal that reports the modifier, which is why `alt` does it too: it
+            // queueing than the setting chose. `Ctrl` is only distinguishable on a
+            // terminal that reports the modifier, which is why `Alt` does it too: it
             // reaches the surface as an escape and an Enter on terminals that cannot
             // tell Ctrl+Enter from Enter, and a terminal that can still sends it.
-            KeyCode::Enter if ctrl || key.modifiers.contains(KeyModifiers::ALT) => {
-                self.submit(true)
-            }
-            KeyCode::Enter if key.modifiers.is_empty() => self.submit(false),
-            KeyCode::Backspace => {
-                self.input.backspace();
-                Action::None
-            }
-            KeyCode::Delete => {
-                self.input.delete();
-                Action::None
-            }
-            KeyCode::Left => {
-                self.input.left();
-                Action::None
-            }
-            KeyCode::Right => {
-                self.input.right();
-                Action::None
-            }
-            // Scrolling, in the three steps a reader reaches for: a page for the
-            // whole screen, half of one for the arrow with a shift, and a single
-            // row for the same gesture with a control. Keys reach the transcript
-            // before the field's own arrows do, because a shift says the reader is
-            // moving the view rather than the caret.
-            KeyCode::Up | KeyCode::Down if key.modifiers.contains(KeyModifiers::SHIFT) => {
-                let up = key.code == KeyCode::Up;
-                self.scroll_by(up, if ctrl { 1 } else { self.half() });
-                Action::None
-            }
-            KeyCode::Home if ctrl => {
-                self.follow = false;
-                self.scroll = 0;
-                Action::None
-            }
-            KeyCode::End if ctrl => {
-                self.resume();
-                Action::None
-            }
-            KeyCode::Home => {
-                self.input.line_start();
-                Action::None
-            }
-            KeyCode::End => {
-                self.input.line_end();
-                Action::None
-            }
-            KeyCode::Up if self.input.on_first_line() => {
+            KeyAction::SubmitAlternate => return self.submit(true),
+            KeyAction::Submit => return self.submit(false),
+            KeyAction::CursorUp if self.input.on_first_line() => {
                 // The draft is kept whole, so coming back to it brings back what a
                 // placeholder stood for rather than the placeholder's label.
                 let starting = !self.history.walking();
@@ -3117,9 +3037,8 @@ impl App {
                     }
                     self.input.replace(previous);
                 }
-                Action::None
             }
-            KeyCode::Down if self.input.on_last_line() => {
+            KeyAction::CursorDown if self.input.on_last_line() => {
                 if let Some(next) = self.history.next() {
                     // Back at the draft the walk began from: it returns with what was
                     // pasted into it still marked as pasted, because text that was
@@ -3132,34 +3051,77 @@ impl App {
                         _ => self.input.replace(next),
                     }
                 }
-                Action::None
             }
-            KeyCode::Up => {
+            KeyAction::CursorUp => {
                 self.input.up_line();
-                Action::None
             }
-            KeyCode::Down => {
+            KeyAction::CursorDown => {
                 self.input.down_line();
-                Action::None
             }
-            KeyCode::PageUp => {
-                // The draw leaves the row it settled on in `scroll`, so paging up
-                // counts from the row the reader is on: rows appended below do not
-                // move what they were reading.
-                self.scroll_by(true, self.viewport.max(1));
-                Action::None
+            KeyAction::CursorLeft => {
+                self.input.left();
             }
-            KeyCode::PageDown => {
-                self.scroll_by(false, self.viewport.max(1));
-                Action::None
+            KeyAction::CursorRight => {
+                self.input.right();
             }
-            KeyCode::Esc if self.status.busy() => self.interrupt(),
-            KeyCode::Esc => {
-                self.collapse();
-                Action::None
+            KeyAction::LineStart => {
+                self.input.line_start();
             }
-            _ => Action::None,
+            KeyAction::LineEnd => {
+                self.input.line_end();
+            }
+            KeyAction::DeleteBackward => {
+                self.input.backspace();
+            }
+            KeyAction::DeleteForward => {
+                self.input.delete();
+            }
+            KeyAction::DeleteWord => {
+                self.input.delete_word();
+            }
+            // The editor is the key `End` is not: the end of a line has `End`, and
+            // writing a long prompt somewhere with room is what this key is for.
+            KeyAction::Edit => return self.edit(),
+            KeyAction::Interrupt => return self.interrupt(),
+            KeyAction::Cancel if self.status.busy() => return self.interrupt(),
+            KeyAction::Cancel => self.collapse(),
+            KeyAction::ToggleOutput => self.toggle_output(),
+            // Scrolling, in the three steps a reader reaches for: a page for the
+            // whole screen, half of one for the arrow with a shift, and a single
+            // row for the same gesture with a control. A hand on the vim keys pages
+            // the same way the hand on the arrows does, so a reader watching a turn
+            // run can read while writing.
+            KeyAction::ScrollHalfPageUp => self.scroll_by(true, self.half()),
+            KeyAction::ScrollHalfPageDown => self.scroll_by(false, self.half()),
+            KeyAction::ScrollLineUp => self.scroll_by(true, 1),
+            KeyAction::ScrollLineDown => self.scroll_by(false, 1),
+            // The draw leaves the row it settled on in `scroll`, so paging up counts
+            // from the row the reader is on: rows appended below do not move what
+            // they were reading.
+            KeyAction::PageUp => self.scroll_by(true, self.viewport.max(1)),
+            KeyAction::PageDown => self.scroll_by(false, self.viewport.max(1)),
+            KeyAction::Top => {
+                self.follow = false;
+                self.scroll = 0;
+            }
+            KeyAction::Follow => self.resume(),
+            // The keys of the list, a box, and an approval request are read where
+            // they have the keyboard. Named one by one so that an action added to
+            // the field or the transcript without a handler does not compile.
+            KeyAction::CompletionPrevious
+            | KeyAction::CompletionNext
+            | KeyAction::Complete
+            | KeyAction::CompletionClose
+            | KeyAction::PickerPrevious
+            | KeyAction::PickerNext
+            | KeyAction::PickerChoose
+            | KeyAction::PickerCancel
+            | KeyAction::ApprovalPrevious
+            | KeyAction::ApprovalNext
+            | KeyAction::ApprovalChoose
+            | KeyAction::ApprovalDeny => {}
         }
+        Action::None
     }
 
     /// What ctrl-c does, which depends on what is happening.
@@ -3509,6 +3471,33 @@ fn boundary(text: &str, at: usize) -> usize {
         at += 1;
     }
     at
+}
+
+/// The modifier a modifier key holds down, none for the ones a binding cannot name.
+fn modifier_of(code: ModifierKeyCode) -> KeyModifiers {
+    match code {
+        ModifierKeyCode::LeftControl | ModifierKeyCode::RightControl => KeyModifiers::CONTROL,
+        ModifierKeyCode::LeftAlt | ModifierKeyCode::RightAlt => KeyModifiers::ALT,
+        ModifierKeyCode::LeftShift | ModifierKeyCode::RightShift => KeyModifiers::SHIFT,
+        _ => KeyModifiers::NONE,
+    }
+}
+
+/// Whether `code` is a key of one of the `watched` modifiers.
+fn watches(code: ModifierKeyCode, watched: KeyModifiers) -> bool {
+    let held = modifier_of(code);
+    !held.is_empty() && watched.contains(held)
+}
+
+/// The actions of the field and the transcript that still work while an approval
+/// request is up: the interrupt, every way of moving the view, and the ends of the
+/// line, which move nothing on screen.
+fn holds_through_approval(action: KeyAction) -> bool {
+    action.context() == Context::Transcript
+        || matches!(
+            action,
+            KeyAction::Interrupt | KeyAction::LineStart | KeyAction::LineEnd
+        )
 }
 
 #[cfg(test)]
@@ -8339,5 +8328,246 @@ last line\n",
         ));
         assert!(matches!(app.blocks[1], Block::Failure { .. }));
         assert_eq!(app.reply, None);
+    }
+
+    /// An app whose keys are the defaults with `file` laid over them.
+    fn keyed(file: &str) -> App {
+        let (keymap, warnings) = crate::keymap_file::from_text(file);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let mut app = app();
+        app.keymap = Arc::new(keymap);
+        app
+    }
+
+    fn keyed_press(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+        KeyEvent::new(code, modifiers)
+    }
+
+    /// A key a person gave an action does what the action does, and the key the
+    /// action had before is not a newline or a send: giving it up means giving it
+    /// up.
+    #[test]
+    fn a_moved_key_does_what_its_action_does_and_the_old_key_does_nothing() {
+        let mut app = keyed(r#"{ "prompt": { "newline": "alt+j" } }"#);
+        app.input.insert("first");
+        let moved = keyed_press(KeyCode::Char('j'), KeyModifiers::ALT);
+        assert_eq!(app.key(moved), Action::None);
+        assert_eq!(app.input.text(), "first\n");
+        let old = keyed_press(KeyCode::Enter, KeyModifiers::SHIFT);
+        assert_eq!(
+            app.key(old),
+            Action::None,
+            "it neither sends nor starts a line"
+        );
+        assert_eq!(app.input.text(), "first\n");
+    }
+
+    #[test]
+    fn an_action_with_no_key_cannot_be_run() {
+        let mut app = keyed(r#"{ "prompt": { "delete_word": [] } }"#);
+        app.input.insert("one two");
+        app.key(keyed_press(KeyCode::Char('w'), KeyModifiers::CONTROL));
+        assert_eq!(app.input.text(), "one two");
+    }
+
+    #[test]
+    fn a_moved_scroll_key_moves_the_view_and_the_old_key_does_not() {
+        let mut app = keyed(r#"{ "transcript": { "page_up": "ctrl+k" } }"#);
+        app.viewport = 10;
+        app.bottom = 40;
+        app.scroll = 40;
+        app.key(keyed_press(KeyCode::PageUp, KeyModifiers::NONE));
+        assert!(app.follow, "PageUp was given up");
+        app.key(keyed_press(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        assert!(!app.follow, "the moved key pages");
+        assert_eq!(app.scroll, 30);
+    }
+
+    /// A reader deciding on an approval has to read what was refused, so the keys
+    /// that move the view work while the box is up, and none of them answers it.
+    #[test]
+    fn the_view_scrolls_while_a_request_waits_and_the_choice_stays_put() {
+        let mut app = app();
+        app.apply(asked(narrow()));
+        read(&mut app);
+        app.viewport = 10;
+        app.bottom = 40;
+        app.scroll = 40;
+        for press in [
+            keyed_press(KeyCode::Up, KeyModifiers::SHIFT),
+            keyed_press(KeyCode::Char('b'), KeyModifiers::CONTROL),
+            keyed_press(KeyCode::PageUp, KeyModifiers::NONE),
+        ] {
+            let before = app.scroll;
+            assert_eq!(app.key(press), Action::None);
+            assert!(app.scroll < before, "{press:?} moved the view");
+        }
+        assert_eq!(app.approval.as_ref().expect("a box").pick, 0);
+    }
+
+    #[test]
+    fn the_approval_box_moves_on_the_keys_the_map_gives_it() {
+        let mut app = keyed(r#"{ "approval": { "next": "ctrl+n", "previous": "ctrl+p" } }"#);
+        app.apply(asked(narrow()));
+        read(&mut app);
+        app.key(keyed_press(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        assert_eq!(app.approval.as_ref().expect("a box").pick, 1);
+        pressed(&mut app, KeyCode::Down);
+        assert_eq!(
+            app.approval.as_ref().expect("a box").pick,
+            1,
+            "the arrow was given up"
+        );
+        app.key(keyed_press(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        assert_eq!(app.approval.as_ref().expect("a box").pick, 0);
+    }
+
+    #[test]
+    fn the_list_moves_on_the_keys_the_map_gives_it() {
+        let mut app = keyed(r#"{ "completion": { "next": "ctrl+n" } }"#);
+        app.candidates = ["help", "model", "new"]
+            .iter()
+            .map(|name| Candidate {
+                name: (*name).to_owned(),
+                summary: String::new(),
+                aliases: Vec::new(),
+                ..Candidate::default()
+            })
+            .collect();
+        app.key(keyed_press(KeyCode::Char('/'), KeyModifiers::NONE));
+        app.key(keyed_press(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        assert_eq!(app.list().map(|menu| menu.picked), Some(1));
+        pressed(&mut app, KeyCode::Down);
+        assert_eq!(
+            app.list().map(|menu| menu.picked),
+            Some(1),
+            "the arrow was given up, so it no longer moves the pick"
+        );
+    }
+
+    /// Only the modifiers the alternate submit is on are worth following: a person
+    /// who moved it to Alt+Enter has no use for Ctrl changing the send control.
+    #[test]
+    fn only_the_modifiers_of_the_alternate_submit_are_followed() {
+        let mut app = keyed(r#"{ "prompt": { "submit_alternate": ["alt+enter"] } }"#);
+        app.key(modifier(ModifierKeyCode::LeftControl, KeyEventKind::Press));
+        assert!(!app.alternate_held(), "Ctrl is not a key of the alternate");
+        app.key(modifier(ModifierKeyCode::LeftAlt, KeyEventKind::Press));
+        assert!(app.alternate_held());
+
+        let mut sent = keyed(r#"{ "prompt": { "submit_alternate": ["alt+enter"] } }"#);
+        sent.input.insert("x");
+        assert_eq!(
+            sent.key(keyed_press(KeyCode::Enter, KeyModifiers::CONTROL)),
+            Action::None,
+            "Ctrl+Enter was given up"
+        );
+        assert_eq!(sent.input.text(), "x");
+    }
+
+    /// The send control shows what `Enter` would do with what is held, so it asks
+    /// the keymap about the whole chord: a modifier that belongs to a key the
+    /// alternate submit no longer has changes nothing.
+    #[test]
+    fn the_send_control_follows_the_whole_chord_held_with_enter() {
+        let down = |app: &mut App, codes: &[ModifierKeyCode]| {
+            for code in codes {
+                app.key(modifier(*code, KeyEventKind::Press));
+            }
+        };
+
+        // Moved to Alt+S: holding Alt makes Enter nothing at all, not the alternate.
+        let mut moved = keyed(r#"{ "prompt": { "submit_alternate": ["alt+s"] } }"#);
+        down(&mut moved, &[ModifierKeyCode::LeftAlt]);
+        assert!(!moved.alternate_held(), "Alt+Enter was given up");
+
+        // Moved to Ctrl+Shift+Enter: Ctrl alone is a plain Ctrl+Enter, which is not
+        // bound, and the control turns only when both are down.
+        let mut chord = keyed(r#"{ "prompt": { "submit_alternate": ["ctrl+shift+enter"] } }"#);
+        down(&mut chord, &[ModifierKeyCode::LeftControl]);
+        assert!(!chord.alternate_held(), "Ctrl alone is not the chord");
+        down(&mut chord, &[ModifierKeyCode::LeftShift]);
+        assert!(chord.alternate_held(), "Ctrl and Shift are");
+        chord.key(modifier(ModifierKeyCode::LeftShift, KeyEventKind::Release));
+        assert!(!chord.alternate_held(), "and Shift going up ends it");
+
+        // The defaults still turn on either key, and a key of the other kind is
+        // still only that key.
+        for code in [ModifierKeyCode::LeftControl, ModifierKeyCode::RightAlt] {
+            let mut plain = app();
+            down(&mut plain, &[code]);
+            assert!(plain.alternate_held(), "{code:?}");
+        }
+    }
+
+    /// `Super+Enter` is not `Enter`: a key nothing names must not send a line or
+    /// answer a request.
+    #[test]
+    fn a_key_held_with_super_neither_sends_nor_answers() {
+        let mut sending = app();
+        sending.input.insert("hi");
+        assert_eq!(
+            sending.key(keyed_press(KeyCode::Enter, KeyModifiers::SUPER)),
+            Action::None
+        );
+        assert_eq!(sending.input.text(), "hi");
+
+        let mut asked = app();
+        asked.apply(self::asked(narrow()));
+        read(&mut asked);
+        for code in [KeyCode::Enter, KeyCode::Down] {
+            assert_eq!(
+                asked.key(keyed_press(code, KeyModifiers::SUPER)),
+                Action::None
+            );
+        }
+        assert_eq!(asked.approval.as_ref().expect("a box").pick, 0);
+    }
+
+    /// A reader's Ctrl+Alt+C still stops the turn, and Alt+Shift+Up still scrolls:
+    /// what is held beyond what a binding names does not take the key away.
+    #[test]
+    fn a_key_held_with_more_than_a_binding_names_still_does_what_it_holds() {
+        let mut busy = app();
+        busy.status = Status::Working;
+        assert_eq!(
+            busy.key(keyed_press(
+                KeyCode::Char('c'),
+                KeyModifiers::CONTROL | KeyModifiers::ALT
+            )),
+            Action::Interrupt
+        );
+
+        let mut reading = app();
+        reading.viewport = 10;
+        reading.bottom = 40;
+        reading.scroll = 40;
+        reading.key(keyed_press(
+            KeyCode::Up,
+            KeyModifiers::ALT | KeyModifiers::SHIFT,
+        ));
+        assert!(!reading.follow);
+        assert_eq!(reading.scroll, 35, "half a page up");
+    }
+
+    /// Ctrl+Up is not Up, so with the list open it does not move the pick: it walks
+    /// the line's history like the arrow does when nothing is open.
+    #[test]
+    fn a_modified_arrow_leaves_the_list_and_walks_the_history() {
+        let mut app = app();
+        app.history.push("older prompt").unwrap();
+        app.candidates = ["help", "model"]
+            .iter()
+            .map(|name| Candidate {
+                name: (*name).to_owned(),
+                summary: String::new(),
+                aliases: Vec::new(),
+                ..Candidate::default()
+            })
+            .collect();
+        app.key(keyed_press(KeyCode::Char('/'), KeyModifiers::NONE));
+        assert!(app.list().is_some());
+        app.key(keyed_press(KeyCode::Up, KeyModifiers::CONTROL));
+        assert_eq!(app.input.text(), "older prompt");
     }
 }
