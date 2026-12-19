@@ -1,0 +1,28 @@
+# A 429 that says the quota is spent is not a rate limit: waiting does not bring
+# it back, so it is not retried. The run fails after exactly one request, with no
+# retry line on stderr, the endpoint's own message is what the user reads, and
+# the log files the failure under `quota`. The plain 429 that IS retried stays
+# covered by retry.yaml.
+reply:
+  - status: 429
+    error_body:
+      error:
+        type: insufficient_quota
+        code: insufficient_quota
+        message: "You exceeded your current quota, check your plan and billing details."
+actions:
+  - run: ["run", "--json", "spend what is not there"]
+expect:
+  requests: 1
+  processes:
+    - exit: 1
+      stdout_contains:
+        - 'error_kind":"quota'
+      stderr_contains:
+        - "You exceeded your current quota"
+      stderr_absent:
+        - "retry 1"
+  events:
+    - type: model.error
+    - type: turn.finished
+      reason: error

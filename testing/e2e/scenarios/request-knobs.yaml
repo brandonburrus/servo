@@ -1,0 +1,78 @@
+# The request knobs of a model profile reach the wire under their own names, and
+# only when set: a profile with none sends none. A knob the config says the model
+# does not support is refused at startup with a hint before anything is sent, and
+# so is a body that asks for several answers (`n` above 1) servo would read one of;
+# `n` of 1 asks for nothing extra and goes through.
+reply:
+  - assert:
+      body_not: '"(seed|tool_choice|response_format|max_completion_tokens|parallel_tool_calls|strict)"'
+    text: "no knobs by default"
+  - assert:
+      # The body's keys are sorted, so the knobs appear in this order.
+      body: '(?s)"max_completion_tokens":512.*"parallel_tool_calls":false.*"response_format":\{"type":"json_object"\}.*"seed":42.*"tool_choice":"auto"'
+      tool_schema: '"strict":true'
+    text: "every knob sent"
+  - assert:
+      body: '"n":1'
+    text: "one answer asked for is fine"
+actions:
+  - run: ["run", "--json", "no knobs"]
+  - run: ["run", "--json", "all knobs"]
+    write:
+      .servo/config.json: |
+        {
+          "providers": {
+            "mock": {
+              "models": {
+                "scenario": {
+                  "request": {
+                    "seed": 42,
+                    "tool_choice": "auto",
+                    "response_format": "json_object",
+                    "max_completion_tokens": 512,
+                    "parallel_tool_calls": false,
+                    "strict_tools": true
+                  }
+                }
+              }
+            }
+          }
+        }
+  # The model is declared to accept `seed` and nothing else, so the other knob in
+  # its profile is refused.
+  - run: ["run", "--json", "undeclared knob"]
+    write:
+      .servo/config.json: |
+        {
+          "providers": {
+            "mock": {
+              "capabilities": { "request_params": ["seed"] },
+              "models": { "scenario": { "request": { "seed": 1, "tool_choice": "auto" } } }
+            }
+          }
+        }
+  - run: ["run", "--json", "several answers"]
+    write:
+      .servo/config.json: |
+        { "providers": { "mock": { "extra_body": { "n": 3 } } } }
+  - run: ["run", "--json", "one answer"]
+    write:
+      .servo/config.json: |
+        { "providers": { "mock": { "extra_body": { "n": 1 } } } }
+expect:
+  requests: 3
+  processes:
+    - exit: 0
+      stdout_contains: ["no knobs by default"]
+    - exit: 0
+      stdout_contains: ["every knob sent"]
+    - exit: 2
+      stderr_contains:
+        - "request.tool_choice is set, but mock/scenario does not declare tool_choice in capabilities.request_params"
+        - "Hint: add tool_choice to providers.mock.models.scenario.capabilities.request_params"
+    - exit: 2
+      stderr_contains:
+        - "n asks for 3 answers"
+        - "remove n from the endpoint's extra_body"
+    - exit: 0
+      stdout_contains: ["one answer asked for is fine"]

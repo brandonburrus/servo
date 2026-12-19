@@ -21,12 +21,33 @@ reply:
       body_not: 'cache_control'   # regex the whole request body must not match
       extends_previous: true      # the tool schema and every earlier message
                                   # are exactly what the previous request sent
+      min_gap_ms: 1900            # this request arrived at least this long after
+                                  # the endpoint sent its previous reply: what
+                                  # shows a `Retry-After` was waited out
     text: "the answer"            # a prose reply...
     tool_calls:                   # ...or the commands it asks for
       - name: bash
         arguments: { command: "echo hi", description: "Print a line" }
     status: 500                   # ...or a failure, with an optional
     retry_after_s: 0              # `Retry-After` in seconds
+    error_body:                   # the whole body of a `status` reply, in place
+      error: { code: insufficient_quota }   # of `{"error":{"message":"scenario failure"}}`
+    headers:                      # extra response headers, on `status` replies and
+      retry-after-ms: "1500"      # on normal ones; a value may hold `{now+3s}` or
+      Retry-After: "{now+3s}"     # `{now-3s}`, which becomes the HTTP date that far
+                                  # from the moment the reply is sent
+    refusal: "I can't help"       # sent as `message.refusal` (`delta.refusal` when
+                                  # streamed) with no content, in place of `text`
+    finish_reason: content_filter # the ending, in place of `stop` (`tool_calls`
+                                  # when the reply asks for commands)
+    served:                       # who answered, put at the top level of the body
+      model: other-model          # (of every chunk, when streamed); each key is
+      system_fingerprint: fp_1    # sent only when named
+      service_tier: default
+    usage:                        # the `usage` object, spelled as the endpoint does,
+      prompt_tokens: 10           # in place of one token each way; nested counts
+      completion_tokens: 4        # like `completion_tokens_details` go here
+      completion_tokens_details: { reasoning_tokens: 3 }
     delay_ms: 2000                # hold the reply, so a signal has a target
 
 # actions: what the frontend does, one process each.

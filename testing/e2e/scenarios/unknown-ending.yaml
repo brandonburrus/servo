@@ -1,0 +1,42 @@
+# A reply that ends for a reason the loop has no branch for still completes the
+# turn, but never silently: `content_filter` and any ending outside stop, length,
+# tool_calls, and refusal each commit a warning, and a plain `stop` commits none.
+# The warning is what tells a script reading `--json` that a short reply was cut
+# short by the provider and not finished by the model.
+reply:
+  - text: "cut short by a filter"
+    finish_reason: content_filter
+  - text: "ended for a reason nobody knows"
+    finish_reason: weird_reason
+  - text: "finished normally"
+actions:
+  - run: ["run", "--json", "filtered"]
+  - run: ["run", "--json", "weird"]
+  - run: ["run", "--json", "normal"]
+expect:
+  requests: 3
+  processes:
+    - exit: 0
+      stdout_contains:
+        - "cut short by a filter"
+        - 'finish_reason":"content_filter'
+        - '"type":"warning","code":"content_filter"'
+    - exit: 0
+      stdout_contains:
+        - "ended for a reason nobody knows"
+        - 'finish_reason":"weird_reason'
+        - '"type":"warning","code":"finish_reason"'
+        - "weird_reason"
+      stdout_absent:
+        - '"code":"content_filter"'
+    - exit: 0
+      stdout_contains:
+        - "finished normally"
+        - 'finish_reason":"stop'
+      stdout_absent:
+        - '"type":"warning"'
+  events:
+    - type: warning
+    - type: warning
+    - type: turn.finished
+      reason: completed

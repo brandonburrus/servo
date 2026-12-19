@@ -1,0 +1,33 @@
+# A wav file attached to a task reaches the model as an `input_audio` part with
+# its format and its bytes in base64, ahead of the words, and the log keeps the
+# file as an `audio` part with its media type. A model whose config declares only
+# text and images is refused the file before anything is sent or stored, naming
+# audio and the key to change.
+#
+# The file is the smallest valid wav: one 8-bit mono sample at 8 kHz. Every byte
+# is ASCII, so the YAML string writes the same bytes the format defines.
+reply:
+  - assert:
+      body: '"input_audio":\{"data":"UklGRiUAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAAAA","format":"wav"\}'
+    text: "heard the recording"
+actions:
+  - run: ["run", "--json", "--attach", "note.wav", "transcribe it"]
+    write:
+      note.wav: "RIFF%\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0@\x1F\0\0@\x1F\0\0\x01\0\x08\0data\x01\0\0\0\0"
+  - run: ["run", "--attach", "note.wav", "transcribe it again"]
+    write:
+      .servo/config.json: |
+        { "providers": { "mock": { "capabilities": { "parts": ["text", "image"] } } } }
+expect:
+  requests: 1
+  processes:
+    - exit: 0
+      stdout_contains:
+        - "heard the recording"
+        - '"type":"audio"'
+        - '"media_type":"audio/wav"'
+        - '"name":"note.wav"'
+    - exit: 2
+      stderr_contains:
+        - "is declared not to accept audio input"
+        - "capabilities.parts"

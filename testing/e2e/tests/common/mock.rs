@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use axum::extract::State;
@@ -149,6 +149,8 @@ struct Script {
     /// What a title request is answered with, when a test wants one.
     title: Option<String>,
     titles: Vec<Value>,
+    /// When the previous scripted reply was sent, for `min_gap_ms`.
+    last_answered: Option<Instant>,
 }
 
 /// The opening of the instructions servo gives the summarizer for a title
@@ -188,13 +190,8 @@ async fn handle(
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             let title = Reply {
-                assert: Assert::default(),
                 text: Some(state.title.clone().unwrap_or_default()),
-                tool_calls: Vec::new(),
-                status: None,
-                retry_after_s: None,
-                delay_ms: 0,
-                usage: None,
+                ..Reply::default()
             };
             drop(state);
             return respond(&title, streamed);
@@ -211,7 +208,12 @@ async fn handle(
             .assert
             .check(&request, &headers)
             .into_iter()
-            .chain(reply.assert.check_extension(previous.as_ref(), &request));
+            .chain(reply.assert.check_extension(previous.as_ref(), &request))
+            .chain(
+                reply
+                    .assert
+                    .check_gap(state.last_answered.map(|answered| answered.elapsed())),
+            );
         for problem in problems {
             state.failures.push(format!("request {number}: {problem}"));
         }
@@ -227,13 +229,33 @@ async fn handle(
     if !delay.is_zero() {
         tokio::time::sleep(delay).await;
     }
+    script.lock().expect("the mock's lock").last_answered = Some(Instant::now());
     respond(&reply, streamed)
 }
 
 fn respond(reply: &Reply, streamed: bool) -> Response {
+    let mut response = answer(reply, streamed);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    for (name, value) in &reply.headers {
+        if let (Ok(name), Ok(value)) = (
+            header::HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(&expand_dates(value, now)),
+        ) {
+            response.headers_mut().insert(name, value);
+        }
+    }
+    response
+}
+
+fn answer(reply: &Reply, streamed: bool) -> Response {
     if let Some(status) = reply.status {
         let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        let mut response = failure(status, "scenario failure");
+        let mut response = match &reply.error_body {
+            Some(body) => (status, axum::Json(body.clone())).into_response(),
+            None => failure(status, "scenario failure"),
+        };
         if let Some(seconds) = reply.retry_after_s {
             let value = HeaderValue::from_str(&seconds.to_string());
             if let Ok(value) = value {
@@ -243,11 +265,12 @@ fn respond(reply: &Reply, streamed: bool) -> Response {
         return response;
     }
 
-    let finish_reason = if reply.tool_calls.is_empty() {
+    let ordinary = if reply.tool_calls.is_empty() {
         "stop"
     } else {
         "tool_calls"
     };
+    let finish_reason = reply.finish_reason.as_deref().unwrap_or(ordinary);
     let usage = reply
         .usage
         .clone()
@@ -268,18 +291,26 @@ fn respond(reply: &Reply, streamed: bool) -> Response {
                 })
             })
             .collect();
-        let body = json!({
-            "choices": [{
-                "index": 0,
-                "message": {
-                    "role": "assistant",
-                    "content": reply.text.clone().unwrap_or_default(),
-                    "tool_calls": tool_calls,
-                },
-                "finish_reason": finish_reason,
-            }],
-            "usage": usage,
+        let mut message = json!({
+            "role": "assistant",
+            "content": reply.text.clone().unwrap_or_default(),
+            "tool_calls": tool_calls,
         });
+        if let Some(refusal) = &reply.refusal {
+            message["content"] = Value::Null;
+            message["refusal"] = json!(refusal);
+        }
+        let body = served_by(
+            json!({
+                "choices": [{
+                    "index": 0,
+                    "message": message,
+                    "finish_reason": finish_reason,
+                }],
+                "usage": usage,
+            }),
+            reply,
+        );
         return (
             [(header::CONTENT_TYPE, "application/json")],
             body.to_string(),
@@ -294,6 +325,11 @@ fn respond(reply: &Reply, streamed: bool) -> Response {
     if let Some(text) = &reply.text {
         for piece in pieces(text) {
             events.push(json!({"choices": [{"index": 0, "delta": {"content": piece}}]}));
+        }
+    }
+    if let Some(refusal) = &reply.refusal {
+        for piece in pieces(refusal) {
+            events.push(json!({"choices": [{"index": 0, "delta": {"refusal": piece}}]}));
         }
     }
     for (index, call) in reply.tool_calls.iter().enumerate() {
@@ -314,11 +350,80 @@ fn respond(reply: &Reply, streamed: bool) -> Response {
     let mut body = String::new();
     for event in events {
         body.push_str("data: ");
-        body.push_str(&event.to_string());
+        body.push_str(&served_by(event, reply).to_string());
         body.push_str("\n\n");
     }
     body.push_str("data: [DONE]\n\n");
     ([(header::CONTENT_TYPE, "text/event-stream")], body).into_response()
+}
+
+/// `body` with the fields a gateway adds at the top level to say who answered.
+fn served_by(mut body: Value, reply: &Reply) -> Value {
+    if let Some(served) = &reply.served {
+        for (name, value) in [
+            ("model", &served.model),
+            ("system_fingerprint", &served.system_fingerprint),
+            ("service_tier", &served.service_tier),
+        ] {
+            if let Some(value) = value {
+                body[name] = json!(value);
+            }
+        }
+    }
+    body
+}
+
+/// `value` with each `{now+Ns}` or `{now-Ns}` written as the HTTP date that many
+/// seconds from `now` (seconds since the epoch). Anything else is left alone, so
+/// a header that is not a date passes through untouched.
+fn expand_dates(value: &str, now: u64) -> String {
+    let placeholder = regex::Regex::new(r"\{now([+-])(\d+)s\}").expect("a valid pattern");
+    placeholder
+        .replace_all(value, |captures: &regex::Captures| {
+            let offset: u64 = captures[2].parse().unwrap_or(0);
+            let at = if &captures[1] == "+" {
+                now.saturating_add(offset)
+            } else {
+                now.saturating_sub(offset)
+            };
+            http_date(at)
+        })
+        .into_owned()
+}
+
+/// Seconds since the epoch as an IMF-fixdate, the one form HTTP servers must
+/// send (`Sun, 06 Nov 1994 08:49:37 GMT`).
+fn http_date(seconds: u64) -> String {
+    const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let days = seconds / 86_400;
+    let in_day = seconds % 86_400;
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm), shifted
+    // so a year starts on 1 March and the leap day is its last.
+    let shifted = days + 719_468;
+    let era = shifted / 146_097;
+    let day_of_era = shifted % 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 2
+    } else {
+        month_index - 10
+    };
+    let year = year_of_era + era * 400 + u64::from(month < 2);
+    format!(
+        "{}, {day:02} {} {year} {:02}:{:02}:{:02} GMT",
+        DAYS[(days % 7) as usize],
+        MONTHS[month as usize],
+        in_day / 3_600,
+        in_day % 3_600 / 60,
+        in_day % 60,
+    )
 }
 
 /// A reply's text cut into pieces, so reassembling it is part of what is proven.
@@ -422,6 +527,24 @@ impl Assert {
 }
 
 impl Assert {
+    /// What stops this request from having waited as long as the scenario says,
+    /// given how long ago the previous reply was sent.
+    fn check_gap(&self, since_last_reply: Option<Duration>) -> Vec<String> {
+        let Some(required) = self.min_gap_ms else {
+            return Vec::new();
+        };
+        match since_last_reply {
+            None => vec!["min_gap_ms needs an earlier reply, and this is the first".to_owned()],
+            Some(gap) if gap < Duration::from_millis(required) => vec![format!(
+                "the request came {}ms after the previous reply, expected at least {required}ms",
+                gap.as_millis()
+            )],
+            Some(_) => Vec::new(),
+        }
+    }
+}
+
+impl Assert {
     /// What stops `request` from being the previous request plus more, when the
     /// scenario says it must be.
     ///
@@ -479,9 +602,152 @@ fn invalid(pattern: &str, error: &regex::Error) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use axum::http::HeaderMap;
 
     use super::Assert;
+
+    use super::{Reply, expand_dates, http_date, respond};
+
+    fn body_of(response: axum::response::Response) -> String {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime");
+        let bytes = runtime
+            .block_on(axum::body::to_bytes(response.into_body(), usize::MAX))
+            .expect("the body");
+        String::from_utf8(bytes.to_vec()).expect("utf-8")
+    }
+
+    fn chunks(body: &str) -> Vec<serde_json::Value> {
+        body.lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .filter_map(|data| serde_json::from_str(data).ok())
+            .collect()
+    }
+
+    fn served() -> super::super::scenario::Served {
+        super::super::scenario::Served {
+            model: Some("other-model".to_owned()),
+            system_fingerprint: Some("fp_1".to_owned()),
+            service_tier: Some("default".to_owned()),
+        }
+    }
+
+    #[test]
+    fn a_failure_with_no_body_of_its_own_says_scenario_failure() {
+        let reply = Reply {
+            status: Some(500),
+            ..Reply::default()
+        };
+        let body = body_of(respond(&reply, false));
+        assert_eq!(body, r#"{"error":{"message":"scenario failure"}}"#);
+    }
+
+    #[test]
+    fn a_failure_carries_the_error_body_and_headers_the_scenario_names() {
+        let reply = Reply {
+            status: Some(429),
+            error_body: Some(serde_json::json!({"error": {"code": "insufficient_quota"}})),
+            headers: [("retry-after-ms".to_owned(), "1500".to_owned())].into(),
+            ..Reply::default()
+        };
+        let response = respond(&reply, false);
+        assert_eq!(response.status(), 429);
+        assert_eq!(response.headers()["retry-after-ms"], "1500");
+        assert_eq!(
+            body_of(response),
+            r#"{"error":{"code":"insufficient_quota"}}"#
+        );
+    }
+
+    #[test]
+    fn a_whole_reply_carries_a_refusal_the_ending_and_the_served_fields() {
+        let reply = Reply {
+            refusal: Some("I cannot help".to_owned()),
+            finish_reason: Some("content_filter".to_owned()),
+            served: Some(served()),
+            headers: [("x-extra".to_owned(), "yes".to_owned())].into(),
+            ..Reply::default()
+        };
+        let response = respond(&reply, false);
+        assert_eq!(response.headers()["x-extra"], "yes");
+        let body: serde_json::Value = serde_json::from_str(&body_of(response)).expect("json");
+        assert_eq!(body["choices"][0]["message"]["refusal"], "I cannot help");
+        assert!(body["choices"][0]["message"]["content"].is_null(), "{body}");
+        assert_eq!(body["choices"][0]["finish_reason"], "content_filter");
+        assert_eq!(body["model"], "other-model");
+        assert_eq!(body["system_fingerprint"], "fp_1");
+        assert_eq!(body["service_tier"], "default");
+    }
+
+    #[test]
+    fn a_streamed_reply_carries_the_refusal_in_pieces_and_the_served_fields_in_each_chunk() {
+        let reply = Reply {
+            refusal: Some("I cannot help with that".to_owned()),
+            finish_reason: Some("weird_reason".to_owned()),
+            served: Some(served()),
+            ..Reply::default()
+        };
+        let body = body_of(respond(&reply, true));
+        let chunks = chunks(&body);
+        let refusal: String = chunks
+            .iter()
+            .filter_map(|chunk| chunk["choices"][0]["delta"]["refusal"].as_str())
+            .collect();
+        assert_eq!(refusal, "I cannot help with that");
+        assert!(
+            chunks
+                .iter()
+                .all(|chunk| chunk["choices"][0]["delta"].get("content").is_none())
+        );
+        assert!(
+            chunks
+                .iter()
+                .any(|chunk| chunk["choices"][0]["finish_reason"] == "weird_reason")
+        );
+        assert!(
+            chunks
+                .iter()
+                .filter(|chunk| !chunk["choices"].as_array().is_some_and(Vec::is_empty))
+                .all(|chunk| chunk["model"] == "other-model"
+                    && chunk["system_fingerprint"] == "fp_1"
+                    && chunk["service_tier"] == "default"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn an_http_date_is_written_the_way_the_header_is_defined() {
+        assert_eq!(http_date(784_111_777), "Sun, 06 Nov 1994 08:49:37 GMT");
+        assert_eq!(http_date(0), "Thu, 01 Jan 1970 00:00:00 GMT");
+        assert_eq!(http_date(951_782_400), "Tue, 29 Feb 2000 00:00:00 GMT");
+    }
+
+    #[test]
+    fn a_now_placeholder_becomes_a_date_that_far_from_the_clock() {
+        let now = 1_000_000;
+        assert_eq!(expand_dates("{now+2s}", now), http_date(1_000_002));
+        assert_eq!(expand_dates("{now-60s}", now), http_date(999_940));
+        assert_eq!(expand_dates("5", now), "5");
+        assert_eq!(expand_dates("{now+x}", now), "{now+x}");
+    }
+
+    #[test]
+    fn a_minimum_gap_is_met_missed_or_asked_of_the_first_reply() {
+        let asks = Assert {
+            min_gap_ms: Some(100),
+            ..Assert::default()
+        };
+        assert!(asks.check_gap(Some(Duration::from_millis(100))).is_empty());
+        let missed = asks.check_gap(Some(Duration::from_millis(40)));
+        assert_eq!(missed.len(), 1, "{missed:?}");
+        assert!(missed[0].contains("40ms"), "{missed:?}");
+        let first = asks.check_gap(None);
+        assert!(first[0].contains("needs an earlier reply"), "{first:?}");
+        assert!(Assert::default().check_gap(Some(Duration::ZERO)).is_empty());
+    }
 
     #[test]
     fn a_pattern_that_does_not_compile_is_reported_whichever_way_it_asserts() {
