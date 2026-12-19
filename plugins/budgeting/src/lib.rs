@@ -183,6 +183,15 @@ mod tests {
         }
     }
 
+    /// What core lets a trusted project write over a user's `true` has to register.
+    #[test]
+    fn a_null_predictive_stopping_registers_like_the_default() {
+        let contributions =
+            registered(serde_json::json!({"limits": {"requests": 5}, "predictive_stopping": null}))
+                .expect("registers");
+        assert_eq!(contributions.hooks().len(), 3);
+    }
+
     #[test]
     fn a_bad_setting_stops_the_plugin_registering() {
         for bad in [

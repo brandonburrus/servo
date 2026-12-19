@@ -109,8 +109,9 @@ prices and the model additively.
   contributes zero to `tokens` and `cost`, so those caps never trip for it; the
   plugin warns once per model when a reply reports zero tokens under such a limit,
   and the usage report counts those requests in `no_usage_requests`. With none set the plugin registers no hook, so an install that never
-  asked for a cap is unbounded, as before. `predictive_stopping` (default on)
-  refuses a request whose estimated input would cross `tokens` or `cost`; output is
+  asked for a cap is unbounded, as before. `predictive_stopping` (default on; a
+  `null` is the default, as it is for a limit, so the plugin accepts what core
+  lets a trusted project set) refuses a request whose estimated input would cross `tokens` or `cost`; output is
   unknowable before the reply, so a limit can still be overshot by one reply.
 - **The model is not told its budget:** the plugin registers only `TurnStart`,
   `ModelRequest`, and `ModelResponse` hooks, and none writes to a tool result or the

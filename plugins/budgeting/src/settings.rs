@@ -55,20 +55,13 @@ impl Default for Settings {
 
 /// The block as written. Limits stay raw JSON until they are checked, so the
 /// error names the key and the value the owner wrote rather than a serde type.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Raw {
     limits: RawLimits,
-    predictive_stopping: bool,
-}
-
-impl Default for Raw {
-    fn default() -> Self {
-        Self {
-            limits: RawLimits::default(),
-            predictive_stopping: Settings::default().predictive_stopping,
-        }
-    }
+    /// `null` is the default, as it is for a limit: core lets a trusted project set
+    /// it over a user's `true` on that footing, since the default is on.
+    predictive_stopping: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -105,7 +98,9 @@ impl Settings {
                 tokens: whole("tokens", raw.limits.tokens)?,
                 cost: amount(raw.limits.cost)?,
             },
-            predictive_stopping: raw.predictive_stopping,
+            predictive_stopping: raw
+                .predictive_stopping
+                .unwrap_or(Settings::default().predictive_stopping),
         })
     }
 }
@@ -197,6 +192,34 @@ mod tests {
                 ..Limits::default()
             }
         );
+    }
+
+    /// Core lets a trusted project set it to `null` over a user's `true` because `null`
+    /// is the default, which is on, so the plugin has to read it the same way.
+    #[test]
+    fn a_null_predictive_stopping_is_the_default_which_is_on() {
+        let settings = read(serde_json::json!({"predictive_stopping": null})).unwrap();
+        assert!(settings.predictive_stopping);
+    }
+
+    #[test]
+    fn predictive_stopping_reads_a_flag_and_nothing_else() {
+        let on = read(serde_json::json!({"predictive_stopping": true})).unwrap();
+        let off = read(serde_json::json!({"predictive_stopping": false})).unwrap();
+        assert!(on.predictive_stopping);
+        assert!(!off.predictive_stopping);
+
+        for bad in [
+            serde_json::json!("no"),
+            serde_json::json!("true"),
+            serde_json::json!(1),
+            serde_json::json!(0),
+            serde_json::json!([]),
+            serde_json::json!({}),
+        ] {
+            let error = read(serde_json::json!({"predictive_stopping": bad})).unwrap_err();
+            assert!(error.to_string().contains("invalid type"), "{bad}: {error}");
+        }
     }
 
     #[test]

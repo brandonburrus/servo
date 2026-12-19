@@ -520,7 +520,9 @@ Future domains, owned by existing roadmap slices, are:
   hold. What the budget does not cover (a nested `servo run`, child sessions, rounds
   refused after the request hook, failed or interrupted rounds, and others) is
   listed under Known Ceilings in [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md).
-  `predictive_stopping` (boolean, default `true`) also refuses a request whose
+  `predictive_stopping` (boolean or `null`, default `true`; `null` is the default,
+  which is what lets a trusted project set it over a user's `true`, and any other
+  type stops the plugin registering) also refuses a request whose
   estimated input alone would cross `tokens` or `cost`; with it off, a request is
   refused only after a limit is reached. The model is never told its budget:
   no setting restates what is left to it, and a stop ends the turn without adding

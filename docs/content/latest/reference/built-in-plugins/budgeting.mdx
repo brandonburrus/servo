@@ -57,7 +57,9 @@ stops the session from starting with one of the messages below.
 | `limits.cost` | number | none | Above 0, in USD. Priced from `providers.*.pricing`. |
 | `predictive_stopping` | boolean | `true` | Refuse a request whose estimated input alone would cross `tokens` or `cost`. |
 
-A `null` limit is the same as leaving the key out. The host also reads the keys
+A `null` limit is the same as leaving the key out, and a `null` `predictive_stopping`
+is the default, which is on. Any other value for `predictive_stopping` than `true`,
+`false`, or `null` stops the plugin registering. The host also reads the keys
 every plugin has, `budgeting.disabled` and `budgeting.hook_timeout_s`.
 
 ```jsonc
