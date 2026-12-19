@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use crossterm::event::{Event as Input, EventStream, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    Event as Input, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
+};
 use futures::StreamExt;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -565,6 +567,9 @@ impl FrontendServices for Shared {
                             return Ok(self.unanswered());
                         }
                         action if submits(action, &key) => return Ok(self.app().take_answer()),
+                        // Alt+Enter is not an answer, and the field would send it
+                        // as a prompt, which `ask` drops with what was typed.
+                        Some(KeyAction::SubmitAlternate) => {}
                         _ => {
                             // Every other key edits the line the way it would edit
                             // a turn being typed: the prompt is one prompt.
@@ -848,12 +853,15 @@ pub(crate) fn terminal_error(error: io::Error) -> Error {
 /// a modified Enter is how a prompt that takes more than a line says one, and the
 /// prompt a turn is typed in inserts a newline on shift-enter, so the answer gets
 /// the same key and only a plain (or ctrl-) Enter ends it. An alt-enter is neither
-/// — it is not a newline in the prompt, and here it falls through to the field,
-/// where nothing answers it.
+/// — it is not a newline in the prompt, and `ask` lets it do nothing. The
+/// exception is that one chord, not every key with Alt in it: an alternate submit
+/// moved to `Alt+S` sends the answer.
 fn submits(action: Option<KeyAction>, key: &KeyEvent) -> bool {
     match action {
         Some(KeyAction::Submit) => true,
-        Some(KeyAction::SubmitAlternate) => !key.modifiers.contains(KeyModifiers::ALT),
+        Some(KeyAction::SubmitAlternate) => {
+            !(key.code == KeyCode::Enter && key.modifiers.contains(KeyModifiers::ALT))
+        }
         _ => false,
     }
 }
@@ -864,6 +872,7 @@ mod tests {
 
     use super::*;
     use crate::history::History;
+    use crate::keymap::Key;
 
     #[test]
     fn submitted_turns_come_back_in_the_order_they_were_asked_for_and_only_once() {
@@ -926,6 +935,23 @@ mod tests {
             KeyCode::Char('a'),
             KeyModifiers::NONE
         )));
+    }
+
+    /// The Alt+Enter exception is for Enter: a person who moved the alternate
+    /// submit to `Alt+S` sends an answer with it, and the alt-enter they gave up
+    /// is nothing.
+    #[test]
+    fn an_alternate_submit_moved_to_an_alt_key_submits_the_answer() {
+        let mut keys = Keymap::default_keys();
+        keys[KeyAction::SubmitAlternate as usize] = vec![Key::parse("alt+s").expect("a key")];
+        let keymap = Keymap::from_keys(keys);
+        let press = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::ALT);
+        assert!(submits(keymap.focus(&press), &press));
+        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT);
+        assert!(
+            !submits(keymap.focus(&enter), &enter),
+            "the alt-enter given up answers nothing"
+        );
     }
 
     /// The delta clock starts when the session handed the event over, not when

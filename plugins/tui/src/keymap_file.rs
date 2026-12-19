@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use jsonc_parser::cst::{CstInputValue, CstRootNode};
 use jsonc_parser::{JsonValue, ParseOptions, parse_to_value};
@@ -293,11 +293,7 @@ fn apply(mut overrides: Vec<Override>, warnings: &mut Vec<String>) -> Vec<Vec<Ke
 /// edit would not change the way it was asked to, such as one that names a heading
 /// twice, where the loader reads the last and the edit would have written the first.
 pub(crate) fn write(home: &Path, changes: &[(KeyAction, Vec<Key>)]) -> Result<(), String> {
-    // A file kept somewhere else and linked here is written where it lives: a
-    // rename over the link would swap it for a regular file and leave the original
-    // saying what it did before.
-    let path = home.join(FILE);
-    let path = fs::canonicalize(&path).unwrap_or(path);
+    let path = where_it_lives(&home.join(FILE));
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
@@ -313,11 +309,36 @@ pub(crate) fn write(home: &Path, changes: &[(KeyAction, Vec<Key>)]) -> Result<()
         .map_err(|error| format!("could not write {}: {error}", path.display()))
 }
 
+/// Where `path` is written: the file a link leads to, even one not made yet.
+///
+/// A file kept somewhere else and linked here is written where it lives, since a
+/// rename over the link would swap it for a regular file and leave the original
+/// saying what it did before. `canonicalize` cannot follow a link to nothing, so
+/// the links are followed one at a time; a chain that goes round is left as it
+/// is, and reading it says why it cannot be written.
+fn where_it_lives(path: &Path) -> PathBuf {
+    let mut path = path.to_path_buf();
+    for _ in 0..MAX_LINKS {
+        if let Ok(real) = fs::canonicalize(&path) {
+            return real;
+        }
+        let Ok(link) = fs::read_link(&path) else {
+            return path;
+        };
+        path = path.parent().map_or(link.clone(), |dir| dir.join(&link));
+    }
+    path
+}
+
+/// The links followed to a file before it is taken to go round.
+const MAX_LINKS: usize = 40;
+
 /// Refuse an edit that would not read back as asked.
 ///
-/// The keys the file says now, with `changes` laid over them, are what the file
-/// has to say afterwards: the loader is the only reader that counts, so it is the
-/// one asked.
+/// The keys of each action `changes` names are what the file has to say
+/// afterwards, and the loader is the only reader that counts, so it is the one
+/// asked. The rest keep theirs, bar the keys the changes took or gave up: an
+/// action that held a default a change took has none until it is let go.
 fn check_reads_back(
     before: &str,
     after: &str,
@@ -325,12 +346,23 @@ fn check_reads_back(
 ) -> Result<(), String> {
     let (was, _) = from_text(before);
     let (now, warnings) = from_text(after);
+    let moved: Vec<Key> = changes
+        .iter()
+        .flat_map(|(action, keys)| was.keys(*action).iter().chain(keys))
+        .copied()
+        .collect();
     for def in DEFS {
-        let asked = changes
-            .iter()
-            .find(|(action, _)| *action == def.action)
-            .map_or_else(|| was.keys(def.action), |(_, keys)| keys.as_slice());
-        if now.keys(def.action) != asked {
+        let keys = now.keys(def.action);
+        let reads_back = match changes.iter().find(|(action, _)| *action == def.action) {
+            Some((_, asked)) => keys == asked.as_slice(),
+            None => {
+                let kept = was.keys(def.action);
+                kept.iter()
+                    .chain(keys)
+                    .all(|key| kept.contains(key) == keys.contains(key) || moved.contains(key))
+            }
+        };
+        if !reads_back {
             let why =
                 warnings
                     .first()
@@ -986,6 +1018,128 @@ mod tests {
             "{target}"
         );
         let _ = fs::remove_dir_all(scratch);
+    }
+
+    /// A link to a file not made yet is still the file's place: the first change
+    /// makes the file where the link leads and leaves the link a link, whether it
+    /// was written as a full path or a relative one.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_file_not_made_yet_is_written_at_its_target() {
+        for relative in [false, true] {
+            let scratch = temporary();
+            let home = scratch.join("home");
+            let elsewhere = scratch.join("dotfiles");
+            fs::create_dir_all(&home).unwrap();
+            fs::create_dir_all(&elsewhere).unwrap();
+            let link = if relative {
+                PathBuf::from("../dotfiles/keybinds.json")
+            } else {
+                elsewhere.join("keybinds.json")
+            };
+            std::os::unix::fs::symlink(&link, home.join(FILE)).unwrap();
+
+            write(&home, &[(KeyAction::Top, vec![key("ctrl+t")])]).expect("the file is made");
+
+            assert!(
+                fs::symlink_metadata(home.join(FILE))
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "the link is still a link (relative: {relative})"
+            );
+            let target = fs::read_to_string(elsewhere.join("keybinds.json")).unwrap();
+            assert!(target.contains("ctrl+t"), "{target}");
+            let _ = fs::remove_dir_all(scratch);
+        }
+    }
+
+    /// A link to a place that cannot hold the file is refused, and it stays the
+    /// link it was: the person who made it meant the file to live there.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_into_a_directory_that_is_not_there_is_refused_and_left_alone() {
+        let scratch = temporary();
+        let home = scratch.join("home");
+        fs::create_dir_all(&home).unwrap();
+        let link = scratch.join("gone").join("keybinds.json");
+        std::os::unix::fs::symlink(&link, home.join(FILE)).unwrap();
+
+        let error = write(&home, &[(KeyAction::Top, vec![key("ctrl+t")])])
+            .expect_err("there is nowhere to write");
+
+        assert!(error.contains("could not write"), "{error}");
+        assert_eq!(fs::read_link(home.join(FILE)).unwrap(), link);
+        let _ = fs::remove_dir_all(scratch);
+    }
+
+    /// Links that lead round to themselves are not followed for ever, and are not
+    /// replaced either.
+    #[cfg(unix)]
+    #[test]
+    fn links_that_go_round_are_refused_and_left_alone() {
+        let scratch = temporary();
+        let home = scratch.join("home");
+        fs::create_dir_all(&home).unwrap();
+        std::os::unix::fs::symlink(home.join("other.json"), home.join(FILE)).unwrap();
+        std::os::unix::fs::symlink(home.join(FILE), home.join("other.json")).unwrap();
+
+        write(&home, &[(KeyAction::Top, vec![key("ctrl+t")])]).expect_err("it goes nowhere");
+
+        assert!(
+            fs::symlink_metadata(home.join(FILE))
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the link is still a link"
+        );
+        let _ = fs::remove_dir_all(scratch);
+    }
+
+    /// A key a file gave to one action took the default of another, and letting it
+    /// go gives that back: resetting New line, or moving it to a free key, is an
+    /// edit that restores Delete word's `Ctrl+W` without being asked to.
+    #[test]
+    fn letting_go_of_a_key_that_took_a_default_gives_the_default_back() {
+        let home = temporary();
+        fs::write(home.join(FILE), r#"{ "prompt": { "newline": "ctrl+w" } }"#).unwrap();
+        let (keymap, _) = load(Some(&home));
+        assert!(
+            keymap.keys(KeyAction::DeleteWord).is_empty(),
+            "it was taken"
+        );
+
+        let defaults = Keymap::default_keys()[KeyAction::Newline as usize].clone();
+        write(&home, &[(KeyAction::Newline, defaults)]).expect("a reset is written");
+        let (keymap, warnings) = load(Some(&home));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(written(&keymap, KeyAction::DeleteWord), ["ctrl+w"]);
+        assert_eq!(written(&keymap, KeyAction::Newline), ["shift+enter"]);
+
+        fs::write(home.join(FILE), r#"{ "prompt": { "newline": "ctrl+w" } }"#).unwrap();
+        write(&home, &[(KeyAction::Newline, vec![key("alt+j")])]).expect("a free key is written");
+        let (keymap, _) = load(Some(&home));
+        assert_eq!(written(&keymap, KeyAction::DeleteWord), ["ctrl+w"]);
+        assert_eq!(written(&keymap, KeyAction::Newline), ["alt+j"]);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// What an edit is not about keeps its keys: one that drops another action's
+    /// entry would read back differently, and the keys it lost are none of the
+    /// changes' to give.
+    #[test]
+    fn an_edit_that_loses_another_actions_entry_is_refused() {
+        let before = r#"{ "prompt": { "newline": "alt+j", "delete_word": "alt+q" } }"#;
+        let after = r#"{ "prompt": { "newline": "alt+k" } }"#;
+        let error = check_reads_back(before, after, &[(KeyAction::Newline, vec![key("alt+k")])])
+            .expect_err("Delete word lost Alt+Q");
+        assert!(error.contains("would not read back as asked"), "{error}");
+        check_reads_back(
+            before,
+            r#"{ "prompt": { "newline": "alt+k", "delete_word": "alt+q" } }"#,
+            &[(KeyAction::Newline, vec![key("alt+k")])],
+        )
+        .expect("the same edit that keeps it is fine");
     }
 
     /// The loader is the reader that counts: an edit that would not read back as

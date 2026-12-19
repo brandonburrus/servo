@@ -8240,6 +8240,51 @@ mod tests {
         }
     }
 
+    /// A narrow box keeps what a row is for. The columns give way for the name of
+    /// the action before a row leaves the box, so every row keeps its edges and the
+    /// name, and the context and the mark of a fixed row are what a narrow box
+    /// goes without.
+    #[test]
+    fn a_narrow_screen_keeps_the_name_of_each_action_and_the_edges_of_its_rows() {
+        let blocks = Vec::new();
+        let status = Status::Idle;
+        let editor = screen("", 40);
+        let view = View {
+            keybinds: Some(&editor),
+            ..view(&blocks, &status)
+        };
+        for width in 12..=80u16 {
+            let drawn = drawn_at(&view, width, 40);
+            let boxed: Vec<&str> = drawn.lines().filter(|row| row.starts_with('│')).collect();
+            assert!(boxed.len() > 10, "{width}: {drawn}");
+            for row in boxed {
+                assert_eq!(
+                    crate::list::cells(row),
+                    width as usize,
+                    "{width}: a row is the width of the box: {row:?}"
+                );
+                assert!(
+                    row.ends_with('│'),
+                    "{width}: a row keeps its right edge: {row:?}"
+                );
+            }
+        }
+        let narrow = drawn_at(&view, 26, 40);
+        assert!(
+            narrow.contains("New line") && narrow.contains("Shift+Ent"),
+            "the name and the keys stay: {narrow}"
+        );
+        assert!(
+            !narrow.contains("transcript"),
+            "the context is what a narrow box goes without: {narrow}"
+        );
+        let wide = drawn_at(&view, 80, 40);
+        assert!(
+            wide.contains("transcript") && wide.contains("Fixed"),
+            "{wide}"
+        );
+    }
+
     /// What is typed gives up its front when the box is too narrow for it, so the row
     /// keeps its right edge and the count.
     #[test]

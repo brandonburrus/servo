@@ -548,7 +548,7 @@ pub(crate) fn draw(
     let typed = tail_fit(&editor.filter, room);
     let caret = list::cells(&typed);
     let typed = match editor.filter.is_empty() {
-        true => Span::styled("by key, action, or context", faint),
+        true => Span::styled(list::fit("by key, action, or context", room), faint),
         false => Span::styled(typed, prose),
     };
     let counted = match count.is_empty() {
@@ -575,12 +575,13 @@ pub(crate) fn draw(
         .map(|def| list::cells(def.context.id()))
         .max()
         .unwrap_or(0);
-    let keys = widest.min(inner.saturating_sub(context + 12 + 2 * list::GAP).max(8));
+    let columns = Columns::of(inner, widest, context);
 
     let defaults = Keymap::default_keys();
     for (index, def) in &rows {
         let held = editor.keymap.keys(def.action);
         let changed = held != defaults[def.action as usize];
+        let keys = columns.keys;
         let text = list::fit(&spell(held), keys);
         let tone = match (held.is_empty(), changed) {
             (true, _) => faint,
@@ -591,11 +592,19 @@ pub(crate) fn draw(
         left.push(Span::raw(
             " ".repeat(keys.saturating_sub(list::cells(&text)) + list::GAP),
         ));
-        left.push(Span::styled(format!("{:<context$}", def.context.id()), dim));
-        left.push(Span::raw(" ".repeat(list::GAP)));
-        let marker = if def.fixed { "Fixed" } else { "" };
-        let room =
-            inner.saturating_sub(keys + context + 2 * list::GAP + list::cells(marker) + list::GAP);
+        if columns.context > 0 {
+            left.push(Span::styled(
+                format!("{:<1$}", def.context.id(), columns.context),
+                dim,
+            ));
+            left.push(Span::raw(" ".repeat(list::GAP)));
+        }
+        let marker = if def.fixed && columns.mark > 0 {
+            FIXED
+        } else {
+            ""
+        };
+        let room = inner.saturating_sub(columns.spent());
         left.push(Span::styled(list::fit(def.label, room), prose));
         let right = match def.fixed {
             true => vec![Span::styled(marker.to_owned(), faint)],
@@ -641,6 +650,62 @@ pub(crate) fn draw(
 
     (editor.mode == Mode::Browse)
         .then(|| (area.x + 2 + label.len() as u16 + caret as u16, area.y + 1))
+}
+
+/// The mark on a row a person cannot move.
+const FIXED: &str = "Fixed";
+
+/// The cells a row keeps for the action's name before another column gives way.
+const LABEL_MIN: usize = 10;
+
+/// The fewest cells the keys are cut to: the box is drawn from 12 cells wide, and
+/// this and the gap after it are what is left of the least of them.
+const KEYS_MIN: usize = 6;
+
+/// How the cells of a row are shared: the keys, the context they are in, and the
+/// mark of a fixed row. A column that is `0` wide is not drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Columns {
+    keys: usize,
+    context: usize,
+    mark: usize,
+}
+
+impl Columns {
+    /// The columns of a box `inner` cells wide, with the keys as wide as the
+    /// longest list of them and the context as wide as the longest name.
+    ///
+    /// The name of the action is what a person came for, so it keeps
+    /// [`LABEL_MIN`] cells and the others give way for it: the context first, then
+    /// the mark, and last the keys, which are cut down to [`KEYS_MIN`] before the
+    /// row would leave the box.
+    fn of(inner: usize, widest: usize, context: usize) -> Self {
+        let mark = list::cells(FIXED);
+        for (context, mark) in [(context, mark), (0, mark), (0, 0)] {
+            let columns = Self {
+                keys: widest,
+                context,
+                mark,
+            };
+            if columns.spent() + LABEL_MIN <= inner {
+                return columns;
+            }
+        }
+        Self {
+            keys: inner
+                .saturating_sub(list::GAP + LABEL_MIN)
+                .clamp(KEYS_MIN, widest.max(KEYS_MIN)),
+            context: 0,
+            mark: 0,
+        }
+    }
+
+    /// The cells a row takes before its label, with the gap that follows each
+    /// column and the one that holds the mark away from it.
+    fn spent(self) -> usize {
+        let gapped = |width: usize| if width > 0 { width + list::GAP } else { 0 };
+        self.keys + list::GAP + gapped(self.context) + gapped(self.mark)
+    }
 }
 
 /// The end of `text` that fits in `room` cells, with a mark where the front was cut.

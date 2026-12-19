@@ -2816,10 +2816,18 @@ impl App {
         action
     }
 
-    /// Whether a key of the alternate submit is down: the modifiers that turn
-    /// `Enter` into it, so the send control can show what it would do now.
+    /// Whether `Enter` would be the alternate submit with what is held now: the
+    /// whole chord is asked of the keymap, so the send control shows what a press
+    /// would do. `Alt` alone is not the alternate when it was moved to `Alt+S`, and
+    /// `Ctrl` alone is not when it was moved to `Ctrl+Shift+Enter`.
     pub(crate) fn alternate_held(&self) -> bool {
-        !self.held.is_empty()
+        let chord = self
+            .held
+            .iter()
+            .fold(KeyModifiers::NONE, |chord, code| chord | modifier_of(*code));
+        !chord.is_empty()
+            && self.keymap.focus(&KeyEvent::new(KeyCode::Enter, chord))
+                == Some(KeyAction::SubmitAlternate)
     }
 
     /// Follow the modifier keys of the alternate submit going down and up.
@@ -3465,18 +3473,20 @@ fn boundary(text: &str, at: usize) -> usize {
     at
 }
 
+/// The modifier a modifier key holds down, none for the ones a binding cannot name.
+fn modifier_of(code: ModifierKeyCode) -> KeyModifiers {
+    match code {
+        ModifierKeyCode::LeftControl | ModifierKeyCode::RightControl => KeyModifiers::CONTROL,
+        ModifierKeyCode::LeftAlt | ModifierKeyCode::RightAlt => KeyModifiers::ALT,
+        ModifierKeyCode::LeftShift | ModifierKeyCode::RightShift => KeyModifiers::SHIFT,
+        _ => KeyModifiers::NONE,
+    }
+}
+
 /// Whether `code` is a key of one of the `watched` modifiers.
 fn watches(code: ModifierKeyCode, watched: KeyModifiers) -> bool {
-    match code {
-        ModifierKeyCode::LeftControl | ModifierKeyCode::RightControl => {
-            watched.contains(KeyModifiers::CONTROL)
-        }
-        ModifierKeyCode::LeftAlt | ModifierKeyCode::RightAlt => watched.contains(KeyModifiers::ALT),
-        ModifierKeyCode::LeftShift | ModifierKeyCode::RightShift => {
-            watched.contains(KeyModifiers::SHIFT)
-        }
-        _ => false,
-    }
+    let held = modifier_of(code);
+    !held.is_empty() && watched.contains(held)
 }
 
 /// The actions of the field and the transcript that still work while an approval
@@ -8453,6 +8463,41 @@ last line\n",
             "Ctrl+Enter was given up"
         );
         assert_eq!(sent.input.text(), "x");
+    }
+
+    /// The send control shows what `Enter` would do with what is held, so it asks
+    /// the keymap about the whole chord: a modifier that belongs to a key the
+    /// alternate submit no longer has changes nothing.
+    #[test]
+    fn the_send_control_follows_the_whole_chord_held_with_enter() {
+        let down = |app: &mut App, codes: &[ModifierKeyCode]| {
+            for code in codes {
+                app.key(modifier(*code, KeyEventKind::Press));
+            }
+        };
+
+        // Moved to Alt+S: holding Alt makes Enter nothing at all, not the alternate.
+        let mut moved = keyed(r#"{ "prompt": { "submit_alternate": ["alt+s"] } }"#);
+        down(&mut moved, &[ModifierKeyCode::LeftAlt]);
+        assert!(!moved.alternate_held(), "Alt+Enter was given up");
+
+        // Moved to Ctrl+Shift+Enter: Ctrl alone is a plain Ctrl+Enter, which is not
+        // bound, and the control turns only when both are down.
+        let mut chord = keyed(r#"{ "prompt": { "submit_alternate": ["ctrl+shift+enter"] } }"#);
+        down(&mut chord, &[ModifierKeyCode::LeftControl]);
+        assert!(!chord.alternate_held(), "Ctrl alone is not the chord");
+        down(&mut chord, &[ModifierKeyCode::LeftShift]);
+        assert!(chord.alternate_held(), "Ctrl and Shift are");
+        chord.key(modifier(ModifierKeyCode::LeftShift, KeyEventKind::Release));
+        assert!(!chord.alternate_held(), "and Shift going up ends it");
+
+        // The defaults still turn on either key, and a key of the other kind is
+        // still only that key.
+        for code in [ModifierKeyCode::LeftControl, ModifierKeyCode::RightAlt] {
+            let mut plain = app();
+            down(&mut plain, &[code]);
+            assert!(plain.alternate_held(), "{code:?}");
+        }
     }
 
     /// `Super+Enter` is not `Enter`: a key nothing names must not send a line or

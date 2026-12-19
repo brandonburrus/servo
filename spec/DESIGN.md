@@ -450,7 +450,8 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   shift-enter alone; `Ctrl+J` answers nothing, and neither does a modified Enter
   nothing is bound to (`Ctrl+Shift+Enter`). These are the defaults of the `prompt`
   context, which `keybinds.json` can move (only `Esc` and `Ctrl+C` stay), and the
-  send control follows the modifiers of whatever the alternate submit is bound to.
+  send control reads the whole chord held with Enter against the keymap, so it shows the
+  alternate only when that chord is one the alternate submit is bound to.
   What the status row advertises is the `control_hints` component's business, not
   this one's; the field only answers the keys.
 
@@ -688,7 +689,9 @@ inferred from the words, and the two never trade places.
   when the action has none. The context is `DIM`, the label `PROSE`, `Fixed`
   `FAINT`. The keys and context columns are as wide as their widest cell over every
   row, not the rows on screen, so the columns do not move as the list scrolls; on a
-  narrow terminal the keys are cut with `…` before the label is.
+  narrow terminal the columns give way for the label, which keeps at least ten cells:
+  the context goes first, then `Fixed`, and only then are the keys cut with `…`, so
+  a row never leaves the box.
 - **The selection is the completion list's and the picker's**, from the same code
   (`list::row`): `#332d3f` fill and a bright left edge, plain right edge, so a choice
   looks like the same kind of object wherever the surface offers one.
