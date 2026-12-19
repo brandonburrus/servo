@@ -66,6 +66,27 @@ mod tests {
         assert_eq!(of_usage(usage(0, 0), price), 0);
     }
 
+    /// `input_tokens` is the whole prompt and the cache counts are parts of it, so
+    /// pricing the cached part again, or at another rate, would be a different
+    /// ceiling than the one ADR-0028 records: every input token at the input rate.
+    #[test]
+    fn cached_tokens_are_priced_as_the_input_they_are_part_of() {
+        let price = Pricing::per_mtok(1.25, 10.0).unwrap();
+        let plain = usage(2_000_000, 500_000);
+        let cached = Usage {
+            cached_tokens: Some(1_500_000),
+            cache_write_tokens: Some(100_000),
+            ..plain
+        };
+        let all_cached = Usage {
+            cached_tokens: Some(2_000_000),
+            ..plain
+        };
+
+        assert_eq!(of_usage(cached, price), of_usage(plain, price));
+        assert_eq!(of_usage(all_cached, price), of_usage(plain, price));
+    }
+
     #[test]
     fn a_dollar_is_a_trillion_units_and_prints_back_as_itself() {
         assert_eq!(from_usd(1.0), 1_000_000_000_000);
