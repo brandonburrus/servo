@@ -9,14 +9,18 @@
 
 mod ansi;
 mod app;
+mod clipboard;
 mod commands;
 mod compose;
+mod editor;
+mod files;
 mod frontend;
 mod highlight;
 mod history;
 mod input;
 mod list;
 mod markdown;
+mod mention;
 mod menu;
 mod neonchalk;
 mod notice;

@@ -16,6 +16,7 @@ use servo_agent_sdk::{
     SlashCommand, TurnReason,
 };
 
+use crate::clipboard::{self, Copied};
 use crate::frontend::here;
 use crate::list;
 use crate::view::MARK;
@@ -28,6 +29,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(Resume),
         Arc::new(Fork),
         Arc::new(Rename),
+        Arc::new(Copy),
         Arc::new(Model),
         Arc::new(Sandbox),
         Arc::new(Permissions),
@@ -84,11 +86,12 @@ impl SlashCommand for Help {
 /// reads or changes it, then the way out. A command a plugin registers is none of
 /// these, so it keeps its registered place after them rather than being sorted
 /// among them by a name this file does not own.
-const LISTED: [&str; 13] = [
+const LISTED: [&str; 14] = [
     "new",
     "resume",
     "fork",
     "rename",
+    "copy",
     "model",
     "sandbox",
     "permissions",
@@ -269,6 +272,13 @@ impl SlashCommand for New {
         "new"
     }
 
+    /// Clearing the screen and starting from nothing is the same thing here: the
+    /// model's context is the session's log, and the session that held it is kept
+    /// rather than emptied, so a clear never costs a conversation.
+    fn aliases(&self) -> &[&str] {
+        &["clear"]
+    }
+
     fn summary(&self) -> &str {
         "Start a fresh session in this directory and switch to it"
     }
@@ -277,21 +287,106 @@ impl SlashCommand for New {
         "The session starts in this directory with a log of its own. Nothing is \
          carried over but the surface: the transcript this one showed stays out of \
          the new session, and the session it replaces is closed when the switch \
-         finishes."
+         finishes. It is kept, and the new screen names it, so `/resume` brings it \
+         back."
     }
 
     async fn run(
         &self,
         _args: &str,
         services: &dyn FrontendServices,
-        _session: Arc<dyn SessionHandle>,
+        session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
+        // Asked before the switch, because the session is closed by it. One that
+        // committed nothing has no log to come back to, and is not named: a session
+        // that only ran commands for the person committed those.
+        let previous = match session.snapshot().await {
+            Ok(snapshot) if !snapshot.turns.is_empty() || snapshot.session.is_some() => {
+                Some(session.id())
+            }
+            _ => None,
+        };
         let opened = services
             .manager()
             .create(CreateOpts::none().with_cwd(here()?))
             .await?;
         say_warnings(services, &opened.warnings);
+        if let Some(id) = previous {
+            services.print(&format!(
+                "The previous session is `{id}`; `/resume {id}` opens it again."
+            ));
+        }
         services.switch_to(opened.session).await
+    }
+}
+
+/// `/copy`: the words of a reply, on the clipboard.
+struct Copy;
+
+#[async_trait]
+impl SlashCommand for Copy {
+    fn name(&self) -> &str {
+        "copy"
+    }
+
+    fn summary(&self) -> &str {
+        "Copy the last reply to the clipboard"
+    }
+
+    fn usage(&self) -> &str {
+        "[n]"
+    }
+
+    fn details(&self) -> &str {
+        "Copies what the model said last in its newest turn, as the Markdown it wrote \
+         rather than as it is drawn. With a number it copies the reply that many turns \
+         back, so `/copy 2` is the one before. It uses the machine's own clipboard tool \
+         where the surface runs on the machine the person is at, and asks the terminal \
+         to do it over `ssh` or where there is no tool; a terminal that does not allow \
+         that ignores the request, and nothing says so."
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let back = match args.trim() {
+            "" => 1,
+            number => number
+                .parse::<usize>()
+                .ok()
+                .filter(|back| *back > 0)
+                .ok_or_else(|| {
+                    Error::Invalid(format!(
+                        "`/copy` takes the number of a reply counting back from the newest, \
+                         such as `/copy 2`, and not `{number}`"
+                    ))
+                })?,
+        };
+        let mut stream = session.subscribe(Some(0)).await?;
+        let said = clipboard::said(&mut stream);
+        let text = clipboard::reply(&said, back).map_err(Error::Invalid)?;
+        let (text, left_out) = clipboard::plain(&text);
+        let size = text.chars().count();
+        let left_out = match left_out {
+            0 => String::new(),
+            1 => " One control character was left out.".to_owned(),
+            count => format!(" {count} control characters were left out."),
+        };
+        match clipboard::copy(&text).await.map_err(Error::Other)? {
+            Copied::Tool(program) => {
+                services.print(&format!(
+                    "Copied the reply, {size} characters, with `{program}`.{left_out}"
+                ));
+            }
+            Copied::Terminal => services.print(&format!(
+                "Asked the terminal to copy the reply, {size} characters. Nothing says it \
+                 did: a terminal that does not allow it ignores the request.{left_out}"
+            )),
+        }
+        Ok(())
     }
 }
 
@@ -1494,6 +1589,7 @@ fn say_warnings(services: &dyn FrontendServices, warnings: &[String]) {
 mod tests {
     use std::sync::Mutex;
 
+    use futures::StreamExt as _;
     use servo_agent_sdk::{
         ChildSpec, EndReason, EventStream, ModelInfo, SessionManager, Spawned, TurnOutcome,
     };
@@ -1699,7 +1795,7 @@ mod tests {
         }
 
         async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
-            Err(Error::Other("this session streams nothing".into()))
+            Ok(futures::stream::empty().boxed())
         }
 
         fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
@@ -2555,6 +2651,7 @@ mod tests {
                 "/resume",
                 "/fork",
                 "/rename",
+                "/copy",
                 "/model",
                 "/sandbox",
                 "/permissions",
@@ -2946,6 +3043,69 @@ mod tests {
             "a warning is not printed as the Markdown of a command's output: {:?}",
             surface.said()
         );
+    }
+
+    /// `/clear` is `/new` under the name a person reaches for to start over: the
+    /// session that held the conversation is kept and named, so clearing the screen
+    /// never costs one. A session that never ran a turn has nothing to come back to.
+    #[tokio::test]
+    async fn clearing_starts_a_new_session_and_names_the_one_it_leaves() {
+        let commands = builtins();
+        let clear = named(&commands, "clear").expect("`/clear` is a command");
+        assert_eq!(clear.name(), "new", "the same command under another name");
+
+        let manager = Arc::new(Manager::opening(&[]));
+        let surface = Said::over(manager.clone());
+        clear
+            .run("", &surface, Fake::worked())
+            .await
+            .expect("a clear is not an error");
+        assert_eq!(surface.switched(), vec!["fake".to_owned()]);
+        assert_eq!(
+            surface.said(),
+            vec!["The previous session is `fake`; `/resume fake` opens it again.".to_owned()]
+        );
+
+        let manager = Arc::new(Manager::opening(&[]));
+        let surface = Said::over(manager.clone());
+        clear
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("a clear is not an error");
+        assert_eq!(surface.switched(), vec!["fake".to_owned()]);
+        assert!(
+            surface.said().is_empty(),
+            "a session that ran nothing is not worth naming: {:?}",
+            surface.said()
+        );
+    }
+
+    /// `/copy` takes the number of a reply and nothing else, and says what is wrong
+    /// with anything it will not copy rather than copying nothing.
+    #[tokio::test]
+    async fn copying_with_nothing_to_copy_or_a_bad_number_says_so() {
+        let commands = builtins();
+        let copy = named(&commands, "copy").expect("`/copy` is a command");
+        let surface = Said::new();
+        for bad in ["0", "-1", "two", "1 2", "1.5"] {
+            let error = copy
+                .run(bad, &surface, Fake::ready())
+                .await
+                .expect_err("a number that names no reply");
+            assert!(
+                format!("{error}").contains("counting back from the newest"),
+                "`{bad}`: {error}"
+            );
+        }
+        let error = copy
+            .run("", &surface, Fake::ready())
+            .await
+            .expect_err("a session with nothing said");
+        assert!(
+            format!("{error}").contains("there is no reply to copy yet"),
+            "{error}"
+        );
+        assert!(surface.said().is_empty(), "{:?}", surface.said());
     }
 
     /// `/fork` copies this session at its latest finished turn, opens the copy,

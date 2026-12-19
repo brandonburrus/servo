@@ -213,6 +213,9 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::ToolOutput { .. }
         | EventPayload::ToolFinished { .. }
         | EventPayload::ToolVetoed { .. }
+        | EventPayload::ShellStarted { .. }
+        | EventPayload::ShellOutput { .. }
+        | EventPayload::ShellFinished { .. }
         | EventPayload::PluginError { .. }
         | EventPayload::ChildSpawned { .. }
         | EventPayload::ContextEdit { .. }

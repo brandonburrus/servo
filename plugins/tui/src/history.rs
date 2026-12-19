@@ -216,6 +216,12 @@ impl History {
         });
     }
 
+    /// Whether a walk is under way: the line holds a recalled prompt and not the
+    /// draft.
+    pub(crate) fn walking(&self) -> bool {
+        self.cursor.is_some()
+    }
+
     /// The prompt before the one being typed, or `None` at the oldest.
     pub(crate) fn previous(&mut self, typing: &str) -> Option<String> {
         if self.entries.is_empty() {
