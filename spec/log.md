@@ -1,5 +1,49 @@
 # Log
 
+## 2026-12-19
+
+- Delivered `F118`, automatic model pricing (`S447`, `S468`,
+  [ADR-0031](adr/0031-price-from-config-then-catalog-and-price-the-cache.md)). A model
+  with no explicit `pricing` is priced from the models.dev catalog the context-window
+  fallback (`S456`) already caches: the same `<servo home>/cache/models-dev.json`, the
+  same `SERVO_MODELS_DEV_URL`, the same once-a-day attempt bound and 16 MiB cap, with a
+  `prices` key beside `windows` (`ContextWindows` became `ModelCatalog`, and
+  `Config.context_windows` became `Config.catalog`). A price carries input, output,
+  cache read, and cache write rates and context tiers, a request past a tier's
+  `input_tokens` paying the tier's rates for every token. A tier that is malformed or
+  not a `context` tier leaves the whole model unpriced, because a dropped tier would
+  understate a cap. So does a model with no `cost` or a rate that is not a price, and
+  each stays a listing in the cache, written as `null`: unpriced for its own provider,
+  and no other provider's price for the same model id stands in for it under a provider
+  name the catalog does not use. A cache written before prices existed is stale, a cache
+  that cannot be read is an empty catalog, and a model the catalog lacks, an unreachable
+  catalog, or the fetch turned off leaves cost unknown without failing a turn.
+  The SDK's `PriceTable` resolves a price (the model's `pricing`, else the provider's,
+  else the catalog's), and a stated price, a zero one included, replaces the catalog's
+  for that model entirely, so a model priced in config is flat. `Pricing` is no longer
+  `Copy` (breaking SDK change): it is a base `Rates` plus `Tier`s, with `CacheRates`
+  and a shared `PriceCatalog` beside it.
+  The cache rates `caching.read_per_mtok` and `caching.write_per_mtok` are now read on a
+  provider and under a model, user-only like `pricing` and resolved per rate: they
+  replace the catalog's cache rates in the base and every tier, and a rate left out is
+  the catalog's when the price is the catalog's, else the input rate. The budget prices a
+  reply as its fresh input at the input rate, its cached tokens at the cache read rate,
+  its written tokens at the cache write rate, and its output at the output rate, at the
+  tier its `input_tokens` falls in; the estimate before a request cannot know whether it
+  hits, so it prices all of the input at the input rate. `servo usage` gains
+  `CACHE READ`, `CACHE WRITE`, and `HIT RATE` columns and `cached_tokens`,
+  `cache_write_tokens`, and `cache_hit_rate` in the JSON, additively, so `schema_version`
+  stays 1; a bash tool call is shown `-` or null for them and a cost with all input at
+  the input rate, so nothing the model reads depends on a cache hit (`S350`). Its note
+  and the cost-limit warning for a model with no price now say "no known price" since
+  the catalog can price one. A cost cap now binds for models that
+  were unpriced before.
+  The ceiling [ADR-0029](adr/0029-publish-the-budgeting-plugin.md) recorded for cache
+  pricing is lifted, and its Known Ceilings now also list tiers on catalog prices only,
+  reports repricing stored usage at the prices of now, a provider named like a catalog
+  provider but pointed elsewhere, and inferred prices making caps bind. `/cost` and
+  `/usage` (`S74`, `S330`) stay planned.
+
 ## 2026-12-18
 
 - Delivered the `/keybinds` screen (`F93`/`S412`), the other way to write

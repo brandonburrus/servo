@@ -23,7 +23,7 @@ the session stops at whichever it reaches first.
 | `turns` | Turns that sent at least one model request. A turn is one task you give Servo and everything the model does to finish it. |
 | `requests` | Model requests, one per round trip to the model. A request that is retried after an error is still one. |
 | `tokens` | Input plus output tokens, as the provider reports them for each reply. |
-| `cost` | US dollars, worked out from the tokens and the prices you configure. |
+| `cost` | US dollars, worked out from the tokens and the model's price: the one you configure, else the one the [models.dev](https://models.dev) catalog lists. |
 
 The count is for the whole session, not for the process that happens to be
 running. Servo rebuilds it from the session's own log the first time the session
@@ -69,9 +69,12 @@ an install that never asked for a cap pays nothing for the feature.
 
 ## Pricing
 
-A cost limit needs a price for the model in use. Give it under the provider or,
-for one model, under the model, in US dollars per million tokens. Both rates are
-required, and `0` is a valid rate for a free model:
+A cost limit needs a price for the model in use. Servo takes it from your config
+when you state one, and otherwise from the [models.dev](https://models.dev) catalog
+it keeps cached, which lists a model's input, output, cache read, and cache write
+rates. A model the catalog lists is priced without any setting. State a price
+yourself under the provider or, for one model, under the model, in US dollars per
+million tokens. Both rates are required, and `0` is a valid rate for a free model:
 
 ```jsonc
 {
@@ -86,21 +89,76 @@ required, and `0` is a valid rate for a free model:
 }
 ```
 
-A model's own price wins over its provider's. Pricing is yours alone: a project
-file may not set it, trusted or not, because a repository that could set a price
-to zero could switch your cost cap off. Every input token is priced at the input
-rate, so a provider that bills cached tokens for less is overestimated here.
+A model's own price wins over its provider's, and a price on a provider stands for
+every model of it that has none of its own, so it keeps the catalog from pricing them.
+A price you state, a zero one included, replaces the catalog's for that model entirely: the catalog's cache
+rates and long-request rates do not carry over, so a model you price yourself is
+charged one rate however long the request. Pricing is yours alone: a project file
+may not set it, trusted or not, because a repository that could set a price to zero
+could switch your cost cap off.
 
-A request on a model with no price adds its tokens to the `tokens` count and
-nothing to `cost`. When a cost limit is set, Servo says so once for each such
-model:
+The catalog is the same cache that supplies context windows, described under
+[the models.dev catalog](/reference/configuration/config-json/#the-modelsdev-catalog).
+A refresh runs in the background at most once a day, and a session reads only what
+is already cached. The first session on a machine, a machine that stays offline, and
+a run with `SERVO_MODELS_DEV_URL` set empty therefore have no catalog prices, and a
+model you have not priced adds nothing to `cost` there until a session finds a cache.
+
+A request on a model with no known price adds its tokens to the `tokens` count and
+nothing to `cost`. That is a model you have not priced that the catalog does not
+list, or one you have not priced on a machine with no cached catalog. When a cost
+limit is set, Servo says so once for each such model:
 
 ```text
-warning: budgeting.limits.cost is set but no pricing is configured for openai/gpt-4o, so its spend is not counted; set providers.openai.models.gpt-4o.pricing
+warning: budgeting.limits.cost is set but openai/gpt-4o has no known price, so its spend is not counted; set providers.openai.models.gpt-4o.pricing
 ```
 
 The other limits keep working. Prices are read when a session starts or reloads,
 and [`servo usage`](/reference/commands/usage/) reads them each time it runs.
+
+## Cached tokens
+
+The input tokens a reply reports include the ones the provider read from, or wrote
+to, its [prompt cache](/reference/configuration/config-json/#prompt-caching), and
+many providers bill those at rates of their own. Servo prices the three parts of a
+request's input apart: the tokens the provider reports as read from the cache at the
+cache read rate, the tokens it reports as written to it at the cache write rate, and
+the rest at the input rate. The catalog supplies those rates for a model it lists. To
+state them, put them beside `caching.mode`, in dollars per million tokens, on the
+provider or under a model:
+
+```jsonc
+{
+  "providers": {
+    "openrouter": {
+      "pricing": { "input_per_mtok": 3.0, "output_per_mtok": 15.0 },
+      "caching": { "mode": "markers", "read_per_mtok": 0.3, "write_per_mtok": 3.75 }
+    }
+  }
+}
+```
+
+A reply that used 10,000 input tokens, of which the provider read 6,000 from the
+cache and wrote 2,000 to it, and produced 500 output tokens, costs:
+
+| Part | Tokens | Rate per million | Cost |
+|---|---|---|---|
+| Input not cached | 2,000 | $3.00 | $0.0060 |
+| Cache reads | 6,000 | $0.30 | $0.0018 |
+| Cache writes | 2,000 | $3.75 | $0.0075 |
+| Output | 500 | $15.00 | $0.0075 |
+| Total | | | $0.0228 |
+
+Priced all at the input rate, the same reply would cost $0.0375. A rate you leave
+out is the catalog's when the price is the catalog's, and the input rate otherwise.
+Rates you state are flat, and they replace the catalog's cache rates for that model.
+They price nothing for a model with no price at all, and that is not an error. They
+are yours alone, like `pricing`.
+
+Some models cost more once a request's input is past a size. The catalog states that
+as a tier, and a request whose input is over a tier's size is priced at the tier's
+rates for every token it carries, not only the ones past the size. That applies to
+catalog prices only: a price you state has no tiers.
 
 ## Endpoints that report no usage
 
@@ -130,7 +188,9 @@ next request will cost to send and refuses one whose input alone would take
 request carries, its system prompt, messages, and tool list, corrected by how far
 the provider's last count was from the estimate for the same request. Attached
 images and PDFs are not part of that count, so a request that carries a large file
-is estimated low.
+is estimated low. The estimate cannot know whether the request will hit the
+provider's cache, so it prices all of the input at the input rate, which can refuse
+a request that would have fit once its cached part was discounted.
 
 ```jsonc
 {
@@ -241,8 +301,11 @@ Servo does not follow one when it writes the log, and counts as unreadable.
 ## Seeing what was used
 
 [`servo usage`](/reference/commands/usage/) reports the turns, requests, tokens, and
-cost that stored sessions recorded, by day and model, from their logs. It
-contacts no provider and prices what it finds at the prices configured now.
+cost that stored sessions recorded, by day and model, from their logs, and shows
+the cache reads and writes with the hit rate. It contacts no provider and prices what
+it finds at the prices in force now, yours or the catalog's. Run through the model's
+`bash` tool it leaves the cache figures out and prices all input at the input rate,
+so what the model reads never depends on whether a request hit the cache.
 
 ## Limits of the guardrail
 
@@ -272,12 +335,26 @@ against one that is working around it. These are the places it does not hold:
   one short request to the summarizer model for each new session.
 - A model whose endpoint reports no token usage is invisible to `tokens` and
   `cost`, as described above, so a `requests` limit is the one that always holds.
-- Prompt caching is not discounted. The input tokens a reply reports include the
-  ones the provider read from or wrote to its
-  [prompt cache](/reference/configuration/config-json/#prompt-caching), so `tokens`
-  counts them and `cost` prices them at the full input rate. For a provider that
-  bills cache reads for less, a `cost` limit stops a session sooner than the bill
-  would, and for one that bills cache writes above the input rate it stops later.
+- The cache is priced only as far as the provider reports it. A reply that reports no
+  cached tokens is priced at the input rate for all of its input, so for a provider that
+  bills cache reads for less, `cost` overstates a session that hit its cache. `tokens`
+  counts cached tokens like any other. The estimate before a request prices all of the
+  input at the input rate too, as described above.
+- A price you state is flat. It replaces the catalog's price for that model, and with it
+  the higher rates the catalog charges past a request size, so a model you priced
+  yourself is charged its base rate on a long request.
+- `cost` and `servo usage` price what was used at the prices in force now, not at the
+  prices a session was charged. A price Servo infers follows the cached catalog, so a
+  refresh that changes a model's price changes what the reports say old sessions cost.
+- A provider you named like one the catalog lists, such as `openai` or `openrouter`, but
+  pointed at another endpoint, such as a proxy with its own rates, is priced at the
+  catalog's rates for that name. A model id that every catalog provider listing it prices
+  alike is priced under any name, unless one of them lists it without a price Servo can
+  use. State `pricing`, even zeros, to override it.
+- Catalog prices make a `cost` limit bind for models that were unpriced before. A model
+  with no price used to add nothing to `cost` and earn one warning; now it adds what the
+  catalog says it costs, so a limit you set for the old behavior can stop a session
+  sooner.
 - A session's first turn reads its whole log in one step that holds up everything
   else Servo is doing, the terminal interface's drawing included, and that no
   timeout can interrupt. It takes about half a second for a 150 MB log in a release

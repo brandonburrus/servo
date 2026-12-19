@@ -15,7 +15,7 @@ use servo_agent_plugin_budgeting::usage::{Day, Query, Scope, SessionSource, Unre
 use servo_agent_sdk::PriceTable;
 
 use crate::app::{fail_from, fail_plugin, sources_at};
-use crate::args::{Fail, UsageArgs};
+use crate::args::{Access, Fail, UsageArgs};
 use crate::{plugins, sessions, table};
 
 /// The variable the host sets in every command a session runs.
@@ -125,6 +125,7 @@ fn say(
     requested: Option<&str>,
     since: Option<Day>,
     json: bool,
+    access: Access,
 ) -> Result<Said, Fail> {
     let gathered = gather(store, requested)?;
     let single = matches!(gathered.scope, Scope::Session(_));
@@ -132,6 +133,10 @@ fn say(
         &Query {
             scope: gathered.scope,
             since,
+            // What the cache served moves the cost and the hit rate, and a
+            // model that read them would read something that depends on whether
+            // a request hit (S350), so a bash tool call is not shown them.
+            cache_visible: access == Access::Human,
         },
         prices,
     );
@@ -216,7 +221,7 @@ fn rooted_in_session(sources: Sources) -> Sources {
 }
 
 /// The report `args` asks for, over `sources`.
-fn report_for(sources: &Sources, args: &UsageArgs) -> Result<Said, Fail> {
+fn report_for(sources: &Sources, args: &UsageArgs, access: Access) -> Result<Said, Fail> {
     let setup = load_prompt_config(sources).map_err(fail_from)?;
     let set = plugins::load_unvalidated(&setup, sources).map_err(fail_plugin)?;
     require_enabled(&set)?;
@@ -229,6 +234,7 @@ fn report_for(sources: &Sources, args: &UsageArgs) -> Result<Said, Fail> {
         requested(args.session.as_deref(), inside),
         args.since.clone(),
         args.json,
+        access,
     )
 }
 
@@ -238,7 +244,7 @@ pub(crate) fn run(args: UsageArgs) -> Result<u8, Fail> {
     // can state, so a project that is not trusted is left out rather than refused:
     // there is nothing in it to ask about.
     let sources = sources_at(None, ProjectConfigPolicy::IgnoreUntrusted)?;
-    let said = report_for(&rooted_in_session(sources), &args)?;
+    let said = report_for(&rooted_in_session(sources), &args, Access::from_env())?;
     for warning in &said.warnings {
         eprintln!(
             "{}",
@@ -255,7 +261,9 @@ mod tests {
 
     use serde_json::json;
     use servo_agent_core::PluginSettings;
-    use servo_agent_sdk::Pricing;
+    use std::collections::BTreeMap;
+
+    use servo_agent_sdk::{PriceCatalog, Pricing, Rates};
 
     use super::*;
     use crate::plugins;
@@ -580,12 +588,25 @@ mod tests {
         since: Option<&str>,
         json: bool,
     ) -> Said {
+        said_to(Access::Human, store, prices, requested, since, json)
+    }
+
+    /// `said`, as the one `access` reads it.
+    fn said_to(
+        access: Access,
+        store: &SessionStore,
+        prices: &PriceTable,
+        requested: Option<&str>,
+        since: Option<&str>,
+        json: bool,
+    ) -> Said {
         say(
             store,
             prices,
             requested,
             since.map(|day| Day::parse(day).unwrap()),
             json,
+            access,
         )
         .expect("a report")
     }
@@ -601,7 +622,8 @@ mod tests {
         assert_eq!(
             lines[1].split_whitespace().collect::<Vec<_>>(),
             [
-                "DAY", "(UTC)", "MODEL", "TURNS", "REQUESTS", "INPUT", "OUTPUT", "COST"
+                "DAY", "(UTC)", "MODEL", "TURNS", "REQUESTS", "INPUT", "OUTPUT", "CACHE", "READ",
+                "CACHE", "WRITE", "HIT", "RATE", "COST"
             ]
         );
         assert!(lines[2].starts_with("2026-12-18  mock/scenario"), "{out}");
@@ -635,11 +657,198 @@ mod tests {
 
         assert!(
             out.ends_with(
-                "\n1 request used a model with no pricing configured; its cost is not counted\n"
+                "\n1 request used a model with no known price; its cost is not counted\n"
             ),
             "{out}"
         );
         assert!(out.lines().nth(2).unwrap().ends_with("  -"), "{out}");
+    }
+
+    /// The usage the stored session `id`'s one reply reported, in place of the
+    /// ten tokens in and two out `store_session` wrote.
+    fn report_usage(store: &SessionStore, id: &str, usage: serde_json::Value) {
+        let path = store.root().join(id).join(EVENTS_FILE);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let rewritten: String = text
+            .lines()
+            .map(|line| {
+                let mut record: serde_json::Value = serde_json::from_str(line).unwrap();
+                if record["type"] == "model.response" {
+                    record["usage"] = usage.clone();
+                }
+                format!("{record}\n")
+            })
+            .collect();
+        std::fs::write(&path, rewritten).unwrap();
+    }
+
+    /// `mock/scenario` at $100 per million tokens in, $10 for a cache read, and $150
+    /// for a cache write.
+    fn priced_with_cache_rates() -> PriceTable {
+        PriceTable::new().with_model(
+            "mock",
+            "scenario",
+            Pricing::new(Rates::per_mtok(100.0, 100.0, Some(10.0), Some(150.0)).unwrap()),
+        )
+    }
+
+    #[test]
+    fn a_session_that_reported_cache_tokens_shows_them_a_hit_rate_and_the_cache_rate_cost() {
+        let (_home, store) = store_with(&[("01AAA", None)]);
+        report_usage(
+            &store,
+            "01AAA",
+            json!({"input_tokens": 1000, "output_tokens": 0,
+                "cached_tokens": 750, "cache_write_tokens": 50}),
+        );
+
+        let out = said(&store, &priced_with_cache_rates(), None, None, false).stdout;
+
+        // 200 fresh at $100, 750 cached at $10, 50 written at $150 per million.
+        for line in [2, 3] {
+            let cells: Vec<_> = out.lines().nth(line).unwrap().split_whitespace().collect();
+            assert_eq!(
+                cells[cells.len() - 6..],
+                ["1,000", "0", "750", "50", "75.0%", "$0.0350"],
+                "the row and the total: {out}"
+            );
+        }
+    }
+
+    #[test]
+    fn json_carries_the_cache_figures_for_a_session_that_reported_them_and_null_for_one_that_did_not()
+     {
+        let (_home, store) = store_with(&[("01AAA", None), ("01BBB", None)]);
+        report_usage(
+            &store,
+            "01AAA",
+            json!({"input_tokens": 1000, "output_tokens": 0,
+                "cached_tokens": 750, "cache_write_tokens": 50}),
+        );
+
+        let reported: serde_json::Value =
+            serde_json::from_str(&said(&store, &priced(), Some("01AAA"), None, true).stdout)
+                .unwrap();
+        let silent: serde_json::Value =
+            serde_json::from_str(&said(&store, &priced(), Some("01BBB"), None, true).stdout)
+                .unwrap();
+
+        for figures in [&reported["rows"][0], &reported["total"]] {
+            assert_eq!(figures["cached_tokens"], 750);
+            assert_eq!(figures["cache_write_tokens"], 50);
+            assert_eq!(figures["cache_hit_rate"], 0.75);
+        }
+        for figures in [&silent["rows"][0], &silent["total"]] {
+            assert_eq!(figures["cached_tokens"], serde_json::Value::Null);
+            assert_eq!(figures["cache_write_tokens"], serde_json::Value::Null);
+            assert_eq!(figures["cache_hit_rate"], serde_json::Value::Null);
+        }
+    }
+
+    /// A model must not read anything that depends on whether a request hit the
+    /// cache, so what the bash tool's call shows is the report of a provider that
+    /// said nothing about its cache.
+    #[test]
+    fn a_bash_tool_call_gets_dashes_for_the_cache_figures_and_a_cost_at_the_input_rate() {
+        let (_home, store) = store_with(&[("01AAA", None)]);
+        report_usage(
+            &store,
+            "01AAA",
+            json!({"input_tokens": 1000, "output_tokens": 0,
+                "cached_tokens": 750, "cache_write_tokens": 50}),
+        );
+
+        let out = said_to(
+            Access::AgentBash,
+            &store,
+            &priced_with_cache_rates(),
+            None,
+            None,
+            false,
+        )
+        .stdout;
+
+        // All 1,000 at $100 per million: the cache rates are not applied.
+        for line in [2, 3] {
+            let cells: Vec<_> = out.lines().nth(line).unwrap().split_whitespace().collect();
+            assert_eq!(
+                cells[cells.len() - 6..],
+                ["1,000", "0", "-", "-", "-", "$0.1000"],
+                "the row and the total: {out}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bash_tool_call_gets_nulls_under_the_same_json_keys_where_a_person_gets_the_figures() {
+        let (_home, store) = store_with(&[("01AAA", None)]);
+        report_usage(
+            &store,
+            "01AAA",
+            json!({"input_tokens": 1000, "output_tokens": 0,
+                "cached_tokens": 750, "cache_write_tokens": 50}),
+        );
+        let prices = priced_with_cache_rates();
+        let as_json = |access| -> serde_json::Value {
+            serde_json::from_str(&said_to(access, &store, &prices, None, None, true).stdout)
+                .unwrap()
+        };
+
+        let person = as_json(Access::Human);
+        let agent = as_json(Access::AgentBash);
+
+        for figures in [&person["rows"][0], &person["total"]] {
+            assert_eq!(figures["cached_tokens"], 750);
+            assert_eq!(figures["cache_write_tokens"], 50);
+            assert_eq!(figures["cache_hit_rate"], 0.75);
+            assert_eq!(figures["cost_usd"], 0.035);
+        }
+        for figures in [&agent["rows"][0], &agent["total"]] {
+            for key in ["cached_tokens", "cache_write_tokens", "cache_hit_rate"] {
+                assert_eq!(
+                    figures.get(key),
+                    Some(&serde_json::Value::Null),
+                    "{key} stays in the object, as null"
+                );
+            }
+            assert_eq!(figures["cost_usd"], 0.1, "the input rate for all 1,000");
+        }
+        assert_eq!(agent["schema_version"], person["schema_version"]);
+    }
+
+    /// Hiding is not a second report shape: where nothing was reported the two read
+    /// the same bytes.
+    #[test]
+    fn the_two_accesses_read_a_session_that_reported_no_cache_tokens_alike() {
+        let (_home, store) = store_with(&[("01AAA", None), ("01BBB", None)]);
+        let prices = priced_with_cache_rates();
+
+        for json in [false, true] {
+            let person = said_to(Access::Human, &store, &prices, None, None, json);
+            let agent = said_to(Access::AgentBash, &store, &prices, None, None, json);
+
+            assert_eq!(person.stdout, agent.stdout, "json: {json}");
+        }
+    }
+
+    /// The catalog prices a model the config states nothing for, so the report costs
+    /// it and has no unpriced request to name.
+    #[test]
+    fn a_model_only_the_catalog_prices_is_costed_and_leaves_no_unpriced_note() {
+        let (_home, store) = store_with(&[("01AAA", None)]);
+        let catalog = PriceTable::new().with_catalog(PriceCatalog::new(BTreeMap::from([(
+            "mock".to_owned(),
+            BTreeMap::from([(
+                "scenario".to_owned(),
+                Some(Pricing::per_mtok(100.0, 100.0).unwrap()),
+            )]),
+        )])));
+
+        let out = said(&store, &catalog, None, None, false).stdout;
+
+        assert!(out.lines().nth(2).unwrap().ends_with("$0.0012"), "{out}");
+        assert!(!out.contains("no known price"), "{out}");
+        assert_eq!(out.lines().count(), 4, "no notes: {out}");
     }
 
     #[test]
@@ -811,7 +1020,7 @@ mod tests {
     fn the_one_session_asked_for_whose_log_the_report_cannot_read_is_an_error() {
         let (_home, store) = store_with_a_log_the_report_cannot_read();
 
-        let fail = say(&store, &priced(), Some("01BBB"), None, false)
+        let fail = say(&store, &priced(), Some("01BBB"), None, false, Access::Human)
             .err()
             .expect("an error, not an empty report");
 

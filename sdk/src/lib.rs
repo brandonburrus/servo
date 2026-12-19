@@ -80,7 +80,7 @@ pub use plugin::{
     RegisteredFrontend, RegisteredPrompt, RegisteredProvider, RegisteredRedactor,
     RegisteredSecretStore, RegisteredSlashCommand, Registry, SettingsLayer,
 };
-pub use pricing::{PriceTable, Pricing, PricingError};
+pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
 #[cfg(unix)]
 pub use process::ProcessExecutor;
 pub use prompt::PromptContribution;

@@ -289,6 +289,8 @@ impl Sessions {
             installed,
             warnings: reported,
             shadowed,
+            // The surface outlives the fetch, so the task is left to finish alone.
+            refresh: _,
         } = built;
         process_wide.extend(reported);
         process_wide.extend(shadowed);

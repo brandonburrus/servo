@@ -1400,7 +1400,7 @@ mod tests {
     #[test]
     fn a_host_context_hands_a_plugin_the_price_table_it_was_given() {
         let price = Pricing::per_mtok(3.0, 15.0).unwrap();
-        let table = PriceTable::new().with_model("anthropic", "sonnet", price);
+        let table = PriceTable::new().with_model("anthropic", "sonnet", price.clone());
         let host = HostContext::new().with_pricing(table.clone());
         assert_eq!(host.pricing(), &table);
         assert_eq!(host.pricing().get("anthropic", "sonnet"), Some(price));
@@ -1410,7 +1410,8 @@ mod tests {
     #[test]
     fn the_price_table_travels_with_the_plugin_settings() {
         let price = Pricing::per_mtok(0.0, 0.0).unwrap();
-        let host = HostContext::new().with_pricing(PriceTable::new().with_provider("local", price));
+        let host = HostContext::new()
+            .with_pricing(PriceTable::new().with_provider("local", price.clone()));
         let config = PluginConfig::default().with_host(host);
         assert_eq!(config.host().pricing().get("local", "any"), Some(price));
     }

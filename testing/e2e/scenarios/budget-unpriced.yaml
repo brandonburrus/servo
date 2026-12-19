@@ -1,9 +1,10 @@
-# A cost limit on a model with no price. The mock model has no `pricing` in the
-# config, so the plugin cannot say what a request cost: it says so, as a
-# `warning` event naming the model and the key that would fix it, and it counts
-# no spend. Replies that report two million tokens each leave the one-cent cap
-# untouched, where a priced model would have been stopped at once. The other
-# limit still holds: `requests` stops the third request, and the run exits 4.
+# A cost limit on a model with no known price. The mock model has no `pricing` in
+# the config, and the harness gives each process an empty home with no models.dev
+# cache, so the plugin cannot say what a request cost: it says so, as a `warning`
+# event naming the model and the key that would fix it, and it counts no spend.
+# Replies that report two million tokens each leave the one-cent cap untouched,
+# where a priced model would have been stopped at once. The other limit still
+# holds: `requests` stops the third request, and the run exits 4.
 reply:
   - usage: { prompt_tokens: 2000000, completion_tokens: 1000000 }
     tool_calls:
@@ -36,7 +37,7 @@ expect:
   processes:
     - exit: 4
       stdout_contains:
-        - '"type":"warning","code":"budgeting","message":"budgeting.limits.cost is set but no pricing is configured for mock/scenario, so its spend is not counted; set providers.mock.models.scenario.pricing"'
+        - '"type":"warning","code":"budgeting","message":"budgeting.limits.cost is set but mock/scenario has no known price, so its spend is not counted; set providers.mock.models.scenario.pricing"'
         - '"stopped_by":{"plugin":"budgeting","reason":"budget reached: 2 of 2 requests"}'
       stderr_contains:
         - "Error: budget reached: 2 of 2 requests"

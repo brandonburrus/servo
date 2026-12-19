@@ -217,6 +217,7 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
     }
     let mut session = built.session;
     let started_children = built.children;
+    let refresh = built.refresh;
 
     let cancel = CancellationToken::new();
     watch_interrupt(cancel.clone());
@@ -268,6 +269,8 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
     // writer, so a command still running gets to record its `finished`; one that
     // would not stop is this run's record being short too.
     let stopping = session.end(reason).await.err().or(child_failure);
+    // After the answer and the teardown, so the fetch never holds up a turn.
+    assemble::settle_refresh(refresh).await;
     // `end` writes too — a hook that fails while tearing down appends
     // `plugin.error` — so a sink that took everything until now can fail here,
     // after the lines above were already decided. The exit code is the last

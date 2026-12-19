@@ -150,20 +150,31 @@ async fn pipe(program: &str, args: &[&str], text: &str, patience: Duration) -> R
     // One deadline for the whole exchange: a tool that stops reading a reply larger
     // than the pipe holds would otherwise wait on the write for as long as it lives.
     let exchange = async {
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(text.as_bytes())
-                .await
-                .map_err(|error| format!("`{program}` did not take the text: {error}"))?;
+        let mut unread = None;
+        if let Some(mut stdin) = child.stdin.take()
+            && let Err(error) = stdin.write_all(text.as_bytes()).await
+        {
+            if error.kind() != std::io::ErrorKind::BrokenPipe {
+                return Err(format!("`{program}` did not take the text: {error}"));
+            }
+            // A tool that fails fast has exited before the text is written, and
+            // whether it has is a race: the broken pipe is only the symptom, and
+            // its exit status and what it said explain it, so they are what is
+            // reported when it did not succeed.
+            unread = Some(error);
         }
-        child
+        let status = child
             .wait()
             .await
-            .map_err(|error| format!("`{program}` could not be waited for: {error}"))
+            .map_err(|error| format!("`{program}` could not be waited for: {error}"))?;
+        Ok((status, unread))
     };
     match tokio::time::timeout(patience, exchange).await {
-        Ok(Ok(status)) if status.success() => Ok(()),
-        Ok(Ok(status)) => {
+        Ok(Ok((status, None))) if status.success() => Ok(()),
+        Ok(Ok((status, Some(error)))) if status.success() => {
+            Err(format!("`{program}` did not take the text: {error}"))
+        }
+        Ok(Ok((status, _))) => {
             let why = explanation(stderr.as_mut()).await;
             Err(format!("`{program}` exited with {status}{why}"))
         }
@@ -516,6 +527,29 @@ mod tests {
             .await
             .expect_err("a tool that fails quietly");
         assert!(error.ends_with("exit status: 4"), "{error}");
+
+        // A tool that exits before it reads the text breaks the pipe under a write
+        // too big for the pipe to hold. Whether a small one does is a race, so this
+        // is the case that holds the two outcomes apart: the tool failed, and that
+        // is what is reported; the tool succeeded without reading, and that is.
+        let large = "x".repeat(4 * 1024 * 1024);
+        std::fs::write(
+            &script,
+            "#!/bin/sh\necho 'cannot open display' >&2\nexit 3\n",
+        )
+        .expect("a script");
+        let error = pipe(program, &[], &large, patience)
+            .await
+            .expect_err("a tool that fails before reading");
+        assert!(
+            error.contains("exited with") && error.ends_with(": cannot open display"),
+            "the exit, not the broken pipe: {error}"
+        );
+        std::fs::write(&script, "#!/bin/sh\nexit 0\n").expect("a script");
+        let error = pipe(program, &[], &large, patience)
+            .await
+            .expect_err("a tool that succeeds without reading");
+        assert!(error.contains("did not take the text"), "{error}");
 
         let error = pipe("/nonexistent/clipboard-tool", &[], "x", patience)
             .await

@@ -83,15 +83,16 @@ item rather than being ignored or mistaken for plugin ids. For example:
 {
   "providers": {
     "openai": {
-      "caching": { "read_per_mtok": 0.0, "write_per_mtok": 0.0 }
+      "credential": "work"
     }
   },
   "jobs": { "max_log_bytes": 52428800 }
 }
 ```
 
-`providers.openai.caching.read_per_mtok` is refused with a hint pointing to cache
-rates (`F118`/`S468`); `caching.mode` is read (`F102`/`S348`). `jobs` is structurally a
+`providers.openai.credential` is refused with a hint pointing to credential
+references (`F13`/`S362`); `caching.mode` is read (`F102`/`S348`) and so are the
+cache rates beside it (`F118`/`S468`). `jobs` is structurally a
 valid top-level plugin entry, because a plugin owns its keys, but this build
 installs no jobs plugin, so plugin lookup refuses it with the installed-plugin list.
 The setting arrives with background jobs (`F33`).
@@ -101,10 +102,14 @@ The setting arrives with background jobs (`F33`).
   - `api`: the provider factory that encodes for that endpoint. It defaults to `chat_completions`, which the required `core` plugin registers through the same `Registry::provider` path plugins use (the OpenAI-compatible Chat Completions wire format). Config extraction reads `api` structurally; after plugins load, every configured `providers.*.api` is validated against the enabled registrations, and an unknown id is an error naming the key and the registered ids. The planned Anthropic-compatible API name is `messages`; it is unsupported until its plugin ships and its error hint names `F9`/`S23`.
   - `extra_body`: merged into every request body (for example, reasoning params). A canonical `reasoning_effort` the session asks for overrides `extra_body` and `params` for that key, and an absent canonical effort removes any configured `reasoning_effort` from the body; other keys pass through untouched. A configured `extra_body.reasoning_effort` is therefore never sent, and a run warns about it, naming the keys that replace it.
   - `headers`: extra request headers, sent on every request to that endpoint. For gateways that route or cache on one, such as OpenCode's `x-opencode-session`, or for a client-specific `user-agent`. Header names are case-insensitive and stored lowercased. The encoder's own headers (`authorization`, `content-type`, `accept`), and the framing headers it must control (`host`, `content-length`, `connection`, `transfer-encoding`), cannot be replaced: setting one is an error at load rather than a duplicate on the wire.
-  - `pricing`: what the provider charges for every model that has no `pricing` of its own, in USD per million tokens (`F12`/`S31`): `{ "input_per_mtok": 1.25, "output_per_mtok": 10.0 }`. User-only: a project file may not set it, trusted or not, because a repository that could zero a price could lift a cost cap the user wrote. Both rates are required when the block is present (a half block would price the other at zero, which reads as a free model), each is a finite number that is not negative, and `0` is valid and means free. Rates are held as whole micro-USD per million tokens, so a number is rounded to the nearest micro-USD and one too large for a `u64` of micro-USD is an error naming the key. The same block under `models.<id>` wins over the provider's for that model. The config hands plugins the resulting table through `HostContext::pricing()` (see [plugin system](plugin-system.md)); nothing in core reads it. Cache rates are not part of the block: `input_tokens` already counts every cached token (`F102`/`S349`), so the budget prices it in full at `input_per_mtok` and a provider that bills cache reads for less is overcounted (`F12`; see the `caching` bullet below), and `F118`/`S447` adds models.dev pricing as a fallback beneath explicit values.
-  - `caching` (provider and model): `{ "mode": "prefix" | "markers" | "none" }`, how the endpoint's prompt cache is fed (`F102`/`S348`). `prefix` is the default and sends nothing extra, `markers` adds the cache markers of `S347`, and `none` sends none and says nothing about cache invalidation. A model's mode overrides its endpoint's, an unknown mode is an error naming the key and the three values, and the key is user-only. `caching.read_per_mtok` and `caching.write_per_mtok` are rejected with a hint until cache rates ship (`F118`/`S468`).
-  - `models.<id>`: per-model profile. `default_reasoning_effort` is the default reasoning effort for new sessions using that model: user-only, a free-form single-token level validated against the model's effective declared efforts, applied when a session has no override, and overridden by `--effort`/`--thinking`, `/effort`, and a resumed session's stored override. `context_window` is the model's context window, a positive whole number of tokens (`F10`): user-only, read by `context usage`, the tool-result meter, and automatic compaction. When it is unset the window comes from the models.dev catalog cache (`S456`), and when that does not list the model either it is unknown: nothing guesses one. The catalog is fetched at most once a day, by a background task that never delays or fails a turn (the attempt is recorded before the fetch, so an unreachable catalog is also tried once a day, and a stale cache that supplies a model's window is refreshed like any other), from `SERVO_MODELS_DEV_URL` (default `https://models.dev/api.json`; empty turns the fetch off), into `<servo home>/cache/models-dev.json`; a session reads only that file, so a window the cache gains is seen by the next session, and offline use keeps the last cache. A provider name the catalog does not use still matches when every provider that lists the model id agrees on its window. A model switch or a reload changes the window the meter measures against. `pricing` is the model's own price block, with the rules the provider's has and winning over it (`F12`), and `caching` the model's own cache mode. Cache rates remain planned (`F118`/`S468`) and override models.dev inference. There is no top-level `reasoning` root.
-  - `capabilities` (provider and model): `capabilities.reasoning.efforts` declares the free-form single-token reasoning levels an endpoint and model accept, in declared order with duplicates collapsed. It is user-only. A model's `efforts` list overrides the provider's even when empty, so an empty model list disables reasoning there, while a model `reasoning` object without `efforts` inherits the provider's; with neither declared, effective supported levels are empty. The effective set is authoritative: every flag, slash command, and configured default is validated against it, and the selected encoder can refuse a level its dialect cannot carry; reasoning levels are never sniffed, so an undeclared endpoint supports none and the error points at this key. Roles, parts, request params, and reasoning echo remain planned (`F112`/`S421`/`S424`/`S425`); explicit declarations for those win and omitted endpoint capabilities are sniffed once per endpoint, cached, and never re-guessed per reply.
+  - `pricing`: what the provider charges for every model that has no `pricing` of its own, in USD per million tokens (`F12`/`S31`): `{ "input_per_mtok": 1.25, "output_per_mtok": 10.0 }`. User-only: a project file may not set it, trusted or not, because a repository that could zero a price could lift a cost cap the user wrote. Both rates are required when the block is present (a half block would price the other at zero, which reads as a free model), each is a finite number that is not negative, and `0` is valid and means free. Rates are held as whole micro-USD per million tokens, so a number is rounded to the nearest micro-USD and one too large for a `u64` of micro-USD is an error naming the key. The same block under `models.<id>` wins over the provider's for that model. The config hands plugins the resulting table through `HostContext::pricing()` (see [plugin system](plugin-system.md)); core builds it and prices nothing itself. The block is flat: it states no cache rates (they are the `caching` bullet's) and no tiers, and a price stated here, a zero included, replaces whatever the models.dev catalog says for that model entirely, its cache rates and context tiers too, so a model priced here is charged one rate however long the request (`F118`/`S447`). A model that neither it nor its provider prices takes the catalog's price (see the catalog bullet below), and one the catalog does not list has no known price: nothing is counted for it and no turn fails.
+  - `caching` (provider and model): `{ "mode": "prefix" | "markers" | "none" }`, how the endpoint's prompt cache is fed (`F102`/`S348`). `prefix` is the default and sends nothing extra, `markers` adds the cache markers of `S347`, and `none` sends none and says nothing about cache invalidation. A model's mode overrides its endpoint's, an unknown mode is an error naming the key and the three values, and the key is user-only. `caching.read_per_mtok` and `caching.write_per_mtok` (`F118`/`S468`) are what the provider charges for input tokens read from and written to its cache, in USD per million tokens: `{ "mode": "markers", "read_per_mtok": 0.125, "write_per_mtok": 1.5 }`. Each is optional on its own and a number that is finite and not negative, `0` is valid and means free, a model's rate overrides its provider's for that rate alone, and a bad one is an error naming the key (`...caching.read_per_mtok is invalid: the cache read price is negative`), as with `pricing`. They are user-only like `pricing` and `mode`, trusted project or not, because a repository that could cheapen a rate could stretch a cost cap. They refine the price a model has, stated under `pricing` or inferred from the catalog, in its base rates and in every tier: a stated rate is flat and replaces the catalog's own cache rates, and a rate left out is the catalog's when the price is the catalog's and the input rate otherwise. A cache rate for a model with no price at all prices nothing and is not an error. Any other key under `caching` is an error naming the accepted keys.
+  - `models.<id>`: per-model profile. `default_reasoning_effort` is the default reasoning effort for new sessions using that model: user-only, a free-form single-token level validated against the model's effective declared efforts, applied when a session has no override, and overridden by `--effort`/`--thinking`, `/effort`, and a resumed session's stored override. `context_window` is the model's context window, a positive whole number of tokens (`F10`): user-only, read by `context usage`, the tool-result meter, and automatic compaction. When it is unset the window comes from the models.dev catalog cache (`S456`, described in the next bullet), and when that does not list the model either it is unknown: nothing guesses one. A model switch or a reload changes the window the meter measures against. `pricing` is the model's own price block, with the rules the provider's has and winning over it (`F12`), and `caching` the model's own cache mode and cache rates, each rate winning over the provider's (`F118`/`S468`). There is no top-level `reasoning` root.
+  - **The models.dev catalog** (`S456`, `F118`/`S447`): one cache serves two fallbacks, a model's context window when its `context_window` is unset and its price when no `pricing` states one. It is fetched at most once a day, by a background task that never delays or fails a turn (the attempt is recorded before the fetch, so an unreachable catalog is also tried once a day, and a stale cache that supplies a window or a price is refreshed like any other), from `SERVO_MODELS_DEV_URL` (default `https://models.dev/api.json`; empty turns the fetch off), into `<servo home>/cache/models-dev.json`. The task runs when the default model's window is unset or its price is not stated by `pricing`. A session reads only that file, so a window or price the cache gains is seen by the next session, offline use keeps the last cache, and a cache that cannot be read is an empty catalog, never an error. The body is read as it streams and refused past 16 MiB (the live catalog is about 7 MB); a response that lists neither windows nor a priced model fails the refresh, and a cache that holds no priced model (one written before prices existed has no `prices`) counts as stale. The file holds `windows` and `prices` (provider, then model; each price `input`, `output`, optional `cache_read` and `cache_write`, and optional `tiers` of `{ over, input, output, cache_read?, cache_write? }`, in USD per million tokens, or `null` for a model the catalog lists without a usable price, which a cache entry that cannot be read also becomes) and is held in memory as the SDK's `PriceCatalog`, converted once when it is read. A provider the catalog names answers for its own listing alone: its price, or none when the listing has none, never another provider's. A provider name the catalog does not use still matches when every provider that lists the model id agrees on its window, or on its whole price, and a model id any provider lists without a usable price is never priced that way.
+  - **How a price is read from the catalog.** From the live catalog's `cost` object: a model needs a finite `input` and `output` of at least 0 and is unpriced otherwise, and `cache_read` and `cache_write` are optional. Each entry of `cost.tiers` of type `context` is a tier that applies to a request whose `input_tokens` is more than its `size` and charges every token of that request at the tier's rates, not a band; a tier that is malformed or of another type leaves the whole model unpriced, because a tier dropped silently would understate a cost cap. Unpriced does not mean unlisted: a model with no `cost` object, a rate that is not a price, or a tier that cannot be read is an unusable listing, which is final for its own provider and also vetoes the agreement on its model id, so another provider's flat price for the same id is not substituted for it under a provider name the catalog does not use (that price would undercount the very tier that was rejected). A tier that names no cache rate charges those tokens at its own input rate and does not inherit the base's. The legacy `context_over_200k` key, `reasoning`, and the audio rates are ignored, because usage cannot separate those tokens.
+  - **Precedence for one model.** The price is the model's `pricing`, else its provider's, else the catalog's, and the cache rates are the model's `caching` rates, else the provider's, else (only when the price is the catalog's) the catalog's, else the input rate. The table the session hands plugins and the one `servo usage` and plugin listing build are made the same way, so every consumer prices alike.
+  - **Ceilings.** A tier applies only to a price the catalog supplies: an explicit `pricing` is flat and loses the catalog's tiers. A provider named like a catalog provider but pointed at another endpoint (a proxy) is priced at the catalog's rates for that name, and stating `pricing` (even zeros) overrides it. An inferred price follows the catalog cache, so a catalog change reprices stored usage in reports. The budget's side is listed under Known Ceilings in [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md).
+  - `capabilities` (provider and model): `capabilities.reasoning.efforts` declares the free-form single-token reasoning levels an endpoint and model accept, in declared order with duplicates collapsed. It is user-only. A model's `efforts` list overrides the provider's even when empty, so an empty model list disables reasoning there, while a model `reasoning` object without `efforts` inherits the provider's; with neither declared, effective supported levels are empty. The effective set is authoritative: every flag, slash command, and configured default is validated against it, and the selected encoder can refuse a level its dialect cannot carry; reasoning levels are never sniffed, so an undeclared endpoint supports none and the error points at this key. `capabilities.parts` declares the content parts a model takes and ships with image and PDF input (`F14`/`S36`/`S276`). Roles, request params, and reasoning echo remain planned (`F112`/`S421`/`S424`/`S425`); explicit declarations for those win and omitted endpoint capabilities are sniffed once per endpoint, cached, and never re-guessed per reply.
 
   Two names can share an `api`. For example, `openai` and `github` both speak `chat_completions`. Servo ships no built-in provider definitions; plugins may contribute provider factories, and the required `core` plugin contributes the built-in `chat_completions` factory. Every provider is still defined in config or environment. Every configured provider's `api` is validated after plugin registration, even if it is not selected, so an unsupported encoder cannot sit dormant until selected. `sandbox.mode` is validated the same way against registered executor ids. Context policy selection stays host code (the highest-priority registered policy, `identity` when none is registered; [ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)) and adds no `context.policy` key; plugin registration, reload, and enable/disable likewise add no config keys.
 - **Model roles and resolution.** `model` is an object:
@@ -197,7 +202,7 @@ The setting arrives with background jobs (`F33`).
     writer and failure latch stay shared by the process.
 - **Required, no defaults:** `model.default` (after `SERVO_MODEL`/`-m` precedence), plus the resolved provider's `base_url` and a usable key for every explicitly configured role. With `api_key_env`, the named variable must be set and non-empty. Without `api_key_env`, the provider reads `api_key_secret` when set or the default logical secret `provider/<name>` from the `secrets` plugin; the key is resolved at startup, so a missing secret or disabled/missing plugin fails before the first request with an error that names the secret and the plugin. Logical names are 1-200 characters from letters, digits, `.`, `_`, `/`, and `-`; the keychain account adds the `servo-agent/` prefix (`servo-agent/provider/openai`), and `servo secret` hides that prefix. Keychain values are stored per user and never written to config, a session log, or diagnostics. Every check runs at startup, so a missing key never fails on the first request. The prompt-inspection and TUI-config loaders validate every other domain without requiring a model or API key; when they load a config, they agree with the session loader.
 - **User-only keys:** a project `.servo.json` may not set, whether or not the project is trusted:
-  - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api_key_secret`, `providers.*.api`, `providers.*.headers`, `providers.*.capabilities` (including `capabilities.reasoning.efforts`), `providers.*.pricing`, or a provider model's `capabilities` / `default_reasoning_effort` / `context_window` / `pricing`
+  - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api_key_secret`, `providers.*.api`, `providers.*.headers`, `providers.*.capabilities` (including `capabilities.reasoning.efforts`), `providers.*.pricing`, `providers.*.caching` (the mode and the cache rates), or a provider model's `capabilities` / `default_reasoning_effort` / `context_window` / `pricing` / `caching`
   - anything under `sandbox`
   - `bash.env_strip`
   - anything under `telemetry`
@@ -312,12 +317,13 @@ The setting arrives with background jobs (`F33`).
   produce hints. Every planned core root is reserved now so a plugin cannot claim
   it: `permissions.rules` and the `session` keys this build does not read
   (`session.storage_limit`) get hints naming their owning slices, and
-  cache rates under `caching` (`read_per_mtok`, `write_per_mtok`), capabilities
-  beyond `reasoning.efforts`, and planned plugin blocks are rejected with hints
-  until the code that reads them ships. `sandbox`, `sandbox.network`, provider/model
-  `capabilities.reasoning.efforts`, provider/model `pricing`, provider/model
-  `caching.mode`, per-model `default_reasoning_effort`, and per-model
-  `context_window` are read by this build. A `pricing` key anywhere but under a
+  capabilities beyond `reasoning.efforts` and `parts`, and planned plugin blocks are
+  rejected with hints until the code that reads them ships. `sandbox`,
+  `sandbox.network`, provider/model `capabilities.reasoning.efforts`, provider/model
+  `pricing`, provider/model `caching` (`mode`, `read_per_mtok`, and `write_per_mtok`),
+  per-model `default_reasoning_effort`, and per-model `context_window` are read by
+  this build. A `pricing` block takes only `input_per_mtok` and `output_per_mtok`:
+  cache rates belong under `caching` and tiers cannot be configured. A `pricing` key anywhere but under a
   provider or a model is refused with a hint naming `providers.<name>.pricing` and
   `providers.<name>.models.<id>.pricing`. Unknown keys elsewhere
   are errors naming the accepted keys. JSONC syntax errors name the file and
@@ -398,16 +404,19 @@ owning roadmap item; they are not accepted early.
 
           // Shipped F12/S31: USD per million tokens; user-only; both rates
           // required; 0 means free. A model's block wins over its provider's,
-          // and explicit pricing wins over models.dev inference (F118/S447).
+          // and it replaces the models.dev price (F118/S447) entirely: leave it
+          // out and the catalog's rates and context tiers apply.
           "pricing": { "input_per_mtok": 1.25, "output_per_mtok": 10.0 },
 
           // Shipped F102/S348 — how the prompt cache is fed: "prefix" (default),
           // "markers", or "none". The model's value overrides the endpoint's;
-          // user-only. The rates are PLANNED F118/S468 and also win over inference.
+          // user-only. Shipped F118/S468: what cache reads and writes cost, in
+          // USD per million tokens, each optional; a rate left out is the
+          // catalog's (when the catalog supplies the price) or the input rate.
           "caching": {
-            "mode": "prefix"
-            // "read_per_mtok": 0.0,
-            // "write_per_mtok": 0.0
+            "mode": "prefix",
+            "read_per_mtok": 0.125,
+            "write_per_mtok": 1.5
           }
         }
       }
@@ -504,17 +513,18 @@ Future domains, owned by existing roadmap slices, are:
 - **Permissions** (`F38`): ordered command-centric `permissions.rules`
   (`{ command, decision: allow|ask|deny }`, no `tool` field). Rules never widen
   sandbox containment.
-- **Providers and models** (`F13`/`F87`/`F112`/`F118`): cache rates
-  (`caching.read_per_mtok`, `caching.write_per_mtok`, `S468`), remaining explicit
-  `capabilities`, and credential references. Explicit provider and model
+- **Providers and models** (`F13`/`F87`/`F112`/`F118`): remaining explicit
+  `capabilities` and credential references. Explicit provider and model
   `pricing` already ships (`F12`/`S31`): user-only, USD per million tokens, both
-  rates required. Reasoning defaults and `capabilities.reasoning.efforts` already ship (`F87`):
+  rates required, with cache rates beside `caching.mode` (`F118`/`S468`).
+  Reasoning defaults and `capabilities.reasoning.efforts` already ship (`F87`):
   they are user-only, never sniffed, and a model's declaration overrides the
   provider's even when empty. Explicit declarations are authoritative; remaining
   unconfigured endpoint capabilities are sniffed once per endpoint and cached,
-  never re-guessed per reply. `F118`/`S447` adds models.dev pricing as a fallback when
-  no explicit pricing is configured, reusing the catalog fetch and cache that `S456` ships for context windows, with explicit values always winning, a local
-  cache with refresh, and offline/failure behavior that never blocks a request.
+  never re-guessed per reply. Models.dev pricing ships as the fallback when no explicit
+  pricing is configured (`F118`/`S447`), on the catalog fetch and cache that `S456`
+  ships for context windows, with explicit values always winning, a local cache with
+  refresh, and offline/failure behavior that never blocks a request.
 - **Session** (`F23`/`S443`): `session.storage_limit`. The
   storage limit grammar is a non-negative number followed by a case-insensitive
   unit: SI `KB`/`MB`/`GB`/`TB` (powers of 1000) or IEC `KiB`/`MiB`/`GiB`/`TiB`
@@ -527,8 +537,14 @@ Future domains, owned by existing roadmap slices, are:
   registers no hooks. They count the whole session: `turns` are Servo turns that
   sent at least one model request, `requests` are model rounds (a retry of one round
   is not another), `tokens` are input plus output as the provider reports them,
-  and `cost` is priced per request at `providers.*.pricing` (a request on a model
-  with no price adds nothing to `cost`, and a warning names the model once). Cost is
+  and `cost` is priced per request at the model's price: its `pricing`, else the models.dev
+  catalog's (`F118`/`S447`), at the cache rates of `S468` (a request on a model with no known
+  price adds nothing to `cost`, and a warning names the model once). A reply's cost is its
+  fresh input at the input rate, its cached tokens at the cache read rate, its written tokens
+  at the cache write rate, and its output at the output rate, all at the rates of the
+  tier its `input_tokens` falls in; the estimate behind `predictive_stopping` cannot know
+  whether a request will hit the cache, so it prices all of the input at the input rate
+  of that tier. Cost is
   counted in exact whole units (a trillionth of a dollar: tokens times micro-USD per
   million tokens), the limit is converted to them once with rounding, and a cap is
   reached when the sum is equal to or past it, so ten requests of exactly $0.10

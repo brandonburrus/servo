@@ -127,6 +127,12 @@ fn a_cost_limit_on_an_unpriced_model_warns_and_leaves_the_other_limits_enforced(
 }
 
 #[test]
+fn a_cost_limit_is_priced_by_the_cached_catalog_with_its_tier_and_cache_rates_until_a_stated_price_replaces_it()
+ {
+    common::run("budget-catalog");
+}
+
+#[test]
 fn a_trusted_project_may_lower_a_budget_but_not_raise_it_and_an_untrusted_one_is_refused() {
     common::run("budget-project");
 }

@@ -15,7 +15,8 @@ pub(crate) struct Limits {
     pub requests: Option<u64>,
     /// Input plus output tokens, as the providers report them.
     pub tokens: Option<u64>,
-    /// Spend in USD, at the prices the config states.
+    /// Spend in USD, at the prices in force: the ones the config states, else the
+    /// models.dev catalog's.
     pub cost: Option<f64>,
 }
 
