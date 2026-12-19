@@ -91,7 +91,7 @@ prices and the model additively.
   `tokens` (input plus output), and `cost` (USD at the configured prices), each
   optional. Cost is counted in whole units of a trillionth of a dollar (tokens times
   micro-USD per million tokens), the configured limit is converted once with
-  rounding, and the stop, the reminder, and the usage report all use those units, so
+  rounding, and the stop and the usage report both use those units, so
   a cap is reached exactly: summed as floats, ten requests of $0.10 are
   0.9999999999999999 and a `$1.00` cap would let an eleventh out. A provider that
   reports no usage (an endpoint that ignores `stream_options.include_usage`)
@@ -101,12 +101,13 @@ prices and the model additively.
   asked for a cap is unbounded, as before. `predictive_stopping` (default on)
   refuses a request whose estimated input would cross `tokens` or `cost`; output is
   unknowable before the reply, so a limit can still be overshot by one reply.
-- **The reminder:** with `budgeting.reminder` set, a `ToolAfter` hook at priority
-  1010, after the context meter's 1000, appends `[budget left: ...]` to a tool result
-  every `every` model requests, so a model that knows its limit can wrap up instead of
-  being cut off. A hook cannot commit a transcript message, so the line rides on a
-  result the loop already records and no core seam is added. It reads the totals the
-  other hooks keep, never the log. A reminder with no limits is a startup warning.
+- **The model is not told its budget:** the plugin registers only `TurnStart`,
+  `ModelRequest`, and `ModelResponse` hooks, and none writes to a tool result or the
+  transcript. A stop ends the turn and reaches the person (the log's
+  `turn.finished`, the exit code, stderr), never the model. Budgets are the owner's
+  concern, not the model's, so a reminder of what is left is not offered, as a
+  setting or otherwise (owner decision, 2026-12-18; see
+  [Deferred](../ROADMAP.md#deferred)).
 - **The usage report:** `servo usage` reports stored sessions by UTC day and model.
   The plugin owns reading, grouping, pricing, and rendering (a public `usage`
   module that takes the sessions' log paths and the configured prices), so the

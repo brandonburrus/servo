@@ -97,11 +97,6 @@ fn a_turn_limit_holds_across_a_resume_which_exits_four_without_asking_the_model(
 }
 
 #[test]
-fn the_model_reads_what_is_left_of_its_budget_at_the_end_of_a_tool_result() {
-    common::run("budget-reminder");
-}
-
-#[test]
 fn a_cost_limit_stops_before_the_request_that_would_cross_it_or_after_the_reply_that_did() {
     common::run("budget-cost");
 }

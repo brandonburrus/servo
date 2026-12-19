@@ -6,8 +6,8 @@
 //! session's own event log. With no limit configured the plugin registers nothing,
 //! so an install that never asked for a cap is unbounded, as it always was.
 //!
-//! With `reminder` set, the model is also told what is left, as a line on the end of
-//! a tool result: a model that knows its limit can wrap up instead of being cut off.
+//! The model is never told its budget: budgets are the owner's concern, and a stop
+//! ends the turn without adding anything to the conversation.
 
 mod cost;
 mod hooks;
@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result};
 
-use hooks::{CheckTurn, Config, GateRequest, RecordReply, RemindBudget};
+use hooks::{CheckTurn, Config, GateRequest, RecordReply};
 use settings::Settings;
 
 /// The manifest id, which is also the top-level config key.
@@ -57,12 +57,6 @@ impl Plugin for Budgeting {
         let settings = Settings::read(config)?;
         // With nothing capped there is nothing to watch: no hook runs on any turn.
         if !settings.limits.any() {
-            if settings.reminder.is_some() {
-                registry.warning(
-                    "budgeting.reminder is set but budgeting.limits is empty, so there is \
-                     nothing to remind the model of",
-                );
-            }
             return Ok(());
         }
         let host = config.host();
@@ -76,13 +70,7 @@ impl Plugin for Budgeting {
         });
         registry.hook(Arc::new(CheckTurn(Arc::clone(&shared))));
         registry.hook(Arc::new(GateRequest(Arc::clone(&shared))));
-        registry.hook(Arc::new(RecordReply(Arc::clone(&shared))));
-        if let Some(reminder) = settings.reminder {
-            registry.hook(Arc::new(RemindBudget {
-                config: shared,
-                every: reminder.every,
-            }));
-        }
+        registry.hook(Arc::new(RecordReply(shared)));
         Ok(())
     }
 }
@@ -144,108 +132,54 @@ mod tests {
     }
 
     #[test]
-    fn one_limit_adds_the_turn_request_and_reply_hooks_with_the_request_gate_late() {
-        let contributions =
-            registered(serde_json::json!({"limits": {"requests": 5}})).expect("registers");
-
-        let hooks: Vec<(HookPoint, i32)> = contributions
-            .hooks()
-            .iter()
-            .map(|registered| (registered.hook().point(), registered.hook().priority()))
-            .collect();
-        assert_eq!(
-            hooks,
-            [
-                (HookPoint::TurnStart, 0),
-                (HookPoint::ModelRequest, 900),
-                (HookPoint::ModelResponse, 0),
-            ]
-        );
-        assert!(
-            contributions
-                .hooks()
-                .iter()
-                .all(|hook| hook.plugin() == "budgeting")
-        );
-    }
-
-    #[test]
-    fn a_reminder_adds_one_tool_result_hook_after_the_context_meter() {
-        let contributions = registered(serde_json::json!({
-            "limits": {"requests": 40, "cost": 2.0},
-            "reminder": {"every": 5},
-        }))
-        .expect("registers");
-
-        let hooks: Vec<(HookPoint, i32)> = contributions
-            .hooks()
-            .iter()
-            .map(|registered| (registered.hook().point(), registered.hook().priority()))
-            .collect();
-        assert_eq!(
-            hooks,
-            [
-                (HookPoint::TurnStart, 0),
-                (HookPoint::ModelRequest, 900),
-                (HookPoint::ModelResponse, 0),
-                (HookPoint::ToolAfter, 1010),
-            ]
-        );
-        assert!(contributions.warnings().is_empty());
-        assert!(
-            contributions
-                .hooks()
-                .iter()
-                .all(|hook| hook.plugin() == "budgeting")
-        );
-    }
-
-    #[test]
-    fn an_empty_reminder_block_is_a_reminder_on_every_request() {
-        let contributions = registered(serde_json::json!({
-            "limits": {"requests": 5},
-            "reminder": {},
-        }))
-        .expect("registers");
-
-        assert_eq!(contributions.hooks().len(), 4);
-    }
-
-    #[test]
-    fn a_reminder_with_nothing_limited_warns_and_registers_no_hook() {
+    fn any_limits_add_exactly_the_turn_request_and_reply_hooks_with_the_request_gate_late() {
         for settings in [
-            serde_json::json!({"reminder": {"every": 5}}),
-            serde_json::json!({"reminder": {}}),
-            serde_json::json!({"limits": {}, "reminder": {}}),
+            serde_json::json!({"limits": {"requests": 5}}),
+            serde_json::json!({
+                "limits": {"turns": 10, "requests": 200, "tokens": 2_000_000, "cost": 5.0},
+                "predictive_stopping": false,
+            }),
         ] {
             let contributions = registered(settings.clone()).expect("registers");
 
-            assert!(contributions.hooks().is_empty(), "{settings}");
+            let hooks: Vec<(HookPoint, i32)> = contributions
+                .hooks()
+                .iter()
+                .map(|registered| (registered.hook().point(), registered.hook().priority()))
+                .collect();
             assert_eq!(
-                contributions.warnings(),
-                [servo_agent_sdk::PluginWarning {
-                    plugin: "budgeting".to_owned(),
-                    message: "budgeting.reminder is set but budgeting.limits is empty, so there \
-                              is nothing to remind the model of"
-                        .to_owned(),
-                }],
+                hooks,
+                [
+                    (HookPoint::TurnStart, 0),
+                    (HookPoint::ModelRequest, 900),
+                    (HookPoint::ModelResponse, 0),
+                ],
                 "{settings}"
             );
+            assert!(
+                contributions
+                    .hooks()
+                    .iter()
+                    .all(|hook| hook.plugin() == "budgeting"),
+                "{settings}"
+            );
+            assert!(contributions.warnings().is_empty(), "{settings}");
         }
     }
 
     #[test]
-    fn limits_with_no_reminder_register_no_tool_result_hook() {
-        let contributions =
-            registered(serde_json::json!({"limits": {"requests": 5}})).expect("registers");
-
-        assert!(
-            contributions
-                .hooks()
-                .iter()
-                .all(|hook| hook.hook().point() != HookPoint::ToolAfter)
-        );
-        assert!(contributions.warnings().is_empty());
+    fn a_reminder_stops_the_plugin_registering_as_an_unknown_setting() {
+        for settings in [
+            serde_json::json!({"limits": {"requests": 40}, "reminder": {"every": 5}}),
+            serde_json::json!({"limits": {"requests": 40}, "reminder": {}}),
+            serde_json::json!({"reminder": {}}),
+        ] {
+            let error = registered(settings.clone()).unwrap_err();
+            assert!(
+                error.to_string().contains("unknown field `reminder`"),
+                "{settings}: {error}"
+            );
+        }
     }
 
     #[test]
@@ -257,9 +191,6 @@ mod tests {
             serde_json::json!({"limits": {"cost": 0}}),
             serde_json::json!({"limits": {"cost": "5"}}),
             serde_json::json!({"predictive_stopping": "yes"}),
-            serde_json::json!({"limits": {"requests": 5}, "reminder": {"every": 0}}),
-            serde_json::json!({"limits": {"requests": 5}, "reminder": true}),
-            serde_json::json!({"limits": {"requests": 5}, "reminder": {"evry": 5}}),
             serde_json::json!({"typo": true}),
         ] {
             assert!(registered(bad.clone()).is_err(), "{bad}");

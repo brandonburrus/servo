@@ -50,8 +50,6 @@ struct Budget {
     ratio: f64,
     /// The estimate recorded for the request still waiting on its reply.
     last_estimate: Option<u64>,
-    /// The request count at the last reminder, so the next is `every` requests on.
-    last_reminded: u64,
 }
 
 impl Default for Budget {
@@ -65,7 +63,6 @@ impl Default for Budget {
             warned_no_usage: BTreeSet::new(),
             ratio: 1.0,
             last_estimate: None,
-            last_reminded: 0,
         }
     }
 }
@@ -291,66 +288,13 @@ impl Hook for RecordReply {
     }
 }
 
-/// Appends what is left of the budget to a tool result, every `every` requests.
-#[derive(Clone, Debug)]
-pub(crate) struct RemindBudget {
-    pub(crate) config: Arc<Config>,
-    pub(crate) every: u64,
-}
-
-#[async_trait]
-impl Hook for RemindBudget {
-    fn point(&self) -> HookPoint {
-        HookPoint::ToolAfter
-    }
-
-    /// After the context meter (1000), so the budget line is the last thing the
-    /// model reads of a result.
-    fn priority(&self) -> i32 {
-        1010
-    }
-
-    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
-        let HookEvent::ToolAfter { output } = event else {
-            return Ok(HookOutcome::Continue);
-        };
-        // Bytes that are not text have no line to end: a reminder would corrupt them.
-        if output.binary {
-            return Ok(HookOutcome::Continue);
-        }
-        // Counted in requests since the last reminder, from the totals the other
-        // hooks keep: no log is read here, and a resumed session's seeded count
-        // is what the cadence is measured against. Parallel calls from one reply
-        // share a request count, so the first takes the reminder and the rest
-        // find it spent.
-        let Some(totals) = ctx.with_state(|budget: &mut Budget| {
-            let since = budget.totals.requests.saturating_sub(budget.last_reminded);
-            if since < self.every {
-                return None;
-            }
-            budget.last_reminded = budget.totals.requests;
-            Some(budget.totals)
-        }) else {
-            return Ok(HookOutcome::Continue);
-        };
-        let line = totals.remaining(&self.config.limits, price_of(&self.config, ctx).is_some());
-        let mut text = std::mem::take(&mut output.text);
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str(&line);
-        output.set_text(text);
-        Ok(HookOutcome::Continue)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
     use std::sync::Mutex;
 
     use servo_agent_sdk::protocol::{FinishReason, ModelReply, ModelRequest, SessionId, Usage};
-    use servo_agent_sdk::{BashOutput, CallId, ModelRef, Pricing, SessionState};
+    use servo_agent_sdk::{ModelRef, Pricing, SessionState};
 
     use super::*;
     use crate::ledger::fixtures::Log;
@@ -364,7 +308,6 @@ mod tests {
         model: Option<(&'static str, &'static str)>,
         log: Option<String>,
         has_home: bool,
-        every: u64,
     }
 
     impl Default for Setup {
@@ -376,7 +319,6 @@ mod tests {
                 model: None,
                 log: None,
                 has_home: true,
-                every: 1,
             }
         }
     }
@@ -390,7 +332,6 @@ mod tests {
         turn: CheckTurn,
         gate: GateRequest,
         reply: RecordReply,
-        remind: RemindBudget,
     }
 
     const SESSION: &str = "sess_1";
@@ -427,11 +368,7 @@ mod tests {
                 warnings,
                 turn: CheckTurn(Arc::clone(&config)),
                 gate: GateRequest(Arc::clone(&config)),
-                reply: RecordReply(Arc::clone(&config)),
-                remind: RemindBudget {
-                    config,
-                    every: self.every,
-                },
+                reply: RecordReply(config),
             }
         }
     }
@@ -485,26 +422,6 @@ mod tests {
                 .expect("the hook answers")
         }
 
-        /// A tool result passing through the reminder hook, as the model will read it.
-        async fn tool_output(&self, mut output: BashOutput) -> BashOutput {
-            let outcome = self
-                .remind
-                .call(
-                    &mut HookEvent::ToolAfter {
-                        output: &mut output,
-                    },
-                    &self.ctx,
-                )
-                .await
-                .expect("the hook answers");
-            assert_eq!(outcome, HookOutcome::Continue, "a reminder never stops");
-            output
-        }
-
-        async fn tool_result(&self, text: &str) -> String {
-            self.tool_output(output(text)).await.text
-        }
-
         fn totals(&self) -> Totals {
             self.ctx.with_state(|budget: &mut Budget| budget.totals)
         }
@@ -520,38 +437,6 @@ mod tests {
         fn log_path(&self) -> PathBuf {
             crate::ledger::log_path(self.home.path(), SESSION)
         }
-    }
-
-    fn output(text: &str) -> BashOutput {
-        BashOutput {
-            call_id: CallId::from("call_1"),
-            exit_code: Some(0),
-            signal: None,
-            timed_out: false,
-            interrupted: false,
-            duration_ms: 3,
-            text: text.to_owned(),
-            truncated: false,
-            output_path: None,
-            output_bytes: text.len() as u64,
-            output_lines: text.lines().count() as u64,
-            binary: false,
-        }
-    }
-
-    /// A reminder session: `limits` set, the reminder every `every` requests.
-    fn reminding(limits: Limits, every: u64) -> Rig {
-        Setup {
-            limits,
-            every,
-            ..Setup::default()
-        }
-        .build()
-    }
-
-    /// `text` with the budget line on its own line after it.
-    fn with_line(text: &str, left: &str) -> String {
-        format!("{text}\n[budget left: {left}]")
     }
 
     /// A request whose estimate is a quarter of `bytes`: the empty tool list adds
@@ -1431,318 +1316,5 @@ mod tests {
             assert_eq!(outcome.expect("the hook answers"), HookOutcome::Continue);
         }
         assert_eq!(rig.totals(), Totals::default());
-    }
-
-    #[test]
-    fn the_reminder_runs_after_a_tool_and_after_the_context_meter() {
-        let config = Arc::new(Config {
-            limits: requests(1),
-            predictive_stopping: true,
-            prices: PriceTable::new(),
-            servo_home: None,
-        });
-        let hook = RemindBudget { config, every: 1 };
-
-        assert_eq!(hook.point(), HookPoint::ToolAfter);
-        assert_eq!(
-            hook.priority(),
-            1010,
-            "after the context meter's 1000, so the budget is the last thing the model reads"
-        );
-    }
-
-    #[tokio::test]
-    async fn the_first_tool_result_says_what_is_left_of_every_configured_limit() {
-        let rig = Setup {
-            limits: Limits {
-                turns: Some(10),
-                requests: Some(40),
-                tokens: Some(2_000_000),
-                cost: Some(2.0),
-            },
-            predictive: false,
-            prices: gpt5(),
-            model: Some(("openai", "gpt-5")),
-            ..Setup::default()
-        }
-        .build();
-        rig.start_turn("turn_1").await;
-        rig.ask_small().await;
-        rig.answer(100_000, 0).await;
-
-        let after = rig.tool_output(output("hi")).await;
-
-        assert_eq!(
-            after.text,
-            with_line("hi", "9 turns, 39 requests, 1,900,000 tokens, $1.00"),
-            "the running turn is already used"
-        );
-        assert_eq!(after.output_lines, 2, "the counts follow the text");
-    }
-
-    #[tokio::test]
-    async fn a_cadence_of_one_reminds_after_every_request() {
-        let rig = reminding(requests(5), 1);
-        rig.start_turn("turn_1").await;
-
-        rig.ask_small().await;
-        assert_eq!(rig.tool_result("a").await, with_line("a", "4 requests"));
-        rig.ask_small().await;
-        assert_eq!(rig.tool_result("b").await, with_line("b", "3 requests"));
-        rig.ask_small().await;
-        assert_eq!(rig.tool_result("c").await, with_line("c", "2 requests"));
-    }
-
-    #[tokio::test]
-    async fn a_cadence_of_three_reminds_on_every_third_request() {
-        let rig = reminding(requests(10), 3);
-        rig.start_turn("turn_1").await;
-
-        let mut told = Vec::new();
-        for request in 1..=7 {
-            rig.ask_small().await;
-            let text = rig.tool_result("out").await;
-            told.push((request, text != "out"));
-        }
-
-        assert_eq!(
-            told,
-            [
-                (1, false),
-                (2, false),
-                (3, true),
-                (4, false),
-                (5, false),
-                (6, true),
-                (7, false),
-            ]
-        );
-        assert_eq!(
-            rig.tool_result("x").await,
-            "x",
-            "the same request is not told twice"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_reply_with_no_tool_call_is_not_reminded_and_the_next_tool_result_catches_up() {
-        let rig = reminding(requests(10), 2);
-        rig.start_turn("turn_1").await;
-
-        rig.ask_small().await;
-        assert_eq!(rig.tool_result("a").await, "a", "one request is not two");
-        // The second reply is prose: no tool runs, so no tool result to carry the line.
-        rig.ask_small().await;
-        rig.ask_small().await;
-        assert_eq!(
-            rig.tool_result("b").await,
-            with_line("b", "7 requests"),
-            "the first tool result once two requests have passed"
-        );
-        rig.ask_small().await;
-        assert_eq!(rig.tool_result("c").await, "c", "counted from the reminder");
-        rig.ask_small().await;
-        assert_eq!(rig.tool_result("d").await, with_line("d", "5 requests"));
-    }
-
-    #[tokio::test]
-    async fn parallel_tool_calls_from_one_reply_get_one_line_on_the_first() {
-        let rig = reminding(requests(10), 1);
-        rig.start_turn("turn_1").await;
-        rig.ask_small().await;
-
-        assert_eq!(rig.tool_result("a").await, with_line("a", "9 requests"));
-        assert_eq!(rig.tool_result("b").await, "b");
-        assert_eq!(rig.tool_result("c").await, "c");
-
-        rig.ask_small().await;
-        assert_eq!(
-            rig.tool_result("d").await,
-            with_line("d", "8 requests"),
-            "the next reply's first result is told again"
-        );
-    }
-
-    #[tokio::test]
-    async fn bytes_that_are_not_text_are_left_alone_and_the_line_goes_to_the_next_result() {
-        let rig = reminding(requests(10), 1);
-        rig.start_turn("turn_1").await;
-        rig.ask_small().await;
-        let mut binary = output("<binary output, 900 bytes>");
-        binary.binary = true;
-
-        let after = rig.tool_output(binary).await;
-
-        assert_eq!(after.text, "<binary output, 900 bytes>");
-        assert!(after.binary);
-        assert_eq!(
-            rig.tool_result("next").await,
-            with_line("next", "9 requests"),
-            "a result that could not carry the line did not use it up"
-        );
-    }
-
-    #[tokio::test]
-    async fn the_line_sits_on_its_own_line_whatever_the_output_ended_with() {
-        let rig = reminding(requests(10), 1);
-        rig.start_turn("turn_1").await;
-
-        rig.ask_small().await;
-        assert_eq!(rig.tool_result("hi").await, with_line("hi", "9 requests"));
-        rig.ask_small().await;
-        assert_eq!(rig.tool_result("hi\n").await, with_line("hi", "8 requests"));
-        rig.ask_small().await;
-        assert_eq!(rig.tool_result("").await, "[budget left: 7 requests]");
-    }
-
-    #[tokio::test]
-    async fn at_the_cap_what_is_left_is_zero_and_never_negative() {
-        let rig = reminding(requests(2), 1);
-        rig.start_turn("turn_1").await;
-        rig.ask_small().await;
-        rig.ask_small().await;
-        assert_eq!(rig.tool_result("a").await, with_line("a", "0 requests"));
-
-        // A reply can overshoot a token cap, which only the next request refuses.
-        let rig = Setup {
-            limits: tokens(1_000),
-            predictive: false,
-            ..Setup::default()
-        }
-        .build();
-        rig.start_turn("turn_1").await;
-        rig.ask_small().await;
-        rig.answer(900, 600).await;
-        assert_eq!(rig.tool_result("b").await, with_line("b", "0 tokens"));
-    }
-
-    #[tokio::test]
-    async fn before_any_request_there_is_nothing_to_report() {
-        let rig = reminding(requests(10), 1);
-
-        assert_eq!(rig.tool_result("hi").await, "hi");
-    }
-
-    #[tokio::test]
-    async fn a_resumed_session_already_a_cadence_in_is_reminded_at_its_first_tool_result() {
-        let rig = Setup {
-            limits: requests(40),
-            every: 5,
-            log: Some(log_of(&[
-                ("turn_1", 10, 1),
-                ("turn_1", 10, 1),
-                ("turn_2", 10, 1),
-                ("turn_2", 10, 1),
-                ("turn_2", 10, 1),
-                ("turn_2", 10, 1),
-            ])),
-            ..Setup::default()
-        }
-        .build();
-        rig.start_turn("turn_3").await;
-        rig.ask_small().await;
-
-        assert_eq!(
-            rig.tool_result("a").await,
-            with_line("a", "33 requests"),
-            "seven requests since the start, and none of them reminded"
-        );
-        rig.ask_small().await;
-        assert_eq!(
-            rig.tool_result("b").await,
-            "b",
-            "then it is every fifth again"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_resumed_session_with_fewer_requests_than_the_cadence_waits_like_a_fresh_one() {
-        let rig = Setup {
-            limits: requests(40),
-            every: 5,
-            log: Some(log_of(&[("turn_1", 10, 1), ("turn_1", 10, 1)])),
-            ..Setup::default()
-        }
-        .build();
-        rig.start_turn("turn_2").await;
-
-        for _ in 0..2 {
-            rig.ask_small().await;
-            assert_eq!(rig.tool_result("x").await, "x");
-        }
-        rig.ask_small().await;
-        assert_eq!(
-            rig.tool_result("x").await,
-            with_line("x", "35 requests"),
-            "the fifth request of the session"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_cost_limit_on_a_model_with_no_price_reads_cost_unpriced() {
-        let mut limits = requests(40);
-        limits.cost = Some(2.0);
-        for model in [Some(("openai", "mystery")), None] {
-            let rig = Setup {
-                limits,
-                model,
-                prices: gpt5(),
-                ..Setup::default()
-            }
-            .build();
-            rig.start_turn("turn_1").await;
-            rig.ask_small().await;
-
-            assert_eq!(
-                rig.tool_result("a").await,
-                with_line("a", "39 requests, cost unpriced"),
-                "{model:?}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn a_priced_model_over_its_cost_limit_reads_zero_dollars() {
-        let rig = Setup {
-            limits: cost(1.0),
-            predictive: false,
-            prices: gpt5(),
-            model: Some(("openai", "gpt-5")),
-            ..Setup::default()
-        }
-        .build();
-        rig.start_turn("turn_1").await;
-        rig.ask_small().await;
-        rig.answer(250_000, 0).await;
-
-        assert_eq!(rig.tool_result("a").await, with_line("a", "$0.00"));
-    }
-
-    #[tokio::test]
-    async fn the_reminder_changes_no_total() {
-        let rig = reminding(requests(10), 1);
-        rig.start_turn("turn_1").await;
-        rig.ask_small().await;
-        let before = rig.totals();
-
-        rig.tool_result("a").await;
-
-        assert_eq!(rig.totals(), before);
-    }
-
-    #[tokio::test]
-    async fn the_reminder_ignores_an_event_from_another_point() {
-        let rig = reminding(requests(10), 1);
-        rig.ask_small().await;
-        let mut input = String::from("hello");
-
-        let outcome = rig
-            .remind
-            .call(&mut HookEvent::UserMessage { input: &mut input }, &rig.ctx)
-            .await
-            .expect("the hook answers");
-
-        assert_eq!(outcome, HookOutcome::Continue);
-        assert_eq!(input, "hello");
     }
 }

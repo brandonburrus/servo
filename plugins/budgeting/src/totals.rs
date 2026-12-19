@@ -14,9 +14,6 @@ use crate::settings::Limits;
 /// How far the byte estimate is trusted to be wrong in either direction.
 const RATIO_RANGE: (f64, f64) = (0.25, 4.0);
 
-/// [`cost`] units in a cent.
-const UNITS_PER_CENT: u128 = 10_000_000_000;
-
 /// A session's use of each dimension a limit can cap.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Totals {
@@ -102,35 +99,6 @@ impl Totals {
             })
     }
 
-    /// The line the model reads: what is left of each configured limit.
-    ///
-    /// `cost_priced` is whether the model now in use has a price; without one the
-    /// spend cannot be told, and a remainder worked out from partial totals would
-    /// overstate it.
-    pub(crate) fn remaining(&self, limits: &Limits, cost_priced: bool) -> String {
-        let count = |used: u64, limit: u64, what: &str| {
-            format!("{} {what}", grouped(limit.saturating_sub(used)))
-        };
-        let mut parts = Vec::new();
-        if let Some(limit) = limits.turns {
-            parts.push(count(self.turns, limit, "turns"));
-        }
-        if let Some(limit) = limits.requests {
-            parts.push(count(self.requests, limit, "requests"));
-        }
-        if let Some(limit) = limits.tokens {
-            parts.push(count(self.tokens, limit, "tokens"));
-        }
-        if let Some(limit) = limits.cost_units() {
-            parts.push(if cost_priced {
-                dollars_left(limit.saturating_sub(self.cost_units))
-            } else {
-                "cost unpriced".to_owned()
-            });
-        }
-        format!("[budget left: {}]", parts.join(", "))
-    }
-
     /// The first of tokens and cost that a request with `next_input_tokens` of
     /// input would take past its limit, as the reason to stop.
     ///
@@ -202,19 +170,6 @@ fn dollars(units: u128) -> String {
     let text = format!("{usd:.places$}");
     let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
     format!("${}.{fraction}", group_digits(whole))
-}
-
-/// What is left of a cost limit, to the cent and rounded down, never below `$0.00`.
-///
-/// Down, because this is what the model is told it may still spend: a figure that
-/// rounds up is a promise the budget does not keep.
-fn dollars_left(units: u128) -> String {
-    let cents = units / UNITS_PER_CENT;
-    format!(
-        "${}.{:02}",
-        group_digits(&(cents / 100).to_string()),
-        cents % 100
-    )
 }
 
 /// Input tokens for `request`, estimated as a quarter of the bytes it will carry.
@@ -805,125 +760,5 @@ mod tests {
         assert_eq!(scaled(1_000, 1.5), 1_500);
         assert_eq!(scaled(3, 0.5), 2, "1.5 rounds up");
         assert_eq!(scaled(0, 4.0), 0);
-    }
-
-    fn all_four() -> Limits {
-        limits(Some(10), Some(40), Some(2_000_000), Some(2.0))
-    }
-
-    #[test]
-    fn the_line_names_what_is_left_of_every_configured_limit_in_a_fixed_order() {
-        let used = Totals {
-            turns: 7,
-            requests: 28,
-            tokens: 1_660_000,
-            cost_units: cost::from_usd(0.42),
-        };
-
-        assert_eq!(
-            used.remaining(&all_four(), true),
-            "[budget left: 3 turns, 12 requests, 340,000 tokens, $1.58]"
-        );
-    }
-
-    #[test]
-    fn only_the_configured_dimensions_appear() {
-        let used = Totals {
-            turns: 7,
-            requests: 28,
-            tokens: 9,
-            cost_units: cost::from_usd(0.42),
-        };
-
-        assert_eq!(
-            used.remaining(&limits(None, Some(40), None, None), true),
-            "[budget left: 12 requests]"
-        );
-        assert_eq!(
-            used.remaining(&limits(Some(10), None, None, Some(2.0)), true),
-            "[budget left: 3 turns, $1.58]"
-        );
-    }
-
-    #[test]
-    fn what_is_left_never_goes_below_zero() {
-        let over = Totals {
-            turns: 11,
-            requests: 40,
-            tokens: 2_500_000,
-            cost_units: cost::from_usd(2.75),
-        };
-
-        assert_eq!(
-            over.remaining(&all_four(), true),
-            "[budget left: 0 turns, 0 requests, 0 tokens, $0.00]"
-        );
-    }
-
-    #[test]
-    fn dollars_are_rounded_down_so_the_model_is_never_told_it_has_more() {
-        let left = |spent: f64| {
-            Totals {
-                cost_units: cost::from_usd(spent),
-                ..Totals::default()
-            }
-            .remaining(&limits(None, None, None, Some(2.0)), true)
-        };
-
-        assert_eq!(left(0.411), "[budget left: $1.58]", "$1.589 left");
-        assert_eq!(left(1.995), "[budget left: $0.00]", "half a cent left");
-        assert_eq!(left(0.0), "[budget left: $2.00]");
-    }
-
-    #[test]
-    fn a_remainder_that_floating_point_leaves_a_hair_short_still_reads_as_the_cent() {
-        let used = Totals {
-            cost_units: cost::from_usd(0.1),
-            ..Totals::default()
-        };
-
-        // 0.3 - 0.1 is 0.19999999999999998 in floating point.
-        assert_eq!(
-            used.remaining(&limits(None, None, None, Some(0.3)), true),
-            "[budget left: $0.20]"
-        );
-    }
-
-    #[test]
-    fn large_counts_and_dollars_carry_thousands_separators() {
-        let used = Totals {
-            requests: 1,
-            tokens: 1,
-            cost_units: cost::from_usd(0.0),
-            ..Totals::default()
-        };
-
-        assert_eq!(
-            used.remaining(
-                &limits(None, Some(1_001), Some(12_345_678), Some(1234.567)),
-                true
-            ),
-            "[budget left: 1,000 requests, 12,345,677 tokens, $1,234.56]"
-        );
-    }
-
-    #[test]
-    fn a_cost_limit_on_an_unpriced_model_says_so_instead_of_a_figure() {
-        let used = Totals {
-            turns: 7,
-            requests: 28,
-            cost_units: cost::from_usd(0.42),
-            ..Totals::default()
-        };
-
-        assert_eq!(
-            used.remaining(&limits(Some(10), Some(40), None, Some(2.0)), false),
-            "[budget left: 3 turns, 12 requests, cost unpriced]"
-        );
-        assert_eq!(
-            used.remaining(&limits(None, Some(40), None, None), false),
-            "[budget left: 12 requests]",
-            "no cost limit, nothing to say about cost"
-        );
     }
 }

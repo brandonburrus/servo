@@ -412,7 +412,7 @@ not declare (`config.expect_no_settings()`); `core`, `headless`, and `secrets`
 accept no plugin-owned settings. `context_files` declares its own settings
 (below) and rejects any other key. `skills` takes two lists, `global_dirs` and
 `project_dirs`, described under [Skills](/reference/built-in-plugins/skills/#configuration).
-`budgeting` declares `limits`, `predictive_stopping`, and `reminder` (below).
+`budgeting` declares `limits` and `predictive_stopping` (below).
 `sandbox` is a shared block: the host owns
 `mode` and `network`, the plugin reads `disabled` and `hook_timeout_s`, and the
 plugin declares no settings of its own. The same split applies to `tui`, where
@@ -468,15 +468,12 @@ system prompt.
 | `limits.tokens` | integer | none | Stop after this many input plus output tokens. At least 1. |
 | `limits.cost` | number | none | Stop after this many US dollars, at the prices in `providers.*.pricing`. Above 0. |
 | `predictive_stopping` | boolean | `true` | Refuse a request whose estimated input alone would cross `tokens` or `cost`. |
-| `reminder` | object | none | Append what is left of the budget to a tool result. `{}` is every request. |
-| `reminder.every` | integer | `1` | Model requests between reminders. At least 1. |
 
 ```jsonc
 {
   "budgeting": {
     "limits": { "turns": 10, "requests": 200, "tokens": 2000000, "cost": 5.0 },
-    "predictive_stopping": true,
-    "reminder": { "every": 5 }
+    "predictive_stopping": true
   }
 }
 ```

@@ -181,35 +181,9 @@ A turn refused at its start is logged as started and stopped, without your
 message, so send the task again once the limit is raised. A turn stopped part way
 keeps everything it had done.
 
-## Telling the model what is left
-
-A model that knows its limit can wrap up instead of being cut off in the middle
-of a task. With `budgeting.reminder` set, Servo appends one line to a tool result
-every so often, as the last line the model reads of it:
-
-```text
-[budget left: 3 turns, 12 requests, 340,000 tokens, $1.58]
-```
-
-It names only the limits you set, with what each has left, and the dollars are
-rounded down so the model is never told it has more than it does. For a model
-with no price the cost part reads `cost unpriced`.
-
-```jsonc
-{
-  "budgeting": { "limits": { "requests": 50 }, "reminder": { "every": 5 } }
-}
-```
-
-`every` counts model requests, so `{ "every": 5 }` reminds after every fifth
-request, and `{}` reminds after each. The line rides on a tool result the loop
-already records, so it appears in the transcript and the log, and a reply with no
-tool call carries no reminder. A reminder with no limit set has nothing to say, so
-Servo warns at startup and adds no hook:
-
-```text
-warning: the budgeting plugin: budgeting.reminder is set but budgeting.limits is empty, so there is nothing to remind the model of
-```
+The model is never told its budget. A stop ends the turn without adding anything
+to what the model reads next; the reason is for you, in the terminal, on stderr,
+and in the session log.
 
 ## Projects can only tighten a budget
 
@@ -235,7 +209,6 @@ Hint: remove it from this project file, or set it in ~/.servo/config.json
 
 So is replacing `limits` with something that is not an object while you have
 limits set. A `null` over a limit you left unset removes nothing, so it is allowed.
-The `reminder` is not narrowed, since it restates a cap and cannot lift one.
 
 Like every plugin block, it is read from a project only after you
 [trust the project](/docs/concepts/configuration-and-trust/). Your own `-c`

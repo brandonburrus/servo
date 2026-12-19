@@ -5577,11 +5577,11 @@ mod tests {
     #[test]
     fn replacing_the_limits_object_is_allowed_where_none_are_in_effect() {
         let effective = budgeting_after(
-            json!({"reminder": {"every": 5}}),
+            json!({"predictive_stopping": false}),
             json!({"budgeting": {"limits": null}}),
         );
         assert_eq!(effective["limits"], json!(null));
-        assert_eq!(effective["reminder"]["every"], json!(5));
+        assert_eq!(effective["predictive_stopping"], json!(false));
     }
 
     /// `null` is the default and the default is on, so it loosens nothing.
@@ -5685,17 +5685,6 @@ mod tests {
             json!({"budgeting": {"limits": {"requests": 500}}}),
         );
         assert_eq!(effective["limits"]["requests"], json!(500));
-    }
-
-    /// Only the caps are narrowed; the rest of the block is the project's to set as
-    /// any plugin setting is once it is trusted.
-    #[test]
-    fn the_rest_of_the_budgeting_block_is_not_narrowed() {
-        let effective = budgeting_after(
-            json!({"reminder": {"every": 10}}),
-            json!({"budgeting": {"reminder": {"every": 1}}}),
-        );
-        assert_eq!(effective["reminder"]["every"], json!(1));
     }
 
     /// A nearer project file narrows what the one above it left, so a repository's

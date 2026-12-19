@@ -427,9 +427,8 @@ owning roadmap item; they are not accepted early.
   // PLANNED plugin/built-in entries (top-level, user-only until project trust).
   // shipped (F12): `limits` caps the whole session (a resume carries what the log
   // holds); `predictive_stopping` (default true) refuses a request whose own input
-  // would cross `tokens` or `cost`; `reminder` (S373) tells the model what is left, as
-  // a line on a tool result, after every `every` model requests (default 1).
-  "budgeting": { "limits": { "turns": 10, "requests": 200, "tokens": 2000000, "cost": 5.0 }, "predictive_stopping": true, "reminder": { "every": 5 } },
+  // would cross `tokens` or `cost`.
+  "budgeting": { "limits": { "turns": 10, "requests": 200, "tokens": 2000000, "cost": 5.0 }, "predictive_stopping": true },
   "context": {},        // shipped: takes no settings, only `disabled`/`hook_timeout_s`
   "compaction": { "auto": false, "auto_threshold_percent": 80 }, // shipped (F11): and `hook_timeout_s`, default 120
   "hooks": { "handlers": [] },
@@ -471,9 +470,8 @@ Future domains, owned by existing roadmap slices, are:
   unit: SI `KB`/`MB`/`GB`/`TB` (powers of 1000) or IEC `KiB`/`MiB`/`GiB`/`TiB`
   (powers of 1024), such as `"10mb"` or `"100KiB"`. Bare numbers are rejected; the
   proposed default is `"32GiB"`.
-- **Plugins and built-ins** (`F12`/`F33`/`F48`/`F53`/...): `budgeting.limits`,
-  `budgeting.predictive_stopping`, and `budgeting.reminder` (all ship with `F12`).
-  `limits` takes `turns`,
+- **Plugins and built-ins** (`F12`/`F33`/`F48`/`F53`/...): `budgeting.limits`
+  and `budgeting.predictive_stopping` (both ship with `F12`). `limits` takes `turns`,
   `requests`, and `tokens` as whole numbers of at least 1, and `cost` as a finite
   number above 0 in USD; a key left out is unbounded, and with none set the plugin
   registers no hooks. They count the whole session: `turns` are Servo turns that
@@ -494,24 +492,10 @@ Future domains, owned by existing roadmap slices, are:
   listed under Known Ceilings in [ADR-0025](../adr/0025-publish-the-budgeting-plugin.md).
   `predictive_stopping` (boolean, default `true`) also refuses a request whose
   estimated input alone would cross `tokens` or `cost`; with it off, a request is
-  refused only after a limit is reached. `reminder` (an object, `S373`) tells the
-  model what is left: `{}` reminds after every model request and `{"every": N}`
-  after every N requests, `every` being a whole number of at least 1. The line is
-  appended to a tool result by a `ToolAfter` hook, so the model reads it and the
-  log records it: `[budget left: 3 turns, 12 requests, 340,000 tokens, $1.58]`.
-  It names only the limits that are set, in the order turns, requests, tokens,
-  cost, each as the limit less what the session has used, never below zero. Dollars
-  are rounded down to the cent so the model is never told it has more than it does,
-  and the running turn counts as used once it has sent its first request. With a
-  `cost` limit and a model that has no price, the cost segment reads
-  `cost unpriced`, because the spend cannot be told. The first tool result after
-  `every` more requests than the last reminder carries the line, counted from the
-  session's start: a resumed session whose log already holds `every` requests is
-  reminded at its first tool result, parallel calls from one reply get one line
-  (on the first), and a reply with no tool call gets none. A `reminder` with no
-  `limits` registers no hook and reports a startup warning, since there is nothing
-  to restate. A value outside these ranges, or a key the plugin does not have
-  (inside `reminder` too), stops the build naming the key. A trusted project
+  refused only after a limit is reached. The model is never told its budget:
+  no setting restates what is left to it, and a stop ends the turn without adding
+  to the transcript. A value outside these ranges, or a key the plugin does not
+  have, stops the build naming the key. A trusted project
   file may only tighten both: it may add a limit the user left unset, lower one
   (an equal value is allowed), or turn `predictive_stopping` on; raising a limit
   (`cost` compared as a number, the others as whole counts), removing one (a
@@ -523,8 +507,7 @@ Future domains, owned by existing roadmap slices, are:
   plugin block gets. `predictive_stopping: null` means the default, which is on,
   so it is allowed. Where the user set no number for a limit there is nothing to
   remove, so a `null` there is harmless and any other value is left to the plugin,
-  which refuses it; the rest of the block is not narrowed, and `reminder` is not
-  narrowed at all, since it restates a cap and cannot lift one. `compaction.auto` (default `false`)
+  which refuses it. `compaction.auto` (default `false`)
   with `compaction.auto_threshold_percent` (integer 1–100, default `80`, percentage
   of the resolved model's context window, used only when `auto` is true; both ship
   with `F11` and a value outside the range stops the build naming the key),

@@ -190,7 +190,7 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 | `ModelRequest` | request | `Stop` | Spend and length limits, request params injection, reasoning effort rewrite |
 | `ModelResponse` | no | none | Cost tracking |
 | `ToolBefore` | call | `Deny` | Policy, approvals, command rewrite |
-| `ToolAfter` | output | none | Context meter, budget reminder, output rewriting |
+| `ToolAfter` | output | none | Context meter, output rewriting |
 
 - **The event is the permission.** A variant that hands out `&mut` is the point's permission to change that thing; `HookEvent` is `#[non_exhaustive]`, so a new point is not a breaking change for a plugin that matches on it.
 - **`TurnStart` carries the transcript**, not a folded snapshot: a live session holds the transcript, and everything else a log reader sees is derived from it.
@@ -518,7 +518,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `context` | servo-agent-plugin-context | `context` command (`usage`, `drop`, `summarize`, `pin`, `unpin`), `core.edits` context policy, `ModelResponse` usage hook and `ToolAfter` meter hook |
 | `agents` | servo-plugin-agents | `agent` command (subagents) |
 | `btw` | servo-plugin-btw | `/btw` slash command |
-| `budgeting` | servo-agent-plugin-budgeting | `TurnStart`/`ModelRequest`/`ModelResponse` hooks, plus a `ToolAfter` reminder hook (priority 1010, after the context meter) when `budgeting.reminder` is set; registers none when no `budgeting.limits` key is set. A public `usage` module (`Query`, `Scope`, `SessionSource`, `Day`, `report`, and the `Report` it returns, rendered as text or JSON) that `servo usage` calls with the stored sessions' log paths and the configured `PriceTable`; it reads the logs through the same reader the budget is rebuilt with and depends on nothing but the SDK |
+| `budgeting` | servo-agent-plugin-budgeting | `TurnStart`/`ModelRequest`/`ModelResponse` hooks only: none touches a tool result or the transcript, so the model is never told its budget; registers none when no `budgeting.limits` key is set. A public `usage` module (`Query`, `Scope`, `SessionSource`, `Day`, `report`, and the `Report` it returns, rendered as text or JSON) that `servo usage` calls with the stored sessions' log paths and the configured `PriceTable`; it reads the logs through the same reader the budget is rebuilt with and depends on nothing but the SDK |
 | `hooks` | servo-plugin-hooks | User script hooks from config |
 | `checkpoint` | servo-plugin-checkpoint | `ToolAfter` snapshots, `/undo` |
 | `anthropic`, `openai-responses` | own crates | Providers |

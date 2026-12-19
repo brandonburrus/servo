@@ -41,11 +41,11 @@ Test builds can also link the `fixtures` plugin. It is not part of a released bi
 
 `skills` is optional: setting `skills.disabled` to `true` removes the `skill` command, the skills prompt block, and the slash command each skill adds, and `servo skill` reports the plugin off.
 
-`budgeting` is optional: setting `budgeting.disabled` to `true` removes the limits, the budget reminder, and `servo usage`, which reports the plugin off. With no limit set it registers nothing, so it costs a session nothing until you configure a cap.
+`budgeting` is optional: setting `budgeting.disabled` to `true` removes the limits and `servo usage`, which reports the plugin off. With no limit set it registers nothing, so it costs a session nothing until you configure a cap.
 
 ## Configuration blocks
 
-Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` are shared blocks: the host owns their domain settings, and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `headless`, `secrets`, `context`, and `compaction` reject unknown keys. `context_files` takes its own [settings](/reference/built-in-plugins/context-files/#settings), `skills` takes `global_dirs` and `project_dirs`, and `budgeting` takes `limits`, `predictive_stopping`, and `reminder`. See [Configuration](/reference/configuration/) for host-owned keys.
+Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` are shared blocks: the host owns their domain settings, and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `headless`, `secrets`, `context`, and `compaction` reject unknown keys. `context_files` takes its own [settings](/reference/built-in-plugins/context-files/#settings), `skills` takes `global_dirs` and `project_dirs`, and `budgeting` takes `limits` and `predictive_stopping`. See [Configuration](/reference/configuration/) for host-owned keys.
 
 ```jsonc
 {
@@ -61,7 +61,7 @@ Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` 
 | [Headless](/reference/built-in-plugins/headless/) | The non-interactive frontend a build has when it links no terminal frontend |
 | [TUI](/reference/built-in-plugins/tui/) | Interactive terminal frontend, slash commands, display settings |
 | [Skills](/reference/built-in-plugins/skills/) | Finds agent skills, lists them in the prompt, and adds the `skill` command and a slash command per skill |
-| [Budgeting](/reference/built-in-plugins/budgeting/) | Turns, requests, tokens, and cost limits that stop a session, the budget reminder the model reads, and `servo usage` |
+| [Budgeting](/reference/built-in-plugins/budgeting/) | Turns, requests, tokens, and cost limits that stop a session, and `servo usage` |
 | [Context Files](/reference/built-in-plugins/context-files/) | `AGENTS.md` and relatives in the prompt, Cursor and Copilot rule files, nested files attached to command output |
 | [Secrets](/reference/built-in-plugins/secrets/) | Keychain secret store, provider key resolution, and redaction |
 | [Context](/reference/built-in-plugins/context/) | `context` command, `core.edits` context policy, and the tool-result meter |

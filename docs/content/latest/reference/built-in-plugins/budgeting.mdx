@@ -1,13 +1,12 @@
 ---
 title: Budgeting
-description: "The budgeting plugin: turns, requests, tokens, and cost limits that stop a session, the reminder the model reads, and the usage report."
+description: "The budgeting plugin: turns, requests, tokens, and cost limits that stop a session, and the usage report."
 order: 27
 ---
 
 `budgeting` stops a session once it has used what you allowed it. It counts four
 things over the whole session, ends a turn or refuses a request when one of them
-reaches its limit, and can tell the model what is left. It does nothing until you
-set a limit. [Budgets](/docs/concepts/budgets/) explains the idea; this page lists
+reaches its limit. It does nothing until you set a limit. [Budgets](/docs/concepts/budgets/) explains the idea; this page lists
 every setting, hook, and message.
 
 - Plugin id: `budgeting`. It is optional and enabled by default.
@@ -26,7 +25,6 @@ no limits runs none. `servo plugin ls` shows what is registered, by wire name.
 | `TurnStart` | `turn_start` | 0 | Seeds the totals from the session log on the first call, then stops the turn if `turns`, `requests`, `tokens`, or `cost` is already reached. |
 | `ModelRequest` | `model_request` | 900 | Runs after the plugins that rewrite the request, so it measures what will be sent. Stops if `requests`, `tokens`, or `cost` is reached, or, with `predictive_stopping`, if the request's estimated input would cross `tokens` or `cost`. Otherwise counts the request, and the turn if it is the turn's first, and warns once for each unpriced model when `cost` is set. |
 | `ModelResponse` | `model_response` | 0 | Adds the reply's tokens and cost to the totals, learns how the estimate compared with the provider's count, and warns once for a model whose reply reports no tokens when `tokens` or `cost` is set. |
-| `ToolAfter` | `tool_after` | 1010 | Only with `reminder` set. After the context meter, appends the budget line to a text tool result every `every` requests. |
 
 A hook stops a turn with `Stop`, which core records as `turn.finished` with the
 reason `stopped` and the plugin and reason in `stopped_by`:
@@ -57,8 +55,6 @@ stops the session from starting with one of the messages below.
 | `limits.tokens` | integer | none | At least 1. Input plus output tokens as the providers report them. |
 | `limits.cost` | number | none | Above 0, in USD. Priced from `providers.*.pricing`. |
 | `predictive_stopping` | boolean | `true` | Refuse a request whose estimated input alone would cross `tokens` or `cost`. |
-| `reminder` | object | none | Tell the model what is left. `{}` reminds after every request. |
-| `reminder.every` | integer | `1` | At least 1. Model requests between one reminder and the next. |
 
 A `null` limit is the same as leaving the key out. The host also reads the keys
 every plugin has, `budgeting.disabled` and `budgeting.hook_timeout_s`.
@@ -67,8 +63,7 @@ every plugin has, `budgeting.disabled` and `budgeting.hook_timeout_s`.
 {
   "budgeting": {
     "limits": { "turns": 10, "requests": 200, "tokens": 2000000, "cost": 5.0 },
-    "predictive_stopping": true,
-    "reminder": { "every": 5 }
+    "predictive_stopping": true
   }
 }
 ```
@@ -85,15 +80,7 @@ Hint: check the budgeting entry in the config; if the settings are right, this i
 | `budgeting.limits is <value>, which is not an object of limits` | `limits` is not an object. |
 | `budgeting.limits.<key> is <value>, which is not a limit; use a whole number of at least 1, or remove the key for no limit` | A count limit that is not a whole number of at least 1. A decimal such as `5.0` is refused. |
 | `budgeting.limits.cost is <value>, which is not a limit; use a number above 0, or remove the key for no limit` | A cost limit that is not a finite number above 0. |
-| `budgeting.reminder is <value>, which is not an object; use {} to remind on every request, or {"every": 5} to remind every 5 requests` | `reminder` is not an object. |
-| `budgeting.reminder.every is <value>, which is not a cadence; use a whole number of at least 1` | A cadence below 1 or not a whole number. |
-| `plugin settings: unknown field limit, expected one of limits, reminder, predictive_stopping` | A key the plugin does not have, at the top of the block or inside `limits` or `reminder`. |
-
-`reminder` with no limit set warns at startup, and adds no hook:
-
-```text
-warning: the budgeting plugin: budgeting.reminder is set but budgeting.limits is empty, so there is nothing to remind the model of
-```
+| `plugin settings: unknown field limit, expected limits or predictive_stopping` | A key the plugin does not have, at the top of the block or inside `limits`. |
 
 The prices a cost limit uses are not settings of this plugin. They are
 `providers.<name>.pricing` and `providers.<name>.models.<id>.pricing`, in USD per
@@ -114,7 +101,7 @@ key, with the hint `remove it from this project file, or set it in ~/.servo/conf
 
 A `budgeting` block that is not an object is refused by the shape check every
 trusted plugin block gets. Unset `predictive_stopping` counts as on, and `null` is
-unset. `reminder` is not narrowed, and `-c` is not narrowed.
+unset. `-c` is not narrowed.
 
 ## Stop reasons
 
@@ -147,7 +134,7 @@ by what the provider counted against what was estimated, held between a quarter
 and four times. Output tokens cannot be known before the reply, so the estimate is
 a floor, and the next check stops a request whose reply overshot.
 
-## Warnings and the reminder line
+## Warnings
 
 Each of these is one `warning` event with the code `budgeting`, once for each
 provider and model in a session.
@@ -167,20 +154,6 @@ warning: openai/gpt-5 reported no token usage, so budgeting.limits.tokens and bu
 
 The warning needs the session's model to be known. A reply that reports any tokens
 at all is counted, and `servo usage` counts the ones that report none.
-
-The reminder line has one part for each configured limit, in the order turns,
-requests, tokens, cost:
-
-```text
-[budget left: 3 turns, 12 requests, 340,000 tokens, $1.58]
-```
-
-Each part is the limit less what is used, never below zero, and dollars are
-rounded down to the cent. For a model with no price the cost part is
-`cost unpriced`. The line is added to the first text tool result after every
-`every` requests since the last reminder, on its own line at the end of the
-result. Several calls from one reply share one line. Output that is not text is
-left alone.
 
 ## State and files
 
@@ -220,12 +193,11 @@ resume. The terminal interface shows the stop and exits `0` when you quit. See
 
 ## Plugin SDK pieces it uses
 
-- `Hook`, `HookEvent`, and `HookOutcome::Stop` for the four hook points.
+- `Hook`, `HookEvent`, and `HookOutcome::Stop` for the three hook points.
 - `SessionCtx::with_state` for the totals, `SessionCtx::model()` for the provider and
   model the next request goes to, and `SessionCtx::warn` for the unpriced warning.
 - `HostContext::pricing()` for the `PriceTable`, and `HostContext::servo_home()` for
   where the logs are.
-- `BashOutput::set_text` to add the reminder line.
 
 ## Turning it off
 
