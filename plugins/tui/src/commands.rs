@@ -365,8 +365,9 @@ impl SlashCommand for Copy {
                     ))
                 })?,
         };
-        let snapshot = session.snapshot().await?;
-        let text = clipboard::reply(&snapshot.messages, back).map_err(Error::Invalid)?;
+        let mut stream = session.subscribe(Some(0)).await?;
+        let said = clipboard::said(&mut stream);
+        let text = clipboard::reply(&said, back).map_err(Error::Invalid)?;
         let (text, left_out) = clipboard::plain(&text);
         let size = text.chars().count();
         let left_out = match left_out {
@@ -1588,6 +1589,7 @@ fn say_warnings(services: &dyn FrontendServices, warnings: &[String]) {
 mod tests {
     use std::sync::Mutex;
 
+    use futures::StreamExt as _;
     use servo_agent_sdk::{
         ChildSpec, EndReason, EventStream, ModelInfo, SessionManager, Spawned, TurnOutcome,
     };
@@ -1793,7 +1795,7 @@ mod tests {
         }
 
         async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
-            Err(Error::Other("this session streams nothing".into()))
+            Ok(futures::stream::empty().boxed())
         }
 
         fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {

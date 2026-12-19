@@ -12,7 +12,8 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use servo_agent_sdk::Message;
+use futures::{FutureExt as _, StreamExt as _};
+use servo_agent_sdk::{EventPayload, EventStream, StreamItem};
 use tokio::io::AsyncWriteExt;
 
 /// How long a clipboard tool has to finish. A tool that forks to keep serving the
@@ -145,20 +146,28 @@ async fn pipe(program: &str, args: &[&str], text: &str, patience: Duration) -> R
         .kill_on_drop(true)
         .spawn()
         .map_err(|error| format!("`{program}` could not start: {error}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(text.as_bytes())
-            .await
-            .map_err(|error| format!("`{program}` did not take the text: {error}"))?;
-    }
     let mut stderr = child.stderr.take();
-    match tokio::time::timeout(patience, child.wait()).await {
+    // One deadline for the whole exchange: a tool that stops reading a reply larger
+    // than the pipe holds would otherwise wait on the write for as long as it lives.
+    let exchange = async {
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(text.as_bytes())
+                .await
+                .map_err(|error| format!("`{program}` did not take the text: {error}"))?;
+        }
+        child
+            .wait()
+            .await
+            .map_err(|error| format!("`{program}` could not be waited for: {error}"))
+    };
+    match tokio::time::timeout(patience, exchange).await {
         Ok(Ok(status)) if status.success() => Ok(()),
         Ok(Ok(status)) => {
             let why = explanation(stderr.as_mut()).await;
             Err(format!("`{program}` exited with {status}{why}"))
         }
-        Ok(Err(error)) => Err(format!("`{program}` could not be waited for: {error}")),
+        Ok(Err(problem)) => Err(problem),
         Err(_) => Err(format!(
             "`{program}` did not finish within {} seconds",
             patience.as_secs().max(1)
@@ -223,31 +232,51 @@ pub(crate) fn plain(text: &str) -> (String, usize) {
     (kept, left_out)
 }
 
-/// The text of the reply `back` replies from the newest, counting from one.
+/// What each turn said last, oldest first, from what a fresh subscription already
+/// has in hand: the whole of the session's log.
+pub(crate) fn said(stream: &mut EventStream) -> Vec<String> {
+    let mut items = Vec::new();
+    while let Some(item) = stream.next().now_or_never().flatten() {
+        if let StreamItem::Event { event, .. } = item {
+            items.push(event.payload);
+        }
+    }
+    replies(&items)
+}
+
+/// The reply of each turn the log records, oldest first.
 ///
 /// A reply is what the model said last in a turn, so a turn that wrote a few words
 /// before a command and the answer after it has one reply, the answer. A turn ends
-/// where the next user message begins, which a message the person steered in
-/// partway through also does.
-pub(crate) fn reply(messages: &[Message], back: usize) -> Result<String, String> {
-    let mut replies: Vec<&str> = Vec::new();
+/// where the next one starts, and a message the person steered into it is part of
+/// it: it is not told apart from the turn's own by the transcript, which is why this
+/// reads the log.
+pub(crate) fn replies(payloads: &[EventPayload]) -> Vec<String> {
+    let mut replies = Vec::new();
     let mut last: Option<&str> = None;
-    for message in messages {
-        match message {
-            Message::User { .. } => replies.extend(last.take()),
-            Message::Assistant { content, .. } if !content.trim().is_empty() => {
-                last = Some(content);
+    for payload in payloads {
+        match payload {
+            EventPayload::TurnStarted { .. } => {
+                replies.extend(last.take().map(str::to_owned));
             }
-            Message::Assistant { .. } | Message::Tool { .. } => {}
+            EventPayload::ModelResponse { text, .. } if !text.trim().is_empty() => {
+                last = Some(text);
+            }
+            _ => {}
         }
     }
-    replies.extend(last);
+    replies.extend(last.map(str::to_owned));
+    replies
+}
+
+/// The reply `back` replies from the newest, counting from one.
+pub(crate) fn reply(replies: &[String], back: usize) -> Result<String, String> {
     match replies
         .len()
         .checked_sub(back)
         .and_then(|at| replies.get(at))
     {
-        Some(text) => Ok((*text).to_owned()),
+        Some(text) => Ok(text.clone()),
         None if replies.is_empty() => Err("there is no reply to copy yet".to_owned()),
         None => Err(format!(
             "there {} only {} to copy",
@@ -343,22 +372,67 @@ mod tests {
         assert!(osc52(&"x".repeat(70_000)).is_ok());
     }
 
-    fn turn(user: &str, said: &[&str]) -> Vec<Message> {
-        let mut messages = vec![Message::user(user)];
-        messages.extend(said.iter().map(|text| Message::assistant(*text)));
-        messages
+    fn started() -> EventPayload {
+        EventPayload::TurnStarted {
+            turn_id: servo_agent_sdk::TurnId::from("turn"),
+        }
+    }
+
+    fn said_in_turn(text: &str) -> EventPayload {
+        EventPayload::ModelResponse {
+            req_id: servo_agent_sdk::ReqId::from("req"),
+            msg_id: servo_agent_sdk::MsgId::from("msg"),
+            text: text.to_owned(),
+            tool_calls: Vec::new(),
+            reasoning: None,
+            thought_ms: None,
+            finish_reason: servo_agent_sdk::FinishReason::new(servo_agent_sdk::FinishReason::STOP),
+            usage: servo_agent_sdk::Usage::default(),
+            latency_ms: 1,
+            raw_blob: servo_agent_sdk::BlobRef::new("sha256:raw"),
+            interrupted: false,
+        }
+    }
+
+    /// One turn of the log: its start, and what the model said in each round.
+    fn turn(said: &[&str]) -> Vec<EventPayload> {
+        let mut events = vec![started()];
+        events.extend(said.iter().map(|text| said_in_turn(text)));
+        events
     }
 
     /// A reply is the last thing the model said in a turn, counted back from the
     /// newest one.
     #[test]
     fn a_reply_is_the_last_words_of_a_turn() {
-        let mut messages = turn("one", &["first words", "the first answer"]);
-        messages.extend(turn("two", &["the second answer"]));
-        messages.extend(turn("three", &["", "the third answer", "  "]));
-        assert_eq!(reply(&messages, 1), Ok("the third answer".to_owned()));
-        assert_eq!(reply(&messages, 2), Ok("the second answer".to_owned()));
-        assert_eq!(reply(&messages, 3), Ok("the first answer".to_owned()));
+        let mut events = turn(&["first words", "the first answer"]);
+        events.extend(turn(&["the second answer"]));
+        events.extend(turn(&["", "the third answer", "  "]));
+        let said = replies(&events);
+        assert_eq!(reply(&said, 1), Ok("the third answer".to_owned()));
+        assert_eq!(reply(&said, 2), Ok("the second answer".to_owned()));
+        assert_eq!(reply(&said, 3), Ok("the first answer".to_owned()));
+    }
+
+    /// A line the person steered into a turn is part of that turn: the words the
+    /// model said before it are not a reply of their own.
+    #[test]
+    fn a_steered_message_stays_inside_its_turn() {
+        let mut events = turn(&["the first answer"]);
+        events.extend(turn(&["words before a steer"]));
+        // The steered message is a user message and no new turn; the model answers
+        // it in the same turn.
+        events.push(EventPayload::UserMessage {
+            msg_id: servo_agent_sdk::MsgId::from("steer"),
+            content: vec![servo_agent_sdk::ContentPart::Text {
+                text: "also this".to_owned(),
+            }],
+            steered: true,
+        });
+        events.push(said_in_turn("the answer after the steer"));
+        let said = replies(&events);
+        assert_eq!(said, ["the first answer", "the answer after the steer"]);
+        assert_eq!(reply(&said, 2), Ok("the first answer".to_owned()));
     }
 
     #[test]
@@ -367,13 +441,14 @@ mod tests {
             reply(&[], 1),
             Err("there is no reply to copy yet".to_owned())
         );
-        let only = turn("one", &["answer"]);
+        let only = replies(&turn(&["answer"]));
         assert_eq!(
             reply(&only, 2),
             Err("there is only 1 reply to copy".to_owned())
         );
-        let mut two = only;
-        two.extend(turn("two", &["again"]));
+        let mut events = turn(&["answer"]);
+        events.extend(turn(&["again"]));
+        let two = replies(&events);
         assert_eq!(
             reply(&two, 3),
             Err("there are only 2 replies to copy".to_owned())
@@ -382,10 +457,10 @@ mod tests {
             reply(&two, 0),
             Err("there are only 2 replies to copy".to_owned())
         );
-        let mut silent = turn("one", &["answer"]);
-        silent.extend(turn("two", &[]));
+        let mut events = turn(&["answer"]);
+        events.extend(turn(&[]));
         assert_eq!(
-            reply(&silent, 1),
+            reply(&replies(&events), 1),
             Ok("answer".to_owned()),
             "a turn that said nothing is not a reply"
         );
@@ -395,7 +470,7 @@ mod tests {
     #[test]
     fn the_text_is_the_raw_markdown() {
         let raw = "## Plan\n\n```rust\nfn main() {}\n```\n";
-        assert_eq!(reply(&turn("q", &[raw]), 1), Ok(raw.to_owned()));
+        assert_eq!(reply(&replies(&turn(&[raw])), 1), Ok(raw.to_owned()));
     }
 
     #[cfg(unix)]
@@ -451,6 +526,18 @@ mod tests {
         let error = pipe(program, &[], "x", Duration::from_millis(300))
             .await
             .expect_err("a tool that never finishes");
+        assert!(error.contains("did not finish"), "{error}");
+
+        // One that never reads a reply larger than the pipe holds is waited on for
+        // the same time, not for as long as it lives.
+        let big = "x".repeat(4 * 1024 * 1024);
+        let error = tokio::time::timeout(
+            Duration::from_secs(20),
+            pipe(program, &[], &big, Duration::from_millis(300)),
+        )
+        .await
+        .expect("the write is under the deadline too")
+        .expect_err("a tool that never reads");
         assert!(error.contains("did not finish"), "{error}");
     }
 
