@@ -409,6 +409,12 @@ impl SessionHandle for Driven {
         self.hosted.edit_context(edit).await
     }
 
+    // The same published cell as the context: what the next request carries is
+    // read, not asked for, so it answers while a turn runs.
+    async fn system_prompt(&self) -> Result<servo_agent_sdk::PromptReport> {
+        self.hosted.system_prompt().await
+    }
+
     // The same hosted handle: a name is a record in the log, not a call the turn
     // that is running has to answer.
     async fn rename(&self, title: &str) -> Result<()> {
@@ -2265,6 +2271,47 @@ mod tests {
         let info = driven.context().await.expect("readable");
         assert_eq!(info.entries.len(), 1);
         assert_eq!(info.edits.len(), 1, "the edit is the log's");
+    }
+
+    /// A frontend reads the prompt the session published, without the mailbox, so it
+    /// answers while a turn runs; before the session has published one there is
+    /// nothing to show and the handle says so.
+    #[tokio::test]
+    async fn a_frontend_reads_the_prompt_the_session_published() {
+        let id = SessionId::from("01J0000000000000000000000A");
+        let shared = crate::child::SharedContext::default();
+        let hosted = crate::child::CurrentSession::handle(
+            crate::child::Hosting::new(id, 0, "/work").with_context(shared.clone()),
+            Arc::new(NoChildren),
+            crate::events::Emitter::new(Arc::new(DiscardEvents)),
+            crate::child::Children::new(),
+        );
+        let (calls, _mailbox) = mpsc::unbounded_channel();
+        let driven = Driven {
+            hosted,
+            calls,
+            fanout: Fanout::new(
+                Arc::new(DiscardEvents),
+                Arc::new(DiscardEvents),
+                8,
+                Vec::new(),
+            ),
+            // A turn is running: the mailbox would not be read until it ended.
+            idle: Arc::new({
+                let idle = Idle::default();
+                idle.begin();
+                idle
+            }),
+            approvals: Arc::default(),
+        };
+
+        let refused = driven.system_prompt().await.expect_err("nothing published");
+        assert!(refused.to_string().contains("system prompt"), "{refused}");
+
+        let mut report = servo_agent_sdk::PromptReport::default();
+        report.text = "You are servo.".to_owned();
+        shared.set_prompt(report.clone());
+        assert_eq!(driven.system_prompt().await.expect("published"), report);
     }
 
     /// A name is a record, not a turn: it is committed through the hosted handle

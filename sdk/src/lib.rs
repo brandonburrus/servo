@@ -105,7 +105,7 @@ pub use secrets::{
 };
 pub use session::{
     ApprovalReport, ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, Delivery, EventStream, ModelInfo,
-    ModelRole, PLUGIN_STATE_DIR, ReasoningInfo, ReloadReport, ReplyEnd, SessionHandle, Spawned,
-    StreamItem, TurnOutcome,
+    ModelRole, PLUGIN_STATE_DIR, PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd,
+    SessionHandle, Spawned, StreamItem, TurnOutcome,
 };
 pub use status::StatusContribution;

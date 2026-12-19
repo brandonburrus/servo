@@ -12,9 +12,10 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, BuildInfo, CommandDoc,
     ConfigApply, ConfigChange, ConfigEntry, CreateOpts, Error, ForkOpts, FrontendServices,
-    ListFilter, NetworkGrant, PickItem, PluginApply, PluginContributionsListing, PluginListing,
-    PluginToggle, ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionHandle,
-    SessionManager, SessionMeta, SlashCommand, ThemeList, TurnReason,
+    ListFilter, NetworkGrant, Page, PickItem, PluginApply, PluginContributionsListing,
+    PluginListing, PluginToggle, PromptReport, PromptSize, ReasoningInfo, ReloadReport, Result,
+    ResumeOpts, ResumeTarget, SessionHandle, SessionManager, SessionMeta, SlashCommand, ThemeList,
+    TurnReason,
 };
 
 use crate::clipboard::{self, Copied};
@@ -36,6 +37,7 @@ pub(crate) fn builtins_with(build_info: Option<BuildInfo>) -> Vec<Arc<dyn SlashC
         Arc::new(Rename),
         Arc::new(Copy),
         Arc::new(Model),
+        Arc::new(SystemPrompt),
         Arc::new(Effort),
         Arc::new(Plugin),
         Arc::new(Permissions),
@@ -94,7 +96,7 @@ impl SlashCommand for Help {
 /// The editorial order `/help` and slash completion share: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and quit at
 /// the end. Skill commands slot between `/effort` and `/mcp`.
-const LISTED: [&str; 23] = [
+const LISTED: [&str; 24] = [
     "new",
     "resume",
     "fork",
@@ -111,6 +113,7 @@ const LISTED: [&str; 23] = [
     "plugin",
     "permissions",
     "sandbox",
+    "system-prompt",
     "theme",
     "keybinds",
     "config",
@@ -789,6 +792,84 @@ impl SlashCommand for Sandbox {
         };
         services.print(&posture_markdown(&posture, granted));
         Ok(())
+    }
+}
+
+/// `/system-prompt`: the prompt the model reads, and what each part of it costs.
+struct SystemPrompt;
+
+#[async_trait]
+impl SlashCommand for SystemPrompt {
+    fn name(&self) -> &str {
+        "system-prompt"
+    }
+
+    fn summary(&self) -> &str {
+        "Show the system prompt the model reads and what each part costs"
+    }
+
+    fn details(&self) -> &str {
+        "Opens a page with the estimated size of each contribution and of the tool schema, then the exact prompt, command index included. It is the prompt the next request carries: `/reload` rebuilds it, and `servo session inspect request` shows what an earlier request sent. It is read-only, takes no arguments, and does not interrupt a running turn."
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let report = session.system_prompt().await?;
+        services
+            .page(Page::text("System prompt", prompt_page(&report)))
+            .await
+    }
+}
+
+/// What the page `/system-prompt` opens says: how big the prompt is and where the
+/// size comes from, then the prompt as the model reads it.
+fn prompt_page(report: &PromptReport) -> String {
+    let mut text = format!(
+        "Prompt  ~{} tokens · base ~{} of {} · warning limit {}\n",
+        report.total_tokens,
+        report.base_tokens,
+        report.base_budget_tokens,
+        report.system_prompt_warn_limit
+    );
+    if let Some(warning) = &report.warning {
+        let _ = writeln!(text, "Warning: {warning}");
+    }
+    // One column for both tables, so a tool's size sits under a contribution's.
+    let width = report
+        .contributions
+        .iter()
+        .chain(&report.tools)
+        .map(|part| part.id.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(12);
+    text.push_str("\nContributions\n");
+    sizes(&mut text, &report.contributions, width);
+    text.push_str("\nTools\n");
+    match report.tools.is_empty() {
+        true => text.push_str("  None: this session sends the prompt alone\n"),
+        false => sizes(&mut text, &report.tools, width),
+    }
+    text.push_str("\nThe prompt, exactly as the model reads it\n\n");
+    text.push_str(&report.text);
+    text
+}
+
+/// One line per part, its name at the left in `width` cells and what it costs in
+/// columns.
+fn sizes(text: &mut String, parts: &[PromptSize], width: usize) {
+    for part in parts {
+        let _ = writeln!(
+            text,
+            "  {:<width$}  {:>7} B  {:>8} tok",
+            part.id,
+            part.bytes,
+            format!("~{}", part.tokens)
+        );
     }
 }
 
@@ -1989,6 +2070,8 @@ mod tests {
         finished: bool,
         /// The names the session was given.
         renames: Mutex<Vec<String>>,
+        /// What the session says its system prompt is.
+        prompt: Option<PromptReport>,
     }
 
     impl Fake {
@@ -2005,6 +2088,7 @@ mod tests {
                 efforts: Mutex::new(Vec::new()),
                 finished: false,
                 renames: Mutex::new(Vec::new()),
+                prompt: None,
             })
         }
 
@@ -2023,6 +2107,7 @@ mod tests {
                 efforts: Mutex::new(Vec::new()),
                 finished: false,
                 renames: Mutex::new(Vec::new()),
+                prompt: None,
             })
         }
 
@@ -2040,6 +2125,7 @@ mod tests {
                 efforts: Mutex::new(Vec::new()),
                 finished: true,
                 renames: Mutex::new(Vec::new()),
+                prompt: None,
             })
         }
 
@@ -2056,6 +2142,7 @@ mod tests {
                 efforts: Mutex::new(Vec::new()),
                 finished: false,
                 renames: Mutex::new(Vec::new()),
+                prompt: None,
             })
         }
 
@@ -2074,6 +2161,7 @@ mod tests {
                 efforts: Mutex::new(Vec::new()),
                 finished: false,
                 renames: Mutex::new(Vec::new()),
+                prompt: None,
             })
         }
 
@@ -2107,8 +2195,17 @@ mod tests {
                 efforts: Mutex::new(Vec::new()),
                 finished: false,
                 renames: Mutex::new(Vec::new()),
+                prompt: None,
                 reload_error: false,
             })
+        }
+
+        /// A session that says its system prompt is `report`.
+        fn prompting(report: PromptReport) -> Arc<Self> {
+            let mut fake = Self::ready();
+            let this = Arc::get_mut(&mut fake).expect("the session is not shared yet");
+            this.prompt = Some(report);
+            fake
         }
 
         /// A session whose log will not take `reasoning.changed`.
@@ -2169,6 +2266,12 @@ mod tests {
 
         fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
             self.posture.clone()
+        }
+
+        async fn system_prompt(&self) -> Result<PromptReport> {
+            self.prompt.clone().ok_or_else(|| {
+                Error::Other("the session has not published its system prompt".into())
+            })
         }
 
         // A session that will not take a model is one whose log will not take a
@@ -2507,6 +2610,10 @@ mod tests {
         quit: Mutex<bool>,
         replaced: Mutex<Option<Vec<Arc<dyn SlashCommand>>>>,
         replaced_statuses: Mutex<Option<Vec<Arc<dyn StatusContribution>>>>,
+        /// What the commands asked to be shown as a page.
+        pages: Mutex<Vec<Page>>,
+        /// Whether the surface can show a page.
+        paging: bool,
     }
 
     impl Said {
@@ -2525,7 +2632,22 @@ mod tests {
                 quit: Mutex::new(false),
                 replaced: Mutex::new(None),
                 replaced_statuses: Mutex::new(None),
+                pages: Mutex::new(Vec::new()),
+                paging: true,
             }
+        }
+
+        /// The same surface, with nowhere to show a page.
+        fn without_pages(mut self) -> Self {
+            self.paging = false;
+            self
+        }
+
+        fn pages(&self) -> Vec<Page> {
+            self.pages
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
         }
 
         /// The same surface, with the person taking row `at` of whatever it is
@@ -2610,6 +2732,17 @@ mod tests {
             Ok(self.pick)
         }
 
+        async fn page(&self, page: Page) -> Result<()> {
+            if !self.paging {
+                return Err(Error::Invalid("this surface cannot show a page".into()));
+            }
+            self.pages
+                .lock()
+                .expect("the record is not poisoned")
+                .push(page);
+            Ok(())
+        }
+
         fn manager(&self) -> Arc<dyn SessionManager> {
             self.manager.clone()
         }
@@ -2640,6 +2773,128 @@ mod tests {
         fn quit(&self) {
             *self.quit.lock().expect("the record is not poisoned") = true;
         }
+    }
+
+    fn prompt_report() -> PromptReport {
+        let mut report = PromptReport::default();
+        report.text = "You are servo.\n\nCommands:\n- bash".to_owned();
+        report.contributions = vec![
+            PromptSize::new("core.base", 376, 94),
+            PromptSize::new("skills.index", 1_200, 300),
+        ];
+        report.tools = vec![PromptSize::new("bash", 600, 150)];
+        report.total_tokens = 394;
+        report.base_tokens = 94;
+        report.base_budget_tokens = 100;
+        report.system_prompt_warn_limit = 4_000;
+        report
+    }
+
+    /// The page opens on the size and where it comes from, and the prompt itself
+    /// follows exactly as the model reads it.
+    #[test]
+    fn the_prompt_page_says_what_it_costs_before_it_says_what_it_is() {
+        assert_eq!(
+            prompt_page(&prompt_report()),
+            "Prompt  ~394 tokens · base ~94 of 100 · warning limit 4000\n\
+             \n\
+             Contributions\n\
+             \x20 core.base         376 B       ~94 tok\n\
+             \x20 skills.index     1200 B      ~300 tok\n\
+             \n\
+             Tools\n\
+             \x20 bash              600 B      ~150 tok\n\
+             \n\
+             The prompt, exactly as the model reads it\n\
+             \n\
+             You are servo.\n\
+             \n\
+             Commands:\n\
+             - bash"
+        );
+    }
+
+    /// A prompt over its limit says so under the size, as startup does, and a
+    /// session with no tools says that rather than listing nothing.
+    #[test]
+    fn the_prompt_page_carries_the_warning_and_says_when_there_are_no_tools() {
+        let mut report = prompt_report();
+        report.warning = Some("system prompt is about 394 tokens, over the limit".to_owned());
+        report.tools.clear();
+        let page = prompt_page(&report);
+        assert!(
+            page.contains(
+                "warning limit 4000\nWarning: system prompt is about 394 tokens, over the limit\n\nContributions"
+            ),
+            "{page}"
+        );
+        assert!(
+            page.contains("Tools\n  None: this session sends the prompt alone\n"),
+            "{page}"
+        );
+    }
+
+    /// An id longer than the column widens it for every row of both tables, so the
+    /// numbers stay in their columns.
+    #[test]
+    fn a_long_contribution_id_widens_the_column_for_every_row() {
+        let mut report = prompt_report();
+        report.contributions = vec![
+            PromptSize::new("plugin.a-very-long-contribution-id", 8, 2),
+            PromptSize::new("core.base", 376, 94),
+        ];
+        let page = prompt_page(&report);
+        let columns: Vec<usize> = page
+            .lines()
+            .filter(|line| line.ends_with(" tok"))
+            .map(|line| line.find(" B ").expect("a size column"))
+            .collect();
+        assert_eq!(columns.len(), 3, "{page}");
+        assert!(columns.windows(2).all(|pair| pair[0] == pair[1]), "{page}");
+    }
+
+    /// `/system-prompt` opens the session's prompt as a page and prints nothing to
+    /// the conversation.
+    #[tokio::test]
+    async fn system_prompt_opens_the_sessions_prompt_as_a_page() {
+        let said = Said::new();
+        let session = Fake::prompting(prompt_report());
+        SystemPrompt
+            .run("", &said, session)
+            .await
+            .expect("the prompt is shown");
+        let pages = said.pages();
+        assert_eq!(pages.len(), 1);
+        assert_eq!(
+            pages[0],
+            Page::text("System prompt", prompt_page(&prompt_report()))
+        );
+        assert!(said.said().is_empty(), "the conversation is left alone");
+    }
+
+    /// A session that cannot say its prompt is a command that fails with the
+    /// session's reason, and shows no page.
+    #[tokio::test]
+    async fn system_prompt_fails_with_the_sessions_reason_when_it_has_none() {
+        let said = Said::new();
+        let error = SystemPrompt
+            .run("", &said, Fake::ready())
+            .await
+            .expect_err("the session has no prompt to show");
+        assert!(error.to_string().contains("system prompt"), "{error}");
+        assert!(said.pages().is_empty());
+    }
+
+    /// A surface with nowhere to show a page refuses, and the person is told so
+    /// rather than shown nothing.
+    #[tokio::test]
+    async fn system_prompt_fails_on_a_surface_that_cannot_show_a_page() {
+        let said = Said::new().without_pages();
+        let error = SystemPrompt
+            .run("", &said, Fake::prompting(prompt_report()))
+            .await
+            .expect_err("the surface has no page");
+        assert!(error.to_string().contains("cannot show a page"), "{error}");
     }
 
     /// Every spelling this surface contributes is listed, so `/help` and the
@@ -3049,6 +3304,7 @@ mod tests {
                 "/plugin",
                 "/permissions",
                 "/sandbox",
+                "/system-prompt",
                 "/theme",
                 "/keybinds",
                 "/config",
