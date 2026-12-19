@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    ChildSpec, Delivery, EndReason, Error, EventStream, ModelInfo, ReasoningInfo, Result,
+    CallId, ChildSpec, Delivery, EndReason, Error, EventStream, ModelInfo, ReasoningInfo, Result,
     SessionHandle, Spawned, TurnOutcome,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
@@ -64,6 +64,11 @@ enum Call {
     SetReasoning {
         effort: Option<String>,
         reply: oneshot::Sender<Result<ReasoningInfo>>,
+    },
+    /// A command for the person, run outside any turn and named once it started.
+    Shell {
+        command: String,
+        reply: oneshot::Sender<Result<CallId>>,
     },
     /// End the session, and stop driving it.
     End {
@@ -405,6 +410,27 @@ impl SessionHandle for Driven {
         }
         answer.await.map_err(|_| gone(&"the session"))?
     }
+
+    async fn run_shell(&self, command: &str) -> Result<CallId> {
+        // Refused like a send: a command the model started that reached back for
+        // the session it runs inside would wait for the turn that is waiting for it.
+        reached_itself(&self.hosted.id())?;
+        if command.trim().is_empty() {
+            return Err(Error::Invalid("there is no command to run".to_owned()));
+        }
+        let (reply, answer) = oneshot::channel();
+        if self
+            .calls
+            .send(Call::Shell {
+                command: command.to_owned(),
+                reply,
+            })
+            .is_err()
+        {
+            return Err(gone(&"the session"));
+        }
+        answer.await.map_err(|_| gone(&"the session"))?
+    }
 }
 
 /// Refuse a call that would wait for the turn the caller is running.
@@ -693,7 +719,10 @@ async fn turns(
                     ack: None,
                 };
             };
-            if let Served::End(closing) = serve(call, session, ids, queue).await {
+            if let Some(closing) = serve_idle(call, session, ids, mailbox, queue, idle, steering)
+                .await
+                .ending(last)
+            {
                 return closing;
             }
         }
@@ -711,7 +740,11 @@ async fn turns(
                 loop {
                     match mailbox.calls.try_recv() {
                         Ok(call) => {
-                            if let Served::End(closing) = serve(call, session, ids, queue).await {
+                            if let Some(closing) =
+                                serve_idle(call, session, ids, mailbox, queue, idle, steering)
+                                    .await
+                                    .ending(last)
+                            {
                                 return closing;
                             }
                         }
@@ -874,10 +907,13 @@ async fn run(
     if left {
         return Ran::Gone(reason);
     }
-    // The calls that had to wait are answered in the order they arrived.
+    // The calls that had to wait are answered in the order they arrived. A command
+    // asked for as the turn ended was swept in with them, and the session is idle.
     while let Some(call) = mailbox.deferred.pop_front() {
-        if let Served::End(closing) = serve(call, session, ids, queue).await {
-            return Ran::End(closing);
+        match serve_idle(call, session, ids, mailbox, queue, idle, steering).await {
+            Served::Continue => {}
+            Served::End(closing) => return Ran::End(closing),
+            Served::Gone => return Ran::Gone(reason),
         }
     }
     Ran::Turn(reason)
@@ -959,7 +995,22 @@ fn serve_while_running(
             )));
             None
         }
+        // Idle-only too: a command's result is committed as a message, and one
+        // committed while a turn runs would land between its calls and their
+        // results. A person's command that is already running is the same answer.
+        Call::Shell { reply, .. } => {
+            let _ = reply.send(Err(busy()));
+            None
+        }
     }
+}
+
+/// Why a command for a person is refused: something else holds the session.
+fn busy() -> Error {
+    Error::Invalid(
+        "the session is busy; wait for the current turn or command to finish, then run the command"
+            .to_owned(),
+    )
 }
 
 /// What serving a call did.
@@ -969,6 +1020,124 @@ enum Served {
     /// The session ends, and the caller that asked for it is owed the result of
     /// the teardown.
     End(Closing),
+    /// Every handle went while a command ran for a person, so nobody is left to
+    /// report an ending to.
+    Gone,
+}
+
+impl Served {
+    /// How the session ends because of this, when it does. `last` is the turn that
+    /// ended last, which names the ending when no one asked for it.
+    fn ending(self, last: TurnReason) -> Option<Closing> {
+        match self {
+            Self::Continue => None,
+            Self::End(closing) => Some(closing),
+            Self::Gone => Some(Closing {
+                reason: end_reason(last),
+                ack: None,
+            }),
+        }
+    }
+}
+
+/// Answer a call with the session idle, running a person's command in place.
+///
+/// A command is the one call that holds the session for a while with nothing in
+/// the queue, so it is run here, beside the turns, rather than in [`serve`]: it
+/// needs the mailbox to answer an interrupt while it runs, and the idle count so
+/// `wait_idle` and the refusals that ask whether the session is busy cover it.
+// Each argument is a different handle the task shares with the frontend's calls,
+// as for `run`; a bundle struct would only rename them at the one call site.
+#[allow(clippy::too_many_arguments)]
+async fn serve_idle(
+    call: Call,
+    session: &mut Session,
+    ids: &Ids,
+    mailbox: &mut Mailbox<'_>,
+    queue: &mut VecDeque<Pending>,
+    idle: &Idle,
+    steering: &Steering,
+) -> Served {
+    let Call::Shell { command, reply } = call else {
+        return serve(call, session, ids, queue).await;
+    };
+    // A turn that is queued has been promised the session next.
+    if !queue.is_empty() {
+        let _ = reply.send(Err(busy()));
+        return Served::Continue;
+    }
+
+    let shell_id = CallId::from(ids.next("shell"));
+    idle.begin();
+    let cancel = CancellationToken::new();
+    let mut reply = Some(reply);
+    let mut left = false;
+    let outcome = {
+        // Told once the command is in the log, which is what "started" means to
+        // the person waiting: the same call answers a log that took nothing.
+        let started = || {
+            if let Some(reply) = reply.take() {
+                let _ = reply.send(Ok(shell_id.clone()));
+            }
+        };
+        let running = session.run_shell(&shell_id, &command, &cancel, started);
+        futures::pin_mut!(running);
+        loop {
+            if left {
+                break running.await;
+            }
+            tokio::select! {
+                done = &mut running => break done,
+                call = mailbox.calls.recv() => match call {
+                    // The same few calls a turn answers while it runs: an interrupt
+                    // stops the command, a send queues behind it, and the rest is
+                    // refused or waits for it to end.
+                    Some(call) => {
+                        if let Some(waiting) =
+                            serve_while_running(call, &cancel, ids, queue, steering, idle)
+                        {
+                            mailbox.deferred.push_back(waiting);
+                        }
+                    }
+                    // Nobody will read the answer or end the session, so the
+                    // command is stopped rather than run for no one.
+                    None => {
+                        left = true;
+                        cancel.cancel();
+                    }
+                },
+            }
+        }
+    };
+    // A command that never started is the only one whose caller is still waiting.
+    if let (Some(reply), Err(error)) = (reply, outcome) {
+        let _ = reply.send(Err(error));
+    }
+    // A close that arrived while it ran ends the session instead of running the
+    // turn that follows, and a frontend waiting on it has to hear that, as for a
+    // turn.
+    if closing(mailbox) {
+        idle.end();
+    }
+    idle.finish(None);
+    if left {
+        return Served::Gone;
+    }
+    // The calls that had to wait are answered in the order they arrived. One of
+    // them can be a command, swept in with the rest as this one ended, so they are
+    // served as an idle session would. That is a call to this function, which an
+    // `async fn` cannot make without boxing the future.
+    while let Some(call) = mailbox.deferred.pop_front() {
+        match Box::pin(serve_idle(
+            call, session, ids, mailbox, queue, idle, steering,
+        ))
+        .await
+        {
+            Served::Continue => {}
+            ended => return ended,
+        }
+    }
+    Served::Continue
 }
 
 /// Answer a call with the session idle, which is the only time it can be driven.
@@ -1012,6 +1181,12 @@ async fn serve(
         }
         Call::SetReasoning { effort, reply } => {
             let _ = reply.send(session.set_reasoning(effort.as_deref()));
+            Served::Continue
+        }
+        // Run by `serve_idle`, which holds what a command needs, and never reaches
+        // this for one; refused rather than dropped should that change.
+        Call::Shell { reply, .. } => {
+            let _ = reply.send(Err(busy()));
             Served::Continue
         }
         // The end itself is run by `end`, which owns the child-first order and is
@@ -1091,7 +1266,7 @@ pub(crate) fn unlogged(error: SinkError) -> Error {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
     use futures::StreamExt;
@@ -1325,6 +1500,230 @@ mod tests {
             answered.try_recv().is_err(),
             "nothing is told the change happened while the turn is still running"
         );
+    }
+
+    /// A command run for a person is refused wherever it is asked from inside the
+    /// session that is running a command: the session answers only once that
+    /// command is over, and the command is waiting for the answer.
+    #[tokio::test]
+    async fn a_command_cannot_run_a_shell_command_in_the_session_it_runs_inside() {
+        let hosted = SessionId::from("01J0000000000000000000000A");
+        let (calls, mut mailbox) = mpsc::unbounded_channel();
+        let driven = Driven {
+            approvals: Arc::default(),
+            hosted: Arc::new(Hosted(hosted.clone())),
+            calls,
+            fanout: Fanout::new(
+                Arc::new(DiscardEvents),
+                Arc::new(DiscardEvents),
+                8,
+                Vec::new(),
+            ),
+            idle: Arc::new(Idle::default()),
+        };
+        let refused = crate::child::EXECUTING
+            .scope(hosted, async { driven.run_shell("ls").await })
+            .await;
+        assert!(matches!(refused, Err(Error::Reentrant(_))), "{refused:?}");
+        assert!(mailbox.try_recv().is_err(), "the session was not asked");
+    }
+
+    /// A line with nothing in it is not a command, and the session is not woken to
+    /// record that it ran one.
+    #[tokio::test]
+    async fn a_command_with_nothing_in_it_is_refused_before_the_session_is_asked() {
+        let hosted = SessionId::from("01J0000000000000000000000A");
+        let (calls, mut mailbox) = mpsc::unbounded_channel();
+        let driven = Driven {
+            approvals: Arc::default(),
+            hosted: Arc::new(Hosted(hosted)),
+            calls,
+            fanout: Fanout::new(
+                Arc::new(DiscardEvents),
+                Arc::new(DiscardEvents),
+                8,
+                Vec::new(),
+            ),
+            idle: Arc::new(Idle::default()),
+        };
+        for empty in ["", "  \n\t "] {
+            let refused = driven.run_shell(empty).await;
+            assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
+        }
+        assert!(mailbox.try_recv().is_err(), "the session was not asked");
+    }
+
+    /// A turn owns the session while it runs, and a command committed in the middle
+    /// of one would land between a call and its result: it is refused at once, not
+    /// held for later.
+    #[test]
+    fn a_shell_command_asked_for_during_a_turn_is_refused_at_once() {
+        let mut queue = std::collections::VecDeque::new();
+        let (reply, mut answered) = oneshot::channel();
+        let held = serve_while_running(
+            Call::Shell {
+                command: "ls".to_owned(),
+                reply,
+            },
+            &CancellationToken::new(),
+            &Ids::new(),
+            &mut queue,
+            &Steering::default(),
+            &Idle::default(),
+        );
+        assert!(held.is_none(), "a command is refused rather than deferred");
+        assert!(queue.is_empty());
+        let answer = answered.try_recv().expect("answered at once");
+        assert!(
+            matches!(&answer, Err(Error::Invalid(message)) if message.contains("the session is busy")),
+            "{answer:?}"
+        );
+    }
+
+    /// An interrupt that arrives while a command runs is what stops it.
+    #[test]
+    fn an_interrupt_during_a_command_cancels_it() {
+        let cancel = CancellationToken::new();
+        let (reply, mut answered) = oneshot::channel();
+        let held = serve_while_running(
+            Call::Interrupt { reply },
+            &cancel,
+            &Ids::new(),
+            &mut std::collections::VecDeque::new(),
+            &Steering::default(),
+            &Idle::default(),
+        );
+        assert!(held.is_none());
+        assert!(cancel.is_cancelled());
+        assert!(answered.try_recv().expect("answered").is_ok());
+    }
+
+    /// A command asked for just as the one before it ended is swept in with the
+    /// calls held for that end, and is run when they are answered: the session was
+    /// idle when it arrived, so refusing it as busy would fail a person who typed
+    /// the next command ahead.
+    #[tokio::test]
+    async fn a_command_that_raced_the_end_of_the_one_before_is_run_not_refused() {
+        use crate::{Emitter, EventSink, LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT};
+        use crate::{Session, SessionSettings, Shell, ShellSettings};
+
+        #[derive(Default)]
+        struct Counts(Mutex<Vec<String>>);
+        impl EventSink for Counts {
+            fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
+                if let servo_agent_sdk::EventPayload::ShellFinished { command, .. } = event.payload
+                {
+                    self.0.lock().expect("commands").push(command);
+                }
+                Ok(())
+            }
+        }
+
+        let cwd = std::env::temp_dir();
+        let finished = Arc::new(Counts::default());
+        let mut session = Session::start(
+            SessionSettings {
+                session_id: "sess_1".into(),
+                parent_id: None,
+                depth: 0,
+                cwd: cwd.display().to_string(),
+                model: "test".to_owned(),
+                provider: "test".to_owned(),
+                api: "chat_completions".to_owned(),
+                executor: "none".to_owned(),
+                servo_version: "0.0.0".to_owned(),
+                plugins: Vec::new(),
+                params: serde_json::Map::new(),
+                retry: RetryPolicy::immediate(),
+                blobs: None,
+                providers: None,
+                dispatcher: None,
+                hooks: Vec::new(),
+                hook_timeouts: std::collections::BTreeMap::new(),
+                reasoning: crate::config::ReasoningProfile::default(),
+                reasoning_effort: None,
+            },
+            crate::prompt::render(
+                &servo_agent_sdk::PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_agent_sdk::Contributions::default(),
+                &[],
+                SYSTEM_PROMPT_WARN_LIMIT,
+            ),
+            Arc::new(NoProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::clone(&finished) as Arc<dyn EventSink>),
+        );
+        let (calls, mut inbox) = mpsc::unbounded_channel();
+        let mut deferred = std::collections::VecDeque::new();
+        let (second_reply, mut second) = oneshot::channel();
+        deferred.push_back(Call::Shell {
+            command: "echo second".to_owned(),
+            reply: second_reply,
+        });
+        let mut mailbox = Mailbox {
+            deferred: &mut deferred,
+            calls: &mut inbox,
+        };
+        let (first_reply, mut first) = oneshot::channel();
+        let idle = Idle::default();
+
+        let served = super::serve_idle(
+            Call::Shell {
+                command: "echo first".to_owned(),
+                reply: first_reply,
+            },
+            &mut session,
+            &Ids::new(),
+            &mut mailbox,
+            &mut std::collections::VecDeque::new(),
+            &idle,
+            &Steering::default(),
+        )
+        .await;
+
+        assert!(matches!(served, super::Served::Continue));
+        assert!(first.try_recv().expect("answered").is_ok());
+        assert!(
+            second.try_recv().expect("answered").is_ok(),
+            "the second was run, not refused"
+        );
+        assert_eq!(
+            *finished.0.lock().expect("commands"),
+            ["echo first", "echo second"],
+            "in the order they arrived"
+        );
+        assert_eq!(idle.busy(), 0, "nothing is left counted");
+        drop(calls);
+    }
+
+    /// Never asked: no turn runs in these tests.
+    struct NoProvider;
+
+    #[async_trait]
+    impl servo_agent_sdk::Provider for NoProvider {
+        fn id(&self) -> &str {
+            "chat_completions"
+        }
+
+        fn encode(
+            &self,
+            _: &servo_agent_sdk::ModelRequest,
+        ) -> Result<servo_agent_sdk::WireRequest> {
+            Err(Error::Other("no model".to_owned()))
+        }
+
+        fn encoder_version(&self) -> u32 {
+            0
+        }
+
+        async fn send(
+            &self,
+            _: servo_agent_sdk::WireRequest,
+            _: CancellationToken,
+        ) -> Result<futures::stream::BoxStream<'static, Result<servo_agent_sdk::ModelDelta>>>
+        {
+            Err(Error::Other("no model".to_owned()))
+        }
     }
 
     /// A session that only has to exist for a handle to be built on it.

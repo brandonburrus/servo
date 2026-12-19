@@ -1830,6 +1830,28 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// Running a command for a person is a frontend's call. The handle a command
+    /// runs with, and the one it gets for a child it started, keep the refusal the
+    /// trait gives, so nothing the model started can reach it.
+    #[tokio::test]
+    async fn the_handles_a_command_holds_refuse_to_run_a_command_for_a_person() {
+        let dir = tempdir("child-no-shell");
+        let (handle, _host) = handle(&dir, 0);
+        let spawned = handle
+            .spawn(servo_agent_sdk::ChildSpec::new("read the tests"))
+            .await
+            .expect("the child starts");
+
+        for (name, held) in [("its own", &handle), ("a child's", &spawned.session)] {
+            let refused = held.run_shell("echo hi").await;
+            assert!(
+                matches!(&refused, Err(servo_agent_sdk::Error::Other(message)) if message.contains("cannot run a shell command")),
+                "{name} handle: {refused:?}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// The opening turn is the task the plugin asked for, and its answer comes back
     /// to the plugin rather than through a second round trip.
     #[tokio::test]
