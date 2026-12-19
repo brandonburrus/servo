@@ -151,6 +151,47 @@ prices and the model additively.
   200,000 records in a release build, once per session. A hook that faults turns
   enforcement off for the rest of the session, recorded as `plugin.error`.
 
+## Known Ceilings
+
+What the budget does not do today, each checked against the code, with the way up
+where there is one.
+
+1. A nested `servo run` started from the model's bash tool is its own session with
+   a fresh budget, and `SERVO_CONFIG=/other.json servo run` can drop the limits,
+   because `SERVO_BASH` is a guardrail and not containment; a real fix passes the
+   parent's remaining budget down to the nested run.
+2. Core-spawned child sessions (the compaction summarizer, future subagents) are
+   budgeted on their own, and a budget-stopped child reaches its parent only as a
+   turn that ended without a reply; the way up is the roll-up under Revisit When,
+   and the stop reason carried in that error.
+3. A round refused after the `ModelRequest` hook (an unsupported reasoning effort,
+   a prompt or message blob that cannot be stored, or a request the provider cannot
+   encode) counts as a request until the next resume reseeds from the log, so a long
+   interactive session of refused rounds can exhaust `requests` with none sent; the
+   way up is to count where the loop commits `model.request`, which needs a seam
+   that tells a plugin a request was sent.
+4. Rounds that fail after the provider billed them, are interrupted, or are the
+   failed attempts of a retry record no usage (a reply cut short with partial text
+   is recorded with zero usage), so a retry storm can overshoot `tokens` and `cost`,
+   and a reply interrupted partway can raise the zero-usage warning once on an
+   endpoint that does report usage; the way up is for core to record an estimate
+   for them, or for the reply the hook sees to say it was cut short.
+5. The TUI exits 0 after a budget stop, on purpose, because the person watched the
+   stop note and an interactive session is not a script that needs the code.
+6. A hook fault turns the plugin off for the rest of the session (said on stderr by
+   `servo run` and as a note in the TUI, but not by the headless frontend, whose
+   fold of the log does not keep `plugin.error`), and `predictive_stopping` can only
+   see a request's input, never its reply, so one reply can overshoot a cap.
+7. A fork's copied prefix is not counted against the fork, so forking a session at
+   its cap starts a fresh budget: the cap is per session, not per lineage.
+8. A resumed session that has history but no log at
+   `<servo home>/sessions/<id>/events.jsonl` seeds zero, which the CLI cannot reach
+   because the store opens the session from that same file; a host that keeps
+   sessions elsewhere or names no servo home gets no cap across a resume.
+9. Auto-title requests have no record of their own, so they are not counted; a title
+   is one short request to the summarizer model per new session, and the way up is
+   for the titler to record its usage.
+
 ## Revisit When
 
 - The log grows large enough that the first read is slow, which asks for a read off

@@ -489,7 +489,9 @@ Future domains, owned by existing roadmap slices, are:
   that reports zero tokens (one that ignores `stream_options.include_usage`) counts
   as nothing: the first such reply from each model under a `tokens` or `cost` limit
   is a warning that those caps cannot count it, and `turns` and `requests` still
-  hold.
+  hold. What the budget does not cover (a nested `servo run`, child sessions, rounds
+  refused after the request hook, failed or interrupted rounds, and others) is
+  listed under Known Ceilings in [ADR-0025](../adr/0025-publish-the-budgeting-plugin.md).
   `predictive_stopping` (boolean, default `true`) also refuses a request whose
   estimated input alone would cross `tokens` or `cost`; with it off, a request is
   refused only after a limit is reached. `reminder` (an object, `S373`) tells the
