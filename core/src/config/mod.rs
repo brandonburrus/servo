@@ -23,6 +23,7 @@ mod files;
 mod keys;
 mod model;
 mod models_dev;
+mod request;
 mod schema;
 mod write;
 
@@ -36,8 +37,8 @@ use std::sync::OnceLock;
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    CommandLevel, HostPort, NetworkMode, NetworkPolicy, ReasoningEffort, SubmitWhileRunning,
-    TranscriptVerbosity, redacted_url,
+    CommandLevel, Dialect, HostPort, NetworkMode, NetworkPolicy, ReasoningEcho, ReasoningEffort,
+    SubmitWhileRunning, SystemRole, TranscriptVerbosity, redacted_url,
 };
 
 use crate::trust::{ProjectRoot, ProjectTrust, TrustError, TrustStore};
@@ -50,9 +51,10 @@ pub use error::{ConfigError, ProjectTrustGate};
 pub use keys::{display as key_text, parse_value};
 pub use model::ResolvedModel;
 pub use models_dev::{
-    ContextWindows, DEFAULT_URL as MODELS_DEV_URL, MAX_AGE as MODELS_DEV_MAX_AGE,
+    ContextWindows, DEFAULT_URL as MODELS_DEV_URL, MAX_AGE as MODELS_DEV_MAX_AGE, ModelFacts,
     URL_VARIABLE as MODELS_DEV_URL_VARIABLE, refresh as refresh_models_dev,
 };
+pub use request::{RequestKnobs, RequestParam, ResponseFormat, ToolChoice};
 pub use schema::{KeyOwner, locate as locate_key};
 
 /// The only encoder this build ships: the OpenAI-compatible Chat Completions
@@ -102,10 +104,17 @@ pub const PARTS_CAPABILITIES_HINT: &str = "declare the accepted kinds in provide
      providers.<name>.models.<id>.capabilities.parts (any of: text, image, pdf, audio)";
 
 /// Reasoning capability declared for a provider or model.
+///
+/// Each part resolves on its own, model over provider, so a model that declares
+/// only an `echo` keeps the provider's levels and the other way around.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReasoningCapabilities {
-    /// The effort levels this provider or model accepts, in declared order.
-    pub efforts: Vec<ReasoningEffort>,
+    /// The effort levels this provider or model accepts, in declared order. Absent
+    /// is undeclared, which is not an empty list: only a declaration can say a
+    /// model accepts no level.
+    pub efforts: Option<Vec<ReasoningEffort>>,
+    /// The shape a stored reasoning is sent back in, when declared.
+    pub echo: Option<ReasoningEcho>,
 }
 
 /// A kind of content a person can put in a message.
@@ -153,6 +162,11 @@ pub struct ProviderCapabilities {
     pub reasoning: Option<ReasoningCapabilities>,
     /// The kinds of input every model on this endpoint accepts, if declared.
     pub parts: Option<BTreeSet<Part>>,
+    /// The role the first message of a request carries, if declared.
+    pub system_role: Option<SystemRole>,
+    /// The request knobs every model on this endpoint accepts, if declared. An
+    /// empty set declares that none is, which is not the same as undeclared.
+    pub request_params: Option<BTreeSet<RequestParam>>,
 }
 
 /// Model capability declarations read by this build.
@@ -163,6 +177,10 @@ pub struct ModelCapabilities {
     /// The kinds of input this model accepts, overriding the provider's when
     /// present.
     pub parts: Option<BTreeSet<Part>>,
+    /// The role the first message carries, overriding the provider's when present.
+    pub system_role: Option<SystemRole>,
+    /// The request knobs this model accepts, replacing the provider's when present.
+    pub request_params: Option<BTreeSet<RequestParam>>,
 }
 
 /// How an endpoint's prompt cache is fed, declared by the person who configures
@@ -213,14 +231,20 @@ pub struct ModelProfile {
     pub context_window: Option<u64>,
     /// How this model's prompt cache is fed, overriding the endpoint's.
     pub caching: Option<CacheMode>,
+    /// The request knobs sent with every request to this model. There is no
+    /// provider-level form: a seed or a response format is a property of one
+    /// model's use, not of an endpoint.
+    pub request: RequestKnobs,
 }
 
-/// What the config says about one resolved model: its reasoning levels, its
-/// context window, how its prompt cache is fed, and the kinds of input it accepts.
+/// What the config and the models.dev cache say about one resolved model: its
+/// reasoning levels, its context window, how its prompt cache is fed, the kinds of
+/// input it accepts, the wire dialect it speaks, and the request knobs it is sent.
 ///
 /// All of it is read once per resolution and travels together everywhere a model
 /// is resolved (start, switch, reload, child), which is why the window, the cache
-/// mode, and the parts ride here rather than in a second profile type.
+/// mode, the parts, and the dialect ride here rather than in a second profile
+/// type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReasoningProfile {
     /// Levels the model accepts, in declared order.
@@ -237,6 +261,14 @@ pub struct ReasoningProfile {
     /// Undeclared is `None`, not empty: an endpoint is never assumed to refuse
     /// what nobody said it refuses.
     pub parts: Option<BTreeSet<Part>>,
+    /// The wire dialect the encoder speaks to this model: each choice is the
+    /// config's declaration, else the catalog's fact, else the original behavior
+    /// (ADR-0028). It is copied onto every request, so it is recorded and a replay
+    /// does not ask the catalog again.
+    pub dialect: Dialect,
+    /// The model's request knobs under their wire names, ready to merge into a
+    /// request's `params`. `strict_tools` is not here: it is in the dialect.
+    pub request: Map<String, Value>,
 }
 
 impl ReasoningProfile {
@@ -844,17 +876,31 @@ impl Config {
     pub fn reasoning_profile(&self, model: &ResolvedModel) -> ReasoningProfile {
         let cataloged = || self.context_windows.lookup(&model.provider, &model.id);
         let Some(provider) = self.providers.get(&model.provider) else {
+            // An endpoint the environment supplies has no block to declare in, so
+            // the catalog is all there is for the echo shape.
             return ReasoningProfile {
                 context_window: cataloged(),
+                dialect: Dialect {
+                    reasoning_echo: self
+                        .context_windows
+                        .facts(&model.provider, &model.id)
+                        .reasoning_field
+                        .unwrap_or_default(),
+                    ..Dialect::default()
+                },
                 ..ReasoningProfile::default()
             };
         };
         let profile = provider.models.get(&model.id);
-        let supported = profile
-            .and_then(|profile| profile.capabilities.as_ref())
-            .and_then(|capabilities| capabilities.reasoning.as_ref())
-            .or(provider.capabilities.reasoning.as_ref())
-            .map(|reasoning| reasoning.efforts.clone())
+        let model_capabilities = profile.and_then(|profile| profile.capabilities.as_ref());
+        let model_reasoning =
+            model_capabilities.and_then(|capabilities| capabilities.reasoning.as_ref());
+        let provider_reasoning = provider.capabilities.reasoning.as_ref();
+        // Each reasoning capability resolves on its own, so a model that declares
+        // only an echo keeps its provider's levels.
+        let supported = model_reasoning
+            .and_then(|reasoning| reasoning.efforts.clone())
+            .or_else(|| provider_reasoning.and_then(|reasoning| reasoning.efforts.clone()))
             .unwrap_or_default();
         let default = profile.and_then(|profile| profile.default_reasoning_effort.clone());
         // The config states the window; the cache only fills a gap it leaves.
@@ -865,16 +911,38 @@ impl Config {
             .and_then(|profile| profile.caching)
             .or(provider.caching)
             .unwrap_or_default();
-        let parts = profile
-            .and_then(|profile| profile.capabilities.as_ref())
+        let parts = model_capabilities
             .and_then(|capabilities| capabilities.parts.clone())
             .or_else(|| provider.capabilities.parts.clone());
+        let system_role = model_capabilities
+            .and_then(|capabilities| capabilities.system_role)
+            .or(provider.capabilities.system_role)
+            .unwrap_or_default();
+        // A declaration wins; the catalog only fills an echo nobody declared, and
+        // only with a shape it names. It never speaks for the system role or for
+        // strict tool schemas, which it publishes nothing about.
+        let reasoning_echo = model_reasoning
+            .and_then(|reasoning| reasoning.echo)
+            .or_else(|| provider_reasoning.and_then(|reasoning| reasoning.echo))
+            .or_else(|| {
+                self.context_windows
+                    .facts(&model.provider, &model.id)
+                    .reasoning_field
+            })
+            .unwrap_or_default();
+        let knobs = profile.map(|profile| &profile.request);
         ReasoningProfile {
             supported,
             default,
             context_window,
             caching,
             parts,
+            dialect: Dialect {
+                system_role,
+                reasoning_echo,
+                strict_tools: knobs.is_some_and(|knobs| knobs.strict_tools == Some(true)),
+            },
+            request: knobs.map(RequestKnobs::params).unwrap_or_default(),
         }
     }
 
@@ -1614,6 +1682,14 @@ pub fn load_with_report(
         }
     }
 
+    // The cache is read before the config is built because a configured knob is
+    // checked against what the catalog says about its model (ADR-0028).
+    let context_windows = sources
+        .servo_home()
+        .map(|home| ContextWindows::load(&ContextWindows::cache_path(&home)))
+        .unwrap_or_default();
+    extract::check_request_against_catalog(&settings.providers, &context_windows, origins)?;
+
     Ok((
         Config {
             model: default,
@@ -1629,10 +1705,7 @@ pub fn load_with_report(
             logging: settings.logging,
             session: settings.session,
             trust: settings.trust,
-            context_windows: sources
-                .servo_home()
-                .map(|home| ContextWindows::load(&ContextWindows::cache_path(&home)))
-                .unwrap_or_default(),
+            context_windows,
             permissions: settings.permissions,
             overridden,
             key_env_named: sources
@@ -2297,6 +2370,9 @@ fn rule_text(rule: &HostPort) -> String {
         None => host,
     }
 }
+
+#[cfg(test)]
+mod capability_tests;
 
 #[cfg(test)]
 mod tests {

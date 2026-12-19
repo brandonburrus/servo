@@ -8,19 +8,22 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    CommandLevel, HostPort, NetworkMode, NetworkPolicy, ReasoningEffort, SubmitWhileRunning,
-    TranscriptVerbosity,
+    CommandLevel, HostPort, NetworkMode, NetworkPolicy, ReasoningEcho, ReasoningEffort,
+    SubmitWhileRunning, SystemRole, TranscriptVerbosity,
 };
 
+use super::ToolChoice;
 use super::error::ConfigError;
 use super::files::{KeyPath, LayerSource, Origins};
+use super::models_dev::ContextWindows;
 use super::schema::CORE_ROOTS;
 use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
     LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol,
     PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProviderCapabilities, ProviderConfig,
-    REASONING_CAPABILITIES_HINT, RESERVED_HEADERS, ReasoningCapabilities, SandboxConfig,
-    SessionConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
+    REASONING_CAPABILITIES_HINT, RESERVED_HEADERS, ReasoningCapabilities, RequestKnobs,
+    RequestParam, ResponseFormat, SandboxConfig, SessionConfig, TelemetryConfig, TrustConfig,
+    TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -201,17 +204,142 @@ fn extract_capabilities(
     let Some(block) = value else {
         return Ok(ProviderCapabilities::default());
     };
-    let reasoning = block.get("reasoning").map(|reasoning| {
-        let efforts_path = append(path, "reasoning.efforts");
-        efforts_from(reasoning.get("efforts"), origins, &efforts_path)
-    });
-    let reasoning = match reasoning {
-        Some(Ok(efforts)) => Some(ReasoningCapabilities { efforts }),
-        Some(Err(error)) => return Err(error),
-        None => None,
+    Ok(ProviderCapabilities {
+        reasoning: reasoning_from(block.get("reasoning"), origins, path)?,
+        parts: parts_from(block.get("parts"), origins, &append(path, "parts"))?,
+        system_role: system_role_from(block.get("system_role"), origins, path)?,
+        request_params: request_params_from(block.get("request_params"), origins, path)?,
+    })
+}
+
+/// A `reasoning` block: its `efforts` and its `echo`, each only when declared, so
+/// a model that states one still inherits the other from its provider.
+fn reasoning_from(
+    value: Option<&Value>,
+    origins: &Origins,
+    path: &KeyPath,
+) -> Result<Option<ReasoningCapabilities>, ConfigError> {
+    let Some(reasoning) = value else {
+        return Ok(None);
     };
-    let parts = parts_from(block.get("parts"), origins, &append(path, "parts"))?;
-    Ok(ProviderCapabilities { reasoning, parts })
+    let efforts = match reasoning.get("efforts") {
+        None => None,
+        Some(efforts) => Some(efforts_from(
+            Some(efforts),
+            origins,
+            &append(path, "reasoning.efforts"),
+        )?),
+    };
+    let echo = echo_from(
+        reasoning.get("echo"),
+        origins,
+        &append(path, "reasoning.echo"),
+    )?;
+    Ok(Some(ReasoningCapabilities { efforts, echo }))
+}
+
+/// The tokens `capabilities.reasoning.echo` takes.
+const ECHO_TOKENS: [(&str, ReasoningEcho); 4] = [
+    ("reasoning_content", ReasoningEcho::ReasoningContent),
+    ("reasoning", ReasoningEcho::Reasoning),
+    ("reasoning_details", ReasoningEcho::ReasoningDetails),
+    ("none", ReasoningEcho::None),
+];
+
+fn echo_from(
+    value: Option<&Value>,
+    origins: &Origins,
+    path: &KeyPath,
+) -> Result<Option<ReasoningEcho>, ConfigError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let shown = join_path(path);
+    let text = value.as_str();
+    text.and_then(|text| ECHO_TOKENS.iter().find(|(token, _)| *token == text))
+        .map(|(_, echo)| Some(*echo))
+        .ok_or_else(|| {
+            let problem = match text {
+                Some(text) => format!("{shown} is `{text}`, which is not a reasoning echo"),
+                None => format!("{shown} must be a string"),
+            };
+            located(
+                origins,
+                path,
+                problem,
+                format!(
+                    "use one of: {}",
+                    ECHO_TOKENS.map(|(token, _)| token).join(", ")
+                ),
+            )
+        })
+}
+
+fn system_role_from(
+    value: Option<&Value>,
+    origins: &Origins,
+    path: &KeyPath,
+) -> Result<Option<SystemRole>, ConfigError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let path = append(path, "system_role");
+    match value.as_str() {
+        Some("system") => Ok(Some(SystemRole::System)),
+        Some("developer") => Ok(Some(SystemRole::Developer)),
+        _ => Err(located(
+            origins,
+            &path,
+            format!(
+                "{} is {}, which is not a system role",
+                join_path(&path),
+                describe(value)
+            ),
+            "use \"system\" or \"developer\"",
+        )),
+    }
+}
+
+/// The request knobs a `request_params` list declares. Absent is `None`, which is
+/// not an empty list: only a declaration can say a model accepts no knob.
+fn request_params_from(
+    value: Option<&Value>,
+    origins: &Origins,
+    path: &KeyPath,
+) -> Result<Option<BTreeSet<RequestParam>>, ConfigError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let path = append(path, "request_params");
+    let mut declared = BTreeSet::new();
+    for item in value.as_array().into_iter().flatten() {
+        let param = item.as_str().and_then(RequestParam::parse).ok_or_else(|| {
+            located(
+                origins,
+                &path,
+                format!(
+                    "{} names {}, which is not a request param",
+                    join_path(&path),
+                    describe(item)
+                ),
+                format!("use any of: {}", RequestParam::list()),
+            )
+        })?;
+        declared.insert(param);
+    }
+    Ok(Some(declared))
+}
+
+/// How a value reads in an error: its text when it is a string, else its kind.
+fn describe(value: &Value) -> String {
+    match value {
+        Value::String(text) => format!("`{text}`"),
+        Value::Null => "null".to_owned(),
+        Value::Bool(_) => "a boolean".to_owned(),
+        Value::Number(number) => format!("`{number}`"),
+        Value::Array(_) => "an array".to_owned(),
+        Value::Object(_) => "an object".to_owned(),
+    }
 }
 
 fn extract_models(
@@ -227,30 +355,49 @@ fn extract_models(
     let mut result = BTreeMap::new();
     for (id, profile) in models {
         let model_path = append(path, id);
+        // A model's own capabilities replace its provider's one by one: each of
+        // efforts, echo, parts, system role, and request params is declared or it
+        // inherits.
         let capabilities = match profile.get("capabilities") {
             None => None,
-            Some(_) => {
-                // Only a declared `efforts` overrides the provider's levels; a
-                // `reasoning` object without one still inherits them.
-                let efforts = profile
-                    .get("capabilities")
-                    .and_then(|caps| caps.get("reasoning"))
-                    .and_then(|reasoning| reasoning.get("efforts"));
-                let reasoning = match efforts {
-                    None => None,
-                    Some(efforts) => {
-                        let efforts_path = append(&model_path, "capabilities.reasoning.efforts");
-                        let efforts = efforts_from(Some(efforts), origins, &efforts_path)?;
-                        Some(ReasoningCapabilities { efforts })
-                    }
-                };
-                let parts = profile
-                    .get("capabilities")
-                    .and_then(|caps| caps.get("parts"));
-                let parts = parts_from(parts, origins, &append(&model_path, "capabilities.parts"))?;
-                Some(ModelCapabilities { reasoning, parts })
+            Some(block) => {
+                let capabilities = append(&model_path, "capabilities");
+                Some(ModelCapabilities {
+                    reasoning: reasoning_from(block.get("reasoning"), origins, &capabilities)?,
+                    parts: parts_from(
+                        block.get("parts"),
+                        origins,
+                        &append(&capabilities, "parts"),
+                    )?,
+                    system_role: system_role_from(
+                        block.get("system_role"),
+                        origins,
+                        &capabilities,
+                    )?,
+                    request_params: request_params_from(
+                        block.get("request_params"),
+                        origins,
+                        &capabilities,
+                    )?,
+                })
             }
         };
+        let request = request_from(
+            profile.get("request"),
+            origins,
+            &append(&model_path, "request"),
+            &format!("providers.{provider}.models.{id}"),
+        )?;
+        refuse_undeclared_knobs(
+            &request,
+            capabilities
+                .as_ref()
+                .and_then(|capabilities| capabilities.request_params.as_ref())
+                .or(provider_capabilities.request_params.as_ref()),
+            origins,
+            &model_path,
+            (provider, id),
+        )?;
         let default_reasoning_effort = match profile.get("default_reasoning_effort") {
             None => None,
             Some(Value::String(value)) => {
@@ -265,12 +412,14 @@ fn extract_models(
                         REASONING_CAPABILITIES_HINT,
                     )
                 })?;
+                fn declared(capabilities: &ReasoningCapabilities) -> Option<&[ReasoningEffort]> {
+                    capabilities.efforts.as_deref()
+                }
                 let supported = capabilities
                     .as_ref()
                     .and_then(|capabilities| capabilities.reasoning.as_ref())
-                    .or(provider_capabilities.reasoning.as_ref());
-                let supported = supported
-                    .map(|reasoning| reasoning.efforts.as_slice())
+                    .and_then(declared)
+                    .or_else(|| provider_capabilities.reasoning.as_ref().and_then(declared))
                     .unwrap_or(&[]);
                 if !supported.contains(&effort) {
                     let hint = if supported.is_empty() {
@@ -338,6 +487,7 @@ fn extract_models(
                 capabilities,
                 context_window,
                 caching,
+                request,
             },
         );
     }
@@ -431,6 +581,225 @@ fn parts_from(
         parts.insert(part);
     }
     Ok(Some(parts))
+}
+
+/// The typed `request` object of a model profile. The schema has already checked
+/// each knob's JSON type and refused unknown keys; this reads the values that have
+/// a form of their own, naming the key that is wrong.
+fn request_from(
+    value: Option<&Value>,
+    origins: &Origins,
+    path: &KeyPath,
+    owner: &str,
+) -> Result<RequestKnobs, ConfigError> {
+    let Some(request) = value else {
+        return Ok(RequestKnobs::default());
+    };
+    let refuse = |knob: &str, problem: String, hint: String| {
+        located(
+            origins,
+            &append(path, knob),
+            format!("{owner}.request.{knob} {problem}"),
+            hint,
+        )
+    };
+    let tool_choice = match request.get("tool_choice") {
+        None => None,
+        Some(value) => Some(value.as_str().and_then(ToolChoice::parse).ok_or_else(|| {
+            refuse(
+                "tool_choice",
+                format!("is {}, which is not a tool choice", describe(value)),
+                format!("use one of: {}", ToolChoice::TOKENS.join(", ")),
+            )
+        })?),
+    };
+    let max_completion_tokens = match request.get("max_completion_tokens") {
+        None => None,
+        Some(value) => Some(value.as_u64().filter(|tokens| *tokens > 0).ok_or_else(|| {
+            refuse(
+                "max_completion_tokens",
+                "must be a whole number above zero".to_owned(),
+                "write the most tokens a reply may use, such as 4096".to_owned(),
+            )
+        })?),
+    };
+    let seed = match request.get("seed") {
+        None => None,
+        Some(value) => Some(value.as_i64().ok_or_else(|| {
+            refuse(
+                "seed",
+                format!("is {}, where a whole number is expected", describe(value)),
+                "write the seed as a whole number such as 7; negative numbers are fine".to_owned(),
+            )
+        })?),
+    };
+    let response_format = match request.get("response_format") {
+        None => None,
+        Some(value) => Some(
+            response_format_from(value)
+                .map_err(|(problem, hint)| refuse("response_format", problem, hint))?,
+        ),
+    };
+    Ok(RequestKnobs {
+        tool_choice,
+        parallel_tool_calls: request.get("parallel_tool_calls").and_then(Value::as_bool),
+        response_format,
+        strict_tools: request.get("strict_tools").and_then(Value::as_bool),
+        max_completion_tokens,
+        seed,
+    })
+}
+
+/// The forms `response_format` is written in, as a problem and a hint when it is
+/// none of them.
+fn response_format_from(value: &Value) -> Result<ResponseFormat, (String, String)> {
+    const FORMS: &str = "use \"text\", \"json_object\", or \
+        { \"json_schema\": { \"name\": ..., \"schema\": { ... }, \"strict\": true } }";
+    let wrong = |problem: String| (problem, FORMS.to_owned());
+    match value {
+        Value::String(text) if text == "text" => Ok(ResponseFormat::Text),
+        Value::String(text) if text == "json_object" => Ok(ResponseFormat::JsonObject),
+        Value::String(text) => Err(wrong(format!(
+            "is `{text}`, which is not a response format"
+        ))),
+        Value::Object(form) => {
+            let Some(Value::Object(schema_form)) =
+                form.get("json_schema").filter(|_| form.len() == 1)
+            else {
+                return Err(wrong(
+                    "must be \"text\", \"json_object\", or an object with only `json_schema`"
+                        .to_owned(),
+                ));
+            };
+            if let Some(extra) = schema_form
+                .keys()
+                .find(|key| !matches!(key.as_str(), "name" | "schema" | "strict"))
+            {
+                return Err(wrong(format!(
+                    "sets json_schema.{extra}, which is not one of name, schema, strict"
+                )));
+            }
+            let name = schema_form
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|name| !name.trim().is_empty())
+                .ok_or_else(|| wrong("needs json_schema.name, a non-empty string".to_owned()))?;
+            let schema = schema_form
+                .get("schema")
+                .and_then(Value::as_object)
+                .ok_or_else(|| {
+                    wrong("needs json_schema.schema, a JSON schema object".to_owned())
+                })?;
+            let strict = match schema_form.get("strict") {
+                None => None,
+                Some(Value::Bool(strict)) => Some(*strict),
+                Some(_) => {
+                    return Err(wrong("sets json_schema.strict to a non-boolean".to_owned()));
+                }
+            };
+            Ok(ResponseFormat::JsonSchema {
+                name: name.to_owned(),
+                schema: schema.clone(),
+                strict,
+            })
+        }
+        other => Err(wrong(format!(
+            "is {}, which is not a response format",
+            describe(other)
+        ))),
+    }
+}
+
+/// Refuse a configured knob the model's declared `request_params` leaves out.
+///
+/// Nothing declared means nothing is refused here: an undeclared capability is
+/// sent, as an undeclared `parts` is (ADR-0028).
+fn refuse_undeclared_knobs(
+    request: &RequestKnobs,
+    declared: Option<&BTreeSet<RequestParam>>,
+    origins: &Origins,
+    model_path: &KeyPath,
+    (provider, id): (&str, &str),
+) -> Result<(), ConfigError> {
+    let Some(declared) = declared else {
+        return Ok(());
+    };
+    match request
+        .configured()
+        .into_iter()
+        .find(|knob| !declared.contains(knob))
+    {
+        None => Ok(()),
+        Some(knob) => {
+            let token = knob.as_str();
+            let model = format!("providers.{provider}.models.{id}");
+            Err(located(
+                origins,
+                &append(model_path, &format!("request.{token}")),
+                format!(
+                    "{model}.request.{token} is set, but {provider}/{id} does not declare \
+                     `{token}` in capabilities.request_params"
+                ),
+                format!(
+                    "add `{token}` to {model}.capabilities.request_params (a model's list \
+                     replaces its provider's, so keep the others), or remove \
+                     {model}.request.{token}"
+                ),
+            ))
+        }
+    }
+}
+
+/// Refuse a configured knob the models.dev catalog says the model cannot take:
+/// the tool knobs for a model without tool calling, `response_format` for one
+/// without structured output.
+///
+/// A fact the catalog does not state refuses nothing, and a knob the model's
+/// `request_params` names is the person overriding the catalog, which they may.
+pub(super) fn check_request_against_catalog(
+    providers: &BTreeMap<String, ProviderConfig>,
+    catalog: &ContextWindows,
+    origins: &Origins,
+) -> Result<(), ConfigError> {
+    for (provider_name, provider) in providers {
+        for (id, profile) in &provider.models {
+            let facts = catalog.facts(provider_name, id);
+            let declared = profile
+                .capabilities
+                .as_ref()
+                .and_then(|capabilities| capabilities.request_params.as_ref())
+                .or(provider.capabilities.request_params.as_ref());
+            for knob in profile.request.configured() {
+                let lacks = if knob.needs_tool_calling() {
+                    (facts.tool_call == Some(false)).then_some("tool calling")
+                } else if knob == RequestParam::ResponseFormat {
+                    (facts.structured_output == Some(false)).then_some("structured output")
+                } else {
+                    None
+                };
+                let Some(lacks) = lacks.filter(|_| declared.is_none_or(|set| !set.contains(&knob)))
+                else {
+                    continue;
+                };
+                let token = knob.as_str();
+                let model = format!("providers.{provider_name}.models.{id}");
+                return Err(located(
+                    origins,
+                    &key(&format!("{model}.request.{token}")),
+                    format!(
+                        "{model}.request.{token} is set, but the models.dev catalog lists \
+                         {provider_name}/{id} without {lacks}"
+                    ),
+                    format!(
+                        "remove {model}.request.{token}, or declare `{token}` in \
+                         {model}.capabilities.request_params to say this model takes it \
+                         despite the catalog"
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn append(path: &KeyPath, suffix: &str) -> KeyPath {

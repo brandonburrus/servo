@@ -972,6 +972,39 @@ mod tests {
         assert!(seeded.replay(seq).expect("the record replays").verified());
     }
 
+    /// The knobs a model's profile sends ride `params`, which the record keeps, so
+    /// a request with a seed and a non-default dialect verifies without the config
+    /// or the catalog that produced them.
+    #[test]
+    fn a_request_recorded_with_request_knobs_and_a_dialect_replays_and_verifies() {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "list the tree");
+        let knobs = serde_json::json!({"seed": 7, "tool_choice": "required"});
+        let seq = seeded.record(Recipe {
+            params: knobs.as_object().cloned().expect("an object"),
+            dialect: servo_agent_sdk::Dialect {
+                system_role: servo_agent_sdk::SystemRole::Developer,
+                reasoning_echo: servo_agent_sdk::ReasoningEcho::ReasoningDetails,
+                strict_tools: true,
+            },
+            ..Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"])
+        });
+
+        let recorded = seeded.store.committed(&seeded.id).expect("the log reads");
+        let (params, dialect) = recorded
+            .iter()
+            .find_map(|event| match &event.payload {
+                EventPayload::ModelRequest {
+                    params, dialect, ..
+                } => Some((params.clone(), *dialect)),
+                _ => None,
+            })
+            .expect("a request was recorded");
+        assert_eq!(Value::Object(params), knobs);
+        assert!(dialect.strict_tools && !dialect.is_default());
+        assert!(seeded.replay(seq).expect("the record replays").verified());
+    }
+
     #[test]
     fn a_request_recorded_with_markers_replays_with_them() {
         let seeded = Seeded::new();

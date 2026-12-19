@@ -19,10 +19,10 @@ use servo_agent_sdk::{
     RegisteredHook, ReloadReport, Result, SandboxPosture, SlashCommand,
 };
 use servo_agent_sdk::{
-    BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, Dialect, EventPayload, FinishReason,
-    HookPoint, Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, ReapOutcome,
-    ReasoningEffort, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, StoppedBy, ToolCall,
-    ToolCallDelta, ToolDefinition, TurnId, TurnReason, Usage,
+    BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint,
+    Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, ReapOutcome, ReasoningEffort,
+    ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, StoppedBy, ToolCall, ToolCallDelta,
+    ToolDefinition, TurnId, TurnReason, Usage,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -2342,6 +2342,19 @@ impl Session {
         }
     }
 
+    /// The provider knobs a round sends: the session's own, filled in with the
+    /// model's configured request knobs.
+    ///
+    /// A key the session already set stands, so a knob never replaces `stream` or a
+    /// value a caller chose. The knobs sit in `params`, which the encoder already
+    /// lets win over the endpoint's `extra_body`, and `model.request` records them,
+    /// so a replay needs no config.
+    fn request_params(&self) -> serde_json::Map<String, serde_json::Value> {
+        let mut params = self.settings.reasoning.request.clone();
+        params.extend(self.settings.params.clone());
+        params
+    }
+
     /// One model round: encode, send with retries, and fold the stream back into
     /// a reply. The events it commits are the whole record of the attempt.
     async fn round(&self, turn_id: &TurnId, cancel: &CancellationToken) -> Round {
@@ -2354,11 +2367,11 @@ impl Session {
             } else {
                 ToolDefinition::bash()
             },
-            params: self.settings.params.clone(),
+            params: self.request_params(),
             reasoning_effort: self.effective_effort().cloned(),
             cache_markers: self.settings.reasoning.caching == CacheMode::Markers,
             media: servo_agent_sdk::Media::default(),
-            dialect: Dialect::default(),
+            dialect: self.settings.reasoning.dialect,
         };
         // The ids the request cites are the session's, not the request's: they name
         // the transcript the round was built from, so a hook that changes what is
@@ -5318,6 +5331,198 @@ mod tests {
             assert!(!provider.asked()[0].cache_markers, "{mode:?}");
             assert_eq!(recorded_markers(&keeps), [false], "{mode:?}");
         }
+    }
+
+    /// A profile that speaks the developer role and sends a seed and a response
+    /// format, as the config resolves one for such a model.
+    fn developer_profile() -> crate::config::ReasoningProfile {
+        let mut profile = crate::config::ReasoningProfile::default();
+        profile.dialect.system_role = servo_agent_sdk::SystemRole::Developer;
+        profile.dialect.reasoning_echo = servo_agent_sdk::ReasoningEcho::ReasoningDetails;
+        profile.dialect.strict_tools = true;
+        profile.request = serde_json::json!({
+            "seed": 7,
+            "response_format": {"type": "json_object"}
+        })
+        .as_object()
+        .cloned()
+        .expect("an object");
+        profile
+    }
+
+    fn recorded_requests(keeps: &Keeps) -> Vec<servo_agent_sdk::EventPayload> {
+        committed_of(keeps, on_request)
+    }
+
+    /// The dialect and the knobs a model's profile resolves ride the request, and
+    /// the record keeps both, so a replay builds the same bytes without the config.
+    #[tokio::test]
+    async fn a_round_sends_the_profiles_dialect_and_knobs_and_the_record_keeps_them() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.reasoning = developer_profile();
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let asked = &provider.asked()[0];
+        assert_eq!(asked.dialect, developer_profile().dialect);
+        assert_eq!(asked.params["seed"], 7);
+        assert_eq!(asked.params["response_format"]["type"], "json_object");
+        let [
+            servo_agent_sdk::EventPayload::ModelRequest {
+                dialect, params, ..
+            },
+        ] = &recorded_requests(&keeps)[..]
+        else {
+            panic!("one request was recorded");
+        };
+        assert_eq!(*dialect, developer_profile().dialect);
+        assert_eq!(params["seed"], 7);
+    }
+
+    #[tokio::test]
+    async fn a_model_with_no_capabilities_sends_the_default_dialect_and_no_extra_params() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.params = serde_json::json!({"stream": true})
+            .as_object()
+            .cloned()
+            .expect("an object");
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let asked = &provider.asked()[0];
+        assert!(asked.dialect.is_default());
+        assert_eq!(
+            serde_json::Value::Object(asked.params.clone()),
+            serde_json::json!({"stream": true})
+        );
+    }
+
+    /// A key the session already set is the session's: a knob fills a gap and never
+    /// replaces `stream` or anything else a caller chose.
+    #[tokio::test]
+    async fn a_knob_never_replaces_a_param_the_session_already_set() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.params = serde_json::json!({"seed": 1, "stream": true})
+            .as_object()
+            .cloned()
+            .expect("an object");
+        set.reasoning = developer_profile();
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let params = &provider.asked()[0].params;
+        assert_eq!(params["seed"], 1, "the session's own value stands");
+        assert_eq!(params["stream"], true);
+        assert_eq!(
+            params["response_format"]["type"], "json_object",
+            "the gap is filled"
+        );
+    }
+
+    /// Both resolvers hand a session a whole profile, so a switch and a reload each
+    /// replace the dialect and the knobs together with the rest of it.
+    #[derive(Debug)]
+    struct DialectModels(Arc<Plays>);
+
+    impl super::Providers for DialectModels {
+        fn resolve(
+            &self,
+            spec: &str,
+        ) -> super::Result<(
+            Arc<dyn Provider>,
+            super::ModelChoice,
+            crate::config::ReasoningProfile,
+        )> {
+            let (provider, model) = spec.split_once('/').expect("provider/model");
+            let profile = match spec {
+                "dev/model" => developer_profile(),
+                _ => crate::config::ReasoningProfile::default(),
+            };
+            let served: Arc<dyn Provider> = self.0.clone();
+            Ok((
+                served,
+                super::ModelChoice {
+                    provider: provider.to_owned(),
+                    model: model.to_owned(),
+                    api: "chat_completions".to_owned(),
+                },
+                profile,
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_model_switch_takes_the_new_models_dialect_and_knobs_and_drops_the_old_ones() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            saying("one", FinishReason::STOP),
+            saying("two", FinishReason::STOP),
+        ]);
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(DialectModels(provider.clone())));
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+
+        session.set_model("dev/model").expect("the switch resolves");
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        session
+            .set_model("plain/model")
+            .expect("the switch resolves");
+        session
+            .send("second", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let asked = provider.asked();
+        assert_eq!(asked[0].dialect, developer_profile().dialect);
+        assert_eq!(asked[0].params["seed"], 7);
+        assert!(asked[1].dialect.is_default(), "the old dialect is gone");
+        assert!(
+            !asked[1].params.contains_key("seed"),
+            "and so are its knobs"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reload_takes_the_reloaded_models_dialect_and_knobs() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let mut session = reloading_to(cwd.path(), &keeps, developer_profile(), provider.clone());
+
+        session.reload().await.expect("the reload succeeds");
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let asked = &provider.asked()[0];
+        assert_eq!(asked.dialect, developer_profile().dialect);
+        assert_eq!(asked.params["seed"], 7);
     }
 
     /// What is recorded is what was sent: a `model.request` hook that turns the

@@ -65,6 +65,9 @@ pub(super) enum Node {
     Bool,
     /// An array of strings.
     Strings,
+    /// Any JSON value. The extractor owns the check, for a key whose valid forms
+    /// (a string or an object, a number of either sign) the shape cannot say.
+    Any,
     /// An object with exactly these keys.
     Object(&'static [(&'static str, Node)]),
     /// An object with any keys; these ones, when present, must match.
@@ -73,6 +76,29 @@ pub(super) enum Node {
     Map(&'static Node),
 }
 
+/// The `capabilities` block, which a provider and a model each take.
+const CAPABILITIES: Node = Node::Object(&[
+    (
+        "reasoning",
+        // Any, so a boolean or a misspelled token gets the extractor's hint naming
+        // the four echo shapes rather than only "a string".
+        Node::Object(&[("efforts", Node::Strings), ("echo", Node::Any)]),
+    ),
+    ("parts", Node::Strings),
+    ("system_role", Node::String),
+    ("request_params", Node::Strings),
+]);
+
+/// The typed request knobs a model profile sends. Only a model has them.
+const REQUEST: Node = Node::Object(&[
+    ("tool_choice", Node::String),
+    ("parallel_tool_calls", Node::Bool),
+    ("response_format", Node::Any),
+    ("strict_tools", Node::Bool),
+    ("max_completion_tokens", Node::Integer),
+    ("seed", Node::Any),
+]);
+
 static PROVIDER: Node = Node::Object(&[
     ("api", Node::String),
     ("base_url", Node::String),
@@ -80,24 +106,13 @@ static PROVIDER: Node = Node::Object(&[
     ("api_key_secret", Node::String),
     ("extra_body", Node::OpenObject(&[])),
     ("headers", Node::Map(&Node::String)),
-    (
-        "capabilities",
-        Node::Object(&[
-            ("reasoning", Node::Object(&[("efforts", Node::Strings)])),
-            ("parts", Node::Strings),
-        ]),
-    ),
+    ("capabilities", CAPABILITIES),
     ("caching", Node::Object(&[("mode", Node::String)])),
     (
         "models",
         Node::Map(&Node::Object(&[
-            (
-                "capabilities",
-                Node::Object(&[
-                    ("reasoning", Node::Object(&[("efforts", Node::Strings)])),
-                    ("parts", Node::Strings),
-                ]),
-            ),
+            ("capabilities", CAPABILITIES),
+            ("request", REQUEST),
             ("default_reasoning_effort", Node::String),
             ("context_window", Node::Integer),
             ("caching", Node::Object(&[("mode", Node::String)])),
@@ -237,7 +252,7 @@ fn locate_in(
             None => return Ok(()),
         },
         Node::Map(inner) => inner,
-        Node::String | Node::Integer | Node::Bool | Node::Strings => {
+        Node::String | Node::Integer | Node::Bool | Node::Strings | Node::Any => {
             return Err(not_a_key(&key[..=depth], &[]));
         }
     };
@@ -422,6 +437,7 @@ fn check_project_security(
                                 if let Some(profile) = profile.as_object() {
                                     for key in [
                                         "capabilities",
+                                        "request",
                                         "default_reasoning_effort",
                                         "context_window",
                                         "caching",
@@ -601,6 +617,7 @@ fn walk(
     source: &std::path::Path,
 ) -> Result<(), ConfigError> {
     match node {
+        Node::Any => Ok(()),
         Node::String => expect(value, path, source, "a string", Value::is_string),
         Node::Bool => expect(value, path, source, "true or false", Value::is_boolean),
         Node::Integer => expect(value, path, source, "a whole number", |value| {
@@ -799,11 +816,14 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              such as \"32GiB\", \"10MB\", or \"100KiB\", and other session settings are planned \
              for F101 / S342",
         ),
+        "providers" if segments.contains(&"capabilities") && last == "roles" => Some(
+            "`roles` is not a capability: model roles are chosen with `model.default`, \
+             `model.summarizer`, and `model.decision` (ADR-0011), not declared per endpoint",
+        ),
         "providers" if segments.contains(&"capabilities") => Some(
-            "provider/model capabilities beyond reasoning efforts and parts are planned for \
-             F112 / S421 / S424 / S425: roles, request params, and reasoning echo; this build \
-             reads only explicitly declared capabilities.reasoning.efforts and \
-             capabilities.parts and never sniffs the endpoint",
+            "capabilities reads `reasoning.efforts`, `reasoning.echo`, `parts`, `system_role`, \
+             and `request_params`, declared per provider or per model; the endpoint is never \
+             probed for a capability",
         ),
         "providers" if last == "credential" => Some(
             "credential references are planned for F13 / S362; use api_key_env or \
@@ -819,9 +839,10 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         ),
         "providers" if segments.contains(&"models") => Some(
             "a model profile reads `default_reasoning_effort` (F87), `context_window` (F10), \
-             `capabilities.reasoning.efforts` (F87), and `caching.mode` (F102); explicit \
-             pricing is planned for F12 / S31 and overrides models.dev inference \
-             (F118 / S447)",
+             `capabilities`, `caching.mode` (F102), and `request` (F112: tool_choice, \
+             parallel_tool_calls, response_format, strict_tools, max_completion_tokens, \
+             seed); explicit pricing is planned for F12 / S31 and overrides models.dev \
+             inference (F118 / S447)",
         ),
         _ if last == "pricing" => Some(
             "explicit pricing, with cache rates, is planned for F12 / S31; models.dev \
@@ -990,11 +1011,15 @@ mod tests {
         }))
         .expect("F87 reasoning keys are accepted in user config");
 
-        let error = user(json!({
-            "providers": {"openai": {"capabilities": {"reasoning": {"echo": true}}}}
+        user(json!({
+            "providers": {
+                "openai": {
+                    "capabilities": {"reasoning": {"echo": "reasoning_details"}},
+                    "models": {"gpt-5": {"capabilities": {"reasoning": {"echo": "none"}}}}
+                }
+            }
         }))
-        .expect_err("other capability keys stay deferred");
-        assert!(error.hint().contains("F112"), "{}", error.hint());
+        .expect("echo is a reasoning capability beside efforts");
 
         let error = check(json!({
             "providers": {"openai": {"capabilities": {"reasoning": {"efforts": ["low"]}}}}
@@ -1048,9 +1073,161 @@ mod tests {
         let error = user(json!({
             "providers": {"openai": {"capabilities": {"roles": ["default"]}}}
         }))
-        .expect_err("roles stay deferred");
-        assert!(error.hint().contains("F112"), "{}", error.hint());
-        assert!(!error.hint().contains("parts,"), "{}", error.hint());
+        .expect_err("roles are not a capability");
+        for named in ["model.default", "model.summarizer", "model.decision"] {
+            assert!(error.hint().contains(named), "{}", error.hint());
+        }
+        assert!(!error.hint().contains("F112"), "{}", error.hint());
+    }
+
+    #[test]
+    fn a_capability_key_this_build_does_not_read_lists_the_ones_it_does() {
+        let error = user(json!({
+            "providers": {"openai": {"capabilities": {"temperature": true}}}
+        }))
+        .expect_err("not a capability");
+        for read in [
+            "reasoning.efforts",
+            "reasoning.echo",
+            "parts",
+            "system_role",
+            "request_params",
+        ] {
+            assert!(error.hint().contains(read), "{}", error.hint());
+        }
+        assert!(!error.hint().contains("F112"), "{}", error.hint());
+    }
+
+    fn every_capability() -> Value {
+        json!({
+            "system_role": "developer",
+            "request_params": ["tool_choice", "seed"],
+            "reasoning": {"efforts": ["low"], "echo": "reasoning"},
+            "parts": ["text", "audio"]
+        })
+    }
+
+    fn every_request_knob() -> Value {
+        json!({
+            "tool_choice": "required",
+            "parallel_tool_calls": false,
+            "response_format": {"json_schema": {"name": "answer", "schema": {"type": "object"}}},
+            "strict_tools": true,
+            "max_completion_tokens": 4096,
+            "seed": -7
+        })
+    }
+
+    #[test]
+    fn the_new_capability_keys_and_the_model_request_object_are_read_from_user_config() {
+        user(json!({
+            "providers": {"openai": {
+                "capabilities": every_capability(),
+                "models": {"gpt-5": {
+                    "capabilities": every_capability(),
+                    "request": every_request_knob()
+                }}
+            }}
+        }))
+        .expect("every key of the F112 surface is accepted in user config");
+
+        user(json!({
+            "providers": {"openai": {"models": {"gpt-5": {
+                "request": {"response_format": "json_object", "seed": 0}
+            }}}}
+        }))
+        .expect("the string form of response_format and a zero seed");
+    }
+
+    #[test]
+    fn a_project_file_may_set_none_of_the_capability_or_request_keys() {
+        for (config, key) in [
+            (
+                json!({"providers": {"openai": {"capabilities": {"system_role": "developer"}}}}),
+                "providers.openai.capabilities",
+            ),
+            (
+                json!({"providers": {"openai": {"capabilities": {"request_params": []}}}}),
+                "providers.openai.capabilities",
+            ),
+            (
+                json!({"providers": {"openai": {"capabilities": {"reasoning": {"echo": "none"}}}}}),
+                "providers.openai.capabilities",
+            ),
+            (
+                json!({"providers": {"openai": {"models": {"gpt-5": {"capabilities": {"system_role": "developer"}}}}}}),
+                "providers.openai.models.gpt-5.capabilities",
+            ),
+            (
+                json!({"providers": {"openai": {"models": {"gpt-5": {"request": {"seed": 1}}}}}}),
+                "providers.openai.models.gpt-5.request",
+            ),
+        ] {
+            let error = check(config).expect_err("user-only");
+            assert_eq!(
+                error.problem(),
+                format!("sets {key}, which only user config may set"),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_request_key_this_build_does_not_read_lists_the_six_it_does() {
+        let error = user(json!({
+            "providers": {"openai": {"models": {"gpt-5": {"request": {"temperature": 0.2}}}}}
+        }))
+        .expect_err("not a request knob");
+        assert_eq!(
+            error.problem(),
+            "sets providers.openai.models.gpt-5.request.temperature, which this build does not read"
+        );
+        for knob in [
+            "tool_choice",
+            "parallel_tool_calls",
+            "response_format",
+            "strict_tools",
+            "max_completion_tokens",
+            "seed",
+        ] {
+            assert!(error.hint().contains(knob), "{}", error.hint());
+        }
+    }
+
+    #[test]
+    fn request_is_a_model_key_and_not_a_provider_key() {
+        let error = user(json!({
+            "providers": {"openai": {"request": {"seed": 1}}}
+        }))
+        .expect_err("per model only");
+        assert_eq!(
+            error.problem(),
+            "sets providers.openai.request, which this build does not read"
+        );
+    }
+
+    #[test]
+    fn a_request_knob_of_the_wrong_json_type_is_refused_with_its_path() {
+        for (knob, value, expected) in [
+            ("tool_choice", json!(5), "a string"),
+            ("parallel_tool_calls", json!("yes"), "true or false"),
+            ("strict_tools", json!(1), "true or false"),
+            ("max_completion_tokens", json!(-3), "a whole number"),
+            ("max_completion_tokens", json!("lots"), "a whole number"),
+        ] {
+            let error = user(json!({
+                "providers": {"openai": {"models": {"gpt-5": {"request": {knob: value}}}}}
+            }))
+            .expect_err(knob);
+            assert!(
+                error
+                    .problem()
+                    .contains(&format!("providers.openai.models.gpt-5.request.{knob}")),
+                "{}",
+                error.problem()
+            );
+            assert!(error.problem().contains(expected), "{}", error.problem());
+        }
     }
 
     #[test]
