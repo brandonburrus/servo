@@ -234,10 +234,17 @@ The setting arrives with background jobs (`F33`).
   `tui.submit_while_running`, while those host-owned keys require the TUI plugin. Likewise, the `sandbox` block is shared: the host owns `mode` and `network` (narrowable by a project), while the `sandbox` plugin reads only `disabled` and `hook_timeout_s`, and unknown keys are shape errors.
 - **Dedicated user files.** Two surfaces do not live in `config.json`:
   - Keybinds live in `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json` when
-    `SERVO_HOME` is set), delivered under `F93`/`S299`. There is no `keybinds`
-    config key and no project-level keybind file. The terminal surface reads the
-    file once at startup, before the startup question, and does not reload it; a
-    missing file, or no home directory, is the defaults and says nothing. The
+    `SERVO_HOME` is set), delivered under `F93`/`S299` and `S412`. There is no
+    `keybinds` config key and no project-level keybind file. The terminal surface
+    reads the file at startup, before the startup question, and does not watch it,
+    so a hand edit applies at the next start; a missing file, or no home directory,
+    is the defaults and says nothing. The `/keybinds` screen is the in-surface
+    editor: it writes the file with a jsonc-parser CST edit, so comments, other
+    entries, their order, a byte-order mark, and the file's permissions survive,
+    an action put back on its defaults loses its entry, a heading left empty is
+    removed, and the file and its directory are created when missing. It refuses a
+    file that is not valid JSONC without touching it, and what it writes applies
+    to the running surface at once. The
     shape is context (`prompt`, `transcript`, `completion`, `picker`, `approval`),
     then action id, then a key string or an array of them:
     `{ "prompt": { "newline": ["shift+enter", "alt+j"] } }`. An entry replaces that
@@ -519,7 +526,8 @@ Future domains, owned by existing roadmap slices, are:
 - **TUI** (`F76`/`F114`/`F117`): theme files in
   `~/.servo/themes/<theme_name>.json` selected by stem, `tui.transcript_verbosity`,
   and `tui.components.titleline`/`statusline` segments; the dedicated
-  `~/.servo/keybinds.json` already ships (`F93`/`S299`). `tui.submit_while_running`
+  `~/.servo/keybinds.json` already ships (`F93`/`S299`, with the `/keybinds`
+  screen that writes it, `S412`). `tui.submit_while_running`
   (`F92`) is user-only session behavior.
 - **Writes:** config writers preserve JSONC and target user config, with one
   exception: the plugin settings writer (`servo_agent_core::edit_plugin_setting`, or

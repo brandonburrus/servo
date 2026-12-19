@@ -802,6 +802,112 @@ fn a_keybinds_file_that_cannot_be_read_leaves_the_default_keys() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// The whole journey of the screen that lists the keys: open it, narrow it by what
+/// a person types, give a row a new key, close it, and use the key in the same
+/// session; then start again and find the file still says so.
+#[test]
+fn the_keybinds_screen_moves_a_key_for_this_session_and_the_next() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("both lines arrived")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/keybinds\r");
+    surface.wait_for("Search by key, action, or context");
+    surface.wait_for("Enter Rebind");
+    surface.type_at("new line");
+    surface.wait_for("1 of ");
+    assert!(
+        !surface.screen.text().contains("Cursor left"),
+        "typing narrowed the list:\n{}",
+        surface.screen.text()
+    );
+
+    surface.type_at("\r");
+    surface.wait_for("Press the new key for New line, replacing Shift+Enter");
+    // Alt+J reaches a terminal that cannot report modifiers as an escape and a J.
+    surface.type_at("\u{1b}j");
+    surface.wait_for(&format!("New line is now {}+J", alt()));
+    let kept = std::fs::read_to_string(scratch.path().join(".servo/keybinds.json"))
+        .expect("the change is written as it is made");
+    assert!(kept.contains("alt+j"), "{kept}");
+
+    surface.type_at("\u{1b}");
+    surface.wait_for(&format!("{}+J Newline", alt()));
+    assert!(
+        !surface.screen.text().contains("Search by key"),
+        "the screen is closed:\n{}",
+        surface.screen.text()
+    );
+
+    // The key works now, in the session that moved it.
+    surface.type_at("first\u{1b}jsecond\r");
+    surface.wait_for("both lines arrived");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    assert_eq!(
+        last_message(&mock.requests()[0]),
+        ("user".to_owned(), "first\nsecond".to_owned())
+    );
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    // And a new session starts from the file.
+    let again = Mock::start(Vec::new());
+    let mut next = Surface::start(scratch.path(), &again);
+    next.wait_for(&format!("{}+J Newline", alt()));
+    next.type_at("\u{3}");
+    assert_eq!(next.wait_for_exit(), 0);
+}
+
+/// A key another action runs is asked about before it moves: Esc keeps it where it
+/// was and writes nothing, Enter moves it and the new owner answers to it at once.
+#[test]
+fn the_keybinds_screen_asks_before_it_takes_a_key_from_another_action() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("moved")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    let file = scratch.path().join(".servo/keybinds.json");
+
+    surface.type_at("/keybinds cursor left\r");
+    surface.wait_for("Search cursor left");
+    surface.type_at("\r");
+    surface.wait_for("Press the new key for Cursor left");
+    // Ctrl+B pages the transcript up until something else takes it.
+    surface.type_at("\u{2}");
+    surface.wait_for("Ctrl+B already runs Page up");
+    surface.wait_for("Page up keeps PageUp");
+    surface.wait_for("Enter Move");
+    surface.type_at("\u{1b}");
+    surface.wait_for("Page up keeps Ctrl+B");
+    assert!(!file.exists(), "keeping it writes nothing");
+
+    surface.type_at("\r");
+    surface.wait_for("Press the new key for Cursor left");
+    surface.type_at("\u{2}");
+    surface.wait_for("Ctrl+B already runs Page up");
+    surface.type_at("\r");
+    surface.wait_for("Cursor left is now Ctrl+B, and Page up no longer runs on it");
+    let kept = std::fs::read_to_string(&file).expect("the move is written");
+    assert!(
+        kept.contains("cursor_left") && kept.contains("page_up"),
+        "{kept}"
+    );
+
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
+    // Ctrl+B moves the cursor now: the X lands between the two letters.
+    surface.type_at("ab\u{2}X\r");
+    surface.wait_for("moved");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    assert_eq!(
+        last_message(&mock.requests()[0]),
+        ("user".to_owned(), "aXb".to_owned())
+    );
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// A reply that asks for one command.
 fn running(command: &str) -> Reply {
     Reply {

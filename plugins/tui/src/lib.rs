@@ -15,6 +15,7 @@ mod frontend;
 mod highlight;
 mod history;
 mod input;
+mod keybinds;
 mod keymap;
 mod keymap_file;
 mod list;

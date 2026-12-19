@@ -106,6 +106,8 @@ pub(crate) struct View<'a> {
     pub(crate) alternate_held: bool,
     /// The keys the status row and a picker's edge teach.
     pub(crate) keys: &'a Keymap,
+    /// The `/keybinds` screen, when it is over the surface.
+    pub(crate) keybinds: Option<&'a crate::keybinds::Editor>,
     /// How long the turn in flight has run, which is the time the model has been
     /// working on the line the reader is waiting on.
     ///
@@ -174,6 +176,7 @@ impl<'a> From<&'a App> for View<'a> {
             enhanced_keys: crate::terminal::enhanced_keys(),
             alternate_held: app.alternate_held(),
             keys: &app.keymap,
+            keybinds: app.keybinds.as_ref(),
             turn_ms: app.turn_ms,
             commands: app.commands,
             menu: app.list(),
@@ -346,7 +349,13 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     if asking {
         draw_startup(frame, layout[5], view, rows);
     } else {
-        draw_prompt(frame, layout[5], view, rows, view.picker.is_none());
+        draw_prompt(
+            frame,
+            layout[5],
+            view,
+            rows,
+            view.picker.is_none() && view.keybinds.is_none(),
+        );
     }
     draw_status(frame, layout[7], view);
     // Last, so a box can never be painted over: a command's box is over the
@@ -354,6 +363,19 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     // status line whether or not a command is asking something.
     if let Some(open) = view.picker {
         crate::picker::draw(frame, layout[1], open, view.palette, view.keys);
+    }
+    // The `/keybinds` screen takes the whole band between the title and the status
+    // row, field and all: it is a screen of its own and not a box on the transcript.
+    if let Some(editor) = view.keybinds {
+        let band = Rect {
+            x: area.x,
+            y: layout[1].y,
+            width: area.width,
+            height: layout[6].y.saturating_sub(layout[1].y),
+        };
+        if let Some(caret) = crate::keybinds::draw(frame, band, editor, view.palette) {
+            frame.set_cursor_position(caret);
+        }
     }
     settled
 }
@@ -634,6 +656,24 @@ struct Hint {
 /// key that leaves: `Esc` out of a list, and the field's own last word.
 fn control_hints(view: &View<'_>) -> Vec<Hint> {
     let keys = view.keys;
+    // The screen that lists the keys has its own, which are not bindings.
+    if let Some(editor) = view.keybinds {
+        let piece = |keys: &[&str], verb: &'static str| Hint {
+            keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
+            verb,
+        };
+        return match editor.mode() {
+            crate::keybinds::Mode::Browse => vec![
+                piece(&["Enter"], "Rebind"),
+                piece(&["Ctrl", "R"], "Reset"),
+                piece(&["Esc"], "Close"),
+            ],
+            crate::keybinds::Mode::Capture(_) => vec![piece(&["Esc"], "Cancel")],
+            crate::keybinds::Mode::Confirm { .. } => {
+                vec![piece(&["Enter"], "Move"), piece(&["Esc"], "Keep")]
+            }
+        };
+    }
     let hint = |action: KeyAction, verb: &'static str| {
         keys.first(action).map(|key| Hint {
             keys: key.caps(),
@@ -3424,6 +3464,7 @@ mod tests {
             enhanced_keys: true,
             alternate_held: false,
             keys: Keymap::standard(),
+            keybinds: None,
             turn_ms: None,
             commands: CommandLevel::Command,
             menu: None,
@@ -7779,5 +7820,176 @@ mod tests {
         let row = drawn.lines().last().unwrap_or_default();
         assert!(row.contains("Ctrl+N/Ctrl+P Move"), "{row}");
         assert!(!row.contains("j+k"), "{row}");
+    }
+
+    fn screen(filter: &str, height: u16) -> crate::keybinds::Editor {
+        crate::keybinds::Editor::open(std::sync::Arc::new(Keymap::default()), None, filter, height)
+    }
+
+    /// The `/keybinds` screen is the whole band between the title and the status
+    /// row: the field and the transcript under it are not drawn, and the status
+    /// row teaches the screen's own keys.
+    #[test]
+    fn the_keybinds_screen_takes_the_band_and_the_status_row_teaches_its_keys() {
+        let blocks = vec![turn("run the tests")];
+        let status = Status::Idle;
+        let editor = screen("", 24);
+        let view = View {
+            keybinds: Some(&editor),
+            ..view(&blocks, &status)
+        };
+        let drawn = drawn_at(&view, 80, 24);
+        let rows: Vec<&str> = drawn.lines().collect();
+        assert!(
+            rows[1].starts_with('╭') && rows[1].contains("Keybinds"),
+            "{drawn}"
+        );
+        assert!(
+            drawn.contains("Search by key, action, or context"),
+            "{drawn}"
+        );
+        assert!(
+            drawn.contains("Shift+Enter") && drawn.contains("prompt"),
+            "{drawn}"
+        );
+        assert!(drawn.contains("Fixed"), "the fixed rows say so: {drawn}");
+        assert!(
+            !drawn.contains("run the tests"),
+            "the transcript is covered: {drawn}"
+        );
+        let status_row = rows.last().copied().unwrap_or_default();
+        for taught in ["Enter Rebind", "Ctrl+R Reset", "Esc Close"] {
+            assert!(status_row.contains(taught), "{taught}: {status_row}");
+        }
+        assert!(
+            !status_row.contains("Newline"),
+            "the field's keys step back: {status_row}"
+        );
+        assert!(
+            rows[rows.len() - 3].starts_with('╰'),
+            "the box ends above the blank row: {drawn}"
+        );
+    }
+
+    #[test]
+    fn a_narrowed_screen_lists_only_what_matches_and_counts_it() {
+        let blocks = Vec::new();
+        let status = Status::Idle;
+        let editor = screen("scroll", 24);
+        let narrowed = View {
+            keybinds: Some(&editor),
+            ..view(&blocks, &status)
+        };
+        let drawn = drawn_at(&narrowed, 80, 24);
+        assert!(drawn.contains("Search scroll"), "{drawn}");
+        assert!(
+            drawn.contains(&format!("4 of {}", crate::keymap::DEFS.len())),
+            "the count: {drawn}"
+        );
+        assert!(drawn.contains("Scroll half page up"), "{drawn}");
+        assert!(!drawn.contains("New line"), "{drawn}");
+
+        let nothing = screen("zzz", 24);
+        let view = View {
+            keybinds: Some(&nothing),
+            ..view(&blocks, &status)
+        };
+        assert!(drawn_at(&view, 80, 24).contains("No binding matches that"));
+    }
+
+    #[test]
+    fn a_long_list_names_the_window_it_is_showing() {
+        let blocks = Vec::new();
+        let status = Status::Idle;
+        let editor = screen("", 14);
+        let view = View {
+            keybinds: Some(&editor),
+            ..view(&blocks, &status)
+        };
+        let drawn = drawn_at(&view, 80, 14);
+        assert!(
+            drawn.contains(&format!("1–7 of {}", crate::keymap::DEFS.len())),
+            "{drawn}"
+        );
+    }
+
+    /// What the screen is waiting for is said on the line under the list, and the
+    /// status row follows it.
+    #[test]
+    fn the_screen_says_what_it_is_waiting_for() {
+        let blocks = Vec::new();
+        let status = Status::Idle;
+        let mut editor = screen("new line", 24);
+        editor.key(&crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        let view = View {
+            keybinds: Some(&editor),
+            ..view(&blocks, &status)
+        };
+        let drawn = drawn_at(&view, 100, 24);
+        assert!(
+            drawn.contains("Press the new key for New line, replacing Shift+Enter"),
+            "{drawn}"
+        );
+        let status_row = drawn.lines().last().unwrap_or_default();
+        assert!(
+            status_row.contains("Esc Cancel") && !status_row.contains("Rebind"),
+            "{status_row}"
+        );
+    }
+
+    /// A short terminal still draws the screen: the box gives up rows, not the
+    /// frame, and a terminal too small for it draws the surface as it was.
+    #[test]
+    fn the_keybinds_screen_survives_a_short_terminal() {
+        let blocks = Vec::new();
+        let status = Status::Idle;
+        let editor = screen("", 9);
+        let view = View {
+            keybinds: Some(&editor),
+            ..view(&blocks, &status)
+        };
+        for height in [4, 6, 9, 12] {
+            let drawn = drawn_at(&view, 60, height);
+            // A terminal too short for the box draws the surface as it was; one that
+            // has the room draws the box exactly between the title and the blank row
+            // over the status line.
+            if height >= 9 {
+                let rows: Vec<&str> = drawn.lines().collect();
+                assert!(rows[1].starts_with('╭'), "{height}: {drawn}");
+                assert!(
+                    rows[height as usize - 3].starts_with('╰'),
+                    "{height}: {drawn}"
+                );
+            }
+        }
+        // And one too narrow for it draws nothing of it, and does not panic.
+        for width in [1, 8, 11] {
+            let drawn = drawn_at(&view, width, 12);
+            assert!(!drawn.contains("Keybinds"), "{width}: {drawn}");
+        }
+    }
+
+    /// What is typed gives up its front when the box is too narrow for it, so the row
+    /// keeps its right edge and the count.
+    #[test]
+    fn a_filter_wider_than_the_box_keeps_the_row_and_its_count() {
+        let blocks = Vec::new();
+        let status = Status::Idle;
+        let editor = screen("scroll up and then some more text that is long", 24);
+        let view = View {
+            keybinds: Some(&editor),
+            ..view(&blocks, &status)
+        };
+        let drawn = drawn_at(&view, 40, 24);
+        let row = drawn
+            .lines()
+            .find(|row| row.contains("Search"))
+            .expect("the search line");
+        assert!(row.starts_with('│') && row.ends_with('│'), "{row}");
+        assert!(row.contains('…') && row.contains("long"), "{row}");
+        assert_eq!(crate::list::cells(row), 40, "{row}");
     }
 }

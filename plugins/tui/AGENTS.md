@@ -17,11 +17,21 @@ contract is `spec/tech/surfaces.md`.
   `perform`, and `answer`, the picker and startup loops in `surface.rs`, the
   status-row hints (`view.rs` `control_hints`), and the picker's top edge
   (`picker.rs` `keys_line`) all read the one `Keymap`, so a moved key is taught
-  and answered everywhere. `keymap_file.rs` reads `keybinds.json` once, in
+  and answered everywhere. `keymap_file.rs` reads `keybinds.json` at startup, in
   `Interactive::run`, and its problems are startup warnings, never a refusal to
-  open.
+  open; `keymap_file::write` is the one writer, and refuses an edit the loader
+  would not read back as asked.
+- **`/keybinds` is the surface's own screen**, `keybinds.rs` (`Editor`), run as a
+  modal loop in `Shared::keybinds` like a picker. `frontend::slash` intercepts the
+  command by name, because a command only reaches the terminal through
+  `FrontendServices`, which has no way to open a screen and must not grow one for
+  this surface; the registered `Keybinds` command exists for `/help` and
+  completion, and its `run` only errors. The screen never edits the keymap in
+  memory: it writes `keybinds.json` (`keymap_file::write`, a CST edit that keeps
+  comments), reads it back through the loader, and hands the result to
+  `Shared::adopt`, so what is in force is always what the file says.
 - To add a key: add a row to `DEFS`, handle its `KeyAction` where its context has
-  the keyboard, and add it to the action table in `reference/keybinds.mdx`.
+  the keyboard, and add it to the action table in `reference/keybinds.mdx`. A row also needs the `label` `/keybinds` lists it by.
   `every_default_key_parses...` and `the_defaults_hold_no_conflict` keep the table
   honest.
 

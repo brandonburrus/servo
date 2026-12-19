@@ -230,7 +230,7 @@ pub(crate) fn draw(
 /// edge because nothing but this function decides where the edge ends. `ahead` sits
 /// against the left corner, `behind` against the right one, and the rule fills
 /// between them.
-fn seam(
+pub(crate) fn seam(
     corner: char,
     close: char,
     ahead: Vec<Span<'static>>,
@@ -317,7 +317,7 @@ fn top(width: usize, picker: &Picker, keys: &str, palette: &Palette) -> Line<'st
 
 /// The box's bottom edge, with the rows on screen against its end when the list is
 /// longer than the box.
-fn bottom(width: usize, range: Option<String>, palette: &Palette) -> Line<'static> {
+pub(crate) fn bottom(width: usize, range: Option<String>, palette: &Palette) -> Line<'static> {
     let behind = match range.map(|range| list::fit(&range, width.saturating_sub(6))) {
         Some(marker) => vec![
             Span::raw(" "),

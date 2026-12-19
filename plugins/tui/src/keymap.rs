@@ -100,7 +100,7 @@ impl Context {
 /// and whether a person may move it: an action cannot exist without a row, and a
 /// row cannot name an action that is not here.
 macro_rules! actions {
-    ($($variant:ident, $context:ident, $id:literal, [$($key:literal),*], $fixed:literal;)*) => {
+    ($($variant:ident, $context:ident, $id:literal, $label:literal, [$($key:literal),*], $fixed:literal;)*) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub(crate) enum KeyAction {
             $($variant),*
@@ -112,6 +112,7 @@ macro_rules! actions {
                 action: KeyAction::$variant,
                 context: Context::$context,
                 id: $id,
+                label: $label,
                 keys: &[$($key),*],
                 fixed: $fixed,
             }),*
@@ -125,6 +126,8 @@ pub(crate) struct Def {
     pub(crate) action: KeyAction,
     pub(crate) context: Context,
     pub(crate) id: &'static str,
+    /// What the action does, in the words `/keybinds` lists it by.
+    pub(crate) label: &'static str,
     pub(crate) keys: &'static [&'static str],
     /// Whether the keys can be changed. What interrupts a turn, cancels, or denies
     /// stays where the person expects it, whatever a file says.
@@ -132,41 +135,41 @@ pub(crate) struct Def {
 }
 
 actions! {
-    Newline, Prompt, "newline", ["shift+enter"], false;
-    SubmitAlternate, Prompt, "submit_alternate", ["ctrl+enter", "alt+enter"], false;
-    Submit, Prompt, "submit", ["enter"], false;
-    CursorUp, Prompt, "cursor_up", ["up"], false;
-    CursorDown, Prompt, "cursor_down", ["down"], false;
-    CursorLeft, Prompt, "cursor_left", ["left"], false;
-    CursorRight, Prompt, "cursor_right", ["right"], false;
-    LineStart, Prompt, "line_start", ["home", "ctrl+a"], false;
-    LineEnd, Prompt, "line_end", ["end", "ctrl+e"], false;
-    DeleteBackward, Prompt, "delete_backward", ["backspace"], false;
-    DeleteForward, Prompt, "delete_forward", ["delete"], false;
-    DeleteWord, Prompt, "delete_word", ["ctrl+w"], false;
-    Interrupt, Prompt, "interrupt", ["ctrl+c"], true;
-    Cancel, Prompt, "cancel", ["esc"], true;
-    ToggleOutput, Transcript, "toggle_output", ["ctrl+o"], false;
-    ScrollHalfPageUp, Transcript, "scroll_half_page_up", ["shift+up", "ctrl+u"], false;
-    ScrollHalfPageDown, Transcript, "scroll_half_page_down", ["shift+down", "ctrl+d"], false;
-    ScrollLineUp, Transcript, "scroll_line_up", ["ctrl+shift+up"], false;
-    ScrollLineDown, Transcript, "scroll_line_down", ["ctrl+shift+down"], false;
-    PageUp, Transcript, "page_up", ["pageup", "ctrl+b"], false;
-    PageDown, Transcript, "page_down", ["pagedown", "ctrl+f"], false;
-    Top, Transcript, "top", ["ctrl+home"], false;
-    Follow, Transcript, "follow", ["ctrl+end"], false;
-    CompletionPrevious, Completion, "previous", ["up"], false;
-    CompletionNext, Completion, "next", ["down"], false;
-    Complete, Completion, "complete", ["tab", "enter"], false;
-    CompletionClose, Completion, "close", ["esc"], true;
-    PickerPrevious, Picker, "previous", ["up", "k"], false;
-    PickerNext, Picker, "next", ["down", "j"], false;
-    PickerChoose, Picker, "choose", ["enter", "space"], true;
-    PickerCancel, Picker, "cancel", ["esc", "ctrl+c"], true;
-    ApprovalPrevious, Approval, "previous", ["up"], false;
-    ApprovalNext, Approval, "next", ["down"], false;
-    ApprovalChoose, Approval, "choose", ["enter"], true;
-    ApprovalDeny, Approval, "deny", ["esc"], true;
+    Newline, Prompt, "newline", "New line", ["shift+enter"], false;
+    SubmitAlternate, Prompt, "submit_alternate", "Alternate submit", ["ctrl+enter", "alt+enter"], false;
+    Submit, Prompt, "submit", "Submit", ["enter"], false;
+    CursorUp, Prompt, "cursor_up", "Cursor up", ["up"], false;
+    CursorDown, Prompt, "cursor_down", "Cursor down", ["down"], false;
+    CursorLeft, Prompt, "cursor_left", "Cursor left", ["left"], false;
+    CursorRight, Prompt, "cursor_right", "Cursor right", ["right"], false;
+    LineStart, Prompt, "line_start", "Start of line", ["home", "ctrl+a"], false;
+    LineEnd, Prompt, "line_end", "End of line", ["end", "ctrl+e"], false;
+    DeleteBackward, Prompt, "delete_backward", "Delete backward", ["backspace"], false;
+    DeleteForward, Prompt, "delete_forward", "Delete forward", ["delete"], false;
+    DeleteWord, Prompt, "delete_word", "Delete word", ["ctrl+w"], false;
+    Interrupt, Prompt, "interrupt", "Interrupt", ["ctrl+c"], true;
+    Cancel, Prompt, "cancel", "Cancel", ["esc"], true;
+    ToggleOutput, Transcript, "toggle_output", "Expand output", ["ctrl+o"], false;
+    ScrollHalfPageUp, Transcript, "scroll_half_page_up", "Scroll half page up", ["shift+up", "ctrl+u"], false;
+    ScrollHalfPageDown, Transcript, "scroll_half_page_down", "Scroll half page down", ["shift+down", "ctrl+d"], false;
+    ScrollLineUp, Transcript, "scroll_line_up", "Scroll line up", ["ctrl+shift+up"], false;
+    ScrollLineDown, Transcript, "scroll_line_down", "Scroll line down", ["ctrl+shift+down"], false;
+    PageUp, Transcript, "page_up", "Page up", ["pageup", "ctrl+b"], false;
+    PageDown, Transcript, "page_down", "Page down", ["pagedown", "ctrl+f"], false;
+    Top, Transcript, "top", "Jump to top", ["ctrl+home"], false;
+    Follow, Transcript, "follow", "Follow newest", ["ctrl+end"], false;
+    CompletionPrevious, Completion, "previous", "Previous command", ["up"], false;
+    CompletionNext, Completion, "next", "Next command", ["down"], false;
+    Complete, Completion, "complete", "Complete command", ["tab", "enter"], false;
+    CompletionClose, Completion, "close", "Close list", ["esc"], true;
+    PickerPrevious, Picker, "previous", "Previous row", ["up", "k"], false;
+    PickerNext, Picker, "next", "Next row", ["down", "j"], false;
+    PickerChoose, Picker, "choose", "Choose row", ["enter", "space"], true;
+    PickerCancel, Picker, "cancel", "Cancel", ["esc", "ctrl+c"], true;
+    ApprovalPrevious, Approval, "previous", "Previous choice", ["up"], false;
+    ApprovalNext, Approval, "next", "Next choice", ["down"], false;
+    ApprovalChoose, Approval, "choose", "Choose", ["enter"], true;
+    ApprovalDeny, Approval, "deny", "Deny", ["esc"], true;
 }
 
 impl KeyAction {
@@ -348,6 +351,44 @@ impl Key {
         forms
     }
 
+    /// Whether `keybinds.json` has a way to write this key and read it back as the
+    /// same key: a character, one of the named keys, or `f1` to `f12`, held with
+    /// only the modifiers a binding can name. A terminal can report more (media
+    /// keys, lock keys, a lone modifier, Super), and a capital letter is not the
+    /// letter a binding spells it as; none of those can be bound.
+    pub(crate) fn bindable(self) -> bool {
+        self.modifiers.difference(MODIFIERS).is_empty()
+            && self.names_a_key()
+            && Self::parse(&self.to_string()) == Ok(self)
+    }
+
+    fn names_a_key(self) -> bool {
+        match self.code {
+            KeyCode::Char(_)
+            | KeyCode::Enter
+            | KeyCode::Esc
+            | KeyCode::Tab
+            | KeyCode::Backspace
+            | KeyCode::Delete
+            | KeyCode::Insert
+            | KeyCode::Up
+            | KeyCode::Down
+            | KeyCode::Left
+            | KeyCode::Right
+            | KeyCode::Home
+            | KeyCode::End
+            | KeyCode::PageUp
+            | KeyCode::PageDown => true,
+            KeyCode::F(number) => (1..=12).contains(&number),
+            _ => false,
+        }
+    }
+
+    /// The caps joined as a chord is read: `Ctrl+Shift+Up`.
+    pub(crate) fn spelled(self) -> String {
+        self.caps().join("+")
+    }
+
     /// Whether this is `Esc`, however it is held.
     pub(crate) fn is_escape(self) -> bool {
         self.code == KeyCode::Esc
@@ -495,6 +536,17 @@ impl Keymap {
     /// The keys an action runs on, in the order they were written.
     pub(crate) fn keys(&self, action: KeyAction) -> &[Key] {
         &self.keys[action as usize]
+    }
+
+    /// The other action of `action`'s set that already runs `key`, when one does.
+    pub(crate) fn holder(&self, action: KeyAction, key: Key) -> Option<KeyAction> {
+        DEFS.iter()
+            .find(|def| {
+                def.action != action
+                    && def.context.competes_with(action.context())
+                    && self.keys(def.action).contains(&key)
+            })
+            .map(|def| def.action)
     }
 
     /// The key a hint names for an action, when it has any.
@@ -919,5 +971,38 @@ mod tests {
         assert!(!key("ctrl+a").is_typing());
         assert!(!key("alt+x").is_typing());
         assert!(!key("enter").is_typing());
+    }
+
+    /// Only a key the file can write and read back as itself can be bound: Super is
+    /// not a modifier a binding names, a capital is not the letter it is spelled as,
+    /// and a lone modifier or a lock key is not a key at all.
+    #[test]
+    fn only_a_key_that_reads_back_as_itself_can_be_bound() {
+        let of = |code, modifiers| Key::of(&press(code, modifiers));
+        assert!(of(KeyCode::Enter, KeyModifiers::NONE).bindable());
+        assert!(of(KeyCode::Char('j'), KeyModifiers::ALT).bindable());
+        assert!(of(KeyCode::Char(' '), KeyModifiers::CONTROL).bindable());
+        assert!(of(KeyCode::Char('+'), KeyModifiers::ALT).bindable());
+        assert!(of(KeyCode::BackTab, KeyModifiers::SHIFT).bindable());
+        assert!(of(KeyCode::F(12), KeyModifiers::NONE).bindable());
+        for held in [KeyModifiers::SUPER, KeyModifiers::HYPER, KeyModifiers::META] {
+            assert!(!of(KeyCode::Enter, held).bindable(), "{held:?}");
+            assert!(!of(KeyCode::Char('j'), held | KeyModifiers::CONTROL).bindable());
+        }
+        for capital in ['J', 'A', 'É', 'İ'] {
+            assert!(
+                !of(KeyCode::Char(capital), KeyModifiers::SHIFT).bindable(),
+                "{capital}"
+            );
+        }
+        assert!(!of(KeyCode::F(13), KeyModifiers::NONE).bindable());
+        assert!(!of(KeyCode::CapsLock, KeyModifiers::NONE).bindable());
+        assert!(
+            !of(
+                KeyCode::Modifier(crossterm::event::ModifierKeyCode::LeftControl),
+                KeyModifiers::NONE
+            )
+            .bindable()
+        );
     }
 }

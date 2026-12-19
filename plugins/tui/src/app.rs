@@ -831,6 +831,8 @@ pub(crate) struct App {
     /// The keys the surface answers, which a person's `keybinds.json` laid over the
     /// defaults. The surface that owns this app hands it the one it loaded.
     pub(crate) keymap: Arc<Keymap>,
+    /// The `/keybinds` screen, while it has the keyboard.
+    pub(crate) keybinds: Option<crate::keybinds::Editor>,
     /// How much of each command the transcript shows before it is expanded.
     pub(crate) commands: CommandLevel,
     /// How much of the session's working the transcript folds into a summary.
@@ -947,6 +949,7 @@ impl App {
             submit_while_running: SubmitWhileRunning::default(),
             held: Vec::new(),
             keymap: Arc::new(Keymap::default()),
+            keybinds: None,
             commands: CommandLevel::default(),
             transcript: TranscriptVerbosity::default(),
             expanded_group: None,

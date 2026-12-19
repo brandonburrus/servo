@@ -40,6 +40,7 @@ export const pageIcons: Record<string, IconName> = {
   'reference/slash-commands/rename': 'square-pen',
   'reference/slash-commands/model': 'sparkles',
   'reference/slash-commands/effort': 'gauge',
+  'reference/slash-commands/keybinds': 'command',
   'reference/slash-commands/sandbox': 'scan-box',
   'reference/slash-commands/reload': 'refresh-cw',
   'reference/slash-commands/compact': 'arrows-to-axis-dashed-horizontal',

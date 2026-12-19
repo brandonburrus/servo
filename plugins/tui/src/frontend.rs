@@ -804,6 +804,16 @@ async fn slash(
         let _ = shared.draw();
         return None;
     };
+    // The keybinds screen is the surface's own, so the surface runs it: a command
+    // reaches the terminal only through `FrontendServices`, which has no screen to
+    // open, and adding one would put this surface's view in the plugin contract.
+    if name == commands::KEYBINDS {
+        if let Err(error) = shared.keybinds(args).await {
+            shared.app().failed(error.to_string(), None);
+        }
+        let _ = shared.draw();
+        return None;
+    }
     let before = shared.app().blocks.len();
     if let Some(said) = caught(&name, command.run(args, shared, Arc::clone(session))).await {
         shared.app().failed(said, None);

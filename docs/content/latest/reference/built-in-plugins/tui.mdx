@@ -9,11 +9,11 @@ order: 21
 ## Contributions
 
 - The interactive terminal frontend with a transcript, streaming replies, tool output, and a prompt. A turn that carried files shows one dim row per file under its words, naming the kind and the file name (`Image · shot.png`, `PDF · spec.pdf`); a name too long for the terminal is cut with `…`.
-- The built-in slash commands: `/help`, `/new`, `/resume`, `/model`, `/sandbox`, `/effort`, `/reload`, `/plugin`, and `/quit`.
+- The built-in slash commands: `/help`, `/new`, `/resume`, `/fork`, `/rename`, `/model`, `/sandbox`, `/permissions`, `/effort`, `/keybinds`, `/reload`, `/plugin`, `/config`, and `/quit`.
 - The approval question for rerunning a command the sandbox refused.
 - Warnings from plugins, config, and the prompt budget, shown when the interface opens and until you send your first line to the model. A slash command does not clear them, and `/new` and `/resume` do not repeat them; they say only what is about that session.
 - Plugin-contributed slash commands, collected from every enabled plugin.
-- Keybinding overrides, read once at startup from `~/.servo/keybinds.json`. See [Customize keybinds](/reference/keybinds/#customize-keybinds).
+- Keybinding overrides in `~/.servo/keybinds.json`, read at startup and written by the `/keybinds` screen, which applies a change at once. See [Customize keybinds](/reference/keybinds/#customize-keybinds).
 
 ## Settings
 
@@ -27,7 +27,7 @@ The `tui` config block is shared with the `servo run` stream. See [config.json](
 | `hook_timeout_s` | `5` | Seconds a hook may run before it is disabled for the session. User-only and requires the `tui` plugin. |
 | `disabled` | `false` | Turns off the `tui` plugin. User-only. |
 
-Keys are not a `tui` setting. They live in their own file, `~/.servo/keybinds.json`; see [Keybinds](/reference/keybinds/#customize-keybinds).
+Keys are not a `tui` setting. They live in their own file, `~/.servo/keybinds.json`, which the `/keybinds` screen edits; see [Keybinds](/reference/keybinds/#customize-keybinds).
 
 ## Related
 

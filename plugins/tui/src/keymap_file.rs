@@ -16,6 +16,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
+use jsonc_parser::cst::{CstInputValue, CstRootNode};
 use jsonc_parser::{JsonValue, ParseOptions, parse_to_value};
 
 use crate::keymap::{Context, DEFS, Key, KeyAction, Keymap};
@@ -187,7 +188,7 @@ fn texts(
 /// Three things are not up for giving: the keys that always get a person out of
 /// whatever has the keyboard, the keys another action that cannot move already
 /// holds, and the characters a line is typed with wherever one is.
-fn usable(key: Key, context: Context) -> Result<Key, String> {
+pub(crate) fn usable(key: Key, context: Context) -> Result<Key, String> {
     // `Esc` however it is held, because it cancels or denies however it is held.
     let interrupt = Key::parse("ctrl+c").is_ok_and(|held| held == key);
     if key.is_escape() || interrupt {
@@ -281,6 +282,149 @@ fn apply(mut overrides: Vec<Override>, warnings: &mut Vec<String>) -> Vec<Vec<Ke
         }
     }
     keys
+}
+
+/// Lay `changes` over `home/keybinds.json` and write the result, keeping every
+/// comment on an entry the changes do not touch, and every such entry.
+///
+/// An action whose keys are its defaults has no entry, so the file says only what
+/// a person changed. A file that is not valid JSONC is left as it is: the screen
+/// that asked cannot tell what a person meant by the rest of it. So is a file the
+/// edit would not change the way it was asked to, such as one that names a heading
+/// twice, where the loader reads the last and the edit would have written the first.
+pub(crate) fn write(home: &Path, changes: &[(KeyAction, Vec<Key>)]) -> Result<(), String> {
+    // A file kept somewhere else and linked here is written where it lives: a
+    // rename over the link would swap it for a regular file and leave the original
+    // saying what it did before.
+    let path = home.join(FILE);
+    let path = fs::canonicalize(&path).unwrap_or(path);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("could not read {}: {error}", path.display())),
+    };
+    let updated = edit_text(&text, changes)?;
+    if updated == text {
+        return Ok(());
+    }
+    check_reads_back(&text, &updated, changes)?;
+    fs::create_dir_all(home)
+        .and_then(|()| write_atomic(&path, &updated))
+        .map_err(|error| format!("could not write {}: {error}", path.display()))
+}
+
+/// Refuse an edit that would not read back as asked.
+///
+/// The keys the file says now, with `changes` laid over them, are what the file
+/// has to say afterwards: the loader is the only reader that counts, so it is the
+/// one asked.
+fn check_reads_back(
+    before: &str,
+    after: &str,
+    changes: &[(KeyAction, Vec<Key>)],
+) -> Result<(), String> {
+    let (was, _) = from_text(before);
+    let (now, warnings) = from_text(after);
+    for def in DEFS {
+        let asked = changes
+            .iter()
+            .find(|(action, _)| *action == def.action)
+            .map_or_else(|| was.keys(def.action), |(_, keys)| keys.as_slice());
+        if now.keys(def.action) != asked {
+            let why =
+                warnings
+                    .first()
+                    .map_or("it would not mean what it says".to_owned(), |warning| {
+                        warning
+                            .trim_start_matches(concat!("keybinds.json", ": "))
+                            .to_owned()
+                    });
+            return Err(format!(
+                "{FILE} would not read back as asked ({why}), so it was left as it is"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `text` with each of `changes` set, or its entry removed when it says what the
+/// defaults say.
+fn edit_text(text: &str, changes: &[(KeyAction, Vec<Key>)]) -> Result<String, String> {
+    let (bom, body) = match text.strip_prefix('\u{feff}') {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let root = CstRootNode::parse(body, &strict())
+        .map_err(|error| format!("{FILE} is not valid JSONC ({error}), so it was left as it is"))?;
+    let object = root.object_value_or_create().ok_or_else(|| {
+        format!("{FILE} holds something other than an object, so it was left as it is")
+    })?;
+    let defaults = Keymap::default_keys();
+    for (action, keys) in changes {
+        let def = action.def();
+        let context = def.context.id();
+        if *keys == defaults[*action as usize] {
+            // An entry that says what the table says is noise, and a context left
+            // with nothing in it is a heading over nothing.
+            if let Some(actions) = object.object_value(context) {
+                if let Some(entry) = actions.get(def.id) {
+                    entry.remove();
+                }
+                if actions.properties().is_empty()
+                    && let Some(entry) = object.get(context)
+                {
+                    entry.remove();
+                }
+            }
+            continue;
+        }
+        let created = object.get(context).is_none();
+        let actions = object.object_value_or_create(context).ok_or_else(|| {
+            format!("`{context}` in {FILE} is not an object, so it was left as it is")
+        })?;
+        if created {
+            object.ensure_multiline();
+            actions.ensure_multiline();
+        }
+        let value = CstInputValue::Array(
+            keys.iter()
+                .map(|key| CstInputValue::String(key.to_string()))
+                .collect(),
+        );
+        match actions.get(def.id) {
+            Some(entry) => entry.set_value(value),
+            None => {
+                actions.append(def.id, value);
+            }
+        }
+    }
+    let mut out = root.to_string();
+    if body.trim().is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    Ok(if bom { format!("\u{feff}{out}") } else { out })
+}
+
+/// `text` written to `path` all at once: a person's key file is never left half
+/// written by a crash, and keeps the permissions it had.
+fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let temp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    let permissions = fs::metadata(path).ok().map(|meta| meta.permissions());
+    let write = || -> std::io::Result<()> {
+        let mut file = fs::File::create(&temp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        if let Some(permissions) = permissions {
+            fs::set_permissions(&temp, permissions)?;
+        }
+        fs::rename(&temp, path)
+    };
+    let written = write();
+    if written.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    written
 }
 
 #[cfg(test)]
@@ -683,5 +827,179 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// What the screen writes is what the loader reads back: the file is the one
+    /// copy of what a person moved, so a round trip is the whole contract.
+    fn written_then_read(text: &str, changes: &[(KeyAction, Vec<Key>)]) -> (String, Keymap) {
+        let updated = edit_text(text, changes).expect("the edit applies");
+        let (keymap, warnings) = from_text(&updated);
+        assert!(warnings.is_empty(), "{updated}\n{warnings:?}");
+        (updated, keymap)
+    }
+
+    #[test]
+    fn a_change_to_no_file_makes_one_the_loader_reads_back() {
+        let (updated, keymap) = written_then_read(
+            "",
+            &[(KeyAction::Newline, vec![key("alt+j"), key("shift+enter")])],
+        );
+        assert!(updated.ends_with('\n'), "{updated:?}");
+        assert_eq!(
+            written(&keymap, KeyAction::Newline),
+            ["alt+j", "shift+enter"]
+        );
+        assert_eq!(written(&keymap, KeyAction::Submit), ["enter"]);
+    }
+
+    #[test]
+    fn a_change_keeps_every_comment_and_every_entry_it_does_not_name() {
+        let text = "{\n  // my keys\n  \"prompt\": {\n    \"delete_word\": [], // no\n    \"newline\": \"alt+j\",\n  },\n  /* scrolling */\n  \"transcript\": { \"top\": \"ctrl+t\" },\n}\n";
+        let (updated, keymap) =
+            written_then_read(text, &[(KeyAction::Newline, vec![key("alt+k")])]);
+        for kept in [
+            "// my keys",
+            "// no",
+            "/* scrolling */",
+            "\"top\": \"ctrl+t\"",
+        ] {
+            assert!(updated.contains(kept), "{kept} was lost:\n{updated}");
+        }
+        assert_eq!(written(&keymap, KeyAction::Newline), ["alt+k"]);
+        assert!(keymap.keys(KeyAction::DeleteWord).is_empty());
+        assert_eq!(written(&keymap, KeyAction::Top), ["ctrl+t"]);
+    }
+
+    #[test]
+    fn an_action_put_back_on_its_defaults_leaves_no_entry_and_no_empty_heading() {
+        let text =
+            "{ \"prompt\": { \"newline\": [\"alt+j\"] }, \"transcript\": { \"top\": \"ctrl+t\" } }";
+        let (updated, keymap) =
+            written_then_read(text, &[(KeyAction::Newline, vec![key("shift+enter")])]);
+        assert!(!updated.contains("newline"), "{updated}");
+        assert!(
+            !updated.contains("\"prompt\""),
+            "an empty heading stays: {updated}"
+        );
+        assert_eq!(written(&keymap, KeyAction::Newline), ["shift+enter"]);
+        assert_eq!(written(&keymap, KeyAction::Top), ["ctrl+t"]);
+    }
+
+    #[test]
+    fn no_keys_is_written_as_an_empty_list_and_read_back_as_unbound() {
+        let (updated, keymap) = written_then_read("{}", &[(KeyAction::Top, Vec::new())]);
+        assert!(updated.contains("[]"), "{updated}");
+        assert!(keymap.keys(KeyAction::Top).is_empty());
+    }
+
+    #[test]
+    fn two_actions_changed_together_are_one_edit() {
+        let (_, keymap) = written_then_read(
+            "",
+            &[
+                (KeyAction::CursorLeft, vec![key("left"), key("ctrl+b")]),
+                (KeyAction::PageUp, vec![key("pageup")]),
+            ],
+        );
+        assert_eq!(written(&keymap, KeyAction::CursorLeft), ["left", "ctrl+b"]);
+        assert_eq!(written(&keymap, KeyAction::PageUp), ["pageup"]);
+    }
+
+    #[test]
+    fn a_byte_order_mark_survives_the_edit() {
+        let (updated, _) =
+            written_then_read("\u{feff}{}", &[(KeyAction::Top, vec![key("ctrl+t")])]);
+        assert!(updated.starts_with('\u{feff}'), "{updated:?}");
+    }
+
+    #[test]
+    fn a_file_that_is_not_jsonc_is_refused_with_where_it_went_wrong() {
+        let error = edit_text(
+            "{\n  \"prompt\": {\n    \"newline\" 1 }\n}",
+            &[(KeyAction::Top, vec![key("ctrl+t")])],
+        )
+        .expect_err("a broken file is not edited");
+        assert!(
+            error.contains("line 3") && error.contains("left as it is"),
+            "{error}"
+        );
+        for text in ["[]", "3"] {
+            let error = edit_text(text, &[(KeyAction::Top, vec![key("ctrl+t")])]).expect_err(text);
+            assert!(error.contains("other than an object"), "{error}");
+        }
+        let error = edit_text(
+            r#"{ "transcript": 3 }"#,
+            &[(KeyAction::Top, vec![key("ctrl+t")])],
+        )
+        .expect_err("a heading that is not an object");
+        assert!(error.contains("`transcript`"), "{error}");
+    }
+
+    #[test]
+    fn a_change_is_written_to_the_home_and_a_broken_file_is_not_touched() {
+        let home = temporary().join("nested");
+        write(&home, &[(KeyAction::Top, vec![key("ctrl+t")])]).expect("the home is made");
+        let (keymap, warnings) = load(Some(&home));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(written(&keymap, KeyAction::Top), ["ctrl+t"]);
+        assert!(
+            fs::read_dir(&home)
+                .unwrap()
+                .all(|entry| entry.unwrap().file_name() == FILE),
+            "no temporary file is left behind"
+        );
+
+        fs::write(home.join(FILE), "{ nope").unwrap();
+        let error = write(&home, &[(KeyAction::Top, vec![key("ctrl+y")])])
+            .expect_err("a broken file is refused");
+        assert!(error.contains("not valid JSONC"), "{error}");
+        assert_eq!(fs::read_to_string(home.join(FILE)).unwrap(), "{ nope");
+        let _ = fs::remove_dir_all(home.parent().unwrap());
+    }
+
+    /// A file kept somewhere else and linked into the home is written where it
+    /// lives: a rename over the link would leave the original saying what it did
+    /// before.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_file_is_written_at_its_target() {
+        let scratch = temporary();
+        let home = scratch.join("home");
+        let elsewhere = scratch.join("dotfiles");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::write(elsewhere.join("keybinds.json"), "{ // mine\n}\n").unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("keybinds.json"), home.join(FILE)).unwrap();
+
+        write(&home, &[(KeyAction::Top, vec![key("ctrl+t")])]).expect("the change is written");
+
+        assert!(
+            fs::symlink_metadata(home.join(FILE))
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the link is still a link"
+        );
+        let target = fs::read_to_string(elsewhere.join("keybinds.json")).unwrap();
+        assert!(
+            target.contains("ctrl+t") && target.contains("// mine"),
+            "{target}"
+        );
+        let _ = fs::remove_dir_all(scratch);
+    }
+
+    /// The loader is the reader that counts: an edit that would not read back as
+    /// asked is refused rather than written. A heading named twice is read as its
+    /// last, so an edit of its first would claim a change the next start undoes.
+    #[test]
+    fn an_edit_that_would_not_read_back_as_asked_is_refused() {
+        let home = temporary();
+        let text = r#"{ "prompt": { "newline": "alt+j" }, "prompt": { "newline": "alt+k" } }"#;
+        fs::write(home.join(FILE), text).unwrap();
+        let error = write(&home, &[(KeyAction::Newline, vec![key("alt+x")])])
+            .expect_err("a file that reads back differently is not written");
+        assert!(error.contains("would not read back as asked"), "{error}");
+        assert_eq!(fs::read_to_string(home.join(FILE)).unwrap(), text);
+        let _ = fs::remove_dir_all(home);
     }
 }

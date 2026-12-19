@@ -22,6 +22,8 @@ use servo_agent_sdk::{
 
 use crate::app::{App, Block};
 use crate::frontend::TICK;
+use crate::history;
+use crate::keybinds::{Editor, Outcome};
 use crate::keymap::{KeyAction, Keymap};
 use crate::menu::Candidate;
 use crate::picker::{self, Picker};
@@ -50,7 +52,6 @@ pub(crate) struct Shared {
     commands: Mutex<Vec<Arc<dyn SlashCommand>>>,
     /// The keys the surface was started with, handed to every app that replaces the
     /// first so a switch is a different session, not a different keyboard.
-    keymap: Arc<Keymap>,
     /// The command level the surface was started on, kept so a replacement app
     /// shows what the first one was told to show.
     level: CommandLevel,
@@ -73,7 +74,6 @@ impl Shared {
         manager: Arc<dyn SessionManager>,
     ) -> Self {
         let level = app.commands;
-        let keymap = Arc::clone(&app.keymap);
         let app = adopted(app, &commands, level);
         Self {
             app: Mutex::new(app),
@@ -81,7 +81,6 @@ impl Shared {
             terminal: Mutex::new(terminal),
             keys: tokio::sync::Mutex::new(None),
             commands: Mutex::new(commands),
-            keymap,
             level,
             manager,
             switched: Mutex::new(None),
@@ -244,8 +243,11 @@ impl Shared {
             .unwrap_or_else(|poison| poison.into_inner())
             .clone();
         let mut app = adopted(app, &commands, self.level);
-        app.keymap = Arc::clone(&self.keymap);
-        *self.app.lock().unwrap_or_else(|poison| poison.into_inner()) = app;
+        let mut slot = self.app.lock().unwrap_or_else(|poison| poison.into_inner());
+        // The keys the outgoing app answered from, including any a person moved in
+        // this surface: a switch is a different session, not a different keyboard.
+        app.keymap = Arc::clone(&slot.keymap);
+        *slot = app;
     }
 
     /// The blocks the app gained since `before`, taken off it.
@@ -356,6 +358,67 @@ impl Shared {
                     }
                 }
                 Input::Paste(_) | Input::FocusGained | Input::FocusLost | Input::Mouse(_) => {}
+            }
+        }
+    }
+
+    /// Answer from `keymap` from the next keypress on: the screen that moved a key
+    /// has already written the file, and what is in force is what it now says.
+    fn adopt(&self, keymap: Arc<Keymap>) {
+        self.app().keymap = keymap;
+    }
+
+    /// Show the `/keybinds` screen, narrowed to `filter`, until it is closed.
+    ///
+    /// Like a picker it is the loop's own for as long as it is up: the keys are
+    /// the screen's and the frame the loop draws is the screen's, so there is one
+    /// draw path and one set of keys.
+    pub(crate) async fn keybinds(&self, filter: &str) -> Result<()> {
+        let height = self.height();
+        {
+            let mut app = self.app();
+            let editor = Editor::open(Arc::clone(&app.keymap), history::home(), filter, height);
+            app.keybinds = Some(editor);
+        }
+        let result = self.editing().await;
+        // Down whatever ended it, so the frame that follows is the surface the person
+        // was on before they asked.
+        self.app().keybinds = None;
+        self.draw()?;
+        result
+    }
+
+    async fn editing(&self) -> Result<()> {
+        loop {
+            self.draw()?;
+            let event = match tokio::time::timeout(TICK, self.next_key()).await {
+                Ok(Some(event)) => event,
+                Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
+                Err(_) => continue,
+            };
+            match event {
+                Input::Key(key) => {
+                    if key.kind == KeyEventKind::Release {
+                        continue;
+                    }
+                    let outcome = self.app().keybinds.as_mut().map(|editor| editor.key(&key));
+                    match outcome {
+                        None | Some(Outcome::Close) => return Ok(()),
+                        Some(Outcome::Changed(keymap)) => self.adopt(keymap),
+                        Some(Outcome::Stay) => {}
+                    }
+                }
+                Input::Paste(text) => {
+                    if let Some(editor) = self.app().keybinds.as_mut() {
+                        editor.type_filter(&text);
+                    }
+                }
+                Input::Resize(_, height) => {
+                    if let Some(editor) = self.app().keybinds.as_mut() {
+                        editor.resize(height);
+                    }
+                }
+                Input::FocusGained | Input::FocusLost | Input::Mouse(_) => {}
             }
         }
     }

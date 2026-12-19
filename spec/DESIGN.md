@@ -167,7 +167,7 @@ hue is a new role, and that is a decision.
 | `Prose` | `#e8e8e8` | `#201d26` | the model's words, your words, the model's name |
 | `Dim` | `#989898` | `#5f5a66` | a command, a state word, a verb in a hint, the field's border |
 | `Faint` | `#757575` | `#6f6a63` | a rule, a count, a link's target |
-| `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question |
+| `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question, a key moved off its default on the `/keybinds` screen |
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
 | `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it |
 | `Steer` | `#02a7ff` | `#0d5f8f` | the `→` that starts or steers a turn, the `Steering Messages` dock, odd headings (H1, H3, H5) |
@@ -189,8 +189,8 @@ a step, not a second surface competing with the words on it.
 
 **The One Job Rule.** A hue names a small, fixed set of jobs and nothing else.
 Green is your turn and even headings, never a success. Blue is the send control
-and odd headings. Cyan is `$`, the spinner and inline code, never a command's
-outcome.
+and odd headings. Cyan is `$`, the spinner, inline code and a key moved off its
+default, never a command's outcome.
 
 **The Two Fill Rule.** There are two backgrounds in the system: the turn band and
 the selected completion row. A third fill is a design change.
@@ -633,6 +633,59 @@ inferred from the words, and the two never trade places.
 - `/resume` is this box; a command hands over rows and waits, the surface draws
   and moves it.
 
+### Keybinds screen
+
+- **One rounded box over the whole band between the title row and the status row**,
+  `╭ Keybinds ─╮`, in the picker's dim border language with the title in `PROSE`.
+  Unlike a picker it is not centred and does not float: it covers the transcript
+  and the field, because it is a screen of its own and not a question asked over
+  the conversation. It is exactly the band it is given, so a short terminal gives
+  up list rows and the message line and the bottom edge stay where they are; a
+  terminal too small for the box draws none.
+- **No field caret.** The box's own caret sits on the search line while the screen
+  listens for text, and is gone while it waits for a key or an answer.
+- **The first row is the search.** `Search ` in `DIM`, then what is typed in
+  `PROSE`, or `by key, action, or context` in `FAINT` while nothing is. Once
+  something is typed, `N of 35` (the rows matching, of all of them) is held against
+  the right edge in `FAINT`. A search nothing matches is one `FAINT` row, `No
+  binding matches that`.
+- **One row per action, in the order of the table** (the order the status row
+  teaches: field, transcript, completion list, picker, approval), never the order
+  the code branches. Four cells, left to right: the keys, the context, the label,
+  and `Fixed` against the right edge on an action that cannot move. The keys are
+  spelled as a chord is read (`Ctrl+Shift+Up`), several joined with `, `: `PROSE`
+  on the defaults, `ACCENT` when they differ from them, and `no key` in `FAINT`
+  when the action has none. The context is `DIM`, the label `PROSE`, `Fixed`
+  `FAINT`. The keys and context columns are as wide as their widest cell over every
+  row, not the rows on screen, so the columns do not move as the list scrolls; on a
+  narrow terminal the keys are cut with `…` before the label is.
+- **The selection is the completion list's and the picker's**, from the same code
+  (`list::row`): `#332d3f` fill and a bright left edge, plain right edge, so a choice
+  looks like the same kind of object wherever the surface offers one.
+- **One message line under the list** says what the screen is waiting for or what
+  just happened. What it awaits (`Press the new key for New line, replacing
+  Shift+Enter`, `Ctrl+B already runs Page up. Move it here? (Page up keeps PageUp)`)
+  is `PROSE`, and a key refused while it waits rides ahead of the prompt in the same
+  tone, since the wait goes on. A refusal made while browsing (`Interrupt is fixed
+  and cannot be changed`) is `WARN`, and what a change did (`Expand output is
+  now Ctrl+T`) is `DIM`. The line is blank otherwise, and it is always there, so
+  nothing under the list moves when it fills.
+- **The bottom edge names the window** in `FAINT` when the list is longer than the
+  box, as a picker's does (the first row on screen, the picker's range dash, the last,
+  then `of` and the total: rows 1 to 17 of 35), and is bare otherwise.
+- **The status row teaches the screen's own keys**, not the field's: `Enter Rebind`,
+  `Ctrl+R Reset`, `Esc Close`; `Esc Cancel` while it waits for a key; `Enter Move`
+  and `Esc Keep` while it asks about a conflict.
+- **Keys:** typing or pasting narrows the list and Backspace widens it, Up and Down
+  move and wrap, PageUp and PageDown move by a box, Home and End jump to the ends,
+  Enter starts a rebind, Ctrl+R resets the row, Esc or Ctrl+C closes. These are the
+  screen's own and are not bindings: typing is the search, so a letter cannot also
+  be a command, and the keys cannot be moved from the file.
+- **`ACCENT` here means a person's own.** It marks keys that are not the defaults
+  and nothing else on the screen.
+- `/keybinds` is this screen. The surface draws and moves it itself, as it does a
+  picker, and the session's output waits until it closes.
+
 ### `/help` listing
 
 - **A table with no header.** One row per command: the name in the first cell,
@@ -658,10 +711,11 @@ inferred from the words, and the two never trade places.
   no room for — what the arguments do, what it refuses — and the other spellings
   it answers to. A name nothing answers to is reported as a name this build does
   not have, and the table is one keystroke away.
-- **The order is the order a session is used:** `/new`, `/resume`, `/model`,
-  `/effort`, `/help`, `/quit`. A command a plugin registered is none of these six,
-  so it keeps its registered place after them rather than being sorted among names
-  this file does not own.
+- **The order is the order a session is used:** `/new`, `/resume`, `/fork`,
+  `/rename`, `/model`, `/sandbox`, `/permissions`, `/effort`, `/keybinds`,
+  `/reload`, `/plugin`, `/config`, `/help`, `/quit`. A command a plugin registered
+  is none of these, so it keeps its registered place after them rather than being
+  sorted among names this file does not own.
 - **The columns are the reply table's grid and fall back with it.** The `╭ ┬ ╮` /
   `│` / `╰ ┴ ╯` frame and its `─` rules are `FAINT`. Each column starts as wide
   as the widest cell in it, measured once the whole table has been read, then
@@ -872,7 +926,11 @@ inferred from the words, and the two never trade places.
   deliberately not among them: a hint is for a key you
   would not find, and a stop key is one you reach for in a hurry, not read. The
   set is a function of focus, not of a keystroke, so a hint can never describe a
-  surface that is no longer on screen.
+  surface that is no longer on screen. The `/keybinds` screen is a focus of its own
+  and teaches its own keys (`Enter Rebind`, `Ctrl+R Reset`, `Esc Close`; `Esc Cancel`
+  while it waits for a key; `Enter Move` and `Esc Keep` while it asks about a
+  conflict), which are written rather than read from the keymap because they are not
+  bindings.
 - **The model leads.** The left side starts with the model in `PROSE`, and no
   state word joins it — a status word like `ready` would be the row's loudest
   claim while saying the least, and the surface's state is said on the sticky
