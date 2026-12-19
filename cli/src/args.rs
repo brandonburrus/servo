@@ -1873,8 +1873,10 @@ and model, then a TOTAL. Cost uses the prices known now: the config's, under
 input, else the models.dev catalog's for a model the config does not price; a
 model with no known price shows `-` and is counted below the table. CACHE READ,
 CACHE WRITE, and HIT RATE show what the providers reported; `-` means no request
-in the row reported it. Needs the `budgeting` plugin, which `servo plugin enable
-budgeting` turns on.
+in the row reported it. Run from the model's bash tool, CACHE READ, CACHE WRITE,
+and HIT RATE show `-` (`null` in JSON) and cost counts all input at the input
+rate, so that nothing the model reads depends on a cache hit. Needs the
+`budgeting` plugin, which `servo plugin enable budgeting` turns on.
 ";
 
 const RUN_HELP: &str = "\
@@ -3201,6 +3203,21 @@ mod tests {
         ] {
             assert!(page.contains(word), "{word}: {page}");
         }
+    }
+
+    #[test]
+    fn the_usage_help_says_a_bash_tool_call_gets_no_cache_figures_and_why() {
+        let page = help(HelpTopic::Usage, Access::Human);
+
+        let flat = page.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            flat.contains(
+                "Run from the model's bash tool, CACHE READ, CACHE WRITE, and HIT RATE \
+                 show `-` (`null` in JSON) and cost counts all input at the input rate, so \
+                 that nothing the model reads depends on a cache hit."
+            ),
+            "{page}"
+        );
     }
 
     #[test]

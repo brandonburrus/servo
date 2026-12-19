@@ -89,6 +89,11 @@ pub struct Query {
     pub scope: Scope,
     /// Count only requests sent on this UTC day or later.
     pub since: Option<Day>,
+    /// Whether the report may show, and be priced by, what the provider's cache
+    /// served. When false every request is read as one that reported no cache
+    /// tokens: the cache figures are `None` and the cost prices all input at the
+    /// input rate, so the report is the same whether a request hit or not.
+    pub cache_visible: bool,
 }
 
 /// A session whose log could not be read, so it is not in the report.
@@ -525,7 +530,7 @@ pub fn report(query: &Query, prices: &PriceTable) -> Outcome {
             }
         };
         sessions += 1;
-        for record in &ledger.requests {
+        for mut record in ledger.requests {
             // The log's day is the UTC date of the request, so a plain comparison
             // of the two `YYYY-MM-DD` strings is the calendar's order.
             if query
@@ -535,12 +540,22 @@ pub fn report(query: &Query, prices: &PriceTable) -> Outcome {
             {
                 continue;
             }
+            // Stripped before anything is tallied, so the count, the hit rate, and
+            // the cost all read a request that reported no cache tokens: the cost
+            // is the input rate for all of the input, the same whether it hit or not.
+            if !query.cache_visible
+                && let Some(usage) = record.usage.as_mut()
+            {
+                usage.cached_tokens = None;
+                usage.cache_write_tokens = None;
+            }
             let model = format!("{}/{}", record.provider, record.model);
             let price = prices.get(&record.provider, &record.model);
-            rows.entry((record.day.clone(), model))
+            let key = (record.day.clone(), model);
+            rows.entry(key)
                 .or_default()
-                .add(index, record, price.as_ref());
-            total.add(index, record, price.as_ref());
+                .add(index, &record, price.as_ref());
+            total.add(index, &record, price.as_ref());
         }
     }
 
@@ -678,6 +693,7 @@ mod tests {
         Query {
             scope: Scope::All(sources),
             since: since.map(|day| Day::parse(day).unwrap()),
+            cache_visible: true,
         }
     }
 
@@ -1341,7 +1357,7 @@ mod tests {
     fn catalog_of(price: Pricing) -> PriceTable {
         PriceTable::new().with_catalog(PriceCatalog::new(BTreeMap::from([(
             "openai".to_owned(),
-            BTreeMap::from([("gpt-5".to_owned(), price)]),
+            BTreeMap::from([("gpt-5".to_owned(), Some(price))]),
         )])))
     }
 
@@ -1391,6 +1407,220 @@ mod tests {
         .report;
 
         assert_eq!(report.total.cost_usd, Some(1.0));
+    }
+
+    /// `query` as an agent's bash call asks for it: what the cache served is not
+    /// reported, so nothing the model reads can depend on whether a request hit.
+    fn hidden(query: Query) -> Query {
+        Query {
+            cache_visible: false,
+            ..query
+        }
+    }
+
+    /// `openai/gpt-5` at $1 per million in, $10 out, $0.10 for a cache read and
+    /// $1.25 for a cache write.
+    fn priced_with_cache_rates() -> PriceTable {
+        PriceTable::new().with_model(
+            "openai",
+            "gpt-5",
+            Pricing::new(Rates::per_mtok(1.0, 10.0, Some(0.1), Some(1.25)).unwrap()),
+        )
+    }
+
+    #[test]
+    fn with_the_cache_hidden_a_request_that_reported_cache_tokens_costs_the_input_rate_for_all_of_its_input()
+     {
+        let sessions = Sessions::new();
+        let query = one_round(&sessions, 1_000_000, 0, (600_000, 100_000));
+
+        let shown = report(&query, &priced_with_cache_rates()).report;
+        let withheld = report(&hidden(query.clone()), &priced_with_cache_rates()).report;
+        let no_cache_price = report(&hidden(query), &priced()).report;
+
+        // 0.3M fresh at $1, 0.6M read at $0.10, 0.1M written at $1.25.
+        assert_eq!(shown.total.cost_usd, Some(0.485));
+        assert_eq!(
+            withheld.total.cost_usd,
+            Some(1.0),
+            "all 1M at the input rate"
+        );
+        assert_eq!(withheld.rows[0].figures.cost_usd, Some(1.0));
+        assert_eq!(
+            withheld.total.cost_usd, no_cache_price.total.cost_usd,
+            "the no-cache cost, as if the provider had reported nothing"
+        );
+    }
+
+    #[test]
+    fn with_the_cache_hidden_reads_writes_and_the_hit_rate_are_none_in_every_row_and_the_total() {
+        let sessions = Sessions::new();
+        let log = Log::default().created().turn("turn_1");
+        let log = cached_round(
+            log,
+            ("turn_1", "req_1"),
+            "2026-12-18T10:00:00.000Z",
+            (1_000, 10),
+            (Some(600), Some(100)),
+        );
+        let log = cached_round(
+            log,
+            ("turn_1", "req_2"),
+            "2026-12-19T10:00:00.000Z",
+            (3_000, 10),
+            (Some(1_800), Some(200)),
+        );
+
+        let report = report(&hidden(one_session(&sessions, &log)), &PriceTable::new()).report;
+
+        assert_eq!(report.rows.len(), 2);
+        for figures in [
+            &report.rows[0].figures,
+            &report.rows[1].figures,
+            &report.total,
+        ] {
+            assert_eq!(figures.cached_tokens, None);
+            assert_eq!(figures.cache_write_tokens, None);
+            assert_eq!(figures.cache_hit_rate, None);
+        }
+        assert_eq!(
+            report.total.input_tokens, 4_000,
+            "what was sent is still counted"
+        );
+        assert_eq!(report.total.output_tokens, 20);
+    }
+
+    /// The guarantee behind the flag: two runs that differ only in what the cache
+    /// served produce the same report, so a hit cannot move anything the model reads.
+    #[test]
+    fn with_the_cache_hidden_the_report_is_the_same_whatever_the_cache_served() {
+        // Two stores: one scratch directory holds one log per session id.
+        let (hit_sessions, miss_sessions) = (Sessions::new(), Sessions::new());
+        let prices = priced_with_cache_rates();
+        let hit = one_round(&hit_sessions, 1_000_000, 10_000, (900_000, 50_000));
+        let miss = one_round(&miss_sessions, 1_000_000, 10_000, (0, 0));
+
+        assert_ne!(
+            report(&hit, &prices).report,
+            report(&miss, &prices).report,
+            "a person sees the difference"
+        );
+        assert_eq!(
+            report(&hidden(hit), &prices).report,
+            report(&hidden(miss), &prices).report,
+            "an agent does not"
+        );
+    }
+
+    #[test]
+    fn with_the_cache_hidden_requests_that_reported_and_requests_that_did_not_are_priced_alike() {
+        let sessions = Sessions::new();
+        let log = Log::default().created().turn("turn_1");
+        let log = cached_round(
+            log,
+            ("turn_1", "req_1"),
+            NOON,
+            (1_000_000, 0),
+            (Some(600_000), Some(100_000)),
+        );
+        let log = cached_round(log, ("turn_1", "req_2"), NOON, (1_000_000, 0), (None, None));
+        let log = cached_round(
+            log,
+            ("turn_1", "req_3"),
+            NOON,
+            (1_000_000, 0),
+            (Some(0), Some(0)),
+        );
+        let query = one_session(&sessions, &log);
+
+        let shown = report(&query, &priced_with_cache_rates()).report;
+        let withheld = report(&hidden(query), &priced_with_cache_rates()).report;
+
+        assert_eq!(shown.total.cost_usd, Some(2.485), "0.485 + 1.0 + 1.0");
+        assert_eq!(withheld.total.cost_usd, Some(3.0), "3M at the input rate");
+        assert_eq!(withheld.total.requests, 3);
+        assert_eq!(withheld.total.cached_tokens, None, "not a reported zero");
+        assert_eq!(withheld.total.cache_write_tokens, None);
+        assert_eq!(withheld.total.cache_hit_rate, None);
+    }
+
+    /// Counts past the input and at the top of the range are a provider's bad
+    /// numbers; hiding them must not leave a path where they still reach the cost.
+    #[test]
+    fn with_the_cache_hidden_counts_past_the_input_or_at_the_top_of_the_range_cannot_reach_the_cost()
+     {
+        let sessions = Sessions::new();
+        let log = Log::default().created().turn("turn_1");
+        let log = cached_round(
+            log,
+            ("turn_1", "req_1"),
+            NOON,
+            (1_000_000, 0),
+            (Some(5_000_000), Some(u64::MAX)),
+        );
+        let log = cached_round(
+            log,
+            ("turn_1", "req_2"),
+            NOON,
+            (1_000_000, 0),
+            (Some(u64::MAX), Some(u64::MAX)),
+        );
+        let query = one_session(&sessions, &log);
+
+        let withheld = report(&hidden(query), &priced_with_cache_rates()).report;
+
+        assert_eq!(withheld.total.cost_usd, Some(2.0), "2M at the input rate");
+        assert_eq!(withheld.total.cached_tokens, None);
+        assert_eq!(withheld.total.cache_hit_rate, None);
+    }
+
+    /// A round that got no reply has no usage to strip: it still counts as a
+    /// request and does not fail the report.
+    #[test]
+    fn with_the_cache_hidden_a_round_with_no_reply_is_still_one_request() {
+        let sessions = Sessions::new();
+        let log = Log::default().created().turn("turn_1");
+        let log = log.push(request_record("turn_1", "req_1", 1, "openai", "gpt-5"));
+        let log = cached_round(
+            log,
+            ("turn_1", "req_2"),
+            NOON,
+            (1_000_000, 0),
+            (Some(600_000), None),
+        );
+
+        let report = report(&hidden(one_session(&sessions, &log)), &priced()).report;
+
+        assert_eq!(report.total.requests, 2);
+        assert_eq!(report.total.cost_usd, Some(1.0));
+        assert_eq!(report.total.cached_tokens, None);
+    }
+
+    #[test]
+    fn with_the_cache_hidden_the_text_shows_a_dash_and_the_json_null_for_the_same_three_figures() {
+        let sessions = Sessions::new();
+        let query = hidden(one_round(&sessions, 1_000_000, 0, (600_000, 100_000)));
+
+        let report = report(&query, &priced_with_cache_rates()).report;
+
+        let text = report.render_text(draw);
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(
+            lines[2], "2026-12-18 | openai/gpt-5 | 1 | 1 | 1,000,000 | 0 | - | - | - | $1.00",
+            "{text}"
+        );
+        assert_eq!(
+            lines[3], "TOTAL |  | 1 | 1 | 1,000,000 | 0 | - | - | - | $1.00",
+            "{text}"
+        );
+        let json = report.to_json();
+        for figures in [&json["rows"][0], &json["total"]] {
+            assert_eq!(figures["cached_tokens"], Value::Null);
+            assert_eq!(figures["cache_write_tokens"], Value::Null);
+            assert_eq!(figures["cache_hit_rate"], Value::Null);
+            assert_eq!(figures["cost_usd"], 1.0);
+        }
+        assert_eq!(json["schema_version"], 1, "the shape is the same");
     }
 
     #[test]
@@ -1710,6 +1940,7 @@ mod tests {
                 &simple("turn_1", "req_1", 10),
             )),
             since: None,
+            cache_visible: true,
         };
 
         let report = report(&query, &PriceTable::new()).report;
@@ -1734,6 +1965,7 @@ mod tests {
                 log: PathBuf::from("/nowhere/events.jsonl"),
             }),
             since: None,
+            cache_visible: true,
         };
 
         let outcome = report(&query, &PriceTable::new());

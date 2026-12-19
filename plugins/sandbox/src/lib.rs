@@ -377,6 +377,15 @@ impl Layout {
         for path in &protected {
             push_entry_with_ancestors(&mut write_denied_entries, path);
         }
+        // The models.dev prices a spend cap is computed from. A command may read them
+        // (`servo usage` does) but not rewrite them: a servo home inside the workspace
+        // would otherwise let one set every price to zero. The host's own refresh is
+        // not a sandboxed command, so it still writes here.
+        if let Some(servo_home) = &servo_home {
+            let cache = normalized(&servo_home.join("cache"));
+            write_denied.push(cache.clone());
+            push_entry_with_ancestors(&mut write_denied_entries, &cache);
+        }
         for path in git_write_denied(&workspace) {
             if !write_denied.contains(&path) {
                 write_denied.push(path.clone());
@@ -3141,6 +3150,90 @@ mod tests {
         std::fs::remove_dir_all(&root).expect("cleanup");
     }
 
+    /// A servo home inside the workspace is writable ground, and the cache of
+    /// models.dev prices in it is what a spend cap is computed from: a command can
+    /// read it, and cannot rewrite, remove, or swap it.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn sandbox_exec_keeps_the_price_cache_readable_and_unwritable_inside_the_workspace() {
+        let root = scratch("price-cache");
+        let workspace = root.join("workspace");
+        let servo_home = workspace.join(".servo");
+        let cache = servo_home.join("cache");
+        std::fs::create_dir_all(&cache).expect("cache directory");
+        std::fs::write(cache.join("models-dev.json"), "{\"prices\":1}").expect("a cache");
+        let executor = MacosExecutorFactory
+            .create(&ExecutorContext {
+                workspace: workspace.clone(),
+                session_dir: None,
+                session_id: None,
+                home: Some(root.join("home")),
+                servo_home: Some(servo_home.clone()),
+                user_config: None,
+                temp_dir: std::env::temp_dir(),
+                policy: NetworkPolicy::default(),
+                audit_path: None,
+                audit: None,
+                redactor: None,
+            })
+            .expect("executor");
+        let file = cache.join("models-dev.json");
+
+        let (status, output) = run(
+            &executor,
+            &workspace,
+            "/bin/cat",
+            &[&file.to_string_lossy()],
+            Vec::new(),
+        )
+        .await;
+        assert!(status.success(), "the prices stay readable: {output}");
+        assert_eq!(output, "{\"prices\":1}");
+
+        for script in [
+            format!("echo '{{}}' > {}", shell_quote(&file)),
+            format!("rm {}", shell_quote(&file)),
+            format!(
+                "mv {} {}",
+                shell_quote(&cache),
+                shell_quote(&root.join("away"))
+            ),
+            format!("echo x > {}", shell_quote(&cache.join("planted.json"))),
+        ] {
+            let (status, _output) = run(
+                &executor,
+                &workspace,
+                "/bin/sh",
+                &["-c", &script],
+                Vec::new(),
+            )
+            .await;
+            assert!(!status.success(), "{script} should be denied");
+        }
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("still there"),
+            "{\"prices\":1}",
+            "the cache is as the host wrote it"
+        );
+        assert!(!cache.join("planted.json").exists());
+        assert!(!root.join("away").exists());
+
+        let (status, _output) = run(
+            &executor,
+            &workspace,
+            "/bin/sh",
+            &["-c", "echo ok > elsewhere.txt"],
+            Vec::new(),
+        )
+        .await;
+        assert!(
+            status.success(),
+            "the rest of the workspace is still writable"
+        );
+        drop(executor);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn sandbox_exec_enforces_workspace_writes_and_protected_reads() {
@@ -4028,6 +4121,65 @@ mod tests {
                 .contains(&canonical(&home.join(".servo")).join("logs"))
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A command may read the cached prices, as `servo usage` does, but may not
+    /// rewrite them or swap the folder for another: with the servo home inside the
+    /// workspace, a zeroed price would zero a spend cap.
+    #[test]
+    fn layout_denies_writes_to_the_price_cache_and_pins_its_entries_but_leaves_it_readable() {
+        let root = scratch("layout-cache");
+        let servo_home = root.join("state");
+        let workspace = root.join("workspace");
+        let temp = root.join("temp");
+        for dir in [&servo_home, &workspace, &temp] {
+            std::fs::create_dir_all(dir).expect("dir");
+        }
+        let context = |servo_home: Option<PathBuf>| ExecutorContext {
+            workspace: workspace.clone(),
+            session_dir: None,
+            session_id: None,
+            home: None,
+            servo_home,
+            user_config: None,
+            temp_dir: temp.clone(),
+            policy: NetworkPolicy::default(),
+            audit_path: None,
+            audit: None,
+            redactor: None,
+        };
+
+        let layout = Layout::from_context(&context(Some(servo_home.clone())));
+
+        let canonical_home = std::fs::canonicalize(&servo_home).expect("canonical home");
+        let cache = canonical_home.join("cache");
+        assert!(
+            layout.write_denied.contains(&cache),
+            "the absent cache is still write-denied: {:?}",
+            layout.write_denied
+        );
+        for entry in [&cache, &canonical_home] {
+            assert!(
+                layout.write_denied_entries.contains(entry),
+                "{} must not be renamed or replaced: {:?}",
+                entry.display(),
+                layout.write_denied_entries
+            );
+        }
+        assert!(
+            !layout.protected.contains(&cache),
+            "reads stay allowed: {:?}",
+            layout.protected
+        );
+
+        let none = Layout::from_context(&context(None));
+        assert!(
+            none.write_denied
+                .iter()
+                .all(|path| !path.ends_with("cache")),
+            "no servo home, no cache to name: {:?}",
+            none.write_denied
+        );
     }
 
     #[test]

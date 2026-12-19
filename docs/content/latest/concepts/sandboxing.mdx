@@ -48,7 +48,10 @@ does not exist yet is still denied.
 
 Inside the current command's own session directory, host-owned state stays
 write-denied (`blobs`, `outputs`, `bin`, `run`, `meta.json`, `meta.json.tmp`,
-`events.jsonl`, `lock`, `dropped`, `dropped.tmp`, `reaped`, `reaped.tmp`). Git
+`events.jsonl`, `lock`, `dropped`, `dropped.tmp`, `reaped`, `reaped.tmp`). The
+Servo home's `cache`, which holds the models.dev prices a cost limit is computed
+from, can be read but not written, moved, or replaced, so a Servo home inside the
+workspace cannot be used to zero a price. Git
 metadata (`config`, `config.worktree`, `hooks`, and `commondir`) is write-denied
 under the workspace's `.git` entries, nested repositories and submodules, and a
 worktree's resolved `gitdir` and `commondir` targets.

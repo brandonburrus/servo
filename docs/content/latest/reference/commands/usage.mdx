@@ -147,6 +147,17 @@ only the sessions that were read. A script that needs the full store should chec
 that the array is empty. The `total` of a report with no rows has `cost_usd` `0.0`
 and every count `0`.
 
+## Run through the model's bash tool
+
+A command the model runs through its `bash` tool (`SERVO_BASH` set) gets the same
+columns and the same JSON keys with the cache figures withheld. `CACHE READ`,
+`CACHE WRITE`, and `HIT RATE` show `-` (`cached_tokens`, `cache_write_tokens`, and
+`cache_hit_rate` are `null` in `--json`), and `COST` prices every input token at the
+input rate, as if no provider had reported its cache. From your terminal you see
+every figure above. The model reads what its commands print, and nothing it reads
+may depend on whether a request hit the cache; a hit rate, or a cost that fell with
+hits, would show it.
+
 ## Exit codes
 
 | Exit | Meaning |
@@ -222,7 +233,9 @@ servo usage --json | jq '.total.requests'
   `servo plugin enable budgeting`.
 - It only reads, so it runs inside a bash tool call (`SERVO_BASH`) like the model's
   own commands do. There, with no flag, it reports the session the model is working
-  in. `-c` is refused there, so the prices are the ones in your config and the cached catalog.
+  in. `-c` is refused there, so the prices are the ones in your config and the cached catalog,
+  and the cache figures are withheld (see
+  [Run through the model's bash tool](#run-through-the-models-bash-tool)).
 - It does not need the project to be trusted. An untrusted project's config is left
   out rather than refused, and the prices are yours alone either way.
 - A request that got no reply, because it failed or was interrupted before any text,

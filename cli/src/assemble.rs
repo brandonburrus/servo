@@ -654,6 +654,31 @@ pub(crate) struct Built {
     /// A command hidden behind another binary of the same name: worth knowing
     /// about, and not worth refusing.
     pub(crate) shadowed: Vec<String>,
+    /// The models.dev refresh this session started, when it did. A surface that
+    /// outlives the fetch lets it go; a run that ends first settles it.
+    pub(crate) refresh: Option<tokio::task::JoinHandle<()>>,
+}
+
+/// How long a finished run waits for the catalog refresh it started: the fetch's
+/// own bound, so a run never waits on it longer than the fetch itself may take.
+const REFRESH_GRACE: Duration = Duration::from_secs(10);
+
+/// Let a catalog refresh the session started finish before the process ends.
+///
+/// The attempt is recorded when the fetch starts, so one the runtime drops at exit
+/// leaves nothing fetched and no retry for a day: a short `servo run` would then
+/// never price a model from the catalog. This runs after the answer is out and the
+/// session is closed, so no turn waits on it; only the process exit does, and only
+/// on a run that outlives the fetch by less than [`REFRESH_GRACE`].
+pub(crate) async fn settle_refresh(refresh: Option<tokio::task::JoinHandle<()>>) {
+    settle_refresh_within(refresh, REFRESH_GRACE).await;
+}
+
+async fn settle_refresh_within(refresh: Option<tokio::task::JoinHandle<()>>, grace: Duration) {
+    if let Some(refresh) = refresh {
+        // A fetch that fails or panics only leaves the cache as it was.
+        let _ = tokio::time::timeout(grace, refresh).await;
+    }
 }
 
 /// Build the session the request describes.
@@ -913,13 +938,14 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     } else {
         Session::start(settings, prompt, provider, shell, emitter)
     };
-    if let Some((url, path)) = models_dev_refresh(&prepared, std::time::SystemTime::now()) {
-        // Never awaited: a failure leaves the cache as it was, and what it lacks unknown.
+    // A failure leaves the cache as it was, and what it lacks unknown. The turn never
+    // waits for it; a run that ends first does (see `settle_refresh`).
+    let refresh = models_dev_refresh(&prepared, std::time::SystemTime::now()).map(|(url, path)| {
         tokio::spawn(async move {
             let _ = servo_agent_core::refresh_models_dev(&url, &path, std::time::SystemTime::now())
                 .await;
-        });
-    }
+        })
+    });
     session.set_redaction(redaction);
     session.set_approvals(approval);
     session.share_model(&selector);
@@ -972,6 +998,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         installed,
         warnings,
         shadowed,
+        refresh,
     })
 }
 
@@ -1313,7 +1340,8 @@ pub(crate) mod tests {
 
     use super::{
         NO_SESSION, Request, build, effective_hook_timeouts, hook_timeouts, lock, missing,
-        models_dev_refresh, scan, settle_below, settle_descendants, spec, workspace,
+        models_dev_refresh, scan, settle_below, settle_descendants, settle_refresh_within, spec,
+        workspace,
     };
 
     fn id() -> SessionId {
@@ -3092,6 +3120,47 @@ pub(crate) mod tests {
             models_dev_refresh(&prepared, now + Duration::from_secs(2 * 24 * 3600)).is_some(),
             "tried again two days later"
         );
+    }
+
+    /// A short `servo run` ends while the catalog is still downloading; the fetch
+    /// recorded its attempt on starting, so dropping it would leave nothing cached
+    /// and no retry for a day.
+    #[tokio::test]
+    async fn a_finished_run_waits_for_a_refresh_that_is_still_fetching() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let done = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&done);
+        let refresh = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            flag.store(true, Ordering::SeqCst);
+        });
+
+        settle_refresh_within(Some(refresh), Duration::from_secs(5)).await;
+
+        assert!(done.load(Ordering::SeqCst), "the fetch finished first");
+    }
+
+    #[tokio::test]
+    async fn a_refresh_that_outlasts_the_grace_is_not_waited_for_past_it() {
+        let started = std::time::Instant::now();
+        let refresh = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        });
+
+        settle_refresh_within(Some(refresh), Duration::from_millis(50)).await;
+
+        let waited = started.elapsed();
+        assert!(waited >= Duration::from_millis(50), "{waited:?}");
+        assert!(waited < Duration::from_secs(5), "{waited:?}");
+    }
+
+    #[tokio::test]
+    async fn no_refresh_and_one_that_failed_settle_at_once() {
+        settle_refresh_within(None, Duration::from_secs(30)).await;
+
+        let failed = tokio::spawn(async { panic!("the fetch task fell over") });
+        settle_refresh_within(Some(failed), Duration::from_secs(30)).await;
     }
 
     /// The compaction plugin waits on a child session, so its manifest asks for

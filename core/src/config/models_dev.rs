@@ -67,6 +67,11 @@ impl ModelCatalog {
     /// request past its size costs. The `reasoning` and audio rates are ignored:
     /// usage does not separate those tokens.
     ///
+    /// Every model a provider lists is kept as a listing, priced or not. One with no
+    /// usable price stays unpriced for its own provider and, since another
+    /// provider's price for the same model id could undercount it, for any other
+    /// provider name too.
+    ///
     /// # Errors
     ///
     /// A message when `text` is not a JSON object of providers.
@@ -92,15 +97,18 @@ impl ModelCatalog {
             if !known.is_empty() {
                 windows.insert(provider.clone(), known);
             }
-            let priced: BTreeMap<String, Pricing> = models
+            let listed: BTreeMap<String, Option<Pricing>> = models
                 .iter()
-                .filter_map(|(id, model)| {
-                    let cost = model.get("cost")?.as_object()?;
-                    Some((id.clone(), price_from(cost, catalog_tier_size)?))
+                .map(|(id, model)| {
+                    let price = model
+                        .get("cost")
+                        .and_then(Value::as_object)
+                        .and_then(|cost| price_from(cost, catalog_tier_size));
+                    (id.clone(), price)
                 })
                 .collect();
-            if !priced.is_empty() {
-                prices.insert(provider.clone(), priced);
+            if !listed.is_empty() {
+                prices.insert(provider.clone(), listed);
             }
         }
         Ok(Self {
@@ -196,7 +204,8 @@ impl ModelCatalog {
     }
 
     /// What the catalog says models charge, looked up by the same provider rule as
-    /// [`context_window`](Self::context_window).
+    /// [`context_window`](Self::context_window), except that a model any provider
+    /// lists without a usable price is never priced by agreement.
     #[must_use]
     pub fn price_catalog(&self) -> PriceCatalog {
         self.prices.clone()
@@ -217,8 +226,8 @@ impl ModelCatalog {
     }
 
     /// Whether a session should ask for a fresh catalog: there is none, or it
-    /// lacks windows or prices (a cache written before prices were kept has no
-    /// prices), or it is older than `max_age`, or it claims to come from the future.
+    /// lacks windows or priced models (a cache written before prices were kept has
+    /// none), or it is older than `max_age`, or it claims to come from the future.
     #[must_use]
     pub fn is_stale(&self, now: SystemTime, max_age: Duration) -> bool {
         let now = now
@@ -287,21 +296,24 @@ fn saved_tier_size(tier: &Map<String, Value>) -> Option<u64> {
     tier.get("over")?.as_u64()
 }
 
-/// The prices of the cache file's `prices` key; a model whose entry cannot be read
-/// is unpriced and the rest are kept.
+/// The listings of the cache file's `prices` key; a model whose entry is `null` or
+/// cannot be read is a listing with no usable price, and the rest are kept.
 fn saved_prices(value: &Value) -> PriceCatalog {
     let providers = value.as_object().into_iter().flatten();
     PriceCatalog::new(
         providers
             .filter_map(|(provider, models)| {
-                let priced: BTreeMap<String, Pricing> = models
+                let listed: BTreeMap<String, Option<Pricing>> = models
                     .as_object()?
                     .iter()
-                    .filter_map(|(id, price)| {
-                        Some((id.clone(), price_from(price.as_object()?, saved_tier_size)?))
+                    .map(|(id, price)| {
+                        let price = price
+                            .as_object()
+                            .and_then(|price| price_from(price, saved_tier_size));
+                        (id.clone(), price)
                     })
                     .collect();
-                (!priced.is_empty()).then(|| (provider.clone(), priced))
+                (!listed.is_empty()).then(|| (provider.clone(), listed))
             })
             .collect(),
     )
@@ -309,24 +321,30 @@ fn saved_prices(value: &Value) -> PriceCatalog {
 
 /// The cache file's `prices` key: each model's rates in USD per million tokens,
 /// the unit the catalog and the config use, with tiers as `over` and their rates.
+/// A listing with no usable price is `null`, so it still answers for its own
+/// provider and still vetoes the agreement on its model id.
 fn saved_prices_value(prices: &PriceCatalog) -> Value {
     let mut providers: BTreeMap<&str, Map<String, Value>> = BTreeMap::new();
-    for (provider, model, price) in prices.iter() {
-        let mut saved = saved_rates(&price.rates());
-        if !price.tiers().is_empty() {
-            let tiers = price.tiers().iter().map(|tier| {
-                let mut saved = saved_rates(&tier.rates);
-                saved.insert("over".to_owned(), Value::from(tier.over_input_tokens));
-                Value::Object(saved)
-            });
-            saved.insert("tiers".to_owned(), tiers.collect());
-        }
+    for (provider, model, listing) in prices.listings() {
         providers
             .entry(provider)
             .or_default()
-            .insert(model.to_owned(), Value::Object(saved));
+            .insert(model.to_owned(), listing.map_or(Value::Null, saved_price));
     }
     serde_json::to_value(providers).unwrap_or_default()
+}
+
+fn saved_price(price: &Pricing) -> Value {
+    let mut saved = saved_rates(&price.rates());
+    if !price.tiers().is_empty() {
+        let tiers = price.tiers().iter().map(|tier| {
+            let mut saved = saved_rates(&tier.rates);
+            saved.insert("over".to_owned(), Value::from(tier.over_input_tokens));
+            Value::Object(saved)
+        });
+        saved.insert("tiers".to_owned(), tiers.collect());
+    }
+    Value::Object(saved)
 }
 
 fn saved_rates(rates: &Rates) -> Map<String, Value> {
@@ -704,6 +722,76 @@ mod tests {
         );
     }
 
+    /// Providers `a` and `b` both list `m`: `b` with a flat price of 1 and 4, `a` as
+    /// the model entry `a_entry`.
+    fn catalog_where_a_lists(a_entry: &str) -> PriceCatalog {
+        let text = format!(
+            r#"{{"a": {{"models": {{"m": {a_entry}}}}},
+                "b": {{"models": {{"m": {{"cost": {{"input": 1, "output": 4}}}}}}}}}}"#
+        );
+        ModelCatalog::from_catalog(&text, 1)
+            .expect("a catalog")
+            .price_catalog()
+    }
+
+    /// `a` lists `m` but cannot price it, so `m` is unpriced for `a` and, since a
+    /// price from `b` could undercount what `a` really charges, for any other name.
+    fn assert_unusable_listing_vetoes(a_entry: &str) {
+        let prices = catalog_where_a_lists(a_entry);
+        assert_eq!(prices.get("a", "m"), None, "{a_entry}: a's own listing");
+        assert_eq!(
+            prices.get("elsewhere", "m"),
+            None,
+            "{a_entry}: b's price does not stand in for a's"
+        );
+        assert_eq!(
+            prices.get("b", "m"),
+            Some(Pricing::per_mtok(1.0, 4.0).unwrap()),
+            "{a_entry}: b is still priced"
+        );
+    }
+
+    #[test]
+    fn a_listing_with_a_malformed_tier_is_unpriced_and_not_priced_at_another_providers_rates() {
+        assert_unusable_listing_vetoes(
+            r#"{"cost": {"input": 1, "output": 4, "tiers": [{"input": 2, "output": 8}]}}"#,
+        );
+    }
+
+    #[test]
+    fn a_listing_with_no_cost_vetoes_agreement() {
+        assert_unusable_listing_vetoes(r#"{"limit": {"context": 1000}}"#);
+        assert_unusable_listing_vetoes(r#"{"cost": null}"#);
+        assert_unusable_listing_vetoes(r#"5"#);
+    }
+
+    #[test]
+    fn a_listing_with_a_non_context_tier_vetoes_agreement() {
+        assert_unusable_listing_vetoes(
+            r#"{"cost": {"input": 1, "output": 4, "tiers": [
+                {"input": 2, "output": 8, "tier": {"type": "time", "size": 32000}}]}}"#,
+        );
+    }
+
+    #[test]
+    fn a_listing_with_a_rate_that_is_not_a_price_vetoes_agreement() {
+        assert_unusable_listing_vetoes(r#"{"cost": {"input": -1, "output": 4}}"#);
+        assert_unusable_listing_vetoes(r#"{"cost": {"input": 1, "output": "4"}}"#);
+        assert_unusable_listing_vetoes(
+            r#"{"cost": {"input": 1, "output": 4, "cache_read": null}}"#,
+        );
+    }
+
+    #[test]
+    fn a_listing_that_prices_fine_still_agrees_with_another_provider_that_does_too() {
+        let both_priced = catalog_where_a_lists(r#"{"cost": {"input": 1, "output": 4}}"#);
+        assert_eq!(
+            both_priced.get("elsewhere", "m"),
+            Some(Pricing::per_mtok(1.0, 4.0).unwrap()),
+            "no unusable listing, so the agreement stands"
+        );
+    }
+
     #[test]
     fn the_cache_round_trips_prices_with_their_cache_rates_and_tiers() {
         let tiered = r#"{"p": {"models": {"m": {"cost": {
@@ -780,6 +868,101 @@ mod tests {
         let corrupt = ModelCatalog::load(&path);
         assert!(corrupt.price_catalog().is_empty());
         assert_eq!(corrupt.context_window("p", "m"), Some(1000));
+    }
+
+    #[test]
+    fn the_cache_round_trips_unusable_listings_and_the_veto_they_cast() {
+        let text = r#"{
+            "a": {"models": {"m": {"cost": {"input": 1, "output": 4,
+                "tiers": [{"input": 2, "output": 8}]}}}},
+            "b": {"models": {"m": {"cost": {"input": 1, "output": 4}}}}
+        }"#;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = ModelCatalog::cache_path(dir.path());
+        let catalog = ModelCatalog::from_catalog(text, 1_000).expect("a catalog");
+
+        catalog.save(&path).expect("saved");
+        let loaded = ModelCatalog::load(&path);
+
+        assert_eq!(loaded, catalog, "the unusable listing is part of the cache");
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["prices"]["a"]["m"], Value::Null);
+        assert_eq!(
+            saved["prices"]["b"]["m"],
+            json!({"input": 1.0, "output": 4.0})
+        );
+        let prices = loaded.price_catalog();
+        assert_eq!(prices.get("a", "m"), None);
+        assert_eq!(prices.get("elsewhere", "m"), None, "the veto survives");
+        assert_eq!(
+            prices.get("b", "m"),
+            Some(Pricing::per_mtok(1.0, 4.0).unwrap())
+        );
+    }
+
+    #[test]
+    fn a_cache_entry_that_cannot_be_read_is_an_unusable_listing_that_vetoes_agreement() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = ModelCatalog::cache_path(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let flat = json!({"input": 1.0, "output": 2.0});
+        let cache = json!({
+            "fetched_at": 1_000, "attempted_at": 1_000,
+            "prices": {
+                "p": {
+                    "good": flat,
+                    "gone": null,
+                    "negative": {"input": -1.0, "output": 2.0},
+                    "bad_tier": {"input": 1.0, "output": 2.0, "tiers": [{"input": 1.0, "output": 2.0}]},
+                    "text": "free"
+                },
+                "q": {"gone": flat, "negative": flat, "bad_tier": flat, "text": flat}
+            }
+        });
+        std::fs::write(&path, cache.to_string()).unwrap();
+
+        let prices = ModelCatalog::load(&path).price_catalog();
+
+        assert_eq!(
+            prices.get("p", "good"),
+            Some(Pricing::per_mtok(1.0, 2.0).unwrap())
+        );
+        for model in ["gone", "negative", "bad_tier", "text"] {
+            assert_eq!(prices.get("p", model), None, "{model}: its own listing");
+            assert_eq!(
+                prices.get("elsewhere", model),
+                None,
+                "{model}: q's price does not stand in for p's"
+            );
+            assert!(prices.get("q", model).is_some(), "{model}: q is priced");
+        }
+    }
+
+    #[test]
+    fn a_cache_that_lists_only_unusable_models_is_stale() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = ModelCatalog::cache_path(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            json!({"fetched_at": 10_000_000 - 60, "attempted_at": 1,
+                   "windows": {"p": {"m": 1000}},
+                   "prices": {"p": {"m": null}}})
+            .to_string(),
+        )
+        .unwrap();
+        let now = UNIX_EPOCH + Duration::from_secs(10_000_000);
+
+        let cache = ModelCatalog::load(&path);
+
+        assert_eq!(cache.context_window("p", "m"), Some(1000));
+        assert!(cache.price_catalog().is_empty(), "nothing is priced");
+        assert!(cache.is_stale(now, MAX_AGE), "so it asks for a refresh");
+        assert_eq!(
+            cache.price_catalog().get("p", "m"),
+            None,
+            "though the listing itself is kept"
+        );
     }
 
     /// A cache written before prices were kept has windows and no `prices`: it

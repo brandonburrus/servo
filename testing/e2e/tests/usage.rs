@@ -429,11 +429,10 @@ fn a_store_directory_with_no_readable_log_is_a_warning_and_the_report_still_runs
     assert_eq!(parsed["scope"]["sessions"], 2);
 }
 
-/// A model nothing in the config prices is priced by the cached catalog, cache
-/// reads and writes at their own rates, and a price the config states replaces the
-/// catalog's: the report and the budget read one table.
-#[test]
-fn the_catalogs_price_costs_the_cache_and_a_stated_price_replaces_it() {
+/// Two sessions whose replies report cache tokens, under a catalog that prices the
+/// model at $10 per million tokens in, $40 out, $1 for a cache read, and $12.5 for
+/// a cache write.
+fn world_with_cached_replies() -> World {
     let said = |usage: Value| Reply {
         usage: Some(usage),
         ..reply("answer")
@@ -456,6 +455,15 @@ fn the_catalogs_price_costs_the_cache_and_a_stated_price_replaces_it() {
         {"input":10,"output":40,"cache_read":1,"cache_write":12.5}}}}"#,
     )
     .expect("a cached catalog");
+    world
+}
+
+/// A model nothing in the config prices is priced by the cached catalog, cache
+/// reads and writes at their own rates, and a price the config states replaces the
+/// catalog's: the report and the budget read one table.
+#[test]
+fn the_catalogs_price_costs_the_cache_and_a_stated_price_replaces_it() {
+    let world = world_with_cached_replies();
 
     let json = world.json(&[]);
 
@@ -491,4 +499,56 @@ fn the_catalogs_price_costs_the_cache_and_a_stated_price_replaces_it() {
     );
     let json: Value = serde_json::from_slice(&stated.stdout).expect("one object");
     assert_eq!(json["total"]["cost_usd"], 0.0, "zero replaces the catalog");
+}
+
+/// What a bash tool call prints, the model reads, and what the model reads must not
+/// depend on whether a request hit the cache. The same stored sessions, asked for
+/// with `SERVO_BASH` set, show no cache figures and cost every input token at the
+/// input rate, as if the providers had reported no cache tokens.
+#[test]
+fn a_bash_tool_call_gets_no_cache_figures_and_a_cost_that_does_not_move_with_hits() {
+    let world = world_with_cached_replies();
+    let agent = [("SERVO_BASH", "1")];
+
+    // Without the marker the report shows what the replies said.
+    let person = world.json(&[]);
+    assert_eq!(person["total"]["cached_tokens"], 1600);
+    assert_eq!(person["total"]["cache_write_tokens"], 100);
+    let seen = person["total"]["cost_usd"].as_f64().expect("a cost");
+    assert!((seen - 0.02785).abs() < 1e-12, "{person}");
+
+    let out = world.servo(&[], &["usage", "--json"], &agent);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let json: Value = serde_json::from_slice(&out.stdout).expect("one object");
+
+    // All 3,000 input tokens at $10 and the 300 output at $40 per million.
+    let withheld = json["total"]["cost_usd"].as_f64().expect("a priced total");
+    assert!((withheld - 0.042).abs() < 1e-12, "{json}");
+    for figures in [&json["rows"][0], &json["total"]] {
+        for key in ["cached_tokens", "cache_write_tokens", "cache_hit_rate"] {
+            assert_eq!(
+                figures.get(key),
+                Some(&Value::Null),
+                "{key} stays in the object, as null: {json}"
+            );
+        }
+        assert_eq!(figures["input_tokens"], 3000, "what was sent still counts");
+    }
+    assert_eq!(json["schema_version"], 1);
+
+    let out = world.servo(&[], &["usage"], &agent);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let shown = text(&out.stdout);
+    let total: Vec<&str> = shown
+        .lines()
+        .find(|line| line.starts_with("TOTAL"))
+        .expect("a total row")
+        .split_whitespace()
+        .collect();
+    assert_eq!(
+        total[total.len() - 6..],
+        ["3,000", "300", "-", "-", "-", "$0.0420"],
+        "{shown}"
+    );
+    assert!(!shown.contains('%'), "no hit rate anywhere: {shown}");
 }

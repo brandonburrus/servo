@@ -12,9 +12,12 @@
   cache read, and cache write rates and context tiers, a request past a tier's
   `input_tokens` paying the tier's rates for every token. A tier that is malformed or
   not a `context` tier leaves the whole model unpriced, because a dropped tier would
-  understate a cap. A cache written before prices existed is stale, a cache that cannot
-  be read is an empty catalog, and a model the catalog lacks, an unreachable catalog,
-  or the fetch turned off leaves cost unknown without failing a turn.
+  understate a cap. So does a model with no `cost` or a rate that is not a price, and
+  each stays a listing in the cache, written as `null`: unpriced for its own provider,
+  and no other provider's price for the same model id stands in for it under a provider
+  name the catalog does not use. A cache written before prices existed is stale, a cache
+  that cannot be read is an empty catalog, and a model the catalog lacks, an unreachable
+  catalog, or the fetch turned off leaves cost unknown without failing a turn.
   The SDK's `PriceTable` resolves a price (the model's `pricing`, else the provider's,
   else the catalog's), and a stated price, a zero one included, replaces the catalog's
   for that model entirely, so a model priced in config is flat. `Pricing` is no longer
@@ -30,8 +33,10 @@
   hits, so it prices all of the input at the input rate. `servo usage` gains
   `CACHE READ`, `CACHE WRITE`, and `HIT RATE` columns and `cached_tokens`,
   `cache_write_tokens`, and `cache_hit_rate` in the JSON, additively, so `schema_version`
-  stays 1, and its note and the cost-limit warning for a model with no price now say
-  "no known price" since the catalog can price one. A cost cap now binds for models that
+  stays 1; a bash tool call is shown `-` or null for them and a cost with all input at
+  the input rate, so nothing the model reads depends on a cache hit (`S350`). Its note
+  and the cost-limit warning for a model with no price now say "no known price" since
+  the catalog can price one. A cost cap now binds for models that
   were unpriced before.
   The ceiling [ADR-0029](adr/0029-publish-the-budgeting-plugin.md) recorded for cache
   pricing is lifted, and its Known Ceilings now also list tiers on catalog prices only,

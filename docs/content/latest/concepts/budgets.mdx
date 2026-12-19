@@ -303,7 +303,9 @@ Servo does not follow one when it writes the log, and counts as unreadable.
 [`servo usage`](/reference/commands/usage/) reports the turns, requests, tokens, and
 cost that stored sessions recorded, by day and model, from their logs, and shows
 the cache reads and writes with the hit rate. It contacts no provider and prices what
-it finds at the prices in force now, yours or the catalog's.
+it finds at the prices in force now, yours or the catalog's. Run through the model's
+`bash` tool it leaves the cache figures out and prices all input at the input rate,
+so what the model reads never depends on whether a request hit the cache.
 
 ## Limits of the guardrail
 
@@ -347,7 +349,8 @@ against one that is working around it. These are the places it does not hold:
 - A provider you named like one the catalog lists, such as `openai` or `openrouter`, but
   pointed at another endpoint, such as a proxy with its own rates, is priced at the
   catalog's rates for that name. A model id that every catalog provider listing it prices
-  alike is priced under any name. State `pricing`, even zeros, to override it.
+  alike is priced under any name, unless one of them lists it without a price Servo can
+  use. State `pricing`, even zeros, to override it.
 - Catalog prices make a `cost` limit bind for models that were unpriced before. A model
   with no price used to add nothing to `cost` and earn one warning; now it adds what the
   catalog says it costs, so a limit you set for the old behavior can stop a session

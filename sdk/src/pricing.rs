@@ -340,11 +340,17 @@ impl std::error::Error for PricingError {}
 
 /// What the models.dev catalog says models charge, by provider and model.
 ///
+/// A provider can list a model the catalog gives no usable price for: it states
+/// none, or one this build cannot read whole. That listing is kept, as `None`,
+/// rather than dropped, because a price another provider lists for the same model
+/// id is not what this one charges, and a rejected tier means the real price is
+/// higher than a flat one would say.
+///
 /// It is shared rather than copied: the catalog lists thousands of models and every
 /// plugin set a session builds is handed a table that holds it.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct PriceCatalog {
-    providers: Arc<BTreeMap<String, BTreeMap<String, Pricing>>>,
+    providers: Arc<BTreeMap<String, BTreeMap<String, Option<Pricing>>>>,
     /// Each model id every provider that lists it agrees on the price of. Built once
     /// so a lookup under a provider name the catalog does not use is one map read:
     /// a usage report asks once per stored request, and scanning every provider for
@@ -353,21 +359,19 @@ pub struct PriceCatalog {
 }
 
 impl PriceCatalog {
-    /// A catalog of these prices, by provider id and then model id.
+    /// A catalog of these listings, by provider id and then model id. `None` is a
+    /// model the provider lists but the catalog gives no usable price for.
     #[must_use]
-    pub fn new(providers: BTreeMap<String, BTreeMap<String, Pricing>>) -> Self {
-        // `None` marks a model id two providers disagree about.
+    pub fn new(providers: BTreeMap<String, BTreeMap<String, Option<Pricing>>>) -> Self {
+        // `None` marks a model id two providers disagree about, or one provider
+        // lists without a usable price.
         let mut listed: BTreeMap<&str, Option<&Pricing>> = BTreeMap::new();
         for models in providers.values() {
-            for (model, price) in models {
-                listed
-                    .entry(model)
-                    .and_modify(|slot| {
-                        if slot.is_some_and(|first| first != price) {
-                            *slot = None;
-                        }
-                    })
-                    .or_insert(Some(price));
+            for (model, listing) in models {
+                let slot = listed.entry(model).or_insert(listing.as_ref());
+                if slot.is_some() && *slot != listing.as_ref() {
+                    *slot = None;
+                }
             }
         }
         let agreed = listed
@@ -382,35 +386,48 @@ impl PriceCatalog {
 
     /// The price of `model` served by the provider named `provider`.
     ///
+    /// A provider the catalog lists the model under is final: its price, or none
+    /// when the catalog gave it no usable one, and never another provider's.
+    ///
     /// The provider name is the config's own, so it matches the catalog's id only
     /// when the person named it the same. When it does not, a model id the catalog
     /// lists under providers that all agree on its price still answers; one they
-    /// disagree about does not, because a wrong price is worse than none.
+    /// disagree about does not, because a wrong price is worse than none, and one
+    /// any provider lists without a usable price does not either.
     #[must_use]
     pub fn get(&self, provider: &str, model: &str) -> Option<Pricing> {
-        if let Some(price) = self
+        match self
             .providers
             .get(provider)
             .and_then(|models| models.get(model))
         {
-            return Some(price.clone());
+            Some(listing) => listing.clone(),
+            None => self.agreed.get(model).cloned(),
         }
-        self.agreed.get(model).cloned()
     }
 
-    /// Every price, as provider id, model id, and price.
+    /// Every price, as provider id, model id, and price; a listing with no usable
+    /// price is not among them (see [`listings`](Self::listings)).
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str, &Pricing)> {
+        self.listings()
+            .filter_map(|(provider, model, price)| Some((provider, model, price?)))
+    }
+
+    /// Every listing, as provider id, model id, and its price, or `None` when the
+    /// provider lists the model without a usable one.
+    pub fn listings(&self) -> impl Iterator<Item = (&str, &str, Option<&Pricing>)> {
         self.providers.iter().flat_map(|(provider, models)| {
             models
                 .iter()
-                .map(move |(model, price)| (provider.as_str(), model.as_str(), price))
+                .map(move |(model, price)| (provider.as_str(), model.as_str(), price.as_ref()))
         })
     }
 
-    /// Whether the catalog prices no model at all.
+    /// Whether the catalog prices no model at all, which a catalog of listings
+    /// without usable prices does not.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.providers.values().all(BTreeMap::is_empty)
+        self.iter().next().is_none()
     }
 }
 
@@ -546,12 +563,22 @@ mod tests {
     }
 
     fn catalog(entries: &[(&str, &str, Pricing)]) -> PriceCatalog {
-        let mut providers: BTreeMap<String, BTreeMap<String, Pricing>> = BTreeMap::new();
-        for (provider, model, price) in entries {
+        let listings: Vec<_> = entries
+            .iter()
+            .map(|(provider, model, price)| (*provider, *model, Some(price.clone())))
+            .collect();
+        listed(&listings)
+    }
+
+    /// A catalog of listings, where `None` is a model a provider lists but cannot
+    /// price.
+    fn listed(entries: &[(&str, &str, Option<Pricing>)]) -> PriceCatalog {
+        let mut providers: BTreeMap<String, BTreeMap<String, Option<Pricing>>> = BTreeMap::new();
+        for (provider, model, listing) in entries {
             providers
                 .entry((*provider).to_owned())
                 .or_default()
-                .insert((*model).to_owned(), price.clone());
+                .insert((*model).to_owned(), listing.clone());
         }
         PriceCatalog::new(providers)
     }
@@ -1036,6 +1063,110 @@ mod tests {
             catalog.get("a", "trio"),
             Some(agreed),
             "a provider the catalog uses is still answered for exactly"
+        );
+    }
+
+    #[test]
+    fn a_listing_that_cannot_be_priced_is_final_for_its_own_provider() {
+        let flat = price(1.0, 2.0);
+        let catalog = listed(&[("a", "m", None), ("b", "m", Some(flat.clone()))]);
+
+        assert_eq!(
+            catalog.get("a", "m"),
+            None,
+            "b's price must not stand in for a's own, which the catalog could not read"
+        );
+        assert_eq!(catalog.get("b", "m"), Some(flat), "b is still priced");
+    }
+
+    #[test]
+    fn an_exact_priced_listing_is_final_even_when_another_provider_cannot_price_it() {
+        let flat = price(1.0, 2.0);
+        let catalog = listed(&[("a", "m", Some(flat.clone())), ("b", "m", None)]);
+
+        assert_eq!(catalog.get("a", "m"), Some(flat));
+        assert_eq!(catalog.get("b", "m"), None);
+    }
+
+    #[test]
+    fn an_unusable_listing_vetoes_agreement_for_a_name_the_catalog_does_not_use() {
+        let flat = price(1.0, 2.0);
+        // The unusable provider sorts first, in the middle, and last in turn: the
+        // veto does not depend on which listing the index meets first.
+        for unusable in ["0-first", "m-middle", "z-last"] {
+            let catalog = listed(&[
+                (unusable, "m", None),
+                ("c", "m", Some(flat.clone())),
+                ("n", "m", Some(flat.clone())),
+            ]);
+            assert_eq!(
+                catalog.get("elsewhere", "m"),
+                None,
+                "{unusable}: priced listings that agree do not rescue an unusable one"
+            );
+            assert_eq!(catalog.get("c", "m"), Some(flat.clone()), "{unusable}");
+        }
+    }
+
+    #[test]
+    fn an_unusable_listing_does_not_touch_the_agreement_on_other_models() {
+        let flat = price(1.0, 2.0);
+        let catalog = listed(&[
+            ("a", "broken", None),
+            ("a", "fine", Some(flat.clone())),
+            ("b", "fine", Some(flat.clone())),
+        ]);
+
+        assert_eq!(catalog.get("elsewhere", "fine"), Some(flat));
+        assert_eq!(catalog.get("elsewhere", "broken"), None);
+    }
+
+    #[test]
+    fn a_catalog_of_only_unusable_listings_prices_nothing_but_still_lists_them() {
+        let catalog = listed(&[("a", "m", None), ("b", "m", None)]);
+
+        assert!(catalog.is_empty(), "no model is priced");
+        assert_eq!(catalog.get("a", "m"), None);
+        assert_eq!(catalog.get("elsewhere", "m"), None);
+        assert_eq!(catalog.iter().count(), 0);
+        assert_eq!(catalog.listings().count(), 2);
+    }
+
+    #[test]
+    fn listings_yields_priced_and_unusable_ones_while_iter_yields_only_priced() {
+        let flat = price(1.0, 2.0);
+        let catalog = listed(&[
+            ("b", "m2", None),
+            ("a", "m1", Some(flat.clone())),
+            ("a", "m0", None),
+        ]);
+
+        let listings: Vec<_> = catalog.listings().collect();
+        assert_eq!(
+            listings,
+            [
+                ("a", "m0", None),
+                ("a", "m1", Some(&flat)),
+                ("b", "m2", None)
+            ]
+        );
+        let priced: Vec<_> = catalog.iter().collect();
+        assert_eq!(priced, [("a", "m1", &flat)]);
+        assert!(!catalog.is_empty());
+    }
+
+    #[test]
+    fn catalogs_that_differ_only_in_an_unusable_listing_are_not_equal() {
+        let flat = price(1.0, 2.0);
+        let without = catalog(&[("a", "m", flat.clone())]);
+        let with = listed(&[("a", "m", Some(flat.clone())), ("b", "m", None)]);
+
+        assert_ne!(without, with, "the veto is part of what a catalog says");
+        assert_eq!(with, with.clone());
+        assert_eq!(
+            format!("{with:?}"),
+            "PriceCatalog { models: 1 }",
+            "the count is of priced models, however many listings there are"
         );
     }
 

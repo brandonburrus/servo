@@ -233,7 +233,8 @@ where there is one.
 14. A provider named like a catalog provider but pointed at another endpoint (a proxy
     or gateway with its own rates) is priced at the catalog's rates for that name, and a
     model id every catalog provider that lists it agrees on is priced under any provider
-    name. Stating `pricing`, even zeros, overrides it.
+    name, unless one of them lists it without a usable price. Stating `pricing`, even
+    zeros, overrides it.
 15. Inferred prices make a cost cap bind for models that were unpriced before: a model
     with no `pricing` once added nothing to `cost` and earned one warning, and now adds
     what the catalog says it costs, so a `cost` limit written for the old behavior stops

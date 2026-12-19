@@ -746,7 +746,7 @@ mod tests {
     fn catalog_of(price: Pricing) -> PriceTable {
         PriceTable::new().with_catalog(PriceCatalog::new(BTreeMap::from([(
             "openai".to_owned(),
-            BTreeMap::from([("gpt-5".to_owned(), price)]),
+            BTreeMap::from([("gpt-5".to_owned(), Some(price))]),
         )])))
     }
 

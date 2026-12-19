@@ -39,10 +39,11 @@ surfaces that use them) together.
   (`Config.context_windows` becomes `Config.catalog`). The cache file gains a
   `prices` key beside `windows`, in USD per million tokens, and the fetch, the
   once-a-day attempt bound, the 16 MiB body cap, and the rule that a session
-  reads only the file are unchanged. A cache without `prices` counts as stale, a
-  refresh fails only when the catalog lists neither windows nor prices, and a cache
-  that cannot be read is an empty catalog, never an error. The cache converts to
-  the SDK's `PriceCatalog` once, when it is read.
+  reads only the file are unchanged. A cache that holds no priced model counts as
+  stale (one without `prices` included), a refresh fails only when the catalog lists
+  neither windows nor a priced model, and a cache that cannot be read is an empty
+  catalog, never an error. The cache converts to the SDK's `PriceCatalog` once, when
+  it is read.
 - **The table resolves, in the SDK.** `PriceTable::get` returns a model's `Pricing`
   from, in order, the model's `pricing`, the provider's, and the catalog's.
   `HostContext::pricing()` carries the catalog, and core builds the same table for a
@@ -66,6 +67,15 @@ surfaces that use them) together.
   names no cache rate charges those tokens at its own input rate. The legacy
   `context_over_200k` key and the reasoning and audio rates are ignored, because usage
   cannot separate those tokens.
+- **A listing with no usable price is kept, and it vetoes.** A model the catalog lists
+  without a usable price (no `cost`, a rate that is not a price, or a tier that cannot
+  be read) stays in the `PriceCatalog` as a listing with no price, and the cache file
+  writes it as `null`. It is final for its own provider, which has no price for it and
+  never another provider's. It also vetoes the agreement on its model id: a provider
+  name the catalog does not use is priced from a model id only when every provider that
+  lists it has a usable price and they all agree. Dropping the listing instead let a
+  flat price from another provider stand in for a model whose real price carried the
+  tier that was rejected, which undercounts the spend cap the rejection protects.
 - **The cost of a reply splits the input.** Cached and written tokens are parts of
   `input_tokens` ([ADR-0029](0029-publish-the-budgeting-plugin.md), `S349`). Read
   tokens are clamped to the input and written tokens to what is left of it, and the
@@ -80,6 +90,13 @@ surfaces that use them) together.
   the figure. `schema_version` stays 1, because a reader that ignores keys it does not
   know keeps working. The hit rate is the cache reads over the input of the requests
   that reported them.
+- **A bash tool call is not shown the cache figures.** `servo usage` stays allowed
+  under `SERVO_BASH`, but there the report is built as if no request had reported
+  cache tokens: `CACHE READ`, `CACHE WRITE`, and `HIT RATE` are `-` (null in the JSON),
+  the columns and keys stay, and the cost prices all of the input at the input rate. A
+  hit rate, or a cost that fell with hits, would let the model read whether a request
+  hit, which `S350` rules out. The budget's cap is unchanged, because the model is never
+  told its budget, and a person at a terminal sees every figure.
 - **An unknown price stays quiet.** A model the table cannot price, because nothing
   states it, the catalog does not list it, or the cache is missing, adds nothing to
   `cost`, shows `-` in `servo usage`, and earns one warning under a cost limit. No
@@ -131,11 +148,11 @@ surfaces that use them) together.
   `servo usage`, a provider that bills cache reads for less is charged for less, and a
   long request is charged at the tier it falls in. A person who wants a price stated
   states it, a zero included, and it is the whole price.
-- **Harder:** The cache file now holds the prices of every listed model, and a session
-  reads and converts it when it starts. A cap written for the old behavior binds sooner
-  for models that were unpriced before. The first session on a machine, or one with the
-  fetch turned off, has no cache, so a model the config does not price is not counted
-  until a later session reads one.
+- **Harder:** The cache file now holds the prices of every listed model, and a `null`
+  for each it could not price, and a session reads and converts it when it starts. A
+  cap written for the old behavior binds sooner for models that were unpriced before.
+  The first session on a machine, or one with the fetch turned off, has no cache, so a
+  model the config does not price is not counted until a later session reads one.
 - **Known ceilings** of what `cost` prices are listed under Known Ceilings in
   [ADR-0029](0029-publish-the-budgeting-plugin.md), which this decision extends: a tier
   applies to catalog prices only, reports reprice stored usage at the prices now, the

@@ -58,7 +58,8 @@ prefix, so an absent protected path is still denied, then deduplicated. The
 current command's own session directory is allowed after the protected denies,
 except its host-owned state (`blobs`, `outputs`, `bin`, `run`, `meta.json`,
 `meta.json.tmp`, `events.jsonl`, `lock`, `dropped`, `dropped.tmp`, `reaped`, and
-`reaped.tmp`). Writes to Git metadata (`config`, `config.worktree`, `hooks`, and
+`reaped.tmp`). The Servo home's `cache` (the models.dev prices a cost limit is
+computed from) stays readable but cannot be written, renamed, or replaced. Writes to Git metadata (`config`, `config.worktree`, `hooks`, and
 `commondir`) are denied under the workspace's `.git` entries, nested repositories
 and submodules, and a worktree's resolved `gitdir` and `commondir` targets.
 
