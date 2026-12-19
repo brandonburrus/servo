@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use crate::compose::ComposingCall;
 use crate::files::Index;
 use crate::history::History;
-use crate::input::Input;
+use crate::input::{Draft, Input};
 use crate::mention::{self, Mentioned};
 use crate::menu::{Candidate, Menu};
 use servo_agent_sdk::palette::Palette;
@@ -278,6 +278,51 @@ impl Tool {
         };
         is_skill_name(name).then_some(name)
     }
+}
+
+/// Whether `sent`, the words of a message as the session committed it, is `line`, the
+/// words that were typed.
+///
+/// The session redacts what it is sent before it commits it, so a line with a
+/// secret in it comes back with each one written `[redacted]` and the count the host
+/// appends after the words. The line is what the person wrote and the message is
+/// what the session kept, and a warning about the first belongs under the second.
+fn accepted(line: &str, sent: &str) -> bool {
+    if line == sent {
+        return true;
+    }
+    let sent = match sent.rsplit_once("\n[redacted ") {
+        Some((words, count))
+            if count
+                .strip_suffix(" secret(s)]")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) =>
+        {
+            words
+        }
+        _ => sent,
+    };
+    let mut pieces = sent.split("[redacted]");
+    let first = pieces.next().unwrap_or_default();
+    let Some(mut rest) = line.strip_prefix(first) else {
+        return false;
+    };
+    let pieces: Vec<&str> = pieces.collect();
+    let Some((last, middle)) = pieces.split_last() else {
+        return rest.is_empty();
+    };
+    // Each secret was at least a character, and the words between two of them are
+    // found where the first one ends.
+    for piece in middle {
+        let Some(skip) = rest.chars().next().map(char::len_utf8) else {
+            return false;
+        };
+        let Some(at) = rest[skip..].find(piece) else {
+            return false;
+        };
+        rest = &rest[skip + at + piece.len()..];
+    }
+    rest.strip_suffix(last)
+        .is_some_and(|secret| !secret.is_empty())
 }
 
 /// The skill a user turn loads, when the turn is one a slash command sent.
@@ -883,6 +928,9 @@ pub(crate) struct App {
     /// they were typed in, once that line shows in the transcript: a line that
     /// queues behind a turn shows later, and another may be sent before it does.
     mention_notes: Vec<(String, Vec<String>)>,
+    /// The draft a walk through the history was begun from, with what was pasted
+    /// into it, for the walk back to it.
+    unsent: Option<Draft>,
     /// The command the person ran with `!` that has not finished, if one has not.
     person: Option<CallId>,
     /// The directory the session runs in, which is where mentions are read from.
@@ -1009,6 +1057,7 @@ impl App {
             person: None,
             attached: None,
             mention_notes: Vec::new(),
+            unsent: None,
             workspace: PathBuf::new(),
             scan: None,
             scanned: None,
@@ -1594,7 +1643,7 @@ impl App {
                 let attachments: Vec<Attachment> =
                     content.iter().filter_map(Attachment::of).collect();
                 let (typed, files) = match mention::split(&text) {
-                    Some((typed, files)) => (typed.to_owned(), files),
+                    Some((typed, files)) => (typed.into_owned(), files),
                     None => (text.clone(), Vec::new()),
                 };
                 if steered {
@@ -1611,7 +1660,7 @@ impl App {
                     let notes = self
                         .mention_notes
                         .iter()
-                        .position(|(line, _)| *line == typed)
+                        .position(|(line, _)| accepted(line, &typed))
                         .map(|at| self.mention_notes.remove(at).1)
                         .unwrap_or_default();
                     self.push_block(Block::User {
@@ -1856,7 +1905,12 @@ impl App {
                 };
                 tool.exit = exit_code;
                 tool.duration_ms = Some(duration_ms);
-                tool.output_path = output_path;
+                // The person's own command is drawn open from the first row, and what it
+                // printed was redacted on the way here: the capture on disk is the
+                // output as it was, so a block that read it back would show what the
+                // redaction had held out. Its inline text is the whole of what is
+                // drawn, and the capture stays for whoever opens it by name.
+                tool.output_path = if person { None } else { output_path };
                 tool.output_bytes = Some(output_bytes);
                 tool.output_lines = Some(output_lines);
                 tool.binary = binary;
@@ -2635,6 +2689,9 @@ impl App {
     /// is marked with it: the prompt never became a turn, and the last line that
     /// did run is not the one that failed.
     pub(crate) fn unsent(&mut self, line: String, problem: impl Into<String>) {
+        // What was said about the line goes back with it: the next Enter reads it
+        // again and says it again, and a note left behind would be said twice.
+        self.mention_notes.retain(|(noted, _)| *noted != line);
         self.push_block(Block::Failure {
             problem: problem.into(),
             hint: None,
@@ -3052,14 +3109,28 @@ impl App {
             KeyCode::Up if self.input.on_first_line() => {
                 // The draft is kept whole, so coming back to it brings back what a
                 // placeholder stood for rather than the placeholder's label.
-                if let Some(previous) = self.history.previous(&self.input.draft().text) {
+                let starting = !self.history.walking();
+                let draft = self.input.draft();
+                if let Some(previous) = self.history.previous(&draft.text) {
+                    if starting {
+                        self.unsent = Some(draft);
+                    }
                     self.input.replace(previous);
                 }
                 Action::None
             }
             KeyCode::Down if self.input.on_last_line() => {
                 if let Some(next) = self.history.next() {
-                    self.input.replace(next);
+                    // Back at the draft the walk began from: it returns with what was
+                    // pasted into it still marked as pasted, because text that was
+                    // not typed is not a command or a mention for walking away from
+                    // it. A prompt recalled from the history is plain text.
+                    match self.unsent.take() {
+                        Some(draft) if !self.history.walking() && draft.text == next => {
+                            self.input.restore(draft);
+                        }
+                        _ => self.input.replace(next),
+                    }
                 }
                 Action::None
             }
@@ -6834,6 +6905,75 @@ last line\n",
         assert_eq!(app.blocks.len(), 2);
     }
 
+    /// The session redacts a line before it commits it, so the message that comes
+    /// back is not the words that were typed. What was said about the typed line is
+    /// still said under the message it became.
+    #[test]
+    fn a_warning_follows_a_line_the_session_redacted() {
+        let (_root, mut app) = workspace_with(&[]);
+        chars(&mut app, "use hunter2 and then @missing.txt");
+        let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is sent");
+        };
+        let wire = app.wire(&line);
+        app.sent(wire);
+        app.apply(user_said(
+            "use [redacted] and then @missing.txt\n[redacted 1 secret(s)]",
+        ));
+        assert_eq!(
+            user_blocks(&app),
+            ["use [redacted] and then @missing.txt\n[redacted 1 secret(s)]"]
+        );
+        assert!(
+            matches!(
+                app.blocks.last(),
+                Some(Block::Note { kind: NoteKind::Warning, text })
+                    if text.contains("`@missing.txt` was sent as typed")
+            ),
+            "the warning is under the line it is about: {:?}",
+            app.blocks.len()
+        );
+        assert!(app.mention_notes.is_empty(), "and said once");
+    }
+
+    /// What decides that a message is a line is that the rest of it is the same
+    /// words, wherever the host put its markers.
+    #[test]
+    fn a_line_is_known_by_its_words_around_what_was_redacted() {
+        assert!(accepted("a b", "a b"));
+        assert!(accepted("key=hunter2 ok", "key=[redacted] ok"));
+        assert!(accepted(
+            "key=hunter2 ok",
+            "key=[redacted] ok\n[redacted 1 secret(s)]"
+        ));
+        assert!(accepted(
+            "é=sécret and x=y2z",
+            "é=[redacted] and x=[redacted]"
+        ));
+        assert!(!accepted("key=hunter2 ok", "key=[redacted] no"));
+        assert!(
+            !accepted("key= ok", "key=[redacted] ok"),
+            "a secret is not nothing"
+        );
+        assert!(!accepted("other", "key=[redacted]"));
+        assert!(!accepted("a", "a b"));
+    }
+
+    /// A line the session never took is back in the field, and what was said about
+    /// it goes with it rather than being said again with the next Enter.
+    #[test]
+    fn the_warnings_of_a_line_put_back_are_not_kept() {
+        let (_root, mut app) = workspace_with(&[]);
+        chars(&mut app, "see @missing.txt");
+        let Action::Send(line) = pressed(&mut app, KeyCode::Enter) else {
+            panic!("a line is sent");
+        };
+        assert_eq!(app.mention_notes.len(), 1);
+        app.unsent(line, "the worktree could not be made");
+        assert!(app.mention_notes.is_empty());
+        assert_eq!(app.input.text(), "see @missing.txt");
+    }
+
     /// What was said about a line's mentions goes under that line, whenever its turn
     /// starts: a line that queued behind a turn shows after the one sent next to it.
     #[test]
@@ -7023,6 +7163,49 @@ last line\n",
         );
     }
 
+    /// Walking away from a draft and back again brings the draft back as it was,
+    /// pasted parts included: text that was not typed is still not a command, and
+    /// still not a mention.
+    #[test]
+    fn a_walk_away_from_a_draft_and_back_keeps_what_was_pasted_marked() {
+        let mut app = app();
+        chars(&mut app, "earlier");
+        assert!(matches!(pressed(&mut app, KeyCode::Enter), Action::Send(_)));
+        app.history.push("earlier").ok();
+
+        // A command that was pasted whole is somebody else's text however it is
+        // walked away from and back to.
+        app.paste("!rm -rf build");
+        pressed(&mut app, KeyCode::Up);
+        assert_eq!(app.input.text(), "earlier");
+        pressed(&mut app, KeyCode::Down);
+        assert_eq!(app.input.text(), "!rm -rf build");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send("!rm -rf build".to_owned()),
+            "a pasted command is the model's words, not a command that ran"
+        );
+
+        // One that was typed, with a large block pasted into it, comes back with the
+        // block written out, which is what the first Enter would have shown.
+        chars(&mut app, "!");
+        let pasted = (1..=12)
+            .map(|n| format!("echo {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.paste(&pasted);
+        pressed(&mut app, KeyCode::Up);
+        pressed(&mut app, KeyCode::Down);
+        assert_eq!(app.input.text(), format!("!{pasted}"), "the draft, in full");
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::Shell(pasted));
+
+        // A prompt recalled from the history is plain text of the same kind it was.
+        chars(&mut app, "x");
+        pressed(&mut app, KeyCode::Up);
+        pressed(&mut app, KeyCode::Down);
+        assert_eq!(app.input.text(), "x");
+    }
+
     /// The session runs one thing at a time, so a line that cannot run yet is kept
     /// where it was typed and the surface says why.
     #[test]
@@ -7083,6 +7266,46 @@ last line\n",
         assert!(
             !groupable(&app.blocks[0]),
             "it is not part of the model's working"
+        );
+    }
+
+    /// What the command printed was redacted on its way to the surface, and the
+    /// capture on disk is what it printed: the block it finishes in draws the first
+    /// and never reads the second, so a secret held out of the live output does not
+    /// come back when the command ends.
+    #[test]
+    fn a_finished_command_of_the_person_does_not_read_its_raw_capture_back() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let capture = dir.path().join("out.log");
+        std::fs::write(&capture, "token=hunter2\n".repeat(400)).expect("a capture");
+        let mut app = app();
+        app.apply(shell_started("shell_1", "env"));
+        app.apply(event(EventPayload::ShellFinished {
+            shell_id: call("shell_1"),
+            msg_id: MsgId::from("m9".to_owned()),
+            command: "env".to_owned(),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            duration_ms: 4,
+            output_inline: "[output omitted: 5600 bytes, kept in the capture]\ntoken=[redacted]\n"
+                .to_owned(),
+            output_path: Some(capture.display().to_string()),
+            output_bytes: 5600,
+            output_lines: 400,
+            binary: false,
+        }));
+        let Some(Block::Tool(tool)) = app.blocks.first() else {
+            panic!("the block stays");
+        };
+        assert!(tool.output_path.is_none(), "there is nothing to read back");
+        assert!(!tool.output.contains("hunter2"), "{}", tool.output);
+        assert!(tool.output.contains("token=[redacted]"), "{}", tool.output);
+        assert!(
+            !tool.output_head.contains("hunter2"),
+            "{}",
+            tool.output_head
         );
     }
 

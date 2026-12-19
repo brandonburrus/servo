@@ -89,6 +89,23 @@ impl Input {
         self.edits = self.edits.wrapping_add(1);
     }
 
+    /// Put back a draft that was set aside, with the stretches of it that were
+    /// pasted still marked as pasted.
+    ///
+    /// They come back written out rather than as a placeholder: what was held out of
+    /// sight is not worth having to read twice, and a line that is shown whole is
+    /// the one a person can tell the words of.
+    pub(crate) fn restore(&mut self, draft: Draft) {
+        self.text = draft.text;
+        self.cursor = self.text.len();
+        self.pastes = draft
+            .pasted
+            .into_iter()
+            .map(|range| Paste { range, held: None })
+            .collect();
+        self.edits = self.edits.wrapping_add(1);
+    }
+
     /// Take the prompt out, leaving an empty one: what sending does.
     pub(crate) fn take(&mut self) -> String {
         self.take_draft().text
