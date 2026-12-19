@@ -31,7 +31,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0019 | [Model-managed context is committed edits applied by an SDK policy, selected by manifest priority](0019-model-managed-context-by-edits-and-priority-selection.md) | Proposed | 2026-12-17 |
 | 0020 | [Publish the context and compaction plugins](0020-publish-the-context-and-compaction-plugins.md) | Proposed, amends 0013, amended by 0026, 0028, 0029 | 2026-12-17 |
 | 0021 | [Config keys and plugin ids use underscores](0021-underscore-config-keys-and-plugin-ids.md) | Proposed, amends 0011 | 2026-12-17 |
-| 0022 | [Publish the context files plugin as the seventh crate](0022-publish-the-context-files-plugin.md) | Proposed, amends 0013, 0016, 0020, amended by 0026, 0029 | 2026-12-17 |
+| 0022 | [Publish the context files plugin as the ninth crate](0022-publish-the-context-files-plugin.md) | Proposed, amends 0013, 0016, 0020, amended by 0026, 0029 | 2026-12-17 |
 | 0023 | [Config commands write the user file only, and -c is a per-invocation layer](0023-config-commands-and-overrides.md) | Proposed, amends 0011 | 2026-12-18 |
 | 0024 | [Publish the skills plugin as the tenth crate, and give plugins the workspace](0024-publish-the-skills-plugin.md) | Proposed, amends 0013, 0014, 0016, amended by 0026, 0029 | 2026-12-17 |
 | 0025 | [MCP through rmcp, with host-run servers and configuration as the trust boundary](0025-mcp-client.md) | Proposed, amends 0011, 0015 | 2026-12-17 |

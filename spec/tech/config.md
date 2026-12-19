@@ -498,7 +498,7 @@ owning roadmap item; they are not accepted early.
     // Per-file read limits; the first reached applies. Tokens are bytes / 4.
     "max_context_read_tokens": 1500,
     "max_context_read_lines": 300,
-    // Cursor-style *.mdc rules (S456) and Copilot-style *.instructions.md (S442).
+    // Cursor-style *.mdc rules (S469) and Copilot-style *.instructions.md (S442).
     "rule_files": { "enabled": true, "directories": [".cursor/rules"] },
     "instruction_files": { "enabled": true, "directories": [".github/instructions"] }
   },
