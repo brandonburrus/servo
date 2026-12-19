@@ -22,8 +22,8 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    BlobRef, CallId, ContentPart, FinishReason, Media, Message, ModelDelta, ModelRequest, ToolCall,
-    Usage, WireRequest,
+    BlobRef, CallId, ContentPart, FinishReason, Media, Message, ModelDelta, ModelRequest, ServedBy,
+    ToolCall, Usage, WireRequest,
 };
 use servo_agent_sdk::{Error, Provider, Result};
 use tokio_util::sync::CancellationToken;
@@ -107,6 +107,7 @@ impl ChatCompletions {
         api_key: impl Into<String>,
     ) -> Result<Self> {
         let headers = build_headers(&endpoint.headers)?;
+        refuse_discarded_answers(&endpoint.extra_body)?;
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(REQUEST_TIMEOUT_S))
             .build()
@@ -127,6 +128,58 @@ impl ChatCompletions {
     }
 }
 
+/// Refuse a body that asks for an answer servo would read past.
+///
+/// Servo reads one text answer. A request for several answers, log probabilities,
+/// audio, or search annotations is paid for and then thrown away, which is worse
+/// than a refusal because nothing says it happened. It runs over `extra_body` when
+/// the provider is built and over the merged body at encode time, so neither a
+/// configured value, a request param, nor a hook can send one. `null` is the knob
+/// unset, and `n` of 1 or `logprobs` of false asks for nothing extra.
+fn refuse_discarded_answers(body: &Map<String, Value>) -> Result<()> {
+    let set = |key: &str| body.get(key).filter(|value| !value.is_null());
+    let refuse = |key: &str, why: String| {
+        Err(Error::Invalid(format!(
+            "`{key}` {why}; remove `{key}` from the endpoint's extra_body or the request params"
+        )))
+    };
+    if let Some(n) = set("n").and_then(Value::as_f64).filter(|n| *n > 1.0) {
+        return refuse(
+            "n",
+            format!("asks for {n} answers, but servo reads one answer and would discard the rest"),
+        );
+    }
+    if set("logprobs") == Some(&Value::Bool(true)) {
+        return refuse(
+            "logprobs",
+            "adds log probabilities servo does not read, so it would discard them".to_owned(),
+        );
+    }
+    for (key, why) in [
+        (
+            "top_logprobs",
+            "adds log probabilities servo does not read, so it would discard them",
+        ),
+        (
+            "modalities",
+            "asks for output other than text, which servo does not read and would discard",
+        ),
+        (
+            "audio",
+            "asks for spoken output, which servo does not read and would discard",
+        ),
+        (
+            "web_search_options",
+            "adds search citations to the reply, which servo does not read and would discard",
+        ),
+    ] {
+        if set(key).is_some() {
+            return refuse(key, why.to_owned());
+        }
+    }
+    Ok(())
+}
+
 /// The body the dialect sends for `req`, from the two things the endpoint adds to
 /// every request: the model id on the wire and `extra_body`.
 ///
@@ -145,6 +198,7 @@ pub(crate) fn encode_body(
     for (key, value) in &req.params {
         body.insert(key.clone(), value.clone());
     }
+    refuse_discarded_answers(&body)?;
     body.insert("model".to_owned(), Value::String(model.to_owned()));
     // The canonical effort wins over `extra_body` and `params` for this key, and
     // an absent one leaves no stale value from either behind.
@@ -350,6 +404,12 @@ struct Events {
 struct Ending {
     finish_reason: Option<String>,
     usage: Option<WireUsage>,
+    /// Set once a non-empty refusal has been read. The ending is decided when the
+    /// stream ends, because whether the reply also made a call is only known then.
+    refused: bool,
+    /// Who served the reply, gathered across every chunk: the usage chunk after
+    /// the ending can be the one that names the model.
+    served: ServedBy,
 }
 
 impl Events {
@@ -526,19 +586,30 @@ impl Events {
             }
             let ChunkDelta {
                 reasoning_content,
+                reasoning,
+                reasoning_details,
                 content,
+                refusal,
                 tool_calls,
                 function_call,
             } = delta;
             // Thought comes before words, and only thinking-mode endpoints send
             // it at all: an endpoint that does not reason leaves the field absent.
-            if let Some(thought) = reasoning_content.filter(|t| !t.is_empty()) {
-                self.ready.push_back(Ok(ModelDelta::Reasoning {
-                    text: thought,
-                    details: None,
-                }));
+            // Fragments of `reasoning_details` go out as they came; the reply folds
+            // them together, the same way for a stream and a whole body.
+            if let Some(thought) = reasoning_delta(
+                thought(reasoning_content, reasoning),
+                details_of(reasoning_details),
+            ) {
+                self.ready.push_back(Ok(thought));
             }
             if let Some(text) = content.filter(|text| !text.is_empty()) {
+                self.ready.push_back(Ok(ModelDelta::Text { text }));
+            }
+            // A refusal is the reply's text: it is what the model said instead of
+            // answering, and a surface shows it the way it shows any answer.
+            if let Some(text) = refusal.filter(|text| !text.is_empty()) {
+                self.ending.refused = true;
                 self.ready.push_back(Ok(ModelDelta::Text { text }));
             }
             let carries_modern = !tool_calls.is_empty();
@@ -589,6 +660,7 @@ impl Events {
                 self.ending.finish_reason = finish_reason;
             }
         }
+        chunk.served.note_in(&mut self.ending.served);
         // The chunk that carries usage carries no choices, so this is read after
         // them whether or not any arrived.
         if let Some(usage) = chunk.usage {
@@ -605,8 +677,12 @@ impl Events {
             return;
         }
         self.finished = true;
-        let finish_reason = canonical_finish(self.ending.finish_reason.take());
+        let refused = self.ending.refused && self.shape.is_none();
+        let finish_reason = canonical_finish(self.ending.finish_reason.take(), refused);
         let usage = self.ending.usage.take().map(WireUsage::into_usage);
+        if let Some(served) = served_delta(std::mem::take(&mut self.ending.served)) {
+            self.ready.push_back(Ok(served));
+        }
         self.ready.push_back(Ok(ModelDelta::Finish {
             finish_reason,
             usage: usage.unwrap_or_default(),
@@ -695,13 +771,23 @@ fn cancelled() -> Error {
 /// The deprecated spelling of the ending that means the model made a call.
 const FUNCTION_CALL_FINISH: &str = "function_call";
 
-/// Translate the one deprecated ending into servo's vocabulary. Every other
-/// reason is passed through as the endpoint wrote it, because the set is open.
-fn canonical_finish(reason: Option<String>) -> FinishReason {
+/// Translate the endpoint's ending into servo's vocabulary.
+///
+/// The deprecated `function_call` ending becomes `tool_calls`. A reply that only
+/// refused (`refused`: it said so and made no call) ends as a `refusal` where the
+/// endpoint said `stop`, because endpoints report a refusal as an ordinary stop
+/// and the loop would otherwise see an empty reply that finished normally. Any
+/// other ending is passed through as the endpoint wrote it, because the set is
+/// open: a refusal cut off by `length` or `content_filter` is that ending.
+fn canonical_finish(reason: Option<String>, refused: bool) -> FinishReason {
     match reason {
+        None if refused => FinishReason::new(FinishReason::REFUSAL),
         None => FinishReason::new(FinishReason::STOP),
         Some(reason) if reason == FUNCTION_CALL_FINISH => {
             FinishReason::new(FinishReason::TOOL_CALLS)
+        }
+        Some(reason) if refused && reason == FinishReason::STOP => {
+            FinishReason::new(FinishReason::REFUSAL)
         }
         Some(reason) => FinishReason::new(reason),
     }
@@ -978,17 +1064,23 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
         return Err(Error::Decode("the reply carried no choices".to_owned()));
     };
     let mut deltas = Vec::new();
-    if let Some(thought) = choice
-        .message
-        .reasoning_content
-        .filter(|text| !text.is_empty())
-    {
-        deltas.push(ModelDelta::Reasoning {
-            text: thought,
-            details: None,
-        });
-    }
+    // The whole body's entries are assembled by the same function the reply uses
+    // for streamed fragments, so a thought is recorded the same way in both modes.
+    let details = details_of(choice.message.reasoning_details).map(|entries| {
+        let mut assembled = Vec::new();
+        crate::reasoning_details::append(&mut assembled, entries);
+        assembled
+    });
+    deltas.extend(reasoning_delta(
+        thought(choice.message.reasoning_content, choice.message.reasoning),
+        details,
+    ));
     if let Some(text) = choice.message.content.filter(|text| !text.is_empty()) {
+        deltas.push(ModelDelta::Text { text });
+    }
+    let refusal = choice.message.refusal.filter(|text| !text.is_empty());
+    let refused = refusal.is_some();
+    if let Some(text) = refusal {
         deltas.push(ModelDelta::Text { text });
     }
     let has_modern_calls = !choice.message.tool_calls.is_empty();
@@ -1003,7 +1095,9 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
     // The older single-call shape is the same call under another spelling. The
     // modern one wins when a reply somehow carries both, so one message cannot
     // become two calls.
+    let mut called = has_modern_calls;
     if !has_modern_calls && let Some(call) = choice.message.function_call {
+        called = true;
         deltas.push(ModelDelta::ToolCall {
             index: 0,
             id: Some(CallId::new(LEGACY_CALL_ID)),
@@ -1011,8 +1105,11 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
             arguments: Some(call.arguments.unwrap_or_default()),
         });
     }
+    let mut served = ServedBy::default();
+    envelope.served.note_in(&mut served);
+    deltas.extend(served_delta(served));
     deltas.push(ModelDelta::Finish {
-        finish_reason: canonical_finish(choice.finish_reason),
+        finish_reason: canonical_finish(choice.finish_reason, refused && !called),
         usage: envelope
             .usage
             .map(WireUsage::into_usage)
@@ -1021,8 +1118,75 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
     Ok(deltas)
 }
 
+/// The top-level fields that say who served a reply, on a whole body and on
+/// every streamed chunk alike.
+#[derive(Default, Deserialize)]
+struct WireServed {
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    system_fingerprint: Option<String>,
+    #[serde(default)]
+    service_tier: Option<String>,
+}
+
+impl WireServed {
+    /// Fold these fields into `into`. The latest non-empty value of each field
+    /// wins: a gateway can repeat the model on every chunk, or send an empty one
+    /// on the usage chunk, and neither should erase what was said.
+    fn note_in(self, into: &mut ServedBy) {
+        for (from, to) in [
+            (self.model, &mut into.model),
+            (self.system_fingerprint, &mut into.system_fingerprint),
+            (self.service_tier, &mut into.service_tier),
+        ] {
+            if let Some(value) = from.filter(|value| !value.is_empty()) {
+                *to = Some(value);
+            }
+        }
+    }
+}
+
+/// The thought of one message or chunk: `reasoning_content`, else `reasoning`.
+/// An empty one is not a thought, so a blank in one spelling does not hide the
+/// other.
+fn thought(reasoning_content: Option<String>, reasoning: Option<String>) -> Option<String> {
+    reasoning_content
+        .filter(|text| !text.is_empty())
+        .or_else(|| reasoning.filter(|text| !text.is_empty()))
+}
+
+/// The structured reasoning entries a message or chunk carried, verbatim. Only a
+/// non-empty array counts: the entries are echoed back to the endpoint, so a shape
+/// this does not recognise is dropped rather than guessed at.
+fn details_of(value: Option<Value>) -> Option<Vec<Value>> {
+    match value {
+        Some(Value::Array(entries)) if !entries.is_empty() => Some(entries),
+        _ => None,
+    }
+}
+
+/// One reasoning delta, when there is a thought or entries to carry. Entries with
+/// no text yield an empty `text`, which a surface draws as nothing.
+fn reasoning_delta(text: Option<String>, details: Option<Vec<Value>>) -> Option<ModelDelta> {
+    (text.is_some() || details.is_some()).then(|| ModelDelta::Reasoning {
+        text: text.unwrap_or_default(),
+        details,
+    })
+}
+
+/// The one served-by delta a reply carries, and only when it said something.
+fn served_delta(served: ServedBy) -> Option<ModelDelta> {
+    let said = served.model.is_some()
+        || served.system_fingerprint.is_some()
+        || served.service_tier.is_some();
+    said.then_some(ModelDelta::Served(served))
+}
+
 #[derive(Deserialize)]
 struct Envelope {
+    #[serde(flatten)]
+    served: WireServed,
     #[serde(default)]
     choices: Vec<Choice>,
     #[serde(default)]
@@ -1044,6 +1208,17 @@ struct WireMessage {
     content: Option<String>,
     #[serde(default)]
     reasoning_content: Option<String>,
+    /// The other spelling of the thought, from gateways that do not use
+    /// `reasoning_content`.
+    #[serde(default)]
+    reasoning: Option<String>,
+    /// Structured reasoning entries, kept verbatim. Read loosely: a field that is
+    /// not an array is no details rather than a reply that fails to decode.
+    #[serde(default)]
+    reasoning_details: Option<Value>,
+    /// What the model said instead of answering. `null` on every reply that did.
+    #[serde(default)]
+    refusal: Option<String>,
     #[serde(default)]
     tool_calls: Vec<WireCall>,
     /// The deprecated single-call spelling. Read when `tool_calls` is empty.
@@ -1075,6 +1250,8 @@ struct WireFunctionCall {
 
 #[derive(Deserialize)]
 struct Chunk {
+    #[serde(flatten)]
+    served: WireServed,
     #[serde(default)]
     choices: Vec<ChunkChoice>,
     #[serde(default)]
@@ -1101,8 +1278,18 @@ struct ChunkDelta {
     /// endpoints send it, and it has to be sent back or the next request fails.
     #[serde(default)]
     reasoning_content: Option<String>,
+    /// The other spelling of the thought, from gateways that do not use
+    /// `reasoning_content`.
+    #[serde(default)]
+    reasoning: Option<String>,
+    #[serde(default)]
+    reasoning_details: Option<Value>,
     #[serde(default)]
     content: Option<String>,
+    /// The refusal, streamed a fragment at a time. Present as `null` on the
+    /// chunks of a reply that did not refuse.
+    #[serde(default)]
+    refusal: Option<String>,
     #[serde(default)]
     tool_calls: Vec<ChunkCall>,
     /// The deprecated single-call spelling, streamed a fragment at a time.
@@ -1168,6 +1355,17 @@ struct WireUsage {
     prompt_cache_hit_tokens: Option<u64>,
     #[serde(default)]
     cache_creation_input_tokens: Option<u64>,
+    #[serde(default)]
+    completion_tokens_details: Option<CompletionDetails>,
+}
+
+/// The output side of the usage object. Reasoning tokens are already part of
+/// `completion_tokens`, so they are carried beside the output count and never added
+/// to it.
+#[derive(Deserialize)]
+struct CompletionDetails {
+    #[serde(default)]
+    reasoning_tokens: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -1191,7 +1389,9 @@ impl WireUsage {
             cache_write_tokens: details
                 .and_then(|details| details.cache_write_tokens)
                 .or(self.cache_creation_input_tokens),
-            reasoning_tokens: None,
+            reasoning_tokens: self
+                .completion_tokens_details
+                .and_then(|details| details.reasoning_tokens),
         }
     }
 }
@@ -3300,5 +3500,561 @@ mod tests {
         let quoted = format!("{error}");
         assert!(quoted.contains('…'), "{quoted}");
         assert!(!quoted.contains("tail"), "the body is cut: {quoted}");
+    }
+
+    /// The fields F112 reads beyond the base reply. Each is decoded from a whole
+    /// body and from a stream, and the two must agree: the loop cannot tell which
+    /// mode produced a reply.
+    mod coverage {
+        use super::*;
+
+        /// What a reply amounts to once its deltas are folded, which is all the
+        /// loop sees of the difference between a stream and a whole body.
+        #[derive(Debug, Default, PartialEq)]
+        struct Folded {
+            text: String,
+            reasoning: String,
+            details: Option<Vec<Value>>,
+            served: Option<servo_agent_sdk::ServedBy>,
+            calls: usize,
+            finish: Option<(String, Usage)>,
+        }
+
+        fn fold(deltas: &[ModelDelta]) -> Folded {
+            let mut folded = Folded::default();
+            for delta in deltas {
+                match delta {
+                    ModelDelta::Text { text } => folded.text.push_str(text),
+                    ModelDelta::Reasoning { text, details } => {
+                        folded.reasoning.push_str(text);
+                        if let Some(details) = details {
+                            crate::reasoning_details::append(
+                                folded.details.get_or_insert_with(Vec::new),
+                                details.clone(),
+                            );
+                        }
+                    }
+                    ModelDelta::Served(served) => folded.served = Some(served.clone()),
+                    ModelDelta::ToolCall { id, .. } => folded.calls += usize::from(id.is_some()),
+                    ModelDelta::Finish {
+                        finish_reason,
+                        usage,
+                    } => folded.finish = Some((finish_reason.as_str().to_owned(), *usage)),
+                }
+            }
+            folded
+        }
+
+        async fn streamed(chunks: &[&str]) -> Vec<ModelDelta> {
+            let (base_url, _server) = serve_once(sse(chunks)).await;
+            let provider = served(&base_url);
+            let wire = provider.encode(&request()).expect("encodes");
+            collect(provider, wire).await
+        }
+
+        /// Both modes, folded, asserted equal, and the shared result returned.
+        async fn both(whole: &str, chunks: &[&str]) -> Folded {
+            let whole = fold(&decode_body(whole.as_bytes()).expect("the whole body decodes"));
+            let streamed = fold(&streamed(chunks).await);
+            assert_eq!(whole, streamed, "a stream and a whole body must agree");
+            whole
+        }
+
+        fn reasoning_tokens_of(usage: &str) -> Option<u64> {
+            usage_of(usage).reasoning_tokens
+        }
+
+        #[test]
+        fn reasoning_tokens_are_read_from_the_completion_details_and_not_added_to_the_output() {
+            let usage = usage_of(
+                r#"{"prompt_tokens":10,"completion_tokens":50,
+                    "completion_tokens_details":{"reasoning_tokens":30}}"#,
+            );
+            assert_eq!(usage.reasoning_tokens, Some(30));
+            assert_eq!(usage.output_tokens, 50, "the thought is already in the 50");
+        }
+
+        #[test]
+        fn a_reply_that_reports_no_reasoning_tokens_leaves_the_count_absent() {
+            assert_eq!(
+                reasoning_tokens_of(r#"{"prompt_tokens":1,"completion_tokens":2}"#),
+                None
+            );
+            assert_eq!(
+                reasoning_tokens_of(
+                    r#"{"prompt_tokens":1,"completion_tokens":2,"completion_tokens_details":{}}"#
+                ),
+                None
+            );
+            assert_eq!(
+                reasoning_tokens_of(
+                    r#"{"prompt_tokens":1,"completion_tokens":2,
+                        "completion_tokens_details":{"reasoning_tokens":null}}"#
+                ),
+                None
+            );
+        }
+
+        #[test]
+        fn a_reported_zero_reasoning_tokens_is_a_report() {
+            assert_eq!(
+                reasoning_tokens_of(
+                    r#"{"prompt_tokens":1,"completion_tokens":2,
+                        "completion_tokens_details":{"reasoning_tokens":0}}"#
+                ),
+                Some(0)
+            );
+        }
+
+        #[tokio::test]
+        async fn reasoning_tokens_reach_the_finish_of_a_stream_and_of_a_whole_body() {
+            let usage = r#""usage":{"prompt_tokens":4,"completion_tokens":9,"completion_tokens_details":{"reasoning_tokens":6}}"#;
+            let whole = format!(
+                r#"{{"choices":[{{"message":{{"content":"hi"}},"finish_reason":"stop"}}],{usage}}}"#
+            );
+            let chunks = [
+                r#"{"choices":[{"delta":{"content":"hi"}}]}"#.to_owned(),
+                r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#.to_owned(),
+                format!(r#"{{"choices":[],{usage}}}"#),
+            ];
+            let chunks: Vec<&str> = chunks.iter().map(String::as_str).collect();
+            let folded = both(&whole, &chunks).await;
+            let (_, usage) = folded.finish.expect("a finish");
+            assert_eq!(usage.reasoning_tokens, Some(6));
+        }
+
+        fn finish_of(deltas: &[ModelDelta]) -> &str {
+            match deltas.last() {
+                Some(ModelDelta::Finish { finish_reason, .. }) => finish_reason.as_str(),
+                other => panic!("a reply ends in a finish: {other:?}"),
+            }
+        }
+
+        #[tokio::test]
+        async fn a_refusal_is_the_replys_text_and_ends_it_as_a_refusal() {
+            let whole = r#"{"choices":[{"message":{"content":null,"refusal":"I can't help with that."},"finish_reason":"stop"}]}"#;
+            let deltas = decode_body(whole.as_bytes()).expect("decodes");
+            assert_eq!(
+                deltas[0],
+                ModelDelta::Text {
+                    text: "I can't help with that.".into()
+                }
+            );
+            assert_eq!(finish_of(&deltas), "refusal");
+
+            let chunks = [
+                r#"{"choices":[{"delta":{"role":"assistant","content":null,"refusal":"I can't "}}]}"#,
+                r#"{"choices":[{"delta":{"refusal":"help with that."}}]}"#,
+                r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+            ];
+            let folded = both(whole, &chunks).await;
+            assert_eq!(folded.text, "I can't help with that.");
+            assert_eq!(
+                folded.finish.map(|(reason, _)| reason).as_deref(),
+                Some("refusal")
+            );
+        }
+
+        #[tokio::test]
+        async fn a_null_refusal_on_every_chunk_changes_nothing() {
+            let whole = r#"{"choices":[{"message":{"content":"hi","refusal":null},"finish_reason":"stop"}]}"#;
+            let chunks = [
+                r#"{"choices":[{"delta":{"content":"hi","refusal":null}}]}"#,
+                r#"{"choices":[{"delta":{"refusal":null},"finish_reason":"stop"}]}"#,
+            ];
+            let folded = both(whole, &chunks).await;
+            assert_eq!(folded.text, "hi");
+            assert_eq!(
+                folded.finish.map(|(reason, _)| reason).as_deref(),
+                Some("stop")
+            );
+        }
+
+        #[tokio::test]
+        async fn an_empty_refusal_is_not_a_refusal() {
+            let whole =
+                r#"{"choices":[{"message":{"content":"hi","refusal":""},"finish_reason":"stop"}]}"#;
+            let chunks = [
+                r#"{"choices":[{"delta":{"content":"hi","refusal":""}}]}"#,
+                r#"{"choices":[{"delta":{"refusal":""},"finish_reason":"stop"}]}"#,
+            ];
+            let folded = both(whole, &chunks).await;
+            assert_eq!(folded.text, "hi");
+            assert_eq!(
+                folded.finish.map(|(reason, _)| reason).as_deref(),
+                Some("stop")
+            );
+        }
+
+        #[tokio::test]
+        async fn a_refusal_beside_a_tool_call_does_not_end_the_reply_as_a_refusal() {
+            let whole = r#"{"choices":[{"message":{"refusal":"no","tool_calls":[{"id":"c1","type":"function","function":{"name":"bash","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#;
+            let chunks = [
+                r#"{"choices":[{"delta":{"refusal":"no"}}]}"#,
+                r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"bash","arguments":"{}"}}]}}]}"#,
+                r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+            ];
+            let folded = both(whole, &chunks).await;
+            assert_eq!(folded.calls, 1);
+            assert_eq!(
+                folded.finish.map(|(reason, _)| reason).as_deref(),
+                Some("tool_calls")
+            );
+        }
+
+        #[test]
+        fn a_whole_refusal_with_no_ending_named_is_still_a_refusal() {
+            let deltas =
+                decode_body(br#"{"choices":[{"message":{"refusal":"no"}}]}"#).expect("decodes");
+            assert_eq!(finish_of(&deltas), "refusal");
+        }
+
+        fn served_by(
+            model: Option<&str>,
+            fingerprint: Option<&str>,
+            tier: Option<&str>,
+        ) -> servo_agent_sdk::ServedBy {
+            servo_agent_sdk::ServedBy {
+                model: model.map(str::to_owned),
+                system_fingerprint: fingerprint.map(str::to_owned),
+                service_tier: tier.map(str::to_owned),
+            }
+        }
+
+        fn served_deltas(deltas: &[ModelDelta]) -> Vec<&servo_agent_sdk::ServedBy> {
+            deltas
+                .iter()
+                .filter_map(|delta| match delta {
+                    ModelDelta::Served(served) => Some(served),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        #[tokio::test]
+        async fn the_served_by_record_comes_once_right_before_the_finish() {
+            let whole = r#"{"model":"gpt-5-2025-08-07","system_fingerprint":"fp_1","service_tier":"default","choices":[{"message":{"content":"hi"},"finish_reason":"stop"}]}"#;
+            let deltas = decode_body(whole.as_bytes()).expect("decodes");
+            let at = deltas.len() - 2;
+            assert_eq!(
+                deltas[at],
+                ModelDelta::Served(served_by(
+                    Some("gpt-5-2025-08-07"),
+                    Some("fp_1"),
+                    Some("default")
+                ))
+            );
+            assert_eq!(served_deltas(&deltas).len(), 1);
+
+            let streamed = streamed(&[
+                r#"{"model":"gpt-5-2025-08-07","system_fingerprint":"fp_1","service_tier":"default","choices":[{"delta":{"content":"hi"}}]}"#,
+                r#"{"model":"gpt-5-2025-08-07","system_fingerprint":"fp_1","service_tier":"default","choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+            ])
+            .await;
+            assert_eq!(served_deltas(&streamed).len(), 1, "{streamed:?}");
+            assert!(
+                matches!(streamed[streamed.len() - 2], ModelDelta::Served(_)),
+                "{streamed:?}"
+            );
+            assert_eq!(fold(&streamed), fold(&deltas));
+        }
+
+        #[tokio::test]
+        async fn a_partial_served_record_carries_only_what_was_said() {
+            let whole =
+                r#"{"model":"m","choices":[{"message":{"content":"hi"},"finish_reason":"stop"}]}"#;
+            let chunks = [
+                r#"{"model":"m","choices":[{"delta":{"content":"hi"}}]}"#,
+                r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+            ];
+            let folded = both(whole, &chunks).await;
+            assert_eq!(folded.served, Some(served_by(Some("m"), None, None)));
+        }
+
+        #[tokio::test]
+        async fn a_reply_that_names_nothing_has_no_served_record() {
+            let whole = r#"{"choices":[{"message":{"content":"hi"},"finish_reason":"stop"}]}"#;
+            let chunks = [
+                r#"{"model":null,"system_fingerprint":"","choices":[{"delta":{"content":"hi"}}]}"#,
+                r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+            ];
+            let folded = both(whole, &chunks).await;
+            assert_eq!(folded.served, None);
+            assert!(served_deltas(&decode_body(whole.as_bytes()).unwrap()).is_empty());
+        }
+
+        /// A gateway can say the model on the first chunk, the fingerprint on a
+        /// later one, and the tier only on the usage chunk after the ending.
+        #[tokio::test]
+        async fn served_fields_gathered_from_different_chunks_are_one_record() {
+            let whole = r#"{"model":"m-2","system_fingerprint":"fp_2","service_tier":"flex","choices":[{"message":{"content":"hi"},"finish_reason":"stop"}]}"#;
+            let chunks = [
+                r#"{"model":"m-1","choices":[{"delta":{"content":"hi"}}]}"#,
+                r#"{"model":"m-2","system_fingerprint":"fp_2","choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+                r#"{"model":"","choices":[],"service_tier":"flex","usage":{"prompt_tokens":1,"completion_tokens":1}}"#,
+            ];
+            let streamed = streamed(&chunks).await;
+            assert_eq!(
+                served_deltas(&streamed),
+                vec![&served_by(Some("m-2"), Some("fp_2"), Some("flex"))],
+                "the latest non-empty value of each field wins: {streamed:?}"
+            );
+            let whole = fold(&decode_body(whole.as_bytes()).unwrap());
+            assert_eq!(whole.served, fold(&streamed).served);
+        }
+
+        #[tokio::test]
+        async fn a_usage_only_trailing_chunk_can_carry_the_model() {
+            let chunks = [
+                r#"{"choices":[{"delta":{"content":"hi"}}]}"#,
+                r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+                r#"{"model":"late","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":1}}"#,
+            ];
+            let streamed = streamed(&chunks).await;
+            let folded = fold(&streamed);
+            assert_eq!(folded.served, Some(served_by(Some("late"), None, None)));
+            assert_eq!(folded.finish.map(|(_, usage)| usage.input_tokens), Some(3));
+            assert!(matches!(
+                streamed[streamed.len() - 2],
+                ModelDelta::Served(_)
+            ));
+        }
+
+        fn text_entry(text: &str, signature: Value) -> Value {
+            json!({"type": "reasoning.text", "text": text, "signature": signature, "format": "unknown", "index": 0})
+        }
+
+        fn thought_of(deltas: &[ModelDelta]) -> String {
+            deltas
+                .iter()
+                .filter_map(|delta| match delta {
+                    ModelDelta::Reasoning { text, .. } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        #[tokio::test]
+        async fn the_reasoning_spelling_is_read_when_reasoning_content_is_absent() {
+            let whole = r#"{"choices":[{"message":{"reasoning":"counting","content":"three"},"finish_reason":"stop"}]}"#;
+            let chunks = [
+                r#"{"choices":[{"delta":{"reasoning":"coun"}}]}"#,
+                r#"{"choices":[{"delta":{"reasoning":"ting","content":"three"}}]}"#,
+                r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+            ];
+            let folded = both(whole, &chunks).await;
+            assert_eq!(folded.reasoning, "counting");
+            assert_eq!(folded.text, "three");
+            assert_eq!(folded.details, None);
+        }
+
+        #[tokio::test]
+        async fn reasoning_content_wins_where_a_reply_carries_both_spellings() {
+            let whole = r#"{"choices":[{"message":{"reasoning_content":"the first","reasoning":"the second"},"finish_reason":"stop"}]}"#;
+            let chunks = [
+                r#"{"choices":[{"delta":{"reasoning_content":"the first","reasoning":"the second"}}]}"#,
+                r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+            ];
+            let folded = both(whole, &chunks).await;
+            assert_eq!(folded.reasoning, "the first");
+        }
+
+        /// An empty `reasoning_content` beside a real `reasoning` is the endpoint
+        /// that fills in one spelling and leaves the other blank.
+        #[test]
+        fn an_empty_reasoning_content_does_not_hide_the_reasoning_beside_it() {
+            let whole = br#"{"choices":[{"message":{"reasoning_content":"","reasoning":"kept"}}]}"#;
+            assert_eq!(thought_of(&decode_body(whole).expect("decodes")), "kept");
+        }
+
+        #[tokio::test]
+        async fn details_streamed_in_pieces_equal_the_details_of_a_whole_reply() {
+            let sealed = json!({"type": "reasoning.encrypted", "data": "AAAA", "id": "rs_1", "format": "openai-responses-v1", "index": 1});
+            let summary = json!({"type": "reasoning.summary", "summary": "weighed it", "index": 2});
+            let whole = json!({"choices": [{"message": {
+                "reasoning": "step one, step two",
+                "reasoning_details": [
+                    text_entry("step one, step two", json!("sig-1")),
+                    sealed, summary,
+                ],
+                "content": "ok"}, "finish_reason": "stop"}]})
+            .to_string();
+            let chunk = |delta: Value| json!({"choices": [{"delta": delta}]}).to_string();
+            let chunks = [
+                chunk(
+                    json!({"reasoning": "step one, ", "reasoning_details": [text_entry("step one, ", Value::Null)]}),
+                ),
+                chunk(
+                    json!({"reasoning": "step two", "reasoning_details": [text_entry("step two", json!("sig-1"))]}),
+                ),
+                chunk(json!({"reasoning_details": [
+                    {"type": "reasoning.encrypted", "data": "AAAA", "id": "rs_1", "format": "openai-responses-v1", "index": 1},
+                    {"type": "reasoning.summary", "summary": "weighed", "index": 2},
+                ]})),
+                chunk(
+                    json!({"reasoning_details": [{"type": "reasoning.summary", "summary": " it", "index": 2}], "content": "ok"}),
+                ),
+                json!({"choices": [{"delta": {}, "finish_reason": "stop"}]}).to_string(),
+            ];
+            let chunks: Vec<&str> = chunks.iter().map(String::as_str).collect();
+            let folded = both(&whole, &chunks).await;
+            let details = folded.details.expect("the details are kept");
+            assert_eq!(details.len(), 3, "{details:?}");
+            assert_eq!(details[0], text_entry("step one, step two", json!("sig-1")));
+            assert_eq!(folded.reasoning, "step one, step two");
+        }
+
+        /// The entries of a whole body that arrived unmerged are assembled the way
+        /// the same entries would be streamed, so the record never depends on mode.
+        #[test]
+        fn a_whole_bodys_consecutive_text_entries_are_merged_like_a_streams() {
+            let whole = json!({"choices": [{"message": {"reasoning_details": [
+                text_entry("a", Value::Null), text_entry("b", json!("sig"))]}}]})
+            .to_string();
+            let deltas = decode_body(whole.as_bytes()).expect("decodes");
+            assert_eq!(
+                fold(&deltas).details,
+                Some(vec![text_entry("ab", json!("sig"))])
+            );
+        }
+
+        #[tokio::test]
+        async fn details_with_no_text_are_kept_and_draw_no_thought() {
+            let sealed = json!({"type": "reasoning.encrypted", "data": "AAAA", "id": "rs_1", "format": "f", "index": 0});
+            let whole = json!({"choices": [{"message": {"content": "ok", "reasoning_details": [sealed.clone()]}, "finish_reason": "stop"}]}).to_string();
+            let chunks = [
+                json!({"choices": [{"delta": {"reasoning_details": [sealed.clone()]}}]})
+                    .to_string(),
+                json!({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]})
+                    .to_string(),
+            ];
+            let chunks: Vec<&str> = chunks.iter().map(String::as_str).collect();
+            let folded = both(&whole, &chunks).await;
+            assert_eq!(folded.reasoning, "");
+            assert_eq!(folded.details, Some(vec![sealed]));
+        }
+
+        #[tokio::test]
+        async fn empty_null_and_malformed_details_are_not_a_delta() {
+            for details in ["null", "[]", r#""text""#, r#"{"type":"reasoning.text"}"#] {
+                let whole = format!(
+                    r#"{{"choices":[{{"message":{{"content":"hi","reasoning_details":{details}}},"finish_reason":"stop"}}]}}"#
+                );
+                let chunk = format!(
+                    r#"{{"choices":[{{"delta":{{"content":"hi","reasoning_details":{details}}}}}]}}"#
+                );
+                let folded = both(
+                    &whole,
+                    &[
+                        &chunk,
+                        r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+                    ],
+                )
+                .await;
+                assert_eq!(folded.details, None, "{details}");
+                assert_eq!(folded.text, "hi");
+            }
+        }
+
+        /// Every knob whose answer servo would discard, with a value that asks for it.
+        fn refused_knobs() -> Vec<(&'static str, Value)> {
+            vec![
+                ("n", json!(2)),
+                ("logprobs", json!(true)),
+                ("top_logprobs", json!(5)),
+                ("modalities", json!(["text", "audio"])),
+                ("audio", json!({"voice": "alloy", "format": "wav"})),
+                ("web_search_options", json!({})),
+            ]
+        }
+
+        fn invalid_text<T>(result: Result<T>) -> String {
+            match result {
+                Err(Error::Invalid(text)) => text,
+                Err(other) => panic!("an invalid-request error, not {other}"),
+                Ok(_) => panic!("expected the knob to be refused"),
+            }
+        }
+
+        #[test]
+        fn a_knob_whose_answer_is_discarded_is_refused_when_the_provider_is_built() {
+            for (key, value) in refused_knobs() {
+                let extra = Map::from_iter([(key.to_owned(), value)]);
+                let text = invalid_text(ChatCompletions::with_key(
+                    &endpoint(extra),
+                    "test-model",
+                    "sk-test",
+                ));
+                assert!(text.contains(&format!("`{key}`")), "{key}: {text}");
+                assert!(text.contains("remove"), "the hint says what to do: {text}");
+            }
+        }
+
+        #[test]
+        fn a_knob_set_by_the_request_or_a_hook_is_refused_at_encode_time() {
+            for (key, value) in refused_knobs() {
+                let mut request = request();
+                request.params.insert(key.to_owned(), value.clone());
+                let text = invalid_text(encode_body("test-model", &Map::new(), &request));
+                assert!(text.contains(&format!("`{key}`")), "{key}: {text}");
+
+                let extra = Map::from_iter([(key.to_owned(), value)]);
+                let text = invalid_text(encode_body("test-model", &extra, &self::request()));
+                assert!(text.contains(&format!("`{key}`")), "{key}: {text}");
+            }
+        }
+
+        #[test]
+        fn the_hint_says_why_the_answer_would_be_lost() {
+            let text = invalid_text(ChatCompletions::with_key(
+                &endpoint(Map::from_iter([("n".to_owned(), json!(3))])),
+                "test-model",
+                "sk-test",
+            ));
+            assert!(text.contains("one answer"), "{text}");
+            let text = invalid_text(ChatCompletions::with_key(
+                &endpoint(Map::from_iter([("logprobs".to_owned(), json!(true))])),
+                "test-model",
+                "sk-test",
+            ));
+            assert!(text.contains("discard"), "{text}");
+        }
+
+        #[test]
+        fn one_answer_and_no_log_probabilities_are_accepted() {
+            for extra in [
+                Map::from_iter([("n".to_owned(), json!(1))]),
+                Map::from_iter([("logprobs".to_owned(), json!(false))]),
+                Map::from_iter([
+                    ("n".to_owned(), json!(1)),
+                    ("logprobs".to_owned(), json!(false)),
+                    ("top_logprobs".to_owned(), Value::Null),
+                    ("temperature".to_owned(), json!(0.2)),
+                ]),
+            ] {
+                ChatCompletions::with_key(&endpoint(extra.clone()), "test-model", "sk-test")
+                    .expect("a harmless knob builds");
+                encode_body("test-model", &extra, &request()).expect("and encodes");
+            }
+        }
+
+        /// A refusal that the endpoint cut short, or that its filter produced, is
+        /// still that ending: the refusal name is for the plain `stop`.
+        #[tokio::test]
+        async fn a_length_or_content_filter_ending_is_kept_as_the_endpoint_said() {
+            for ending in ["length", "content_filter"] {
+                let whole = format!(
+                    r#"{{"choices":[{{"message":{{"refusal":"no"}},"finish_reason":"{ending}"}}]}}"#
+                );
+                let delta = r#"{"choices":[{"delta":{"refusal":"no"}}]}"#;
+                let last =
+                    format!(r#"{{"choices":[{{"delta":{{}},"finish_reason":"{ending}"}}]}}"#);
+                let folded = both(&whole, &[delta, &last]).await;
+                assert_eq!(
+                    folded.finish.map(|(reason, _)| reason).as_deref(),
+                    Some(ending)
+                );
+            }
+        }
     }
 }

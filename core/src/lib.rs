@@ -30,6 +30,7 @@ mod logging;
 mod plugins;
 mod prompt;
 mod provider;
+mod reasoning_details;
 mod recover;
 mod redact;
 mod replay;

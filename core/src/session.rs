@@ -3799,6 +3799,10 @@ fn redacted_tool_call_events(
 
 fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<EventPayload> {
     let (reasoning, text, tool_call_delta) = match delta {
+        // A delta that carries only structured entries has no thought to draw,
+        // and an empty one is a blank row on a surface. The entries are recorded
+        // with the reply, not shown.
+        ModelDelta::Reasoning { text, .. } if text.is_empty() => return None,
         ModelDelta::Reasoning { text, .. } => (Some(text.clone()), None, None),
         // Who served the reply is a fact for the committed record, not something
         // a surface draws as it streams.
@@ -3915,9 +3919,10 @@ impl Reply {
             ModelDelta::Reasoning { text, details } => {
                 self.reasoning.push_str(&text);
                 if let Some(details) = details {
-                    self.reasoning_details
-                        .get_or_insert_with(Vec::new)
-                        .extend(details);
+                    crate::reasoning_details::append(
+                        self.reasoning_details.get_or_insert_with(Vec::new),
+                        details,
+                    );
                 }
             }
             ModelDelta::Served(served) => self.served = Some(served),
@@ -7703,6 +7708,48 @@ mod tests {
             reply.served.and_then(|served| served.model).as_deref(),
             Some("second")
         );
+    }
+
+    /// Streamed fragments of one thought are one entry in the record, exactly the
+    /// entry a whole reply would have carried, so what is echoed back is the same
+    /// either way.
+    #[test]
+    fn a_reply_merges_streamed_details_of_one_thought_into_the_whole_entry() {
+        let text = |text: &str, signature: serde_json::Value| serde_json::json!({"type": "reasoning.text", "text": text, "signature": signature, "index": 0});
+        let mut reply = super::Reply::default();
+        for (fragment, signature) in [("one ", serde_json::Value::Null), ("two", "sig".into())] {
+            reply.apply(ModelDelta::Reasoning {
+                text: String::new(),
+                details: Some(vec![text(fragment, signature)]),
+            });
+        }
+        assert_eq!(reply.reasoning, "");
+        assert_eq!(
+            reply.reasoning_details,
+            Some(vec![text("one two", "sig".into())])
+        );
+    }
+
+    /// A delta that carries only structured entries has no thought to show, so it
+    /// draws nothing: an empty thought is a blank row on a surface.
+    #[test]
+    fn a_delta_with_details_and_no_text_draws_no_thought() {
+        let req_id = servo_agent_sdk::ReqId::from("req_1");
+        let only_details = ModelDelta::Reasoning {
+            text: String::new(),
+            details: Some(vec![
+                serde_json::json!({"type": "reasoning.encrypted", "data": "d"}),
+            ]),
+        };
+        assert_eq!(super::delta_event(&req_id, &only_details), None);
+        let spoken = ModelDelta::Reasoning {
+            text: "hm".to_owned(),
+            details: None,
+        };
+        assert!(matches!(
+            super::delta_event(&req_id, &spoken),
+            Some(servo_agent_sdk::EventPayload::ModelDelta { reasoning: Some(text), .. }) if text == "hm"
+        ));
     }
 
     /// A thought is timed across its own window: from the first thing the model
