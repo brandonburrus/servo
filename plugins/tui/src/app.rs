@@ -3223,11 +3223,11 @@ mod tests {
     #[test]
     fn a_request_whose_answer_never_arrived_is_dropped_with_its_turn() {
         for end in [App::unreported as fn(&mut App), |app| {
-            app.finished(&TurnOutcome {
-                turn_id: TurnId::from("turn_1"),
-                reason: TurnReason::Interrupted,
-                text: String::new(),
-            });
+            app.finished(&TurnOutcome::new(
+                TurnId::from("turn_1"),
+                TurnReason::Interrupted,
+                "",
+            ));
         }] {
             let mut app = app();
             app.apply(asked(narrow()));

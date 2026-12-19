@@ -1,0 +1,37 @@
+# A request limit stops a model that keeps calling tools. `-c` sets the limit for
+# this one run, as a person's own command line would, and the third request the
+# model would have made is never sent. The turn ends `stopped` and the log names
+# the plugin; the run exits 4, which is what a script tells a budget from a
+# failure by, and says why in words on stderr even though `--json` owns stdout.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "echo first"
+          description: "First look"
+  - assert:
+      last_tool_result: "first"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo second"
+          description: "Second look"
+  # A third reply would let the loop go on; the budget must refuse the request
+  # before it is sent, so this one is never read.
+  - text: "never asked"
+actions:
+  - run: ["-c", "budgeting.limits.requests=2", "run", "--json", "keep looking around"]
+expect:
+  requests: 2
+  processes:
+    - exit: 4
+      stdout_contains:
+        - '"stopped_by":{"plugin":"budgeting","reason":"budget reached: 2 of 2 requests"}'
+      stderr_contains:
+        - "Error: budget reached: 2 of 2 requests"
+        - "Hint: raise or remove the limit under budgeting.limits in your config, then resume the session with servo run -r"
+  events:
+    - type: session.created
+    - type: turn.started
+    - type: turn.finished
+      reason: stopped

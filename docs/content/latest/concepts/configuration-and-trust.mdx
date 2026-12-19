@@ -57,12 +57,12 @@ Project files can set only:
 - `bash.default_timeout_s`, `bash.max_timeout_s`, `bash.inline_output_bytes`, and `bash.inline_output_lines`.
 - `tui.bash_verbosity` and `tui.transcript_verbosity`.
 - `sandbox` only to **narrow** the effective policy: it cannot weaken the configured mode, widen `sandbox.network.mode`, add allowlist destinations outside the user allowlist, or drop a user deny rule. Project denials are appended to the user's.
-- Plugin and built-in settings blocks, after you trust the project root.
+- Plugin and built-in settings blocks, after you trust the project root. The `budgeting` block can only **tighten**: a project may add a limit you left unset, lower one of yours, or turn `predictive_stopping` on, and raising a limit, erasing one with `null` or any value that is not a number, or turning `predictive_stopping` off is refused naming the file and key. A repository must not lift a cap you wrote. Your own `-c` overrides are not narrowed.
 
 Trust also decides whether Servo reads a project's own skills, the `skills` directories inside the repository (see [Skills](/reference/built-in-plugins/skills/)). A skill is instructions the model is told to follow, so for an untrusted project they are counted and never opened.
 
 Security-owned keys stay user-only even for a trusted project: `providers`
-(`base_url`, `api_key_env`, `api_key_secret`, `api`, `headers`), `telemetry`,
+(`base_url`, `api_key_env`, `api_key_secret`, `api`, `headers`, and `pricing` on a provider or a model), `telemetry`,
 `logging`, `experimental`, `trust.*`, `permissions.*`, `bash.env_strip`, `tui.disabled`,
 `tui.hook_timeout_s`, and `tui.submit_while_running`, plus host-owned plugin
 `disabled`/`hook_timeout_s`.

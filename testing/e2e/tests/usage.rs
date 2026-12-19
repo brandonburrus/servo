@@ -1,0 +1,362 @@
+//! `servo usage` across real processes: two sessions run against the mock model,
+//! then the report asked for in each of its forms.
+//!
+//! The report reads stored logs and contacts no provider, so the mock is only
+//! there to make the sessions; the figures are what it reports for each reply (one
+//! token in, one out).
+
+#![cfg(unix)]
+
+#[allow(unused_imports)]
+mod common;
+
+use std::path::PathBuf;
+use std::process::{Output, Stdio};
+
+use common::harness;
+use common::mock::Mock;
+use common::scenario::{Assert, Reply};
+use serde_json::Value;
+
+fn reply(text: &str) -> Reply {
+    Reply {
+        assert: Assert::default(),
+        text: Some(text.to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+        usage: None,
+    }
+}
+
+/// A scratch home holding two finished sessions, each one request long.
+struct World {
+    scratch: tempfile::TempDir,
+    mock: Mock,
+}
+
+fn world() -> World {
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let mock = Mock::start(vec![reply("first answer"), reply("second answer")]);
+    let world = World { scratch, mock };
+    for task in ["first task", "second task"] {
+        let out = world.servo(&[], &["run", task], &[]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+    }
+    world
+}
+
+impl World {
+    /// `servo <overrides> <args>`, with `env` added to the harness's.
+    fn servo(&self, overrides: &[&str], args: &[&str], env: &[(&str, &str)]) -> Output {
+        let mut command = harness::command(self.scratch.path(), &self.mock.base_url());
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        for pair in overrides {
+            command.arg("-c").arg(pair);
+        }
+        command
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .expect("servo runs")
+    }
+
+    fn usage(&self, args: &[&str]) -> Output {
+        let mut argv = vec!["usage"];
+        argv.extend_from_slice(args);
+        self.servo(&[], &argv, &[])
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        let mut argv = vec!["--json"];
+        argv.extend_from_slice(args);
+        let out = self.usage(&argv);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        serde_json::from_slice(&out.stdout).expect("one JSON object")
+    }
+
+    /// The stored session ids, in directory order.
+    fn session_ids(&self) -> Vec<String> {
+        let sessions: PathBuf = self.scratch.path().join(".servo/sessions");
+        let mut ids: Vec<String> = std::fs::read_dir(sessions)
+            .expect("the store")
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        ids.sort();
+        ids
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[test]
+fn the_report_names_its_scope_then_a_row_for_the_day_and_model_and_a_total() {
+    let world = world();
+
+    let out = world.usage(&[]);
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let shown = text(&out.stdout);
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(lines[0], "Usage across all 2 sessions", "{shown}");
+    assert_eq!(
+        lines[1].split_whitespace().collect::<Vec<_>>(),
+        [
+            "DAY", "(UTC)", "MODEL", "TURNS", "REQUESTS", "INPUT", "OUTPUT", "COST"
+        ],
+        "{shown}"
+    );
+    // Two sessions of one turn and one request each, a token in and a token out.
+    let row: Vec<&str> = lines[2].split_whitespace().collect();
+    assert_eq!(&row[1..6], ["mock/scenario", "2", "2", "2", "2"], "{shown}");
+    assert_eq!(row[6], "-", "no price is configured: {shown}");
+    let total: Vec<&str> = lines[3].split_whitespace().collect();
+    assert_eq!(&total[..5], ["TOTAL", "2", "2", "2", "2"], "{shown}");
+    assert_eq!(
+        lines[5], "2 requests used models with no pricing configured; their cost is not counted",
+        "{shown}"
+    );
+    assert!(out.stderr.is_empty(), "{}", text(&out.stderr));
+}
+
+#[test]
+fn the_configured_prices_turn_the_tokens_into_a_cost() {
+    let world = world();
+    // One token in at $100,000 and one out at $200,000 per million is $0.30.
+    let out = world.servo(
+        &[
+            "providers.mock.models.scenario.pricing.input_per_mtok=100000",
+            "providers.mock.models.scenario.pricing.output_per_mtok=200000",
+        ],
+        &["usage"],
+        &[],
+    );
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let shown = text(&out.stdout);
+    let total = shown
+        .lines()
+        .find(|line| line.starts_with("TOTAL"))
+        .expect("a total row");
+    assert!(total.ends_with("$0.6000"), "two requests at $0.30: {shown}");
+    assert!(!shown.contains("no pricing configured"), "{shown}");
+}
+
+#[test]
+fn json_is_one_object_with_the_rows_the_total_and_the_scope() {
+    let world = world();
+
+    let json = world.json(&[]);
+
+    assert_eq!(json["schema_version"], 1);
+    assert_eq!(json["scope"]["kind"], "all");
+    assert_eq!(json["scope"]["sessions"], 2);
+    assert_eq!(json["scope"]["session"], Value::Null);
+    assert_eq!(json["scope"]["since"], Value::Null);
+    let row = &json["rows"][0];
+    assert_eq!(row["model"], "mock/scenario");
+    assert_eq!(row["requests"], 2);
+    assert_eq!(row["turns"], 2);
+    assert_eq!(row["input_tokens"], 2);
+    assert_eq!(row["output_tokens"], 2);
+    assert_eq!(row["cost_usd"], Value::Null, "unpriced");
+    assert_eq!(json["total"]["requests"], 2);
+    assert_eq!(json["unpriced_requests"], 2);
+}
+
+#[test]
+fn since_counts_its_own_day_and_nothing_before_it() {
+    let world = world();
+    let today = world.json(&[])["rows"][0]["day"]
+        .as_str()
+        .expect("a day")
+        .to_owned();
+
+    let from_today = text(&world.usage(&["--since", &today]).stdout);
+    let after_today = text(&world.usage(&["--since", "9999-12-31"]).stdout);
+
+    assert!(
+        from_today.starts_with(&format!("Usage across all 2 sessions since {today}\n")),
+        "{from_today}"
+    );
+    assert!(from_today.contains("mock/scenario"), "{from_today}");
+    assert_eq!(
+        after_today,
+        "Usage across all 2 sessions since 9999-12-31\nNo usage recorded.\n"
+    );
+}
+
+#[test]
+fn one_session_is_named_by_a_prefix_and_an_ambiguous_prefix_is_refused() {
+    let world = world();
+    let ids = world.session_ids();
+    assert_eq!(ids.len(), 2);
+
+    let json = world.json(&["--session", &ids[0]]);
+    assert_eq!(json["scope"]["kind"], "session");
+    assert_eq!(json["scope"]["session"]["id"], ids[0].as_str());
+    assert_eq!(json["total"]["requests"], 1, "only that session's request");
+
+    let shown = text(&world.usage(&["--session", &ids[1]]).stdout);
+    assert!(
+        shown.starts_with(&format!("Usage for session {}", ids[1])),
+        "{shown}"
+    );
+
+    // The ids are made close together, so they share a long prefix.
+    let shared: String = ids[0]
+        .chars()
+        .zip(ids[1].chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a)
+        .collect();
+    assert!(!shared.is_empty(), "{ids:?}");
+    let ambiguous = world.usage(&["--session", &shared]);
+    assert_eq!(ambiguous.status.code(), Some(2), "{ambiguous:?}");
+    let said = text(&ambiguous.stderr);
+    assert!(
+        said.contains("Hint: type more of the id to name one session"),
+        "{said}"
+    );
+
+    let unknown = world.usage(&["--session", "ZZZZZZ"]);
+    assert_eq!(unknown.status.code(), Some(2), "{unknown:?}");
+    assert!(
+        text(&unknown.stderr).contains("servo session ls shows what is stored"),
+        "{}",
+        text(&unknown.stderr)
+    );
+}
+
+#[test]
+fn inside_a_session_the_default_is_that_session_and_a_flag_still_wins() {
+    let world = world();
+    let ids = world.session_ids();
+
+    let inside = world.servo(&[], &["usage", "--json"], &[("SERVO_SESSION_ID", &ids[0])]);
+    assert_eq!(inside.status.code(), Some(0), "{inside:?}");
+    let json: Value = serde_json::from_slice(&inside.stdout).expect("one object");
+    assert_eq!(json["scope"]["session"]["id"], ids[0].as_str());
+
+    let flagged = world.servo(
+        &[],
+        &["usage", "--json", "--session", &ids[1]],
+        &[("SERVO_SESSION_ID", &ids[0])],
+    );
+    let json: Value = serde_json::from_slice(&flagged.stdout).expect("one object");
+    assert_eq!(
+        json["scope"]["session"]["id"],
+        ids[1].as_str(),
+        "the flag wins"
+    );
+}
+
+#[test]
+fn a_bash_tool_call_may_read_the_report() {
+    let world = world();
+
+    let out = world.servo(&[], &["usage", "--json"], &[("SERVO_BASH", "1")]);
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let json: Value = serde_json::from_slice(&out.stdout).expect("one object");
+    assert_eq!(json["total"]["requests"], 2);
+}
+
+#[test]
+fn a_since_that_is_not_a_date_exits_two_with_the_form_to_write() {
+    let world = world();
+
+    let out = world.usage(&["--since", "2026-02-30"]);
+
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let said = text(&out.stderr);
+    assert!(said.contains("--since 2026-02-30 is not a date"), "{said}");
+    assert!(said.contains("YYYY-MM-DD"), "{said}");
+}
+
+#[test]
+fn with_no_sessions_there_is_no_usage_and_the_exit_is_still_zero() {
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+
+    let out = harness::command(scratch.path(), &mock.base_url())
+        .arg("usage")
+        .stdin(Stdio::null())
+        .output()
+        .expect("servo runs");
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        text(&out.stdout),
+        "Usage across all 0 sessions\nNo usage recorded.\n"
+    );
+}
+
+#[test]
+fn a_disabled_budgeting_plugin_refuses_the_report_and_says_how_to_turn_it_on() {
+    let world = world();
+    let off = world.servo(&[], &["plugin", "disable", "budgeting"], &[]);
+    assert_eq!(off.status.code(), Some(0), "{off:?}");
+
+    let out = world.usage(&[]);
+
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let said = text(&out.stderr);
+    assert!(
+        said.contains("the budgeting plugin is off, so there is no usage report"),
+        "{said}"
+    );
+    assert!(said.contains("servo plugin enable budgeting"), "{said}");
+
+    let on = world.servo(&[], &["plugin", "enable", "budgeting"], &[]);
+    assert_eq!(on.status.code(), Some(0), "{on:?}");
+    assert_eq!(world.usage(&[]).status.code(), Some(0));
+}
+
+#[test]
+fn a_store_directory_with_no_readable_log_is_a_warning_and_the_report_still_runs() {
+    let world = world();
+    let bad = world
+        .scratch
+        .path()
+        .join(".servo/sessions/01BADBADBADBADBADBADBADBAD");
+    std::fs::create_dir_all(&bad).expect("a directory");
+    std::fs::write(bad.join("events.jsonl"), "{nope}\nnope\n").expect("a bad log");
+
+    let out = world.usage(&[]);
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(
+        text(&out.stdout).starts_with("Usage across all 2 sessions\n"),
+        "{}",
+        text(&out.stdout)
+    );
+    let said = text(&out.stderr);
+    assert!(
+        said.starts_with("warning: skipped 01BADBADBADBADBADBADBADBAD: "),
+        "{said}"
+    );
+    // A script reading stdout alone must not take the figures for the whole store.
+    assert!(
+        text(&out.stdout).ends_with(
+            "\n1 session could not be read and is not counted: 01BADBADBADBADBADBADBADBAD\n"
+        ),
+        "{}",
+        text(&out.stdout)
+    );
+
+    let json = world.usage(&["--json"]);
+    assert_eq!(json.status.code(), Some(0), "{json:?}");
+    let parsed: serde_json::Value = serde_json::from_slice(&json.stdout).expect("one JSON object");
+    assert_eq!(
+        parsed["skipped_sessions"][0]["id"],
+        "01BADBADBADBADBADBADBADBAD"
+    );
+    assert_eq!(parsed["scope"]["sessions"], 2);
+}

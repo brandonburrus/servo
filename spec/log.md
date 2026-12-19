@@ -2,6 +2,35 @@
 
 ## 2026-12-18
 
+- Delivered `F12`, the budgeting plugin (`S31`, `S32`, `S33`, `S328`, `S329`,
+  [ADR-0029](adr/0029-publish-the-budgeting-plugin.md)), closing the `M15` exit-gate item
+  that enforces a budget plugin. Config reads explicit `pricing` (USD per million input
+  and output tokens, both required, user-only) under a provider and under a model, the
+  model's winning; the host hands the table to plugins as `HostContext::pricing()` and
+  the model in use as `SessionCtx::model()`. `servo-agent-plugin-budgeting`, the
+  twelfth published crate, counts `turns`, `requests`, `tokens`, and `cost` over the
+  whole session under `budgeting.limits`, rebuilding the totals from the session's own
+  `events.jsonl` so a resume cannot reset a cap, and stops a turn or request from a
+  hook. With `budgeting.predictive_stopping` (default on) a request whose estimated
+  input would cross `tokens` or `cost` is refused before it is sent; output is
+  unknowable, so a reply can still overshoot. A cost limit on a model with no price
+  warns and leaves the other limits enforced, and a log the plugin cannot read stops
+  the turn rather than lapsing the cap. A turn the plugin stops exits `4` from `servo run`
+  and the headless frontend (`TurnOutcome` gained `stopped_by` and became
+  `#[non_exhaustive]`), with the reason and how to resume on stderr. A trusted project
+  may tighten a budget but not loosen it, as with `sandbox`. `servo usage` reports
+  stored sessions by UTC day and model. A reminder that told the model what was left
+  was dropped by owner decision, because budgets are for the user, not the model.
+  Retargeted `S290` (`--max-turns`) to `budgeting.limits.requests`, since a headless
+  run is one Servo turn; it stays open with `S74` and `S330`.
+  Prompt caching (`F102`) reports cached tokens inside `input_tokens`, and the budget
+  prices `input_tokens` in full at the input rate, so a cost cap overstates a provider
+  that bills cache reads for less and understates one that bills cache writes above
+  the input rate; cache
+  rates (`caching.read_per_mtok`, `caching.write_per_mtok`) and the hit rate in
+  `servo usage` moved to a new `S468` under `F118`, and the ceiling is recorded in
+  [ADR-0029](adr/0029-publish-the-budgeting-plugin.md).
+
 - Completed nested cancellation and recovery (`F6`, [ADR-0027](adr/0027-settle-descendants-on-resume.md)).
   Interruption propagates to the child turn a parent is waiting on (`S16`). A hosted
   command is now stopped when its call's turn is cancelled, not only when its shim hangs
@@ -171,8 +200,8 @@
   gateways use, and everything that rewrites the prefix says so where it happens
   unless the mode is `none`. The mock endpoint's `extends_previous` assertion holds
   every request to the previous one through tool rounds and a resume. Hit rate and
-  discounted cost moved to the cost surfaces of `F12` (`S31`, `S74`, `S328`,
-  `S330`), because a surface the model reads cannot show whether a request hit
+  discounted cost moved to the cost surfaces (`S74`, `S328`, `S330`, with the
+  cache rates of `S468`), because a surface the model reads cannot show whether a request hit
   without breaking `S350`. The `messages` api hint now names `F9`/`S23`, and the
   prompt's `date` is documented as the day it was rendered, which a resume renders
   again.

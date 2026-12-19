@@ -49,6 +49,7 @@ pub(crate) const VERBS: &[Verb] = &[
     verb(HelpTopic::Root, "sandbox", &[], HelpTopic::Sandbox),
     verb(HelpTopic::Root, "mcp", &[], HelpTopic::Mcp),
     verb(HelpTopic::Root, "skill", &[], HelpTopic::Skill),
+    verb(HelpTopic::Root, "usage", &[], HelpTopic::Usage),
     verb(HelpTopic::Root, "config", &[], HelpTopic::Config),
     verb(HelpTopic::Root, "help", &[], HelpTopic::Root),
     verb(HelpTopic::Session, "ls", LIST, HelpTopic::SessionLs),

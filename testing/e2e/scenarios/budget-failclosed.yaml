@@ -1,0 +1,39 @@
+# A budget that cannot be checked is a stop, not a pass. The second run resumes
+# a session whose log the budgeting plugin cannot read: every record has lost
+# its timestamp, which the core tolerates (the field is optional) but the
+# plugin needs to say which UTC day a request was sent. A limit that lapsed
+# because its input was unreadable would let the session spend without bound, so
+# the turn is stopped before any request goes out, and the run exits 4 with the
+# reason in words. The first run, with its log intact, is the one that ran.
+reply:
+  - text: "the one request the intact log allowed"
+  # Never read: the resumed turn is stopped before a request goes out.
+  - text: "never asked"
+actions:
+  - run: ["-c", "budgeting.limits.requests=10", "run", "--json", "first"]
+  - run: ["-c", "budgeting.limits.requests=10", "run", "-r", "--json", "second"]
+    replace:
+      .servo/sessions/{session}/events.jsonl:
+        from: '"ts":'
+        to: '"at":'
+expect:
+  requests: 1
+  processes:
+    - exit: 0
+      stdout_contains:
+        - the one request the intact log allowed
+    - exit: 4
+      stdout_contains:
+        - '"stopped_by":{"plugin":"budgeting","reason":"budget cannot be checked: could not read '
+      stderr_contains:
+        - "Error: budget cannot be checked: could not read "
+        - "events.jsonl: line "
+        - "the request has no UTC timestamp"
+      stdout_absent:
+        - "never asked"
+  events:
+    - type: session.created
+    - type: turn.finished
+      reason: completed
+    - type: turn.finished
+      reason: stopped

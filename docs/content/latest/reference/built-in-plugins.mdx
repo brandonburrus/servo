@@ -4,7 +4,7 @@ description: "The plugins compiled into the default Servo binary, their load ord
 order: 70
 ---
 
-Servo ships its core behavior as plugins. The default build links eleven: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `tui`, `sandbox`, `context_files`, `skills`, and `mcp`. A build can leave out the terminal interface, and another surface can link its own frontend in its place.
+Servo ships its core behavior as plugins. The default build links twelve: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, and `budgeting`. A build can leave out the terminal interface, and another surface can link its own frontend in its place.
 
 ## Load order
 
@@ -21,6 +21,7 @@ Plugins register in this fixed order, so contributions that do not set an explic
 9. `context_files` (linked in every build)
 10. `skills`
 11. `mcp` (linked in every build)
+12. `budgeting`
 
 Test builds can also link the `fixtures` plugin. It is not part of a released binary.
 
@@ -46,9 +47,11 @@ Test builds can also link the `fixtures` plugin. It is not part of a released bi
 
 `mcp` is optional. Setting `mcp.disabled` to `true` removes the `mcp-<server>` commands, the lifecycle hooks, and `/mcp`, and no MCP server starts. `servo mcp` keeps working, because it edits configuration rather than a session.
 
+`budgeting` is optional: setting `budgeting.disabled` to `true` removes the limits and `servo usage`, which reports the plugin off. With no limit set it registers nothing, so it costs a session nothing until you configure a cap.
+
 ## Configuration blocks
 
-Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` are shared blocks: the host owns their domain settings, and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `headless`, `secrets`, `context`, `compaction`, and `worktree` reject unknown keys. `context_files` takes its own [settings](/reference/built-in-plugins/context-files/#settings), `skills` takes `global_dirs` and `project_dirs`, and `mcp` accepts one plugin-owned key, `servers`. See [Configuration](/reference/configuration/) for host-owned keys.
+Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` are shared blocks: the host owns their domain settings, and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `headless`, `secrets`, `context`, `compaction`, and `worktree` reject unknown keys. `context_files` takes its own [settings](/reference/built-in-plugins/context-files/#settings), `skills` takes `global_dirs` and `project_dirs`, `mcp` accepts one plugin-owned key, `servers`, and `budgeting` takes `limits` and `predictive_stopping`. See [Configuration](/reference/configuration/) for host-owned keys.
 
 ```jsonc
 {
@@ -61,9 +64,10 @@ Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` 
 | Plugin | Role |
 |---|---|
 | [Core](/reference/built-in-plugins/core/) | Agent loop, built-in `bash` tool, `chat_completions` provider factory, `none` executor factory, `identity` context policy, prompt blocks |
-| [Headless](/reference/built-in-plugins/headless/) | Non-interactive frontend behind `servo run` |
+| [Headless](/reference/built-in-plugins/headless/) | The non-interactive frontend a build has when it links no terminal frontend |
 | [TUI](/reference/built-in-plugins/tui/) | Interactive terminal frontend, slash commands, display settings |
 | [Skills](/reference/built-in-plugins/skills/) | Finds agent skills, lists them in the prompt, and adds the `skill` command and a slash command per skill |
+| [Budgeting](/reference/built-in-plugins/budgeting/) | Turns, requests, tokens, and cost limits that stop a session, and `servo usage` |
 | [Context Files](/reference/built-in-plugins/context-files/) | `AGENTS.md` and relatives in the prompt, Cursor and Copilot rule files, nested files attached to command output |
 | [MCP](/reference/built-in-plugins/mcp/) | MCP client; one `mcp-<server>` command per configured server over stdio, Streamable HTTP, or legacy SSE, OAuth login, `/mcp` |
 | [Secrets](/reference/built-in-plugins/secrets/) | Keychain secret store, provider key resolution, and redaction |
@@ -77,6 +81,7 @@ Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` 
 - [Secrets concept](/docs/concepts/secrets/)
 - [Skills concept](/docs/concepts/skills/)
 - [MCP servers concept](/docs/concepts/mcp/)
+- [Budgets concept](/docs/concepts/budgets/)
 - [Plugins concept](/docs/concepts/plugins/)
 - [Plugin SDK](/reference/plugin-sdk/)
 - [Configuration](/reference/configuration/)

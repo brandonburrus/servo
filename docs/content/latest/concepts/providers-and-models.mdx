@@ -92,6 +92,31 @@ The TUI status row follows this model+effort ordering. Levels set with the TUI
 `/model` restores the level that model remembers and otherwise applies its
 configured default.
 
+## Pricing
+
+Servo does not know what a model costs unless you say so. Give a provider, or one
+of its models, a price in US dollars per million input and output tokens and Servo
+can work out what a session spent:
+
+```jsonc
+{
+  "providers": {
+    "openai": {
+      "models": {
+        "gpt-5-mini": { "pricing": { "input_per_mtok": 0.25, "output_per_mtok": 2.0 } }
+      }
+    }
+  }
+}
+```
+
+A price on a provider covers every model of it that has none of its own, and a
+model's price wins. Both rates are required, and `0` marks a free model. Prices are
+yours alone: a project file cannot set them. They feed the `cost` limit of the
+[budgeting plugin](/docs/concepts/budgets/) and the cost column of
+[`servo usage`](/reference/commands/usage/). A model with no price has no cost, and
+those two say so rather than guess.
+
 ## Images and PDFs
 
 A task can carry images (PNG, JPEG, GIF, WebP) and PDFs, which
@@ -138,4 +163,5 @@ sent to the model being switched to.
 
 - [Set up a provider](/docs/setup-provider/) configures and checks your first connection.
 - [Sessions](/docs/concepts/sessions/) explains how turns and model changes are stored.
+- [Budgets](/docs/concepts/budgets/) caps what a session may use, and prices it from `pricing`.
 - [config.json reference](/reference/configuration/config-json/) covers every provider and model key.
