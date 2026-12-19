@@ -42,7 +42,11 @@ The first line of the output says what the report covers.
 
 `--since <date>` adds the date to the line: `Usage across all 3 sessions since
 2026-12-18`, or `Usage for session <id> "<title>", since 2026-12-18`. A session's
-title is left out when it has none. A fork starts with a copy of its source's log,
+title is left out when it has none. Inside a session, a `SERVO_HOME` written as a
+relative path means another directory once the command has changed directory, so
+the report takes the servo home from the session's own directory (`$SESSION`)
+instead and finds the session from wherever the command stands. An absolute
+`SERVO_HOME` is left as you set it. A fork starts with a copy of its source's log,
 and the requests in that copy are not counted again for the fork. The count of
 sessions is the ones whose logs were read.
 

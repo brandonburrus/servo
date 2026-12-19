@@ -4,8 +4,11 @@
 //! stored sessions to hand it, from the session store the other session commands
 //! share, and prints what it returns. Nothing here asks a provider anything.
 
+use std::path::{Path, PathBuf};
+
 use servo_agent_core::{
-    EVENTS_FILE, PluginSet, ProjectConfigPolicy, SessionStore, load_prompt_config,
+    EVENTS_FILE, PluginSet, ProjectConfigPolicy, SESSION_ENV, SessionStore, Sources,
+    load_prompt_config,
 };
 use servo_agent_plugin_budgeting::PLUGIN_ID;
 use servo_agent_plugin_budgeting::usage::{Day, Query, Scope, SessionSource, Unreadable, report};
@@ -161,25 +164,81 @@ fn say(
     Ok(Said { stdout, warnings })
 }
 
+/// The servo home a session command was started under, read from the session's own
+/// directory.
+///
+/// The bash tool exports `$SESSION` as the absolute `<servo home>/sessions/<id>` of
+/// the session it runs for. `SERVO_HOME` reaches the command as the person wrote it,
+/// and a relative one means another directory once the command has done a `cd`, so
+/// a report run from a subdirectory would look for the session's log, and the config
+/// that prices it, somewhere that holds neither. Only a home that is missing or
+/// relative is replaced: an absolute `SERVO_HOME` is a choice, and it is the same
+/// directory wherever the command stands.
+fn session_home(sources: &Sources) -> Option<PathBuf> {
+    if sources.servo_home().is_some_and(|home| home.is_absolute()) {
+        return None;
+    }
+    let id = sources
+        .env
+        .get(SESSION_ID_ENV)
+        .filter(|id| !id.is_empty())?;
+    let session = Path::new(sources.env.get(SESSION_ENV)?);
+    if !session.is_absolute() || session.file_name()? != id.as_str() {
+        return None;
+    }
+    let sessions = session.parent()?;
+    if sessions.file_name()? != "sessions" {
+        return None;
+    }
+    sessions.parent().map(Path::to_path_buf)
+}
+
+/// `sources` with the servo home, and the user config in it, taken from the session
+/// this command runs inside where the environment does not name them reliably (see
+/// [`session_home`]). A `SERVO_CONFIG` the person set is theirs and stays.
+fn rooted_in_session(sources: Sources) -> Sources {
+    let Some(home) = session_home(&sources) else {
+        return sources;
+    };
+    let Some(text) = home.to_str() else {
+        return sources;
+    };
+    let named_config = sources
+        .env
+        .get("SERVO_CONFIG")
+        .is_some_and(|path| !path.is_empty());
+    let sources = sources.with_env("SERVO_HOME", text);
+    if named_config {
+        sources
+    } else {
+        sources.with_user_config(home.join("config.json"))
+    }
+}
+
+/// The report `args` asks for, over `sources`.
+fn report_for(sources: &Sources, args: &UsageArgs) -> Result<Said, Fail> {
+    let setup = load_prompt_config(sources).map_err(fail_from)?;
+    let set = plugins::load_unvalidated(&setup, sources).map_err(fail_plugin)?;
+    require_enabled(&set)?;
+
+    let (store, _) = sessions::store_in(sources)?;
+    let inside = sources.env.get(SESSION_ID_ENV).map(String::as_str);
+    say(
+        &store,
+        &setup.pricing,
+        requested(args.session.as_deref(), inside),
+        args.since.clone(),
+        args.json,
+    )
+}
+
 /// Run `servo usage` and return its exit status.
 pub(crate) fn run(args: UsageArgs) -> Result<u8, Fail> {
     // A report reads stored records and prices that only the user's own config
     // can state, so a project that is not trusted is left out rather than refused:
     // there is nothing in it to ask about.
     let sources = sources_at(None, ProjectConfigPolicy::IgnoreUntrusted)?;
-    let setup = load_prompt_config(&sources).map_err(fail_from)?;
-    let set = plugins::load_unvalidated(&setup, &sources).map_err(fail_plugin)?;
-    require_enabled(&set)?;
-
-    let (store, _) = sessions::store()?;
-    let inside = sources.env.get(SESSION_ID_ENV).map(String::as_str);
-    let said = say(
-        &store,
-        &setup.pricing,
-        requested(args.session.as_deref(), inside),
-        args.since,
-        args.json,
-    )?;
+    let said = report_for(&rooted_in_session(sources), &args)?;
     for warning in &said.warnings {
         eprintln!(
             "{}",
@@ -391,6 +450,95 @@ mod tests {
         let fail = gather(&store, Some("01BAD")).err().expect("unreadable");
 
         assert!(fail.to_string().contains("01BAD"), "{fail}");
+    }
+
+    /// The environment a command in session `01AAA` under `/data/servo` has, with
+    /// `SERVO_HOME` as the person wrote it.
+    fn inside_01aaa(servo_home: Option<&str>) -> Sources {
+        let mut sources = Sources::new("/data/work/sub")
+            .with_env("SERVO_SESSION_ID", "01AAA")
+            .with_env("SESSION", "/data/servo/sessions/01AAA");
+        if let Some(home) = servo_home {
+            sources = sources.with_env("SERVO_HOME", home);
+        }
+        sources
+    }
+
+    #[test]
+    fn a_relative_servo_home_inside_a_session_is_the_sessions_own_home() {
+        assert_eq!(
+            session_home(&inside_01aaa(Some("servo"))),
+            Some(PathBuf::from("/data/servo"))
+        );
+        // No home at all (no `SERVO_HOME`, no `HOME`) is as unusable as a relative one.
+        assert_eq!(
+            session_home(&inside_01aaa(None)),
+            Some(PathBuf::from("/data/servo"))
+        );
+    }
+
+    #[test]
+    fn an_absolute_servo_home_is_a_choice_and_is_left_alone() {
+        assert_eq!(session_home(&inside_01aaa(Some("/elsewhere/servo"))), None);
+    }
+
+    #[test]
+    fn a_session_directory_that_does_not_say_which_home_it_is_in_names_none() {
+        let without = |names: &[&str]| {
+            let mut sources = inside_01aaa(Some("servo"));
+            for name in names {
+                sources.env.remove(*name);
+            }
+            session_home(&sources)
+        };
+        assert_eq!(without(&["SERVO_SESSION_ID"]), None, "no session id");
+        assert_eq!(without(&["SESSION"]), None, "no session directory");
+
+        let with = |variable: &str, value: &str| {
+            session_home(&inside_01aaa(Some("servo")).with_env(variable, value))
+        };
+        assert_eq!(with("SERVO_SESSION_ID", ""), None, "an empty id");
+        assert_eq!(with("SESSION", "sessions/01AAA"), None, "a relative path");
+        assert_eq!(
+            with("SESSION", "/data/servo/sessions/01BBB"),
+            None,
+            "another session's directory"
+        );
+        assert_eq!(
+            with("SESSION", "/data/servo/runs/01AAA"),
+            None,
+            "not under `sessions`"
+        );
+        assert_eq!(with("SESSION", "/01AAA"), None, "no parent to read");
+    }
+
+    #[test]
+    fn rooting_in_the_session_moves_the_home_and_its_config_but_not_a_named_config() {
+        let rooted = rooted_in_session(inside_01aaa(Some("servo")));
+        assert_eq!(rooted.servo_home(), Some(PathBuf::from("/data/servo")));
+        assert_eq!(
+            rooted.user_config,
+            Some(PathBuf::from("/data/servo/config.json"))
+        );
+
+        let named = rooted_in_session(
+            inside_01aaa(Some("servo"))
+                .with_env("SERVO_CONFIG", "/mine/config.json")
+                .with_user_config("/mine/config.json"),
+        );
+        assert_eq!(named.servo_home(), Some(PathBuf::from("/data/servo")));
+        assert_eq!(
+            named.user_config,
+            Some(PathBuf::from("/mine/config.json")),
+            "a config the person named stays theirs"
+        );
+
+        let outside = rooted_in_session(Sources::new("/data/work").with_env("SERVO_HOME", "servo"));
+        assert_eq!(
+            outside.servo_home(),
+            Some(PathBuf::from("servo")),
+            "outside a session nothing is moved"
+        );
     }
 
     #[test]

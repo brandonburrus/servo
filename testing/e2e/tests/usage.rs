@@ -257,6 +257,35 @@ fn inside_a_session_the_default_is_that_session_and_a_flag_still_wins() {
     );
 }
 
+/// A command in a session inherits `SERVO_HOME` as the person wrote it, and a
+/// relative one means another directory once the command has done a `cd`. The
+/// session's own directory is exported as an absolute `$SESSION`, which is what
+/// still names the store.
+#[test]
+fn inside_a_session_a_relative_servo_home_is_found_from_another_directory() {
+    let world = world();
+    let ids = world.session_ids();
+    let elsewhere = world.scratch.path().join("sub/dir");
+    std::fs::create_dir_all(&elsewhere).expect("a subdirectory");
+    let session_dir = world.scratch.path().join(".servo/sessions").join(&ids[0]);
+
+    let mut command = harness::command(world.scratch.path(), &world.mock.base_url());
+    let out = command
+        .current_dir(&elsewhere)
+        .env("SERVO_HOME", ".servo")
+        .env("SERVO_SESSION_ID", &ids[0])
+        .env("SESSION", &session_dir)
+        .args(["usage", "--json"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("servo runs");
+
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let json: Value = serde_json::from_slice(&out.stdout).expect("one object");
+    assert_eq!(json["scope"]["session"]["id"], ids[0].as_str());
+    assert_eq!(json["total"]["requests"], 1);
+}
+
 #[test]
 fn a_bash_tool_call_may_read_the_report() {
     let world = world();
