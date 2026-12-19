@@ -512,6 +512,11 @@ pub(crate) fn draw(
         return None;
     }
     frame.render_widget(Clear, area);
+    // Clearing puts back the terminal's own background, which would leave a hole
+    // in a page the theme paints.
+    frame
+        .buffer_mut()
+        .set_style(area, palette.style(Role::Page));
     let width = area.width as usize;
     let capacity = (area.height as usize) - FRAME;
     let (rows, total) = editor.shown(capacity);

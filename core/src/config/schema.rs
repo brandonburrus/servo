@@ -12,8 +12,8 @@ use serde_json::Value;
 use super::error::ConfigError;
 
 /// The top-level core domains. Anything else at the root is a plugin/built-in
-/// entry keyed by plugin id, except the documented legacy/planned roots, which
-/// get their own hints before plugin lookup.
+/// entry keyed by plugin id, except the documented legacy roots, which get their
+/// own hints before plugin lookup.
 pub(crate) const CORE_ROOTS: &[&str] = &[
     "model",
     "providers",
@@ -27,11 +27,8 @@ pub(crate) const CORE_ROOTS: &[&str] = &[
     "trust",
     "permissions",
     "session",
+    "theme",
 ];
-
-/// Roots reserved for planned core slices so a plugin cannot claim them later.
-/// They are rejected today with hints instead of being mistaken for plugin ids.
-pub(crate) const PLANNED_CORE_ROOTS: &[&str] = &["theme"];
 
 /// Removed or renamed roots that get their relocation hint instead of a plugin
 /// lookup.
@@ -40,16 +37,13 @@ const LEGACY_ROOTS: &[&str] = &["prompt", "log", "reasoning", "keybinds", "execu
 /// Replaced wrapper forms that get a relocation hint in every config layer.
 const WRAPPER_ROOTS: &[&str] = &["plugin", "plugins"];
 
-/// Whether a top-level key belongs to core config (current, planned, or legacy)
-/// rather than a plugin id.
+/// Whether a top-level key belongs to core config (current or legacy) rather
+/// than a plugin id.
 ///
 /// The documented shared roots are `tui` and `sandbox`, which their plugins may
 /// claim while core keeps the settings each owns.
 pub(crate) fn is_reserved_root(key: &str) -> bool {
-    CORE_ROOTS.contains(&key)
-        || PLANNED_CORE_ROOTS.contains(&key)
-        || LEGACY_ROOTS.contains(&key)
-        || WRAPPER_ROOTS.contains(&key)
+    CORE_ROOTS.contains(&key) || LEGACY_ROOTS.contains(&key) || WRAPPER_ROOTS.contains(&key)
 }
 
 /// The allowed shape of one key's value.
@@ -183,6 +177,9 @@ static TRUST: Node = Node::Object(&[("deny_behavior", Node::String)]);
 static PERMISSIONS: Node =
     Node::Object(&[("approval", Node::Object(&[("headless", Node::String)]))]);
 
+/// The name of the theme to draw with; what it names is checked where it is read.
+static THEME: Node = Node::String;
+
 /// Every provider, keyed by name.
 static PROVIDERS: Node = Node::Map(&PROVIDER);
 
@@ -220,6 +217,7 @@ pub fn locate(key: &[String]) -> Result<KeyOwner, ConfigError> {
         "logging" => &LOGGING,
         "trust" => &TRUST,
         "permissions" => &PERMISSIONS,
+        "theme" => &THEME,
         // Opaque by design: nothing inside it is validated.
         "experimental" => return Ok(KeyOwner::Core),
         other if is_reserved_root(other) => return Err(not_a_key(key, &[])),
@@ -497,7 +495,7 @@ fn check_project_security(
                     .unwrap_or_else(|| root_key.clone());
                 return Err(user_only_error(source, &key, false));
             }
-            "experimental" | "trust" | "permissions" => {
+            "experimental" | "trust" | "permissions" | "theme" => {
                 return Err(user_only_error(source, root_key, false));
             }
             key if is_project_plugin_root(key) => {
@@ -516,10 +514,7 @@ fn check_project_security(
 }
 
 fn is_project_plugin_root(key: &str) -> bool {
-    !CORE_ROOTS.contains(&key)
-        && !PLANNED_CORE_ROOTS.contains(&key)
-        && !LEGACY_ROOTS.contains(&key)
-        && !WRAPPER_ROOTS.contains(&key)
+    !CORE_ROOTS.contains(&key) && !LEGACY_ROOTS.contains(&key) && !WRAPPER_ROOTS.contains(&key)
 }
 
 fn user_only_error(source: &std::path::Path, key: &str, _user_only: bool) -> ConfigError {
@@ -555,13 +550,14 @@ fn walk_root(
             "session" => &SESSION,
             "trust" => &TRUST,
             "permissions" => &PERMISSIONS,
+            "theme" => &THEME,
             "experimental" => {
                 object(value, "experimental", source)?;
                 continue;
             }
-            // Planned core roots, keybinds, and a relocated reasoning root are
-            // rejected with hints, never treated as plugin ids.
-            key if PLANNED_CORE_ROOTS.contains(&key) || LEGACY_ROOTS.contains(&key) => {
+            // Keybinds and a relocated reasoning root are rejected with hints,
+            // never treated as plugin ids.
+            key if LEGACY_ROOTS.contains(&key) => {
                 return Err(unknown_key("", key, &[], source));
             }
             // Every other root is a plugin/built-in entry keyed by id.
@@ -812,10 +808,6 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              providers.<name>.models.<id>.default_reasoning_effort (F87 / S277 / S278 / S301); \
              remove the top-level `reasoning` root",
         ),
-        "theme" => Some(
-            "set theme to the theme file name (stem, no .json) in ~/.servo/themes/<theme_name>.json \
-             ($SERVO_HOME/themes/ when set); theme selection is planned for S75 / S353",
-        ),
         "permissions.rules" => Some(
             "ordered command rules are planned for F38 / S107: \
              `rules: [{ command, decision }]`; only `permissions.approval.headless` is read",
@@ -910,6 +902,7 @@ mod tests {
             "budgets.system_prompt_warn_limit",
             "bash.env_strip",
             "experimental.whatever.below",
+            "theme",
         ] {
             assert_eq!(located(key).unwrap(), KeyOwner::Core, "{key}");
         }
@@ -1460,13 +1453,24 @@ mod tests {
 
     #[test]
     fn roots_after_providers_are_still_validated() {
-        let planned = user(json!({ "providers": {}, "theme": "dark" }))
-            .expect_err("a planned root after providers is still rejected");
+        let removed = user(json!({ "providers": {}, "keybinds": {} }))
+            .expect_err("a removed root after providers is still rejected");
         assert_eq!(
-            planned.problem(),
-            "sets theme, which this build does not read"
+            removed.problem(),
+            "sets keybinds, which this build does not read"
         );
-        assert!(planned.hint().contains("S75"), "{}", planned.hint());
+        assert!(
+            removed.hint().contains("keybinds.json"),
+            "{}",
+            removed.hint()
+        );
+
+        let theme = user(json!({ "providers": {}, "theme": 5 }))
+            .expect_err("a theme of the wrong type after providers is still rejected");
+        assert_eq!(
+            theme.problem(),
+            "sets theme to a number, where a string is expected"
+        );
 
         let unknown = user(json!({ "providers": {}, "tui": { "layout": "compact" } }))
             .expect_err("an unknown TUI key after providers is still rejected");
@@ -1480,6 +1484,38 @@ mod tests {
         assert_eq!(
             project.problem(),
             "sets tui to null, where an object is expected"
+        );
+    }
+
+    #[test]
+    fn theme_is_a_string_the_user_config_may_set() {
+        user(json!({ "theme": "dark" })).expect("a theme name is a string");
+
+        let wrong = user(json!({ "theme": ["dark"] })).expect_err("a theme is one name");
+        assert_eq!(
+            wrong.problem(),
+            "sets theme to an array, where a string is expected"
+        );
+
+        let below = located("theme.accent").unwrap_err();
+        assert_eq!(
+            below.problem(),
+            "`theme.accent` is not a key this build reads"
+        );
+    }
+
+    #[test]
+    fn a_project_file_may_not_choose_the_theme() {
+        let error = check(json!({ "theme": "light" })).expect_err("theme is user-only");
+        assert_eq!(
+            error.problem(),
+            "sets theme, which only user config may set"
+        );
+        assert_eq!(error.source(), Some("/repo/.servo.json"));
+        assert!(
+            error.hint().contains("~/.servo/config.json"),
+            "{}",
+            error.hint()
         );
     }
 

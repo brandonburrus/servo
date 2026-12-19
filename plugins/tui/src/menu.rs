@@ -472,7 +472,7 @@ mod tests {
     /// as one box.
     #[test]
     fn every_row_is_the_boxes_own_width() {
-        let palette = Palette::new(true, false, false);
+        let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
         for width_in in [80, 60, 43, 40, 20] {
             assert_eq!(
                 width(&nothing(width_in, Source::Commands, false, &palette)),
@@ -710,7 +710,7 @@ mod tests {
     /// name up where it does not fit.
     #[test]
     fn the_top_edge_names_the_rows_and_stays_the_boxs_width() {
-        let palette = Palette::new(true, false, false);
+        let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
         let dim = palette.style(Role::Dim);
         for width_in in [80, 40, 27, 26, 12] {
             for source in [Source::Commands, Source::Files] {

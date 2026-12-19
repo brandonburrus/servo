@@ -184,6 +184,29 @@ pub struct ConfigChange {
     pub apply: ConfigApply,
 }
 
+/// One theme a person can select, as a listing reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThemeEntry {
+    /// The name it is selected by: a built-in's own, or the stem of its file.
+    pub name: String,
+    /// The file a user theme is read from, or `None` for a built-in.
+    pub path: Option<PathBuf>,
+    /// Why selecting it would fail: a user theme's file that does not load, or a
+    /// file named like a built-in, which the built-in shadows.
+    pub error: Option<String>,
+}
+
+/// The themes a person can select.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThemeList {
+    /// The built-ins in their own order, then the user files by name.
+    pub entries: Vec<ThemeEntry>,
+    /// What decides the theme a new `servo` starts on above the user config
+    /// file, which is why writing the key would not change it: `SERVO_THEME` or
+    /// `-c theme=...`. `None` when the file is what decides.
+    pub overridden_by: Option<String>,
+}
+
 /// The result of enabling or disabling one plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginToggle {

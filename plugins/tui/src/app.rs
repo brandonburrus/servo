@@ -1036,7 +1036,7 @@ impl App {
             cwd: cwd(),
             branch: branch(),
             checkout: std::env::current_dir().ok(),
-            palette: Palette::detect(),
+            palette: Palette::default(),
             usage: None,
             status: Status::Idle,
             scroll: 0,
@@ -1341,6 +1341,15 @@ impl App {
             (true, true) => Status::Idle,
             (true, false) => Status::Thinking,
         };
+    }
+
+    /// Draw in `theme` from now on.
+    ///
+    /// Every block's lines were built with the old palette's styles, so all of
+    /// them are built again.
+    pub(crate) fn set_theme(&mut self, theme: servo_agent_sdk::palette::Theme) {
+        self.palette = Palette::for_terminal(theme);
+        self.mark(0);
     }
 
     /// Say that the transcript changed from `from` on.
@@ -4232,6 +4241,20 @@ mod tests {
             app.reply.is_none(),
             "the next reply gets a block of its own"
         );
+        assert_eq!(app.dirty, 0, "every block is drawn again");
+    }
+
+    /// Every block's lines were built in the old palette's styles, so a new theme
+    /// builds all of them again, and the surface draws in the new one from then on.
+    #[test]
+    fn a_new_theme_redraws_every_block_in_it() {
+        let mut app = App::new(String::new(), History::at(None));
+        assert_eq!(app.palette.theme().name(), "dark");
+        app.dirty = app.blocks.len();
+        app.set_theme(
+            servo_agent_sdk::palette::Theme::builtin("light-high-contrast").expect("a built-in"),
+        );
+        assert_eq!(app.palette.theme().name(), "light-high-contrast");
         assert_eq!(app.dirty, 0, "every block is drawn again");
     }
 

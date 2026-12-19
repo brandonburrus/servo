@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use servo_agent_core::EventSink;
 use servo_agent_sdk::CommandLevel;
-use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_sdk::palette::{Palette, Role, Theme};
 use servo_agent_sdk::{
     ApprovalDecision, Capabilities, Event, EventPayload, NetworkGrant, ReapOutcome, SessionId,
     TurnReason,
@@ -111,11 +111,11 @@ pub(crate) struct StreamSink {
 }
 
 impl StreamSink {
-    pub(crate) fn new(mode: Mode, stream: bool, context: hint::Context) -> Self {
+    pub(crate) fn new(mode: Mode, stream: bool, context: hint::Context, theme: &Theme) -> Self {
         let (jobs, queue) = channel();
         let behind = Arc::new(AtomicUsize::new(0));
         let reached = Arc::clone(&behind);
-        let writer = Writer::new(mode, stream, context);
+        let writer = Writer::new(mode, stream, context, theme);
         std::thread::Builder::new()
             .name("servo-events".to_owned())
             .spawn(move || writer.run(queue, &reached))
@@ -291,7 +291,7 @@ impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>>
     /// — a failure, a command a dead process left behind — on stderr, so a reader
     /// parsing the log never has to skip a line of prose. A person's view is
     /// stderr entirely, and the answer alone is what reaches stdout.
-    fn new(mode: Mode, stream: bool, context: hint::Context) -> Self {
+    fn new(mode: Mode, stream: bool, context: hint::Context, theme: &Theme) -> Self {
         let out: Box<dyn Write + Send> = match mode {
             Mode::Jsonl => Box::new(std::io::stdout()),
             Mode::Human { .. } => Box::new(std::io::stderr()),
@@ -302,8 +302,8 @@ impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>>
             mode,
             stream,
             context,
-            out_ink: Ink::new(out_colour),
-            err_ink: Ink::new(wants_colour(std::io::stderr())),
+            out_ink: Ink::new(theme, out_colour),
+            err_ink: Ink::new(theme, wants_colour(std::io::stderr())),
             out,
             err: Box::new(std::io::stderr()),
             answer: Box::new(std::io::stdout()),
@@ -650,8 +650,8 @@ struct Ink {
 }
 
 impl Ink {
-    fn new(colour: bool) -> Self {
-        Self::of(Palette::detect().with_colour(colour))
+    fn new(theme: &Theme, colour: bool) -> Self {
+        Self::of(Palette::for_terminal(theme.clone()).with_colour(colour))
     }
 
     fn of(palette: Palette) -> Self {
@@ -771,7 +771,7 @@ mod tests {
     use crate::hint;
     use servo_agent_core::EventSink;
     use servo_agent_sdk::CommandLevel;
-    use servo_agent_sdk::palette::{Palette, Role};
+    use servo_agent_sdk::palette::{Palette, Role, Theme};
     use servo_agent_sdk::{
         BlobRef, ErrorKind, Event, EventPayload, FinishReason, MsgId, ReapOutcome, ReqId,
         SessionId, TurnId, TurnReason, Usage,
@@ -1196,7 +1196,11 @@ mod tests {
             quiet: false,
             commands: CommandLevel::Command,
         });
-        out.out_ink = Ink::of(Palette::new(true, false, false));
+        out.out_ink = Ink::of(Palette::new(
+            servo_agent_sdk::palette::Theme::dark(),
+            true,
+            false,
+        ));
         out.event(&started());
         out.event(&printed("hi from bash\n"));
         let text = String::from_utf8(out.out).expect("the block is text");
@@ -1838,7 +1842,7 @@ mod tests {
     /// has, so what these tests read is the state it keeps for the run rather
     /// than a stub standing in for it.
     fn sink(mode: Mode, stream: bool) -> StreamSink {
-        StreamSink::new(mode, stream, context())
+        StreamSink::new(mode, stream, context(), &Theme::dark())
     }
 
     /// A piece of the reply as the session emits one: unnumbered, because it is

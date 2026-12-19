@@ -8,22 +8,34 @@
 //! colour of its own.
 
 use ratatui::style::{Color, Modifier, Style};
-use servo_agent_sdk::palette::{Paint, Palette, Role, Tone};
+use servo_agent_sdk::palette::{Code, Paint, Palette, Role, Tone};
 
 /// Drawing a role with a [`Palette`].
 pub(crate) trait PaletteStyle {
     /// The style a role is drawn with, on this surface.
     fn style(&self, role: Role) -> Style;
+
+    /// The style a token group of a snippet is drawn with: its hue, and nothing
+    /// else, because whether a group is italic is the group's and not the theme's.
+    fn code_style(&self, group: Code) -> Style;
 }
 
 impl PaletteStyle for Palette {
     fn style(&self, role: Role) -> Style {
-        match self.paint(role) {
-            Paint::Foreground(tone) => Style::new().fg(colour(tone)),
-            Paint::Background(tone) => Style::new().bg(colour(tone)),
-            Paint::Reversed => Style::new().add_modifier(Modifier::REVERSED),
-            Paint::Plain => Style::new(),
-        }
+        painted(self.paint(role))
+    }
+
+    fn code_style(&self, group: Code) -> Style {
+        painted(self.code(group))
+    }
+}
+
+fn painted(paint: Paint) -> Style {
+    match paint {
+        Paint::Foreground(tone) => Style::new().fg(colour(tone)),
+        Paint::Background(tone) => Style::new().bg(colour(tone)),
+        Paint::Reversed => Style::new().add_modifier(Modifier::REVERSED),
+        Paint::Plain => Style::new(),
     }
 }
 
@@ -60,7 +72,7 @@ mod tests {
     /// a hue from somewhere else.
     #[test]
     fn the_slots_are_asked_for_by_role_and_the_fills_degrade() {
-        let slots = Palette::new(false, false, false);
+        let slots = Palette::new(servo_agent_sdk::palette::Theme::dark(), false, false);
         assert_eq!(slots.style(Role::Accent).fg, Some(Color::Cyan));
         assert_eq!(slots.style(Role::User).fg, Some(Color::Green));
         assert_eq!(slots.style(Role::Steer).fg, Some(Color::LightBlue));
@@ -74,9 +86,13 @@ mod tests {
             slots.style(Role::Selected),
             Style::new().add_modifier(Modifier::REVERSED)
         );
-        let paper = Palette::new(false, true, false);
+        let paper = Palette::new(
+            servo_agent_sdk::palette::Theme::builtin("light").expect("a built-in"),
+            false,
+            false,
+        );
         assert_eq!(paper.style(Role::Prose).fg, Some(Color::Black));
-        let exact = Palette::new(true, false, false);
+        let exact = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
         assert_eq!(
             exact.style(Role::Band).bg,
             Some(Color::Rgb(0x26, 0x22, 0x2d))
@@ -87,7 +103,10 @@ mod tests {
     /// and the selected row is still marked by attribute alone.
     #[test]
     fn without_colour_no_role_asks_for_a_hue() {
-        for palette in [Palette::none(), Palette::new(true, false, true)] {
+        for palette in [
+            Palette::none(),
+            Palette::new(servo_agent_sdk::palette::Theme::dark(), true, true),
+        ] {
             let style = palette.style(Role::Accent);
             assert_eq!(style.fg, None, "the accent is coloured with no colour");
             assert_eq!(style.bg, None, "the accent fills with no colour");

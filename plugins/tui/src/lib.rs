@@ -25,7 +25,6 @@ mod list;
 mod markdown;
 mod mention;
 mod menu;
-mod neonchalk;
 mod notice;
 mod palette_style;
 mod picker;

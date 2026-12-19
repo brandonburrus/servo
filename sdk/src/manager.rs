@@ -12,8 +12,10 @@ use std::sync::Arc;
 
 use crate::admin::{
     ConfigChange, ConfigEntry, PluginListing, PluginToggle, SettingEdit, SettingEditReport,
+    ThemeEntry, ThemeList,
 };
 use crate::frontend::{CommandLevel, SlashCommand, SubmitWhileRunning, TranscriptVerbosity};
+use crate::palette::Theme;
 use crate::protocol::{ForkedFrom, SessionId, SessionMeta, TurnReason};
 use crate::session::SessionHandle;
 use crate::{EndReason, Error, Result};
@@ -580,6 +582,34 @@ pub trait SessionManager: Send + Sync + 'static {
         self.config_unset(key)
     }
 
+    /// The themes a person can select: the built-ins, and the files in the user
+    /// themes directory.
+    ///
+    /// The default knows only the built-ins, for a manager with no themes
+    /// directory to read.
+    fn themes(&self) -> Result<ThemeList> {
+        Ok(ThemeList {
+            entries: Theme::BUILTIN
+                .iter()
+                .map(|name| ThemeEntry {
+                    name: (*name).to_owned(),
+                    path: None,
+                    error: None,
+                })
+                .collect(),
+            overridden_by: None,
+        })
+    }
+
+    /// The theme called `name`, read from its file when it is a user theme.
+    ///
+    /// A name that no built-in or file carries is refused rather than replaced by
+    /// a default, and so is a file that does not load. The default knows only the
+    /// built-ins.
+    fn theme(&self, name: &str) -> Result<Theme> {
+        Theme::builtin(name).ok_or_else(|| Error::Invalid(format!("no theme is named `{name}`")))
+    }
+
     /// End a session and stop driving it.
     ///
     /// The handle stays valid for reading, but it sends nothing more. A frontend
@@ -694,6 +724,34 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A manager with no themes directory still offers every built-in, in order,
+    /// and resolves each by name; it never invents a theme for an unknown one.
+    #[test]
+    fn a_manager_with_no_themes_directory_offers_only_the_built_ins() {
+        let manager = Bare;
+        let list = manager.themes().expect("the built-ins are always there");
+        let names: Vec<&str> = list
+            .entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(names, Theme::BUILTIN);
+        assert!(
+            list.entries
+                .iter()
+                .all(|entry| entry.path.is_none() && entry.error.is_none())
+        );
+        assert_eq!(list.overridden_by, None);
+        for name in Theme::BUILTIN {
+            assert_eq!(manager.theme(name).expect(name).name(), name);
+        }
+        let error = manager.theme("solarized").expect_err("nothing is made up");
+        assert!(
+            matches!(&error, Error::Invalid(message) if message.contains("`solarized`")),
+            "{error}"
+        );
     }
 
     #[test]

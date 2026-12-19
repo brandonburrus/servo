@@ -8,12 +8,13 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, CommandDoc, ConfigApply,
     ConfigChange, ConfigEntry, CreateOpts, Error, ForkOpts, FrontendServices, ListFilter,
     NetworkGrant, PickItem, PluginApply, PluginContributionsListing, PluginListing, PluginToggle,
-    ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionHandle, SessionMeta,
-    SlashCommand, TurnReason,
+    ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionHandle, SessionManager,
+    SessionMeta, SlashCommand, ThemeList, TurnReason,
 };
 
 use crate::clipboard::{self, Copied};
@@ -34,6 +35,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(Sandbox),
         Arc::new(Permissions),
         Arc::new(Effort),
+        Arc::new(Themes),
         Arc::new(Keybinds),
         Arc::new(Reload),
         Arc::new(Plugin),
@@ -87,7 +89,7 @@ impl SlashCommand for Help {
 /// reads or changes it, then the way out. A command a plugin registers is none of
 /// these, so it keeps its registered place after them rather than being sorted
 /// among them by a name this file does not own.
-const LISTED: [&str; 15] = [
+const LISTED: [&str; 16] = [
     "new",
     "resume",
     "fork",
@@ -97,6 +99,7 @@ const LISTED: [&str; 15] = [
     "sandbox",
     "permissions",
     "effort",
+    "theme",
     "keybinds",
     "reload",
     "plugin",
@@ -1588,6 +1591,174 @@ fn first_word(text: &str) -> (&str, &str) {
         .map_or((text, ""), |(word, rest)| (word, rest.trim()))
 }
 
+/// `/theme`: the colours the surface is drawn in.
+struct Themes;
+
+#[async_trait]
+impl SlashCommand for Themes {
+    fn name(&self) -> &str {
+        "theme"
+    }
+
+    fn summary(&self) -> &str {
+        "Show or change the theme the surface is drawn in"
+    }
+
+    fn usage(&self) -> &str {
+        "[name]"
+    }
+
+    fn details(&self) -> &str {
+        "With a name it switches to that theme and saves it as `theme` in the user \
+         config (`~/.servo/config.json`, or `$SERVO_CONFIG`); a name that is not a \
+         theme is refused and nothing changes. With no argument it opens a list of the \
+         built-in themes and the files in the user themes directory \
+         (`~/.servo/themes`, or `$SERVO_HOME/themes`) that restyles the screen as the \
+         cursor moves: Enter keeps and saves the theme under the cursor, and Esc puts \
+         back the one in use and saves nothing. `SERVO_THEME` or `-c theme=` outranks \
+         the saved theme the next time servo starts."
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let manager = services.manager();
+        let list = manager.themes()?;
+        match args.trim() {
+            "" => choose_theme(services, &*manager, &session, &list).await,
+            name => {
+                services.print(&match adopt(services, &*manager, &session, &list, name) {
+                    Ok(said) | Err(said) => said,
+                });
+                Ok(())
+            }
+        }
+    }
+}
+
+/// The list `/theme` opens, which shows each theme on the screen as the cursor
+/// reaches it and settles on one only when it is taken.
+async fn choose_theme(
+    services: &dyn FrontendServices,
+    manager: &dyn SessionManager,
+    session: &Arc<dyn SessionHandle>,
+    list: &ThemeList,
+) -> Result<()> {
+    let original = services.theme();
+    let items = list
+        .entries
+        .iter()
+        .map(|entry| {
+            let item = PickItem::new(entry.name.clone());
+            let item = match &entry.error {
+                Some(error) => item.with_detail(format!("Cannot be used: {error}")),
+                None => item,
+            };
+            if entry.name == original.name() && entry.error.is_none() {
+                item.with_trailing("in use")
+            } else if entry.path.is_some() {
+                item.with_trailing("yours")
+            } else {
+                item
+            }
+        })
+        .collect();
+    let start = list
+        .entries
+        .iter()
+        .position(|entry| entry.name == original.name() && entry.error.is_none())
+        .unwrap_or(0);
+    // A row that cannot be used shows the theme in use rather than leaving the
+    // last one the cursor passed over on the screen.
+    let preview = |row: usize| {
+        let shown = match list.entries.get(row) {
+            Some(entry) if entry.error.is_none() => manager.theme(&entry.name).ok(),
+            _ => None,
+        };
+        let _ = services.set_theme(shown.unwrap_or_else(|| original.clone()));
+    };
+    let row = match services
+        .pick_previewing("Theme", items, start, &preview)
+        .await
+    {
+        Ok(Some(row)) => row,
+        // Backed out of, or the terminal went: the theme in use comes back.
+        other => {
+            let _ = services.set_theme(original);
+            return other.map(|_| ());
+        }
+    };
+    let Some(entry) = list.entries.get(row) else {
+        let _ = services.set_theme(original);
+        return Ok(());
+    };
+    match adopt(services, manager, session, list, &entry.name) {
+        Ok(said) => services.print(&said),
+        Err(said) => {
+            let _ = services.set_theme(original);
+            services.print(&said);
+        }
+    }
+    Ok(())
+}
+
+/// Save `name` as the theme and draw in it, giving back what to say: the
+/// confirmation, or why nothing changed.
+fn adopt(
+    services: &dyn FrontendServices,
+    manager: &dyn SessionManager,
+    session: &Arc<dyn SessionHandle>,
+    list: &ThemeList,
+    name: &str,
+) -> std::result::Result<String, String> {
+    let theme = usable(manager, list, name)?;
+    // Written as a JSON string, because a name made of digits would otherwise be
+    // read as a number.
+    let value = serde_json::Value::String(name.to_owned()).to_string();
+    manager
+        .config_set_for_session(session, "theme", &value)
+        .map_err(|error| format!("The theme could not be saved: {error}"))?;
+    services
+        .set_theme(theme)
+        .map_err(|error| format!("The theme could not be applied: {error}"))?;
+    let mut said = format!("The theme is now `{name}`");
+    if let Some(by) = &list.overridden_by {
+        let _ = write!(
+            said,
+            "\n\n`{by}` outranks the saved theme, so it decides the theme the next time servo starts."
+        );
+    }
+    Ok(said)
+}
+
+/// The theme `name` names, or the words for why it cannot be used.
+fn usable(
+    manager: &dyn SessionManager,
+    list: &ThemeList,
+    name: &str,
+) -> std::result::Result<Theme, String> {
+    let Some(entry) = list.entries.iter().find(|entry| entry.name == name) else {
+        let names: Vec<String> = list
+            .entries
+            .iter()
+            .map(|entry| format!("`{}`", entry.name))
+            .collect();
+        return Err(format!(
+            "No theme is named `{name}`. The themes are {}",
+            names.join(", ")
+        ));
+    };
+    if let Some(error) = &entry.error {
+        return Err(format!("The theme `{name}` cannot be used: {error}"));
+    }
+    manager
+        .theme(name)
+        .map_err(|error| format!("The theme `{name}` could not be loaded: {error}"))
+}
+
 /// `/quit`: leave, closing the session the way a finished turn does.
 struct Quit;
 
@@ -2393,7 +2564,11 @@ mod tests {
     }
 
     fn rendered_rows(said: &str, width: usize) -> Vec<String> {
-        let palette = servo_agent_sdk::palette::Palette::new(true, false, false);
+        let palette = servo_agent_sdk::palette::Palette::new(
+            servo_agent_sdk::palette::Theme::dark(),
+            true,
+            false,
+        );
         crate::markdown::render(said, width, crate::markdown::Chrome::new(&palette))
             .iter()
             .map(|line| {
@@ -2701,6 +2876,7 @@ mod tests {
                 "/sandbox",
                 "/permissions",
                 "/effort",
+                "/theme",
                 "/keybinds",
                 "/reload",
                 "/plugin",
@@ -4318,7 +4494,11 @@ mod tests {
             .await
             .expect("the listing runs");
 
-        let palette = servo_agent_sdk::palette::Palette::new(true, false, false);
+        let palette = servo_agent_sdk::palette::Palette::new(
+            servo_agent_sdk::palette::Theme::dark(),
+            true,
+            false,
+        );
         let said = surface.said();
         let lines = crate::markdown::render(&said[0], 160, crate::markdown::Chrome::new(&palette));
         let rows: Vec<String> = lines
@@ -4842,6 +5022,498 @@ mod tests {
         assert!(
             error.to_string().contains("no plugin named `missing`"),
             "{error}"
+        );
+    }
+
+    /// A manager over the themes a test lists: it loads a built-in by name, loads a
+    /// user theme that has no error as the dark theme with a recognisable accent,
+    /// and remembers every config write it is asked to make.
+    struct ThemeManager {
+        list: ThemeList,
+        refusal: Option<String>,
+        writes: Mutex<Vec<(String, String)>>,
+    }
+
+    impl ThemeManager {
+        fn new() -> Self {
+            Self {
+                list: ThemeList {
+                    entries: Theme::BUILTIN
+                        .iter()
+                        .map(|name| servo_agent_sdk::ThemeEntry {
+                            name: (*name).to_owned(),
+                            path: None,
+                            error: None,
+                        })
+                        .collect(),
+                    overridden_by: None,
+                },
+                refusal: None,
+                writes: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn with_user(mut self, name: &str, error: Option<&str>) -> Self {
+            self.list.entries.push(servo_agent_sdk::ThemeEntry {
+                name: name.to_owned(),
+                path: Some(std::path::PathBuf::from(format!("/themes/{name}.json"))),
+                error: error.map(str::to_owned),
+            });
+            self
+        }
+
+        fn writes(&self) -> Vec<(String, String)> {
+            self.writes
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+    }
+
+    #[async_trait]
+    impl SessionManager for ThemeManager {
+        async fn create(&self, _: CreateOpts) -> Result<servo_agent_sdk::Opened> {
+            Err(Error::Other("this manager opens nothing".into()))
+        }
+
+        async fn resume(&self, _: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
+            Err(Error::Other("this manager resumes nothing".into()))
+        }
+
+        async fn list(&self, _: ListFilter) -> Result<servo_agent_sdk::Listing> {
+            Ok(servo_agent_sdk::Listing::default())
+        }
+
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
+            Ok(())
+        }
+
+        fn themes(&self) -> Result<ThemeList> {
+            Ok(self.list.clone())
+        }
+
+        fn theme(&self, name: &str) -> Result<Theme> {
+            match Theme::builtin(name) {
+                Some(theme) => Ok(theme),
+                None if self.list.entries.iter().any(|entry| entry.name == name) => {
+                    Ok(Theme::dark()
+                        .named(name)
+                        .with_role(servo_agent_sdk::palette::Role::Accent, (1, 2, 3)))
+                }
+                None => Err(Error::Invalid(format!("no theme is named `{name}`"))),
+            }
+        }
+
+        fn config_set_for_session(
+            &self,
+            _: &Arc<dyn SessionHandle>,
+            key: &str,
+            value: &str,
+        ) -> Result<ConfigChange> {
+            self.writes
+                .lock()
+                .expect("the record is not poisoned")
+                .push((key.to_owned(), value.to_owned()));
+            match &self.refusal {
+                Some(refusal) => Err(Error::Other(refusal.clone())),
+                None => Ok(written(ConfigApply::Restart)),
+            }
+        }
+    }
+
+    /// A surface that draws in a theme: it remembers the name of every theme it
+    /// was handed, in order, and when asked to choose it moves the cursor over the
+    /// rows in `walk`, previewing each, before taking `then`.
+    struct Themed {
+        manager: Arc<ThemeManager>,
+        theme: Mutex<Theme>,
+        shown: Mutex<Vec<String>>,
+        said: Mutex<Vec<String>>,
+        walk: Vec<usize>,
+        then: Option<usize>,
+        refuse_theme: bool,
+        offered: Mutex<Option<(Vec<PickItem>, usize)>>,
+    }
+
+    impl Themed {
+        fn over(manager: ThemeManager) -> Self {
+            Self {
+                manager: Arc::new(manager),
+                theme: Mutex::new(Theme::dark()),
+                shown: Mutex::new(Vec::new()),
+                said: Mutex::new(Vec::new()),
+                walk: Vec::new(),
+                then: None,
+                refuse_theme: false,
+                offered: Mutex::new(None),
+            }
+        }
+
+        fn choosing(mut self, walk: &[usize], then: Option<usize>) -> Self {
+            self.walk = walk.to_vec();
+            self.then = then;
+            self
+        }
+
+        fn shown(&self) -> Vec<String> {
+            self.shown
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn said(&self) -> Vec<String> {
+            self.said
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn now(&self) -> String {
+            self.theme
+                .lock()
+                .expect("the record is not poisoned")
+                .name()
+                .to_owned()
+        }
+    }
+
+    #[async_trait]
+    impl FrontendServices for Themed {
+        fn print(&self, markdown: &str) {
+            self.said
+                .lock()
+                .expect("the record is not poisoned")
+                .push(markdown.to_owned());
+        }
+
+        async fn ask(&self, _: &str) -> Result<String> {
+            Ok(String::new())
+        }
+
+        async fn pick(&self, _: &str, _: Vec<PickItem>) -> Result<Option<usize>> {
+            Ok(None)
+        }
+
+        async fn pick_previewing(
+            &self,
+            _: &str,
+            items: Vec<PickItem>,
+            start: usize,
+            preview: &(dyn Fn(usize) + Send + Sync),
+        ) -> Result<Option<usize>> {
+            *self.offered.lock().expect("the record is not poisoned") = Some((items, start));
+            for row in &self.walk {
+                preview(*row);
+            }
+            Ok(self.then)
+        }
+
+        fn theme(&self) -> Theme {
+            self.theme
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn set_theme(&self, theme: Theme) -> Result<()> {
+            if self.refuse_theme {
+                return Err(Error::Other("the screen is gone".to_owned()));
+            }
+            self.shown
+                .lock()
+                .expect("the record is not poisoned")
+                .push(theme.name().to_owned());
+            *self.theme.lock().expect("the record is not poisoned") = theme;
+            Ok(())
+        }
+
+        fn manager(&self) -> Arc<dyn SessionManager> {
+            self.manager.clone()
+        }
+
+        async fn switch_to(&self, _: Arc<dyn SessionHandle>) -> Result<()> {
+            Ok(())
+        }
+
+        fn slash_docs(&self) -> Vec<CommandDoc> {
+            Vec::new()
+        }
+
+        fn quit(&self) {}
+    }
+
+    async fn theme_command(surface: &Themed, args: &str) {
+        let commands = builtins();
+        named(&commands, "theme")
+            .expect("`/theme` is a command")
+            .run(args, surface, Fake::ready())
+            .await
+            .expect("`/theme` answers rather than failing");
+    }
+
+    /// A name is saved to the user config as a JSON string and drawn at once; the
+    /// words say which theme it is now.
+    #[tokio::test]
+    async fn theme_with_a_name_saves_it_and_draws_in_it() {
+        let surface = Themed::over(ThemeManager::new());
+        theme_command(&surface, "light-high-contrast").await;
+        assert_eq!(
+            surface.manager.writes(),
+            vec![("theme".to_owned(), "\"light-high-contrast\"".to_owned())]
+        );
+        assert_eq!(surface.shown(), ["light-high-contrast"]);
+        assert_eq!(surface.said(), ["The theme is now `light-high-contrast`"]);
+    }
+
+    /// A theme named only by digits would be written as a number if it were
+    /// handed over as bare text, and the config would then refuse it.
+    #[tokio::test]
+    async fn theme_writes_a_name_of_digits_as_a_string() {
+        let surface = Themed::over(ThemeManager::new().with_user("2024", None));
+        theme_command(&surface, "2024").await;
+        assert_eq!(
+            surface.manager.writes(),
+            vec![("theme".to_owned(), "\"2024\"".to_owned())]
+        );
+        assert_eq!(surface.now(), "2024");
+    }
+
+    /// Anything that is not a theme is refused with the names that are, and
+    /// nothing is written or drawn.
+    #[tokio::test]
+    async fn theme_with_an_unknown_name_changes_nothing_and_lists_the_themes() {
+        let surface = Themed::over(ThemeManager::new().with_user("dusk", None));
+        for name in ["solarized", "Dark", "../dark"] {
+            theme_command(&surface, name).await;
+        }
+        assert!(surface.manager.writes().is_empty());
+        assert!(surface.shown().is_empty());
+        assert_eq!(surface.now(), "dark");
+        for said in surface.said() {
+            assert!(said.starts_with("No theme is named `"), "{said}");
+            assert!(
+                said.ends_with(
+                    "The themes are `dark`, `light`, `dark-high-contrast`, \
+                     `light-high-contrast`, `ansi`, `dusk`"
+                ),
+                "{said}"
+            );
+        }
+    }
+
+    /// A user theme whose file does not load is listed, but it cannot be chosen.
+    #[tokio::test]
+    async fn theme_refuses_a_file_that_does_not_load() {
+        let surface = Themed::over(
+            ThemeManager::new().with_user("broken", Some("sets accent to `red`, not #rrggbb")),
+        );
+        theme_command(&surface, "broken").await;
+        assert!(surface.manager.writes().is_empty());
+        assert!(surface.shown().is_empty());
+        assert_eq!(
+            surface.said(),
+            ["The theme `broken` cannot be used: sets accent to `red`, not #rrggbb"]
+        );
+    }
+
+    /// The save comes first: a config that cannot be written leaves the screen as
+    /// it was, so the colours never say something the file does not.
+    #[tokio::test]
+    async fn theme_that_cannot_be_saved_is_not_drawn() {
+        let mut manager = ThemeManager::new();
+        manager.refusal = Some("the file is read-only".to_owned());
+        let surface = Themed::over(manager);
+        theme_command(&surface, "light").await;
+        assert!(surface.shown().is_empty());
+        assert_eq!(surface.now(), "dark");
+        assert_eq!(
+            surface.said(),
+            ["The theme could not be saved: the file is read-only"]
+        );
+    }
+
+    /// A surface with nothing to redraw says so rather than claiming the theme
+    /// applied.
+    #[tokio::test]
+    async fn theme_a_surface_cannot_draw_is_reported() {
+        let mut surface = Themed::over(ThemeManager::new());
+        surface.refuse_theme = true;
+        theme_command(&surface, "light").await;
+        assert_eq!(
+            surface.said(),
+            ["The theme could not be applied: the screen is gone"]
+        );
+    }
+
+    /// A theme the environment or `-c` selects outranks the saved one at the next
+    /// start, which a person who just saved it would otherwise not expect.
+    #[tokio::test]
+    async fn theme_says_when_something_outranks_the_saved_theme() {
+        let mut manager = ThemeManager::new();
+        manager.list.overridden_by = Some("SERVO_THEME".to_owned());
+        let surface = Themed::over(manager);
+        theme_command(&surface, "light").await;
+        let said = surface.said();
+        assert!(
+            said[0].starts_with("The theme is now `light`\n\n"),
+            "{said:?}"
+        );
+        assert!(
+            said[0].contains("`SERVO_THEME` outranks the saved theme"),
+            "{said:?}"
+        );
+        assert_eq!(surface.manager.writes().len(), 1, "it is still saved");
+    }
+
+    /// With no name the list opens on the theme in use, marks it and a person's
+    /// own files, and shows each theme as the cursor reaches it. Enter on a row
+    /// saves it and leaves it on the screen.
+    #[tokio::test]
+    async fn theme_with_no_name_previews_each_row_and_keeps_the_one_taken() {
+        let surface =
+            Themed::over(ThemeManager::new().with_user("dusk", None)).choosing(&[1, 2, 5], Some(5));
+        theme_command(&surface, "").await;
+        let (items, start) = surface
+            .offered
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+            .expect("the list was offered");
+        let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "dark",
+                "light",
+                "dark-high-contrast",
+                "light-high-contrast",
+                "ansi",
+                "dusk"
+            ]
+        );
+        assert_eq!(start, 0, "it opens on the theme in use");
+        assert_eq!(items[0].trailing.as_deref(), Some("in use"));
+        assert_eq!(items[5].trailing.as_deref(), Some("yours"));
+        assert_eq!(items[1].trailing, None);
+        assert_eq!(
+            surface.shown(),
+            ["light", "dark-high-contrast", "dusk", "dusk"],
+            "each row the cursor reached, then the one taken"
+        );
+        assert_eq!(
+            surface.manager.writes(),
+            vec![("theme".to_owned(), "\"dusk\"".to_owned())]
+        );
+        assert_eq!(surface.now(), "dusk");
+        assert_eq!(surface.said(), ["The theme is now `dusk`"]);
+    }
+
+    /// The list opens on the theme that is in use now, which a `/theme` earlier in
+    /// the session may have changed from the one config names.
+    #[tokio::test]
+    async fn theme_list_opens_on_the_theme_in_use() {
+        let surface = Themed::over(ThemeManager::new());
+        *surface.theme.lock().expect("the record is not poisoned") =
+            Theme::builtin("ansi").expect("a built-in");
+        theme_command(&surface, "").await;
+        let (items, start) = surface
+            .offered
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+            .expect("the list was offered");
+        assert_eq!(start, 4);
+        assert_eq!(items[4].trailing.as_deref(), Some("in use"));
+    }
+
+    /// Esc puts back the theme the list was opened on and saves nothing, however
+    /// far the cursor went.
+    #[tokio::test]
+    async fn theme_list_backed_out_of_restores_the_original_and_writes_nothing() {
+        let surface = Themed::over(ThemeManager::new()).choosing(&[1, 2], None);
+        theme_command(&surface, "").await;
+        assert_eq!(surface.shown(), ["light", "dark-high-contrast", "dark"]);
+        assert_eq!(surface.now(), "dark");
+        assert!(surface.manager.writes().is_empty());
+        assert!(surface.said().is_empty(), "backing out says nothing");
+    }
+
+    /// A file shadowed by a built-in of the same name is listed, but it is not the
+    /// theme in use and the list does not open on it.
+    #[tokio::test]
+    async fn theme_list_marks_the_built_in_in_use_and_not_the_file_it_shadows() {
+        let surface = Themed::over(ThemeManager::new().with_user(
+            "dark",
+            Some("shadowed by the built-in theme of the same name"),
+        ));
+        theme_command(&surface, "").await;
+        let (items, start) = surface
+            .offered
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+            .expect("the list was offered");
+        assert_eq!(start, 0);
+        assert_eq!(items[0].trailing.as_deref(), Some("in use"));
+        assert_eq!(items[5].label, "dark");
+        assert_eq!(items[5].trailing.as_deref(), Some("yours"));
+        assert!(
+            items[5].detail.is_some(),
+            "the row says why it cannot be used"
+        );
+    }
+
+    /// A row that cannot be used shows the theme in use while the cursor is on
+    /// it, not whichever theme the cursor passed over before it.
+    #[tokio::test]
+    async fn theme_list_row_with_an_error_previews_the_original() {
+        let surface = Themed::over(ThemeManager::new().with_user("broken", Some("no extends")))
+            .choosing(&[1, 5], None);
+        theme_command(&surface, "").await;
+        assert_eq!(surface.shown(), ["light", "dark", "dark"]);
+        let (items, _) = surface
+            .offered
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+            .expect("the list was offered");
+        assert_eq!(
+            items[5].detail.as_deref(),
+            Some("Cannot be used: no extends")
+        );
+    }
+
+    /// Taking a row that cannot be used puts the original back and says why.
+    #[tokio::test]
+    async fn theme_list_taking_a_broken_row_restores_the_original() {
+        let surface = Themed::over(ThemeManager::new().with_user("broken", Some("no extends")))
+            .choosing(&[1], Some(5));
+        theme_command(&surface, "").await;
+        assert_eq!(surface.now(), "dark");
+        assert!(surface.manager.writes().is_empty());
+        assert_eq!(
+            surface.said(),
+            ["The theme `broken` cannot be used: no extends"]
+        );
+    }
+
+    /// A save that fails after the person took a row puts the original back: the
+    /// preview was never a promise.
+    #[tokio::test]
+    async fn theme_list_that_cannot_save_restores_the_original() {
+        let mut manager = ThemeManager::new();
+        manager.refusal = Some("the file is read-only".to_owned());
+        let surface = Themed::over(manager).choosing(&[1], Some(1));
+        theme_command(&surface, "").await;
+        assert_eq!(surface.now(), "dark");
+        assert_eq!(
+            surface.said(),
+            ["The theme could not be saved: the file is read-only"]
         );
     }
 }
