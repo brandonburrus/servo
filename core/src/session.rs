@@ -585,6 +585,13 @@ pub struct Session {
     /// Whether the last reply ended at the output token limit, which a caller
     /// waiting for the whole answer needs to know.
     last_reply_truncated: bool,
+    /// The served models this session has already named in a `served_model`
+    /// warning, so a gateway that always answers with the same alias says so once.
+    /// In memory only: a resume names an alias again.
+    served_models_noted: BTreeSet<String>,
+    /// The last non-empty `system_fingerprint` an endpoint reported, which the
+    /// next reply's is compared with. Not read back from the log on a resume.
+    last_fingerprint: Option<String>,
     /// The user messages that were steered into a turn rather than opening one,
     /// which the log says and the transcript does not.
     steered: BTreeSet<MsgId>,
@@ -657,6 +664,8 @@ impl Session {
             rejected_for_length: false,
             tools_disabled: false,
             last_reply_truncated: false,
+            served_models_noted: BTreeSet::new(),
+            last_fingerprint: None,
             steered: BTreeSet::new(),
             refresher: None,
             auto_title: false,
@@ -857,6 +866,8 @@ impl Session {
             rejected_for_length: false,
             tools_disabled: false,
             last_reply_truncated: false,
+            served_models_noted: BTreeSet::new(),
+            last_fingerprint: None,
             steered: BTreeSet::new(),
             refresher: None,
             auto_title: false,
@@ -2284,6 +2295,7 @@ impl Session {
             };
 
             let finish = finish_of(&reply);
+            let served = reply.served.clone();
             // Decided before the reply is committed, because committing it is what
             // makes it the turn's last: from the moment the inbox is shut an input
             // queues instead, and until then one already accepted is read before
@@ -2301,6 +2313,15 @@ impl Session {
                 return Ok(Turn {
                     reason: TurnReason::Interrupted,
                 });
+            }
+
+            // Before the branch on calls: a refused, filtered, or oddly ended reply is
+            // worth a line whether or not it asked for work, and so is a swapped
+            // backend.
+            self.note_ending(&finish);
+            if let Some(served) = &served {
+                self.note_served_model(served);
+                self.note_fingerprint(served);
             }
 
             if calls.is_empty() {
@@ -2339,6 +2360,93 @@ impl Session {
                     reason: TurnReason::Interrupted,
                 });
             }
+        }
+    }
+
+    /// Says so when a reply ended in a way the loop does nothing else about.
+    ///
+    /// A refusal arrives as ordinary text with a `refusal` ending, a content
+    /// filter or an ending servo has never heard of as a reply that merely
+    /// stopped, and without a line in the log all three read as a model that chose
+    /// to stop. `stop`, `length` (which has its own warning where the turn
+    /// ends), `tool_calls`, and the `error` a broken stream is recorded with are
+    /// the endings the loop understands. The reply and its calls are untouched:
+    /// this only reports.
+    fn note_ending(&self, finish: &FinishReason) {
+        let (code, message) = match finish.as_str() {
+            FinishReason::STOP
+            | FinishReason::LENGTH
+            | FinishReason::TOOL_CALLS
+            | FinishReason::ERROR => return,
+            FinishReason::REFUSAL => ("refusal", "the model declined the request".to_owned()),
+            "content_filter" => (
+                "content_filter",
+                "the endpoint's content filter ended the reply".to_owned(),
+            ),
+            other => (
+                "finish_reason",
+                format!("the reply ended with `{other}`, which servo does not know"),
+            ),
+        };
+        self.emitter.commit(EventPayload::Warning {
+            code: code.to_owned(),
+            message,
+        });
+    }
+
+    /// Names a model the endpoint served that is not the one this request sent.
+    ///
+    /// A gateway can route a request to another model and an alias answers with a
+    /// dated snapshot, and the first is a change the person did not ask for. A
+    /// served id that extends the requested one (`gpt-5` served as
+    /// `gpt-5-2025-08-07`), or that the requested id extends (a gateway returning
+    /// the short name), is the same model. Each other value is named once per
+    /// session so a gateway that always answers with its own alias does not repeat
+    /// itself on every reply.
+    fn note_served_model(&mut self, served: &servo_agent_sdk::ServedBy) {
+        let Some(model) = served.model.as_deref().filter(|model| !model.is_empty()) else {
+            return;
+        };
+        let requested = self.settings.model.as_str();
+        if names_the_same_model(requested, model)
+            || !self.served_models_noted.insert(model.to_owned())
+        {
+            return;
+        }
+        self.emitter.commit(EventPayload::Warning {
+            code: "served_model".to_owned(),
+            message: format!("the endpoint served `{model}` for the requested `{requested}`"),
+        });
+    }
+
+    /// Reports a change of backend, which is what ends a cached prefix.
+    ///
+    /// A `system_fingerprint` that differs from the last one seen means the reply
+    /// came from another configuration of the endpoint, and a prompt cache is
+    /// kept per backend. A model with no cache has nothing to lose, so it stays
+    /// quiet. The newest fingerprint is remembered either way, and a reply that
+    /// reports none leaves the remembered one alone: it says nothing about the
+    /// backend.
+    fn note_fingerprint(&mut self, served: &servo_agent_sdk::ServedBy) {
+        let Some(fingerprint) = served
+            .system_fingerprint
+            .as_deref()
+            .filter(|fingerprint| !fingerprint.is_empty())
+        else {
+            return;
+        };
+        let previous = self.last_fingerprint.replace(fingerprint.to_owned());
+        if let Some(previous) = previous
+            && previous != fingerprint
+            && self.settings.reasoning.caching != CacheMode::None
+        {
+            self.emitter.commit(EventPayload::Warning {
+                code: "prompt_cache".to_owned(),
+                message: format!(
+                    "the endpoint's backend changed (`{previous}` to `{fingerprint}`), so the \
+                     cached prefix may not be reused"
+                ),
+            });
         }
     }
 
@@ -3586,6 +3694,17 @@ fn last_req(slot: &Mutex<Option<ReqId>>) -> ReqId {
 
 /// A round that reached `model.response` always has a finish reason; the fallback
 /// only covers a reply cut short by cancellation.
+/// Whether an endpoint's name for the model that answered is the model that was
+/// asked for: the same id, or one that extends the other past a `-`, `@`, or `:`
+/// (a dated snapshot, a tag, or a gateway that returns the short name).
+fn names_the_same_model(requested: &str, served: &str) -> bool {
+    let extends = |long: &str, short: &str| {
+        long.strip_prefix(short)
+            .is_some_and(|rest| rest.starts_with(['-', '@', ':']))
+    };
+    requested == served || extends(served, requested) || extends(requested, served)
+}
+
 fn finish_of(reply: &Reply) -> FinishReason {
     reply
         .finish
@@ -8642,6 +8761,370 @@ mod tests {
         };
         assert_eq!(code, "truncated");
         assert!(message.contains("output token limit"), "{message}");
+    }
+
+    /// The warnings a session committed, as `(code, message)` in order.
+    fn warnings_in(keeps: &Keeps) -> Vec<(String, String)> {
+        committed_of(keeps, on_warning)
+            .into_iter()
+            .map(|payload| match payload {
+                servo_agent_sdk::EventPayload::Warning { code, message } => (code, message),
+                other => panic!("a warning was expected: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// The messages of the warnings with one code.
+    fn messages_of(warnings: &[(String, String)], code: &str) -> Vec<String> {
+        warnings
+            .iter()
+            .filter(|(seen, _)| seen == code)
+            .map(|(_, message)| message.clone())
+            .collect()
+    }
+
+    /// A reply the endpoint says was served by `model` on the backend
+    /// `fingerprint`, either of which a gateway may leave out.
+    fn served_reply(
+        model: Option<&str>,
+        fingerprint: Option<&str>,
+    ) -> Vec<super::Result<ModelDelta>> {
+        vec![
+            Ok(ModelDelta::Text {
+                text: "an answer".to_owned(),
+            }),
+            Ok(ModelDelta::Served(servo_agent_sdk::ServedBy {
+                model: model.map(str::to_owned),
+                system_fingerprint: fingerprint.map(str::to_owned),
+                service_tier: None,
+            })),
+            finishing(FinishReason::STOP),
+        ]
+    }
+
+    /// One turn per reply, on a session that asks `requested` for its model and
+    /// caches the way `caching` says; what it warned, in order.
+    async fn warnings_across(
+        requested: &str,
+        caching: crate::config::CacheMode,
+        replies: Vec<Vec<super::Result<ModelDelta>>>,
+    ) -> Vec<(String, String)> {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.model = requested.to_owned();
+        set.reasoning.caching = caching;
+        let turns = replies.len();
+        let mut session = session_with_settings(&cwd, &keeps, set, Plays::new(replies));
+        for _ in 0..turns {
+            session
+                .send("again", &CancellationToken::new())
+                .await
+                .expect("a served reply is a reply");
+        }
+        warnings_in(&keeps)
+    }
+
+    /// A refusal is the model's answer, so the turn completes with the words it
+    /// gave, and the log says the request was declined rather than answered.
+    #[tokio::test]
+    async fn a_refusal_warns_and_the_turn_completes_with_the_refusal_text() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("I cannot help with that", FinishReason::REFUSAL)]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        let turn = session
+            .send("do the thing", &CancellationToken::new())
+            .await
+            .expect("a refusal is not a failure");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        let warnings = warnings_in(&keeps);
+        assert_eq!(
+            warnings,
+            [(
+                "refusal".to_owned(),
+                "the model declined the request".to_owned()
+            )],
+            "the refusal text is the reply, so the warning does not repeat it"
+        );
+        let replies = committed_of(&keeps, on_reply);
+        assert!(
+            matches!(
+                &replies[0],
+                servo_agent_sdk::EventPayload::ModelResponse { text, .. }
+                    if text == "I cannot help with that"
+            ),
+            "{replies:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_content_filter_ending_warns_that_the_endpoint_filtered_the_reply() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("half an ans", "content_filter")]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        let turn = session
+            .send("ask", &CancellationToken::new())
+            .await
+            .expect("a filtered reply is not a failure");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        assert_eq!(
+            warnings_in(&keeps),
+            [(
+                "content_filter".to_owned(),
+                "the endpoint's content filter ended the reply".to_owned()
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_ending_servo_does_not_know_is_named_verbatim_in_a_warning() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("an answer", "insufficient_system_resource")]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        session
+            .send("ask", &CancellationToken::new())
+            .await
+            .expect("an unknown ending is not a failure");
+
+        assert_eq!(
+            warnings_in(&keeps),
+            [(
+                "finish_reason".to_owned(),
+                "the reply ended with `insufficient_system_resource`, which servo does not know"
+                    .to_owned()
+            )]
+        );
+        let replies = committed_of(&keeps, on_reply);
+        assert!(
+            matches!(
+                &replies[0],
+                servo_agent_sdk::EventPayload::ModelResponse { text, .. } if text == "an answer"
+            ),
+            "the text is still recorded: {replies:?}"
+        );
+    }
+
+    /// The warning is about the ending, not about whether the reply asked for
+    /// work: a call in a reply that ended oddly runs exactly as it would have.
+    #[tokio::test]
+    async fn a_call_in_a_reply_with_an_unknown_ending_still_runs() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut odd = running("printf 'ran'");
+        odd.pop();
+        odd.push(finishing("content_filter"));
+        let provider = Plays::new([odd, saying("done", FinishReason::STOP)]);
+        let mut session = session_with(&cwd, &keeps, provider.clone());
+        let turn = session
+            .send("run it", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        assert_eq!(
+            provider.asked().len(),
+            2,
+            "the call ran and the model was asked again"
+        );
+        assert_eq!(committed_of(&keeps, on_result).len(), 1, "the call ran");
+        let warnings = warnings_in(&keeps);
+        let codes: Vec<_> = warnings.iter().map(|(code, _)| code.as_str()).collect();
+        assert_eq!(codes, ["content_filter"]);
+    }
+
+    /// `stop`, `length`, `tool_calls` and the `error` a broken stream is recorded
+    /// with are endings servo knows: only `length` has a warning of its own.
+    #[tokio::test]
+    async fn the_endings_servo_knows_add_no_ending_warning() {
+        for (reason, expected) in [
+            (FinishReason::STOP, Vec::new()),
+            (FinishReason::TOOL_CALLS, Vec::new()),
+            (FinishReason::ERROR, Vec::new()),
+            (FinishReason::LENGTH, vec!["truncated"]),
+        ] {
+            let cwd = std::env::temp_dir();
+            let keeps = Keeps::default();
+            let provider = Plays::new([saying("an answer", reason)]);
+            let mut session = session_with(&cwd, &keeps, provider);
+            session
+                .send("ask", &CancellationToken::new())
+                .await
+                .expect("a known ending is not a failure");
+
+            let warnings = warnings_in(&keeps);
+            let codes: Vec<_> = warnings.iter().map(|(code, _)| code.as_str()).collect();
+            assert_eq!(codes, expected, "ending `{reason}`");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_served_model_that_matches_the_request_says_nothing() {
+        use crate::config::CacheMode::Prefix;
+        for (requested, served) in [
+            ("gpt-5", "gpt-5"),
+            // A dated snapshot answering to its alias.
+            ("gpt-5", "gpt-5-2025-08-07"),
+            // A tagged extension.
+            ("llama3", "llama3:8b"),
+            ("claude-sonnet", "claude-sonnet@20250929"),
+            // A gateway that returns the short name for a qualified request.
+            ("gpt-5-2025-08-07", "gpt-5"),
+            ("gpt-5-mini", "gpt-5"),
+        ] {
+            let warnings =
+                warnings_across(requested, Prefix, vec![served_reply(Some(served), None)]).await;
+            assert!(
+                messages_of(&warnings, "served_model").is_empty(),
+                "requested `{requested}` served `{served}`: {warnings:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unrelated_served_model_is_named_once_per_distinct_value() {
+        use crate::config::CacheMode::Prefix;
+        let warnings = warnings_across(
+            "gpt-5",
+            Prefix,
+            vec![
+                served_reply(Some("some-router-alias"), None),
+                served_reply(Some("some-router-alias"), None),
+                served_reply(Some("another-alias"), None),
+                served_reply(Some("some-router-alias"), None),
+            ],
+        )
+        .await;
+
+        assert_eq!(
+            messages_of(&warnings, "served_model"),
+            [
+                "the endpoint served `some-router-alias` for the requested `gpt-5`",
+                "the endpoint served `another-alias` for the requested `gpt-5`",
+            ]
+        );
+    }
+
+    /// A prefix with no separator after it is another model, not an extension of
+    /// the requested one.
+    #[tokio::test]
+    async fn a_served_model_that_merely_starts_with_the_requested_id_is_named() {
+        use crate::config::CacheMode::Prefix;
+        let warnings =
+            warnings_across("gpt-5", Prefix, vec![served_reply(Some("gpt-50"), None)]).await;
+        assert_eq!(
+            messages_of(&warnings, "served_model").len(),
+            1,
+            "{warnings:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_names_no_served_model_says_nothing() {
+        use crate::config::CacheMode::Prefix;
+        let warnings = warnings_across(
+            "gpt-5",
+            Prefix,
+            vec![
+                served_reply(None, Some("fp_a")),
+                saying("no record at all", FinishReason::STOP),
+            ],
+        )
+        .await;
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[tokio::test]
+    async fn the_first_fingerprint_and_a_repeated_one_say_nothing() {
+        use crate::config::CacheMode::Prefix;
+        let warnings = warnings_across(
+            "gpt-5",
+            Prefix,
+            vec![
+                served_reply(None, Some("fp_a")),
+                served_reply(None, Some("fp_a")),
+            ],
+        )
+        .await;
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[tokio::test]
+    async fn a_changed_fingerprint_warns_once_that_the_cached_prefix_may_be_lost() {
+        use crate::config::CacheMode::Prefix;
+        let warnings = warnings_across(
+            "gpt-5",
+            Prefix,
+            vec![
+                served_reply(None, Some("fp_a")),
+                served_reply(None, Some("fp_b")),
+                served_reply(None, Some("fp_b")),
+            ],
+        )
+        .await;
+
+        assert_eq!(
+            messages_of(&warnings, "prompt_cache"),
+            [
+                "the endpoint's backend changed (`fp_a` to `fp_b`), so the cached prefix may \
+                 not be reused"
+            ]
+        );
+    }
+
+    /// A model with no prompt cache has no prefix to lose, so a swapped backend is
+    /// not worth a line; the new fingerprint is still the one remembered, so a
+    /// later mode that does cache compares against the backend last seen.
+    #[tokio::test]
+    async fn a_changed_fingerprint_is_silent_when_the_model_has_no_cache_but_is_still_remembered() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.reasoning.caching = crate::config::CacheMode::None;
+        let provider = Plays::new([
+            served_reply(None, Some("fp_a")),
+            served_reply(None, Some("fp_b")),
+        ]);
+        let mut session = session_with_settings(&cwd, &keeps, set, provider);
+        for _ in 0..2 {
+            session
+                .send("again", &CancellationToken::new())
+                .await
+                .expect("a served reply is a reply");
+        }
+
+        assert!(warnings_in(&keeps).is_empty());
+        assert_eq!(session.last_fingerprint.as_deref(), Some("fp_b"));
+    }
+
+    /// A reply that carries no fingerprint says nothing about the backend, so it
+    /// does not make the next one look like a first sighting.
+    #[tokio::test]
+    async fn a_reply_without_a_fingerprint_does_not_reset_the_remembered_one() {
+        use crate::config::CacheMode::Prefix;
+        let warnings = warnings_across(
+            "gpt-5",
+            Prefix,
+            vec![
+                served_reply(None, Some("fp_a")),
+                served_reply(None, None),
+                saying("bare", FinishReason::STOP),
+                served_reply(None, Some("fp_b")),
+            ],
+        )
+        .await;
+
+        assert_eq!(
+            messages_of(&warnings, "prompt_cache"),
+            [
+                "the endpoint's backend changed (`fp_a` to `fp_b`), so the cached prefix may \
+                 not be reused"
+            ]
+        );
     }
 
     /// A stream that breaks off is retried, and a reply that never says why it
