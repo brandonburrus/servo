@@ -96,9 +96,11 @@ behavior is `spec/tech/surfaces.md`, and the user-facing pages are
   `swap_buffers` twice. It does not use `Terminal::clear`, which asks the terminal
   for its cursor position first and gives up before resetting anything when that
   goes unanswered. Nothing polls keys or the stream meanwhile, and `Shared::keys`
-  is kept, not rebuilt. The E2E editors are scripts that never read stdin, so no
-  test proves an interactive editor receives every keystroke; run one by hand
-  (`EDITOR=vi`) after touching this path. Between turns only: the editor shares the
+  is kept, not rebuilt, so crossterm's stream thread could in principle compete
+  with the editor for stdin. The E2E editors are scripts that never read stdin, so
+  no test covers it; a hand check with an editor that reads single keystrokes in
+  raw mode from `/dev/tty` received every key, and `EDITOR=vi` is the check to
+  repeat after touching this path. Between turns only: the editor shares the
   process group, so its Ctrl+C would reach the turn's interrupt watcher.
 - **`/copy` has two routes and no fallback.** `clipboard::route` is pure: `ssh`
   (`SSH_CONNECTION` or `SSH_TTY`) or no tool found means OSC 52, otherwise the
