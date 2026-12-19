@@ -1802,13 +1802,30 @@ fn field_edge(left: char, right: char, width: usize, style: Style) -> Line<'stat
     ))
 }
 
-/// What the last reply cost, in the two numbers that move.
+/// What the last reply cost, in the two numbers that move, and how much of the
+/// output went on thinking when the endpoint said.
 fn tokens(usage: Usage) -> String {
-    format!(
+    let spent = format!(
         "{} in · {} out",
         count(usage.input_tokens),
         count(usage.output_tokens)
-    )
+    );
+    match usage.reasoning_tokens {
+        Some(reasoning) if reasoning > 0 => format!("{spent} · {} reasoning", count(reasoning)),
+        _ => spent,
+    }
+}
+
+/// The settled thought line: how long the model thought, and what that cost in
+/// tokens when the endpoint reported it. A count of zero is no count, so the line
+/// reads the same as one that was never reported.
+fn thought_line(wait: Duration, reasoning_tokens: Option<u64>) -> String {
+    let wait = elapsed(wait.as_millis() as u64);
+    match reasoning_tokens {
+        Some(1) => format!("Thought for {wait}, 1 token"),
+        Some(tokens) if tokens > 1 => format!("Thought for {wait}, {} tokens", count(tokens)),
+        _ => format!("Thought for {wait}"),
+    }
 }
 
 /// A token count as it reads at a glance: `820`, `1.2k`, `34.5k`.
@@ -2417,6 +2434,7 @@ fn block_lines_stream(
             running,
             thought,
             thinking: active,
+            reasoning_tokens,
         } => {
             // The turn is one object down one column: the mark sits in the cell the
             // user's `◆` sits in, on the turn's first row, and the reply's body
@@ -2458,14 +2476,9 @@ fn block_lines_stream(
                     ink,
                 )),
                 false if suppress_thought && !expanded => None,
-                false => thought.filter(|wait| *wait >= THOUGHT_FLOOR).map(|wait| {
-                    heading(
-                        &format!("Thought for {}", elapsed(wait.as_millis() as u64)),
-                        None,
-                        width,
-                        ink,
-                    )
-                }),
+                false => thought
+                    .filter(|wait| *wait >= THOUGHT_FLOOR)
+                    .map(|wait| heading(&thought_line(wait, *reasoning_tokens), None, width, ink)),
             };
             if let Some(row) = &aside {
                 out.push(row.clone());
@@ -3723,6 +3736,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(ms)),
             thinking: true,
+            reasoning_tokens: None,
         };
         let mut rendered = Rendered::default();
         let first: Vec<String> = rendered
@@ -3853,6 +3867,7 @@ mod tests {
             running: true,
             thought: None,
             thinking: true,
+            reasoning_tokens: None,
         });
         screen = view(&blocks, &thinking);
         screen.transcript = TranscriptVerbosity::Condensed;
@@ -3914,6 +3929,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(900)),
             thinking: true,
+            reasoning_tokens: None,
         });
         let mut live = view(&blocks, &Status::Thinking);
         let (_, at_bottom) = drawn_settled(&live, 40, 12);
@@ -4051,6 +4067,7 @@ mod tests {
             running: true,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         });
         let mut live = view(&blocks, &Status::Thinking);
         let (_, at_bottom) = drawn_settled(&live, 40, 12);
@@ -4187,6 +4204,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
             Block::Tool(finished("all tests passed\n")),
         ];
@@ -4205,6 +4223,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
         ];
         let queued = ["fix both, then run them again".to_owned()];
@@ -4683,6 +4702,7 @@ mod tests {
             running: true,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         });
         let mut view = view(&blocks, &Status::Thinking);
         for height in 8..14 {
@@ -4809,6 +4829,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
             turn("and check the retry budget"),
         ];
@@ -4846,6 +4867,7 @@ mod tests {
             running: false,
             thought,
             thinking: false,
+            reasoning_tokens: None,
         };
         let cases: Vec<(&str, Vec<Block>, usize)> = vec![
             (
@@ -4931,6 +4953,7 @@ mod tests {
             running: false,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         };
         let call = |name: &str| {
             let mut tool = finished("");
@@ -5274,6 +5297,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
             Block::Tool(finished("all tests passed\n")),
         ];
@@ -5412,6 +5436,7 @@ mod tests {
                 running: true,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
         ];
         let status = Status::Working;
@@ -5433,6 +5458,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
         ];
         // Cut from the same block as the turn's `◆` and at the same size, so the
@@ -5635,6 +5661,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
             Block::Tool(finished("ok\n")),
         ];
@@ -5666,6 +5693,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
             Block::Reply {
                 reasoning: String::new(),
@@ -5673,6 +5701,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
         ];
         let frame = probe_at(&view(&mixed, &status), 80, 16);
@@ -5695,6 +5724,7 @@ mod tests {
             running: false,
             thought: Some(Duration::from_millis(1_500)),
             thinking: false,
+            reasoning_tokens: None,
         }];
         let drawn = drawn_at(&view(&waited, &status), 80, 16);
         assert!(drawn.contains("Thought for 1.5s"), "{drawn}");
@@ -5714,6 +5744,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(1_200)),
             thinking: true,
+            reasoning_tokens: None,
         }];
         let thinking = Status::Thinking;
         let drawn = drawn_at(&view(&blocks, &thinking), 60, 14);
@@ -5752,6 +5783,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(1_200)),
             thinking: true,
+            reasoning_tokens: None,
         }];
         let blocks = [blocks];
         let mut rendered = Rendered::default();
@@ -5787,6 +5819,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(1_200)),
             thinking: false,
+            reasoning_tokens: None,
         }];
         let working = Status::Working;
         let drawn = drawn_at(&view(&blocks, &working), 60, 14);
@@ -5818,6 +5851,7 @@ mod tests {
             running: false,
             thought: Some(Duration::from_millis(1_200)),
             thinking: false,
+            reasoning_tokens: None,
         };
         let folded = |expanded| {
             let mut lines = Vec::new();
@@ -5856,6 +5890,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(1_200)),
             thinking: true,
+            reasoning_tokens: None,
         };
         let mut lines = Vec::new();
         block_lines(&mut lines, &block, 60, ink(), level(), THOUGHT_ROWS, false);
@@ -5892,6 +5927,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(900)),
             thinking: true,
+            reasoning_tokens: None,
         }];
         let working = Status::Working;
         let drawn = drawn_at(&view(&blocks, &working), 60, 14);
@@ -5963,6 +5999,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(4_000)),
             thinking: true,
+            reasoning_tokens: None,
         }];
         let thinking = Status::Thinking;
         let drawn = drawn_at(&view(&blocks, &thinking), 60, 24);
@@ -5985,6 +6022,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(4_000)),
             thinking: true,
+            reasoning_tokens: None,
         }];
         let thinking = Status::Thinking;
         let drawn = drawn_at(&view(&blocks, &thinking), 60, 40);
@@ -6023,6 +6061,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(4_000)),
             thinking: true,
+            reasoning_tokens: None,
         }];
         let drawn = drawn_at(&view(&blocks, &Status::Thinking), 80, 30);
         let rows: Vec<&str> = drawn.lines().filter(|row| row.contains("value_")).collect();
@@ -6091,6 +6130,7 @@ mod tests {
             running: true,
             thought: Some(Duration::from_millis(1_000)),
             thinking: true,
+            reasoning_tokens: None,
         };
         let mut stream = ThoughtStream::default();
         let mut rows = Vec::new();
@@ -6306,6 +6346,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
             Block::Tool(finished("ok\n")),
             Block::Note {
@@ -6373,6 +6414,7 @@ mod tests {
             running: false,
             thought: Some(Duration::from_millis(50)),
             thinking: false,
+            reasoning_tokens: None,
         }];
         let none = vec![Block::Reply {
             reasoning: String::new(),
@@ -6380,6 +6422,7 @@ mod tests {
             running: false,
             thought: None,
             thinking: false,
+            reasoning_tokens: None,
         }];
         let waited = vec![Block::Reply {
             reasoning: String::new(),
@@ -6387,6 +6430,7 @@ mod tests {
             running: false,
             thought: Some(Duration::from_millis(1_500)),
             thinking: false,
+            reasoning_tokens: None,
         }];
         let status = Status::Idle;
         let view_waited = view(&waited, &status);
@@ -6415,6 +6459,7 @@ mod tests {
             running: false,
             thought: Some(Duration::from_millis(1_500)),
             thinking: false,
+            reasoning_tokens: None,
         }];
         let frame = probe_at(&view(&blocks, &Status::Idle), 80, 12);
         let waited = (0..12)
@@ -7048,6 +7093,7 @@ mod tests {
             running: false,
             thought: Some(Duration::from_millis(ms)),
             thinking: false,
+            reasoning_tokens: None,
         }
     }
 
@@ -7318,6 +7364,7 @@ mod tests {
             running: true,
             thought: Some(Duration::ZERO),
             thinking: true,
+            reasoning_tokens: None,
         }];
         let draw = |blocks: &[Block], status: &Status, cache| {
             let mut screen = view(blocks, status);
@@ -7341,6 +7388,7 @@ mod tests {
             running: false,
             thought: Some(Duration::from_millis(1_200)),
             thinking: false,
+            reasoning_tokens: None,
         };
         blocks.push(Block::Tool(running_tool()));
         let executing = Status::Executing;
@@ -7430,6 +7478,7 @@ mod tests {
                 running: false,
                 thought: Some(Duration::from_millis(576)),
                 thinking: false,
+                reasoning_tokens: None,
             },
         ];
         let working = Status::Working;
@@ -7460,6 +7509,7 @@ mod tests {
                 running: false,
                 thought: None,
                 thinking: false,
+                reasoning_tokens: None,
             },
         ];
         let draw = |blocks: &[Block], dirty: usize, cache| {
@@ -7500,6 +7550,7 @@ mod tests {
                 running: true,
                 thought: Some(Duration::ZERO),
                 thinking: true,
+                reasoning_tokens: None,
             },
         ];
         let draw = |blocks: &[Block], status: &Status, dirty: usize, cache| {
@@ -7524,6 +7575,7 @@ mod tests {
                 running: false,
                 thought: Some(Duration::from_millis(576)),
                 thinking: false,
+                reasoning_tokens: None,
             },
         ];
         let working = Status::Working;
@@ -7609,6 +7661,7 @@ mod tests {
                 running: false,
                 thought: Some(Duration::from_millis(576)),
                 thinking: false,
+                reasoning_tokens: None,
             },
         ];
         let working = Status::Working;
