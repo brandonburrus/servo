@@ -25,6 +25,9 @@ use servo_agent_sdk::{
 use crate::app::{App, Block};
 use crate::editor::{self, Edited};
 use crate::frontend::TICK;
+use crate::history;
+use crate::keybinds::{Editor, Outcome};
+use crate::keymap::{KeyAction, Keymap};
 use crate::menu::{Candidate, Kind};
 use crate::picker::{self, Picker};
 use crate::terminal::Screen;
@@ -50,6 +53,8 @@ pub(crate) struct Shared {
     /// the controlling terminal, which a test has none of.
     keys: tokio::sync::Mutex<Option<EventStream>>,
     commands: Mutex<Vec<Arc<dyn SlashCommand>>>,
+    /// The keys the surface was started with, handed to every app that replaces the
+    /// first so a switch is a different session, not a different keyboard.
     /// The command level the surface was started on, kept so a replacement app
     /// shows what the first one was told to show.
     level: CommandLevel,
@@ -68,6 +73,7 @@ impl Shared {
         app: App,
         screen: Screen,
         terminal: Tty,
+        keys: Option<EventStream>,
         commands: Vec<Arc<dyn SlashCommand>>,
         manager: Arc<dyn SessionManager>,
     ) -> Self {
@@ -77,7 +83,7 @@ impl Shared {
             app: Mutex::new(app),
             screen: Mutex::new(screen),
             terminal: Mutex::new(terminal),
-            keys: tokio::sync::Mutex::new(None),
+            keys: tokio::sync::Mutex::new(keys),
             commands: Mutex::new(commands),
             level,
             manager,
@@ -148,7 +154,7 @@ impl Shared {
             },
         )
         .expect("a fixed viewport needs no terminal");
-        Self::new(app, Screen::untaken(), terminal, Vec::new(), manager)
+        Self::new(app, Screen::untaken(), terminal, None, Vec::new(), manager)
     }
 
     /// The app, for a caller that might be holding nothing else.
@@ -157,8 +163,16 @@ impl Shared {
     }
 
     /// Take back the terminal and its screen so another surface can keep drawing
-    /// on the same alternate screen instead of leaving and re-entering it.
-    pub(crate) fn into_terminal(self) -> (Screen, Tty) {
+    /// on the same alternate screen instead of leaving and re-entering it, and the
+    /// stream of keys with them.
+    ///
+    /// The stream goes on with the terminal because it must never be dropped while
+    /// the process still reads keys: dropping one wakes the terminal's reader, and
+    /// a wake nobody was waiting for is still pending when the next stream reads. A
+    /// key that arrived with it shares its batch of events, and the reader gives up
+    /// the batch on the wake, so the key is lost: it sits unread in the terminal
+    /// and nothing ever says it is there.
+    pub(crate) fn into_terminal(self) -> (Screen, Tty, Option<EventStream>) {
         (
             self.screen
                 .into_inner()
@@ -166,6 +180,7 @@ impl Shared {
             self.terminal
                 .into_inner()
                 .unwrap_or_else(|poison| poison.into_inner()),
+            self.keys.into_inner(),
         )
     }
 
@@ -286,8 +301,12 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .clone();
-        *self.app.lock().unwrap_or_else(|poison| poison.into_inner()) =
-            adopted(app, &commands, self.level);
+        let mut app = adopted(app, &commands, self.level);
+        let mut slot = self.app.lock().unwrap_or_else(|poison| poison.into_inner());
+        // The keys the outgoing app answered from, including any a person moved in
+        // this surface: a switch is a different session, not a different keyboard.
+        app.keymap = Arc::clone(&slot.keymap);
+        *slot = app;
     }
 
     /// The blocks the app gained since `before`, taken off it.
@@ -336,16 +355,14 @@ impl Shared {
                     if key.kind == KeyEventKind::Release {
                         continue;
                     }
-                    match key.code {
-                        KeyCode::Esc => return Ok(false),
-                        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                            return Ok(false);
-                        }
-                        KeyCode::Enter | KeyCode::Char(' ') => {
+                    let action = self.app().keymap.picker(&key);
+                    match action {
+                        Some(KeyAction::PickerCancel) => return Ok(false),
+                        Some(KeyAction::PickerChoose) => {
                             return Ok(self.app().startup_choice().unwrap_or(false));
                         }
-                        KeyCode::Char('j') | KeyCode::Down => self.app().startup_move(true),
-                        KeyCode::Char('k') | KeyCode::Up => self.app().startup_move(false),
+                        Some(KeyAction::PickerNext) => self.app().startup_move(true),
+                        Some(KeyAction::PickerPrevious) => self.app().startup_move(false),
                         _ => {}
                     }
                 }
@@ -372,23 +389,21 @@ impl Shared {
                     if key.kind == KeyEventKind::Release {
                         continue;
                     }
-                    match key.code {
-                        KeyCode::Esc => return Ok(None),
-                        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                            return Ok(None);
-                        }
+                    let action = self.app().keymap.picker(&key);
+                    match action {
+                        Some(KeyAction::PickerCancel) => return Ok(None),
                         // Both keys take the row: a list is chosen from with either
                         // the hand on the arrows or the hand on the letters, and
                         // space is what a list reader already expects to take one.
-                        KeyCode::Enter | KeyCode::Char(' ') => {
+                        Some(KeyAction::PickerChoose) => {
                             return Ok(self.app().picker.as_ref().and_then(Picker::picked));
                         }
-                        KeyCode::Char('j') | KeyCode::Down => {
+                        Some(KeyAction::PickerNext) => {
                             if let Some(open) = self.app().picker.as_mut() {
                                 open.step(true);
                             }
                         }
-                        KeyCode::Char('k') | KeyCode::Up => {
+                        Some(KeyAction::PickerPrevious) => {
                             if let Some(open) = self.app().picker.as_mut() {
                                 open.step(false);
                             }
@@ -402,6 +417,67 @@ impl Shared {
                     }
                 }
                 Input::Paste(_) | Input::FocusGained | Input::FocusLost | Input::Mouse(_) => {}
+            }
+        }
+    }
+
+    /// Answer from `keymap` from the next keypress on: the screen that moved a key
+    /// has already written the file, and what is in force is what it now says.
+    fn adopt(&self, keymap: Arc<Keymap>) {
+        self.app().keymap = keymap;
+    }
+
+    /// Show the `/keybinds` screen, narrowed to `filter`, until it is closed.
+    ///
+    /// Like a picker it is the loop's own for as long as it is up: the keys are
+    /// the screen's and the frame the loop draws is the screen's, so there is one
+    /// draw path and one set of keys.
+    pub(crate) async fn keybinds(&self, filter: &str) -> Result<()> {
+        let height = self.height();
+        {
+            let mut app = self.app();
+            let editor = Editor::open(Arc::clone(&app.keymap), history::home(), filter, height);
+            app.keybinds = Some(editor);
+        }
+        let result = self.editing().await;
+        // Down whatever ended it, so the frame that follows is the surface the person
+        // was on before they asked.
+        self.app().keybinds = None;
+        self.draw()?;
+        result
+    }
+
+    async fn editing(&self) -> Result<()> {
+        loop {
+            self.draw()?;
+            let event = match tokio::time::timeout(TICK, self.next_key()).await {
+                Ok(Some(event)) => event,
+                Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
+                Err(_) => continue,
+            };
+            match event {
+                Input::Key(key) => {
+                    if key.kind == KeyEventKind::Release {
+                        continue;
+                    }
+                    let outcome = self.app().keybinds.as_mut().map(|editor| editor.key(&key));
+                    match outcome {
+                        None | Some(Outcome::Close) => return Ok(()),
+                        Some(Outcome::Changed(keymap)) => self.adopt(keymap),
+                        Some(Outcome::Stay) => {}
+                    }
+                }
+                Input::Paste(text) => {
+                    if let Some(editor) = self.app().keybinds.as_mut() {
+                        editor.type_filter(&text);
+                    }
+                }
+                Input::Resize(_, height) => {
+                    if let Some(editor) = self.app().keybinds.as_mut() {
+                        editor.resize(height);
+                    }
+                }
+                Input::FocusGained | Input::FocusLost | Input::Mouse(_) => {}
             }
         }
     }
@@ -495,11 +571,15 @@ impl FrontendServices for Shared {
                     if key.kind == KeyEventKind::Release {
                         continue;
                     }
-                    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-                    match key.code {
-                        KeyCode::Esc => return Ok(self.unanswered()),
-                        KeyCode::Char('c') if ctrl => return Ok(self.unanswered()),
-                        KeyCode::Enter if submits(&key) => return Ok(self.app().take_answer()),
+                    let keymap = Arc::clone(&self.app().keymap);
+                    match keymap.focus(&key) {
+                        Some(KeyAction::Cancel | KeyAction::Interrupt) => {
+                            return Ok(self.unanswered());
+                        }
+                        action if submits(action, &key) => return Ok(self.app().take_answer()),
+                        // Alt+Enter is not an answer, and the field would send it
+                        // as a prompt, which `ask` drops with what was typed.
+                        Some(KeyAction::SubmitAlternate) => {}
                         _ => {
                             // Every other key edits the line the way it would edit
                             // a turn being typed: the prompt is one prompt.
@@ -777,26 +857,32 @@ pub(crate) fn terminal_error(error: io::Error) -> Error {
     Error::Other(format!("the terminal could not be driven: {error}"))
 }
 
-/// Whether a key is the one that submits an answer.
+/// Whether a key, which the keymap resolved to `action`, submits an answer.
 ///
-/// A modified Enter is how a prompt that takes more than a line says one: the
-/// prompt a turn is typed in inserts a newline on shift-enter, so the answer
-/// gets the same key and only a plain (or ctrl-) Enter ends it. An alt-enter is
-/// neither — it is not a newline in the prompt, and here it falls through to the
-/// field, where nothing answers it.
-fn submits(key: &KeyEvent) -> bool {
-    key.code == KeyCode::Enter
-        && !key
-            .modifiers
-            .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT)
+/// The key that sends a prompt sends an answer, and so does the alternate submit:
+/// a modified Enter is how a prompt that takes more than a line says one, and the
+/// prompt a turn is typed in inserts a newline on shift-enter, so the answer gets
+/// the same key and only a plain (or ctrl-) Enter ends it. An alt-enter is neither
+/// — it is not a newline in the prompt, and `ask` lets it do nothing. The
+/// exception is that one chord, not every key with Alt in it: an alternate submit
+/// moved to `Alt+S` sends the answer.
+fn submits(action: Option<KeyAction>, key: &KeyEvent) -> bool {
+    match action {
+        Some(KeyAction::Submit) => true,
+        Some(KeyAction::SubmitAlternate) => {
+            !(key.code == KeyCode::Enter && key.modifiers.contains(KeyModifiers::ALT))
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crossterm::event::KeyEvent;
+    use crossterm::event::{KeyCode, KeyEvent};
 
     use super::*;
     use crate::history::History;
+    use crate::keymap::Key;
 
     #[test]
     fn submitted_turns_come_back_in_the_order_they_were_asked_for_and_only_once() {
@@ -838,21 +924,44 @@ mod tests {
     /// asking for several lines is not handed half of one.
     #[test]
     fn only_a_plain_enter_submits_an_answer() {
-        assert!(submits(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+        let keymap = Keymap::default();
+        let submits = |key: KeyEvent| submits(keymap.focus(&key), &key);
+        assert!(submits(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+        assert!(
+            submits(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)),
+            "the alternate submit sends an answer too"
+        );
         for modifiers in [
             KeyModifiers::SHIFT,
             KeyModifiers::ALT,
             KeyModifiers::SHIFT | KeyModifiers::ALT,
         ] {
             assert!(
-                !submits(&KeyEvent::new(KeyCode::Enter, modifiers)),
+                !submits(KeyEvent::new(KeyCode::Enter, modifiers)),
                 "{modifiers:?} does not submit the answer"
             );
         }
-        assert!(!submits(&KeyEvent::new(
+        assert!(!submits(KeyEvent::new(
             KeyCode::Char('a'),
             KeyModifiers::NONE
         )));
+    }
+
+    /// The Alt+Enter exception is for Enter: a person who moved the alternate
+    /// submit to `Alt+S` sends an answer with it, and the alt-enter they gave up
+    /// is nothing.
+    #[test]
+    fn an_alternate_submit_moved_to_an_alt_key_submits_the_answer() {
+        let mut keys = Keymap::default_keys();
+        keys[KeyAction::SubmitAlternate as usize] = vec![Key::parse("alt+s").expect("a key")];
+        let keymap = Keymap::from_keys(keys);
+        let press = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::ALT);
+        assert!(submits(keymap.focus(&press), &press));
+        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT);
+        assert!(
+            !submits(keymap.focus(&enter), &enter),
+            "the alt-enter given up answers nothing"
+        );
     }
 
     /// The delta clock starts when the session handed the event over, not when

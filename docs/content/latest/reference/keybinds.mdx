@@ -1,10 +1,10 @@
 ---
 title: Keybinds
-description: "Reference every keyboard shortcut in the Servo terminal interface."
+description: "Reference every keyboard shortcut in the Servo terminal interface, and how to change them with the /keybinds screen or keybinds.json."
 order: 40
 ---
 
-The terminal interface uses different keys depending on what has focus: the prompt, the transcript, the completion list, or a picker. This page lists every built-in binding.
+The terminal interface uses different keys depending on what has focus: the prompt, the transcript, the command completion list, a picker, or the approval question. This page lists every built-in binding. To change one, run [`/keybinds`](#change-keys-from-inside-servo) or see [Customize keybinds](#customize-keybinds).
 
 ## Prompt
 
@@ -25,6 +25,8 @@ The terminal interface uses different keys depending on what has focus: the prom
 | `Ctrl+W` | Delete the word before the cursor. |
 | `Esc` | Close the completion list if it is open. Otherwise interrupt a running turn, or collapse expanded output when idle. While a cancellable slash command such as `/compact` runs, cancel it. |
 | `Ctrl+C` | Interrupt a running turn. When idle, clear the draft, or exit Servo if the prompt is empty. While a cancellable slash command runs, cancel it instead of leaving. |
+
+A key held with more modifiers than a binding names does what the nearest binding does, so `Alt+Left` moves the cursor like `Left` and `Alt+Shift+Up` scrolls like `Shift+Up`. `Enter` is the exception: a modified `Enter` that is not listed above, such as `Ctrl+Shift+Enter`, does nothing.
 
 ## Transcript
 
@@ -74,9 +76,217 @@ When a refused command asks to run again, the question takes the prompt's place.
 | `Enter` | Choose the selected row. `Deny` is selected first. Ignored for the first half second the question is up. |
 | `Esc` | Deny. |
 | `Ctrl+C` | Interrupt the running turn, which denies the request. |
-| `PageUp` / `PageDown` / `Home` / `End` | Keep their usual actions. |
+| `Shift+Up` / `Shift+Down`, `Ctrl+U` / `Ctrl+D` | Scroll the transcript by half a page. |
+| `Ctrl+Shift+Up` / `Ctrl+Shift+Down` | Scroll the transcript by one row. |
+| `PageUp` / `PageDown`, `Ctrl+B` / `Ctrl+F` | Scroll the transcript by a full page. |
+| `Ctrl+Home` / `Ctrl+End` | Jump to the top of the transcript, or follow the newest output again. |
+| `Ctrl+O` | Open or close the newest expandable command output, reasoning, or reply in view. |
+| `Home` / `End`, `Ctrl+A` | Move the cursor in the prompt draft, which is not on screen while the question is up. |
 
-Other keys do nothing while the question is up.
+The question takes exactly the keys listed for it, so `Shift+Up` scrolls the transcript instead of moving the selection, and a key held with `Shift`, `Ctrl`, or `Alt` never chooses a row. `Esc` denies however it is held. Letters and `Space` never answer the question, and every other key does nothing while it is up.
+
+## Customize keybinds
+
+Your keys live in `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json` when `SERVO_HOME` is set). You can change them two ways: from inside Servo with the [`/keybinds` screen](#change-keys-from-inside-servo), which writes the file for you and applies the change at once, or by editing the file yourself. Servo reads the file when the terminal interface starts, before it asks anything, and does not watch it, so restart `servo` to apply a change you made by hand. A missing file means the defaults above. Keybinds are not a `config.json` key, and there is no per-project keybinds file.
+
+The file is JSONC, the same dialect as [config.json](/reference/configuration/config-json/): comments and trailing commas are allowed, and nothing else from JSON5 is.
+
+### Change keys from inside Servo
+
+Type `/keybinds` to open a screen that lists every binding. Text after the command starts the list narrowed to what matches, so `/keybinds scroll` opens it showing only the scrolling keys.
+
+The screen takes the place of the transcript and the prompt until you close it, and a running turn's output waits and appears when you do. A search line sits at the top, followed by one row for each action listed under [Actions](#actions), in that order:
+
+| Column | Shows |
+|---|---|
+| Keys | The keys that run the action, such as `Ctrl+Shift+Up`, joined with commas. Keys that differ from the defaults are in the accent colour, and an action with none reads `no key`. |
+| Context | Where the keys work: `prompt`, `transcript`, `completion`, `picker`, or `approval`. |
+| Action | What the action does. A **Fixed** action says so at the right edge and cannot be changed. |
+
+Once you type, the search line counts the rows that match (`4 of 35`). When the list is longer than the box, the bottom edge says which rows are showing, for example rows 1 to 17 of 35. The status row teaches the keys that apply at each step.
+
+| Key | Does |
+|---|---|
+| Type or paste | Narrow the list. Every word you type has to match something in the row: a key (as `Ctrl+B` or `ctrl+b`), the context, the action's name in the file, or its description. Case does not matter. |
+| `Backspace` | Widen the list again. |
+| `Up` / `Down` | Move the selection, wrapping at the ends. |
+| `PageUp` / `PageDown` | Move the selection by a box of rows. |
+| `Home` / `End` | Jump to the first or the last row. |
+| `Enter` | Change the keys of the selected action. |
+| `Ctrl+R` | Put the selected action back on its default keys. |
+| `Esc` / `Ctrl+C` | Close the screen. |
+
+These keys belong to the screen, so they are not in the tables above and cannot be changed.
+
+#### Rebind an action
+
+1. Select the action and press `Enter`. The line under the list says what it is waiting for, such as `Press the new key for New line, replacing Shift+Enter`.
+2. Press the key you want. The very next key you press is the new key. `Esc` or `Ctrl+C` cancels, and a modifier pressed on its own, such as `Ctrl` by itself, is ignored while you press the rest of the chord.
+3. The line reports the change, for example `New line is now Alt+J` (`Option+J` on macOS). It is saved and in force already.
+
+A confirmed key replaces every key the action had, so the action ends with exactly that key. To give an action two keys, edit the file and list both, as shown under [Shape](#shape).
+
+The screen refuses a key it cannot give and keeps waiting for another, with the reason ahead of the prompt. `That key cannot be bound` covers keys the file has no way to write and read back as itself: media and lock keys, `F13` and up, chords held with Super, Hyper, or Meta, and capital letters (the file spells a letter in lower case). Only a press answers while the screen waits for a key or asks about a conflict, so holding a key down does not choose for you. The rest are the same keys the file refuses (see [Rules](#rules)): a plain character where you type a line, `Esc` held with a modifier, and a key a Fixed action holds. A key that is already the action's only key says `New line already runs on Shift+Enter` and changes nothing.
+
+If another action that shares the keyboard (the prompt and the transcript are one group, and the completion list, a picker, and the approval question each their own) already runs the key, the screen asks before it moves it:
+
+```text
+Ctrl+B already runs Page up. Move it here? (Page up keeps PageUp)
+```
+
+Press `Enter` to move it. The other action loses only that key and keeps the rest, or ends with no key when it was its only one, which the question says as `(Page up will have no key)`. Press `Esc` to keep it where it is. A key is never taken from another action, or swapped, without that question. After a move the line reads `Cursor left is now Ctrl+B, and Page up no longer runs on it`.
+
+#### Reset an action
+
+`Ctrl+R` puts the selected action back on its default keys and removes its entry from the file: `Page up is back on PageUp, Ctrl+B`. An action that is already on its defaults says `Page up is already on its own keys`. If one of the defaults has since been given to another action, the reset refuses and names it (`Ctrl+B is held by Cursor left; move that first`), because a reset never takes a key back from another action on its own. Reset or move that action first.
+
+A Fixed row refuses both `Enter` and `Ctrl+R` (`Interrupt is fixed and cannot be changed`).
+
+#### What it writes
+
+Every change is written to `keybinds.json` as you make it, creating the file and its directory if they are missing. Only the entries the change touches are edited: comments, every other entry, and their order stay as they were. An action that ends back on its defaults has no entry, and a context left with no entries is removed. The screen writes each action's keys as a list, such as `"newline": ["alt+j"]`.
+
+The keys in force change with the file. The next key you press means what the screen said, and the status row's hints name the new key, with no restart.
+
+If the file is a symbolic link, the change is written to the file it points at, which is made there if it does not exist yet. If the file is not valid JSONC, the screen leaves it exactly as it is and says so, naming the line of the first syntax error: `keybinds.json is not valid JSONC (...), so it was left as it is`. A file that is not an object of contexts, or a context that is not an object of actions, is left as it is the same way. The screen also checks that the edited file would read back with the keys you asked for, and leaves the file alone if it would not: `keybinds.json would not read back as asked (...), so it was left as it is`. A file that names the same context twice is one case, since only the last copy counts. Fix the file and try again. With no home directory to keep the file in, it says `There is no home directory to keep keybinds.json in`.
+
+### Shape
+
+The file is an object of contexts. Each context is an object of actions, and each action is a key or a list of keys:
+
+```jsonc
+{
+  "prompt": {
+    // Keep Shift+Enter and add Alt+J as a second way to start a new line.
+    "newline": ["shift+enter", "alt+j"],
+    // An empty list leaves the action with no key.
+    "delete_word": [],
+  },
+  "transcript": {
+    // A single key can be a plain string.
+    "scroll_half_page_up": "ctrl+k",
+    "scroll_half_page_down": "ctrl+j",
+  },
+  "picker": {
+    // A picker has nothing to type into, so plain letters work here.
+    "next": ["down", "j", "n"],
+    "previous": ["up", "k", "p"],
+  },
+}
+```
+
+- An entry **replaces** the keys that action had. To keep a default and add another key, list both.
+- `[]` leaves the action with no key.
+- Actions the file does not name keep their default keys.
+- The contexts are `prompt`, `transcript`, `completion`, `picker`, and `approval`. The tables below list every action in each.
+
+The status row's hints and the picker's key line show your keys: each names the first key of its action, and a hint for an action with no key is left out.
+
+### Key syntax
+
+A key is modifiers and one key joined with `+`, in any order and in any case: `ctrl+shift+up`, `Alt+J`, `f5`.
+
+| Part | Names |
+|---|---|
+| Modifiers | `ctrl` (or `control`), `alt` (or `option`), `shift` |
+| Named keys | `enter` (or `return`), `esc` (or `escape`), `tab`, `backspace`, `delete` (or `del`), `insert`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `f1` to `f12` |
+| Characters | A single character such as `a`, `/`, or `7`. Write `space` and `plus` for those two. |
+
+`shift` cannot be combined with a character, because a character's case is the character: a capital letter is a different key that no binding names. A letter held with `ctrl` or `alt` is always the lowercase letter, since a terminal cannot tell `Ctrl+Shift+A` from `Ctrl+A`. `Enter` with `Ctrl` or `Shift` reaches Servo only on a terminal that reports modifiers; elsewhere it arrives as a plain `Enter`.
+
+### Actions
+
+Every action you can name, with its default keys. A **Fixed** action cannot be changed: naming it in the file is a warning.
+
+#### `prompt`
+
+| Action | Default keys | Fixed | Does |
+|---|---|---|---|
+| `newline` | `shift+enter` | | Insert a newline. |
+| `submit_alternate` | `ctrl+enter`, `alt+enter` | | Submit the other way: while a turn runs, steer where `Enter` queues, and queue where it steers. |
+| `submit` | `enter` | | Submit the prompt. |
+| `cursor_up` | `up` | | Move up a line, or to an earlier prompt from the first line. |
+| `cursor_down` | `down` | | Move down a line, or to a later prompt from the last line. |
+| `cursor_left` | `left` | | Move the cursor one character left. |
+| `cursor_right` | `right` | | Move the cursor one character right. |
+| `line_start` | `home`, `ctrl+a` | | Move to the start of the line. |
+| `line_end` | `end` | | Move to the end of the line. |
+| `delete_backward` | `backspace` | | Delete the character before the cursor. |
+| `delete_forward` | `delete` | | Delete the character at the cursor. |
+| `delete_word` | `ctrl+w` | | Delete the word before the cursor. |
+| `edit` | `ctrl+e` | | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) between turns. |
+| `interrupt` | `ctrl+c` | Fixed | Interrupt a running turn; when idle, clear the draft, or exit on an empty prompt. |
+| `cancel` | `esc` | Fixed | Interrupt a running turn, or collapse expanded output when idle. |
+
+#### `transcript`
+
+| Action | Default keys | Fixed | Does |
+|---|---|---|---|
+| `toggle_output` | `ctrl+o` | | Open or close the newest expandable output in view. |
+| `scroll_half_page_up` | `shift+up`, `ctrl+u` | | Scroll up by half a page. |
+| `scroll_half_page_down` | `shift+down`, `ctrl+d` | | Scroll down by half a page. |
+| `scroll_line_up` | `ctrl+shift+up` | | Scroll up by one row. |
+| `scroll_line_down` | `ctrl+shift+down` | | Scroll down by one row. |
+| `page_up` | `pageup`, `ctrl+b` | | Scroll up by a full page. |
+| `page_down` | `pagedown`, `ctrl+f` | | Scroll down by a full page. |
+| `top` | `ctrl+home` | | Jump to the top of the transcript. |
+| `follow` | `ctrl+end` | | Follow the newest output again. |
+
+#### `completion`
+
+| Action | Default keys | Fixed | Does |
+|---|---|---|---|
+| `previous` | `up` | | Move to the previous matching command. |
+| `next` | `down` | | Move to the next matching command. |
+| `complete` | `tab`, `enter` | | Complete the line with the selected command. |
+| `close` | `esc` | Fixed | Close the list and keep the line. |
+
+#### `picker`
+
+These keys also answer the project trust question Servo can ask before the first session opens.
+
+| Action | Default keys | Fixed | Does |
+|---|---|---|---|
+| `previous` | `up`, `k` | | Move the selection up one row. |
+| `next` | `down`, `j` | | Move the selection down one row. |
+| `choose` | `enter`, `space` | Fixed | Choose the selected row. |
+| `cancel` | `esc`, `ctrl+c` | Fixed | Cancel without choosing. |
+
+#### `approval`
+
+| Action | Default keys | Fixed | Does |
+|---|---|---|---|
+| `previous` | `up` | | Move the selection up one row. |
+| `next` | `down` | | Move the selection down one row. |
+| `choose` | `enter` | Fixed | Choose the selected row. |
+| `deny` | `esc` | Fixed | Deny. |
+
+### Rules
+
+- **Reserved keys.** `esc`, however it is held, and `ctrl+c` always get you out of whatever has the keyboard, so no other action can take them.
+- **Fixed actions.** The actions marked Fixed keep their keys, and a key a fixed action holds in the same group of contexts cannot be given to another action.
+- **Text keys.** A plain character (including `space`, or a character held with only `shift`) types text wherever you write or answer a line, so you cannot bind one in `prompt`, `transcript`, `completion`, or `approval`. Hold `ctrl` or `alt` with it. You can bind plain characters in `picker`, where nothing is typed.
+- **One key, one action.** The prompt and the transcript share the keyboard, so a key runs one action across both contexts. The completion list, a picker, and the approval question each have their own keys. The list and the question take over the keyboard while they are open, which is by design and never a conflict.
+- **How a key is matched.** A key is looked up exactly as pressed. When nothing is bound to it, the nearest binding it holds is used: first without Super, Hyper, and Meta, then without `alt`, then without `shift`, then without `ctrl`. So `Alt+Left` moves the cursor like `Left`, `Alt+Shift+Up` scrolls like `Shift+Up`, `Ctrl+Shift+Home` jumps like `Ctrl+Home`, and `Shift+Esc` interrupts like `Esc`. A character keeps its `ctrl` (`Ctrl+Alt+C` interrupts like `Ctrl+C`, but `Ctrl+X` is not `X`), and `Enter` never falls back, so `Super+Enter` does nothing. While the completion list or the approval question is open, only the exact keys listed for it act on it, apart from `Esc` (and `Tab` on the list), so `Shift+Up` still scrolls the transcript. A picker ignores held modifiers when the key itself is bound, so `Ctrl+J` moves down like `j`.
+
+### Warnings
+
+A file Servo cannot fully use never stops it from starting. Each problem is a warning shown above the first line when the interface opens, like the other startup warnings, and the rest of the file still applies.
+
+| Warning | What happened |
+|---|---|
+| `keybinds.json: ...; using the default keys` | The file has a syntax error (the message names the line and column), is not an object, or could not be read. No entry is applied. |
+| `` `name` is not a context; ignored `` | The context is not one of the five. |
+| `` `context` must be an object of actions `` | A context holds something other than an object. |
+| `` `context.action` is not an action; ignored `` | The context has no action of that name. |
+| `` `context.action` is fixed and cannot be changed `` | The action is marked Fixed. |
+| `` `context.action` must be a key or a list of keys `` | The value is not a string or a list of strings. |
+| `` `context.action` lists something that is not a key `` | An item in the list is not a string. |
+| `` `context.action`: ... `` | A key could not be used: it does not parse, it is `esc` or `ctrl+c`, it types a character where one cannot be bound, or a fixed action in the same group holds it. That key is dropped. |
+| `` `key` now runs `context.action`, so `context.other` no longer has it `` | Your key was one a default action held. Yours wins, and the other action loses only that key. The warning adds `and has no key left` when it was its last. |
+| `` `context.a`, `context.b` all claim `key`; none of them gets it `` | Two of your entries asked for one key, so neither gets it. |
+
+An entry with no usable key left keeps its default keys: only an explicit `[]` unbinds an action. Listing the same key twice in one list is not a warning.
 
 ## Related
 
