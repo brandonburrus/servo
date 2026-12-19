@@ -43,6 +43,31 @@
   editing (`S300`) is still planned. See [surfaces](tech/surfaces.md#tui-keymap) and
   [configuration](tech/config.md).
 
+- Delivered `F28`, editing ergonomics (`S77`, `S78`, `S79`, `S230`, `S231`, `S293`,
+  `S294`, `S295`, `S327`), ahead of `M10`. The composer now remembers which bytes were
+  pasted: line breaks become `LF`, a paste over 10 lines or 1,000 characters is held
+  behind one `[Pasted N lines]` placeholder and expanded where the line is sent, and
+  pasted bytes never make a `/` or `!` command, open the list, or count as an `@`
+  mention. One completion list reads the token at the cursor: command and skill names
+  after a leading `/` (`Commands and skills`), and workspace files after a typed `@`
+  (`Files`), from an index read on a background thread that honours `.gitignore`. A
+  sent `@path` is read by the surface, not a hook, inside the workspace and outside the
+  sandbox's protected paths, and follows the line as `<file path="...">` blocks the
+  transcript parses back into one `File` row each; an unreadable mention is sent
+  as typed with a warning. `Ctrl+E` (no longer end of line; `End` keeps that) writes the
+  line in `$VISUAL` or `$EDITOR`. `/copy [n]` copies a reply as Markdown through the
+  platform clipboard tool or OSC 52 over `ssh`, and `/clear` is an alias of `/new` that
+  names the session it leaves. The inline viewport and tabs were evaluated and not
+  adopted, and the mouse keeps only the wheel (`S78`, `S79`; [surfaces](tech/surfaces.md#evaluated-and-not-adopted)).
+- Added person-run shell commands ([ADR-0030](adr/0030-person-run-shell-commands.md),
+  `S294`). A typed `!command` runs through the session's executor for the person,
+  outside any turn, by a new defaulted `SessionHandle::run_shell`. Three new events,
+  `shell.started` and `shell.finished` (committed) and `shell.output` (transient), fold
+  to one user message, `<shell command="...">` around the result, with its own message
+  id so `context.edit` can drop or summarize it; no `ToolBefore` or `ToolAfter` hook
+  runs, host redaction does, a sandbox denial asks through the same approval box, and a
+  resume closes a start that never finished. A log holding the events does not open in
+  an older build, the cost `ADR-0018` accepted for approval events.
 - Delivered `F12`, the budgeting plugin (`S31`, `S32`, `S33`, `S328`, `S329`,
   [ADR-0029](adr/0029-publish-the-budgeting-plugin.md)), closing the `M15` exit-gate item
   that enforces a budget plugin. Config reads explicit `pricing` (USD per million input
@@ -71,7 +96,6 @@
   rates (`caching.read_per_mtok`, `caching.write_per_mtok`) and the hit rate in
   `servo usage` moved to a new `S468` under `F118`, and the ceiling is recorded in
   [ADR-0029](adr/0029-publish-the-budgeting-plugin.md).
-
 - Completed nested cancellation and recovery (`F6`, [ADR-0027](adr/0027-settle-descendants-on-resume.md)).
   Interruption propagates to the child turn a parent is waiting on (`S16`). A hosted
   command is now stopped when its call's turn is cancelled, not only when its shim hangs

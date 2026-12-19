@@ -82,8 +82,14 @@ futures = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = { version = "0.3", default-features = false }
 # Rule files attach by path pattern (`globs:`, `applyTo:`), the same patterns the
 # editors they come from use. `ignore`'s matcher, so `{a,b}` and `**` behave as
-# users of those tools expect; the `log` feature is dropped, nothing reads it.
+# users of those tools expect; the `log` feature is dropped, nothing here reads it
+# (`ignore` below turns it back on for itself).
 globset = { version = "0.4", default-features = false }
+# `@` mentions complete from the files of the workspace, and its own `.gitignore`
+# decides which of them are worth offering: the build output and the dependencies
+# would otherwise be most of the list. `ignore` is the walker whose rules `git` and
+# `rg` users already know, and `globset` above is its matcher.
+ignore = { version = "0.4", default-features = false }
 insta = "1"
 # RFC 3339 timestamps and the prompt's date. Hand-rolling the calendar is the
 # kind of code that is right until it is not; `jiff` is the maintained clock and

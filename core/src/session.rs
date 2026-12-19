@@ -27,6 +27,7 @@ use servo_agent_sdk::{
 use tokio_util::sync::CancellationToken;
 
 mod escalation;
+mod person_shell;
 
 pub(crate) use escalation::Approvals;
 
@@ -2981,20 +2982,7 @@ impl Session {
         cancel: &CancellationToken,
     ) -> (EventPayload, String) {
         let mut output = self.after_hooks(call_id, &outcome, cancel).await;
-        // Ahead of the output, and before redaction, which covers it too. The
-        // byte and line counts stay the command's own.
-        if let Some(note) = note {
-            output.text = format!("{note}\n{}", output.text);
-        }
-        // Mandatory host redaction runs after the hooks and independently of turn
-        // cancellation: a cancelled turn skips `ToolAfter`, but the command's
-        // output is still committed to `tool.finished` and the transcript.
-        if let Some(pass) = self.redaction.pass() {
-            let mut text = output.text.clone();
-            if pass.text(&mut text) {
-                output.set_text(text);
-            }
-        }
+        self.keep_output(&mut output, note);
         let content = tool_result_text(
             output.exit_code,
             output.signal,
@@ -3022,6 +3010,24 @@ impl Session {
             binary: output.binary,
         };
         (payload, content)
+    }
+
+    /// Put the sandbox's note ahead of a command's output, and redact it.
+    ///
+    /// The note goes first and before redaction, which covers it too. The byte and
+    /// line counts stay the command's own. Mandatory host redaction runs after the
+    /// hooks and independently of turn cancellation: a cancelled turn skips
+    /// `ToolAfter`, but the command's output is still committed and read.
+    fn keep_output(&self, output: &mut BashOutput, note: Option<&str>) {
+        if let Some(note) = note {
+            output.text = format!("{note}\n{}", output.text);
+        }
+        if let Some(pass) = self.redaction.pass() {
+            let mut text = output.text.clone();
+            if pass.text(&mut text) {
+                output.set_text(text);
+            }
+        }
     }
 
     /// The finished command as a `ToolAfter` hook sees it, after every hook has

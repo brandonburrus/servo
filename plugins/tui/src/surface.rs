@@ -21,11 +21,12 @@ use servo_agent_sdk::{
 };
 
 use crate::app::{App, Block};
+use crate::editor::{self, Edited};
 use crate::frontend::TICK;
 use crate::history;
 use crate::keybinds::{Editor, Outcome};
 use crate::keymap::{KeyAction, Keymap};
-use crate::menu::Candidate;
+use crate::menu::{Candidate, Kind};
 use crate::picker::{self, Picker};
 use crate::terminal::Screen;
 use crate::view::{self, View};
@@ -87,6 +88,52 @@ impl Shared {
             submitted: Submitted::default(),
             frames: Mutex::new(Frames::new()),
         }
+    }
+
+    /// Write `draft` in the person's editor, with the terminal theirs while it runs.
+    ///
+    /// The editor is told apart from the other failures by what the person can do
+    /// about it: there is none to run, which is the one with a hint.
+    pub(crate) async fn edit(
+        &self,
+        draft: &str,
+    ) -> std::result::Result<Edited, (String, Option<String>)> {
+        let Some(editor) = editor::resolve(|name| std::env::var(name).ok()) else {
+            return Err((
+                "neither `$VISUAL` nor `$EDITOR` names an editor".to_owned(),
+                Some("set one, such as `EDITOR=vi`, and start servo again".to_owned()),
+            ));
+        };
+        self.screen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .suspend();
+        let edited = editor::run(&editor, draft).await;
+        let resumed = self
+            .screen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .resume();
+        // What the surface drew is not what the terminal shows now, so the next
+        // frame is drawn in full rather than as the difference from one that left.
+        // Both buffers are emptied by swapping twice: `Terminal::clear` asks the
+        // terminal where its cursor is first, which a terminal that does not answer
+        // makes wait out a timeout and then give up before it has reset anything.
+        {
+            let mut terminal = self
+                .terminal
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            terminal.swap_buffers();
+            terminal.swap_buffers();
+        }
+        resumed.map_err(|error| {
+            (
+                format!("the terminal could not be taken back: {error}"),
+                None,
+            )
+        })?;
+        edited.map_err(|problem| (problem, None))
     }
 
     /// A surface that draws into nothing and owns no terminal, for a test that
@@ -527,7 +574,7 @@ impl FrontendServices for Shared {
                     }
                 }
                 Input::Paste(text) => {
-                    self.app().input.insert(&text);
+                    self.app().paste(&text);
                     self.draw()?;
                 }
                 Input::Resize(_, _) => self.draw()?,
@@ -636,6 +683,7 @@ pub(crate) fn candidates(commands: &[Arc<dyn SlashCommand>]) -> Vec<Candidate> {
                 .iter()
                 .map(|alias| (*alias).to_owned())
                 .collect(),
+            kind: Kind::Command,
         })
         .collect()
 }

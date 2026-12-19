@@ -16,6 +16,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::ops::Range;
 use std::time::Duration;
 
 use crossterm::event::KeyCode;
@@ -68,6 +69,11 @@ pub(crate) struct View<'a> {
     pub(crate) prompt: &'a str,
     /// Where the cursor sits in the prompt, in bytes.
     pub(crate) cursor: usize,
+    /// The placeholders in the prompt, which stand for a paste too large to show
+    /// and are drawn dim so they read as a stand-in rather than as typed text.
+    pub(crate) held: Vec<Range<usize>>,
+    /// Whether the line is one `Enter` runs as a command: it opens with a typed `!`.
+    pub(crate) shell: bool,
     pub(crate) model: &'a str,
     /// The reasoning effort the next turn asks for, when one is in effect.
     pub(crate) effort: Option<&'a str>,
@@ -160,6 +166,8 @@ impl<'a> From<&'a App> for View<'a> {
             blocks: &app.blocks,
             prompt: app.input.text(),
             cursor: app.input.cursor(),
+            held: app.input.held(),
+            shell: app.input.typed_at(0) && app.input.text().starts_with('!'),
             model: &app.model,
             effort: app.effort.as_deref(),
             cwd: &app.cwd,
@@ -737,6 +745,17 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             ),
             hint(KeyAction::Complete, "Complete"),
             hint(KeyAction::CompletionClose, "Close"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    // A line that opens with `!` is a command the next `Enter` runs rather than a
+    // turn it sends, which is not what the key does anywhere else.
+    if view.shell && !view.status.busy() {
+        return [
+            hint(KeyAction::Submit, "Run"),
+            hint(KeyAction::Newline, "Newline"),
         ]
         .into_iter()
         .flatten()
@@ -1769,6 +1788,7 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
     let tailed = field_tail(worded);
     let room = field_room(width, worded);
     let lines = prompt_lines(view.prompt, room);
+    let offsets = prompt_offsets(view.prompt, room);
     let (row, column) = prompt_cursor(view.prompt, view.cursor, room);
     // The field scrolls rather than growing past what the layout lent it, so the
     // newest line stays the one the caret is on.
@@ -1797,24 +1817,26 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
             tail.push(Span::styled("→", arrow.style));
             tail.push(Span::raw(" "));
         }
-        let text = clamp(
-            lines
-                .get(first + index)
-                .map(String::as_str)
-                .unwrap_or_default(),
-            room,
-        );
+        let row_text = lines
+            .get(first + index)
+            .map(String::as_str)
+            .unwrap_or_default();
+        let text = clamp(row_text, room);
         // Only the row the control is on gives up its cells to it: every other row
         // runs to the right edge, and a row that stopped short of it put the field's
         // border two cells inside itself.
         let taken = if last { tailed } else { 0 };
         let pad = width.saturating_sub(FIELD_INSET + cells(&text) + taken + 1);
-        let mut spans = vec![
-            Span::styled("│", border),
-            Span::raw(" "),
-            Span::raw(text),
-            Span::raw(" ".repeat(pad)),
-        ];
+        let mut spans = vec![Span::styled("│", border), Span::raw(" ")];
+        // A row cut to fit is no longer a stretch of the prompt, so only an intact
+        // one can say which of its characters stand for a paste.
+        match offsets.get(first + index) {
+            Some(&at) if text == row_text => {
+                spans.extend(marked(&text, at, &view.held, view.palette.style(Role::Dim)));
+            }
+            _ => spans.push(Span::raw(text)),
+        }
+        spans.push(Span::raw(" ".repeat(pad)));
         if last {
             spans.extend(tail);
         }
@@ -2471,6 +2493,7 @@ fn block_lines_stream(
         Block::User {
             text,
             ran,
+            files,
             attachments,
         } => {
             // The band is the line's own base style, so every span that does not
@@ -2498,6 +2521,12 @@ fn block_lines_stream(
             // the line carried rather than something its author wrote.
             for attachment in attachments {
                 out.push(attached(attachment, width, ink));
+            }
+            // The files the line named with `@` went to the model beside it as text,
+            // and the reader gets a row each rather than their text, in the same
+            // place and the same shape as a file the message carried.
+            for file in files {
+                out.push(mentioned(file, width, ink));
             }
         }
         Block::Reply {
@@ -2714,6 +2743,29 @@ fn block_lines_stream(
     out.len() - before
 }
 
+/// The one row a file a line named with `@` is drawn as: `File · src/main.rs, 120
+/// lines`.
+///
+/// It is the row a file the message carried is, in the body's column and dim, so a
+/// line that carries both reads as one list. The path is what the row is for, so it
+/// is the part that gives way, cut from its middle; the size is short and says how
+/// much the model was given.
+fn mentioned(file: &crate::mention::Mentioned, width: usize, ink: Ink) -> Line<'static> {
+    let size = match file.lines {
+        1 => "1 line".to_owned(),
+        lines => format!("{lines} lines"),
+    };
+    let room = width.saturating_sub(MARK);
+    let path = crate::list::mid(
+        &file.path,
+        room.saturating_sub("File · , ".chars().count() + size.len()),
+    );
+    Line::from(vec![
+        Span::raw(" ".repeat(MARK)),
+        Span::styled(clip(&format!("File · {path}, {size}"), room), ink.dim),
+    ])
+}
+
 /// The one row a skill leaves in the transcript: `Loaded 1 skill: fix`.
 ///
 /// It is drawn the way a finished thought is, a dim row that says what happened and
@@ -2847,7 +2899,7 @@ fn tool_lines(
     // A command is drawn as it ran. Wrapping it would move a flag onto a row of
     // its own and read as a different command, so it takes one row and the
     // terminal cuts the end off.
-    let shows_command = tool.expanded || commands != CommandLevel::Description;
+    let shows_command = tool.shows_command(commands);
     let finished = matches!(
         tool.state,
         ToolState::Ok | ToolState::Failed | ToolState::Stopped
@@ -2904,9 +2956,7 @@ fn tool_lines(
     }
     // Output is what a reader opts into, except when there is something to
     // answer for: a failure's output is the failure.
-    let shows_output = tool.expanded
-        || matches!(tool.state, ToolState::Failed)
-        || commands == CommandLevel::Output;
+    let shows_output = tool.shows_output(commands);
     if !shows_output {
         return;
     }
@@ -2999,14 +3049,10 @@ fn tool_arrived(tool: &Tool, width: usize, commands: CommandLevel) -> usize {
     // The outcome is beside the description when it fits and on a row of its own
     // when it does not; one row either way is enough to keep the count moving.
     rows += 1;
-    let shows_command = tool.expanded || commands != CommandLevel::Description;
-    if shows_command && !tool.command.is_empty() {
+    if tool.shows_command(commands) && !tool.command.is_empty() {
         rows += tool.command.lines().count().max(1);
     }
-    let shows_output = tool.expanded
-        || matches!(tool.state, ToolState::Failed)
-        || commands == CommandLevel::Output;
-    if shows_output {
+    if tool.shows_output(commands) {
         let lines = tool.output.lines().count();
         let logical = tool
             .output_lines
@@ -3104,6 +3150,45 @@ fn prompt_lines(prompt: &str, width: usize) -> Vec<String> {
         .split('\n')
         .flat_map(|line| wrap(line, width))
         .collect()
+}
+
+/// The byte offset in `prompt` at which each row of [`prompt_lines`] starts.
+fn prompt_offsets(prompt: &str, width: usize) -> Vec<usize> {
+    let mut offsets = Vec::new();
+    let mut line_at = 0usize;
+    for line in prompt.split('\n') {
+        let mut at = line_at;
+        for row in wrap(line, width) {
+            offsets.push(at);
+            at += row.len();
+        }
+        line_at += line.len() + 1;
+    }
+    offsets
+}
+
+/// `text`, a stretch of the prompt starting at byte `at`, as spans with the
+/// placeholders in `held` drawn in `held_style`.
+fn marked(text: &str, at: usize, held: &[Range<usize>], held_style: Style) -> Vec<Span<'static>> {
+    let end = at + text.len();
+    let mut spans = Vec::new();
+    let mut done = 0usize;
+    for range in held {
+        let from = range.start.clamp(at, end) - at;
+        let to = range.end.clamp(at, end) - at;
+        if from >= to {
+            continue;
+        }
+        if from > done {
+            spans.push(Span::raw(text[done..from].to_owned()));
+        }
+        spans.push(Span::styled(text[from..to].to_owned(), held_style));
+        done = to;
+    }
+    if done < text.len() || spans.is_empty() {
+        spans.push(Span::raw(text[done..].to_owned()));
+    }
+    spans
 }
 
 /// `line` as the display rows it takes at `width`, cut only where a character
@@ -3335,6 +3420,7 @@ mod tests {
         Block::User {
             text: text.to_owned(),
             ran: true,
+            files: Vec::new(),
             attachments: Vec::new(),
         }
     }
@@ -3436,6 +3522,8 @@ mod tests {
             blocks,
             prompt: "run the tests",
             cursor: "run the tests".len(),
+            held: Vec::new(),
+            shell: false,
             model: "claude-sonnet-5",
             effort: None,
             cwd: "~/src/servo",
@@ -3505,6 +3593,7 @@ mod tests {
             expanded: false,
             phase: 0,
             started: None,
+            person: false,
         }
     }
 
@@ -4412,6 +4501,30 @@ mod tests {
         assert_eq!(mark(waiting), Some(hue(Role::Queued)));
     }
 
+    /// The list a mention opens is the same box with its own name on its top edge:
+    /// the rows are paths with the typed part bold, and a directory ends in a slash.
+    #[test]
+    fn a_mention_lists_the_files_under_its_own_name() {
+        let files = crate::files::Index::new(
+            [
+                ("README.md", false),
+                ("src", true),
+                ("src/main.rs", false),
+                ("src/menu.rs", false),
+            ]
+            .map(|(path, dir)| (path.to_owned(), dir)),
+        );
+        let mut open = view(&[], &Status::Idle);
+        open.prompt = "look at @src/m";
+        open.cursor = open.prompt.len();
+        let menu = Menu::of(&[], &files, open.prompt, open.cursor).expect("a mention is open");
+        open.menu = Some(menu);
+        let drawn = drawn_at(&open, 80, 16);
+        assert!(drawn.contains("╭─ Files ─"), "{drawn}");
+        assert!(drawn.contains("@src/main.rs"), "{drawn}");
+        insta::assert_snapshot!(drawn);
+    }
+
     /// The list the field opens on a slash is part of the field: its own top edge
     /// is the only rounded one left, and the field's is replaced by the seam they
     /// meet on, so the two rows read as one box that grew upwards.
@@ -4427,12 +4540,14 @@ mod tests {
             name: (*name).to_owned(),
             summary: (*summary).to_owned(),
             aliases: Vec::new(),
+            ..crate::menu::Candidate::default()
         })
         .collect();
         let mut open = view(&[], &Status::Idle);
         open.prompt = "/";
         open.cursor = 1;
-        let menu = Menu::of(&candidates, open.prompt).expect("a command is being named");
+        let menu = Menu::of(&candidates, &crate::files::Index::default(), open.prompt, 1)
+            .expect("a command is being named");
         let height = menu.height();
         open.menu = Some(menu);
         let drawn = drawn_at(&open, 80, 16);
@@ -4448,8 +4563,14 @@ mod tests {
             "the field's top edge is the seam, not a second rounded corner"
         );
         assert!(
-            lines[top + 1 + height] == lines[top].replacen('╭', "├", 1).replacen('╮', "┤", 1),
-            "the seam is the same edge, drawn as the boundary it became"
+            lines[top + 1 + height] == format!("├{}┤", "─".repeat(78)),
+            "the seam is the box's edge, drawn as the boundary it became and without the \
+             name the list's own top edge carries"
+        );
+        assert!(
+            lines[top].starts_with("╭─ Commands and skills ─"),
+            "the top edge says where the rows come from: {}",
+            lines[top]
         );
     }
 
@@ -5103,6 +5224,7 @@ mod tests {
         Block::User {
             text: text.to_owned(),
             ran: true,
+            files: Vec::new(),
             attachments,
         }
     }
@@ -5543,9 +5665,9 @@ mod tests {
         // ASCII, so the mark column measures the same in any char-width mode.
         assert_eq!(Line::from("!").width(), 1);
         let blocks = vec![
-            turn("/clear"),
+            turn("/nonesuch"),
             Block::Failure {
-                problem: "there is no `/clear`".to_owned(),
+                problem: "there is no `/nonesuch`".to_owned(),
                 hint: Some("/help lists what this build has".to_owned()),
             },
         ];
@@ -5562,7 +5684,7 @@ mod tests {
         assert_eq!(fault, error, "the mark is on the problem's line");
         assert_eq!(
             frame.row(error).trim_end(),
-            " ! Error: there is no `/clear`",
+            " ! Error: there is no `/nonesuch`",
             "the words are the command line's: {}",
             frame.row(error)
         );
@@ -5656,6 +5778,7 @@ mod tests {
         let failed = vec![Block::User {
             text: "run the tests".to_owned(),
             ran: false,
+            files: Vec::new(),
             attachments: Vec::new(),
         }];
         let frame = probe_at(&view(&failed, &Status::Idle), 80, 16);
@@ -6260,6 +6383,7 @@ mod tests {
             call_id: CallId::new("c1"),
             phase: 0,
             started: None,
+            person: false,
         })];
         let executing = Status::Executing;
         let drawn = drawn_at(&view(&blocks, &executing), 60, 14);
@@ -6654,6 +6778,150 @@ mod tests {
         // The corners are rounded and the edges straight.
         assert!(frame.row(7).starts_with('╭') && frame.row(7).ends_with('╮'));
         assert!(frame.row(9).starts_with('╰') && frame.row(9).ends_with('╯'));
+    }
+
+    /// A command the person ran is headed by itself and shows what it printed at
+    /// the level that hides a model's output: both are what they asked for, so the
+    /// command is said once and the output is not behind a key.
+    #[test]
+    fn a_command_the_person_ran_is_said_once_and_shows_its_output() {
+        let mut ran = finished("src\nCargo.toml\nREADME.md");
+        ran.description = "ls".to_owned();
+        ran.command = "ls".to_owned();
+        ran.person = true;
+        ran.expanded = true;
+        let blocks = vec![Block::Tool(ran)];
+        let drawn = drawn_at(&view(&blocks, &Status::Idle), 48, 20);
+        assert_eq!(drawn.matches("ls").count(), 1, "{drawn}");
+        for line in ["src", "Cargo.toml", "README.md"] {
+            assert!(drawn.contains(line), "{line} is shown\n{drawn}");
+        }
+        assert!(
+            !drawn.contains('↳'),
+            "no second row for the command\n{drawn}"
+        );
+        insta::assert_snapshot!(drawn);
+
+        // The model's own command at the same level shows neither.
+        let blocks = vec![Block::Tool(finished("src\nCargo.toml\nREADME.md"))];
+        let quiet = drawn_at(&view(&blocks, &Status::Idle), 48, 20);
+        assert!(
+            quiet.contains("cargo test") && !quiet.contains("README.md"),
+            "{quiet}"
+        );
+    }
+
+    /// The files a line named are a row each under the turn, in the way a skill the
+    /// person loaded is a row and not the skill: the reader is told what the model
+    /// was given, not handed all of it.
+    #[test]
+    fn the_files_a_line_named_are_a_row_each_under_it() {
+        let blocks = vec![Block::User {
+            text: "explain the entrypoint".to_owned(),
+            ran: true,
+            files: vec![
+                crate::mention::Mentioned {
+                    path: "src/main.rs".to_owned(),
+                    lines: 120,
+                },
+                crate::mention::Mentioned {
+                    path: "notes.txt".to_owned(),
+                    lines: 1,
+                },
+                crate::mention::Mentioned {
+                    path: "a/very/deep/directory/tree/that/goes/on/and/on/file.rs".to_owned(),
+                    lines: 7,
+                },
+            ],
+            attachments: Vec::new(),
+        }];
+        let drawn = drawn_at(&view(&blocks, &Status::Idle), 48, 14);
+        assert!(drawn.contains("◆ explain the entrypoint"), "{drawn}");
+        assert!(drawn.contains("File · src/main.rs, 120 lines"), "{drawn}");
+        assert!(drawn.contains("File · notes.txt, 1 line\n"), "{drawn}");
+        assert!(
+            drawn.contains("File · a/very/deep/di…and/on/file.rs, 7 lines"),
+            "{drawn}"
+        );
+        insta::assert_snapshot!(drawn);
+    }
+
+    /// A byte range, spelled so that a list of one is not mistaken for a range of
+    /// indexes.
+    fn within(start: usize, end: usize) -> Range<usize> {
+        start..end
+    }
+
+    /// A placeholder stands in for text that is not in the field, and reads as a
+    /// stand-in: dim, where the words around it are the prose's own ink.
+    #[test]
+    fn a_placeholder_is_drawn_dim_among_the_words_typed_around_it() {
+        let blocks = vec![turn("run the tests")];
+        let status = Status::Idle;
+        let mut view = view(&blocks, &status);
+        view.prompt = "read [Pasted 42 lines] now";
+        view.cursor = view.prompt.len();
+        view.held = vec![within(5, 22)];
+        let frame = probe_at(&view, 64, 12);
+        let row = frame.row(8);
+        let at = |word: &str| {
+            row.chars()
+                .position(|cell| cell == word.chars().next().unwrap())
+        };
+        let label = row.find("[Pasted").expect("the label is drawn");
+        let label = row[..label].chars().count();
+        assert_eq!(frame.hue(label, 8), hue(Role::Dim));
+        assert_eq!(
+            frame.hue(label + 16, 8),
+            hue(Role::Dim),
+            "its last character"
+        );
+        let typed = at("r").expect("the words before it are drawn");
+        assert_eq!(
+            frame.hue(typed, 8),
+            Color::Reset,
+            "typed text keeps the prose ink"
+        );
+        assert_eq!(
+            frame.hue(label + 17 + 1, 8),
+            Color::Reset,
+            "and so do the words after"
+        );
+    }
+
+    /// A placeholder cut across rows by the wrap is dim on every row, because each
+    /// row is asked which of its bytes the placeholder covers.
+    #[test]
+    fn the_rows_of_a_wrapped_prompt_know_where_they_start() {
+        assert_eq!(prompt_offsets("abcdef\nxy", 4), vec![0, 4, 7]);
+        assert_eq!(prompt_offsets("", 4), vec![0]);
+        let dim = Style::default().add_modifier(Modifier::DIM);
+        let styled = |spans: Vec<Span<'static>>| {
+            spans
+                .into_iter()
+                .map(|span| (span.content.into_owned(), span.style == dim))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            styled(marked("abcd", 0, &[within(2, 9)], dim)),
+            vec![("ab".to_owned(), false), ("cd".to_owned(), true)]
+        );
+        assert_eq!(
+            styled(marked("ef", 4, &[within(2, 9)], dim)),
+            vec![("ef".to_owned(), true)]
+        );
+        assert_eq!(
+            styled(marked("xy", 7, &[within(2, 9)], dim)),
+            vec![("xy".to_owned(), true)]
+        );
+        assert_eq!(
+            styled(marked("abcd", 0, &[], dim)),
+            vec![("abcd".to_owned(), false)]
+        );
+        assert_eq!(
+            styled(marked("", 0, &[], dim)),
+            vec![(String::new(), false)]
+        );
     }
 
     #[test]

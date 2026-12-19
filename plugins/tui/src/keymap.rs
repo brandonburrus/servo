@@ -143,10 +143,11 @@ actions! {
     CursorLeft, Prompt, "cursor_left", "Cursor left", ["left"], false;
     CursorRight, Prompt, "cursor_right", "Cursor right", ["right"], false;
     LineStart, Prompt, "line_start", "Start of line", ["home", "ctrl+a"], false;
-    LineEnd, Prompt, "line_end", "End of line", ["end", "ctrl+e"], false;
+    LineEnd, Prompt, "line_end", "End of line", ["end"], false;
     DeleteBackward, Prompt, "delete_backward", "Delete backward", ["backspace"], false;
     DeleteForward, Prompt, "delete_forward", "Delete forward", ["delete"], false;
     DeleteWord, Prompt, "delete_word", "Delete word", ["ctrl+w"], false;
+    Edit, Prompt, "edit", "Edit in editor", ["ctrl+e"], false;
     Interrupt, Prompt, "interrupt", "Interrupt", ["ctrl+c"], true;
     Cancel, Prompt, "cancel", "Cancel", ["esc"], true;
     ToggleOutput, Transcript, "toggle_output", "Expand output", ["ctrl+o"], false;

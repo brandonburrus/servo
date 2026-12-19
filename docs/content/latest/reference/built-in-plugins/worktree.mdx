@@ -67,8 +67,10 @@ than when the session opens, so a session opened and closed without a prompt
 leaves no checkout behind. In the terminal interface, the first prompt moves you
 to a new session in the new worktree: the surface switches to it, closes the
 unused session (which recorded nothing), sends the prompt there, and shows a note
-saying where the session now works. `servo run` creates the worktree before it
-sends the task, and says so on stderr.
+saying where the session now works. A command you run with `!` before the first
+prompt does the same, so it runs in the worktree and the model reads what it
+printed. `servo run` creates the worktree before it sends the task, and says so
+on stderr.
 
 The session stays where it is, with one note saying why, when its directory:
 

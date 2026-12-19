@@ -36,6 +36,9 @@ struct Surface {
     keys: Arc<Mutex<Box<dyn Write + Send>>>,
     seen: mpsc::Receiver<String>,
     screen: Screen,
+    /// Everything the surface wrote, unread: the screen keeps what a person sees,
+    /// and a sequence that draws nothing, such as a clipboard request, is only here.
+    raw: String,
 }
 
 impl Surface {
@@ -162,7 +165,14 @@ impl Surface {
             keys,
             seen,
             screen: Screen::new(80, 24),
+            raw: String::new(),
         }
+    }
+
+    /// Take in what the surface wrote.
+    fn take(&mut self, chunk: &str) {
+        self.raw.push_str(chunk);
+        self.screen.feed(chunk);
     }
 
     /// Type at the surface, the way a keyboard does.
@@ -184,7 +194,7 @@ impl Surface {
                 self.screen.text()
             );
             match self.seen.recv_timeout(left.min(Duration::from_millis(200))) {
-                Ok(chunk) => self.screen.feed(&chunk),
+                Ok(chunk) => self.take(&chunk),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     panic!(
@@ -209,7 +219,7 @@ impl Surface {
                 self.screen.text()
             );
             match self.seen.recv_timeout(left.min(Duration::from_millis(200))) {
-                Ok(chunk) => self.screen.feed(&chunk),
+                Ok(chunk) => self.take(&chunk),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     panic!(
@@ -228,7 +238,7 @@ impl Surface {
     /// happened to arrive first.
     fn printed(&mut self) -> String {
         while let Ok(chunk) = self.seen.recv_timeout(Duration::from_millis(200)) {
-            self.screen.feed(&chunk);
+            self.take(&chunk);
         }
         self.screen.text()
     }
@@ -906,6 +916,14 @@ fn the_keybinds_screen_asks_before_it_takes_a_key_from_another_action() {
     );
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Wait until the turn or command in flight has ended. The status row offers the
+/// queue key only while one runs, and the hints `SETTLED` names are there throughout,
+/// so a test that types or leaves straight after a reply would otherwise land on a
+/// turn that is still finishing.
+fn finished(surface: &mut Surface) {
+    surface.wait_until_gone(&alternate_key());
 }
 
 /// A reply that asks for one command.
@@ -3495,6 +3513,507 @@ fn a_fork_switches_to_a_session_that_ends_at_the_turn_it_named() {
         "{}",
         forks[0]
     );
+}
+
+/// What a terminal sends around text that was pasted rather than typed.
+fn pasted(text: &str) -> String {
+    format!("\u{1b}[200~{text}\u{1b}[201~")
+}
+
+/// The whole paste journey, against the real binary and a scripted model: a path
+/// pasted into the field is a line for the model and not a command that does not
+/// exist, and a large paste shows as one placeholder in the field yet reaches the
+/// model whole, with the line breaks a terminal sends for a paste turned into line
+/// feeds.
+#[test]
+fn a_pasted_path_is_a_turn_and_a_large_paste_is_sent_whole() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("path received"), saying("rows received")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at(&pasted("/Users/me/project/src/main.rs"));
+    surface.wait_for("/Users/me/project/src/main.rs");
+    assert!(
+        !surface.screen.text().contains("no command matches"),
+        "a pasted slash opens no list of commands"
+    );
+    surface.type_at("\r");
+    surface.wait_for("path received");
+    finished(&mut surface);
+
+    let rows: Vec<String> = (1..=50).map(|n| format!("row {n}")).collect();
+    surface.type_at(&pasted(&rows.join("\r\n")));
+    surface.wait_for("[Pasted 50 lines]");
+    assert!(
+        !surface.screen.text().contains("row 7"),
+        "the field shows the placeholder and not the text"
+    );
+    surface.type_at("\r");
+    surface.wait_for("rows received");
+    finished(&mut surface);
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2, "both pastes were turns");
+    assert_eq!(
+        last_message(&requests[0]),
+        (
+            "user".to_owned(),
+            "/Users/me/project/src/main.rs".to_owned()
+        )
+    );
+    assert_eq!(
+        last_message(&requests[1]),
+        ("user".to_owned(), rows.join("\n"))
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// One list finishes both kinds of thing a line can be naming, and its top edge
+/// says which it is offering: a mention completes to a path, and a directory is
+/// walked into with the same key that finishes a file.
+#[test]
+fn one_list_completes_files_and_commands_and_names_where_its_rows_come_from() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    std::fs::create_dir_all(scratch.path().join("src")).expect("a directory");
+    std::fs::write(scratch.path().join("src/main.rs"), "fn main() {}\n").expect("a file");
+    std::fs::write(scratch.path().join("README.md"), "# readme\n").expect("a file");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("look at @sr");
+    surface.wait_for("\u{2500} Files \u{2500}");
+    surface.wait_for("@src/main.rs");
+    surface.type_at("\t");
+    surface.wait_for("look at @src/");
+    surface.type_at("\u{1b}[B\t");
+    surface.wait_for("look at @src/main.rs ");
+    surface.wait_until_gone("\u{2500} Files \u{2500}");
+
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("look at @src/main.rs");
+    surface.type_at("/he");
+    surface.wait_for("Commands and skills");
+    surface.wait_for("/help");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+
+    surface.type_at("\u{3}");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// The whole mention journey, against the real binary and a scripted model: a path
+/// completed into the line is read and sent after it, the transcript shows the
+/// typed words with one row for the file, and a mention that names nothing is
+/// sent as the words it was with a warning under them.
+#[test]
+fn a_mention_sends_the_file_after_the_line_and_a_missing_one_is_said() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    std::fs::create_dir_all(scratch.path().join("src")).expect("a directory");
+    std::fs::write(
+        scratch.path().join("src/main.rs"),
+        "fn main() { println!(\"hi\"); }\n",
+    )
+    .expect("a file");
+    let mock = Mock::start(vec![
+        saying("the entrypoint prints"),
+        saying("the second answer"),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("look at @src/ma");
+    surface.wait_for("@src/main.rs");
+    surface.type_at("\t");
+    surface.wait_for("look at @src/main.rs ");
+    surface.type_at("please\r");
+    surface.wait_for("the entrypoint prints");
+    surface.wait_for("File · src/main.rs, 1 line");
+    finished(&mut surface);
+
+    surface.type_at("and @missing.txt\r");
+    surface.wait_for("the second answer");
+    surface.wait_for("`@missing.txt` was sent as typed");
+    finished(&mut surface);
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        last_message(&requests[0]),
+        (
+            "user".to_owned(),
+            "look at @src/main.rs please\n\n<file path=\"src/main.rs\">\n\
+             fn main() { println!(\"hi\"); }\n\n</file>"
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        last_message(&requests[1]),
+        ("user".to_owned(), "and @missing.txt".to_owned())
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Clearing starts over without losing the conversation: the new screen is empty,
+/// and it says which session it left and how to come back to it.
+#[test]
+fn clear_starts_over_and_names_the_session_it_leaves() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("the first answer")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("first question\r");
+    surface.wait_for("the first answer");
+    finished(&mut surface);
+
+    surface.type_at("/clear\r");
+    surface.wait_for("The previous session is");
+    surface.wait_for("opens it again");
+    surface.wait_until_gone("the first answer");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    let kept = only_session(scratch.path());
+    let screen = surface.screen.text();
+    assert!(
+        screen.contains(&kept) && screen.contains("/resume"),
+        "the note names the session that was kept: {kept}\n{screen}"
+    );
+}
+
+/// A fake clipboard tool on the path, named for the platform the test runs on.
+fn clipboard_tool(dir: &Path) -> (&'static str, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let name = if cfg!(target_os = "macos") {
+        "pbcopy"
+    } else {
+        "wl-copy"
+    };
+    let copied = dir.join("copied");
+    let script = dir.join(name);
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\ncat > '{}'\n", copied.display()),
+    )
+    .expect("a tool");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("a mode");
+    (name, copied)
+}
+
+/// `/copy` pipes the last reply, as the Markdown the model wrote, to the machine's
+/// own clipboard tool and says which tool it used, and a number reaches back to an
+/// earlier reply.
+#[test]
+fn copy_pipes_the_reply_as_it_was_written_to_the_clipboard_tool() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let tools = tempfile::TempDir::new().expect("a tools directory");
+    let (tool, copied) = clipboard_tool(tools.path());
+    let raw = "## Result\n\nrun `cargo test` first";
+    let mock = Mock::start(vec![saying(raw), saying("a later answer")]);
+    let path = format!(
+        "{}:{}",
+        tools.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut surface = Surface::start_env(
+        "servo",
+        scratch.path(),
+        scratch.path(),
+        &[],
+        &mock,
+        |command| {
+            command.env("PATH", &path);
+            command.env("WAYLAND_DISPLAY", "wayland-0");
+        },
+    );
+    surface.wait_for(SETTLED);
+    surface.type_at("what now\r");
+    surface.wait_for("run cargo test first");
+    finished(&mut surface);
+    surface.type_at("and then\r");
+    surface.wait_for("a later answer");
+    finished(&mut surface);
+
+    surface.type_at("/copy 2\r");
+    surface.wait_for(&format!("with {tool}."));
+    let deadline = Instant::now() + PATIENCE;
+    while std::fs::read_to_string(&copied).unwrap_or_default() != raw {
+        assert!(Instant::now() < deadline, "the tool never got the reply");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    surface.type_at("/copy 3\r");
+    surface.wait_for("there are only 2 replies to copy");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Over `ssh` a tool on this machine would fill the wrong clipboard, so the
+/// terminal is asked instead, with the reply in base64 in an OSC 52 escape, and
+/// the surface says it can only have asked.
+#[test]
+fn copy_asks_the_terminal_over_ssh() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let tools = tempfile::TempDir::new().expect("a tools directory");
+    let (_, copied) = clipboard_tool(tools.path());
+    let mock = Mock::start(vec![saying("hello")]);
+    let path = format!(
+        "{}:{}",
+        tools.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut surface = Surface::start_env(
+        "servo",
+        scratch.path(),
+        scratch.path(),
+        &[],
+        &mock,
+        |command| {
+            command.env("PATH", &path);
+            command.env("WAYLAND_DISPLAY", "wayland-0");
+            command.env("SSH_TTY", "/dev/pts/9");
+        },
+    );
+    surface.wait_for(SETTLED);
+    surface.type_at("greet\r");
+    surface.wait_for("hello");
+    finished(&mut surface);
+
+    surface.type_at("/copy\r");
+    surface.wait_for("Asked the terminal to copy the reply, 5 characters");
+    assert!(
+        surface.raw.contains("\u{1b}]52;c;aGVsbG8=\u{7}"),
+        "the escape went to the terminal"
+    );
+    assert!(!copied.exists(), "the tool on this machine was not used");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// The whole shell-escape journey, against the real binary and a scripted model: a
+/// line typed with a `!` runs as a command and shows what it printed without
+/// spending a turn, Ctrl+C stops one that runs long and hands the surface back, and
+/// the model reads what the person ran with the next turn it is sent.
+#[test]
+fn a_bang_line_runs_a_command_without_a_turn_and_the_model_reads_it_next() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("the command printed output")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("!printf 'out%s' put");
+    surface.wait_for("Enter Run");
+    surface.type_at("\r");
+    surface.wait_for("$ printf 'out%s' put");
+    surface.wait_for("output");
+    // Done when its mark says so: Ctrl+C is a stop key while a command runs.
+    surface.wait_for("\u{2713}");
+    finished(&mut surface);
+    assert_eq!(mock.received(), 0, "a command is not a turn");
+
+    surface.type_at("!sleep 30\r");
+    surface.wait_for("$ sleep 30");
+    surface.type_at("\u{3}");
+    surface.wait_for("\u{25a0}");
+    finished(&mut surface);
+
+    surface.type_at("what did that print\r");
+    surface.wait_for("the command printed output");
+    finished(&mut surface);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1);
+    let messages = requests[0]["messages"].as_array().expect("messages");
+    let said: Vec<String> = messages
+        .iter()
+        .filter(|message| message["role"] == "user")
+        .map(|message| message["content"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(said.len(), 3, "two commands and the line: {said:?}");
+    assert!(
+        said[0].starts_with("<shell command=\"printf 'out%s' put\">") && said[0].contains("output"),
+        "{}",
+        said[0]
+    );
+    assert!(
+        said[1].starts_with("<shell command=\"sleep 30\">"),
+        "{}",
+        said[1]
+    );
+    assert_eq!(said[2], "what did that print");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Writing a prompt in the editor, against the real binary: Ctrl+E hands the
+/// terminal over, what the editor leaves in the file replaces the line, the surface
+/// is whole again afterwards, and the line goes to the model as it was written.
+#[test]
+fn ctrl_e_writes_the_line_in_the_editor_and_the_surface_comes_back() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("got the written prompt")]);
+    let mut surface = Surface::start_env(
+        "servo",
+        scratch.path(),
+        scratch.path(),
+        &[],
+        &mock,
+        |command| {
+            // The editor is whatever `$EDITOR` says, run by a shell with the file after
+            // it: this one writes a prompt of two lines into it.
+            command.env("EDITOR", "printf 'written in\\nthe editor\\n' >");
+        },
+    );
+    surface.wait_for(SETTLED);
+    surface.type_at("a draft to replace");
+    surface.wait_for("a draft to replace");
+
+    surface.type_at("\u{5}");
+    surface.wait_for("written in");
+    surface.wait_for("the editor");
+    surface.wait_until_gone("a draft to replace");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("\r");
+    surface.wait_for("got the written prompt");
+    surface.wait_for(SETTLED);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    assert_eq!(
+        last_message(&mock.requests()[0]),
+        ("user".to_owned(), "written in\nthe editor".to_owned())
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// An editor that fails leaves the line as it was and says so, and a person with no
+/// editor is told how to have one.
+#[test]
+fn a_failed_editor_changes_nothing_and_no_editor_says_how_to_have_one() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start_env(
+        "servo",
+        scratch.path(),
+        scratch.path(),
+        &[],
+        &mock,
+        |command| {
+            command.env("VISUAL", "exit 4;");
+        },
+    );
+    surface.wait_for(SETTLED);
+    surface.type_at("keep this line");
+    surface.type_at("\u{5}");
+    surface.wait_for("exited with status 4, so the line is as it was");
+    surface.wait_for("keep this line");
+    // The first Ctrl+C throws the draft away, and the second leaves.
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("keep this line");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("x");
+    surface.type_at("\u{5}");
+    surface.wait_for("neither `$VISUAL` nor `$EDITOR` names an editor");
+    surface.wait_for("set one, such as `EDITOR=vi`");
+    surface.type_at("\u{3}");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// With `worktree.auto` on, a command typed before the first prompt settles where
+/// the session belongs first: it runs in the worktree, and the prompt that follows
+/// is sent in the same session, so the model is told what the command printed.
+#[test]
+fn a_command_before_the_first_prompt_runs_in_the_worktree_the_prompt_goes_to() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let base = scratch.path().canonicalize().expect("a canonical scratch");
+    let home = base.join("home");
+    let repo = base.join("proj");
+    for directory in [&home.join(".servo"), &repo] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::write(
+        home.join(".servo/config.json"),
+        r#"{ "worktree": { "auto": true } }"#,
+    )
+    .expect("a user config");
+    git_in(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    std::fs::write(repo.join("README"), "hello\n").expect("a file");
+    git_in(&repo, &["add", "README"]);
+    git_in(&repo, &["commit", "--quiet", "-m", "first"]);
+    let worktrees = home.join(".servo/worktrees/proj");
+    let mock = Mock::start(vec![asserting(
+        "answered after the command",
+        body(
+            &format!(
+                "<shell command=\\\"pwd\\\">\\n{}",
+                worktrees.to_string_lossy()
+            ),
+            None,
+        ),
+    )]);
+
+    let mut surface = Surface::start_in(&repo, &home, &[], &mock);
+    surface.wait_for("Trust this project");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    surface.type_at("!pwd\r");
+    surface.wait_for("\u{2713}");
+    finished(&mut surface);
+    let made = worktrees_of(&home);
+    assert_eq!(made.len(), 1, "the command settled the placement: {made:?}");
+    assert_eq!(mock.received(), 0, "a command is not a model request");
+
+    surface.type_at("what did it print\r");
+    surface.wait_for("answered after the command");
+    assert_eq!(worktrees_of(&home).len(), 1, "one session, one worktree");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A session in which the person only ran commands is a session that went well: it
+/// leaves with success, as one that ran no turn does, and clearing it names the
+/// session it kept, because the commands were committed.
+#[test]
+fn a_session_of_only_commands_exits_cleanly_and_is_named_when_cleared() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("!printf 'done%s' now\r");
+    surface.wait_for("donenow");
+    // Finished, not just printing: Ctrl+C stops a command that is still running.
+    surface.wait_for("\u{2713}");
+    finished(&mut surface);
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0, "a command is not a failed turn");
+    assert_eq!(mock.received(), 0);
+
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("!printf 'again%s' now\r");
+    surface.wait_for("againnow");
+    surface.wait_for("\u{2713}");
+    finished(&mut surface);
+    surface.type_at("/clear\r");
+    surface.wait_for("The previous session is");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
 }
 
 /// A turn that carried files shows them when its session is resumed in the

@@ -504,7 +504,7 @@ mod tests {
         );
         assert_eq!(
             written(&keymap, KeyAction::LineEnd),
-            ["end", "ctrl+e"],
+            ["end"],
             "an action the file does not name keeps its keys"
         );
         assert_eq!(
