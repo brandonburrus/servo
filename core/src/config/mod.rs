@@ -36,8 +36,8 @@ use std::sync::OnceLock;
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    CommandLevel, HostPort, NetworkMode, NetworkPolicy, ReasoningEffort, SubmitWhileRunning,
-    TranscriptVerbosity, redacted_url,
+    CommandLevel, HostPort, NetworkMode, NetworkPolicy, PriceTable, Pricing, ReasoningEffort,
+    SubmitWhileRunning, TranscriptVerbosity, redacted_url,
 };
 
 use crate::trust::{ProjectRoot, ProjectTrust, TrustError, TrustStore};
@@ -208,6 +208,8 @@ pub struct ModelProfile {
     pub capabilities: Option<ModelCapabilities>,
     /// The model's context window in tokens.
     pub context_window: Option<u64>,
+    /// What the model charges, overriding its provider's price.
+    pub pricing: Option<Pricing>,
     /// How this model's prompt cache is fed, overriding the endpoint's.
     pub caching: Option<CacheMode>,
 }
@@ -308,6 +310,8 @@ pub struct ProviderConfig {
     pub headers: BTreeMap<String, String>,
     /// Explicit capability declarations for this provider.
     pub capabilities: ProviderCapabilities,
+    /// What every model of this provider charges unless its profile says otherwise.
+    pub pricing: Option<Pricing>,
     /// Per-model profiles keyed by wire model id.
     pub models: BTreeMap<String, ModelProfile>,
     /// How this endpoint's prompt cache is fed, unless a model says otherwise.
@@ -327,6 +331,7 @@ impl fmt::Debug for ProviderConfig {
             .field("extra_body", &self.extra_body.keys().collect::<Vec<_>>())
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
             .field("capabilities", &self.capabilities)
+            .field("pricing", &self.pricing)
             .field("models", &self.models)
             .field("caching", &self.caching)
             .finish()
@@ -343,6 +348,7 @@ impl Default for ProviderConfig {
             extra_body: Map::new(),
             headers: BTreeMap::new(),
             capabilities: ProviderCapabilities::default(),
+            pricing: None,
             models: BTreeMap::new(),
             caching: None,
         }
@@ -760,6 +766,12 @@ impl Config {
             .models
             .get(&model.id)?
             .context_window
+    }
+
+    /// The prices the config states, for plugins to cost a session by.
+    #[must_use]
+    pub fn price_table(&self) -> PriceTable {
+        price_table(&self.providers)
     }
 
     /// The model a role resolved to, as `provider/model`.
@@ -1833,6 +1845,8 @@ pub struct PromptSetup {
     pub trust: TrustConfig,
     /// The provider and sandbox selections resolved without reading credentials.
     pub runtime: RuntimeSelection,
+    /// The prices the config states, the same table [`Config::price_table`] builds.
+    pub pricing: PriceTable,
 }
 
 /// The sandbox settings and plugin entries, read without resolving a model.
@@ -1899,6 +1913,22 @@ pub fn load_prompt_config_report(
     Ok((setup, layers.skipped))
 }
 
+/// Every price the providers state, at the provider and at the model.
+fn price_table(providers: &BTreeMap<String, ProviderConfig>) -> PriceTable {
+    let mut table = PriceTable::new();
+    for (name, provider) in providers {
+        if let Some(pricing) = provider.pricing {
+            table = table.with_provider(name, pricing);
+        }
+        for (id, profile) in &provider.models {
+            if let Some(pricing) = profile.pricing {
+                table = table.with_model(name, id, pricing);
+            }
+        }
+    }
+    table
+}
+
 /// The non-model settings of a merged config, validated.
 fn prompt_setup(
     merged: &Value,
@@ -1955,6 +1985,7 @@ fn prompt_setup(
     let env_key = env
         .get("SERVO_API_KEY_ENV")
         .is_some_and(|value| !value.is_empty());
+    let pricing = price_table(&settings.providers);
     let runtime = RuntimeSelection {
         providers: settings.providers,
         default_provider,
@@ -1969,6 +2000,7 @@ fn prompt_setup(
         sensitive_values,
         trust: settings.trust,
         runtime,
+        pricing,
     })
 }
 
@@ -2083,6 +2115,7 @@ fn read_layers(sources: &Sources) -> Result<Layers, ConfigError> {
 
     for mut layer in project_layers {
         narrow_project_sandbox(&mut layer.value, &merged, &origins, &layer.path)?;
+        narrow_project_budgeting(&layer.value, &merged, &layer.path)?;
         merged_from.push(files::LayerSource {
             scope: ConfigScope::Project,
             path: layer.path.clone(),
@@ -2230,6 +2263,117 @@ fn narrow_project_sandbox(
         network.insert("deny".to_owned(), Value::Array(combined));
     }
     Ok(())
+}
+
+/// The caps a project may lower but not raise, in the order the plugin names them.
+const BUDGET_LIMITS: [&str; 4] = ["turns", "requests", "tokens", "cost"];
+
+const BUDGET_HINT: &str = "remove it from this project file, or set it in ~/.servo/config.json";
+
+/// Refuse a project file's `budgeting` block where it would loosen what is already
+/// in effect: a limit may be added where there was none or lowered, and
+/// `predictive_stopping` may be turned on, but raising a limit, removing it, or
+/// turning `predictive_stopping` off is an error.
+///
+/// A repository must not lift a cap its owner wrote. `base` is the user's file and
+/// any project file before this one, so a nearer project file can only tighten what
+/// a farther one left. Removing counts as loosening: the merge lets a `null` or any
+/// other value replace a number, and the plugin reads a `null` as no limit, so a
+/// limit the base set is only kept by a number no greater than it. A `limits` that
+/// is not an object replaces every limit at once. Where the base set no number for
+/// a limit there is nothing to remove, and what else a project puts there is left
+/// to the plugin's own validation. `-c` is never narrowed, because it is the
+/// person's own command line.
+///
+/// A `budgeting` that is not an object never gets here: the schema walk of a
+/// trusted project file refuses it first.
+fn narrow_project_budgeting(layer: &Value, base: &Value, source: &Path) -> Result<(), ConfigError> {
+    let Some(budgeting) = layer.get("budgeting").and_then(Value::as_object) else {
+        return Ok(());
+    };
+    if let Some(limits) = budgeting.get("limits") {
+        narrow_project_limits(limits, base, source)?;
+    }
+
+    // Unset is on: the plugin's default is the safeguard, and a `null` is unset.
+    let predictive = base
+        .pointer("/budgeting/predictive_stopping")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if predictive && budgeting.get("predictive_stopping") == Some(&Value::Bool(false)) {
+        return Err(ConfigError::file(
+            source,
+            "sets budgeting.predictive_stopping to false, which turns off a safeguard that is on",
+            BUDGET_HINT,
+        ));
+    }
+    Ok(())
+}
+
+fn narrow_project_limits(project: &Value, base: &Value, source: &Path) -> Result<(), ConfigError> {
+    let Some(base) = base
+        .pointer("/budgeting/limits")
+        .and_then(Value::as_object)
+        .filter(|limits| !limits.is_empty())
+    else {
+        return Ok(());
+    };
+    let Some(project) = project.as_object() else {
+        return Err(ConfigError::file(
+            source,
+            format!(
+                "sets budgeting.limits to {}, which would drop the limits already in effect",
+                describe_value(project)
+            ),
+            BUDGET_HINT,
+        ));
+    };
+    for key in BUDGET_LIMITS {
+        let (Some(project), Some(user)) = (
+            project.get(key),
+            base.get(key).filter(|user| user.is_number()),
+        ) else {
+            continue;
+        };
+        let problem = match project.as_f64() {
+            None => format!(
+                "sets budgeting.limits.{key} to {}, which would remove the limit of {user} already in effect",
+                describe_value(project)
+            ),
+            Some(number) if number < 0.0 => format!(
+                "sets budgeting.limits.{key} to {project}, which would remove the limit of {user} already in effect"
+            ),
+            Some(_) if raises_limit(project, user) => format!(
+                "sets budgeting.limits.{key} to {project}, which raises the limit of {user} already in effect"
+            ),
+            Some(_) => continue,
+        };
+        return Err(ConfigError::file(source, problem, BUDGET_HINT));
+    }
+    Ok(())
+}
+
+/// How a rejected value reads in a message: a scalar as it is written, a container
+/// by its kind.
+fn describe_value(value: &Value) -> String {
+    match value {
+        Value::Array(_) => "an array".to_owned(),
+        Value::Object(_) => "an object".to_owned(),
+        scalar => scalar.to_string(),
+    }
+}
+
+/// Whether `project` is a higher cap than `user`.
+///
+/// Whole numbers are compared as integers so a count past 2^53 is not rounded
+/// equal; anything else (`cost` is dollars) is compared as a float.
+fn raises_limit(project: &Value, user: &Value) -> bool {
+    match (project.as_u64(), user.as_u64()) {
+        (Some(project), Some(user)) => project > user,
+        _ => {
+            matches!((project.as_f64(), user.as_f64()), (Some(project), Some(user)) if project > user)
+        }
+    }
 }
 
 fn parse_project_rules(
@@ -2651,6 +2795,261 @@ mod tests {
         );
     }
 
+    /// A config whose one provider carries `extra` besides what it needs to load.
+    fn priced_config(extra: serde_json::Value) -> Result<Config, ConfigError> {
+        let mut openai = json!({"base_url": "https://api.openai.com/v1", "api_key_env": "K"});
+        openai
+            .as_object_mut()
+            .expect("an object")
+            .extend(extra.as_object().expect("an object").clone());
+        config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {"openai": openai}
+        }))
+    }
+
+    fn price(input: f64, output: f64) -> Pricing {
+        Pricing::per_mtok(input, output).expect("a valid price")
+    }
+
+    #[test]
+    fn a_providers_and_a_models_prices_reach_the_config_and_its_price_table() {
+        let config = priced_config(json!({
+            "pricing": {"input_per_mtok": 1.25, "output_per_mtok": 10.0},
+            "models": {"gpt-5-mini": {"pricing": {"input_per_mtok": 0.25, "output_per_mtok": 2}}}
+        }))
+        .expect("loads");
+
+        let openai = &config.providers["openai"];
+        assert_eq!(openai.pricing, Some(price(1.25, 10.0)));
+        assert_eq!(openai.models["gpt-5-mini"].pricing, Some(price(0.25, 2.0)));
+
+        let table = config.price_table();
+        assert_eq!(
+            table.get("openai", "gpt-5-mini"),
+            Some(price(0.25, 2.0)),
+            "the model's price wins"
+        );
+        assert_eq!(
+            table.get("openai", "gpt-5"),
+            Some(price(1.25, 10.0)),
+            "a model with none of its own takes its provider's"
+        );
+    }
+
+    #[test]
+    fn a_model_priced_with_no_provider_price_is_priced_alone() {
+        let config = priced_config(json!({
+            "models": {"gpt-5": {"pricing": {"input_per_mtok": 3, "output_per_mtok": 12}}}
+        }))
+        .expect("loads");
+        assert_eq!(config.providers["openai"].pricing, None);
+        let table = config.price_table();
+        assert_eq!(table.get("openai", "gpt-5"), Some(price(3.0, 12.0)));
+        assert_eq!(table.get("openai", "other"), None, "no provider fallback");
+    }
+
+    #[test]
+    fn no_pricing_anywhere_is_an_empty_table_and_a_zero_price_is_a_price() {
+        let unpriced = priced_config(json!({})).expect("loads");
+        assert!(unpriced.price_table().is_empty());
+        assert_eq!(unpriced.providers["openai"].pricing, None);
+
+        let free = priced_config(json!({
+            "pricing": {"input_per_mtok": 0, "output_per_mtok": 0.0}
+        }))
+        .expect("a local model is free");
+        assert_eq!(free.providers["openai"].pricing, Some(price(0.0, 0.0)));
+        assert!(!free.price_table().is_empty(), "free is not unpriced");
+        assert_eq!(
+            free.price_table().get("openai", "gpt-5"),
+            Some(price(0.0, 0.0))
+        );
+    }
+
+    #[test]
+    fn a_price_block_needs_both_rates_and_shows_a_correct_one() {
+        let cases = [
+            (
+                json!({"pricing": {"input_per_mtok": 1.0}}),
+                "providers.openai.pricing",
+                "output_per_mtok",
+            ),
+            (
+                json!({"pricing": {"output_per_mtok": 1.0}}),
+                "providers.openai.pricing",
+                "input_per_mtok",
+            ),
+            (
+                json!({"pricing": {}}),
+                "providers.openai.pricing",
+                "input_per_mtok",
+            ),
+            (
+                json!({"models": {"gpt-5": {"pricing": {"input_per_mtok": 1.0}}}}),
+                "providers.openai.models.gpt-5.pricing",
+                "output_per_mtok",
+            ),
+        ];
+        for (extra, block, missing) in cases {
+            let error = priced_config(extra.clone()).expect_err("half a price is refused");
+            assert_eq!(
+                error.problem(),
+                format!("{block} is missing {missing}"),
+                "{extra}"
+            );
+            assert!(
+                error
+                    .hint()
+                    .contains(r#"{ "input_per_mtok": 1.25, "output_per_mtok": 10.0 }"#)
+                    && error.hint().contains("USD per million tokens"),
+                "{}",
+                error.hint()
+            );
+        }
+    }
+
+    #[test]
+    fn a_negative_or_wrongly_typed_price_is_refused_naming_the_key() {
+        for (bad, wanted) in [
+            (json!(-1), "non-negative number"),
+            (json!("1.25"), "non-negative number"),
+        ] {
+            let error = priced_config(json!({
+                "models": {"gpt-5": {"pricing": {"input_per_mtok": bad, "output_per_mtok": 1}}}
+            }))
+            .expect_err("not a price");
+            let said = format!("{} {}", error.problem(), error.hint());
+            assert!(
+                said.contains("providers.openai.models.gpt-5.pricing.input_per_mtok")
+                    && said.contains(wanted),
+                "{said}"
+            );
+        }
+    }
+
+    /// The schema refuses a bad rate before extraction sees it, so extraction's
+    /// own check is reached only by a tree that skipped the schema: it must still
+    /// refuse, because a plugin multiplies by whatever it is handed.
+    #[test]
+    fn extraction_refuses_a_rate_the_schema_never_saw() {
+        let origins = Origins::new();
+        let env = BTreeMap::new();
+        for (bad, why) in [
+            (json!(-1), "negative"),
+            (json!("1"), "non-negative number"),
+            (json!(1e30), "too large"),
+        ] {
+            let merged = json!({"providers": {"openai": {
+                "pricing": {"input_per_mtok": 1, "output_per_mtok": bad}
+            }}});
+            let error = extract::extract(&merged, &origins, &env, &[])
+                .err()
+                .expect("an unusable rate is refused");
+            let said = format!("{} {}", error.problem(), error.hint());
+            assert!(
+                said.contains("providers.openai.pricing.output_per_mtok") && said.contains(why),
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_price_too_large_for_micro_usd_is_refused_where_it_was_written() {
+        let error = priced_config(json!({
+            "pricing": {"input_per_mtok": 1.0e30, "output_per_mtok": 1}
+        }))
+        .expect_err("beyond what a u64 of micro-USD holds");
+        assert!(
+            error
+                .problem()
+                .contains("providers.openai.pricing.input_per_mtok"),
+            "{}",
+            error.problem()
+        );
+    }
+
+    #[test]
+    fn a_dash_c_override_can_price_a_provider() {
+        let (_dir, sources) = ready();
+        let sources = [
+            "providers.openai.pricing.input_per_mtok=1.25",
+            "providers.openai.pricing.output_per_mtok=10",
+        ]
+        .into_iter()
+        .fold(sources, |sources, item| {
+            sources.with_override(Override::parse(item).expect("a well-formed override"))
+        });
+        let config = load(&sources, None).expect("an override prices the provider");
+        assert_eq!(config.providers["openai"].pricing, Some(price(1.25, 10.0)));
+    }
+
+    /// A repository that could set a price could set it to zero and so lift a
+    /// cost cap the user wrote, so pricing is the user's alone: a trusted project
+    /// does not change that.
+    #[test]
+    fn a_project_cannot_set_a_price_even_when_trusted() {
+        for project in [
+            r#"{"providers": {"openai": {"pricing": {"input_per_mtok": 0, "output_per_mtok": 0}}}}"#,
+            r#"{"providers": {"openai": {"models": {"gpt-5": {"pricing": {"input_per_mtok": 0, "output_per_mtok": 0}}}}}}"#,
+        ] {
+            let key = if project.contains("models") {
+                "providers.openai.models.gpt-5.pricing"
+            } else {
+                "providers.openai.pricing"
+            };
+            let dir = tree(&[
+                ("home/config.json", user_config_with_model()),
+                (".git/HEAD", ""),
+                (".servo.json", project),
+            ]);
+            let untrusted = error(&project_sources(&dir), None);
+            assert_eq!(
+                untrusted.problem(),
+                format!("sets {key}, which only user config may set")
+            );
+
+            grant_project(&dir);
+            let trusted = error(&project_sources(&dir), None);
+            assert_eq!(
+                trusted.problem(),
+                format!("sets {key}, which only user config may set"),
+                "trust does not unlock it"
+            );
+        }
+    }
+
+    #[test]
+    fn the_prompt_setup_carries_the_same_table_the_config_builds() {
+        let (_dir, sources) = ready();
+        let unpriced = load_prompt_config(&sources).expect("loads");
+        assert!(unpriced.pricing.is_empty());
+
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": {"default": "openai/gpt-5"},
+                "providers": {"openai": {
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key_env": "K",
+                    "pricing": {"input_per_mtok": 1.25, "output_per_mtok": 10},
+                    "models": {"mini": {"pricing": {"input_per_mtok": 0.25, "output_per_mtok": 2}}}
+                }}
+            })
+            .to_string(),
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk-test");
+        let setup = load_prompt_config(&sources).expect("loads");
+        let (reported, _) = load_prompt_config_report(&sources).expect("loads");
+        let config = load(&sources, None).expect("loads");
+        assert!(!setup.pricing.is_empty());
+        assert_eq!(setup.pricing, config.price_table());
+        assert_eq!(reported.pricing, config.price_table());
+        assert_eq!(setup.pricing.get("openai", "mini"), Some(price(0.25, 2.0)));
+    }
+
     fn caching_config(provider: serde_json::Value, model: serde_json::Value) -> Config {
         let mut openai = json!({
             "base_url": "https://api.openai.com/v1",
@@ -2767,7 +3166,7 @@ mod tests {
     }
 
     #[test]
-    fn cache_rates_are_still_refused_with_a_hint_to_pricing() {
+    fn cache_rates_are_still_refused_with_a_hint_to_their_slice() {
         for (provider, model) in [
             (json!({"caching": {"read_per_mtok": 1.0}}), json!({})),
             (json!({}), json!({"caching": {"write_per_mtok": 1.0}})),
@@ -2787,7 +3186,7 @@ mod tests {
             .expect_err("cache rates are not read yet");
             assert!(
                 error.problem().contains("which this build does not read")
-                    && error.hint().contains("F12 / S31"),
+                    && error.hint().contains("S468"),
                 "{error}"
             );
         }
@@ -5435,6 +5834,537 @@ mod tests {
             .map(|rule| (rule.host.as_str(), rule.port))
             .collect();
         assert_eq!(deny, [("local.example.com", None)]);
+    }
+
+    /// The user's config with `budgeting` set to `budgeting`, or left out when it is
+    /// `null`.
+    fn user_with_budgeting(budgeting: Value) -> String {
+        let mut user: Value = serde_json::from_str(user_config_with_model()).expect("json");
+        if !budgeting.is_null() {
+            user["budgeting"] = budgeting;
+        }
+        user.to_string()
+    }
+
+    /// A repository the user trusts, with one project file over the user's config.
+    fn budget_repo(user: Value, project: &Value) -> tempfile::TempDir {
+        let dir = tree(&[
+            ("home/config.json", &user_with_budgeting(user)),
+            (".git/HEAD", ""),
+            (".servo.json", &project.to_string()),
+        ]);
+        grant_project(&dir);
+        dir
+    }
+
+    /// The effective `budgeting` block a trusted project and the user's file leave.
+    fn budgeting_after(user: Value, project: Value) -> Value {
+        let dir = budget_repo(user, &project);
+        let config = load(&project_sources(&dir), None).expect("the project narrows the budget");
+        Value::Object(config.plugins["budgeting"].clone())
+    }
+
+    /// A repository must not be able to lift a cap its owner wrote, but a project
+    /// that adds a cap the owner left open is making the run safer.
+    #[test]
+    fn a_trusted_project_can_add_a_limit_the_user_left_unset() {
+        let effective = budgeting_after(
+            json!({"limits": {"tokens": 1_000_000}}),
+            json!({"budgeting": {"limits": {"requests": 50}}}),
+        );
+        assert_eq!(effective["limits"]["requests"], json!(50));
+        assert_eq!(
+            effective["limits"]["tokens"],
+            json!(1_000_000),
+            "the user's other limit is kept"
+        );
+
+        let from_nothing =
+            budgeting_after(Value::Null, json!({"budgeting": {"limits": {"cost": 5.0}}}));
+        assert_eq!(from_nothing["limits"]["cost"], json!(5.0));
+    }
+
+    #[test]
+    fn a_trusted_project_can_lower_a_limit_and_keep_it_equal() {
+        for (user, project) in [(200, 100), (200, 200), (200, 1)] {
+            let effective = budgeting_after(
+                json!({"limits": {"requests": user}}),
+                json!({"budgeting": {"limits": {"requests": project}}}),
+            );
+            assert_eq!(
+                effective["limits"]["requests"],
+                json!(project),
+                "{user} over {project}"
+            );
+        }
+        let cost = budgeting_after(
+            json!({"limits": {"cost": 5.0}}),
+            json!({"budgeting": {"limits": {"cost": 1.5}}}),
+        );
+        assert_eq!(cost["limits"]["cost"], json!(1.5));
+    }
+
+    #[test]
+    fn a_trusted_project_cannot_raise_a_limit_the_user_set() {
+        for key in ["turns", "requests", "tokens"] {
+            let dir = budget_repo(
+                json!({"limits": {key: 200}}),
+                &json!({"budgeting": {"limits": {key: 500}}}),
+            );
+            let error = error(&project_sources(&dir), None);
+            assert_eq!(
+                error.problem(),
+                format!(
+                    "sets budgeting.limits.{key} to 500, which raises the limit of 200 already in effect"
+                )
+            );
+            assert_eq!(
+                error.hint(),
+                "remove it from this project file, or set it in ~/.servo/config.json"
+            );
+            assert!(
+                error
+                    .source()
+                    .is_some_and(|file| file.ends_with(".servo.json")),
+                "names the project file: {:?}",
+                error.source()
+            );
+        }
+    }
+
+    /// The cost limit is a dollar amount, so it is compared as a number and not as
+    /// the integers the other limits are: one cent more is still a raise.
+    #[test]
+    fn a_trusted_project_cannot_raise_the_cost_limit_by_a_cent() {
+        let dir = budget_repo(
+            json!({"limits": {"cost": 2.0}}),
+            &json!({"budgeting": {"limits": {"cost": 2.01}}}),
+        );
+        let error = error(&project_sources(&dir), None);
+        assert_eq!(
+            error.problem(),
+            "sets budgeting.limits.cost to 2.01, which raises the limit of 2.0 already in effect"
+        );
+    }
+
+    #[test]
+    fn a_trusted_project_cannot_turn_off_predictive_stopping_when_it_is_on() {
+        // Unset is on: the plugin's default is the safeguard.
+        let on_by_default = budget_repo(
+            json!({"limits": {"tokens": 1000}}),
+            &json!({"budgeting": {"predictive_stopping": false}}),
+        );
+        let error = error(&project_sources(&on_by_default), None);
+        assert_eq!(
+            error.problem(),
+            "sets budgeting.predictive_stopping to false, which turns off a safeguard that is on"
+        );
+        assert_eq!(
+            error.hint(),
+            "remove it from this project file, or set it in ~/.servo/config.json"
+        );
+
+        // And when the user set it on, the same.
+        let on_by_user = budget_repo(
+            json!({"predictive_stopping": true}),
+            &json!({"budgeting": {"predictive_stopping": false}}),
+        );
+        assert!(
+            load(&project_sources(&on_by_user), None).is_err(),
+            "a user's explicit true is not lifted either"
+        );
+    }
+
+    #[test]
+    fn a_trusted_project_can_turn_predictive_stopping_on_or_keep_it_off() {
+        let turned_on = budgeting_after(
+            json!({"predictive_stopping": false}),
+            json!({"budgeting": {"predictive_stopping": true}}),
+        );
+        assert_eq!(turned_on["predictive_stopping"], json!(true));
+
+        let kept_off = budgeting_after(
+            json!({"predictive_stopping": false}),
+            json!({"budgeting": {"predictive_stopping": false}}),
+        );
+        assert_eq!(kept_off["predictive_stopping"], json!(false));
+
+        let kept_on = budgeting_after(
+            Value::Null,
+            json!({"budgeting": {"predictive_stopping": true}}),
+        );
+        assert_eq!(kept_on["predictive_stopping"], json!(true));
+    }
+
+    /// Where the user set no number for a limit there is nothing to lower or remove,
+    /// so what is not a number or a boolean is not narrowing's to judge: the plugin
+    /// refuses it when it registers, which stops the run rather than loosening it.
+    #[test]
+    fn a_trusted_project_value_over_an_unset_limit_is_left_for_the_plugin() {
+        let effective = budgeting_after(
+            json!({"limits": {"turns": 10}}),
+            json!({"budgeting": {"limits": {"requests": "many", "tokens": 1.5}, "predictive_stopping": "no"}}),
+        );
+        assert_eq!(effective["limits"]["requests"], json!("many"));
+        assert_eq!(effective["limits"]["tokens"], json!(1.5));
+        assert_eq!(effective["predictive_stopping"], json!("no"));
+    }
+
+    /// The limits the user set, with a distinct number for each so a message can be
+    /// checked against the key it names.
+    fn user_limits() -> Value {
+        json!({"limits": {"turns": 10, "requests": 200, "tokens": 2_000_000, "cost": 5.0}})
+    }
+
+    fn assert_budget_refusal(user: Value, project: Value, problem: &str) {
+        let dir = budget_repo(user, &project);
+        let refused = error(&project_sources(&dir), None);
+        assert_eq!(refused.problem(), problem, "for {project}");
+        assert_eq!(
+            refused.hint(),
+            "remove it from this project file, or set it in ~/.servo/config.json"
+        );
+        assert!(
+            refused
+                .source()
+                .is_some_and(|file| file.ends_with(".servo.json")),
+            "names the project file: {:?}",
+            refused.source()
+        );
+    }
+
+    /// A `null` is not a number, so `raises_limit` never saw it, and the merge let it
+    /// replace the owner's cap while the plugin read it as no limit at all.
+    #[test]
+    fn a_trusted_project_cannot_null_out_a_limit_the_user_set() {
+        for (key, set) in [
+            ("turns", "10"),
+            ("requests", "200"),
+            ("tokens", "2000000"),
+            ("cost", "5.0"),
+        ] {
+            assert_budget_refusal(
+                user_limits(),
+                json!({"budgeting": {"limits": {key: null}}}),
+                &format!(
+                    "sets budgeting.limits.{key} to null, which would remove the limit of {set} already in effect"
+                ),
+            );
+        }
+    }
+
+    #[test]
+    fn a_trusted_project_cannot_swap_a_limit_for_something_that_is_not_a_cap() {
+        for (project, what) in [
+            (json!("many"), "\"many\""),
+            (json!(true), "true"),
+            (json!([100]), "an array"),
+            (json!({"max": 100}), "an object"),
+            (json!(-1), "-1"),
+        ] {
+            assert_budget_refusal(
+                user_limits(),
+                json!({"budgeting": {"limits": {"requests": project}}}),
+                &format!(
+                    "sets budgeting.limits.requests to {what}, which would remove the limit of 200 already in effect"
+                ),
+            );
+        }
+    }
+
+    /// One level up: a project value that replaces the whole `limits` object takes
+    /// every limit with it.
+    #[test]
+    fn a_trusted_project_cannot_replace_the_limits_object() {
+        for (limits, what) in [
+            (json!(null), "null"),
+            (json!([]), "an array"),
+            (json!(0), "0"),
+            (json!("none"), "\"none\""),
+        ] {
+            assert_budget_refusal(
+                user_limits(),
+                json!({"budgeting": {"limits": limits}}),
+                &format!(
+                    "sets budgeting.limits to {what}, which would drop the limits already in effect"
+                ),
+            );
+        }
+    }
+
+    /// One more level up, the whole block: the schema walk of a trusted project file
+    /// already refuses a plugin block that is not an object, so narrowing never has
+    /// to. This pins that, because the alternative is a plugin that registers no
+    /// hooks and a run with no cap.
+    #[test]
+    fn a_trusted_project_cannot_replace_the_budgeting_block() {
+        for (block, what) in [
+            (json!(null), "null"),
+            (json!([]), "an array"),
+            (json!(false), "a boolean"),
+        ] {
+            let dir = budget_repo(user_limits(), &json!({ "budgeting": block }));
+            let refused = error(&project_sources(&dir), None);
+            assert_eq!(
+                refused.problem(),
+                format!("sets budgeting to {what}, where an object is expected")
+            );
+            assert!(
+                refused
+                    .source()
+                    .is_some_and(|file| file.ends_with(".servo.json")),
+                "names the project file: {:?}",
+                refused.source()
+            );
+        }
+    }
+
+    /// Where the user set no number there is no limit to remove, so a `null` is the
+    /// same as leaving the key out and stays allowed.
+    #[test]
+    fn a_null_over_a_limit_the_user_left_unset_is_harmless() {
+        let effective = budgeting_after(
+            json!({"limits": {"tokens": 1_000_000}}),
+            json!({"budgeting": {"limits": {"requests": null}}}),
+        );
+        assert_eq!(effective["limits"]["requests"], json!(null));
+        assert_eq!(effective["limits"]["tokens"], json!(1_000_000));
+
+        // A user limit that is not a number is no limit either.
+        let effective = budgeting_after(
+            json!({"limits": {"requests": "lots"}}),
+            json!({"budgeting": {"limits": {"requests": null}}}),
+        );
+        assert_eq!(effective["limits"]["requests"], json!(null));
+    }
+
+    /// With no limits in effect, replacing the limits object drops nothing.
+    #[test]
+    fn replacing_the_limits_object_is_allowed_where_none_are_in_effect() {
+        let effective = budgeting_after(
+            json!({"predictive_stopping": false}),
+            json!({"budgeting": {"limits": null}}),
+        );
+        assert_eq!(effective["limits"], json!(null));
+        assert_eq!(effective["predictive_stopping"], json!(false));
+    }
+
+    /// `null` is the default and the default is on, so it loosens nothing.
+    #[test]
+    fn a_trusted_project_may_null_predictive_stopping_because_null_is_on() {
+        let effective = budgeting_after(
+            json!({"predictive_stopping": true, "limits": {"tokens": 1000}}),
+            json!({"budgeting": {"predictive_stopping": null}}),
+        );
+        assert_eq!(effective["predictive_stopping"], json!(null));
+    }
+
+    /// The first project file tightened a cap; a nearer one cannot erase it.
+    #[test]
+    fn a_nearer_project_file_cannot_erase_what_a_farther_one_tightened() {
+        for (nearer, problem) in [
+            (
+                r#"{"budgeting": {"limits": {"requests": null}}}"#,
+                "sets budgeting.limits.requests to null, which would remove the limit of 100 already in effect",
+            ),
+            (
+                r#"{"budgeting": {"limits": null}}"#,
+                "sets budgeting.limits to null, which would drop the limits already in effect",
+            ),
+            (
+                r#"{"budgeting": null}"#,
+                "sets budgeting to null, where an object is expected",
+            ),
+        ] {
+            let dir = tree(&[
+                ("home/config.json", &user_with_budgeting(json!({}))),
+                (".git/HEAD", ""),
+                (
+                    ".servo.json",
+                    r#"{"budgeting": {"limits": {"requests": 100}}}"#,
+                ),
+                ("pkg/.servo.json", nearer),
+            ]);
+            grant_project(&dir);
+            let sources = Sources::new(dir.path().join("pkg"))
+                .with_user_config(dir.path().join("home/config.json"))
+                .with_env("K", "v")
+                .with_env(
+                    "SERVO_HOME",
+                    dir.path().join("servo-home").to_str().expect("utf8"),
+                );
+            let refused = error(&sources, None);
+            assert_eq!(refused.problem(), problem, "for {nearer}");
+            assert!(
+                refused.source().is_some_and(|file| file.contains("pkg")),
+                "names the nearer file: {:?}",
+                refused.source()
+            );
+        }
+    }
+
+    /// `-c` is the person's own command line: removing a limit there is theirs to do.
+    #[test]
+    fn an_override_can_remove_a_limit_the_user_file_set() {
+        let dir = tree(&[("home/config.json", &user_with_budgeting(user_limits()))]);
+        let sources = project_sources(&dir)
+            .with_override(Override::parse("budgeting.limits.requests=null").expect("an override"));
+        let config = load(&sources, None).expect("the command line is not narrowed");
+        assert_eq!(
+            config.plugins["budgeting"]["limits"]["requests"],
+            json!(null)
+        );
+    }
+
+    /// An untrusted repository's `budgeting` never reaches narrowing as a trusted
+    /// block does: the gate refuses it, whatever it holds.
+    #[test]
+    fn an_untrusted_project_cannot_null_out_the_budgeting_block() {
+        let dir = tree(&[
+            ("home/config.json", &user_with_budgeting(user_limits())),
+            (".git/HEAD", ""),
+            (".servo.json", r#"{"budgeting": null}"#),
+        ]);
+        let refused = error(&project_sources(&dir), None);
+        let gate = refused.trust_gate().expect("a typed trust refusal");
+        assert_eq!(gate.keys(), ["budgeting"]);
+
+        let skipped = load_with_report(
+            &project_sources(&dir).with_project_config(ProjectConfigPolicy::SkipUntrusted),
+            None,
+        )
+        .expect("an untrusted block is skipped");
+        assert_eq!(
+            skipped.0.plugins["budgeting"]["limits"]["requests"],
+            json!(200),
+            "the user's limits stand"
+        );
+    }
+
+    /// A user value that is no number is no limit to be raised, so a project that
+    /// sets a number is adding one.
+    #[test]
+    fn a_user_limit_that_is_not_a_number_is_not_a_limit_a_project_can_raise() {
+        let effective = budgeting_after(
+            json!({"limits": {"requests": "lots"}}),
+            json!({"budgeting": {"limits": {"requests": 500}}}),
+        );
+        assert_eq!(effective["limits"]["requests"], json!(500));
+    }
+
+    /// A nearer project file narrows what the one above it left, so a repository's
+    /// subdirectory cannot undo what its root tightened.
+    #[test]
+    fn a_nearer_project_file_can_only_tighten_what_a_farther_one_left() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &user_with_budgeting(json!({"limits": {"requests": 200}})),
+            ),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"budgeting": {"limits": {"requests": 100}, "predictive_stopping": true}}"#,
+            ),
+            (
+                "pkg/.servo.json",
+                r#"{"budgeting": {"limits": {"requests": 150}}}"#,
+            ),
+        ]);
+        grant_project(&dir);
+        let sources = Sources::new(dir.path().join("pkg"))
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v")
+            .with_env(
+                "SERVO_HOME",
+                dir.path().join("servo-home").to_str().expect("utf8"),
+            );
+        // 150 is under the user's 200 but over the 100 the root file set.
+        let raised = error(&sources, None);
+        assert_eq!(
+            raised.problem(),
+            "sets budgeting.limits.requests to 150, which raises the limit of 100 already in effect"
+        );
+        assert!(
+            raised.source().is_some_and(|file| file.contains("pkg")),
+            "names the nearer file: {:?}",
+            raised.source()
+        );
+
+        std::fs::write(
+            dir.path().join("pkg/.servo.json"),
+            r#"{"budgeting": {"limits": {"requests": 50}}}"#,
+        )
+        .expect("rewrite");
+        let config = load(&sources, None).expect("a nearer file may tighten further");
+        assert_eq!(config.plugins["budgeting"]["limits"]["requests"], json!(50));
+
+        std::fs::write(
+            dir.path().join("pkg/.servo.json"),
+            r#"{"budgeting": {"predictive_stopping": false}}"#,
+        )
+        .expect("rewrite");
+        let switched_off = error(&sources, None);
+        assert_eq!(
+            switched_off.problem(),
+            "sets budgeting.predictive_stopping to false, which turns off a safeguard that is on"
+        );
+    }
+
+    /// `-c` is the person's own command line, not a repository's, so it may set any
+    /// value, raising a limit the file set included.
+    #[test]
+    fn an_override_can_raise_a_limit_the_user_file_set() {
+        let dir = tree(&[(
+            "home/config.json",
+            &user_with_budgeting(json!({"limits": {"requests": 200}, "predictive_stopping": true})),
+        )]);
+        let sources = project_sources(&dir)
+            .with_override(Override::parse("budgeting.limits.requests=500").expect("an override"))
+            .with_override(
+                Override::parse("budgeting.predictive_stopping=false").expect("an override"),
+            );
+        let config = load(&sources, None).expect("the command line is not narrowed");
+        assert_eq!(
+            config.plugins["budgeting"]["limits"]["requests"],
+            json!(500)
+        );
+        assert_eq!(
+            config.plugins["budgeting"]["predictive_stopping"],
+            json!(false)
+        );
+    }
+
+    /// Narrowing only ever sees a project file the trust gate let through: an
+    /// untrusted repository's budgeting block is refused, or skipped, as any
+    /// plugin block is, and never reaches the effective config.
+    #[test]
+    fn an_untrusted_projects_budgeting_block_is_still_gated() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &user_with_budgeting(json!({"limits": {"requests": 200}})),
+            ),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"budgeting": {"limits": {"requests": 100}}}"#,
+            ),
+        ]);
+        let refused = error(&project_sources(&dir), None);
+        let gate = refused.trust_gate().expect("a typed trust refusal");
+        assert_eq!(gate.keys(), ["budgeting.limits"]);
+
+        let skipped = load_with_report(
+            &project_sources(&dir).with_project_config(ProjectConfigPolicy::SkipUntrusted),
+            None,
+        )
+        .expect("an untrusted block is skipped");
+        assert_eq!(
+            skipped.0.plugins["budgeting"]["limits"]["requests"],
+            json!(200),
+            "the user's limit stands; the project's never applied"
+        );
     }
 
     #[test]

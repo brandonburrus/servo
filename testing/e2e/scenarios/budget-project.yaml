@@ -1,0 +1,65 @@
+# A repository may tighten a budget its owner set, never loosen one. The user's
+# own config allows five requests and every action below runs in the same
+# project, which the second action's `trust grant` makes trusted.
+#
+#   1. Before a grant, the project's budgeting block is not applied: the run is
+#      refused at the trust check, names the block, and asks the model nothing.
+#   2. The grant.
+#   3. The trusted project lowers the limit to two, which holds: a model that
+#      keeps calling tools is stopped at the second request and the run exits 4.
+#   4. The project raises it to nine, which is refused as a config error (exit 2)
+#      naming the file and what to do, before any request goes out.
+#
+# The limits come from files here, not `-c`, because a `-c` override is the
+# person's own command line and is not narrowed.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "echo first"
+          description: "First look"
+  - assert:
+      last_tool_result: "first"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo second"
+          description: "Second look"
+  # A third reply would let the loop go on; the project's limit must refuse the
+  # request before it is sent, so this one is never read.
+  - text: "never asked"
+actions:
+  - run: ["run", "--json", "keep looking around"]
+    write:
+      .servo/config.json: '{"budgeting": {"limits": {"requests": 5}}}'
+      .servo.json: '{"budgeting": {"limits": {"requests": 2}}}'
+  - run: ["trust", "grant"]
+  - run: ["run", "--json", "keep looking around"]
+  - run: ["run", "--json", "keep looking around"]
+    write:
+      .servo.json: '{"budgeting": {"limits": {"requests": 9}}}'
+expect:
+  requests: 2
+  processes:
+    - exit: 2
+      stderr_contains:
+        - "is not trusted"
+        - "budgeting"
+        - "servo trust grant"
+    - exit: 0
+    - exit: 4
+      stdout_contains:
+        - '"stopped_by":{"plugin":"budgeting","reason":"budget reached: 2 of 2 requests"}'
+      stderr_contains:
+        - "Error: budget reached: 2 of 2 requests"
+    - exit: 2
+      stderr_contains:
+        - ".servo.json sets budgeting.limits.requests to 9, which raises the limit of 5 already in effect"
+        - "remove it from this project file, or set it in ~/.servo/config.json"
+      stdout_absent:
+        - "session.created"
+  events:
+    - type: session.created
+    - type: turn.started
+    - type: turn.finished
+      reason: stopped
