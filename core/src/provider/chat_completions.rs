@@ -22,8 +22,8 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    BlobRef, CallId, ContentPart, FinishReason, Media, Message, ModelDelta, ModelRequest, ServedBy,
-    ToolCall, Usage, WireRequest,
+    ApiError, BlobRef, CallId, ContentPart, FinishReason, Media, Message, ModelDelta, ModelRequest,
+    ServedBy, ToolCall, Usage, WireRequest,
 };
 use servo_agent_sdk::{Error, Provider, Result};
 use tokio_util::sync::CancellationToken;
@@ -293,7 +293,7 @@ impl Provider for ChatCompletions {
             response = request.send() => response.map_err(transport)?,
         };
         let status = response.status();
-        let retry_after_ms = retry_after_ms(response.headers());
+        let retry_after_ms = retry_after_ms(response.headers(), jiff::Timestamp::now());
         if !status.is_success() {
             let body = read_body(response, &cancel).await?;
             // A status alone does not say which URL earned it, and a 404 is
@@ -310,7 +310,7 @@ impl Provider for ChatCompletions {
                     detail => format!("{url}: {detail}"),
                 },
                 retry_after_ms,
-                api_error: None,
+                api_error: api_error_of(&sanitized),
             });
         }
         if !stream {
@@ -806,16 +806,91 @@ fn transport(error: reqwest::Error) -> Error {
     }
 }
 
-/// `Retry-After` in milliseconds, when it is the whole-seconds form. The
-/// HTTP-date form is rare enough that pacing it by backoff is a better answer
-/// than parsing a date here.
-fn retry_after_ms(headers: &HeaderMap) -> Option<u64> {
-    let value = headers.get(RETRY_AFTER)?.to_str().ok()?;
-    value
-        .trim()
-        .parse::<u64>()
-        .ok()
-        .map(|seconds| seconds.saturating_mul(1_000))
+/// How long the endpoint asked to wait, in milliseconds, measured at `now`.
+///
+/// Endpoints say it three ways, and the most precise wins: `retry-after-ms`
+/// (OpenAI and Azure send it, and rounding a 200 ms hint up to a second would
+/// only slow the retry), then `Retry-After` in whole seconds, then `Retry-After`
+/// as an HTTP date. The date is measured against `now`, which the caller passes
+/// in so a test names the clock instead of racing it; one already past is a wait
+/// of zero, not a refusal to wait. A header that is not a wait at all, or a
+/// negative one, is skipped, and with nothing left the backoff paces the retry.
+/// Only the IMF-fixdate form of the date is read: it is the one HTTP requires
+/// servers to send, and jiff reads neither obsolete form for free.
+///
+/// A value too large for the arithmetic saturates rather than wraps. The retry
+/// wrapper clamps whatever this says to its own ceiling, so a hostile or broken
+/// hint costs one maximum wait and no more.
+fn retry_after_ms(headers: &HeaderMap, now: jiff::Timestamp) -> Option<u64> {
+    let text = |name: &str| headers.get(name)?.to_str().ok().map(str::trim);
+    text(RETRY_AFTER_MS)
+        .and_then(milliseconds)
+        .or_else(|| text(RETRY_AFTER.as_str()).and_then(|value| seconds_or_date(value, now)))
+}
+
+/// The header OpenAI-compatible endpoints use for a wait finer than a second.
+const RETRY_AFTER_MS: &str = "retry-after-ms";
+
+/// A count of milliseconds written as digits with an optional fraction, rounded
+/// up. Floats are not involved: `1e3`, `inf`, a sign, and `.5` are not waits.
+fn milliseconds(value: &str) -> Option<u64> {
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    if whole.is_empty()
+        || !digits(whole)
+        || !digits(fraction)
+        || (fraction.is_empty() && value.contains('.'))
+    {
+        return None;
+    }
+    // Digits that overflow a `u64` are a number too big to wait, not a bad one.
+    let whole = whole.parse::<u64>().unwrap_or(u64::MAX);
+    let rounds_up = fraction.bytes().any(|byte| byte != b'0');
+    Some(whole.saturating_add(u64::from(rounds_up)))
+}
+
+/// `Retry-After` as whole seconds, else as an HTTP date measured at `now`.
+fn seconds_or_date(value: &str, now: jiff::Timestamp) -> Option<u64> {
+    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
+        let seconds = value.parse::<u64>().unwrap_or(u64::MAX);
+        return Some(seconds.saturating_mul(1_000));
+    }
+    let date = jiff::fmt::rfc2822::DateTimeParser::new()
+        .parse_timestamp(value)
+        .ok()?;
+    let wait = date.duration_since(now).as_millis();
+    Some(u64::try_from(wait.max(0)).unwrap_or(u64::MAX))
+}
+
+/// What an endpoint's error body said about itself, read from the body after the
+/// key has been scrubbed out of it.
+///
+/// The envelope is `{"error": {"type", "code", "param", "message"}}`. Reading is
+/// tolerant because endpoints are not uniform: `code` is a string at OpenAI and a
+/// number at others, and a gateway's error page is not JSON at all. Anything
+/// that is not that shape, or says none of the three fields, is `None` and the
+/// failure keeps only its message, as it always did.
+///
+/// The message is never read for a code. Two phrases that mean "too long" or "no
+/// quota" are not a contract, and a wrong guess here would stop a retry that
+/// should have happened.
+fn api_error_of(body: &str) -> Option<Box<ApiError>> {
+    let value: Value = serde_json::from_str(body).ok()?;
+    let error = value.get("error")?.as_object()?;
+    let field = |name: &str| match error.get(name)? {
+        Value::String(text) if !text.is_empty() => Some(text.clone()),
+        Value::Number(number) if name == "code" => Some(number.to_string()),
+        _ => None,
+    };
+    let (kind, code, param) = (field("type"), field("code"), field("param"));
+    if kind.is_none() && code.is_none() && param.is_none() {
+        return None;
+    }
+    let mut api_error = ApiError::default();
+    api_error.kind = kind;
+    api_error.code = code;
+    api_error.param = param;
+    Some(Box::new(api_error))
 }
 
 /// Remove the resolved key and credential patterns from text an endpoint sent
@@ -2073,19 +2148,134 @@ mod tests {
         ));
     }
 
+    /// A fixed reading of the clock, so a date's wait is a number a test can name.
+    fn now() -> jiff::Timestamp {
+        "2015-10-21T07:28:00Z".parse().expect("a timestamp")
+    }
+
+    fn waits(headers: &[(&str, &str)]) -> Option<u64> {
+        let mut map = HeaderMap::new();
+        for (name, value) in headers {
+            map.insert(
+                HeaderName::from_bytes(name.as_bytes()).expect("a header name"),
+                value.parse().expect("a header value"),
+            );
+        }
+        retry_after_ms(&map, now())
+    }
+
     #[test]
     fn a_retry_after_in_seconds_is_carried_in_milliseconds() {
+        assert_eq!(waits(&[("retry-after", "2")]), Some(2_000));
+        assert_eq!(waits(&[("retry-after", " 7 ")]), Some(7_000));
+        assert_eq!(waits(&[]), None);
+    }
+
+    #[test]
+    fn retry_after_ms_is_read_in_milliseconds_and_a_decimal_rounds_up() {
+        assert_eq!(waits(&[("retry-after-ms", "1500")]), Some(1_500));
+        assert_eq!(waits(&[("retry-after-ms", "0")]), Some(0));
+        assert_eq!(waits(&[("retry-after-ms", "1500.2")]), Some(1_501));
+        assert_eq!(waits(&[("retry-after-ms", "1500.0")]), Some(1_500));
+    }
+
+    #[test]
+    fn retry_after_ms_wins_over_the_seconds_form_which_wins_over_a_date() {
+        let date = "Wed, 21 Oct 2015 07:28:30 GMT";
+        assert_eq!(
+            waits(&[
+                ("retry-after-ms", "250"),
+                ("retry-after", "9"),
+                ("x-unrelated", "1")
+            ]),
+            Some(250)
+        );
+        assert_eq!(waits(&[("retry-after", "9")]), Some(9_000));
+        assert_eq!(waits(&[("retry-after", date)]), Some(30_000));
+        assert_eq!(
+            waits(&[("retry-after-ms", "250"), ("retry-after", date)]),
+            Some(250)
+        );
+    }
+
+    #[test]
+    fn a_retry_after_date_is_measured_against_the_clock() {
+        assert_eq!(
+            waits(&[("retry-after", "Wed, 21 Oct 2015 07:28:30 GMT")]),
+            Some(30_000)
+        );
+        // The clock has milliseconds and the date does not: the wait is the gap.
         let mut headers = HeaderMap::new();
-        headers.insert(RETRY_AFTER, "2".parse().expect("a header value"));
-        assert_eq!(retry_after_ms(&headers), Some(2_000));
         headers.insert(
             RETRY_AFTER,
-            "Wed, 21 Oct 2015 07:28:00 GMT"
+            "Wed, 21 Oct 2015 07:28:30 GMT"
                 .parse()
                 .expect("a header value"),
         );
-        assert_eq!(retry_after_ms(&headers), None);
-        assert_eq!(retry_after_ms(&HeaderMap::new()), None);
+        let later: jiff::Timestamp = "2015-10-21T07:28:00.250Z".parse().expect("a timestamp");
+        assert_eq!(retry_after_ms(&headers, later), Some(29_750));
+    }
+
+    #[test]
+    fn a_retry_after_date_already_past_is_a_wait_of_zero() {
+        assert_eq!(
+            waits(&[("retry-after", "Wed, 21 Oct 2015 07:27:00 GMT")]),
+            Some(0)
+        );
+        assert_eq!(
+            waits(&[("retry-after", "Wed, 21 Oct 2015 07:28:00 GMT")]),
+            Some(0),
+            "a date that is now"
+        );
+    }
+
+    #[test]
+    fn a_retry_after_that_is_not_a_wait_leaves_the_pacing_to_the_backoff() {
+        for garbage in [
+            "",
+            "soon",
+            "-5",
+            "2.5",
+            "1e3",
+            "+4",
+            "Wed, 32 Oct 2015 07:28:30 GMT",
+            "Tue, 21 Oct 2015 07:28:30 GMT",
+        ] {
+            assert_eq!(waits(&[("retry-after", garbage)]), None, "{garbage:?}");
+        }
+        for garbage in ["", "soon", "-5", "NaN", "inf", "1e3", ".5", "5."] {
+            assert_eq!(waits(&[("retry-after-ms", garbage)]), None, "{garbage:?}");
+        }
+    }
+
+    /// A malformed millisecond header is no answer, so the standard header after
+    /// it still gets to pace the retry.
+    #[test]
+    fn a_malformed_retry_after_ms_falls_through_to_retry_after() {
+        assert_eq!(
+            waits(&[("retry-after-ms", "soon"), ("retry-after", "3")]),
+            Some(3_000)
+        );
+    }
+
+    #[test]
+    fn a_huge_retry_after_saturates_instead_of_overflowing() {
+        assert_eq!(
+            waits(&[("retry-after", "18446744073709551615")]),
+            Some(u64::MAX)
+        );
+        assert_eq!(
+            waits(&[("retry-after", "99999999999999999999999999")]),
+            Some(u64::MAX)
+        );
+        assert_eq!(
+            waits(&[("retry-after-ms", "99999999999999999999999999.5")]),
+            Some(u64::MAX)
+        );
+        assert_eq!(
+            waits(&[("retry-after", "Thu, 30 Dec 9999 12:00:00 GMT")]),
+            Some(251_956_758_720_000)
+        );
     }
 
     /// One request to a real socket, with the request bytes captured.
@@ -2973,6 +3163,287 @@ mod tests {
             "{shown}"
         );
         server.await.expect("the server finishes");
+    }
+
+    fn envelope(body: &str) -> Option<(Option<String>, Option<String>, Option<String>)> {
+        api_error_of(body).map(|error| (error.kind, error.code, error.param))
+    }
+
+    fn strings(
+        kind: Option<&str>,
+        code: Option<&str>,
+        param: Option<&str>,
+    ) -> Option<(Option<String>, Option<String>, Option<String>)> {
+        Some((
+            kind.map(str::to_owned),
+            code.map(str::to_owned),
+            param.map(str::to_owned),
+        ))
+    }
+
+    #[test]
+    fn an_error_envelope_gives_its_type_code_and_param() {
+        assert_eq!(
+            envelope(
+                r#"{"error":{"message":"too long","type":"invalid_request_error","code":"context_length_exceeded","param":"messages"}}"#
+            ),
+            strings(
+                Some("invalid_request_error"),
+                Some("context_length_exceeded"),
+                Some("messages")
+            )
+        );
+    }
+
+    #[test]
+    fn a_numeric_code_is_kept_as_its_digits() {
+        assert_eq!(
+            envelope(r#"{"error":{"code":429,"type":"x"}}"#),
+            strings(Some("x"), Some("429"), None)
+        );
+    }
+
+    #[test]
+    fn a_field_the_envelope_leaves_out_is_none() {
+        assert_eq!(
+            envelope(r#"{"error":{"type":"server_error"}}"#),
+            strings(Some("server_error"), None, None)
+        );
+        assert_eq!(
+            envelope(r#"{"error":{"code":null,"param":"","type":7}}"#),
+            None,
+            "null, empty, and mistyped fields say nothing"
+        );
+        assert_eq!(
+            envelope(r#"{"error":{"message":"only words"}}"#),
+            None,
+            "an envelope with no field to read is no envelope"
+        );
+    }
+
+    /// A body that is not the envelope is still the endpoint's answer: it is the
+    /// message's job, and no part of it is guessed at.
+    #[test]
+    fn a_body_that_is_not_the_envelope_gives_nothing() {
+        for body in [
+            "",
+            "   ",
+            "not json",
+            "<html><body>502 Bad Gateway</body></html>",
+            "[]",
+            "null",
+            r#"{"error":"flat words"}"#,
+            r#"{"error":["a"]}"#,
+            r#"{"message":"no envelope"}"#,
+            r#"{"error":{"code":"x""#,
+        ] {
+            assert_eq!(envelope(body), None, "{body:?}");
+        }
+    }
+
+    /// The text of a message is never read for an over-limit or a quota: only the
+    /// structured fields say so.
+    #[test]
+    fn words_in_a_message_do_not_become_a_code() {
+        assert_eq!(
+            envelope(
+                r#"{"error":{"message":"maximum context length exceeded: insufficient_quota"}}"#
+            ),
+            None
+        );
+    }
+
+    /// One request per connection until the test ends, counted, for a retry that
+    /// must be seen stopping or not.
+    async fn serve_counted(
+        response: String,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicU32>) {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+        let address: SocketAddr = listener.local_addr().expect("has an address");
+        let seen = Arc::new(AtomicU32::new(0));
+        let counter = Arc::clone(&seen);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut request = Vec::new();
+                let mut chunk = [0_u8; 4_096];
+                loop {
+                    let Ok(read) = socket.read(&mut chunk).await else {
+                        break;
+                    };
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&chunk[..read]);
+                    if String::from_utf8_lossy(&request).contains("\r\n\r\n") {
+                        break;
+                    }
+                }
+                counter.fetch_add(1, Ordering::SeqCst);
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.flush().await;
+            }
+        });
+        (format!("http://{address}"), seen)
+    }
+
+    fn failing(status: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[tokio::test]
+    async fn a_status_failure_carries_what_the_error_envelope_said() {
+        let body = r#"{"error":{"message":"You exceeded your current quota","type":"insufficient_quota","code":"insufficient_quota","param":null}}"#;
+        let (base_url, server) = serve_once(failing("429 Too Many Requests", body)).await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+
+        let Error::Status {
+            status,
+            message,
+            api_error,
+            ..
+        } = &error
+        else {
+            panic!("a status error: {error:?}");
+        };
+        assert_eq!(*status, 429);
+        let api_error = api_error.as_deref().expect("the envelope was read");
+        assert_eq!(api_error.kind.as_deref(), Some("insufficient_quota"));
+        assert_eq!(api_error.code.as_deref(), Some("insufficient_quota"));
+        assert_eq!(api_error.param, None);
+        // The words are what they always were: the url, then the body as sent.
+        assert_eq!(*message, format!("{base_url}/chat/completions: {body}"));
+        assert!(error.is_quota());
+        assert!(!error.is_retryable());
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
+    async fn a_body_that_is_not_json_leaves_the_message_as_it_was_and_no_envelope() {
+        let (base_url, server) =
+            serve_once(failing("502 Bad Gateway", "<html>bad gateway</html>")).await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+
+        let Error::Status {
+            message, api_error, ..
+        } = &error
+        else {
+            panic!("a status error: {error:?}");
+        };
+        assert_eq!(*api_error, None);
+        assert_eq!(
+            *message,
+            format!("{base_url}/chat/completions: <html>bad gateway</html>")
+        );
+        assert!(error.is_retryable());
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
+    async fn a_key_echoed_into_the_code_is_redacted_before_it_is_read() {
+        let body = r#"{"error":{"message":"bad key","type":"sk-test","code":"sk-test","param":"sk-test"}}"#;
+        let (base_url, server) = serve_once(failing("401 Unauthorized", body)).await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+
+        let Error::Status { api_error, .. } = &error else {
+            panic!("a status error: {error:?}");
+        };
+        let api_error = api_error.as_deref().expect("the envelope was read");
+        for field in [&api_error.kind, &api_error.code, &api_error.param] {
+            let field = field.as_deref().expect("a field");
+            assert!(!field.contains("sk-test"), "{api_error:?}");
+            assert!(field.contains("[redacted]"), "{api_error:?}");
+        }
+        assert!(!format!("{error}").contains("sk-test"));
+        server.await.expect("the server finishes");
+    }
+
+    /// A permanent 429 must not spend the attempts a transient one gets, and the
+    /// failure the turn ends with is the endpoint's own words, logged as `quota`.
+    #[tokio::test]
+    async fn an_exhausted_quota_stops_the_real_retry_wrapper_after_one_request() {
+        use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
+        use std::sync::atomic::Ordering;
+
+        let body = r#"{"error":{"message":"You exceeded your current quota","code":"insufficient_quota"}}"#;
+        let (base_url, seen) = serve_counted(failing("429 Too Many Requests", body)).await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+
+        let outcome = attempt_with_retry(
+            &RetryPolicy::immediate(),
+            &CancellationToken::new(),
+            || {
+                let (provider, wire) = (&provider, wire.clone());
+                async move {
+                    provider
+                        .send(wire, CancellationToken::new())
+                        .await
+                        .map(|_| ())
+                }
+            },
+            |_| {},
+        )
+        .await;
+
+        let error = outcome.expect_err("the account has no quota left");
+        assert_eq!(seen.load(Ordering::SeqCst), 1, "no second request was made");
+        assert_eq!(error_kind(&error).as_str(), "quota");
+        assert!(
+            error
+                .to_string()
+                .contains("You exceeded your current quota"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_plain_rate_limit_still_spends_every_attempt() {
+        use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
+        use std::sync::atomic::Ordering;
+
+        let body = r#"{"error":{"message":"slow down","code":"rate_limit_exceeded"}}"#;
+        let (base_url, seen) = serve_counted(failing("429 Too Many Requests", body)).await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let policy = RetryPolicy {
+            max_attempts: 3,
+            ..RetryPolicy::immediate()
+        };
+
+        let outcome = attempt_with_retry(
+            &policy,
+            &CancellationToken::new(),
+            || {
+                let (provider, wire) = (&provider, wire.clone());
+                async move {
+                    provider
+                        .send(wire, CancellationToken::new())
+                        .await
+                        .map(|_| ())
+                }
+            },
+            |_| {},
+        )
+        .await;
+
+        let error = outcome.expect_err("every attempt was refused");
+        assert_eq!(seen.load(Ordering::SeqCst), 3);
+        assert_eq!(error_kind(&error).as_str(), "http_status");
     }
 
     #[tokio::test]

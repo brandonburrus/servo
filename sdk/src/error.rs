@@ -43,10 +43,10 @@ pub enum Error {
         message: String,
         /// The `Retry-After` the endpoint sent, in milliseconds.
         ///
-        /// A provider fills this in only when the response carries one in the
-        /// seconds form; the retry wrapper treats it as the earliest time worth
-        /// trying again, which is how a rate-limited endpoint paces its own
-        /// retries.
+        /// A provider fills this in when the response carries one, whether the
+        /// endpoint wrote it in milliseconds, in seconds, or as an HTTP date; the
+        /// retry wrapper treats it as the earliest time worth trying again, which
+        /// is how a rate-limited endpoint paces its own retries.
         retry_after_ms: Option<u64>,
         /// What the body's `error` object said, when it had one.
         ///

@@ -575,6 +575,11 @@ pub struct Session {
     /// The input tokens the last reply reported for its request. Not read back
     /// from the log on a resume: it is unknown until the first reply lands.
     last_input_tokens: Option<u64>,
+    /// Whether the endpoint's last answer refused a request for being longer
+    /// than the model's window. Set when that failure ends a turn, replaced by
+    /// the next answer from the endpoint, and, like `last_input_tokens`, not read
+    /// back from the log on a resume. See [`Session::set_rejected_for_length`].
+    rejected_for_length: bool,
     /// Whether the model is offered no tool. See [`Session::disable_tools`].
     tools_disabled: bool,
     /// Whether the last reply ended at the output token limit, which a caller
@@ -649,6 +654,7 @@ impl Session {
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             last_input_tokens: None,
+            rejected_for_length: false,
             tools_disabled: false,
             last_reply_truncated: false,
             steered: BTreeSet::new(),
@@ -848,6 +854,7 @@ impl Session {
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             last_input_tokens: None,
+            rejected_for_length: false,
             tools_disabled: false,
             last_reply_truncated: false,
             steered: BTreeSet::new(),
@@ -1082,9 +1089,23 @@ impl Session {
                 limit: self.settings.reasoning.context_window,
                 edits: Vec::new(),
                 prompt_cache: self.settings.reasoning.caching != CacheMode::None,
-                rejected_for_length: false,
+                rejected_for_length: self.rejected_for_length,
             });
         }
+    }
+
+    /// Record whether the endpoint's last answer refused the request for its
+    /// length, for the two readers that need it.
+    ///
+    /// `context usage` reads it from the published [`ContextInfo`]. A meter that
+    /// must name the failure on the next reply cannot, because that reply clears
+    /// it, so the `model.response` hooks read the same fact from their context
+    /// and clear happens after they have run. An over-limit failure produces no
+    /// reply, so no hook point sees it directly and none is added for it.
+    fn set_rejected_for_length(&mut self, rejected: bool) {
+        self.rejected_for_length = rejected;
+        self.hooks.set_rejected_for_length(rejected);
+        self.sync_context();
     }
 
     /// The messages an edit can name. A tool result has no id of its own, so its
@@ -2239,6 +2260,15 @@ impl Session {
                         self.record_response(text_only, true, &turn_id, cancel)
                             .await?;
                     }
+                    // Only an answer from the endpoint replaces what the last one
+                    // said: a failure before the request left, or on the wire, is
+                    // not the endpoint saying the request fits. Only the structured
+                    // code counts; the message's words are never read for it.
+                    if redacted.is_context_length() {
+                        self.set_rejected_for_length(true);
+                    } else if redacted.status().is_some() {
+                        self.set_rejected_for_length(false);
+                    }
                     self.turn_finished(&turn_id, TurnReason::Error, None);
                     return Err(redacted);
                 }
@@ -2683,6 +2713,11 @@ impl Session {
             self.hooks
                 .run(HookEvent::ModelResponse { reply: &seen }, Some(cancel))
                 .await;
+        }
+        // After the hooks, so the one that reports the failure this reply
+        // recovers from still reads it.
+        if self.rejected_for_length {
+            self.set_rejected_for_length(false);
         }
         let msg_id = MsgId::from(self.mint("msg"));
         self.logged.push(msg_id.clone());
@@ -7665,6 +7700,182 @@ mod tests {
             panic!("one model error: {errors:?}");
         };
         assert_eq!(error_kind.as_str(), servo_agent_sdk::ErrorKind::QUOTA);
+    }
+
+    /// A status failure whose error envelope carries `code`.
+    fn refusal(status: u16, message: &str, code: Option<&str>) -> super::Result<ModelDelta> {
+        Err(super::Error::Status {
+            status,
+            message: message.to_owned(),
+            retry_after_ms: None,
+            api_error: code.map(|code| {
+                let mut api_error = servo_agent_sdk::ApiError::default();
+                api_error.code = Some(code.to_owned());
+                Box::new(api_error)
+            }),
+        })
+    }
+
+    /// Writes down what a `model.response` hook can read of the over-limit flag.
+    struct LengthProbe(Arc<Mutex<Vec<bool>>>);
+
+    #[async_trait]
+    impl servo_agent_sdk::Hook for LengthProbe {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            servo_agent_sdk::HookPoint::ModelResponse
+        }
+
+        async fn call(
+            &self,
+            _event: &mut servo_agent_sdk::HookEvent<'_>,
+            ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            self.0.lock().unwrap().push(ctx.rejected_for_length());
+            Ok(servo_agent_sdk::HookOutcome::Continue)
+        }
+    }
+
+    /// An over-limit rejection is a structured signal: the failure that ends the
+    /// turn marks the context it publishes, the reply that recovers from it is
+    /// still told so by the `model.response` hooks, and the flag is gone after.
+    #[tokio::test]
+    async fn an_over_limit_rejection_marks_the_published_context_until_the_next_reply() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let provider = Plays::new([
+            vec![refusal(
+                400,
+                "too many tokens",
+                Some("context_length_exceeded"),
+            )],
+            saying("fits now", FinishReason::STOP),
+        ]);
+        let mut set = settings(&cwd);
+        set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+            "probe",
+            Arc::new(LengthProbe(Arc::clone(&seen))),
+        )];
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+        let shared = crate::child::SharedContext::default();
+        session.share_context(&shared);
+        assert!(!shared.get().rejected_for_length);
+
+        let error = session
+            .send("a very long ask", &CancellationToken::new())
+            .await
+            .expect_err("the endpoint refused the length");
+        assert!(error.is_context_length(), "{error:?}");
+        assert!(shared.get().rejected_for_length, "the failure is published");
+        let errors = committed_of(&keeps, on_error);
+        let [servo_agent_sdk::EventPayload::ModelError { error_kind, .. }] = &errors[..] else {
+            panic!("one model error: {errors:?}");
+        };
+        assert_eq!(
+            error_kind.as_str(),
+            servo_agent_sdk::ErrorKind::CONTEXT_LENGTH
+        );
+        assert_eq!(
+            provider.asked().len(),
+            1,
+            "a permanent refusal is not retried"
+        );
+
+        session
+            .send("something shorter", &CancellationToken::new())
+            .await
+            .expect("the next reply lands");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [true],
+            "the reply's own hooks still see the failure it recovers from"
+        );
+        assert!(!shared.get().rejected_for_length, "the reply cleared it");
+    }
+
+    /// Only the structured code says the request was too long. A status or a
+    /// phrase that sounds like it does not, and neither does another refusal.
+    #[tokio::test]
+    async fn only_the_structured_code_marks_the_context_as_rejected_for_length() {
+        for (status, message, code) in [
+            (400, "maximum context length is 8192 tokens", None),
+            (400, "bad request", Some("invalid_value")),
+            (
+                429,
+                "You exceeded your current quota",
+                Some("insufficient_quota"),
+            ),
+            (422, "context_length_exceeded", None),
+        ] {
+            let cwd = std::env::temp_dir();
+            let keeps = Keeps::default();
+            let provider = Plays::new([vec![refusal(status, message, code)]]);
+            let mut session = session_with(&cwd, &keeps, provider);
+            let shared = crate::child::SharedContext::default();
+            session.share_context(&shared);
+
+            session
+                .send("ask", &CancellationToken::new())
+                .await
+                .expect_err("the endpoint refused");
+
+            assert!(
+                !shared.get().rejected_for_length,
+                "{status} {message} {code:?}"
+            );
+        }
+    }
+
+    /// The flag says what the endpoint's last answer was. A later refusal for
+    /// another reason replaces it rather than leaving a stale cause on screen.
+    #[tokio::test]
+    async fn a_later_failure_for_another_reason_clears_the_flag() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            vec![refusal(400, "too long", Some("context_length_exceeded"))],
+            vec![refusal(401, "bad key", None)],
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        let shared = crate::child::SharedContext::default();
+        session.share_context(&shared);
+
+        session
+            .send("one", &CancellationToken::new())
+            .await
+            .expect_err("too long");
+        assert!(shared.get().rejected_for_length);
+        session
+            .send("two", &CancellationToken::new())
+            .await
+            .expect_err("a bad key");
+        assert!(!shared.get().rejected_for_length);
+    }
+
+    /// A refresh of what the session publishes, such as a model switch, is not a
+    /// reply: it leaves the flag as the last answer set it.
+    #[tokio::test]
+    async fn republishing_the_context_keeps_the_flag_until_a_reply_clears_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([vec![refusal(
+            400,
+            "too long",
+            Some("context_length_exceeded"),
+        )]]);
+        let mut set = settings(&cwd);
+        set.reasoning.context_window = Some(100);
+        let mut session = session_with_settings(&cwd, &keeps, set, provider);
+        let shared = crate::child::SharedContext::default();
+        session.share_context(&shared);
+        session
+            .send("one", &CancellationToken::new())
+            .await
+            .expect_err("too long");
+
+        session.sync_context();
+
+        assert!(shared.get().rejected_for_length);
     }
 
     #[test]

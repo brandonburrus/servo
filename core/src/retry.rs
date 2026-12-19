@@ -57,8 +57,9 @@ impl RetryPolicy {
     /// The wait after attempt number `attempt` (1-based) failed.
     ///
     /// Full jitter, so concurrent sessions do not retry in lockstep. An endpoint
-    /// that names a `Retry-After` waits at least that long, unless that exceeds
-    /// the ceiling — waiting ten minutes is worse than failing the turn.
+    /// that names a `Retry-After` waits at least that long, but never past the
+    /// ceiling: a larger hint is cut down to it and the request is still retried,
+    /// because an hour-long hint is worth one maximum wait and no more.
     #[must_use]
     pub fn delay(&self, attempt: u32, retry_after: Option<Duration>) -> Duration {
         self.delay_with(attempt, retry_after, random_below)
@@ -242,6 +243,25 @@ mod tests {
         assert_eq!(
             policy.delay_with(4, Some(Duration::from_millis(1)), |upper| upper - 1),
             Duration::from_secs(8)
+        );
+    }
+
+    /// The endpoint's hint reaches here as a `Duration` built from whatever
+    /// the provider parsed, so the largest one it can send is the case that
+    /// shows the ceiling is a clamp and not a refusal.
+    #[test]
+    fn a_hint_of_any_size_waits_one_ceiling_and_is_not_a_refusal() {
+        let policy = RetryPolicy::default();
+        let hinted = Error::Status {
+            status: 429,
+            message: String::new(),
+            retry_after_ms: Some(u64::MAX),
+            api_error: None,
+        };
+        assert!(hinted.is_retryable());
+        assert_eq!(
+            policy.delay_with(1, hinted.retry_after(), |_| 0),
+            Duration::from_secs(60)
         );
     }
 

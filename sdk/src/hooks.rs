@@ -11,7 +11,7 @@ use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::protocol::{
@@ -165,6 +165,20 @@ impl SessionState {
             .store(tokens.unwrap_or(0), Ordering::Relaxed);
     }
 
+    /// Record whether the endpoint's last answer refused the request for being
+    /// longer than the model's window.
+    ///
+    /// The host sets it when such a failure ends a turn and clears it once the
+    /// next reply has been through the `model.response` hooks, so that hook can
+    /// still see the failure the reply recovers from. It is the cheap way for a
+    /// hook to read what [`ContextInfo::rejected_for_length`](crate::ContextInfo)
+    /// says: the handle's `context` copies the session's whole history.
+    pub fn set_rejected_for_length(&self, rejected: bool) {
+        self.cells
+            .rejected_for_length
+            .store(rejected, Ordering::Relaxed);
+    }
+
     /// The context `plugin` is handed for this session.
     ///
     /// The host calls this before every hook, so a plugin that is handed a context
@@ -207,6 +221,13 @@ impl SessionCtx {
     #[must_use]
     pub fn context_window(&self) -> Option<u64> {
         Some(self.state.context_window.load(Ordering::Relaxed)).filter(|tokens| *tokens > 0)
+    }
+
+    /// Whether the endpoint's last answer refused the request for being longer
+    /// than the model's window. See [`SessionState::set_rejected_for_length`].
+    #[must_use]
+    pub fn rejected_for_length(&self) -> bool {
+        self.state.rejected_for_length.load(Ordering::Relaxed)
     }
 
     /// The session the hooks run in, as a command running there would hold it.
@@ -295,6 +316,9 @@ struct StateMap {
     /// The model's context window, shared by every plugin because it is the
     /// session's fact and not any plugin's. Zero is unknown.
     context_window: AtomicU64,
+    /// Whether the last answer refused the request for its length, shared for
+    /// the same reason: it is the session's fact, not any plugin's.
+    rejected_for_length: AtomicBool,
     /// The handle a hook may use on its own session, when the host gave one.
     session: Mutex<Option<Arc<dyn SessionHandle>>>,
     /// Where a plugin's warnings go.
@@ -503,6 +527,24 @@ mod tests {
             None,
             "a switch to an unknown window"
         );
+    }
+
+    /// Like the window, the over-limit flag is the session's fact: every
+    /// plugin's context reads the one value the host last set.
+    #[test]
+    fn every_context_reads_whether_the_last_request_was_refused_for_its_length() {
+        let state = SessionState::new();
+        let id = SessionId::from("sess_1");
+        let first = state.ctx(&id, "/work".as_ref(), "context");
+        let second = state.ctx(&id, "/work".as_ref(), "compaction");
+        assert!(!first.rejected_for_length(), "false until the host says");
+
+        state.set_rejected_for_length(true);
+        assert!(first.rejected_for_length());
+        assert!(second.rejected_for_length());
+
+        state.set_rejected_for_length(false);
+        assert!(!first.rejected_for_length(), "the next reply clears it");
     }
 
     /// A hook has no handle on a session that did not give it one, and a warning

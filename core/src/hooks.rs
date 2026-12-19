@@ -176,6 +176,12 @@ impl HookChain {
         self.state.set_context_window(tokens);
     }
 
+    /// Tell every plugin's context whether the endpoint's last answer refused a
+    /// request for being longer than the model's window.
+    pub fn set_rejected_for_length(&self, rejected: bool) {
+        self.state.set_rejected_for_length(rejected);
+    }
+
     /// The session's plugin state, so a test can ask what a hook left behind.
     #[cfg(test)]
     pub(crate) fn state(&self) -> &SessionState {
