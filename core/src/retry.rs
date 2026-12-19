@@ -101,6 +101,8 @@ pub fn error_kind(error: &Error) -> ErrorKind {
     ErrorKind::new(match error {
         Error::Connect(_) => ErrorKind::CONNECT,
         Error::Timeout(_) => ErrorKind::TIMEOUT,
+        Error::Status { .. } if error.is_quota() => ErrorKind::QUOTA,
+        Error::Status { .. } if error.is_context_length() => ErrorKind::CONTEXT_LENGTH,
         Error::Status { .. } => ErrorKind::HTTP_STATUS,
         Error::Stream(_) => ErrorKind::STREAM,
         Error::Decode(_) => ErrorKind::DECODE,
@@ -311,6 +313,7 @@ mod tests {
             status,
             message: "no".to_owned(),
             retry_after_ms: None,
+            api_error: None,
         }
     }
 
@@ -440,5 +443,48 @@ mod tests {
         };
         assert_eq!(notice.retry_in_ms(), 1_500);
         assert_eq!(notice.kind().as_str(), "http_status");
+    }
+
+    fn status_with(status: u16, code: Option<&str>) -> Error {
+        Error::Status {
+            status,
+            message: String::new(),
+            retry_after_ms: None,
+            api_error: code.map(|code| {
+                let mut api_error = servo_agent_sdk::ApiError::default();
+                api_error.code = Some(code.to_owned());
+                Box::new(api_error)
+            }),
+        }
+    }
+
+    #[test]
+    fn a_429_for_an_exhausted_quota_is_logged_as_quota() {
+        assert_eq!(
+            error_kind(&status_with(429, Some("insufficient_quota"))).as_str(),
+            ErrorKind::QUOTA
+        );
+    }
+
+    #[test]
+    fn a_context_length_rejection_is_logged_as_context_length() {
+        assert_eq!(
+            error_kind(&status_with(400, Some("context_length_exceeded"))).as_str(),
+            ErrorKind::CONTEXT_LENGTH
+        );
+    }
+
+    /// Every other status failure keeps the kind it always had, whatever its
+    /// body said, so a log's reader sees no new class it did not ask for.
+    #[test]
+    fn other_status_failures_keep_the_http_status_kind() {
+        for error in [
+            status_with(429, None),
+            status_with(429, Some("rate_limit_exceeded")),
+            status_with(400, Some("invalid_value")),
+            status_with(503, Some("insufficient_quota")),
+        ] {
+            assert_eq!(error_kind(&error).as_str(), ErrorKind::HTTP_STATUS);
+        }
     }
 }

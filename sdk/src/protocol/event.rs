@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::protocol::{
-    ApprovalBy, ApprovalDecision, ApprovalId, ContentPart, Escalation, FinishReason, ForkedFrom,
-    HookPoint, ReasoningEffort, ToolCall, Usage, id_type,
+    ApprovalBy, ApprovalDecision, ApprovalId, ContentPart, Dialect, Escalation, FinishReason,
+    ForkedFrom, HookPoint, ReasoningEffort, ServedBy, ToolCall, Usage, id_type,
 };
 
 id_type! {
@@ -167,6 +167,11 @@ impl ErrorKind {
     pub const HTTP_STATUS: &'static str = "http_status";
     pub const STREAM: &'static str = "stream";
     pub const DECODE: &'static str = "decode";
+    /// The account is out of quota or credit. Permanent: a retry spends the
+    /// attempts and only delays the message that says what to do.
+    pub const QUOTA: &'static str = "quota";
+    /// The request was larger than the model's context window.
+    pub const CONTEXT_LENGTH: &'static str = "context_length";
     /// A failure the provider could not classify. Never retried.
     pub const OTHER: &'static str = "other";
 
@@ -383,6 +388,11 @@ pub enum EventPayload {
         /// the wire bytes and never of the transcript. Absent means no markers.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         cache_markers: bool,
+        /// The wire dialect the encoder wrote the request in, kept so a replay
+        /// builds the same bytes without asking config or the catalog again.
+        /// Absent means the default, which is how every earlier log reads.
+        #[serde(default, skip_serializing_if = "Dialect::is_default")]
+        dialect: Dialect,
         message_ids: Vec<MsgId>,
         /// The messages a `ModelRequest` hook left in the request, as the JSON
         /// array of the canonical `Message` list, when the hook changed them.
@@ -437,6 +447,16 @@ pub enum EventPayload {
         /// back to an endpoint that expects it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning: Option<String>,
+        /// The structured entries of this reply's reasoning, verbatim, for an
+        /// endpoint that sends them. The next request echoes them back unchanged
+        /// where its dialect asks for that, so they are recorded rather than
+        /// rebuilt from `reasoning`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reasoning_details: Option<Vec<Value>>,
+        /// Who the endpoint says served this reply. Event-only: it is a fact
+        /// about the wire reply, not part of what the transcript replays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        served: Option<ServedBy>,
         /// How long the model spent reasoning, in milliseconds: the window
         /// between its first thought and the first thing it said after thinking.
         /// `None` when the reply carried no reasoning at all, or when it was read
@@ -634,6 +654,7 @@ pub struct ToolCallDelta {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::SystemRole;
 
     fn warning() -> EventPayload {
         EventPayload::Warning {
@@ -807,6 +828,8 @@ mod tests {
             thought_ms: Some(6400),
             raw_blob: BlobRef::new("sha256:raw"),
             interrupted: false,
+            reasoning_details: None,
+            served: None,
         };
         let json = serde_json::to_value(&payload).unwrap();
         assert_eq!(json["reasoning"], "counting");
@@ -828,6 +851,8 @@ mod tests {
             thought_ms: None,
             raw_blob: BlobRef::new("sha256:raw"),
             interrupted: false,
+            reasoning_details: None,
+            served: None,
         };
         let json = serde_json::to_value(&quiet).unwrap();
         assert!(json.get("reasoning").is_none());
@@ -1007,6 +1032,7 @@ mod tests {
             body_sha256: Sha256Hex::new("def"),
             body_len: 12,
             cache_markers: false,
+            dialect: Default::default(),
         };
         let json = serde_json::to_value(&request).unwrap();
         assert_eq!(json["reasoning_effort"], "high");
@@ -1152,6 +1178,129 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<EventPayload>(json).unwrap(),
             finished
+        );
+    }
+
+    fn reply_with(served: Option<ServedBy>, reasoning_details: Option<Vec<Value>>) -> EventPayload {
+        EventPayload::ModelResponse {
+            req_id: ReqId::from("req_1"),
+            msg_id: MsgId::from("msg_1"),
+            reasoning: None,
+            reasoning_details,
+            served,
+            text: "done".to_owned(),
+            tool_calls: Vec::new(),
+            finish_reason: FinishReason::new(FinishReason::STOP),
+            usage: Usage {
+                reasoning_tokens: Some(0),
+                ..Usage::default()
+            },
+            latency_ms: 900,
+            thought_ms: None,
+            raw_blob: BlobRef::new("sha256:raw"),
+            interrupted: false,
+        }
+    }
+
+    /// Who served a reply and the structured thought are recorded only when the
+    /// endpoint sent them, so every earlier log reads back as it always did.
+    #[test]
+    fn a_reply_records_who_served_it_and_its_reasoning_details() {
+        let details = vec![serde_json::json!({"type": "reasoning.text", "text": "a"})];
+        let payload = reply_with(
+            Some(ServedBy {
+                model: Some("gpt-5-2025-08-07".to_owned()),
+                system_fingerprint: Some("fp_1".to_owned()),
+                service_tier: None,
+            }),
+            Some(details.clone()),
+        );
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(json["served"]["model"], "gpt-5-2025-08-07");
+        assert_eq!(json["served"]["system_fingerprint"], "fp_1");
+        assert!(json["served"].get("service_tier").is_none(), "{json}");
+        assert_eq!(json["reasoning_details"], serde_json::json!(details));
+        assert_eq!(json["usage"]["reasoning_tokens"], 0);
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            payload
+        );
+    }
+
+    #[test]
+    fn a_reply_without_either_field_serializes_without_them_and_reads_old_logs() {
+        let json = serde_json::to_value(reply_with(None, None)).unwrap();
+        assert!(json.get("served").is_none(), "{json}");
+        assert!(json.get("reasoning_details").is_none(), "{json}");
+
+        let mut legacy = json;
+        legacy["usage"] = serde_json::json!({"input_tokens": 1, "output_tokens": 2});
+        let EventPayload::ModelResponse {
+            served,
+            reasoning_details,
+            usage,
+            ..
+        } = serde_json::from_value::<EventPayload>(legacy).unwrap()
+        else {
+            panic!("a reply reads back as a reply");
+        };
+        assert_eq!(served, None);
+        assert_eq!(reasoning_details, None);
+        assert_eq!(usage.reasoning_tokens, None);
+    }
+
+    #[test]
+    fn a_request_records_a_dialect_only_when_it_is_not_the_default() {
+        let request = |dialect| EventPayload::ModelRequest {
+            turn_id: TurnId::from("turn_1"),
+            req_id: ReqId::from("req_1"),
+            attempt: 1,
+            provider: "local".to_owned(),
+            api: "chat_completions".to_owned(),
+            encoder_version: 4,
+            model: "gpt-5".to_owned(),
+            reasoning_effort: None,
+            cache_markers: false,
+            dialect,
+            message_ids: Vec::new(),
+            messages_blob: None,
+            tools_blob: None,
+            params: Map::new(),
+            system_prompt_sha256: Sha256Hex::new("abc"),
+            body_sha256: Sha256Hex::new("def"),
+            body_len: 12,
+        };
+        let plain = serde_json::to_value(request(Dialect::default())).unwrap();
+        assert!(plain.get("dialect").is_none(), "{plain}");
+        let EventPayload::ModelRequest { dialect, .. } =
+            serde_json::from_value::<EventPayload>(plain).unwrap()
+        else {
+            panic!("a request reads back as a request");
+        };
+        assert!(dialect.is_default());
+
+        let developer = Dialect {
+            system_role: SystemRole::Developer,
+            ..Dialect::default()
+        };
+        let json = serde_json::to_value(request(developer)).unwrap();
+        assert_eq!(json["dialect"]["system_role"], "developer");
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            request(developer)
+        );
+    }
+
+    #[test]
+    fn quota_and_context_length_are_error_kinds_of_their_own() {
+        assert_eq!(ErrorKind::new(ErrorKind::QUOTA).as_str(), "quota");
+        assert_eq!(
+            ErrorKind::new(ErrorKind::CONTEXT_LENGTH).as_str(),
+            "context_length"
+        );
+        assert_eq!(
+            serde_json::to_value(ErrorKind::new(ErrorKind::QUOTA)).unwrap(),
+            serde_json::json!("quota")
         );
     }
 }

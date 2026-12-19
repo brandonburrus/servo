@@ -532,7 +532,7 @@ async fn input_steered_during_a_tool_round_reaches_the_model_inside_the_same_tur
         servo_agent_sdk::Message::User { .. },
         servo_agent_sdk::Message::Assistant { .. },
         servo_agent_sdk::Message::Tool { .. },
-        servo_agent_sdk::Message::User { content },
+        servo_agent_sdk::Message::User { content, .. },
     ] = &requests[1].messages[..]
     else {
         panic!("the second request: {:?}", requests[1].messages);

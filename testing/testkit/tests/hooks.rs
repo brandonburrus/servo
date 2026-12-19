@@ -624,7 +624,7 @@ async fn a_user_message_hook_rewrites_what_the_model_is_asked_and_what_the_log_s
     assert!(
         matches!(
             first.messages.last(),
-            Some(Message::User { content })
+            Some(Message::User { content, .. })
                 if content == &[ContentPart::Text { text: "hello (seen)".into() }]
         ),
         "{:?}",

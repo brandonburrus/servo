@@ -3354,6 +3354,7 @@ mod tests {
                 output_tokens: 340,
                 cached_tokens: None,
                 cache_write_tokens: None,
+                reasoning_tokens: None,
             }),
             status,
             scroll: 0,

@@ -643,6 +643,7 @@ mod tests {
                 output_tokens: 5,
                 cached_tokens: Some(4),
                 cache_write_tokens: Some(6),
+                reasoning_tokens: None,
             },
             latency_ms: 90,
             interrupted: false,

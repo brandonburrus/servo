@@ -55,7 +55,7 @@ pub use context::{
     ContextEntry, ContextInfo, ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy,
     IDENTITY_CONTEXT_POLICY_ID, IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
 };
-pub use error::{Error, Result};
+pub use error::{ApiError, Error, Result};
 pub use executor::{
     ExecChild, Executor, ExecutorInfo, ExitStatus, Reaped, Signal, SpawnSpec, Stdin,
 };

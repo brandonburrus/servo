@@ -65,6 +65,7 @@ async fn generate_within(
         // to keep warm.
         cache_markers: false,
         media: servo_agent_sdk::Media::default(),
+        dialect: Default::default(),
     };
     let wire = provider
         .encode(&request)
@@ -83,7 +84,9 @@ async fn generate_within(
             match delta.map_err(|error| error.to_string())? {
                 ModelDelta::Text { text } => said.push_str(&text),
                 ModelDelta::Finish { .. } => break,
-                ModelDelta::Reasoning { .. } | ModelDelta::ToolCall { .. } => {}
+                ModelDelta::Reasoning { .. }
+                | ModelDelta::Served(_)
+                | ModelDelta::ToolCall { .. } => {}
             }
         }
         Ok::<_, String>(said)
@@ -357,6 +360,7 @@ mod tests {
         let provider = Scripted::with(vec![
             Ok(ModelDelta::Reasoning {
                 text: "thinking about it".to_owned(),
+                details: None,
             }),
             Ok(ModelDelta::Text {
                 text: "The title".to_owned(),

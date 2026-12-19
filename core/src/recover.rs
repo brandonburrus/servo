@@ -571,6 +571,8 @@ mod tests {
             thought_ms: None,
             raw_blob: BlobRef::new("sha256:raw"),
             interrupted: false,
+            reasoning_details: None,
+            served: None,
         }
     }
 

@@ -1448,7 +1448,7 @@ mod tests {
                 .iter()
                 .rev()
                 .find_map(|message| match message {
-                    Message::User { content } => Some(
+                    Message::User { content, .. } => Some(
                         content
                             .iter()
                             .filter_map(|part| match part {
@@ -1527,6 +1527,7 @@ mod tests {
                         output_tokens: 0,
                         cached_tokens: None,
                         cache_write_tokens: None,
+                        reasoning_tokens: None,
                     },
                 }),
             ])
@@ -2844,12 +2845,16 @@ mod tests {
                 content: "old".to_owned(),
                 tool_calls: Vec::new(),
                 reasoning: None,
+                name: None,
+                reasoning_details: None,
             },
             Message::user("second"),
             Message::Assistant {
                 content: "new".to_owned(),
                 tool_calls: Vec::new(),
                 reasoning: None,
+                name: None,
+                reasoning_details: None,
             },
         ];
         assert_eq!(answer_since(&messages, 0).as_deref(), Some("new"));
@@ -3167,6 +3172,7 @@ mod tests {
             limit: Some(8000),
             edits: Vec::new(),
             prompt_cache: false,
+            rejected_for_length: false,
         }
     }
 
@@ -3417,6 +3423,8 @@ mod tests {
                         arguments_raw: r#"{"command":"cargo build"}"#.to_owned(),
                     }],
                     reasoning: None,
+                    name: None,
+                    reasoning_details: None,
                 },
             ),
             (
@@ -3489,6 +3497,8 @@ mod tests {
                         arguments_raw: "{}".to_owned(),
                     }],
                     reasoning: None,
+                    name: None,
+                    reasoning_details: None,
                 },
             ),
             (

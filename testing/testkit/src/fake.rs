@@ -485,6 +485,8 @@ impl FakeSession {
                     thought_ms: None,
                     raw_blob: BlobRef::new(""),
                     interrupted: false,
+                    reasoning_details: None,
+                    served: None,
                 });
             }
             (turn.reason, turn.reply)

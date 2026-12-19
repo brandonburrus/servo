@@ -68,6 +68,7 @@ impl ContextPolicy for Marking {
             content: vec![ContentPart::Text {
                 text: "context-policy-marker".to_owned(),
             }],
+            name: None,
         });
         messages
     }

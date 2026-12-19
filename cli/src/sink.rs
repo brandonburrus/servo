@@ -1346,6 +1346,8 @@ mod tests {
                 thought_ms: None,
                 raw_blob: BlobRef::new("blob_1"),
                 interrupted: false,
+                reasoning_details: None,
+                served: None,
             },
         )
     }

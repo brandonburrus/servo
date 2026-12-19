@@ -19,10 +19,10 @@ use servo_agent_sdk::{
     RegisteredHook, ReloadReport, Result, SandboxPosture, SlashCommand,
 };
 use servo_agent_sdk::{
-    BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint,
-    Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, ReapOutcome, ReasoningEffort,
-    ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, StoppedBy, ToolCall, ToolCallDelta,
-    ToolDefinition, TurnId, TurnReason, Usage,
+    BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, Dialect, EventPayload, FinishReason,
+    HookPoint, Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, ReapOutcome,
+    ReasoningEffort, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, StoppedBy, ToolCall,
+    ToolCallDelta, ToolDefinition, TurnId, TurnReason, Usage,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -1082,6 +1082,7 @@ impl Session {
                 limit: self.settings.reasoning.context_window,
                 edits: Vec::new(),
                 prompt_cache: self.settings.reasoning.caching != CacheMode::None,
+                rejected_for_length: false,
             });
         }
     }
@@ -1968,7 +1969,13 @@ impl Session {
             self.steered.insert(msg_id.clone());
         }
         self.logged.push(msg_id.clone());
-        self.transcript.push((msg_id, Message::User { content }));
+        self.transcript.push((
+            msg_id,
+            Message::User {
+                content,
+                name: None,
+            },
+        ));
         text
     }
 
@@ -2027,7 +2034,7 @@ impl Session {
     fn leave_out_refused_attachments(&self, messages: &mut [Message]) -> BTreeSet<Part> {
         let mut left_out = BTreeSet::new();
         for message in messages {
-            let Message::User { content } = message else {
+            let Message::User { content, .. } = message else {
                 continue;
             };
             for part in content {
@@ -2056,7 +2063,7 @@ impl Session {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for message in messages {
-            let Message::User { content } = message else {
+            let Message::User { content, .. } = message else {
                 continue;
             };
             for part in content {
@@ -2321,6 +2328,7 @@ impl Session {
             reasoning_effort: self.effective_effort().cloned(),
             cache_markers: self.settings.reasoning.caching == CacheMode::Markers,
             media: servo_agent_sdk::Media::default(),
+            dialect: Dialect::default(),
         };
         // The ids the request cites are the session's, not the request's: they name
         // the transcript the round was built from, so a hook that changes what is
@@ -2459,6 +2467,7 @@ impl Session {
                     system_prompt_sha256,
                     body_sha256,
                     body_len: wire.body.len() as u64,
+                    dialect: request.dialect,
                 });
                 // A request the log could not take must not reach the network:
                 // this runs on every attempt, so a retry cannot slip past it.
@@ -2647,6 +2656,7 @@ impl Session {
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut reply.text);
             pass.text(&mut reply.reasoning);
+            pass.details(&mut reply.reasoning_details);
             for call in reply.calls.values_mut() {
                 pass.optional(&mut call.name);
                 pass.arguments(&mut call.arguments);
@@ -2686,6 +2696,8 @@ impl Session {
             req_id: reply.req_id,
             msg_id: msg_id.clone(),
             reasoning: (!reply.reasoning.is_empty()).then(|| reply.reasoning.clone()),
+            reasoning_details: reply.reasoning_details.clone(),
+            served: reply.served,
             text: reply.text.clone(),
             tool_calls: calls.clone(),
             finish_reason: finish,
@@ -2706,6 +2718,8 @@ impl Session {
                 content: reply.text,
                 tool_calls: calls.clone(),
                 reasoning: (!reply.reasoning.is_empty()).then_some(reply.reasoning),
+                reasoning_details: reply.reasoning_details,
+                name: None,
             },
         ));
         self.announcing = None;
@@ -2757,6 +2771,7 @@ impl Session {
         let parsed = crate::response::ParsedReply {
             text: reply.text.clone(),
             reasoning: (!reply.reasoning.is_empty()).then(|| reply.reasoning.clone()),
+            reasoning_details: reply.reasoning_details.clone(),
             tool_calls: reply.calls(),
             finish_reason: Some(finish.clone()),
             usage: reply.usage,
@@ -3490,13 +3505,14 @@ fn attachment_of(part: &ContentPart) -> Option<(Part, &BlobRef)> {
     match part {
         ContentPart::Image { blob, .. } => Some((Part::Image, blob)),
         ContentPart::Document { blob, .. } => Some((Part::Pdf, blob)),
+        ContentPart::Audio { blob, .. } => Some((Part::Audio, blob)),
         _ => None,
     }
 }
 
 /// Whether a message from the person holds an attachment.
 fn carries_attachment(message: &Message) -> bool {
-    matches!(message, Message::User { content } if content.iter().any(|part| attachment_of(part).is_some()))
+    matches!(message, Message::User { content, .. } if content.iter().any(|part| attachment_of(part).is_some()))
 }
 
 /// What the model is told in place of an attachment it is declared not to take.
@@ -3504,6 +3520,7 @@ fn omitted_note(part: &ContentPart, model: &str) -> String {
     let (label, plural, name) = match part {
         ContentPart::Document { name, .. } => ("PDF", "PDFs", Some(name.as_str())),
         ContentPart::Image { name, .. } => ("image", "images", name.as_deref()),
+        ContentPart::Audio { name, .. } => ("audio", "audio files", Some(name.as_str())),
         _ => ("attachment", "attachments", None),
     };
     match name {
@@ -3608,9 +3625,15 @@ impl StreamedReply {
     ) -> Vec<EventPayload> {
         let mut events = Vec::new();
         match delta {
-            ModelDelta::Reasoning { text } => {
+            ModelDelta::Reasoning { text, .. } => {
                 if let Some(text) = self.reasoning.push(text, pass)
-                    && let Some(event) = delta_event(req_id, &ModelDelta::Reasoning { text })
+                    && let Some(event) = delta_event(
+                        req_id,
+                        &ModelDelta::Reasoning {
+                            text,
+                            details: None,
+                        },
+                    )
                 {
                     events.push(event);
                 }
@@ -3634,7 +3657,7 @@ impl StreamedReply {
                     events.push(event);
                 }
             }
-            ModelDelta::Finish { .. } => {}
+            ModelDelta::Served(_) | ModelDelta::Finish { .. } => {}
         }
         events
     }
@@ -3659,7 +3682,13 @@ impl StreamedReply {
     fn finish(&mut self, req_id: &ReqId, pass: &RedactionPass) -> Vec<EventPayload> {
         let mut events = Vec::new();
         if let Some(text) = self.reasoning.finish(pass)
-            && let Some(event) = delta_event(req_id, &ModelDelta::Reasoning { text })
+            && let Some(event) = delta_event(
+                req_id,
+                &ModelDelta::Reasoning {
+                    text,
+                    details: None,
+                },
+            )
         {
             events.push(event);
         }
@@ -3770,7 +3799,10 @@ fn redacted_tool_call_events(
 
 fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<EventPayload> {
     let (reasoning, text, tool_call_delta) = match delta {
-        ModelDelta::Reasoning { text } => (Some(text.clone()), None, None),
+        ModelDelta::Reasoning { text, .. } => (Some(text.clone()), None, None),
+        // Who served the reply is a fact for the committed record, not something
+        // a surface draws as it streams.
+        ModelDelta::Served(_) => return None,
         ModelDelta::Text { text } => (None, Some(text.clone()), None),
         ModelDelta::ToolCall {
             index,
@@ -3837,6 +3869,11 @@ struct Reply {
     req_id: ReqId,
     /// What the model thought before it said anything, in the order it arrived.
     reasoning: String,
+    /// The structured entries that came with the reasoning, in arrival order.
+    reasoning_details: Option<Vec<serde_json::Value>>,
+    /// Who the endpoint said served the reply. Event-only: it never reaches the
+    /// transcript or the parsed-reply blob.
+    served: Option<servo_agent_sdk::ServedBy>,
     text: String,
     calls: BTreeMap<u32, PartialCall>,
     finish: Option<FinishReason>,
@@ -3853,6 +3890,8 @@ impl Default for Reply {
         Self {
             req_id: ReqId::from("req_unknown"),
             reasoning: String::new(),
+            reasoning_details: None,
+            served: None,
             text: String::new(),
             calls: BTreeMap::new(),
             finish: None,
@@ -3873,7 +3912,15 @@ struct PartialCall {
 impl Reply {
     fn apply(&mut self, delta: ModelDelta) {
         match delta {
-            ModelDelta::Reasoning { text } => self.reasoning.push_str(&text),
+            ModelDelta::Reasoning { text, details } => {
+                self.reasoning.push_str(&text);
+                if let Some(details) = details {
+                    self.reasoning_details
+                        .get_or_insert_with(Vec::new)
+                        .extend(details);
+                }
+            }
+            ModelDelta::Served(served) => self.served = Some(served),
             ModelDelta::Text { text } => self.text.push_str(&text),
             ModelDelta::ToolCall {
                 index,
@@ -6098,6 +6145,8 @@ mod tests {
                 content: String::new(),
                 tool_calls: vec![call()],
                 reasoning: None,
+                name: None,
+                reasoning_details: None,
             },
         ));
         session.transcript.push((
@@ -6113,6 +6162,8 @@ mod tests {
                 content: String::new(),
                 tool_calls: vec![call()],
                 reasoning: None,
+                name: None,
+                reasoning_details: None,
             },
         ));
 
@@ -6842,6 +6893,8 @@ mod tests {
                 content: String::new(),
                 tool_calls: calls,
                 reasoning: None,
+                name: None,
+                reasoning_details: None,
             },
         ));
 
@@ -7396,6 +7449,7 @@ mod tests {
         let keeps = Keeps::default();
         let mut first = vec![Ok(ModelDelta::Reasoning {
             text: "look first".to_owned(),
+            details: None,
         })];
         first.extend(running("printf 'ran'"));
         let provider = Plays::new([first, saying("done", FinishReason::STOP)]);
@@ -7443,6 +7497,214 @@ mod tests {
         );
     }
 
+    /// The structured thought and who served the reply ride on the reply: the
+    /// fragments arrive in order and are kept verbatim, the transcript's message
+    /// carries the entries so the next request can echo them, and the served
+    /// model is a fact of the log only.
+    #[tokio::test]
+    async fn a_reply_records_its_structured_thought_and_who_served_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let first = serde_json::json!({"type": "reasoning.text", "text": "a", "index": 0});
+        let second = serde_json::json!({"type": "reasoning.text", "text": "b", "index": 1});
+        let provider = Plays::new([vec![
+            Ok(ModelDelta::Reasoning {
+                text: "a".to_owned(),
+                details: Some(vec![first.clone()]),
+            }),
+            Ok(ModelDelta::Reasoning {
+                text: "b".to_owned(),
+                details: Some(vec![second.clone()]),
+            }),
+            Ok(ModelDelta::Text {
+                text: "done".to_owned(),
+            }),
+            Ok(ModelDelta::Served(servo_agent_sdk::ServedBy {
+                model: Some("gpt-5-2025-08-07".to_owned()),
+                system_fingerprint: Some("fp_1".to_owned()),
+                service_tier: None,
+            })),
+            finishing(FinishReason::STOP),
+        ]]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        session
+            .send("go", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let replies = committed_of(&keeps, on_reply);
+        let servo_agent_sdk::EventPayload::ModelResponse {
+            reasoning,
+            reasoning_details,
+            served,
+            ..
+        } = &replies[0]
+        else {
+            panic!("a reply: {replies:?}");
+        };
+        assert_eq!(reasoning.as_deref(), Some("ab"));
+        assert_eq!(
+            reasoning_details.as_deref(),
+            Some(&[first.clone(), second.clone()][..])
+        );
+        let served = served.as_ref().expect("the endpoint said who served it");
+        assert_eq!(served.model.as_deref(), Some("gpt-5-2025-08-07"));
+        assert_eq!(served.system_fingerprint.as_deref(), Some("fp_1"));
+        let kept = session
+            .transcript
+            .iter()
+            .find_map(|(_, message)| message.reasoning_details().map(<[_]>::to_vec));
+        assert_eq!(kept, Some(vec![first, second]));
+    }
+
+    /// An endpoint that sends neither leaves the record exactly as it was.
+    #[tokio::test]
+    async fn a_reply_that_names_neither_records_neither() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([vec![
+            Ok(ModelDelta::Reasoning {
+                text: "plain".to_owned(),
+                details: None,
+            }),
+            Ok(ModelDelta::Text {
+                text: "done".to_owned(),
+            }),
+            finishing(FinishReason::STOP),
+        ]]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        session
+            .send("go", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let replies = committed_of(&keeps, on_reply);
+        let json = serde_json::to_value(&replies[0]).unwrap();
+        assert!(json.get("served").is_none(), "{json}");
+        assert!(json.get("reasoning_details").is_none(), "{json}");
+        assert!(
+            session
+                .transcript
+                .iter()
+                .all(|(_, message)| message.reasoning_details().is_none())
+        );
+    }
+
+    #[tokio::test]
+    async fn structured_thought_is_redacted_before_the_log_and_the_transcript_keep_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([vec![
+            Ok(ModelDelta::Reasoning {
+                text: "plain".to_owned(),
+                details: Some(vec![serde_json::json!({
+                    "type": "reasoning.text",
+                    "index": 0,
+                    "text": "session-secret thought",
+                })]),
+            }),
+            Ok(ModelDelta::Text {
+                text: "done".to_owned(),
+            }),
+            finishing(FinishReason::STOP),
+        ]]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        session.set_redaction(test_redaction());
+        session
+            .send("go", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let all_events = serde_json::to_string(&keeps.events()).expect("events serialize");
+        assert!(!all_events.contains("session-secret"), "{all_events}");
+        assert!(all_events.contains("[redacted] thought"), "{all_events}");
+        let kept = session
+            .transcript
+            .iter()
+            .find_map(|(_, message)| message.reasoning_details().map(<[_]>::to_vec))
+            .expect("the entries are kept");
+        assert_eq!(kept[0]["index"], 0);
+        assert_eq!(kept[0]["text"], "[redacted] thought");
+    }
+
+    /// An exhausted quota ends the turn at once and is logged as what it is,
+    /// instead of spending the retries and reporting a rate limit.
+    #[tokio::test]
+    async fn an_exhausted_quota_is_not_retried_and_is_logged_as_quota() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([vec![Err(super::Error::Status {
+            status: 429,
+            message: "You exceeded your current quota".to_owned(),
+            retry_after_ms: None,
+            api_error: Some(Box::new({
+                let mut api_error = servo_agent_sdk::ApiError::default();
+                api_error.code = Some("insufficient_quota".to_owned());
+                api_error
+            })),
+        })]]);
+        let mut session = session_with(&cwd, &keeps, provider.clone());
+        let error = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect_err("the account has no quota left");
+        assert!(!error.is_retryable(), "{error:?}");
+
+        assert_eq!(provider.asked().len(), 1, "no second attempt was made");
+        let retries = committed_of(&keeps, |payload| {
+            matches!(payload, servo_agent_sdk::EventPayload::ModelRetry { .. })
+        });
+        assert!(retries.is_empty(), "{retries:?}");
+        let errors = committed_of(&keeps, on_error);
+        let [servo_agent_sdk::EventPayload::ModelError { error_kind, .. }] = &errors[..] else {
+            panic!("one model error: {errors:?}");
+        };
+        assert_eq!(error_kind.as_str(), servo_agent_sdk::ErrorKind::QUOTA);
+    }
+
+    #[test]
+    fn a_reply_keeps_the_last_served_and_every_fragment_of_details_in_order() {
+        let mut reply = super::Reply::default();
+        reply.apply(ModelDelta::Reasoning {
+            text: "a".to_owned(),
+            details: Some(vec![serde_json::json!({"n": 1})]),
+        });
+        reply.apply(ModelDelta::Reasoning {
+            text: "b".to_owned(),
+            details: None,
+        });
+        reply.apply(ModelDelta::Reasoning {
+            text: "c".to_owned(),
+            details: Some(vec![
+                serde_json::json!({"n": 2}),
+                serde_json::json!({"n": 3}),
+            ]),
+        });
+        assert_eq!(reply.reasoning, "abc");
+        assert_eq!(
+            reply.reasoning_details,
+            Some(vec![
+                serde_json::json!({"n": 1}),
+                serde_json::json!({"n": 2}),
+                serde_json::json!({"n": 3}),
+            ])
+        );
+
+        assert_eq!(reply.served, None);
+        reply.apply(ModelDelta::Served(servo_agent_sdk::ServedBy {
+            model: Some("first".to_owned()),
+            ..Default::default()
+        }));
+        reply.apply(ModelDelta::Served(servo_agent_sdk::ServedBy {
+            model: Some("second".to_owned()),
+            ..Default::default()
+        }));
+        assert_eq!(
+            reply.served.and_then(|served| served.model).as_deref(),
+            Some("second")
+        );
+    }
+
     /// A thought is timed across its own window: from the first thing the model
     /// thought to the first thing it said afterwards. The silence before the first
     /// token is the model reading the request, and counting it named the wrong
@@ -7459,12 +7721,14 @@ mod tests {
                 std::time::Duration::from_millis(220),
                 Ok(ModelDelta::Reasoning {
                     text: "look first".to_owned(),
+                    details: None,
                 }),
             ),
             (
                 std::time::Duration::from_millis(60),
                 Ok(ModelDelta::Reasoning {
                     text: " then look again".to_owned(),
+                    details: None,
                 }),
             ),
             (
@@ -8062,6 +8326,7 @@ mod tests {
                 status: 503,
                 message: "the endpoint is busy".to_owned(),
                 retry_after_ms: None,
+                api_error: None,
             })],
             saying("done", FinishReason::STOP),
         ]);
@@ -8197,7 +8462,7 @@ mod tests {
         assert!(
             messages.iter().any(|message| matches!(
                 message,
-                Message::User { content }
+                Message::User { content, .. }
                     if content.iter().any(|part| matches!(
                         part,
                         servo_agent_sdk::ContentPart::Text { text } if text == "do it"
@@ -8407,6 +8672,8 @@ mod tests {
                 thought_ms: None,
                 raw_blob: BlobRef::new("sha256:raw"),
                 interrupted: false,
+                reasoning_details: None,
+                served: None,
             },
             EventPayload::ToolStarted {
                 call_id: CallId::from("call_a"),
@@ -8590,6 +8857,7 @@ mod tests {
                     output_tokens: 4,
                     cached_tokens: read,
                     cache_write_tokens: written,
+                    reasoning_tokens: None,
                 };
             }
             deltas
@@ -8784,6 +9052,7 @@ mod tests {
                 system_prompt_sha256: crate::hash::sha256_hex(b"p"),
                 body_sha256: crate::hash::sha256_hex(b"b"),
                 body_len: 1,
+                dialect: Default::default(),
             },
         };
         let prompt = crate::hash::sha256_hex(b"p");
@@ -9107,6 +9376,7 @@ mod tests {
             vec![
                 Ok(ModelDelta::Reasoning {
                     text: "session-secret thought".to_owned(),
+                    details: None,
                 }),
                 Ok(ModelDelta::Text {
                     text: "session-secret answer".to_owned(),
@@ -9488,6 +9758,7 @@ mod tests {
         let provider = Plays::new([vec![
             Ok(ModelDelta::Reasoning {
                 text: "thinking session-".to_owned(),
+                details: None,
             }),
             Ok(ModelDelta::Text {
                 text: "answer".to_owned(),
@@ -9587,6 +9858,7 @@ mod tests {
             status: 400,
             message: "rejected session-secret".to_owned(),
             retry_after_ms: Some(250),
+            api_error: None,
         })]]);
         let mut session = session_with(&cwd, &keeps, provider);
         session.set_redaction(test_redaction());
@@ -9600,6 +9872,7 @@ mod tests {
                 status,
                 message,
                 retry_after_ms,
+                ..
             } => {
                 assert_eq!(*status, 400);
                 assert_eq!(*retry_after_ms, Some(250));
@@ -9622,6 +9895,26 @@ mod tests {
         assert_eq!(error_kind.as_str(), "http_status");
         assert_eq!(*status, Some(400));
         assert_eq!(message, "HTTP 400: rejected [redacted]");
+    }
+
+    #[test]
+    fn an_audio_part_is_an_attachment_of_its_own_kind() {
+        let audio = servo_agent_sdk::ContentPart::Audio {
+            media_type: "audio/wav".to_owned(),
+            blob: servo_agent_sdk::BlobRef::new("sha256:aud"),
+            name: "memo.wav".to_owned(),
+        };
+        let (kind, blob) = super::attachment_of(&audio).expect("audio is an attachment");
+        assert_eq!(kind, crate::config::Part::Audio);
+        assert_eq!(blob.as_str(), "sha256:aud");
+        assert_eq!(
+            super::omitted_note(&audio, "gpt-5"),
+            "[audio memo.wav omitted: model gpt-5 does not accept audio files]"
+        );
+        let text = servo_agent_sdk::ContentPart::Text {
+            text: "hi".to_owned(),
+        };
+        assert!(super::attachment_of(&text).is_none());
     }
 
     // --- files attached to a message ---
@@ -9743,7 +10036,8 @@ mod tests {
         assert_eq!(
             asked[0].messages[0],
             Message::User {
-                content: vec![png_part(), text_part("what is this?")]
+                content: vec![png_part(), text_part("what is this?")],
+                name: None
             }
         );
     }
@@ -9967,7 +10261,8 @@ mod tests {
         assert_eq!(
             asked[1].messages[0],
             Message::User {
-                content: vec![png_part(), text_part("what is this?")]
+                content: vec![png_part(), text_part("what is this?")],
+                name: None
             }
         );
     }
@@ -9989,6 +10284,7 @@ mod tests {
             earlier.clone(),
             Message::User {
                 content: vec![png_part(), text_part("what is this?")],
+                name: None,
             },
         ));
         session.logged.push(earlier);
@@ -10026,6 +10322,7 @@ mod tests {
             earlier.clone(),
             Message::User {
                 content: vec![png_part(), text_part("what is this?")],
+                name: None,
             },
         ));
         session.logged.push(earlier);
@@ -10057,6 +10354,7 @@ mod tests {
             earlier.clone(),
             Message::User {
                 content: vec![png_part(), text_part("what is this?")],
+                name: None,
             },
         ));
         session.logged.push(earlier);
@@ -10108,7 +10406,8 @@ mod tests {
             assert_eq!(
                 request.messages[0],
                 Message::User {
-                    content: vec![text_part(note), text_part("what is this?")]
+                    content: vec![text_part(note), text_part("what is this?")],
+                    name: None
                 },
                 "the note stands where the picture was"
             );
@@ -10121,7 +10420,8 @@ mod tests {
         assert_eq!(
             session.messages()[0],
             Message::User {
-                content: vec![png_part(), text_part("what is this?")]
+                content: vec![png_part(), text_part("what is this?")],
+                name: None
             }
         );
         let warnings = attachment_warnings(&keeps);
@@ -10145,7 +10445,8 @@ mod tests {
         assert_eq!(
             stored[0],
             Message::User {
-                content: vec![text_part(note), text_part("what is this?")]
+                content: vec![text_part(note), text_part("what is this?")],
+                name: None
             }
         );
     }
@@ -10176,6 +10477,7 @@ mod tests {
                     },
                     text_part("read it"),
                 ],
+                name: None,
             },
         ));
         session.logged.push(earlier);
@@ -10191,7 +10493,8 @@ mod tests {
                 content: vec![
                     text_part("[PDF spec.pdf omitted: model test does not accept PDFs]"),
                     text_part("read it")
-                ]
+                ],
+                name: None
             }
         );
         assert_eq!(attachment_warnings(&keeps).len(), 1);
@@ -10209,6 +10512,7 @@ mod tests {
             status: 400,
             message: "image input is not supported".to_owned(),
             retry_after_ms: None,
+            api_error: None,
         })]]);
         let mut session = attaching(&cwd, &keeps, &captures, provider, None);
 
@@ -10239,6 +10543,7 @@ mod tests {
                 status: 400,
                 message: "bad request".to_owned(),
                 retry_after_ms: None,
+                api_error: None,
             })]])
         };
 
@@ -10278,6 +10583,7 @@ mod tests {
             status: 401,
             message: "bad key".to_owned(),
             retry_after_ms: None,
+            api_error: None,
         })]]);
         let mut session = attaching(&cwd, &keeps, &captures, provider, None);
         session
@@ -11671,7 +11977,9 @@ mod tests {
         let [
             Message::User { .. },
             Message::Assistant { content, .. },
-            Message::User { content: steered },
+            Message::User {
+                content: steered, ..
+            },
         ] = &asked[1].messages[..]
         else {
             panic!("the second request: {:?}", asked[1].messages);
@@ -12118,6 +12426,7 @@ mod tests {
                     output_tokens: 1,
                     cached_tokens: None,
                     cache_write_tokens: None,
+                    reasoning_tokens: None,
                 },
             }),
         ]

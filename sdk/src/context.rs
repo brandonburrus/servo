@@ -47,6 +47,11 @@ pub struct ContextInfo {
     /// built. An edit or a compaction says what it does to that cache only when
     /// this is set.
     pub prompt_cache: bool,
+    /// Whether the endpoint's last answer was a refusal to take the request for
+    /// being longer than the model's window. Set when such a failure ends a
+    /// turn and cleared by the next reply, so a surface can say why the meter
+    /// is full even though no reply reported a count.
+    pub rejected_for_length: bool,
 }
 
 /// The host-selected view of a session's transcript.
@@ -334,6 +339,8 @@ mod tests {
             content: text.to_owned(),
             tool_calls: calls,
             reasoning: None,
+            name: None,
+            reasoning_details: None,
         }
     }
 
@@ -630,5 +637,17 @@ mod tests {
             .check(&[id(1)])
             .unwrap_err();
         assert!(error.to_string().contains("text"), "{error}");
+    }
+
+    /// A context nothing rejected reads as it always did.
+    #[test]
+    fn a_context_is_not_rejected_for_length_until_a_reply_says_so() {
+        assert!(!ContextInfo::default().rejected_for_length);
+        let rejected = ContextInfo {
+            rejected_for_length: true,
+            ..ContextInfo::default()
+        };
+        assert!(rejected.rejected_for_length);
+        assert_ne!(rejected, ContextInfo::default());
     }
 }

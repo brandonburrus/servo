@@ -162,11 +162,15 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
             } => {
                 snapshot.last_message_id = Some(msg_id.clone());
                 snapshot.ids.push(Some(msg_id));
-                snapshot.messages.push(Message::User { content });
+                snapshot.messages.push(Message::User {
+                    content,
+                    name: None,
+                });
             }
             EventPayload::ModelResponse {
                 msg_id,
                 reasoning,
+                reasoning_details,
                 text,
                 tool_calls,
                 interrupted,
@@ -186,6 +190,8 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                     content: text,
                     tool_calls,
                     reasoning,
+                    reasoning_details,
+                    name: None,
                 });
             }
             EventPayload::ToolFinished {
@@ -426,6 +432,8 @@ mod tests {
             thought_ms: None,
             raw_blob: BlobRef::new("sha256:raw"),
             interrupted,
+            reasoning_details: None,
+            served: None,
         }
     }
 
@@ -530,6 +538,8 @@ mod tests {
                 content: "checking".to_owned(),
                 tool_calls: vec![call("call_1")],
                 reasoning: None,
+                name: None,
+                reasoning_details: None,
             }
         );
         assert_eq!(
@@ -591,6 +601,8 @@ mod tests {
                 content: String::new(),
                 tool_calls: vec![call("call_1")],
                 reasoning: None,
+                name: None,
+                reasoning_details: None,
             }
         );
         assert_eq!(
@@ -965,5 +977,37 @@ mod tests {
         let session = fold(events).session.unwrap();
         assert_eq!(session.provider, "second");
         assert_eq!(session.model, "two");
+    }
+
+    /// A reply's structured thought comes back on the message a resumed session
+    /// rebuilds, so the next request can echo the entries unchanged.
+    #[test]
+    fn reasoning_details_fold_onto_the_assistant_message() {
+        let details = vec![serde_json::json!({"type": "reasoning.text", "text": "a", "index": 0})];
+        let mut reply = response("req_1", "msg_2", "done", Vec::new(), false);
+        let EventPayload::ModelResponse {
+            reasoning_details, ..
+        } = &mut reply
+        else {
+            unreachable!("response() builds a model.response");
+        };
+        *reasoning_details = Some(details.clone());
+        let snapshot = fold([
+            committed(1, created()),
+            committed(2, user("msg_1", "hi")),
+            committed(3, reply),
+        ]);
+        assert_eq!(snapshot.messages[1].reasoning_details(), Some(&details[..]));
+    }
+
+    #[test]
+    fn a_reply_without_reasoning_details_folds_to_a_message_without_them() {
+        let snapshot = fold([
+            committed(1, created()),
+            committed(2, user("msg_1", "hi")),
+            committed(3, response("req_1", "msg_2", "done", Vec::new(), false)),
+        ]);
+        assert_eq!(snapshot.messages[1].reasoning_details(), None);
+        assert_eq!(snapshot.messages[1], Message::assistant("done"));
     }
 }

@@ -5266,6 +5266,8 @@ mod tests {
             thought_ms: None,
             raw_blob: BlobRef::new(""),
             interrupted: false,
+            reasoning_details: None,
+            served: None,
         }
     }
 
@@ -6699,6 +6701,8 @@ last line\n",
             thought_ms,
             raw_blob: BlobRef::new(""),
             interrupted: false,
+            reasoning_details: None,
+            served: None,
         })
     }
 

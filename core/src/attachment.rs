@@ -96,13 +96,13 @@ impl Kind {
     /// The part a message holds for this file once its bytes are stored as `blob`.
     #[must_use]
     pub fn content_part(self, blob: BlobRef, name: &str) -> ContentPart {
-        match self.part() {
-            Part::Pdf => ContentPart::Document {
+        match self {
+            Self::Pdf => ContentPart::Document {
                 media_type: self.media_type().to_owned(),
                 blob,
                 name: name.to_owned(),
             },
-            Part::Image | Part::Text => ContentPart::Image {
+            Self::Png | Self::Jpeg | Self::Gif | Self::Webp => ContentPart::Image {
                 media_type: self.media_type().to_owned(),
                 blob,
                 name: Some(name.to_owned()),

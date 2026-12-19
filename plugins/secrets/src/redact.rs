@@ -817,7 +817,7 @@ impl Hook for RedactionHook {
             HookEvent::ModelRequest { request } => {
                 for message in &mut request.messages {
                     match message {
-                        Message::User { content } => {
+                        Message::User { content, .. } => {
                             for part in content {
                                 if let ContentPart::Text { text } = part {
                                     let redaction = redactor.redact(text, &known);
@@ -831,6 +831,7 @@ impl Hook for RedactionHook {
                             content,
                             reasoning,
                             tool_calls,
+                            ..
                         } => {
                             let redaction = redactor.redact(content, &known);
                             if redaction.count > 0 {
@@ -1237,11 +1238,14 @@ mod tests {
                     content: vec![ContentPart::Text {
                         text: "user stored-secret-value".to_owned(),
                     }],
+                    name: None,
                 },
                 Message::Assistant {
                     content: "assistant stored-secret-value".to_owned(),
                     tool_calls: vec![],
                     reasoning: Some("reasoning stored-secret-value".to_owned()),
+                    name: None,
+                    reasoning_details: None,
                 },
                 Message::Tool {
                     tool_call_id: CallId::from("call_1"),
@@ -1251,6 +1255,7 @@ mod tests {
             tools: Vec::new(),
             params: serde_json::Map::new(),
             cache_markers: false,
+            dialect: Default::default(),
         };
         request_hook
             .call(
@@ -1266,7 +1271,7 @@ mod tests {
             "{}",
             request.system_prompt
         );
-        let Message::User { content } = &request.messages[0] else {
+        let Message::User { content, .. } = &request.messages[0] else {
             panic!("user")
         };
         let ContentPart::Text { text } = &content[0] else {
@@ -1518,11 +1523,11 @@ mod tests {
                         name: "bash".to_owned(),
                         arguments_raw: "not-json sk-abcdefghijklmnopqrstuvwxyz".to_owned(),
                     },
-                ],
+                ], name: None, reasoning_details: None,
             }],
             tools: Vec::new(),
             params: serde_json::Map::new(),
-            cache_markers: false,
+            cache_markers: false, dialect: Default::default(),
         };
         hook.call(
             &mut HookEvent::ModelRequest {

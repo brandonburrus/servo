@@ -256,6 +256,7 @@ impl Provider for ChatCompletions {
                     detail => format!("{url}: {detail}"),
                 },
                 retry_after_ms,
+                api_error: None,
             });
         }
         if !stream {
@@ -532,8 +533,10 @@ impl Events {
             // Thought comes before words, and only thinking-mode endpoints send
             // it at all: an endpoint that does not reason leaves the field absent.
             if let Some(thought) = reasoning_content.filter(|t| !t.is_empty()) {
-                self.ready
-                    .push_back(Ok(ModelDelta::Reasoning { text: thought }));
+                self.ready.push_back(Ok(ModelDelta::Reasoning {
+                    text: thought,
+                    details: None,
+                }));
             }
             if let Some(text) = content.filter(|text| !text.is_empty()) {
                 self.ready.push_back(Ok(ModelDelta::Text { text }));
@@ -838,7 +841,7 @@ fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Resu
     Ok(match message {
         // A one-part text message goes over as the plain string, the form every
         // implementation of this dialect accepts.
-        Message::User { content } => match (content.as_slice(), marking) {
+        Message::User { content, .. } => match (content.as_slice(), marking) {
             ([ContentPart::Text { text }], None) => json!({ "role": "user", "content": text }),
             (parts, marking) => {
                 let mut parts = parts
@@ -863,6 +866,7 @@ fn wire_message(message: &Message, marking: Option<bool>, media: &Media) -> Resu
             content,
             tool_calls,
             reasoning,
+            ..
         } => {
             let mut object = Map::new();
             object.insert("role".to_owned(), json!("assistant"));
@@ -926,6 +930,11 @@ fn wire_part(part: &ContentPart, media: &Media) -> Result<Value> {
         ContentPart::Document { media_type, .. } => Err(Error::Invalid(format!(
             "{media_type} documents are not supported by this encoder; it sends application/pdf only"
         ))),
+        // A model can be declared to take audio before the encoder can send it,
+        // so the refusal names the kind rather than calling it unknown.
+        ContentPart::Audio { .. } => {
+            Err(Error::Invalid("audio parts are not encoded yet".to_owned()))
+        }
         _ => Err(Error::Invalid(
             "this kind of content is not supported by this encoder".to_owned(),
         )),
@@ -974,7 +983,10 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
         .reasoning_content
         .filter(|text| !text.is_empty())
     {
-        deltas.push(ModelDelta::Reasoning { text: thought });
+        deltas.push(ModelDelta::Reasoning {
+            text: thought,
+            details: None,
+        });
     }
     if let Some(text) = choice.message.content.filter(|text| !text.is_empty()) {
         deltas.push(ModelDelta::Text { text });
@@ -1179,6 +1191,7 @@ impl WireUsage {
             cache_write_tokens: details
                 .and_then(|details| details.cache_write_tokens)
                 .or(self.cache_creation_input_tokens),
+            reasoning_tokens: None,
         }
     }
 }
@@ -1217,12 +1230,14 @@ mod tests {
                 content: vec![ContentPart::Text {
                     text: "make notes.txt".to_owned(),
                 }],
+                name: None,
             }],
             tools: ToolDefinition::bash(),
             params: Map::new(),
             reasoning_effort: None,
             cache_markers: false,
             media: servo_agent_sdk::Media::default(),
+            dialect: Default::default(),
         }
     }
 
@@ -1307,6 +1322,8 @@ mod tests {
                 arguments_raw: r#"{"command":"touch notes.txt","description":"Create notes"}"#
                     .to_owned(),
             }],
+            name: None,
+            reasoning_details: None,
         });
         request.messages.push(Message::Tool {
             tool_call_id: CallId::new("call_7"),
@@ -1370,7 +1387,10 @@ mod tests {
 
     fn attached_request(parts: Vec<ContentPart>, held: &[(&str, &[u8])]) -> ModelRequest {
         let mut request = request();
-        request.messages = vec![Message::User { content: parts }];
+        request.messages = vec![Message::User {
+            content: parts,
+            name: None,
+        }];
         for (blob, bytes) in held {
             request.media.insert(BlobRef::new(*blob), bytes.to_vec());
         }
@@ -1449,6 +1469,36 @@ mod tests {
             matches!(&error, Error::Invalid(message) if message.contains("sha256:missing")),
             "{error:?}"
         );
+    }
+
+    /// Audio is declarable and storable before it can be sent, so the encoder
+    /// says so by name instead of reporting a kind of content it has never heard
+    /// of, and a text message in the same request is unaffected.
+    #[test]
+    fn an_audio_part_is_refused_as_not_encoded_yet() {
+        let request = attached_request(
+            vec![
+                ContentPart::Audio {
+                    media_type: "audio/wav".to_owned(),
+                    blob: BlobRef::new("sha256:aud"),
+                    name: "memo.wav".to_owned(),
+                },
+                text("transcribe"),
+            ],
+            &[("sha256:aud", b"RIFF....WAVE")],
+        );
+        let error = subject(Map::new())
+            .encode(&request)
+            .expect_err("audio is not sent yet");
+        assert!(
+            matches!(&error, Error::Invalid(message) if message.contains("audio parts are not encoded yet")),
+            "{error:?}"
+        );
+
+        let plain = attached_request(vec![text("hello")], &[]);
+        subject(Map::new())
+            .encode(&plain)
+            .expect("text still encodes");
     }
 
     #[test]
@@ -1534,6 +1584,7 @@ mod tests {
                     output_tokens: 7,
                     cached_tokens: Some(3),
                     cache_write_tokens: None,
+                    reasoning_tokens: None,
                 },
             }
         );
@@ -1569,6 +1620,7 @@ mod tests {
                         output_tokens: 2,
                         cached_tokens: None,
                         cache_write_tokens: None,
+                        reasoning_tokens: None,
                     },
                 },
             ]
@@ -1595,6 +1647,7 @@ mod tests {
                 output_tokens: 7,
                 cached_tokens: Some(10_318),
                 cache_write_tokens: Some(21),
+                reasoning_tokens: None,
             }
         );
     }
@@ -1752,7 +1805,8 @@ mod tests {
         assert_eq!(
             deltas[0],
             ModelDelta::Reasoning {
-                text: "counting".into()
+                text: "counting".into(),
+                details: None
             }
         );
         assert_eq!(
@@ -1787,7 +1841,8 @@ mod tests {
         assert_eq!(
             deltas[0],
             ModelDelta::Reasoning {
-                text: "thinking".into()
+                text: "thinking".into(),
+                details: None
             }
         );
         assert_eq!(deltas[1], ModelDelta::Text { text: "hi".into() });
@@ -2851,6 +2906,8 @@ mod tests {
             content: "three".to_owned(),
             tool_calls: Vec::new(),
             reasoning: Some("counting".to_owned()),
+            name: None,
+            reasoning_details: None,
         });
         let body = body(&request);
         assert_eq!(body["messages"][2]["reasoning_content"], "counting");
@@ -2865,6 +2922,8 @@ mod tests {
             content: "on it".to_owned(),
             tool_calls: Vec::new(),
             reasoning: None,
+            name: None,
+            reasoning_details: None,
         });
         let body = body(&request);
         assert_eq!(body["messages"][2].get("reasoning_content"), None);
@@ -2877,6 +2936,8 @@ mod tests {
             content: "on it".to_owned(),
             tool_calls: Vec::new(),
             reasoning: None,
+            name: None,
+            reasoning_details: None,
         });
         let body = body(&request);
         assert_eq!(body["messages"][2]["content"], "on it");
@@ -3002,6 +3063,8 @@ mod tests {
                 name: "bash".to_owned(),
                 arguments_raw: r#"{"command":"true","description":"Run"}"#.to_owned(),
             }],
+            name: None,
+            reasoning_details: None,
         }
     }
 
@@ -3177,6 +3240,7 @@ mod tests {
                     text: "second".to_owned(),
                 },
             ],
+            name: None,
         }]);
         let body = body(&request);
         let parts = body["messages"][1]["content"].as_array().unwrap();

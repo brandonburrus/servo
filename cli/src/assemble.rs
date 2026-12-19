@@ -2427,6 +2427,8 @@ pub(crate) mod tests {
                 thought_ms: None,
                 raw_blob: BlobRef::new("sha256:raw"),
                 interrupted: false,
+                reasoning_details: None,
+                served: None,
             },
             EventPayload::ToolStarted {
                 call_id: CallId::from("call_a"),

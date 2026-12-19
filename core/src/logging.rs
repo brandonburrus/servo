@@ -1252,10 +1252,13 @@ mod tests {
                 output_tokens: 1,
                 cached_tokens: None,
                 cache_write_tokens: None,
+                reasoning_tokens: None,
             },
             latency_ms: 5,
             raw_blob: BlobRef::new("blob_test"),
             interrupted,
+            reasoning_details: None,
+            served: None,
         }
     }
 
@@ -1553,10 +1556,13 @@ mod tests {
                 output_tokens: 5,
                 cached_tokens: Some(2),
                 cache_write_tokens: None,
+                reasoning_tokens: None,
             },
             latency_ms: 20,
             raw_blob: BlobRef::new("blob_1"),
             interrupted: false,
+            reasoning_details: None,
+            served: None,
         };
         let user = EventPayload::UserMessage {
             msg_id: MsgId::from("msg_0"),
@@ -1697,6 +1703,7 @@ mod tests {
                 body_sha256: Sha256Hex::new("b".repeat(64)),
                 body_len: 12,
                 cache_markers: false,
+                dialect: Default::default(),
             },
         );
         handle.observe(

@@ -273,6 +273,7 @@ pub(crate) mod fake {
             limit: Some(8000),
             edits: Vec::new(),
             prompt_cache: false,
+            rejected_for_length: false,
         }
     }
 
