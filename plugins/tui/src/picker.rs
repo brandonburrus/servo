@@ -25,7 +25,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::PickItem;
 
-use crate::list;
+use crate::list::{self, bottom};
 use crate::palette_style::PaletteStyle;
 use servo_agent_sdk::palette::{Palette, Role};
 
@@ -219,75 +219,10 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, picker: &Picker, palette: 
     frame.render_widget(Paragraph::new(drawn), area);
 }
 
-/// One edge of the box, exactly `width` cells wide.
-///
-/// Every edge is built here and nowhere else, and the rule is what is left after the
-/// corners and whatever the edge carries: a corner cannot land inside the rows' own
-/// edge because nothing but this function decides where the edge ends. `ahead` sits
-/// against the left corner, `behind` against the right one, and the rule fills
-/// between them.
-fn seam(
-    corner: char,
-    close: char,
-    ahead: Vec<Span<'static>>,
-    behind: Vec<Span<'static>>,
-    width: usize,
-    palette: &Palette,
-) -> Line<'static> {
-    let dim = palette.style(Role::Dim);
-    let carried: usize = ahead
-        .iter()
-        .chain(behind.iter())
-        .map(Span::width)
-        .sum::<usize>()
-        + 2;
-    let rule = width.saturating_sub(carried);
-    let mut spans = vec![Span::styled(corner.to_string(), dim)];
-    spans.extend(ahead);
-    spans.push(Span::styled("─".repeat(rule), dim));
-    spans.extend(behind);
-    spans.push(Span::styled(close.to_string(), dim));
-    Line::from(spans)
-}
-
 /// The box's top edge: what is being chosen, the keys that choose it, and a rule
 /// filling what is left.
 fn top(width: usize, picker: &Picker, palette: &Palette) -> Line<'static> {
-    let dim = palette.style(Role::Dim);
-    // The question is the box; the keys are the same on every box. The rule gives
-    // way first, then the keys, and the question is what stays.
-    let with_keys = width > 8 + list::cells(&picker.title) + list::cells(KEYS);
-    let question = match with_keys {
-        true => picker.title.clone(),
-        false => list::fit(&picker.title, width.saturating_sub(5)),
-    };
-    let mut ahead = vec![
-        Span::raw(" "),
-        Span::styled(question, palette.style(Role::Prose)),
-    ];
-    match with_keys {
-        true => {
-            ahead.push(Span::raw("  "));
-            ahead.push(Span::styled(KEYS.to_owned(), dim));
-            ahead.push(Span::raw(" "));
-        }
-        false => ahead.push(Span::raw(" ")),
-    }
-    seam('╭', '╮', ahead, Vec::new(), width, palette)
-}
-
-/// The box's bottom edge, with the rows on screen against its end when the list is
-/// longer than the box.
-fn bottom(width: usize, range: Option<String>, palette: &Palette) -> Line<'static> {
-    let behind = match range.map(|range| list::fit(&range, width.saturating_sub(6))) {
-        Some(marker) => vec![
-            Span::raw(" "),
-            Span::styled(marker, palette.style(Role::Faint)),
-            Span::raw(" "),
-        ],
-        None => Vec::new(),
-    };
-    seam('╰', '╯', Vec::new(), behind, width, palette)
+    list::top(width, &picker.title, KEYS, palette)
 }
 
 /// One row of the list: the label, what the row is known by beside it, and the

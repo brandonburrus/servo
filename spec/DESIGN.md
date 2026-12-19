@@ -609,6 +609,53 @@ inferred from the words, and the two never trade places.
 - `/resume` is this box; a command hands over rows and waits, the surface draws
   and moves it.
 
+### Page
+
+A page is what a command shows when the conversation has no room for it: a prompt
+to read, or a table of more rows than a choice can hold. It is the picker's box
+at the size of the band, so the two read as one kind of object.
+
+- **It fills everything between the title and the status row.** The title row and
+  the status row stay, because they say where the surface is and what the keys do;
+  the transcript, the dock, the activity row and the field are underneath and come
+  back as they were. The field's caret is not drawn while a page is up. A band too
+  small for its edges and a line between them (under 12 columns or 5 rows) draws
+  nothing rather than a box with no inside.
+- **The frame is the picker's**, from the same code: the rounded dim border, the
+  title on the top edge with the keys beside it, and the rows on the bottom edge
+  (`12–34 of 120` in `FAINT`) only while there is more than the page shows. The rows
+  a short body leaves are rows of the box, never the transcript showing through.
+- **The keys are on the top edge and teach what the next key does.** A table:
+  `↑↓ move · Enter open · Esc close`; text: `↑↓ scroll · PgUp/PgDn page · Esc
+  close`; an opened detail: the same with `Esc back`. At 60 columns the keys give way
+  before the title does. The status row names the same three, with `Esc` as `Back`
+  in a detail and `Close` everywhere else.
+- **Keys:** `j`/`k` and Down/Up move a row or scroll a line; `PgUp`/`PgDn` and
+  `Ctrl+F`/`Ctrl+B` move a page less one line of overlap; `Home` and `End` go to the
+  ends; `Enter` and Space open a row that has a detail; `Esc` leaves a detail, then
+  closes; `Ctrl+C` closes from anywhere. One row at a time wraps in a table, so
+  holding the key does not dead-end; a page and the ends stop where the table does.
+  Nothing else is a key.
+- **A table has headings and rows.** The headings are `FAINT` on a row that does not
+  scroll. Every row is one line, the chosen one marked as the picker's is. A column
+  is as wide as its widest cell; when the row does not fit, the last column gives up
+  cells first (down to twelve), then the widest of the others one cell at a time
+  (down to four), and only then the last again. A cut cell ends in `…`. A row with
+  fewer cells than headings leaves the rest blank, and an extra cell is not drawn.
+- **A detail is text, and the heading says whose.** Opening a row replaces the
+  table with the row's detail, and the top edge reads `<title> · <first cell>`.
+  `Esc` returns to the table with the cursor on the row it left.
+- **Text is drawn exactly as given.** It is wrapped to the page, at the last space
+  that fits or at the edge when a token has none, and never cut; blank lines stay;
+  a tab is four spaces. It is not Markdown, because what a record says is what the
+  reader is there for. A page rewraps when the terminal resizes, and a scroll that
+  was valid at the old width is pulled back inside the new text.
+- **A character a terminal would act on is spelled, not sent.** An escape, the other
+  control characters, and the bidirectional overrides are drawn as `\u{1b}` where
+  they stand, in cells and details alike, so a record that came from a model or a
+  command can neither move the cursor nor reorder what is being read.
+- **It never reaches the model or the log.** A page is looked at and left.
+
 ### `/help` listing
 
 - **A table with no header.** One row per command: the name in the first cell,

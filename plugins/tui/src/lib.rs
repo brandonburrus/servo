@@ -20,6 +20,7 @@ mod markdown;
 mod menu;
 mod neonchalk;
 mod notice;
+mod pager;
 mod palette_style;
 mod picker;
 mod plugin;

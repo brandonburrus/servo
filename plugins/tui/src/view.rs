@@ -30,6 +30,7 @@ use crate::app::{
     group_normal_start, group_summary_stats, unit_expandable, units,
 };
 use crate::menu::Menu;
+use crate::pager::{Mode, Pager};
 use crate::palette_style::PaletteStyle;
 use crate::picker::Picker;
 use servo_agent_sdk::CommandLevel;
@@ -115,6 +116,9 @@ pub(crate) struct View<'a> {
     pub(crate) menu: Option<Menu>,
     /// The list a command is asking a person to choose from, while it waits.
     pub(crate) picker: Option<&'a Picker>,
+    /// The page a command is showing over everything between the title and the
+    /// status row, while it waits.
+    pub(crate) page: Option<&'a Pager>,
     /// The question blocking the session from opening, while the surface waits.
     pub(crate) startup: Option<&'a StartupQuestion>,
     /// Whether that question is an approval request, where `Esc` denies.
@@ -173,6 +177,7 @@ impl<'a> From<&'a App> for View<'a> {
             commands: app.commands,
             menu: app.list(),
             picker: app.picker.as_ref(),
+            page: app.page.as_ref(),
             startup: app
                 .startup
                 .as_ref()
@@ -341,7 +346,8 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     if asking {
         draw_startup(frame, layout[5], view, rows);
     } else {
-        draw_prompt(frame, layout[5], view, rows, view.picker.is_none());
+        let caret = view.picker.is_none() && view.page.is_none();
+        draw_prompt(frame, layout[5], view, rows, caret);
     }
     draw_status(frame, layout[7], view);
     // Last, so a box can never be painted over: a command's box is over the
@@ -349,6 +355,18 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     // status line whether or not a command is asking something.
     if let Some(open) = view.picker {
         crate::picker::draw(frame, layout[1], open, view.palette);
+    }
+    // A page is the whole band between the title and the status row: it is what is
+    // being read, not a box over the conversation, so the field, the dock and the
+    // activity row are underneath it and come back as they were.
+    if let Some(open) = view.page {
+        let band = Rect {
+            x: area.x,
+            y: layout[1].y,
+            width: area.width,
+            height: layout[7].y.saturating_sub(layout[1].y),
+        };
+        crate::pager::draw(frame, band, open, view.palette);
     }
     settled
 }
@@ -621,7 +639,8 @@ const ALT: &str = if cfg!(target_os = "macos") {
 /// list standing open over the field is moved through with the arrows and taken
 /// with `Tab` — or, when it has nothing to offer and the arrows walk history
 /// instead, closed with `Esc` alone — a picker holds the whole surface and is
-/// moved through with `j`/`k` and closed with `Esc`, a startup question takes
+/// moved through with `j`/`k` and closed with `Esc`, a page does the same and says
+/// whether `Esc` closes it or only leaves the row it opened, a startup question takes
 /// `j`/`k` to move and `Enter`/`Esc` to choose or decline, and the field — the focus
 /// nearly all of the time — takes `Shift+Enter` for a new line and `Ctrl+O` for a
 /// command's output. `Ctrl+Enter` joins them only while a turn is running, because
@@ -652,6 +671,40 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 verb: if view.approving { "Deny" } else { "Decline" },
             },
         ];
+    }
+    if let Some(page) = view.page {
+        let esc = Hint {
+            keys: &["Esc"],
+            verb: if page.mode() == Mode::Detail {
+                "Back"
+            } else {
+                "Close"
+            },
+        };
+        return match page.mode() {
+            Mode::List => vec![
+                Hint {
+                    keys: &["j", "k"],
+                    verb: "Move",
+                },
+                Hint {
+                    keys: &["Enter"],
+                    verb: "Open",
+                },
+                esc,
+            ],
+            Mode::Read | Mode::Detail => vec![
+                Hint {
+                    keys: &["j", "k"],
+                    verb: "Scroll",
+                },
+                Hint {
+                    keys: &["PgUp/PgDn"],
+                    verb: "Page",
+                },
+                esc,
+            ],
+        };
     }
     if view.picker.is_some() {
         return vec![
@@ -3191,7 +3244,7 @@ mod tests {
     use servo_agent_sdk::{CallId, Usage};
 
     use ratatui::style::Color;
-    use servo_agent_sdk::PickItem;
+    use servo_agent_sdk::{Page, PageRow, PickItem};
 
     use super::*;
 
@@ -3341,6 +3394,7 @@ mod tests {
             commands: CommandLevel::Command,
             menu: None,
             picker: None,
+            page: None,
             startup: None,
             approving: false,
             shown: None,
@@ -5172,6 +5226,165 @@ mod tests {
         let status = Status::Idle;
         let view = picking(&blocks, &status, &open);
         insta::assert_snapshot!(drawn_at(&view, 60, 24));
+    }
+
+    /// A view with a command's page open over it.
+    fn reading<'a>(blocks: &'a [Block], status: &'a Status, open: &'a Pager) -> View<'a> {
+        View {
+            page: Some(open),
+            ..queued_view(blocks, status, &[])
+        }
+    }
+
+    /// What `/inspect` hands the page: a row per message, and the stored records of
+    /// each behind it.
+    fn inspected() -> Pager {
+        let rows = vec![
+            PageRow::new(["msg_1", "user", "~12", "user.message", "-"])
+                .with_detail("seq 2 user.message\n{\"seq\":2,\"type\":\"user.message\"}"),
+            PageRow::new(["msg_2", "assistant", "~1.2k", "model.response", "3 · cargo test"])
+                .with_detail(
+                    "seq 6 model.response\n{\"seq\":6,\"type\":\"model.response\",\"text\":\"Running the tests\"}",
+                ),
+            PageRow::new(["msg_3", "user", "~8", "user.message", "-"]),
+        ];
+        Pager::new(
+            Page::table(
+                "Session · 3 messages",
+                ["Message", "Role", "Tokens", "Record", "Commands"],
+                rows,
+            ),
+            24,
+        )
+    }
+
+    /// A page is the whole band between the title and the status row: the table is
+    /// in the picker's frame with its headings above the rows, the chosen row marked
+    /// the way the picker marks one, and the conversation's own rows are under it.
+    #[test]
+    fn a_table_page_fills_the_band_between_the_title_and_the_status_row() {
+        let open = inspected();
+        let blocks = vec![turn("/inspect")];
+        let status = Status::Idle;
+        let view = reading(&blocks, &status, &open);
+        insta::assert_snapshot!(drawn_at(&view, 80, 24));
+    }
+
+    /// An opened row shows what is behind it, and the heading says which row.
+    #[test]
+    fn an_opened_row_shows_its_detail_under_the_row_it_belongs_to() {
+        let mut open = inspected();
+        let blocks = vec![turn("/inspect")];
+        let status = Status::Idle;
+        drawn_at(&reading(&blocks, &status, &open), 80, 24);
+        open.key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Down,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        open.key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        insta::assert_snapshot!(drawn_at(&reading(&blocks, &status, &open), 80, 24));
+    }
+
+    /// At sixty columns the commands column gives way first, because the rest of the
+    /// row is what a message is recognised by.
+    #[test]
+    fn a_table_page_reads_at_sixty_columns() {
+        let open = inspected();
+        let blocks = vec![turn("/inspect")];
+        let status = Status::Idle;
+        let view = reading(&blocks, &status, &open);
+        insta::assert_snapshot!(drawn_at(&view, 60, 24));
+    }
+
+    /// Text is wrapped to the page and not cut, and a prompt longer than the page
+    /// says which of its lines are in view.
+    #[test]
+    fn a_text_page_wraps_to_the_width_and_says_where_it_is() {
+        let text = (1..=30)
+            .map(|at| format!("Line {at} of a prompt that is long enough to wrap around the edge of a narrow page."))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let open = Pager::new(Page::text("System prompt", text), 16);
+        let blocks = vec![turn("/system-prompt")];
+        let status = Status::Idle;
+        let view = reading(&blocks, &status, &open);
+        insta::assert_snapshot!(drawn_at(&view, 60, 16));
+    }
+
+    /// The page covers the field and the conversation, and leaves the title row and
+    /// the status row, which say where the surface is and what the keys do.
+    #[test]
+    fn a_page_leaves_the_title_and_the_status_row_and_covers_the_rest() {
+        let open = inspected();
+        let blocks = vec![turn("/inspect"), turn("a line of the conversation")];
+        let status = Status::Idle;
+        let covered = drawn_at(&reading(&blocks, &status, &open), 80, 24);
+        let plain = drawn_at(&view(&blocks, &status), 80, 24);
+        assert!(plain.contains("a line of the conversation"));
+        assert!(plain.contains("run the tests"), "the field holds a line");
+        assert!(!covered.contains("a line of the conversation"), "{covered}");
+        assert!(!covered.contains("run the tests"), "{covered}");
+        let rows = |drawn: &str| drawn.lines().map(str::to_owned).collect::<Vec<_>>();
+        let (covered, plain) = (rows(&covered), rows(&plain));
+        assert_eq!(covered[0], plain[0], "the title row is the surface's own");
+        assert!(covered[1].starts_with('╭'), "{}", covered[1]);
+        assert!(covered[22].starts_with('╰'), "{}", covered[22]);
+        assert!(covered[23].contains("Esc Close"), "{}", covered[23]);
+    }
+
+    /// The row teaches the keys of what has the keyboard: a table's rows are moved
+    /// through and opened, text is scrolled, and an opened detail is left with `Esc`
+    /// as a way back rather than a way out.
+    #[test]
+    fn a_page_teaches_the_keys_it_answers_to() {
+        let blocks = vec![turn("/inspect")];
+        let status = Status::Idle;
+        let status_row = |open: &Pager| {
+            let drawn = drawn_at(&reading(&blocks, &status, open), 100, 14);
+            drawn.lines().last().unwrap_or_default().to_owned()
+        };
+        let mut open = inspected();
+        let row = status_row(&open);
+        for key in ["j+k Move", "Enter Open", "Esc Close"] {
+            assert!(row.contains(key), "{key:?} is off the row: {row}");
+        }
+        assert!(
+            !row.contains("Newline"),
+            "the field's keys step back: {row}"
+        );
+
+        open.key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        let row = status_row(&open);
+        for key in ["j+k Scroll", "PgUp/PgDn Page", "Esc Back"] {
+            assert!(row.contains(key), "{key:?} is off the row: {row}");
+        }
+
+        let text = Pager::new(Page::text("System prompt", "one"), 24);
+        let row = status_row(&text);
+        for key in ["j+k Scroll", "Esc Close"] {
+            assert!(row.contains(key), "{key:?} is off the row: {row}");
+        }
+    }
+
+    /// The view is the app's own page, so a frame cannot show a page the app has
+    /// already closed.
+    #[test]
+    fn the_view_of_an_app_holds_the_page_the_app_has_open() {
+        let mut app = crate::app::App::new(
+            "claude-sonnet-5".to_owned(),
+            crate::history::History::at(None),
+        );
+        assert!(View::from(&app).page.is_none());
+        app.page = Some(inspected());
+        assert!(View::from(&app).page.is_some());
+        app.page = None;
+        assert!(View::from(&app).page.is_none());
     }
 
     /// A turn is one object down one column: the user's `◆`, the reply's wedge

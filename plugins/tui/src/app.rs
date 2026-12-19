@@ -800,6 +800,8 @@ pub(crate) struct App {
     closed: Option<u64>,
     /// The list a command is asking the person to choose from, while it waits.
     pub(crate) picker: Option<crate::picker::Picker>,
+    /// The page a command is showing until the person closes it, while it waits.
+    pub(crate) page: Option<crate::pager::Pager>,
     /// The question blocking the session from opening, while the surface waits.
     pub(crate) startup: Option<StartupQuestion>,
     /// The approval request on screen, if one is waiting.
@@ -893,6 +895,7 @@ impl App {
             walk: None,
             closed: None,
             picker: None,
+            page: None,
             startup: None,
             approval: None,
             startup_pick: 0,
