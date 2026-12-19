@@ -206,7 +206,7 @@ fn prepare_from(
         &config.plugins,
         plugins::REQUIRED,
         plugins::program(),
-        &host_context(&sources),
+        &host_context(&sources).with_pricing(config.price_table()),
     )
     .map_err(fail_plugin)?;
     plugins.validate_config(&config).map_err(fail_plugin)?;
@@ -289,7 +289,7 @@ async fn render_prompt_from(
         &setup.plugins,
         plugins::REQUIRED,
         plugins::program(),
-        &host_context(&sources),
+        &host_context(&sources).with_pricing(setup.pricing.clone()),
     )
     .map_err(fail_plugin)?;
     plugins
@@ -341,7 +341,7 @@ pub(crate) fn load_plugins_at_policy(
         &setup.plugins,
         plugins::REQUIRED,
         plugins::program(),
-        &host_context(&sources),
+        &host_context(&sources).with_pricing(setup.pricing.clone()),
     )
     .map_err(fail_plugin)
 }
@@ -885,8 +885,8 @@ mod tests {
 
     use async_trait::async_trait;
     use servo_agent_sdk::{
-        Command, CommandIo, CommandSpec, Invocation, Manifest, PluginConfig, Registry,
-        Result as PluginResult,
+        Command, CommandIo, CommandSpec, Invocation, Manifest, PluginConfig, PriceTable, Pricing,
+        Registry, Result as PluginResult,
     };
 
     use super::*;
@@ -1091,6 +1091,77 @@ mod tests {
         );
         let empty = Sources::new(dir.path().join("repo")).with_env("HOME", "");
         assert_eq!(host_context(&empty).home(), None, "an empty HOME is unset");
+    }
+
+    const PRICED_CONFIG: &str = r#"{
+        "model": {"default": "openai/gpt-5"},
+        "providers": {
+            "openai": {
+                "base_url": "https://api.openai.com/v1",
+                "api_key_env": "K",
+                "pricing": {"input_per_mtok": 1.25, "output_per_mtok": 10.0},
+                "models": {"mini": {"pricing": {"input_per_mtok": 0, "output_per_mtok": 0}}}
+            }
+        }
+    }"#;
+
+    /// The prices a config states, as the host should hand them to a plugin.
+    fn priced() -> PriceTable {
+        let paid = Pricing::per_mtok(1.25, 10.0).expect("a price");
+        let free = Pricing::per_mtok(0.0, 0.0).expect("a price");
+        PriceTable::new()
+            .with_provider("openai", paid)
+            .with_model("openai", "mini", free)
+    }
+
+    /// A plugin that keeps the price table its set was built with.
+    struct PriceSpy(Arc<std::sync::Mutex<Vec<PriceTable>>>);
+
+    impl servo_agent_sdk::Plugin for PriceSpy {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("price_spy", "0.0.0", "records the prices the host gave it")
+        }
+
+        fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> PluginResult<()> {
+            self.0.lock().unwrap().push(config.host().pricing().clone());
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn an_inspected_prompts_plugins_are_handed_the_configs_prices() {
+        let dir = tree(&[("home/config.json", PRICED_CONFIG)]);
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut builtins = plugins::builtins();
+        builtins.push(Arc::new(PriceSpy(Arc::clone(&seen))));
+        render_prompt_from(sources_in(dir.path(), "."), builtins)
+            .await
+            .expect("the prompt renders");
+        assert_eq!(*seen.lock().unwrap(), [priced()]);
+    }
+
+    /// Every other place the CLI builds a plugin set: a session start, which a
+    /// reload repeats, and the administration paths that list and toggle plugins.
+    ///
+    /// The extra plugin is installed process-wide and the first install wins, so
+    /// this is the only test that installs one; nextest gives each test its own
+    /// process.
+    #[test]
+    fn every_plugin_set_a_session_or_an_administration_path_builds_is_handed_the_prices() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        plugins::install("servo", vec![Arc::new(PriceSpy(Arc::clone(&seen)))]);
+        let dir = tree(&[("home/config.json", PRICED_CONFIG)]);
+        let sources = sources_in(dir.path(), ".");
+        let setup = load_prompt_config(&sources).expect("loads");
+
+        prepare_from(sources.clone(), Some("openai/gpt-5"), None).expect("a session start");
+        plugins::load_unvalidated(&setup, &sources).expect("a listing");
+        plugins::load_set(&setup, &sources, true).expect("a toggle on");
+        plugins::load_set(&setup, &sources, false).expect("a toggle off");
+        plugins::check_settings(&setup.plugins, &setup.runtime, &setup.pricing, &sources)
+            .expect("a config edit");
+
+        assert_eq!(*seen.lock().unwrap(), vec![priced(); 5]);
     }
 
     #[test]

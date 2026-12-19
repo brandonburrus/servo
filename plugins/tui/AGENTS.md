@@ -189,7 +189,7 @@ behavior is `spec/tech/surfaces.md`, and the user-facing pages are
   (`servo-agent`) depends on this crate, so the editor handling is a copy of
   `servo config edit` in `cli/src/config.rs`, not a shared function.
 - The core owns what `!` runs: `SessionHandle::run_shell`, the `shell.*` events
-  and their fold ([ADR-0029](../../spec/adr/0029-person-run-shell-commands.md)).
+  and their fold ([ADR-0030](../../spec/adr/0030-person-run-shell-commands.md)).
   This crate only calls it and draws the events.
 - Published crate (ADR-0010); a change to its published surface follows the
   `release` skill.

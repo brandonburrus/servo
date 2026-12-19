@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use lexopt::prelude::*;
 use servo_agent_core::{BASH_ENV, ConfigError, ConfigOverride};
+use servo_agent_plugin_budgeting::usage::Day;
 use servo_agent_plugin_mcp::{AddRequest, McpError, parse_scope};
 use servo_agent_sdk::ApprovalPolicy;
 use servo_agent_sdk::ConfigScope;
@@ -32,6 +33,7 @@ pub(crate) enum Command {
     Sandbox(SandboxArgs),
     Mcp(McpArgs),
     Skill(SkillArgs),
+    Usage(UsageArgs),
     Config(ConfigArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
     Help(HelpTopic),
@@ -259,6 +261,17 @@ pub(crate) enum SkillArgs {
     Load { name: String },
 }
 
+/// `servo usage`: what stored sessions say they used.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct UsageArgs {
+    /// `--session`: one session, by a unique prefix of its id. Without it the
+    /// report covers the session this command runs inside, if any, else all.
+    pub(crate) session: Option<String>,
+    /// `--since`: count only requests sent on this UTC day or later.
+    pub(crate) since: Option<Day>,
+    pub(crate) json: bool,
+}
+
 /// `servo sandbox`: what so far confines a session.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SandboxArgs {
@@ -320,6 +333,7 @@ pub(crate) enum HelpTopic {
     Skill,
     SkillLs,
     SkillLoad,
+    Usage,
     Config,
     ConfigGet,
     ConfigSet,
@@ -563,6 +577,7 @@ fn command(parser: &mut lexopt::Parser, name: OsString) -> Result<Command, Fail>
         Some("plugin") => plugin_args(parser),
         Some("sandbox") => sandbox_args(parser),
         Some("skill") => skill_args(parser),
+        Some("usage") => usage_args(parser),
         Some("config") => config_args(parser),
         Some("mcp") => mcp_args(parser),
         Some("help") => help_args(parser),
@@ -1274,6 +1289,55 @@ fn skill_load_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     Ok(Command::Skill(SkillArgs::Load { name }))
 }
 
+/// `servo usage [--session <id>] [--since <date>] [--json]`.
+fn usage_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut args = UsageArgs {
+        session: None,
+        since: None,
+        json: false,
+    };
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Usage)),
+            Long("json") => args.json = true,
+            Long("session") => {
+                let id = parser.value()?.into_string().map_err(|_| {
+                    Fail::new("a session id has to be text", "see `servo session ls`")
+                })?;
+                if args.session.replace(id).is_some() {
+                    return Err(Fail::new(
+                        "`--session` was given twice",
+                        "report on one session, or leave it out for all of them",
+                    ));
+                }
+            }
+            Long("since") => {
+                let text = parser.value()?.into_string().unwrap_or_default();
+                let day = Day::parse(&text).ok_or_else(|| {
+                    Fail::new(
+                        format!("`--since {text}` is not a date"),
+                        "write it as YYYY-MM-DD, such as `--since 2026-12-18`",
+                    )
+                })?;
+                if args.since.replace(day).is_some() {
+                    return Err(Fail::new(
+                        "`--since` was given twice",
+                        "pass the one day to count from",
+                    ));
+                }
+            }
+            Value(_) => {
+                return Err(Fail::new(
+                    "`usage` takes no arguments",
+                    "name one session with `--session <id>`; see `servo usage --help`",
+                ));
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Usage(args))
+}
+
 /// `servo trust <cmd>`: status is the default.
 fn trust_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
@@ -1683,6 +1747,7 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
         HelpTopic::Skill => SKILL_HELP,
         HelpTopic::SkillLs => SKILL_LS_HELP,
         HelpTopic::SkillLoad => SKILL_LOAD_HELP,
+        HelpTopic::Usage => USAGE_HELP,
         HelpTopic::Config => CONFIG_HELP,
         HelpTopic::ConfigGet => CONFIG_GET_HELP,
         HelpTopic::ConfigSet => CONFIG_SET_HELP,
@@ -1774,6 +1839,7 @@ Commands:
   mcp <cmd>              List, add, or remove MCP servers, or log in to one
   sandbox <cmd>          Show how commands would be confined
   skill <cmd>            List the skills a session here can load, or print one
+  usage [options]        Report the tokens and cost stored sessions used
   config <cmd>           Read or change the user config file
   help [command]         Show this text, or one command's
 
@@ -1783,6 +1849,28 @@ Options:
   -V, --version          Print the version and the build target
 
 Run `servo <command> --help` for its arguments, options, and output.
+";
+
+const USAGE_HELP: &str = "\
+Usage: servo usage [options]
+
+Report the turns, requests, tokens, and cost that stored sessions recorded. It
+reads the sessions' own logs and contacts no provider.
+
+Options:
+  --session <id>   One session, by a unique prefix of its id. Without it, the
+                   session this command runs inside (SERVO_SESSION_ID) when
+                   there is one, else every stored session, children included
+  --since <date>   Count only requests sent on this UTC day or later, written
+                   YYYY-MM-DD
+  --json           Write one JSON object (schema_version, scope, rows, total,
+                   unpriced_requests) instead of a table
+
+The first line says what the report covers. The table has a row for each UTC day
+and model, then a TOTAL. Cost uses the prices configured now, under
+`providers.<name>.pricing` or `providers.<name>.models.<id>.pricing`; a model
+with no price shows `-` and is counted below the table. Needs the `budgeting`
+plugin, which `servo plugin enable budgeting` turns on.
 ";
 
 const RUN_HELP: &str = "\
@@ -1821,8 +1909,8 @@ Options:
                         permissions.approval.headless, else never)
 
 The answer goes on stdout and progress on stderr. Exits 0 when the turn
-completed, 1 on a model or tool failure, 2 on a usage or config problem, and 3
-when interrupted.
+completed, 1 on a model or tool failure, 2 on a usage or config problem, 3 when
+interrupted, and 4 when a budget limit stopped the turn.
 ";
 
 const SESSION_HELP: &str = "\
@@ -2369,6 +2457,10 @@ mod tests {
             &["plugin"][..],
             &["skill"][..],
             &["skill", "load", "review"][..],
+            &["usage"][..],
+            &["usage", "--json", "--since", "2026-12-01"][..],
+            &["usage", "--session", "01ABC"][..],
+            &["help", "usage"][..],
             &["--version"][..],
             &["--help"][..],
         ] {
@@ -2985,6 +3077,128 @@ mod tests {
         assert!(help(HelpTopic::SkillLoad, Access::Human).contains("first 200 lines"));
     }
 
+    fn usage(session: Option<&str>, since: Option<&str>, json: bool) -> Command {
+        Command::Usage(UsageArgs {
+            session: session.map(str::to_owned),
+            since: since.map(|day| Day::parse(day).expect("a valid day")),
+            json,
+        })
+    }
+
+    #[test]
+    fn usage_with_no_options_reports_every_session_as_text() {
+        assert_eq!(parse_args(&["usage"]).unwrap(), usage(None, None, false));
+    }
+
+    #[test]
+    fn usage_takes_a_session_a_since_date_and_json_in_any_order() {
+        for argv in [
+            &[
+                "usage",
+                "--session",
+                "01ABC",
+                "--since",
+                "2026-12-18",
+                "--json",
+            ][..],
+            &[
+                "usage",
+                "--json",
+                "--since",
+                "2026-12-18",
+                "--session",
+                "01ABC",
+            ][..],
+            &["usage", "--session=01ABC", "--since=2026-12-18", "--json"][..],
+        ] {
+            assert_eq!(
+                parse_args(argv).unwrap(),
+                usage(Some("01ABC"), Some("2026-12-18"), true),
+                "{argv:?}"
+            );
+        }
+        assert_eq!(
+            parse_args(&["usage", "--json"]).unwrap(),
+            usage(None, None, true)
+        );
+    }
+
+    #[test]
+    fn usage_takes_the_global_overrides_before_it_like_any_command() {
+        let invocation =
+            invoke(&["-c", "providers.mock.pricing.input_per_mtok=1", "usage"]).unwrap();
+        assert_eq!(invocation.overrides.len(), 1);
+        assert_eq!(invocation.command, usage(None, None, false));
+    }
+
+    #[test]
+    fn a_since_that_is_not_a_date_is_refused_with_the_form_to_write() {
+        for bad in [
+            "yesterday",
+            "2026-13-01",
+            "2026-02-30",
+            "2026-12-8",
+            "12/18/2026",
+            "",
+        ] {
+            let fail = parse_args(&["usage", "--since", bad]).unwrap_err();
+            assert_eq!(fail.problem, format!("`--since {bad}` is not a date"));
+            assert!(
+                fail.hint.contains("YYYY-MM-DD") && fail.hint.contains("--since 2026-12-18"),
+                "{}",
+                fail.hint
+            );
+        }
+    }
+
+    #[test]
+    fn a_bad_usage_command_line_is_a_usage_error() {
+        for argv in [
+            &["usage", "extra"][..],
+            &["usage", "--bogus"][..],
+            &["usage", "--session"][..],
+            &["usage", "--since"][..],
+            &["usage", "--session", "a", "--session", "b"][..],
+            &["usage", "--since", "2026-12-18", "--since", "2026-12-19"][..],
+        ] {
+            assert!(parse_args(argv).is_err(), "{argv:?}");
+        }
+        let positional = parse_args(&["usage", "01ABC"]).unwrap_err();
+        assert_eq!(positional.problem, "`usage` takes no arguments");
+        assert!(positional.hint.contains("--session"), "{}", positional.hint);
+    }
+
+    #[test]
+    fn usage_asks_for_its_help_page_and_the_index_lists_it_for_a_person_and_an_agent() {
+        for argv in [
+            &["usage", "--help"][..],
+            &["usage", "-h"][..],
+            &["help", "usage"][..],
+        ] {
+            assert_eq!(
+                parse_args(argv).unwrap(),
+                Command::Help(HelpTopic::Usage),
+                "{argv:?}"
+            );
+        }
+        for access in [Access::Human, Access::AgentBash] {
+            assert!(
+                help(HelpTopic::Root, access).contains("usage [options]"),
+                "{access:?}: a read-only report is open to an agent"
+            );
+        }
+        let page = help(HelpTopic::Usage, Access::AgentBash);
+        for word in [
+            "--session",
+            "--since",
+            "--json",
+            "SERVO_SESSION_ID",
+            "YYYY-MM-DD",
+        ] {
+            assert!(page.contains(word), "{word}: {page}");
+        }
+    }
+
     #[test]
     fn every_trust_help_topic_is_reachable() {
         assert_eq!(
@@ -3569,6 +3783,29 @@ mod tests {
             assert!(!index.contains(flag), "root help mentions {flag}");
         }
         assert!(!index.contains("a small coding agent with one tool"));
+    }
+
+    /// A script reads the exit code before it reads anything else, so the help
+    /// names every one `run` can give, the budget's included.
+    #[test]
+    fn run_help_names_every_exit_code_a_run_can_give() {
+        let run = help(HelpTopic::Run, Access::Human);
+        let exits = run
+            .split_once("Exits ")
+            .map(|(_, exits)| exits.split_whitespace().collect::<Vec<_>>().join(" "))
+            .expect("run help says what it exits with");
+        for code in [
+            "0 when the turn completed",
+            "1 on a model or tool failure",
+            "2 on a usage or config problem",
+            "3 when interrupted",
+            "4 when a budget limit stopped the turn",
+        ] {
+            assert!(
+                exits.contains(code),
+                "run help is missing `{code}`: {exits}"
+            );
+        }
     }
 
     #[test]

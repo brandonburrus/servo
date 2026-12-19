@@ -190,6 +190,7 @@ mod tests {
                         extra_body: Map::new(),
                         headers: BTreeMap::new(),
                         capabilities: ProviderCapabilities::default(),
+                        pricing: None,
                         models: BTreeMap::<String, ModelProfile>::new(),
                         caching: None,
                     },

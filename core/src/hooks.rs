@@ -176,6 +176,14 @@ impl HookChain {
         self.state.set_context_window(tokens);
     }
 
+    /// Tell every plugin's context the provider and model the session asks now.
+    pub fn set_model(&self, provider: &str, model: &str) {
+        self.state.set_model(Some(servo_agent_sdk::ModelRef {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+        }));
+    }
+
     /// The session's plugin state, so a test can ask what a hook left behind.
     #[cfg(test)]
     pub(crate) fn state(&self) -> &SessionState {

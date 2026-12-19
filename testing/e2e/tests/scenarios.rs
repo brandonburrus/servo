@@ -107,6 +107,36 @@ fn a_build_without_the_context_plugin_has_no_context_command_or_meter() {
 }
 
 #[test]
+fn a_request_limit_stops_a_model_that_keeps_calling_tools_and_exits_four() {
+    common::run("budget-requests");
+}
+
+#[test]
+fn a_turn_limit_holds_across_a_resume_which_exits_four_without_asking_the_model() {
+    common::run("budget-resume");
+}
+
+#[test]
+fn a_cost_limit_stops_before_the_request_that_would_cross_it_or_after_the_reply_that_did() {
+    common::run("budget-cost");
+}
+
+#[test]
+fn a_cost_limit_on_an_unpriced_model_warns_and_leaves_the_other_limits_enforced() {
+    common::run("budget-unpriced");
+}
+
+#[test]
+fn a_trusted_project_may_lower_a_budget_but_not_raise_it_and_an_untrusted_one_is_refused() {
+    common::run("budget-project");
+}
+
+#[test]
+fn a_session_log_the_budget_cannot_read_stops_the_turn_with_exit_four() {
+    common::run("budget-failclosed");
+}
+
+#[test]
 fn the_compaction_plugin_lists_what_it_installs_and_checks_its_settings() {
     common::run("compaction");
 }

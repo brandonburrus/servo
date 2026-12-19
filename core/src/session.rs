@@ -274,9 +274,13 @@ pub struct SessionSettings {
 }
 
 /// How a turn ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Turn {
     pub reason: TurnReason,
+    /// The plugin that ended the turn and what it said. Set only when `reason` is
+    /// `Stopped`, as the `turn.finished` record is: every other ending has no
+    /// plugin behind it.
+    pub stopped_by: Option<StoppedBy>,
 }
 
 /// The counter a session numbers its turns and messages with.
@@ -1070,9 +1074,11 @@ impl Session {
         self.sync_context();
     }
 
-    /// Tell the hooks the model's window and publish the context a command can
-    /// read, as the transcript stands now.
+    /// Tell the hooks the model and its window and publish the context a command
+    /// can read, as the transcript stands now.
     fn sync_context(&self) {
+        self.hooks
+            .set_model(&self.settings.provider, &self.settings.model);
         self.hooks
             .set_context_window(self.settings.reasoning.context_window);
         if let Some(shared) = &self.context_share {
@@ -1916,9 +1922,18 @@ impl Session {
     /// and who ended it is on the turn.
     fn stop_turn(&mut self, turn_id: &TurnId, verdict: &Verdict) -> Turn {
         self.turn_started(turn_id);
-        self.turn_finished(turn_id, TurnReason::Stopped, stopped_by(verdict));
+        self.finish_stopped(turn_id, verdict)
+    }
+
+    /// Close a turn a plugin ended, naming the plugin on the record and on the turn
+    /// the caller is handed: a surface that never reads the log still learns who
+    /// stopped it.
+    fn finish_stopped(&mut self, turn_id: &TurnId, verdict: &Verdict) -> Turn {
+        let stopped_by = stopped_by(verdict);
+        self.turn_finished(turn_id, TurnReason::Stopped, stopped_by.clone());
         Turn {
             reason: TurnReason::Stopped,
+            stopped_by,
         }
     }
 
@@ -2186,10 +2201,7 @@ impl Session {
             // before it. Steered input lands here and nowhere in between, so a
             // reply's calls are never split by words the model has not seen.
             if let Some(verdict) = self.deliver_steering(cancel).await {
-                self.turn_finished(&turn_id, TurnReason::Stopped, stopped_by(&verdict));
-                return Ok(Turn {
-                    reason: TurnReason::Stopped,
-                });
+                return Ok(self.finish_stopped(&turn_id, &verdict));
             }
 
             let reply = match self.round(&turn_id, cancel).await {
@@ -2209,6 +2221,7 @@ impl Session {
                     self.turn_finished(&turn_id, TurnReason::Interrupted, None);
                     return Ok(Turn {
                         reason: TurnReason::Interrupted,
+                        stopped_by: None,
                     });
                 }
                 Round::Failed {
@@ -2240,10 +2253,7 @@ impl Session {
                     // The input is already in the log, so the turn ends with a
                     // reason rather than vanishing: a plugin that caps requests says
                     // so on the turn whose request it refused.
-                    self.turn_finished(&turn_id, TurnReason::Stopped, stopped_by(&verdict));
-                    return Ok(Turn {
-                        reason: TurnReason::Stopped,
-                    });
+                    return Ok(self.finish_stopped(&turn_id, &verdict));
                 }
             };
 
@@ -2264,6 +2274,7 @@ impl Session {
                 self.turn_finished(&turn_id, TurnReason::Interrupted, None);
                 return Ok(Turn {
                     reason: TurnReason::Interrupted,
+                    stopped_by: None,
                 });
             }
 
@@ -2287,6 +2298,7 @@ impl Session {
                 self.turn_finished(&turn_id, TurnReason::Completed, None);
                 return Ok(Turn {
                     reason: TurnReason::Completed,
+                    stopped_by: None,
                 });
             }
 
@@ -2301,6 +2313,7 @@ impl Session {
                 self.turn_finished(&turn_id, TurnReason::Interrupted, None);
                 return Ok(Turn {
                     reason: TurnReason::Interrupted,
+                    stopped_by: None,
                 });
             }
         }
@@ -3340,6 +3353,7 @@ fn chain_for(settings: &SessionSettings, emitter: Emitter) -> HookChain {
         PathBuf::from(&settings.cwd),
         emitter,
     );
+    chain.set_model(&settings.provider, &settings.model);
     chain.set_context_window(settings.reasoning.context_window);
     chain
 }
@@ -7355,6 +7369,10 @@ mod tests {
             .expect("the turn runs");
 
         assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        assert_eq!(
+            turn.stopped_by, None,
+            "no plugin ended a turn that finished"
+        );
         let results = committed_of(&keeps, on_result);
         let [
             servo_agent_sdk::EventPayload::ToolFinished {
@@ -7741,6 +7759,14 @@ mod tests {
             .expect("a stopped turn is not a failure");
 
         assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Stopped);
+        assert_eq!(
+            turn.stopped_by,
+            Some(servo_agent_sdk::StoppedBy {
+                plugin: "curfew".to_owned(),
+                reason: "quiet hours".to_owned(),
+            }),
+            "the turn a caller is handed says who ended it, as the log does"
+        );
         assert!(provider.asked().is_empty(), "the model was never asked");
         assert!(
             committed_of(&keeps, on_input).is_empty(),
@@ -7790,6 +7816,10 @@ mod tests {
             .expect("a stopped turn is not a failure");
 
         assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Stopped);
+        assert_eq!(
+            turn.stopped_by.as_ref().map(|who| who.plugin.as_str()),
+            Some("filter")
+        );
         assert!(provider.asked().is_empty(), "the model was never asked");
         assert!(
             committed_of(&keeps, on_input).is_empty(),
@@ -7822,6 +7852,14 @@ mod tests {
             .expect("a stopped turn is not a failure");
 
         assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Stopped);
+        assert_eq!(
+            turn.stopped_by,
+            Some(servo_agent_sdk::StoppedBy {
+                plugin: "budget".to_owned(),
+                reason: "out of budget".to_owned(),
+            }),
+            "a stop after the input was committed says who ended the turn too"
+        );
         assert_eq!(
             committed_of(&keeps, on_input).len(),
             1,
@@ -7877,6 +7915,7 @@ mod tests {
             .expect("an interrupted turn is not a failure");
 
         assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
+        assert_eq!(turn.stopped_by, None, "a cancel is no plugin's stop");
         assert_eq!(
             seen.lock().expect("no test poisons the lock").as_slice(),
             ["a whole thought"],
@@ -11863,6 +11902,11 @@ mod tests {
 
         assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Stopped);
         assert_eq!(
+            turn.stopped_by.as_ref().map(|who| who.reason.as_str()),
+            Some("not allowed"),
+            "a stop at the round boundary says who ended the turn too"
+        );
+        assert_eq!(
             said_by_the_person(&keeps),
             [("hello".to_owned(), false), ("fine".to_owned(), true)],
             "the refused input and the one behind it were not committed"
@@ -12300,6 +12344,64 @@ mod tests {
             .expect("turn");
 
         assert_eq!(*seen.lock().unwrap(), [Some(100), Some(300)]);
+    }
+
+    /// Reads the model a hook's context carries and writes it down.
+    struct ModelProbe(Arc<Mutex<Vec<Option<servo_agent_sdk::ModelRef>>>>);
+
+    #[async_trait]
+    impl servo_agent_sdk::Hook for ModelProbe {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            servo_agent_sdk::HookPoint::UserMessage
+        }
+
+        async fn call(
+            &self,
+            _event: &mut servo_agent_sdk::HookEvent<'_>,
+            ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            self.0.lock().unwrap().push(ctx.model());
+            Ok(servo_agent_sdk::HookOutcome::Continue)
+        }
+    }
+
+    /// A hook reads the provider and model the session asks now: the ones it
+    /// started on, then the ones it switched to.
+    #[tokio::test]
+    async fn a_hook_reads_the_provider_and_model_the_session_asks_now() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let provider = Plays::new([saying("one", FinishReason::STOP)]);
+        let switched = Plays::new([saying("two", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+            "probe",
+            Arc::new(ModelProbe(Arc::clone(&seen))),
+        )];
+        set.providers = Some(Arc::new(WindowModels(switched)));
+        let mut session = session_with_settings(&cwd, &keeps, set, provider);
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("turn");
+        session.set_model("beta/b").expect("a switch");
+        session
+            .send("second", &CancellationToken::new())
+            .await
+            .expect("turn");
+
+        let model = |provider: &str, model: &str| {
+            Some(servo_agent_sdk::ModelRef {
+                provider: provider.to_owned(),
+                model: model.to_owned(),
+            })
+        };
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [model("test", "test"), model("beta", "b")]
+        );
     }
 
     /// A host whose summarizer role is one scripted provider.

@@ -1845,11 +1845,11 @@ mod tests {
             if self.busy {
                 return std::future::pending().await;
             }
-            Ok(TurnOutcome {
-                turn_id: TurnId::new("turn"),
-                reason: TurnReason::Completed,
-                text: String::new(),
-            })
+            Ok(TurnOutcome::new(
+                TurnId::new("turn"),
+                TurnReason::Completed,
+                "",
+            ))
         }
 
         fn reasoning(&self) -> ReasoningInfo {

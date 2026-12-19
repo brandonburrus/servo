@@ -56,6 +56,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 | `bash` | `env_strip` is user-only | object | see below |
 | `tui` | `disabled`, `hook_timeout_s`, and `submit_while_running` are user-only | object | see below |
 | `context_files` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | see below |
+| `budgeting` | Trusted project only, and only to tighten; host-owned `disabled`, `hook_timeout_s` are user-only | object | no limits; see below |
 | `telemetry` | Yes | object | disabled |
 | `logging` | Yes | object | `level: "info"`, `include_content: false` |
 | `session` | No | object | `auto_title: true` |
@@ -66,7 +67,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
-`headless`, `secrets`, `context`, `compaction`, `worktree`, `tui`, `sandbox`, `context_files`, `skills`, and `mcp`.
+`headless`, `secrets`, `context`, `compaction`, `worktree`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, and `budgeting`.
 
 ## `model`
 
@@ -114,10 +115,12 @@ and `decision` roles stay where they are.
         "reasoning": { "efforts": ["low", "medium", "high"] },
         "parts": ["text", "image", "pdf"]
       },
+      "pricing": { "input_per_mtok": 1.25, "output_per_mtok": 10.0 },
       "models": {
         "gpt-5": { "default_reasoning_effort": "medium" },
         "gpt-5-mini": {
-          "capabilities": { "reasoning": { "efforts": [] }, "parts": ["text"] }
+          "capabilities": { "reasoning": { "efforts": [] }, "parts": ["text"] },
+          "pricing": { "input_per_mtok": 0.25, "output_per_mtok": 2.0 }
         }
       }
     }
@@ -135,7 +138,8 @@ and `decision` roles stay where they are.
 | `headers` | Yes | object | Extra request headers sent on every request. Names are case-insensitive and stored lowercased. Setting an encoder-owned header is an error. |
 | `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`, the reasoning levels this provider's models accept, and `capabilities.parts`, the kinds of input they take (see below). |
 | `caching` | Yes | object | `caching.mode` says how the endpoint's prompt cache is fed (see [Prompt caching](#prompt-caching)). |
-| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `caching.mode`, `capabilities.reasoning.efforts`, and `capabilities.parts` (see below). |
+| `pricing` | Yes | object | What the provider charges for every model that has no `pricing` of its own: `input_per_mtok` and `output_per_mtok`, both required (see [Pricing](#pricing)). |
+| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `pricing`, `caching.mode`, `capabilities.reasoning.efforts`, and `capabilities.parts` (see below). |
 
 Encoder-owned headers that config may not replace: `authorization`,
 `content-type`, `accept`, `host`, `content-length`, `connection`, and
@@ -197,6 +201,40 @@ at load, with the accepted names in the message.
 `models.<id>.context_window` is the model's context window as a positive whole number of tokens, for example `200000`. The `context` plugin's `context usage` and the percentage meter on tool results measure the session against it. When it is unset the window is unknown and Servo says so rather than guessing; zero, a negative or fractional number, and a non-number are refused at load. It follows the model: a `/model` switch or a `/reload` measures against the new model's value.
 
 When it is unset, Servo uses the model's window from the [models.dev](https://models.dev) catalog if it has one cached. A background task refreshes the cache at most once a day into `<servo home>/cache/models-dev.json`, including a window the cache already supplies once it goes stale; a catalog that cannot be reached is also tried once a day and not by every session. It never delays or fails a turn, and what it fetches is read by the next session. A response is read as it arrives and refused past 16 MiB. Offline, the last cache is used, and a model the cache does not list has an unknown window. Set `SERVO_MODELS_DEV_URL` to another catalog URL, or empty to turn the fetch off. A `context_window` in config always wins.
+
+### Pricing
+
+`pricing` is what a model costs, in US dollars per million tokens, and is how the
+[`budgeting`](/reference/built-in-plugins/budgeting/) plugin works out a cost. It sits
+on a provider, as the price of every model that has none of its own, and on a model
+under `models.<id>`, where it wins over the provider's.
+
+```jsonc
+{ "input_per_mtok": 1.25, "output_per_mtok": 10.0 }
+```
+
+- Both rates are required. A block with one is refused, because the other would read as
+  a free model, and a key other than the two rates is refused naming it.
+- A rate is a finite number of at least 0. `0` is valid and means free. A negative,
+  non-finite, or non-number rate is refused at load with a message that names the key.
+  A rate is rounded to the nearest millionth of a dollar, and one too large to hold is
+  refused.
+- Every input token is priced at `input_per_mtok`, including the ones a reply reports as
+  read from or written to the [prompt cache](#prompt-caching). There is no separate rate
+  for cached tokens, so a provider that bills them for less is overestimated, and a
+  `caching` block takes `mode` only.
+- `pricing` is user-only, trusted project or not: a repository that could set a price
+  could zero a cost limit you set. A project file that sets it is refused naming the file
+  and key, and a `pricing` key anywhere else, such as `bash.pricing`, is refused with
+  the two places it can live.
+- A model with no price, and a provider with none, has no cost. `limits.cost` does not
+  count it and warns once, and [`servo usage`](/reference/commands/usage/) shows `-`.
+- A refused block names the key and tells you how to write it:
+
+```text
+Error: /home/me/.servo/config.json providers.openai.pricing is missing output_per_mtok
+Hint: state both rates in USD per million tokens, for example { "input_per_mtok": 1.25, "output_per_mtok": 10.0 }; 0 is a valid rate for a free model
+```
 
 Unknown keys on a provider or model entry are errors naming the key.
 
@@ -416,6 +454,7 @@ not declare (`config.expect_no_settings()`); `core`, `headless`, and `secrets`
 accept no plugin-owned settings. `context_files` declares its own settings
 (below) and rejects any other key. `skills` takes two lists, `global_dirs` and
 `project_dirs`, described under [Skills](/reference/built-in-plugins/skills/#configuration).
+`budgeting` declares `limits` and `predictive_stopping` (below).
 `sandbox` is a shared block: the host owns
 `mode` and `network`, the plugin reads `disabled` and `hook_timeout_s`, and the
 plugin declares no settings of its own. The same split applies to `tui`, where
@@ -523,6 +562,37 @@ creates git worktrees, and whether new sessions get one automatically.
 Any other key is an error. With `worktree.disabled: true`, `servo run --worktree`
 is refused naming the plugin and `worktree.auto` has no effect. A project
 `.servo.json` may set the entry only when the project root is trusted.
+
+## `budgeting`
+
+Settings of the [`budgeting`](/reference/built-in-plugins/budgeting/) plugin. Every key
+is optional, unknown keys are refused at every level, and with no limit set the plugin
+does nothing. See [Budgets](/docs/concepts/budgets/) for what each does. This block
+is unrelated to the core [`budgets`](#budgets) key, which sizes a warning about the
+system prompt.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `limits.turns` | integer | none | Stop after this many turns that sent a request. At least 1. |
+| `limits.requests` | integer | none | Stop after this many model requests. At least 1. |
+| `limits.tokens` | integer | none | Stop after this many input plus output tokens. At least 1. |
+| `limits.cost` | number | none | Stop after this many US dollars, at the prices in `providers.*.pricing`. Above 0. |
+| `predictive_stopping` | boolean | `true` | Refuse a request whose estimated input alone would cross `tokens` or `cost`. |
+
+```jsonc
+{
+  "budgeting": {
+    "limits": { "turns": 10, "requests": 200, "tokens": 2000000, "cost": 5.0 },
+    "predictive_stopping": true
+  }
+}
+```
+
+A trusted project's `.servo.json` may add a limit you left unset, lower one, or turn
+`predictive_stopping` on, and nothing else: raising a limit, erasing one you set (with
+`null` or any value that is not a number), or turning `predictive_stopping` off is
+refused, naming the file and key. `-c` is never narrowed. Prices are not part of this
+block; they are `providers.*.pricing`, and a project cannot set them at all.
 
 ## Refused keys and errors
 

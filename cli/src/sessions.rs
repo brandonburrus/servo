@@ -28,6 +28,12 @@ pub(crate) fn store() -> Result<(SessionStore, String), Fail> {
             "run servo from a directory that exists",
         )
     })?;
+    store_in(&sources)
+}
+
+/// [`store`] over sources that are already read, so a caller that has settled where
+/// the servo home is can say so.
+pub(crate) fn store_in(sources: &Sources) -> Result<(SessionStore, String), Fail> {
     let home = sources.servo_home().ok_or_else(|| {
         Fail::new(
             "there is no home directory to keep sessions in",

@@ -1,0 +1,95 @@
+# A cost limit through the real binary, with and without predictive stopping.
+# `-c` sets a price of $10 per million input tokens and $40 per million output
+# tokens for the mock model, and a cap of $2.00. The mock reports the tokens each
+# reply says it used, so the spend is exact:
+#
+#   first reply   195,000 in x $10/M + 1,000 out x $40/M = $1.95 + $0.04 = $1.99
+#   second reply   10,000 in x $10/M + 1,000 out x $40/M = $0.10 + $0.04 = $0.14
+#
+# $1.99 is under the cap, so the model may go on; the second reply takes the
+# session to $2.13, which is over it.
+#
+# Action one leaves `predictive_stopping` on. After the first reply the plugin
+# has seen the provider count 195,000 input tokens for a request it estimated at
+# a few thousand, so it scales its byte estimate up by the most it ever does
+# (four times, which makes the estimate one token per byte). The cent of headroom left is a thousand input tokens at $10 per million,
+# and the system prompt and tool schema alone run to several thousand bytes, so
+# the second request is refused before it is sent. The figure it names moves with
+# the size of the prompt, so only its shape is asserted. One request reaches the
+# endpoint.
+#
+# Action two turns predicting off, so nothing is known about the second request
+# until it has been answered: it is sent, its reply crosses the cap, and the
+# third request is refused with the exact spend. Two requests reach the endpoint,
+# and the run exits 4 in both, as a script tells a budget from a failure.
+reply:
+  - usage: { prompt_tokens: 195000, completion_tokens: 1000 }
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo first"
+          description: "First look"
+  - usage: { prompt_tokens: 195000, completion_tokens: 1000 }
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo first"
+          description: "First look"
+  - assert:
+      last_tool_result: "first"
+    usage: { prompt_tokens: 10000, completion_tokens: 1000 }
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo second"
+          description: "Second look"
+  # A fourth reply would let the loop go on; the budget must refuse the request
+  # before it is sent, so this one is never read.
+  - text: "never asked"
+actions:
+  - run:
+      - "-c"
+      - "providers.mock.models.scenario.pricing.input_per_mtok=10"
+      - "-c"
+      - "providers.mock.models.scenario.pricing.output_per_mtok=40"
+      - "-c"
+      - "budgeting.limits.cost=2"
+      - "run"
+      - "--json"
+      - "spend carefully"
+  - run:
+      - "-c"
+      - "providers.mock.models.scenario.pricing.input_per_mtok=10"
+      - "-c"
+      - "providers.mock.models.scenario.pricing.output_per_mtok=40"
+      - "-c"
+      - "budgeting.limits.cost=2"
+      - "-c"
+      - "budgeting.predictive_stopping=false"
+      - "run"
+      - "--json"
+      - "spend carefully"
+expect:
+  requests: 3
+  processes:
+    - exit: 4
+      stdout_contains:
+        - '"stopped_by":{"plugin":"budgeting","reason":"budget reached: the next request would bring cost to about $'
+      stderr_contains:
+        - "Error: budget reached: the next request would bring cost to about $"
+        - " of $2.00"
+    - exit: 4
+      stdout_contains:
+        - '"stopped_by":{"plugin":"budgeting","reason":"budget reached: $2.13 of $2.00"}'
+      stderr_contains:
+        - "Error: budget reached: $2.13 of $2.00"
+        - "Hint: raise or remove the limit under budgeting.limits in your config, then resume the session with servo run -r"
+  events:
+    - type: session.created
+    - type: turn.started
+    - type: turn.finished
+      reason: stopped
+    - type: session.created
+    - type: turn.started
+    - type: turn.finished
+      reason: stopped

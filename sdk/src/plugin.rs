@@ -12,6 +12,7 @@ use crate::context::ContextPolicy;
 use crate::frontend::{Frontend, SlashCommand};
 use crate::hooks::{Hook, RegisteredHook};
 use crate::manifest::Manifest;
+use crate::pricing::PriceTable;
 use crate::prompt::PromptContribution;
 use crate::provider::ProviderFactory;
 use crate::sandbox::ExecutorFactory;
@@ -51,6 +52,7 @@ pub struct HostContext {
     project_trusted: bool,
     home: Option<PathBuf>,
     servo_home: Option<PathBuf>,
+    pricing: PriceTable,
 }
 
 impl HostContext {
@@ -96,6 +98,13 @@ impl HostContext {
         self
     }
 
+    /// The prices the user's config states.
+    #[must_use]
+    pub fn with_pricing(mut self, pricing: PriceTable) -> Self {
+        self.pricing = pricing;
+        self
+    }
+
     /// The directory the session runs in.
     #[must_use]
     pub fn cwd(&self) -> Option<&Path> {
@@ -124,6 +133,12 @@ impl HostContext {
     #[must_use]
     pub fn servo_home(&self) -> Option<&Path> {
         self.servo_home.as_deref()
+    }
+
+    /// The prices the config states, empty when it states none.
+    #[must_use]
+    pub fn pricing(&self) -> &PriceTable {
+        &self.pricing
     }
 }
 
@@ -1027,8 +1042,8 @@ impl fmt::Debug for RegisteredRedactor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SlashCommand;
     use crate::protocol::PromptEnv;
+    use crate::{PriceTable, Pricing, SlashCommand};
     use serde::Deserialize;
 
     struct Fixed {
@@ -1376,6 +1391,28 @@ mod tests {
         assert!(!host.project_trusted(), "no project is trusted by default");
         assert_eq!(host.home(), None);
         assert_eq!(host.servo_home(), None);
+        assert!(
+            host.pricing().is_empty(),
+            "no prices unless the config has some"
+        );
+    }
+
+    #[test]
+    fn a_host_context_hands_a_plugin_the_price_table_it_was_given() {
+        let price = Pricing::per_mtok(3.0, 15.0).unwrap();
+        let table = PriceTable::new().with_model("anthropic", "sonnet", price);
+        let host = HostContext::new().with_pricing(table.clone());
+        assert_eq!(host.pricing(), &table);
+        assert_eq!(host.pricing().get("anthropic", "sonnet"), Some(price));
+        assert_ne!(host, HostContext::new(), "the table is part of what it is");
+    }
+
+    #[test]
+    fn the_price_table_travels_with_the_plugin_settings() {
+        let price = Pricing::per_mtok(0.0, 0.0).unwrap();
+        let host = HostContext::new().with_pricing(PriceTable::new().with_provider("local", price));
+        let config = PluginConfig::default().with_host(host);
+        assert_eq!(config.host().pricing().get("local", "any"), Some(price));
     }
 
     #[test]

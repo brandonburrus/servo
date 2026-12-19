@@ -1,0 +1,30 @@
+# A turn limit holds across a resume: the plugin rebuilds what the session used
+# from its own log, so the second process is refused before it asks the model
+# anything. `-q` drops the progress lines but not the line in words that says why
+# the run ended, and the run exits 4 where the first, which fit in the budget,
+# exited 0.
+reply:
+  - text: "the one turn the budget allows"
+  # Never read: the resumed turn is stopped before a request goes out.
+  - text: "never asked"
+actions:
+  - run: ["-c", "budgeting.limits.turns=1", "run", "--json", "use the one turn"]
+  - run: ["-c", "budgeting.limits.turns=1", "run", "-r", "-q", "one more"]
+expect:
+  requests: 1
+  processes:
+    - exit: 0
+      stdout_contains:
+        - the one turn the budget allows
+      stderr_absent:
+        - "budget reached"
+    - exit: 4
+      stderr_contains:
+        - "Error: budget reached: 1 of 1 turns"
+        - "Hint: raise or remove the limit under budgeting.limits in your config"
+      stdout_absent:
+        - "never asked"
+  events:
+    - type: session.created
+    - type: turn.finished
+      reason: completed

@@ -20,7 +20,7 @@ use std::time::Instant;
 use crate::context::ContextInfo;
 use crate::protocol::{
     ApprovalDecision, ApprovalId, ApprovalPolicy, ContextEdit, Event, SessionId, SessionSnapshot,
-    TurnId, TurnReason,
+    StoppedBy, TurnId, TurnReason,
 };
 use async_trait::async_trait;
 use futures::stream::BoxStream;
@@ -515,7 +515,13 @@ pub enum Delivery {
 }
 
 /// How a turn ended, and what it said.
+///
+/// Build one with [`TurnOutcome::new`] and [`with_stopped_by`](TurnOutcome::with_stopped_by),
+/// not as a struct literal: the struct is `#[non_exhaustive]` so that a field added
+/// later, as `stopped_by` was, does not stop a frontend or a test double from
+/// compiling.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TurnOutcome {
     /// The turn that just finished.
     pub turn_id: TurnId,
@@ -523,6 +529,30 @@ pub struct TurnOutcome {
     pub reason: TurnReason,
     /// The text of the last reply, which is empty for a turn that said nothing.
     pub text: String,
+    /// The plugin that ended the turn, and what it said. Set only when `reason` is
+    /// [`TurnReason::Stopped`]: every other ending has no plugin behind it.
+    pub stopped_by: Option<StoppedBy>,
+}
+
+impl TurnOutcome {
+    /// A turn that ended for `reason` with `text` as its last reply, and no plugin
+    /// behind it.
+    #[must_use]
+    pub fn new(turn_id: TurnId, reason: TurnReason, text: impl Into<String>) -> Self {
+        Self {
+            turn_id,
+            reason,
+            text: text.into(),
+            stopped_by: None,
+        }
+    }
+
+    /// Name the plugin that stopped the turn and the reason it gave.
+    #[must_use]
+    pub fn with_stopped_by(mut self, stopped_by: StoppedBy) -> Self {
+        self.stopped_by = Some(stopped_by);
+        self
+    }
 }
 
 /// The reasoning effort a session is asking for and what its model supports.
@@ -699,6 +729,27 @@ mod tests {
             matches!(&refused, crate::Error::Other(message) if message.contains("cannot run a shell command")),
             "{refused:?}"
         );
+    }
+
+    #[test]
+    fn a_turn_outcome_names_no_plugin_until_told_one_stopped_it() {
+        let outcome = TurnOutcome::new(TurnId::from("turn_1"), TurnReason::Completed, "done");
+        assert_eq!(outcome.turn_id, TurnId::from("turn_1"));
+        assert_eq!(outcome.reason, TurnReason::Completed);
+        assert_eq!(outcome.text, "done");
+        assert_eq!(outcome.stopped_by, None);
+    }
+
+    #[test]
+    fn a_turn_outcome_says_which_plugin_stopped_it_and_why() {
+        let stopped_by = StoppedBy {
+            plugin: "budgeting".to_owned(),
+            reason: "budget reached: 2 of 2 requests".to_owned(),
+        };
+        let outcome = TurnOutcome::new(TurnId::from("turn_1"), TurnReason::Stopped, "")
+            .with_stopped_by(stopped_by.clone());
+        assert_eq!(outcome.reason, TurnReason::Stopped);
+        assert_eq!(outcome.stopped_by, Some(stopped_by));
     }
 
     #[test]

@@ -46,6 +46,10 @@ A model request can be retried or fail before a response. Retries are recorded
 as `model.retry` events between attempts, and a final failure is `model.error`
 with the error kind and optional HTTP status.
 
+The loop has no cap of its own on rounds, tokens, or spend. The optional
+[budgeting plugin](/docs/concepts/budgets/) adds one by returning `Stop` from a
+hook, which closes the turn as `stopped` and names the plugin in `stopped_by`.
+
 ## One bash tool
 
 The model receives exactly one tool: `bash`. There is no separate tool for
@@ -125,7 +129,7 @@ sentence, so its stated intent stays visible next to the command.
 | Tool call | `HookPoint::ToolBefore` | Rewrite the call or deny it |
 | Tool output | `HookPoint::ToolAfter` | Rewrite inline output, or observe truncation |
 | User input | `HookPoint::UserMessage` | Modify the input text before it is committed |
-| Request | `HookPoint::ModelRequest` | Observe or adjust the canonical request, including its reasoning effort |
+| Request | `HookPoint::ModelRequest` | Observe or adjust the canonical request, including its reasoning effort, or stop the turn before it is sent |
 | Reply | `HookPoint::ModelResponse` | Read the reply before its calls run |
 | Turn | `HookPoint::TurnStart` / `SessionStart` / `SessionEnd` | Observe and optionally stop a turn |
 | Surface | `Frontend` and `SlashCommand` | Drive sessions and add typed commands |
