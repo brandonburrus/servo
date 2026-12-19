@@ -722,8 +722,12 @@ mod tests {
         std::fs::write(&first, "one").expect("a file");
         let (checked, _) = read(&first).expect("readable");
         assert!(same_file(&checked, &first));
-        std::fs::remove_file(&first).expect("removed");
-        std::fs::write(&first, "two").expect("a file");
+        // The replacement exists before the original goes: a file written after a
+        // removal can be given the freed inode number back (ext4 and tmpfs do), which
+        // would make the two look like one.
+        let second = root.path().join("second.txt");
+        std::fs::write(&second, "two").expect("a file");
+        std::fs::rename(&second, &first).expect("replaced");
         assert!(
             !same_file(&checked, &first),
             "another file of the same name"
