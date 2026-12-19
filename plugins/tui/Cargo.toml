@@ -18,6 +18,7 @@ servo-agent-sdk.workspace = true
 async-trait.workspace = true
 crossterm.workspace = true
 futures.workspace = true
+jsonc-parser.workspace = true
 pulldown-cmark.workspace = true
 ratatui.workspace = true
 serde_json.workspace = true

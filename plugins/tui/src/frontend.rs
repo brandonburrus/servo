@@ -30,7 +30,9 @@ use servo_agent_sdk::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
 
 use crate::app::{Action, App, Block};
 use crate::commands;
-use crate::history::History;
+use crate::history::{self, History};
+use crate::keymap::Keymap;
+use crate::keymap_file;
 use crate::notice;
 use crate::surface::{Shared, Tty, terminal_error, tty};
 use crate::terminal::Screen;
@@ -78,11 +80,17 @@ impl Frontend for Interactive {
     }
 
     async fn run(&self, manager: Arc<dyn SessionManager>, mut start: FrontendStart) -> Result<u8> {
+        // Read before anything is drawn: the startup question is answered with these
+        // keys too. What is wrong with the file is said once the surface is up.
+        let (keymap, key_warnings) = keymap_file::load(history::home().as_deref());
+        let keymap = Arc::new(keymap);
         let mut refreshed = None;
         let mut startup_warnings = Vec::new();
         let mut kept_terminal = None;
         if let Some(question) = manager.startup_question() {
-            let (accept, kept) = self.startup(Arc::clone(&manager), &start, question).await?;
+            let (accept, kept) = self
+                .startup(Arc::clone(&manager), &start, question, &keymap)
+                .await?;
             kept_terminal = Some(kept);
             let answer = manager.answer_startup(accept).await?;
             if !answer.proceed {
@@ -108,6 +116,7 @@ impl Frontend for Interactive {
             mut warnings,
         } = open(&*manager, &start, &here).await?;
         warnings.extend(startup_warnings);
+        warnings.extend(key_warnings);
         // A failure once the session is open still gives it back: the manager
         // holds the closer, so a session returned without one keeps its teardown,
         // and whatever runs at the end of a session, from happening.
@@ -121,6 +130,7 @@ impl Frontend for Interactive {
                 Handoff {
                     commands,
                     terminal: kept_terminal,
+                    keymap,
                 },
             )
             .await
@@ -218,6 +228,7 @@ struct KeptTerminal {
 struct Handoff {
     commands: Vec<Arc<dyn SlashCommand>>,
     terminal: Option<KeptTerminal>,
+    keymap: Arc<Keymap>,
 }
 
 impl Interactive {
@@ -228,11 +239,13 @@ impl Interactive {
         manager: Arc<dyn SessionManager>,
         start: &FrontendStart,
         question: StartupQuestion,
+        keymap: &Arc<Keymap>,
     ) -> Result<(bool, KeptTerminal)> {
         trace::install();
         let screen = Screen::enter().map_err(terminal_error)?;
         let terminal = tty().map_err(terminal_error)?;
         let mut app = App::new(start.model.clone().unwrap_or_default(), History::load());
+        app.keymap = Arc::clone(keymap);
         app.asking(question);
         let shared = Shared::new(app, screen, terminal, Vec::new(), manager);
         let accept = shared.startup().await?;
@@ -262,6 +275,7 @@ impl Interactive {
         // it is drained before the first frame; what follows arrives live.
         let mut stream = session.subscribe(Some(0)).await?;
         let mut app = App::new(model, History::load());
+        app.keymap = Arc::clone(&handoff.keymap);
         if let Some(info) = &info {
             app.opened(&info.cwd);
         }
@@ -790,6 +804,16 @@ async fn slash(
         let _ = shared.draw();
         return None;
     };
+    // The keybinds screen is the surface's own, so the surface runs it: a command
+    // reaches the terminal only through `FrontendServices`, which has no screen to
+    // open, and adding one would put this surface's view in the plugin contract.
+    if name == commands::KEYBINDS {
+        if let Err(error) = shared.keybinds(args).await {
+            shared.app().failed(error.to_string(), None);
+        }
+        let _ = shared.draw();
+        return None;
+    }
     let before = shared.app().blocks.len();
     if let Some(said) = caught(&name, command.run(args, shared, Arc::clone(session))).await {
         shared.app().failed(said, None);

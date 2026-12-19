@@ -32,6 +32,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(Sandbox),
         Arc::new(Permissions),
         Arc::new(Effort),
+        Arc::new(Keybinds),
         Arc::new(Reload),
         Arc::new(Plugin),
         Arc::new(Config),
@@ -84,7 +85,7 @@ impl SlashCommand for Help {
 /// reads or changes it, then the way out. A command a plugin registers is none of
 /// these, so it keeps its registered place after them rather than being sorted
 /// among them by a name this file does not own.
-const LISTED: [&str; 13] = [
+const LISTED: [&str; 14] = [
     "new",
     "resume",
     "fork",
@@ -93,6 +94,7 @@ const LISTED: [&str; 13] = [
     "sandbox",
     "permissions",
     "effort",
+    "keybinds",
     "reload",
     "plugin",
     "config",
@@ -1050,6 +1052,49 @@ pub(crate) async fn running(session: &dyn SessionHandle) -> bool {
     tokio::time::timeout(std::time::Duration::ZERO, session.wait_idle())
         .await
         .is_err()
+}
+
+/// The name `/keybinds` is routed by: the surface opens its own screen for it.
+pub(crate) const KEYBINDS: &str = "keybinds";
+
+/// `/keybinds`: every key this surface answers, searchable and changeable.
+struct Keybinds;
+
+#[async_trait]
+impl SlashCommand for Keybinds {
+    fn name(&self) -> &str {
+        KEYBINDS
+    }
+
+    fn usage(&self) -> &str {
+        "[filter]"
+    }
+
+    fn summary(&self) -> &str {
+        "Show, search, and change the keys of this surface"
+    }
+
+    fn details(&self) -> &str {
+        "Opens a screen listing every key the terminal answers, with the place it works \
+         in and the action it runs. Typing narrows the list to the keys, contexts, or \
+         actions that match, and a filter after the name starts it narrowed. Enter on a \
+         row waits for the key to give it; a key another action already runs is named \
+         and asked about before it moves. Ctrl+R puts a row back on its own keys. A \
+         change is written to `keybinds.json` and applies at once; Esc closes the screen."
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        _services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        // The terminal runs this command itself, so it never gets here; another
+        // surface has no such screen to open.
+        Err(Error::Invalid(
+            "`/keybinds` opens the terminal surface's keybinds screen".to_owned(),
+        ))
+    }
 }
 
 /// `/reload`: rebuild config and plugin contributions for later turns.
@@ -2559,6 +2604,7 @@ mod tests {
                 "/sandbox",
                 "/permissions",
                 "/effort",
+                "/keybinds",
                 "/reload",
                 "/plugin",
                 "/config",

@@ -3335,6 +3335,7 @@ dependencies = [
  "crossterm",
  "futures",
  "insta",
+ "jsonc-parser",
  "pulldown-cmark",
  "ratatui",
  "serde_json",

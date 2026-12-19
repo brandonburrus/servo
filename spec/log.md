@@ -2,6 +2,47 @@
 
 ## 2026-12-18
 
+- Delivered the `/keybinds` screen (`F93`/`S412`), the other way to write
+  `keybinds.json`. `/keybinds [filter]` opens a screen between the title and the status
+  row that lists every action with the keys that run it, the context it works in, and its
+  label, in the status row's order, with `Fixed` on the actions that cannot move. Typing
+  narrows it by key, context, action id, or label, and an argument starts it narrowed.
+  Enter on a row waits for the next key and gives the action that key alone. A key the
+  loader would refuse is refused with its reason, and a key another action of the same
+  conflict set holds is named with that action and asked about before it moves (Enter
+  moves it, Esc keeps it), never swapped. Ctrl+R puts a row back on its default keys and
+  drops its entry. Every change is written at once to `~/.servo/keybinds.json`
+  (`$SERVO_HOME/keybinds.json`) by a jsonc-parser edit that keeps every comment, every
+  other entry, their order, and a byte-order mark, and the write is atomic. A file that is
+  not valid JSONC is left untouched and the screen names the parse error's line. The file
+  is then read back through the loader, and the keys the surface answers and the
+  status-row hints change on the next keypress with no restart; the file is otherwise
+  still read once at startup. Only the terminal has the screen: the surface runs the
+  command itself, so `FrontendServices` is unchanged and another surface's `/keybinds`
+  answers that the screen is the terminal's. `/keybinds [filter]` joins `/help` after
+  `/effort`; the spec's `/help` order, which had fallen behind the code, names every
+  built-in again. Modal editing (`S300`) is the part of `F93` still planned. See
+  [surfaces](tech/surfaces.md#tui-keymap), [design](DESIGN.md), and
+  [configuration](tech/config.md).
+
+- Delivered keybinding overrides for the terminal (`F93`/`S299`). Every key the
+  surface answers is now a row of one table in `plugins/tui/src/keymap.rs`, which the
+  key handlers, the status-row hints, and the picker's key line all read.
+  `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json`) moves any action that is not
+  fixed: it is read once at startup, before the startup question, in the config's JSONC
+  dialect, with no config key and no project file, and an entry replaces an action's
+  keys while `[]` leaves it with none. A bad file is a startup warning and never a
+  refusal to start. A syntax error names its line and column and keeps every default;
+  an unknown name, a fixed action, or an unusable key (`Esc`, `Ctrl+C`, a plain
+  character where a line is typed, a key a fixed action holds) drops that entry or key;
+  an override on a key a default holds wins and names both actions; and two overrides on
+  one key leave it with neither. Two default behaviors changed: while an approval
+  request is up every key of the transcript now scrolls it (it was `PageUp`, `PageDown`,
+  `Home`, and `End`), and a modified Enter nothing is bound to, such as
+  `Ctrl+Shift+Enter`, now does nothing instead of sending or inserting a newline. Modal
+  editing (`S300`) is still planned. See [surfaces](tech/surfaces.md#tui-keymap) and
+  [configuration](tech/config.md).
+
 - Completed nested cancellation and recovery (`F6`, [ADR-0027](adr/0027-settle-descendants-on-resume.md)).
   Interruption propagates to the child turn a parent is waiting on (`S16`). A hosted
   command is now stopped when its call's turn is cancelled, not only when its shim hangs

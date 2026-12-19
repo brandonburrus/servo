@@ -700,6 +700,214 @@ fn alternate_key() -> String {
     )
 }
 
+/// The cap a Mac keyboard calls Option, which the status row draws for Alt.
+fn alt() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Option"
+    } else {
+        "Alt"
+    }
+}
+
+/// A person's `keybinds.json`, put where the surface reads it: the home the harness
+/// gives the process is the directory its `.servo` lives in.
+fn write_keybinds(home: &Path, text: &str) {
+    let servo = home.join(".servo");
+    std::fs::create_dir_all(&servo).expect("a servo home");
+    std::fs::write(servo.join("keybinds.json"), text).expect("a keybinds file");
+}
+
+/// The keys a person moved are the keys that work, and the status row teaches the
+/// keys that work: the line is written over two rows with the key the file named,
+/// and what the model is sent has the break in it.
+#[test]
+fn a_keybinds_file_moves_a_key_and_the_status_row_teaches_the_new_one() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    write_keybinds(scratch.path(), r#"{ "prompt": { "newline": "alt+j" } }"#);
+    let mock = Mock::start(vec![saying("both lines arrived")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(&format!("{}+J Newline", alt()));
+    assert!(
+        !surface.screen.text().contains("Shift+Enter"),
+        "the row teaches the key that works, not the one that was given up:\n{}",
+        surface.screen.text()
+    );
+
+    // Alt+J reaches a terminal that cannot report modifiers as an escape and a J.
+    surface.type_at("first\u{1b}jsecond\r");
+    surface.wait_for("both lines arrived");
+    surface.wait_for(&format!("{}+J Newline", alt()));
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    assert_eq!(
+        last_message(&mock.requests()[0]),
+        ("user".to_owned(), "first\nsecond".to_owned())
+    );
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A key the file takes from an action that held it is said so on opening, naming
+/// both actions, and the surface opens and answers all the same.
+#[test]
+fn a_keybinds_conflict_is_said_on_opening_and_the_surface_still_works() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    write_keybinds(
+        scratch.path(),
+        r#"{ "prompt": { "cursor_left": ["left", "ctrl+b"] } }"#,
+    );
+    let mock = Mock::start(vec![saying("still here")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    for named in [
+        "keybinds.json",
+        "ctrl+b",
+        "prompt.cursor_left",
+        "transcript.page_up",
+    ] {
+        assert!(
+            surface.screen.text().contains(named),
+            "the warning names `{named}`:\n{}",
+            surface.screen.text()
+        );
+    }
+
+    surface.type_at("say hello\r");
+    surface.wait_for("still here");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A file that cannot be read is said so, with where it went wrong, and every key
+/// is the default one: a surface that would not open over a typo is a surface the
+/// typo cannot be fixed from.
+#[test]
+fn a_keybinds_file_that_cannot_be_read_leaves_the_default_keys() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    write_keybinds(scratch.path(), "{\n  \"prompt\": {\n    \"newline\" 1 }\n}");
+    let mock = Mock::start(vec![saying("the defaults held")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    for named in ["keybinds.json", "line 3", "default keys"] {
+        assert!(
+            surface.screen.text().contains(named),
+            "the warning says `{named}`:\n{}",
+            surface.screen.text()
+        );
+    }
+
+    surface.type_at("say hello\r");
+    surface.wait_for("the defaults held");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// The whole journey of the screen that lists the keys: open it, narrow it by what
+/// a person types, give a row a new key, close it, and use the key in the same
+/// session; then start again and find the file still says so.
+#[test]
+fn the_keybinds_screen_moves_a_key_for_this_session_and_the_next() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("both lines arrived")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/keybinds\r");
+    surface.wait_for("Search by key, action, or context");
+    surface.wait_for("Enter Rebind");
+    surface.type_at("new line");
+    surface.wait_for("1 of ");
+    assert!(
+        !surface.screen.text().contains("Cursor left"),
+        "typing narrowed the list:\n{}",
+        surface.screen.text()
+    );
+
+    surface.type_at("\r");
+    surface.wait_for("Press the new key for New line, replacing Shift+Enter");
+    // Alt+J reaches a terminal that cannot report modifiers as an escape and a J.
+    surface.type_at("\u{1b}j");
+    surface.wait_for(&format!("New line is now {}+J", alt()));
+    let kept = std::fs::read_to_string(scratch.path().join(".servo/keybinds.json"))
+        .expect("the change is written as it is made");
+    assert!(kept.contains("alt+j"), "{kept}");
+
+    surface.type_at("\u{1b}");
+    surface.wait_for(&format!("{}+J Newline", alt()));
+    assert!(
+        !surface.screen.text().contains("Search by key"),
+        "the screen is closed:\n{}",
+        surface.screen.text()
+    );
+
+    // The key works now, in the session that moved it.
+    surface.type_at("first\u{1b}jsecond\r");
+    surface.wait_for("both lines arrived");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    assert_eq!(
+        last_message(&mock.requests()[0]),
+        ("user".to_owned(), "first\nsecond".to_owned())
+    );
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    // And a new session starts from the file.
+    let again = Mock::start(Vec::new());
+    let mut next = Surface::start(scratch.path(), &again);
+    next.wait_for(&format!("{}+J Newline", alt()));
+    next.type_at("\u{3}");
+    assert_eq!(next.wait_for_exit(), 0);
+}
+
+/// A key another action runs is asked about before it moves: Esc keeps it where it
+/// was and writes nothing, Enter moves it and the new owner answers to it at once.
+#[test]
+fn the_keybinds_screen_asks_before_it_takes_a_key_from_another_action() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("moved")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    let file = scratch.path().join(".servo/keybinds.json");
+
+    surface.type_at("/keybinds cursor left\r");
+    surface.wait_for("Search cursor left");
+    surface.type_at("\r");
+    surface.wait_for("Press the new key for Cursor left");
+    // Ctrl+B pages the transcript up until something else takes it.
+    surface.type_at("\u{2}");
+    surface.wait_for("Ctrl+B already runs Page up");
+    surface.wait_for("Page up keeps PageUp");
+    surface.wait_for("Enter Move");
+    surface.type_at("\u{1b}");
+    surface.wait_for("Page up keeps Ctrl+B");
+    assert!(!file.exists(), "keeping it writes nothing");
+
+    surface.type_at("\r");
+    surface.wait_for("Press the new key for Cursor left");
+    surface.type_at("\u{2}");
+    surface.wait_for("Ctrl+B already runs Page up");
+    surface.type_at("\r");
+    surface.wait_for("Cursor left is now Ctrl+B, and Page up no longer runs on it");
+    let kept = std::fs::read_to_string(&file).expect("the move is written");
+    assert!(
+        kept.contains("cursor_left") && kept.contains("page_up"),
+        "{kept}"
+    );
+
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
+    // Ctrl+B moves the cursor now: the X lands between the two letters.
+    surface.type_at("ab\u{2}X\r");
+    surface.wait_for("moved");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    assert_eq!(
+        last_message(&mock.requests()[0]),
+        ("user".to_owned(), "aXb".to_owned())
+    );
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// A reply that asks for one command.
 fn running(command: &str) -> Reply {
     Reply {
@@ -1764,6 +1972,35 @@ fn a_tui_prompt_can_decline_trust_and_quit() {
     assert!(
         !home.join(".servo/trust.json").exists(),
         "declining must not write the trust store"
+    );
+}
+
+/// The question asked before a session opens is answered with the keys the file
+/// gave it. On the default keys `n` moves nothing and Enter trusts the project, so
+/// declining with `n` then Enter can only be the file's doing.
+#[test]
+fn the_trust_question_is_answered_with_the_keys_a_person_gave_the_picker() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path().join("home");
+    let project = scratch.path().join("project");
+    for directory in [&home, &project] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::create_dir_all(project.join(".git")).expect("a git directory");
+    std::fs::write(project.join(".servo.json"), r#"{"secrets": {}}"#).expect("a project config");
+    write_keybinds(&home, r#"{ "picker": { "next": "n", "previous": "p" } }"#);
+    let mock = Mock::start(Vec::new());
+
+    let mut surface = Surface::start_in(&project, &home, &[], &mock);
+    surface.wait_for("Trust this project and load its config?");
+    surface.wait_for("n+p Move");
+    // `n` moves the pick off the first choice, which is the one Enter would trust
+    // the project with.
+    surface.type_at("n\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert!(
+        !home.join(".servo/trust.json").exists(),
+        "the second choice declines, so nothing may be trusted"
     );
 }
 
