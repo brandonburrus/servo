@@ -339,10 +339,14 @@ impl Interactive {
                 // A command the person ran is busy and is no turn: the session has
                 // no outcome to report for it, so watching for one would end the
                 // run as a turn that could not be reported on.
-                if shared.app().status.busy()
-                    && monitor.watching.is_none()
-                    && !shared.app().person_running()
-                {
+                //
+                // Asked under one lock: the mutex is not reentrant, so a second
+                // `shared.app()` in the same condition would wait for the first.
+                let turn_running = {
+                    let app = shared.app();
+                    app.status.busy() && !app.person_running()
+                };
+                if turn_running && monitor.watching.is_none() {
                     monitor.watch(Arc::clone(session));
                 }
                 if monitor.watching.is_some() {

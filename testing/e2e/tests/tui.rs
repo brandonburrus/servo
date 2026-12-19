@@ -3068,13 +3068,15 @@ fn a_bang_line_runs_a_command_without_a_turn_and_the_model_reads_it_next() {
     surface.type_at("\r");
     surface.wait_for("$ printf 'out%s' put");
     surface.wait_for("output");
+    // Done when its mark says so: Ctrl+C is a stop key while a command runs.
+    surface.wait_for("\u{2713}");
     surface.wait_for(SETTLED);
     assert_eq!(mock.received(), 0, "a command is not a turn");
 
     surface.type_at("!sleep 30\r");
-    surface.wait_for("Executing");
+    surface.wait_for("$ sleep 30");
     surface.type_at("\u{3}");
-    surface.wait_until_gone("Executing");
+    surface.wait_for("\u{25a0}");
     surface.wait_for(SETTLED);
 
     surface.type_at("what did that print\r");
@@ -3198,6 +3200,8 @@ fn a_session_of_only_commands_exits_cleanly_and_is_named_when_cleared() {
     surface.wait_for(SETTLED);
     surface.type_at("!printf 'done%s' now\r");
     surface.wait_for("donenow");
+    // Finished, not just printing: Ctrl+C stops a command that is still running.
+    surface.wait_for("\u{2713}");
     surface.wait_for(SETTLED);
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0, "a command is not a failed turn");
@@ -3207,6 +3211,7 @@ fn a_session_of_only_commands_exits_cleanly_and_is_named_when_cleared() {
     surface.wait_for(SETTLED);
     surface.type_at("!printf 'again%s' now\r");
     surface.wait_for("againnow");
+    surface.wait_for("\u{2713}");
     surface.wait_for(SETTLED);
     surface.type_at("/clear\r");
     surface.wait_for("The previous session is");
