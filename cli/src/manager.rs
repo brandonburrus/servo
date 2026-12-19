@@ -31,7 +31,7 @@ use crate::plugins;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
 use crate::trust;
-use crate::worktree::{self, Placement, Worktrees};
+use crate::worktree::{Placement, Worktrees};
 
 use crate::version::VERSION as SERVO_VERSION;
 
@@ -860,8 +860,9 @@ impl SessionManager for Sessions {
                 // beside it, and let the next send try placement again fresh.
                 let source = deferred.source.clone();
                 let created = made.created.clone();
+                let worktrees = deferred.worktrees.clone();
                 let _ =
-                    tokio::task::spawn_blocking(move || worktree::discard(&source, &created)).await;
+                    tokio::task::spawn_blocking(move || worktrees.discard(&source, &created)).await;
                 self.restore_deferred(session, deferred)?;
                 return Err(error);
             }
@@ -887,7 +888,12 @@ impl SessionManager for Sessions {
     }
 
     async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved> {
-        let worktrees = self.worktrees().map_err(failed)?;
+        // Read from the worktree being removed, not from the surface's own
+        // starting directory: a session a `/resume` switched to may be a
+        // different project's, with its own `worktree.root`, and the worktree
+        // itself already carries that project's trust and config by
+        // inheritance (ADR-0028).
+        let worktrees = self.worktrees(path).map_err(failed)?;
         let (store, _) = sessions::store().map_err(failed)?;
         let live = self.live()?;
         let path = path.to_path_buf();
@@ -902,10 +908,10 @@ impl SessionManager for Sessions {
 }
 
 impl Sessions {
-    /// The worktree settings of the directory this surface started in, read
-    /// without resolving a provider key: removing a checkout needs no model.
-    fn worktrees(&self) -> std::result::Result<Worktrees, Fail> {
-        let sources = app::sources_at(self.cwd.as_deref(), self.policy())?;
+    /// The worktree settings of `dir`'s project, read without resolving a
+    /// provider key: removing a checkout needs no model.
+    fn worktrees(&self, dir: &Path) -> std::result::Result<Worktrees, Fail> {
+        let sources = app::sources_at(Some(dir), self.policy())?;
         let setup = servo_agent_core::load_prompt_config(&sources).map_err(app::fail_from)?;
         let set = plugins::load_unvalidated(&setup, &sources)
             .map_err(|error| Fail::new(error.problem(), error.hint()))?;
@@ -992,8 +998,15 @@ fn arranged(
             Ok((prepared, Some(deferred)))
         }
         WorktreeChoice::New(name) => {
-            let made = Worktrees::of(&prepared)?.create(&prepared.cwd, name.as_deref())?;
-            Ok((prepare_in(made.workspace()?)?, None))
+            let worktrees = Worktrees::of(&prepared)?;
+            let made = worktrees.create(&prepared.cwd, name.as_deref())?;
+            match prepare_in(made.workspace()?) {
+                Ok(next) => Ok((next, None)),
+                Err(error) => {
+                    worktrees.discard(&prepared.cwd, &made.created);
+                    Err(error)
+                }
+            }
         }
     }
 }
@@ -1663,6 +1676,35 @@ mod tests {
         assert!(
             fail.to_string().contains("is not in a git checkout"),
             "{fail}"
+        );
+    }
+
+    /// A worktree `arranged` makes for `New` is discarded, not left orphaned,
+    /// when preparing the session there fails afterward.
+    #[test]
+    fn new_discards_the_worktree_when_preparing_the_session_there_fails() {
+        let temp = tempfile::tempdir().expect("temp");
+        let dir = temp.path().canonicalize().expect("canonical");
+        let repo = dir.join("proj");
+        crate::worktree::testing::repository(&repo, false);
+        let config = dir.join("config");
+        std::fs::create_dir_all(&config).expect("config dir");
+
+        let fail = arranged(
+            prepared_in(&config, &repo),
+            WorktreeChoice::New(Some("fix".to_owned())),
+            |_| Err(Fail::new("rejected config", "fix it")),
+        )
+        .expect_err("prepare_in failed");
+        assert!(fail.to_string().contains("rejected config"), "{fail}");
+        let made = dir.join("config/home/worktrees/proj/fix");
+        assert!(
+            !made.exists(),
+            "the worktree was discarded, not left behind"
+        );
+        assert!(
+            crate::worktree::testing::git_in(&repo, &["branch", "--list", "servo/fix"]).is_empty(),
+            "its branch went with it"
         );
     }
 

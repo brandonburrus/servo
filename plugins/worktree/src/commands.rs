@@ -240,8 +240,10 @@ impl WorktreeCommand {
             }
         } else {
             removable.into_iter().find(|(entry, _)| {
-                entry.path.file_name().is_some_and(|file| file == name)
-                    || entry.path == Path::new(name)
+                // A drawn name is now shown with its leading prefix, such as
+                // `agents/mechanical-dragon-7d2`: matching on the whole relative
+                // tail, not just the leaf, lets that name be typed back in.
+                entry.path.ends_with(name) || entry.path == Path::new(name)
             })
         };
         let Some((entry, held)) = chosen else {
@@ -265,12 +267,21 @@ impl WorktreeCommand {
             return Ok(());
         }
         let report = blocking({
-            let (path, branch, main) = (entry.path.clone(), entry.branch.clone(), main.clone());
+            let (path, branch, head, main) = (
+                entry.path.clone(),
+                entry.branch.clone(),
+                entry.head.clone(),
+                main.clone(),
+            );
             move || -> std::result::Result<(Vec<String>, Vec<String>), Refusal> {
                 let dirty = git::dirty_files(&path, true)?;
-                let unmerged = match &branch {
-                    Some(branch) => git::unmerged(&main, branch)?,
-                    None => Vec::new(),
+                let unmerged = match (&branch, &head) {
+                    (Some(branch), _) => git::unmerged(&main, branch)?,
+                    // A detached worktree has no branch to keep its commits
+                    // reachable, so the question is whether removing it would
+                    // lose any: the same check, against its own HEAD commit.
+                    (None, Some(head)) => git::unreachable_from_main(&main, head)?,
+                    (None, None) => Vec::new(),
                 };
                 Ok((dirty, unmerged))
             }
@@ -288,6 +299,15 @@ impl WorktreeCommand {
                 "`{}` has changes that are not committed, so it is not removed:\n\n{}\n\nHint: commit or discard them first",
                 shown(&entry.path),
                 listed(&dirty)
+            ));
+            return Ok(());
+        }
+        if entry.branch.is_none() && !unmerged.is_empty() {
+            services.print(&format!(
+                "`{}` is at a commit nothing else reaches, with {} commits that removing it would lose:\n\n{}\n\nHint: from a session in that worktree, `/branch <name>` keeps them before you remove it",
+                shown(&entry.path),
+                unmerged.len(),
+                listed(&unmerged)
             ));
             return Ok(());
         }
@@ -332,10 +352,9 @@ impl WorktreeCommand {
     }
 
     fn manages(&self, path: &Path) -> bool {
-        self.root.as_ref().is_some_and(|root| {
-            let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
-            path.starts_with(root)
-        })
+        self.root
+            .as_ref()
+            .is_some_and(|root| path.starts_with(canonicalize(root)))
     }
 }
 
@@ -518,16 +537,33 @@ fn head_line(checkout: &Checkout, upstream: Option<&str>) -> String {
     }
 }
 
-/// The sessions stored for `dir` that a process holds open now, as id and pid.
+/// The sessions stored under `dir` or one of its subdirectories that a process
+/// holds open now, as id and pid.
+///
+/// Listed with no limit and matched by prefix rather than exact equality:
+/// `ListFilter::in_dir` would exclude a session started in a subdirectory of
+/// `dir`, and the manager's own default page could leave a holder past its
+/// edge out of a safety check this cannot afford to get wrong.
 async fn holders(manager: &dyn SessionManager, dir: &Path) -> Result<Vec<(String, u32)>> {
-    let listing = manager.list(ListFilter::in_dir(dir)).await?;
+    let canonical = canonicalize(dir);
+    let listing = manager
+        .list(ListFilter::all().with_limit(usize::MAX))
+        .await?;
     let mut held = Vec::new();
     for meta in listing.entries {
+        if !canonicalize(Path::new(&meta.cwd)).starts_with(&canonical) {
+            continue;
+        }
         if let Some(pid) = manager.holder(&meta.id).await? {
             held.push((meta.id.to_string(), pid));
         }
     }
     Ok(held)
+}
+
+/// `path`, resolved through symlinks when it can be, unresolved otherwise.
+fn canonicalize(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// A worktree's dirty-file and unmerged-commit counts, as table cells.
@@ -764,12 +800,11 @@ mod tests {
             Err(Error::Invalid("not here".to_owned()))
         }
         async fn list(&self, filter: ListFilter) -> Result<Listing> {
-            let dir = filter.cwd.expect("a directory");
             Ok(Listing {
                 entries: self
                     .sessions
                     .iter()
-                    .filter(|(_, cwd)| *cwd == dir)
+                    .filter(|(_, cwd)| filter.cwd.as_deref().is_none_or(|dir| *cwd == dir))
                     .map(|(id, cwd)| meta(id, cwd))
                     .collect(),
                 warnings: Vec::new(),
@@ -1066,6 +1101,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn worktree_remove_matches_a_drawn_name_by_its_prefixed_relative_path() {
+        let (_temp, repo, root) = tree();
+        let created = git::add(&repo, &root, None, "agents").unwrap();
+        let leaf = created
+            .path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let said = Said::new(Manager::new(&root)).answering("yes");
+        worktree(&root)
+            .run(
+                &format!("rm agents/{leaf}"),
+                &said,
+                Session::at("me", &repo),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            *said.manager.removed.lock().unwrap(),
+            vec![created.path.clone()]
+        );
+        assert!(!created.path.exists());
+    }
+
+    #[tokio::test]
+    async fn worktree_remove_refuses_a_detached_worktree_with_commits_nothing_else_reaches() {
+        let (_temp, repo, root) = tree();
+        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+        run(&created.path, &["switch", "--quiet", "--detach"]);
+        commit(&created.path, "a.txt", "a\n", "lost without a branch");
+        let said = Said::new(Manager::new(&root));
+        worktree(&root)
+            .run("rm fix", &said, Session::at("me", &repo))
+            .await
+            .unwrap();
+        assert!(said.asked.lock().unwrap().is_empty(), "refused, not asked");
+        let text = said.text();
+        assert!(text.contains("nothing else reaches"), "{text}");
+        assert!(text.contains("lost without a branch"), "{text}");
+        assert!(created.path.exists());
+    }
+
+    #[tokio::test]
     async fn worktree_remove_does_nothing_without_a_yes() {
         let (_temp, repo, root) = tree();
         let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
@@ -1093,6 +1172,24 @@ mod tests {
         let text = said.text();
         assert!(text.contains("not committed"), "{text}");
         assert!(text.contains("`?? scratch`"), "{text}");
+        assert!(created.path.exists());
+    }
+
+    #[tokio::test]
+    async fn worktree_remove_refuses_a_worktree_held_by_a_session_in_a_subdirectory_of_it() {
+        let (_temp, repo, root) = tree();
+        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+        fs::create_dir_all(created.path.join("src")).unwrap();
+        let said = Said::new(Manager::new(&root).holding("other", &created.path.join("src"), 9));
+        worktree(&root)
+            .run("rm fix", &said, Session::at("me", &repo))
+            .await
+            .unwrap();
+        assert!(
+            said.text().contains("Session `other` (process 9) is open"),
+            "{}",
+            said.text()
+        );
         assert!(created.path.exists());
     }
 

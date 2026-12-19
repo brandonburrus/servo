@@ -430,21 +430,39 @@ pub fn add(
             "run it in a git repository, or without a worktree",
         )
     })?;
-    let base = git(
+    let base = match git(
         source,
         &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-    )
-    .map(|sha| sha.trim().to_owned())
-    .map_err(|_| {
-        Refusal::hinted(
-            format!("{} has no commit to branch from", checkout.root.display()),
-            "commit something first",
-        )
-    })?;
+    ) {
+        Ok(sha) => sha.trim().to_owned(),
+        // A branch with no commit yet is the one case this falls back from; any
+        // other failure (a detached HEAD, which already names a commit, or a HEAD
+        // this could not even parse) is a real problem to report, not a reason to
+        // claim the repository has no commit when it may have plenty.
+        Err(_) if matches!(checkout.head, Some(Head::Branch(_))) => {
+            return Err(Refusal::hinted(
+                format!("{} has no commit to branch from", checkout.root.display()),
+                "commit something first",
+            ));
+        }
+        Err(refusal) => return Err(refusal),
+    };
     let group = root.join(checkout.repo_name());
     let (path, branch) = match name {
         Some(name) => {
             validate_name(name)?;
+            // A name equal to the prefix a drawn name is given would make a
+            // branch (`servo/<name>`) that every later drawn branch
+            // (`servo/<prefix>/<drawn>`) collides with: git refuses a ref that is
+            // both a leaf and a directory of other refs.
+            if !prefix.is_empty() && name == prefix {
+                return Err(Refusal::hinted(
+                    format!("`{name}` is the configured `worktree.default_prefix`"),
+                    "choose a different name, or set `worktree.default_prefix` to \
+                     something else: a name drawn under this prefix would collide \
+                     with this branch",
+                ));
+            }
             let (path, branch) = (group.join(name), format!("{BRANCH_PREFIX}{name}"));
             if path.exists() {
                 return Err(Refusal::hinted(
@@ -467,15 +485,18 @@ pub fn add(
     let parent = path.parent().unwrap_or(&group);
     fs::create_dir_all(parent)
         .map_err(|error| Refusal::new(format!("could not create {}: {error}", parent.display())))?;
+    // Read before `git worktree add` runs, which is the one step this can
+    // cleanly retry: a failure here leaves nothing behind for a caller to roll
+    // back, where a failure after the checkout existed would.
+    let short = git(source, &["rev-parse", "--short", &base])?
+        .trim()
+        .to_owned();
+    let left_changes = !dirty_files(source, false)?.is_empty();
     let target = path.to_string_lossy().into_owned();
     git(
         source,
         &["worktree", "add", "--quiet", "-b", &branch, &target, &base],
     )?;
-    let short = git(source, &["rev-parse", "--short", &base])?
-        .trim()
-        .to_owned();
-    let left_changes = !dirty_files(source, false)?.is_empty();
     Ok(Created {
         path: fs::canonicalize(&path).unwrap_or(path),
         branch,
@@ -530,58 +551,85 @@ pub struct Entry {
 
 /// Every worktree of the repository `dir` is in, the main checkout first.
 ///
+/// Read with `-z`: without it, git quotes a path that holds an unusual
+/// character, and a parser that treats the quoted text as the path itself
+/// would read that worktree wrong. With `-z`, fields are NUL-terminated and
+/// never quoted, and an extra NUL ends each worktree's block in place of the
+/// blank line the line-based form uses.
+///
 /// # Errors
 ///
 /// `dir` is not in a repository, or git refused.
 pub fn list(dir: &Path) -> Result<Vec<Entry>, Refusal> {
-    let out = git(dir, &["worktree", "list", "--porcelain"])?;
+    let out = git(dir, &["worktree", "list", "--porcelain", "-z"])?;
     let mut entries = Vec::new();
-    for block in out.split("\n\n").filter(|block| !block.trim().is_empty()) {
-        let mut entry = Entry {
-            path: PathBuf::new(),
-            branch: None,
-            head: None,
-            main: entries.is_empty(),
-            bare: false,
-        };
-        for line in block.lines() {
-            if let Some(path) = line.strip_prefix("worktree ") {
-                let path = PathBuf::from(path);
-                entry.path = fs::canonicalize(&path).unwrap_or(path);
-            } else if let Some(head) = line.strip_prefix("HEAD ") {
-                entry.head = Some(head.to_owned());
-            } else if let Some(branch) = line.strip_prefix("branch ") {
-                entry.branch = Some(
-                    branch
-                        .strip_prefix("refs/heads/")
-                        .unwrap_or(branch)
-                        .to_owned(),
-                );
-            } else if line == "bare" {
-                entry.bare = true;
+    let mut entry = Entry {
+        path: PathBuf::new(),
+        branch: None,
+        head: None,
+        main: true,
+        bare: false,
+    };
+    let mut started = false;
+    for field in out.split('\0') {
+        if field.is_empty() {
+            if started {
+                entries.push(entry);
+                entry = Entry {
+                    path: PathBuf::new(),
+                    branch: None,
+                    head: None,
+                    main: false,
+                    bare: false,
+                };
+                started = false;
             }
+            continue;
         }
-        entries.push(entry);
+        started = true;
+        if let Some(path) = field.strip_prefix("worktree ") {
+            let path = PathBuf::from(path);
+            entry.path = fs::canonicalize(&path).unwrap_or(path);
+        } else if let Some(head) = field.strip_prefix("HEAD ") {
+            entry.head = Some(head.to_owned());
+        } else if let Some(branch) = field.strip_prefix("branch ") {
+            entry.branch = Some(
+                branch
+                    .strip_prefix("refs/heads/")
+                    .unwrap_or(branch)
+                    .to_owned(),
+            );
+        } else if field == "bare" {
+            entry.bare = true;
+        }
     }
     Ok(entries)
 }
 
 /// The changed files in `dir`'s working tree, as `git status --porcelain` lines.
 ///
-/// With `untracked`, files git does not track yet count too (git refuses to
-/// remove a worktree that has any); without it, only changes to tracked files
-/// count (the ones a branch switch would carry or refuse).
+/// With `untracked`, files git does not track yet count too, ignored ones
+/// included: `git worktree remove` deletes an ignored file without `--force`,
+/// so a removal preflight must see it to warn rather than lose it silently.
+/// Without `untracked`, only changes to tracked files count (the ones a branch
+/// switch would carry or refuse); ignored files never matter there, since
+/// switching branches never touches them.
 ///
 /// # Errors
 ///
 /// `dir` is not in a working tree, or git refused.
 pub fn dirty_files(dir: &Path, untracked: bool) -> Result<Vec<String>, Refusal> {
-    let untracked = if untracked {
-        "--untracked-files=all"
+    let args: &[&str] = if untracked {
+        &[
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=all",
+            "--ignored",
+        ]
     } else {
-        "--untracked-files=no"
+        &["status", "--porcelain=v1", "--untracked-files=no"]
     };
-    Ok(git(dir, &["status", "--porcelain=v1", untracked])?
+    Ok(git(dir, args)?
         .lines()
         .filter(|line| !line.trim().is_empty())
         .map(str::to_owned)
@@ -631,6 +679,23 @@ pub fn unmerged(main: &Path, branch: &str) -> Result<Vec<String>, Refusal> {
             &format!("^{base}"),
             "--",
         ],
+    )?
+    .lines()
+    .map(str::to_owned)
+    .collect())
+}
+
+/// The commits reachable from `commit` that the main checkout's HEAD does not
+/// reach: what a detached worktree at `commit` would lose if removed, since
+/// nothing names it once the worktree is gone.
+///
+/// # Errors
+///
+/// `commit` does not exist, or git refused.
+pub fn unreachable_from_main(main: &Path, commit: &str) -> Result<Vec<String>, Refusal> {
+    Ok(git(
+        main,
+        &["log", "--oneline", "--no-decorate", commit, "^HEAD", "--"],
     )?
     .lines()
     .map(str::to_owned)
@@ -1038,6 +1103,76 @@ mod tests {
     }
 
     #[test]
+    fn list_reads_a_path_with_a_space_without_quoting_it() {
+        let (_temp, repo, root) = tree();
+        // A name with a space is not one `add` would ever draw or accept, but
+        // plain git has no such rule, and `-z` is what keeps this readable.
+        let target = root.join("odd name");
+        fs::create_dir_all(&root).unwrap();
+        run(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "odd",
+                &target.to_string_lossy(),
+            ],
+        );
+        let entries = list(&repo).expect("list");
+        let odd = entries
+            .iter()
+            .find(|entry| entry.branch.as_deref() == Some("odd"))
+            .expect("the odd worktree is listed");
+        assert_eq!(odd.path, fs::canonicalize(&target).unwrap());
+    }
+
+    #[test]
+    fn dirty_files_counts_an_ignored_file_only_when_untracked_ones_count() {
+        let (_temp, repo, _) = tree();
+        commit(&repo, ".gitignore", "secret.env\n", "ignore secrets");
+        fs::write(repo.join("secret.env"), "SECRET=1\n").unwrap();
+        assert!(
+            dirty_files(&repo, false).unwrap().is_empty(),
+            "a branch switch never touches an ignored file"
+        );
+        assert_eq!(
+            dirty_files(&repo, true).unwrap(),
+            vec!["!! secret.env".to_owned()],
+            "removal must see it, since git worktree remove would delete it silently"
+        );
+    }
+
+    #[test]
+    fn an_explicit_name_equal_to_the_prefix_is_refused() {
+        let (_temp, repo, root) = tree();
+        let refused = add(&repo, &root, Some("agents"), "agents").unwrap_err();
+        assert!(
+            refused.problem.contains("worktree.default_prefix"),
+            "{refused}"
+        );
+        // An empty prefix has nothing to collide with.
+        add(&repo, &root, Some("agents"), "").expect("no prefix, no conflict");
+    }
+
+    #[test]
+    fn a_real_failure_past_an_already_made_commit_is_not_claimed_as_no_commit() {
+        let (_temp, repo, root) = tree();
+        // A second commit, detached at, then its object deleted: HEAD already
+        // names a commit, so a `rev-parse HEAD^{commit}` failure here is a real
+        // problem, not an unborn branch.
+        commit(&repo, "two.txt", "two\n", "second");
+        let sha = run(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+        run(&repo, &["switch", "--quiet", "--detach", &sha]);
+        let object = repo.join(".git/objects").join(&sha[..2]).join(&sha[2..]);
+        fs::remove_file(&object).expect("remove the loose object");
+        let refused = add(&repo, &root, None, "agents").unwrap_err();
+        assert!(!refused.problem.contains("has no commit"), "{refused}");
+        assert!(refused.problem.contains("rev-parse"), "{refused}");
+    }
+
+    #[test]
     fn unmerged_names_commits_the_main_checkout_does_not_reach() {
         let (_temp, repo, root) = tree();
         let created = add(&repo, &root, Some("fix"), "agents").expect("add");
@@ -1047,6 +1182,23 @@ mod tests {
         assert_eq!(commits.len(), 1);
         assert!(commits[0].ends_with("fix the thing"), "{commits:?}");
         assert!(unmerged(&repo, "no/such").is_err());
+    }
+
+    #[test]
+    fn unreachable_from_main_names_commits_a_detached_worktree_alone_has() {
+        let (_temp, repo, root) = tree();
+        let created = add(&repo, &root, Some("fix"), "agents").expect("add");
+        run(&created.path, &["switch", "--quiet", "--detach"]);
+        assert!(
+            unreachable_from_main(&repo, run(&created.path, &["rev-parse", "HEAD"]).trim())
+                .unwrap()
+                .is_empty()
+        );
+        commit(&created.path, "fix.txt", "fix\n", "fix the thing");
+        let head = run(&created.path, &["rev-parse", "HEAD"]).trim().to_owned();
+        let commits = unreachable_from_main(&repo, &head).unwrap();
+        assert_eq!(commits.len(), 1);
+        assert!(commits[0].ends_with("fix the thing"), "{commits:?}");
     }
 
     #[test]

@@ -27,7 +27,7 @@ use crate::style;
 use crate::telemetry::TelemetryCell;
 
 use crate::version::VERSION as SERVO_VERSION;
-use crate::worktree::{self, Placement, Worktrees};
+use crate::worktree::{Placement, Worktrees};
 
 /// The level a run shows: the flag when it was given, and `tui.bash_verbosity` when it
 /// was not.
@@ -289,14 +289,15 @@ fn placed(
     access: Access,
     prepare_in: impl FnOnce(&str) -> Result<app::Prepared, Fail>,
 ) -> Result<(app::Prepared, Vec<String>), Fail> {
-    match Worktrees::of(&prepared)?.for_run(choice, access, &prepared.cwd)? {
+    let worktrees = Worktrees::of(&prepared)?;
+    match worktrees.for_run(choice, access, &prepared.cwd)? {
         Placement::Kept(note) => Ok((prepared, note.into_iter().collect())),
         Placement::Made(made) => {
             let workspace = made.workspace()?.to_owned();
             match prepare_in(&workspace) {
                 Ok(next) => Ok((next, made.lines())),
                 Err(error) => {
-                    worktree::discard(&prepared.cwd, &made.created);
+                    worktrees.discard(&prepared.cwd, &made.created);
                     Err(error)
                 }
             }

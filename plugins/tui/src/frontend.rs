@@ -431,12 +431,39 @@ impl Interactive {
                                     monitor = Monitor::default();
                                 }
                                 // What the command asked to send goes to the session
-                                // now on screen, the way a typed line would.
-                                for turn in shared.take_submitted() {
-                                    shared.app().clear_startup_warnings();
-                                    shared.app().sent_by_command(line.clone());
-                                    session.send(&turn).await?;
-                                    monitor.watch(Arc::clone(session));
+                                // now on screen, the way a typed line would, placement
+                                // included: a skill submitted as the first thing typed
+                                // must settle where the session belongs too, or the
+                                // next typed prompt would ask again and could move the
+                                // session out from under the turn just sent.
+                                let submitted = shared.take_submitted();
+                                if !submitted.is_empty() {
+                                    let placed = match settle_placement(
+                                        &shared,
+                                        session,
+                                        &*manager,
+                                    )
+                                    .await?
+                                    {
+                                        Settled::Moved(next) => {
+                                            stream = next;
+                                            monitor = Monitor::default();
+                                            true
+                                        }
+                                        Settled::Held(problem) => {
+                                            shared.app().failed(problem, None);
+                                            false
+                                        }
+                                        Settled::Kept | Settled::AlreadyPlaced => true,
+                                    };
+                                    if placed {
+                                        for turn in submitted {
+                                            shared.app().clear_startup_warnings();
+                                            shared.app().sent_by_command(line.clone());
+                                            session.send(&turn).await?;
+                                            monitor.watch(Arc::clone(session));
+                                        }
+                                    }
                                 }
                                 dirty = true;
                             }
@@ -670,6 +697,59 @@ enum Delivered {
     Held,
 }
 
+/// What asking the manager where a session belongs settled on, the one time a
+/// session's first send does it: a typed prompt (`deliver`) or a turn a
+/// command submitted on the model's behalf (such as a skill loaded as the
+/// very first thing typed). Both must run this before sending anything, or
+/// whichever one skips it leaves `app.placed` false for the other to find:
+/// the next typed prompt would then ask the manager again and could move the
+/// session out from under a turn this one already sent.
+enum Settled {
+    /// Already placed before this call; nothing to do.
+    AlreadyPlaced,
+    /// Placed now, staying in the session shown.
+    Kept,
+    /// Placed now, moved to a replacement session, whose stream the loop must
+    /// read from here on.
+    Moved(EventStream),
+    /// Could not be settled; nothing was sent, and the next send asks again.
+    Held(String),
+}
+
+/// Ask the manager where the session belongs, the one time a session's first
+/// send must: switches `*session` in place on a move, and marks the app
+/// placed either way except when it could not be settled, so a held send is
+/// retried rather than silently abandoned.
+async fn settle_placement(
+    shared: &Shared,
+    session: &mut Arc<dyn SessionHandle>,
+    manager: &dyn SessionManager,
+) -> Result<Settled> {
+    if shared.app().placed {
+        return Ok(Settled::AlreadyPlaced);
+    }
+    let settled = match manager.before_first_send(session).await {
+        Err(error) => return Ok(Settled::Held(error.to_string())),
+        Ok(Placed::Kept { note }) => {
+            if let Some(note) = note {
+                shared.app().said(&note);
+            }
+            Settled::Kept
+        }
+        Ok(Placed::Moved { opened, note }) => {
+            // Printed, as `/new` prints what the manager said about opening a
+            // session.
+            let said = std::iter::once(note)
+                .chain(opened.warnings)
+                .map(Block::Output)
+                .collect();
+            Settled::Moved(switch(shared, session, opened.session, said, manager).await?)
+        }
+    };
+    shared.app().placed = true;
+    Ok(settled)
+}
+
 /// Send a typed prompt to the session being shown, asking the manager first
 /// where the session belongs when it is the first prompt that session is sent.
 async fn deliver(
@@ -678,32 +758,14 @@ async fn deliver(
     manager: &dyn SessionManager,
     line: String,
 ) -> Result<Delivered> {
-    let mut moved = None;
-    let placed = shared.app().placed;
-    if !placed {
-        match manager.before_first_send(session).await {
-            // The manager keeps the session deferred, so the next send asks again.
-            Err(error) => {
-                shared.app().unsent(line, error.to_string());
-                return Ok(Delivered::Held);
-            }
-            Ok(Placed::Kept { note }) => {
-                if let Some(note) = note {
-                    shared.app().said(&note);
-                }
-            }
-            Ok(Placed::Moved { opened, note }) => {
-                // Printed, as `/new` prints what the manager said about opening a
-                // session.
-                let said = std::iter::once(note)
-                    .chain(opened.warnings)
-                    .map(Block::Output)
-                    .collect();
-                moved = Some(switch(shared, session, opened.session, said, manager).await?);
-            }
+    let moved = match settle_placement(shared, session, manager).await? {
+        Settled::Held(problem) => {
+            shared.app().unsent(line, problem);
+            return Ok(Delivered::Held);
         }
-        shared.app().placed = true;
-    }
+        Settled::Moved(stream) => Some(stream),
+        Settled::Kept | Settled::AlreadyPlaced => None,
+    };
     // Recorded on the app the prompt is shown in, which a move has just replaced;
     // a fresh app from a move has none of its own, so clearing them is a no-op.
     shared.app().clear_startup_warnings();
@@ -1938,6 +2000,37 @@ mod tests {
             .expect("the prompt is delivered");
 
         assert_eq!(manager.closed(), [SessionId::new("original")]);
+    }
+
+    /// A turn a command submits before any prompt has been typed (a skill
+    /// loaded as the very first thing, say) must settle placement the same
+    /// way a typed first prompt does: skipping it would leave the session
+    /// unplaced for the next typed prompt to ask the manager again, and
+    /// possibly move the session out from under the turn this one just sent.
+    #[tokio::test]
+    async fn settling_placement_for_a_submitted_turn_moves_the_session_like_a_typed_prompt_does() {
+        let replacement = Taking::named("replacement");
+        let manager = Where::placing(vec![moved(
+            Arc::clone(&replacement),
+            "working in a new worktree",
+            &[],
+        )]);
+        let shared = surface(&manager, None);
+        let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+
+        let settled = settle_placement(&shared, &mut session, &*manager)
+            .await
+            .expect("placement settles");
+        assert!(matches!(settled, Settled::Moved(_)), "a move is reported");
+        assert_eq!(session.id(), replacement.id(), "the replacement is shown");
+        assert!(shared.app().placed, "placed is set either way");
+
+        // Settled once, a second call (as a second submitted turn would make)
+        // does nothing further.
+        let again = settle_placement(&shared, &mut session, &*manager)
+            .await
+            .expect("still settled");
+        assert!(matches!(again, Settled::AlreadyPlaced));
     }
 
     /// The manager's word on where the replacement works is in the transcript

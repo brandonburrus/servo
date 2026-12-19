@@ -12,7 +12,6 @@ mod commands;
 pub mod git;
 pub mod settings;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result};
@@ -42,28 +41,18 @@ impl Plugin for Worktree {
         let settings = Settings::read(config)?;
         // The root only decides which worktrees `/worktree` offers to remove, so a
         // home it cannot resolve leaves it offering none rather than failing the
-        // session.
-        let root = servo_home()
-            .and_then(|servo_home| settings.root_dir(home().as_deref(), &servo_home).ok());
+        // session. Read from the host's own resolved paths, as `skills` does
+        // (plugins/skills/src/settings.rs), not from the process environment
+        // directly: a host that supplies different paths must not have `/worktree`
+        // check the wrong root and hide worktrees it should offer to remove.
+        let host = config.host();
+        let root = host
+            .servo_home()
+            .and_then(|servo_home| settings.root_dir(host.home(), servo_home).ok());
         registry.slash_command(Arc::new(WorktreeCommand { root }));
         registry.slash_command(Arc::new(BranchCommand));
         Ok(())
     }
-}
-
-/// The home directory, as the host reads it: `HOME`, verbatim.
-fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|home| !home.is_empty())
-        .map(PathBuf::from)
-}
-
-/// The Servo home, as the host reads it: `SERVO_HOME`, else `~/.servo`.
-fn servo_home() -> Option<PathBuf> {
-    std::env::var_os("SERVO_HOME")
-        .filter(|home| !home.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| home().map(|home| home.join(".servo")))
 }
 
 #[cfg(test)]

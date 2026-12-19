@@ -181,18 +181,25 @@ impl Worktrees {
         let checkout = git::Checkout::detect(&path)
             .filter(|checkout| checkout.root == path)
             .ok_or_else(|| Fail::new(format!("`{}` is not a worktree", path.display()), listed))?;
-        let main = checkout
-            .main()
-            .filter(|_| checkout.is_linked())
-            .ok_or_else(|| {
-                Fail::new(
-                    format!(
-                        "`{}` is a repository's main checkout, which is never removed",
-                        path.display()
-                    ),
-                    listed,
-                )
-            })?;
+        if !checkout.is_linked() {
+            return Err(Fail::new(
+                format!(
+                    "`{}` is a repository's main checkout, which is never removed",
+                    path.display()
+                ),
+                listed,
+            ));
+        }
+        let main = checkout.main().ok_or_else(|| {
+            Fail::new(
+                format!(
+                    "`{}` has no main checkout Servo can find (a bare repository, or an \
+                     unusual git directory layout), so it cannot be removed this way",
+                    path.display()
+                ),
+                "remove it with `git worktree remove` from another worktree of the same repository",
+            )
+        })?;
         if let Some((id, pid)) = holder(&path)? {
             return Err(Fail::new(
                 format!("session {id} (process {pid}) works in `{}`", path.display()),
@@ -333,7 +340,7 @@ impl Worktrees {
             }
         });
         if let Err(error) = set {
-            discard(source, &created);
+            self.discard(source, &created);
             return Err(Fail::new(
                 format!(
                     "the worktree at `{}` could not be trusted, so it was removed: {}",
@@ -346,21 +353,32 @@ impl Worktrees {
         Ok(Made { created })
     }
 
+    /// Remove a worktree [`git::add`] just created and its branch, on a
+    /// best-effort basis: this runs only to undo a step that failed after the
+    /// checkout existed, and a second failure here must not hide the first
+    /// one, so every error here is dropped.
+    ///
+    /// Also revokes the trust entry `create` wrote for it: left in place, a
+    /// different checkout made at the same path later, by hand, would inherit
+    /// a grant nobody meant for it.
+    pub(crate) fn discard(&self, source: &Path, created: &git::Created) {
+        // Resolved while the checkout is still there, as `remove` does: a
+        // directory that is gone has no trust identity to revoke.
+        let trust_root = ProjectRoot::resolve(&created.path).ok();
+        if git::remove(source, &created.path).is_ok() {
+            let _ = git::delete_branch(source, &created.branch);
+            if let Some(root) = trust_root {
+                let _ = self.trust.revoke(&root);
+            }
+        }
+    }
+
     /// The directory worktrees are created under.
     fn root(&self) -> Result<PathBuf, Fail> {
         let settings = self.settings.as_ref().ok_or_else(disabled)?;
         settings
             .root_dir(self.home.as_deref(), &self.servo_home)
             .map_err(|error| Fail::new(plain(error), "fix `worktree.root` in the config"))
-    }
-}
-
-/// Remove a worktree [`git::add`] just created and its branch, on a best-effort
-/// basis: this runs only to undo a step that failed after the checkout existed,
-/// and a second failure here must not hide the first one, so it is dropped.
-pub(crate) fn discard(source: &Path, created: &git::Created) {
-    if git::remove(source, &created.path).is_ok() {
-        let _ = git::delete_branch(source, &created.branch);
     }
 }
 
@@ -616,15 +634,45 @@ mod tests {
     #[test]
     fn discard_removes_a_clean_worktree_and_its_branch() {
         let fixture = Fixture::new(false);
-        let made = fixture
-            .worktrees(false)
+        let worktrees = fixture.worktrees(false);
+        let made = worktrees
             .create(&fixture.repo, Some("fix"))
             .expect("created");
-        discard(&fixture.repo, &made.created);
+        worktrees.discard(&fixture.repo, &made.created);
         assert!(!made.created.path.exists());
         assert!(
             git_in(&fixture.repo, &["branch", "--list", "servo/fix"]).is_empty(),
             "the branch went with the worktree"
+        );
+    }
+
+    /// `discard` also revokes the trust it copied, so a different checkout made
+    /// at the same path later, by hand, does not inherit a grant nobody meant
+    /// for it.
+    #[test]
+    fn discard_revokes_the_trust_create_copied() {
+        let fixture = Fixture::new(false);
+        fixture
+            .trust
+            .grant(&ProjectRoot::resolve(&fixture.repo).expect("root"))
+            .expect("grant");
+        let worktrees = fixture.worktrees(false);
+        let made = worktrees
+            .create(&fixture.repo, Some("fix"))
+            .expect("created");
+        assert!(fixture.trusted(&made.created.path));
+        worktrees.discard(&fixture.repo, &made.created);
+        let stored: Vec<PathBuf> = fixture
+            .trust
+            .roots()
+            .expect("roots")
+            .iter()
+            .map(|root| root.as_path().to_path_buf())
+            .collect();
+        assert_eq!(
+            stored,
+            vec![fixture.repo.clone()],
+            "only the source stays trusted; the discarded worktree's entry is gone"
         );
     }
 
@@ -634,12 +682,12 @@ mod tests {
     #[test]
     fn discard_never_forces_a_dirty_worktree_or_touches_its_branch() {
         let fixture = Fixture::new(false);
-        let made = fixture
-            .worktrees(false)
+        let worktrees = fixture.worktrees(false);
+        let made = worktrees
             .create(&fixture.repo, Some("fix"))
             .expect("created");
         fs::write(made.created.path.join("scratch"), "x").expect("a dirty file");
-        discard(&fixture.repo, &made.created);
+        worktrees.discard(&fixture.repo, &made.created);
         assert!(
             made.created.path.exists(),
             "a dirty worktree is not force-removed"
