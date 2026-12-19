@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    CommandLevel, HostPort, NetworkMode, NetworkPolicy, ReasoningEffort, SubmitWhileRunning,
-    TranscriptVerbosity,
+    CommandLevel, HostPort, NetworkMode, NetworkPolicy, Pricing, ReasoningEffort,
+    SubmitWhileRunning, TranscriptVerbosity,
 };
 
 use super::error::ConfigError;
@@ -128,6 +128,7 @@ fn extract_providers(
         }
         let capabilities =
             extract_capabilities(value.get("capabilities"), origins, &field("capabilities"))?;
+        let pricing = extract_pricing(value.get("pricing"), origins, &field("pricing"))?;
         let models = extract_models(
             value.get("models"),
             origins,
@@ -151,6 +152,7 @@ fn extract_providers(
                 extra_body,
                 headers,
                 capabilities,
+                pricing,
                 models,
                 caching,
             },
@@ -325,6 +327,12 @@ fn extract_models(
                 ));
             }
         };
+        // Built from the id as one segment: `append` would split a dotted id such
+        // as `gpt-4.1` into two, and the file that set the price could not be found.
+        let mut pricing_path = path.clone();
+        pricing_path.push(id.clone());
+        pricing_path.push("pricing".to_owned());
+        let pricing = extract_pricing(profile.get("pricing"), origins, &pricing_path)?;
         let caching = extract_caching(
             profile.get("caching"),
             origins,
@@ -337,11 +345,68 @@ fn extract_models(
                 default_reasoning_effort,
                 capabilities,
                 context_window,
+                pricing,
                 caching,
             },
         );
     }
     Ok(result)
+}
+
+/// What a refused price block points at, so the fix is a paste away.
+const PRICING_HINT: &str = "state both rates in USD per million tokens, for example \
+    { \"input_per_mtok\": 1.25, \"output_per_mtok\": 10.0 }; 0 is a valid rate for a free model";
+
+/// A provider's or a model's `pricing` block. Both rates are required: a block
+/// with one would price the other at zero, which looks like a free model.
+fn extract_pricing(
+    value: Option<&Value>,
+    origins: &Origins,
+    path: &KeyPath,
+) -> Result<Option<Pricing>, ConfigError> {
+    let Some(block) = value else {
+        return Ok(None);
+    };
+    let display = join_path(path);
+    let Some(block) = block.as_object() else {
+        return Err(wrong_type(origins, path, &display, "an object"));
+    };
+    let rate = |field: &str| -> Result<f64, ConfigError> {
+        let field_path = append(path, field);
+        match block.get(field) {
+            None => Err(located(
+                origins,
+                path,
+                format!("{display} is missing {field}"),
+                PRICING_HINT,
+            )),
+            Some(Value::Number(number)) => number.as_f64().ok_or_else(|| {
+                wrong_type(
+                    origins,
+                    &field_path,
+                    &join_path(&field_path),
+                    "a non-negative number",
+                )
+            }),
+            Some(_) => Err(wrong_type(
+                origins,
+                &field_path,
+                &join_path(&field_path),
+                "a non-negative number",
+            )),
+        }
+    };
+    let input = rate("input_per_mtok")?;
+    let output = rate("output_per_mtok")?;
+    Pricing::per_mtok(input, output).map(Some).map_err(|error| {
+        let field = format!("{}_per_mtok", error.rate());
+        located(
+            origins,
+            &append(path, &field),
+            format!("{display}.{field} is invalid: {error}"),
+            PRICING_HINT,
+        )
+    })
 }
 
 fn efforts_from(

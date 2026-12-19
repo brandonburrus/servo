@@ -2263,6 +2263,7 @@ fn compact_summarizes_on_request_and_then_has_nothing_left_to_do() {
 fn slow_summary() -> Reply {
     Reply {
         delay_ms: 8_000,
+        usage: None,
         ..says("the summary that arrives too late")
     }
 }
