@@ -13,6 +13,7 @@ use servo_agent_core::{BASH_ENV, ConfigError, ConfigOverride};
 use servo_agent_plugin_mcp::{AddRequest, McpError, parse_scope};
 use servo_agent_sdk::ApprovalPolicy;
 use servo_agent_sdk::ConfigScope;
+use servo_agent_sdk::WorktreeChoice;
 use servo_agent_sdk::{CommandLevel, ReasoningEffort};
 
 use crate::style;
@@ -110,6 +111,15 @@ impl Access {
             }) => Some(Fail::new(
                 "`--approve always` is not available from a bash tool call",
                 "drop the flag; refused commands are not rerun",
+            )),
+            // A checkout outside the workspace is host-side work the sandbox
+            // refuses, and the flag is how a command would reach around it.
+            Command::Run(RunArgs {
+                worktree: WorktreeChoice::New(_),
+                ..
+            }) => Some(Fail::new(
+                "`--worktree` is not available from a bash tool call",
+                "drop the flag; the run works in this directory",
             )),
             Command::Trust(_) => Some(Fail::new(
                 "`servo trust` is not available from a bash tool call",
@@ -390,6 +400,9 @@ pub(crate) struct RunArgs {
     /// `--approve`: how this run answers a request to rerun a refused command,
     /// over `permissions.approval.headless`.
     pub approve: Option<ApprovalPolicy>,
+    /// `--worktree[=<name>]` or `--no-worktree`; neither leaves `worktree.auto`
+    /// to decide.
+    pub worktree: WorktreeChoice,
     /// `--attach <path>`, repeatable: files that go to the model ahead of the
     /// task, in the order given.
     pub attach: Vec<PathBuf>,
@@ -571,6 +584,7 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
         effort: None,
         resume: None,
         approve: None,
+        worktree: WorktreeChoice::Auto,
         attach: Vec::new(),
     };
     while let Some(arg) = parser.next()? {
@@ -666,6 +680,28 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                     None => Resume::Latest,
                 });
             }
+            Long("worktree") => {
+                if args.worktree == WorktreeChoice::Off {
+                    return Err(worktree_conflict());
+                }
+                // On `=` like `--resume`'s id: the word after the flag is the task.
+                let name = match parser.optional_value() {
+                    Some(value) => Some(value.into_string().map_err(|_| {
+                        Fail::new(
+                            "the worktree name has to be text",
+                            "use lowercase letters, digits, `.`, `_`, and `-`",
+                        )
+                    })?),
+                    None => None,
+                };
+                args.worktree = WorktreeChoice::New(name);
+            }
+            Long("no-worktree") => {
+                if matches!(args.worktree, WorktreeChoice::New(_)) {
+                    return Err(worktree_conflict());
+                }
+                args.worktree = WorktreeChoice::Off;
+            }
             Value(value) => {
                 if args.task != Task::Missing {
                     return Err(Fail::new(
@@ -685,7 +721,21 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             other => return Err(other.unexpected().into()),
         }
     }
+    if args.resume.is_some() && matches!(args.worktree, WorktreeChoice::New(_)) {
+        return Err(Fail::new(
+            "`--worktree` cannot be used with `--resume`",
+            "a resumed session keeps the directory it was started in; drop `--worktree`",
+        ));
+    }
     Ok(Command::Run(args))
+}
+
+/// The refusal for asking for a worktree and for none in one run.
+fn worktree_conflict() -> Fail {
+    Fail::new(
+        "`--worktree` and `--no-worktree` cannot be used together",
+        "pass one of them",
+    )
 }
 
 fn session_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
@@ -1661,6 +1711,7 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
             ),
             HelpTopic::Session => without_lines(text, &["resume [id]"]),
             HelpTopic::Plugin => without_lines(text, &["enable <name>", "disable <name>"]),
+            HelpTopic::Run => without_options(text, &["--worktree", "--no-worktree"]),
             HelpTopic::Mcp => without_lines(text, &["add <name>", "rm <name>", "login <name>"]),
             _ => text.to_owned(),
         },
@@ -1676,6 +1727,32 @@ fn without_lines(text: &str, prefixes: &[&str]) -> String {
     for line in text.lines() {
         let trimmed = line.trim_start();
         if prefixes.iter().any(|prefix| trimmed.starts_with(prefix)) {
+            continue;
+        }
+        kept.push_str(line);
+        kept.push('\n');
+    }
+    kept
+}
+
+/// A help page with the options that begin with one of `flags` removed, along
+/// with the lines that continue their descriptions.
+///
+/// A description that wraps continues on lines indented deeper than its flag, so
+/// a filter by line prefix alone would leave the wrapped half behind.
+fn without_options(text: &str, flags: &[&str]) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut dropping: Option<usize> = None;
+    for line in text.lines() {
+        let indent = line.len() - line.trim_start().len();
+        if let Some(depth) = dropping {
+            if indent > depth && !line.trim().is_empty() {
+                continue;
+            }
+            dropping = None;
+        }
+        if flags.iter().any(|flag| line.trim_start().starts_with(flag)) {
+            dropping = Some(indent);
             continue;
         }
         kept.push_str(line);
@@ -1734,6 +1811,11 @@ Options:
                         started in this directory by a person, not a child
                         session (a child resumes by its id while the session
                         that started it is still stored)
+      --worktree[=<name>]
+                        Work in a new git worktree on branch `servo/<name>`,
+                        branched from this directory's HEAD (default name:
+                        random)
+      --no-worktree     Work in this directory even when worktree.auto is set
       --approve POLICY  When the sandbox refuses a command: `never` rerun it, or
                         `always` rerun it once with the narrow grant (default:
                         permissions.approval.headless, else never)
@@ -3005,6 +3087,7 @@ mod tests {
                 effort: None,
                 resume: None,
                 approve: None,
+                worktree: WorktreeChoice::Auto,
                 attach: Vec::new(),
             })
         );
@@ -3290,6 +3373,94 @@ mod tests {
             resume(&["run", "-r=01ABC", "do it"]),
             Some(Resume::Id("01ABC".to_owned()))
         );
+    }
+
+    fn run_of(argv: &[&str]) -> RunArgs {
+        match parse_args(argv).unwrap() {
+            Command::Run(args) => args,
+            other => panic!("expected run, got {other:?}"),
+        }
+    }
+
+    /// The name rides on `=` like `--resume`'s id, because the word after the
+    /// flag is the task.
+    #[test]
+    fn worktree_takes_its_name_on_the_flag() {
+        let bare = run_of(&["run", "--worktree", "fix"]);
+        assert_eq!(bare.worktree, WorktreeChoice::New(None));
+        assert_eq!(bare.task, Task::Text("fix".to_owned()));
+        assert_eq!(
+            run_of(&["run", "--worktree=fix", "do it"]).worktree,
+            WorktreeChoice::New(Some("fix".to_owned()))
+        );
+        assert_eq!(
+            run_of(&["run", "--no-worktree", "do it"]).worktree,
+            WorktreeChoice::Off
+        );
+        assert_eq!(
+            run_of(&["run", "do it"]).worktree,
+            WorktreeChoice::Auto,
+            "no flag leaves worktree.auto to decide"
+        );
+    }
+
+    /// Asking for a worktree and for none at once, or for a worktree on a
+    /// resumed session that keeps its own, is a usage error rather than a guess.
+    #[test]
+    fn worktree_conflicts_are_usage_errors() {
+        for argv in [
+            &["run", "--worktree", "--no-worktree", "x"][..],
+            &["run", "--no-worktree", "--worktree=fix", "x"][..],
+        ] {
+            let fail = parse_args(argv).expect_err("conflict");
+            assert!(
+                fail.to_string().contains("--no-worktree"),
+                "{argv:?}: {fail}"
+            );
+        }
+        for argv in [
+            &["run", "--worktree", "-r", "x"][..],
+            &["run", "--resume=01ABC", "--worktree=fix", "x"][..],
+        ] {
+            let fail = parse_args(argv).expect_err("resume");
+            assert!(fail.to_string().contains("--resume"), "{argv:?}: {fail}");
+            assert!(fail.message().contains("keeps"), "{}", fail.message());
+        }
+        let resumed = run_of(&["run", "--no-worktree", "-r", "x"]);
+        assert_eq!(
+            resumed.worktree,
+            WorktreeChoice::Off,
+            "staying put is no conflict"
+        );
+    }
+
+    /// A checkout made outside the workspace is host-side work the sandbox
+    /// refuses, so a bash tool call cannot ask for one or read about it.
+    #[test]
+    fn an_agent_bash_call_cannot_ask_for_a_worktree() {
+        for argv in [
+            &["run", "--worktree", "x"][..],
+            &["run", "--worktree=fix", "x"][..],
+        ] {
+            let command = parse_args(argv).unwrap();
+            let fail = Access::AgentBash.denied(&command).expect("refused");
+            assert!(
+                fail.to_string()
+                    .contains("not available from a bash tool call"),
+                "{fail}"
+            );
+            assert!(Access::Human.denied(&command).is_none());
+        }
+        let staying = parse_args(&["run", "--no-worktree", "x"]).unwrap();
+        assert!(Access::AgentBash.denied(&staying).is_none());
+
+        let agent = help(HelpTopic::Run, Access::AgentBash);
+        assert!(!agent.contains("worktree"), "{agent}");
+        assert!(agent.contains("--resume"), "{agent}");
+        assert!(agent.contains("--approve POLICY"), "{agent}");
+        let human = help(HelpTopic::Run, Access::Human);
+        assert!(human.contains("--worktree[=<name>]"), "{human}");
+        assert!(human.contains("--no-worktree"), "{human}");
     }
 
     #[test]

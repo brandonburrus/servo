@@ -21,8 +21,8 @@ Later layers override earlier ones, key by key:
 | 5 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, and `--approve never\|always` on `servo run` | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), or the headless approval policy. |
 
 `SERVO_CONFIG` replaces the user file path. `SERVO_HOME` replaces `~/.servo`
-for config, sessions, history, logs, and the project trust store
-(`trust.json`).
+for config, sessions, history, logs, the project trust store (`trust.json`),
+and the default [`worktree.root`](#worktree), `~/.servo/worktrees`.
 
 [`servo config`](/reference/commands/config/) and
 [`/config`](/reference/slash-commands/config/) read and write the user file key
@@ -66,7 +66,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
-`headless`, `secrets`, `context`, `compaction`, `tui`, `sandbox`, `context_files`, `skills`, and `mcp`.
+`headless`, `secrets`, `context`, `compaction`, `worktree`, `tui`, `sandbox`, `context_files`, `skills`, and `mcp`.
 
 ## `model`
 
@@ -503,6 +503,27 @@ Context files load regardless of project trust.
 }
 ```
 
+### `worktree`
+
+The [worktree plugin](/reference/built-in-plugins/worktree/)'s entry: where Servo
+creates git worktrees, and whether new sessions get one automatically.
+
+```jsonc
+{
+  "worktree": { "root": "~/worktrees", "auto": true, "default_prefix": "agents" }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `root` | string | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<name>`. An absolute path or one starting with `~/`; a relative path is an error naming `worktree.root`. |
+| `auto` | boolean | `false` | Give every new top-level session (bare `servo`, `/new`, and `servo run` without `--resume`) its own worktree on its first prompt. Resumed and child sessions are never moved. |
+| `default_prefix` | string | `"agents"` | The leading path segment given to a name Servo draws itself (`<prefix>/<adjective>-<noun>-<3 hex characters>`); empty turns it off. Never applies to a name you choose. Validated by the same character rules as an explicit name, naming `worktree.default_prefix` on failure. |
+
+Any other key is an error. With `worktree.disabled: true`, `servo run --worktree`
+is refused naming the plugin and `worktree.auto` has no effect. A project
+`.servo.json` may set the entry only when the project root is trusted.
+
 ## Refused keys and errors
 
 Configuration errors are two lines, naming the file and key, then a hint:
@@ -521,6 +542,111 @@ resolved model before the session is built.
 `servo session inspect --system-prompt` and `servo plugin ls` load
 config with the model and key checks relaxed, so they can report what the build
 would assemble without a configured provider.
+
+## Default Config
+
+What Servo behaves as if you had set, with every key at its default and nothing
+else in `~/.servo/config.json`. `model.default` has no default; everything else
+below is what an empty file gives you. Every plugin and built-in defaults to
+`disabled: false` (enabled); the ones with no settings of their own (`core`,
+`headless`, `secrets`, `context`, and the `sandbox` and `tui` plugin halves) are
+left out below except where shown for the host-owned keys they still accept.
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    // Required after environment and flag precedence; no default.
+    "default": "<provider>/<model-id>"
+  },
+
+  "providers": {},
+
+  "budgets": {
+    "system_prompt_warn_limit": 4000
+  },
+
+  "sandbox": {
+    // "none" on a platform other than macOS
+    "mode": "macos",
+    "network": {
+      "mode": "off",
+      "allow": [],
+      "deny": []
+    }
+  },
+
+  "bash": {
+    "default_timeout_s": 120,
+    "max_timeout_s": 3600,
+    "inline_output_bytes": 16384,
+    "inline_output_lines": 400,
+    "env_strip": []
+  },
+
+  "tui": {
+    "bash_verbosity": "command",
+    "transcript_verbosity": "condensed",
+    "disabled": false,
+    "hook_timeout_s": 5
+  },
+
+  // No otlp block: tracing exports nothing.
+  "telemetry": {},
+
+  "logging": {
+    "level": "info",
+    "include_content": false
+  },
+
+  "session": {
+    "auto_title": true
+  },
+
+  "experimental": {},
+
+  "trust": {
+    "deny_behavior": "quit"
+  },
+
+  "permissions": {
+    "approval": {
+      "headless": "never"
+    }
+  },
+
+  // `compaction`, `context_files`, `mcp`, and `worktree` are the default-build
+  // plugins with settings of their own; see their own sections above. `skills`
+  // also ships by default, but its `global_dirs`/`project_dirs` defaults are
+  // computed from the environment (home directory, `SERVO_HOME`) rather than a
+  // fixed value; see the skills plugin reference.
+  "compaction": {
+    "auto": false,
+    "auto_threshold_percent": 80
+  },
+  "context_files": {
+    "files": ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"],
+    "read_nested": true,
+    "max_context_read_tokens": 1500,
+    "max_context_read_lines": 300,
+    "rule_files": {
+      "enabled": true,
+      "directories": [".cursor/rules"]
+    },
+    "instruction_files": {
+      "enabled": true,
+      "directories": [".github/instructions"]
+    }
+  },
+  "mcp": {
+    "servers": {}
+  },
+  "worktree": {
+    "root": "<SERVO_HOME>/worktrees",
+    "auto": false,
+    "default_prefix": "agents"
+  }
+}
+```
 
 ## Related
 

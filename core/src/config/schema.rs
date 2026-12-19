@@ -796,8 +796,8 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         "session" => Some(
             "`session.auto_title` is the only session setting this build reads; \
              `session.storage_limit` is planned for S443 as a size string with SI/IEC units \
-             such as \"32GiB\", \"10MB\", or \"100KiB\", and other session settings are planned \
-             for F101 / S342",
+             such as \"32GiB\", \"10MB\", or \"100KiB\", and bare byte numbers are rejected; \
+             worktree settings are `worktree.root` and `worktree.auto`",
         ),
         "providers" if segments.contains(&"capabilities") => Some(
             "provider/model capabilities beyond reasoning efforts and parts are planned for \
@@ -1170,6 +1170,27 @@ mod tests {
         assert_eq!(
             project.problem(),
             "sets tui to null, where an object is expected"
+        );
+    }
+
+    #[test]
+    fn an_unknown_session_key_points_at_storage_limit_and_worktree_settings() {
+        // `session` ships `auto_title` alone: the storage limit is still
+        // planned, and worktree settings shipped as the `worktree` plugin's
+        // entry instead, so the hint points there rather than claiming F101.
+        let unknown = user(json!({ "providers": {}, "session": { "storage_limit": "32GiB" } }))
+            .expect_err("an unknown session key after providers is still rejected");
+        assert_eq!(
+            unknown.problem(),
+            "sets session.storage_limit, which this build does not read"
+        );
+        assert!(unknown.hint().contains("S443"), "{}", unknown.hint());
+        assert!(!unknown.hint().contains("F101"), "{}", unknown.hint());
+        assert!(!unknown.hint().contains("S342"), "{}", unknown.hint());
+        assert!(
+            unknown.hint().contains("worktree.root") && unknown.hint().contains("worktree.auto"),
+            "{}",
+            unknown.hint()
         );
     }
 

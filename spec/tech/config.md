@@ -252,7 +252,7 @@ The setting arrives with background jobs (`F33`).
   requires (`servo-agent-plugin-context-files`). See
   [ADR-0021](../adr/0021-underscore-config-keys-and-plugin-ids.md).
 - **Plugins and built-ins are top-level entries.** Each entry is keyed by plugin id
-  directly at the root: `jobs`, `secrets`, `mcp`, `budgeting`, `context`, `compaction`, `hooks`,
+  directly at the root: `jobs`, `secrets`, `mcp`, `budgeting`, `context`, `compaction`, `worktree`, `hooks`,
   `context_files`, or an external `<id>`. There is no `plugin`/`plugins` wrapper and
   no `external` marker; an external plugin entry uses host-owned `command` and
   `args` directly once the subprocess host exists (`F53`/`S142`), and until then an
@@ -269,6 +269,22 @@ The setting arrives with background jobs (`F33`).
   - `global_dirs`: absolute paths or `~/`-prefixed ones, searched in order. The default is `skills/` under Servo's home (`SERVO_HOME`, else `~/.servo`), then under `~/.agents`, `~/.claude`, `~/.pi`, `~/.codex`, `~/.gemini`, `~/.github`, `~/.copilot`, and `~/.cursor`. A `~/` entry on a session with no `HOME` is skipped with a warning.
   - `project_dirs`: paths relative to the project root (the trust identity: the nearest ancestor holding `.git`, else the working directory), which may not be absolute or use `..`. The default is `skills/` under `.servo`, `.agents`, `.claude`, `.pi`, `.codex`, `.gemini`, `.github`, `.copilot`, and `.cursor`.
   - A skill's name belongs to the first directory that has it: project directories before global ones, then list order. Project directories are read only when the project is trusted, and the `skills` block is a plugin entry, so a project layer may set it only for a trusted project like any other.
+- **Worktree settings** (`F101`, [ADR-0028](../adr/0028-worktree-plugin.md)) are the
+  `worktree` plugin's entry. `worktree.root` is where Servo creates worktrees, as
+  `<root>/<repo>/<name>`: an absolute path or one starting with `~/`, defaulting to
+  `<SERVO_HOME>/worktrees`; a relative path is an error naming the key.
+  `worktree.auto` (default `false`) gives every new top-level session its own
+  worktree on its first prompt. `worktree.default_prefix` (default `"agents"`) is
+  the leading path segment given to a name Servo draws itself (never one given
+  explicitly): a drawn name is `<adjective>-<noun>-<3 lowercase hex characters>`
+  from a fixed word list, and with a non-empty prefix it becomes
+  `<prefix>/<adjective>-<noun>-<3 hex characters>`, nesting the worktree one
+  directory deeper and giving its branch the same extra segment. An empty
+  `default_prefix` turns the leading segment off; any value set is validated by
+  the same character and branch-segment rules as an explicit name. Any other key
+  is an error. With `worktree.disabled: true`, `servo run --worktree` is refused
+  naming the plugin and `worktree.auto` has no effect. A project layer sets the
+  entry only with a trust grant, like any plugin entry.
 - **Disabled secrets plugin:** with `secrets.disabled: true`, or a build without the `secrets` plugin, there is no keychain storage or retrieval, no default or `api_key_secret` provider key resolution (startup fails with an error naming the plugin when a provider needs it), no `servo secret` operations (the command reports the disabled plugin), no redaction hooks, and no redactor contribution for the host boundary to apply. Telemetry's credential sanitizer remains independent and still applies to traces.
 - **Experimental and planned keys.** `experimental` is an opaque object accepted
   only in user config and ignored by validation; no known key names inside it
@@ -389,12 +405,11 @@ owning roadmap item; they are not accepted early.
     "network": { "mode": "off", "allow": [], "deny": [] }
   },
 
-  // PLANNED F101/S342/S443 — storage_limit accepts SI (KB/MB/GB/TB, powers of
+  // PLANNED S443 — storage_limit accepts SI (KB/MB/GB/TB, powers of
   // 1000) and IEC (KiB/MiB/GiB/TiB, powers of 1024) size strings, case-insensitive
   // for the prefix (`"10mb"` and `"100KiB"` are valid). Bare byte numbers are
   // rejected. Proposed default: "32GiB".
   "session": {
-    "worktree_root": "~/worktrees",
     "storage_limit": "32GiB"
   },
 
@@ -437,6 +452,7 @@ owning roadmap item; they are not accepted early.
   "budgeting": { "limits": {}, "reminder": {} },
   "context": {},        // shipped: takes no settings, only `disabled`/`hook_timeout_s`
   "compaction": { "auto": false, "auto_threshold_percent": 80 }, // shipped (F11): and `hook_timeout_s`, default 120
+  "worktree": { "root": "~/.servo/worktrees", "auto": false, "default_prefix": "agents" }, // shipped (F101): root defaults to <SERVO_HOME>/worktrees
   "hooks": { "handlers": [] },
   "context_files": {
     // Replaces the default list when set; paths are relative to the workspace root.
@@ -469,7 +485,7 @@ Future domains, owned by existing roadmap slices, are:
   never re-guessed per reply. `F118`/`S447` adds models.dev pricing as a fallback when
   no explicit pricing is configured, reusing the catalog fetch and cache that `S456` ships for context windows, with explicit values always winning, a local
   cache with refresh, and offline/failure behavior that never blocks a request.
-- **Session** (`F101`): `session.worktree_root` and `session.storage_limit`. The
+- **Session** (`F23`/`S443`): `session.storage_limit`. The
   storage limit grammar is a non-negative number followed by a case-insensitive
   unit: SI `KB`/`MB`/`GB`/`TB` (powers of 1000) or IEC `KiB`/`MiB`/`GiB`/`TiB`
   (powers of 1024), such as `"10mb"` or `"100KiB"`. Bare numbers are rejected; the
