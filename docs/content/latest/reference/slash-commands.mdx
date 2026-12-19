@@ -27,6 +27,8 @@ Lines you type that start with `/` are handled by the terminal interface and are
 | `/plugin [command]` | List installed plugins (`ls` or `list`, the default), or `enable` or `disable` one by name in user config |
 | `/permissions [ls\|list]` | Show who answers for a refused command, the headless policy, and what this session was granted |
 | `/sandbox` | Show what confines this session's commands, including network policy and protected paths |
+| `/system-prompt` | Show the system prompt the model reads, with the size of each part of it |
+| `/inspect` | Look through the session's messages and the records behind them |
 | `/theme [name]` | Switch the colour theme and save it, or pick one from a list that previews each theme |
 | `/keybinds [filter]` | Show, search, and change the keys of the terminal interface, starting the search at `filter` when given |
 | `/config [command]` | List the user config (`ls` or `list`, the default), or `get`, `set`, or `unset` one key |
@@ -70,6 +72,8 @@ is off or on there.
 - [`/plugin`](/reference/slash-commands/plugin/)
 - [`/permissions`](/reference/slash-commands/permissions/)
 - [`/sandbox`](/reference/slash-commands/sandbox/)
+- [`/system-prompt`](/reference/slash-commands/system-prompt/)
+- [`/inspect`](/reference/slash-commands/inspect/)
 - [`/theme`](/reference/slash-commands/theme/)
 - [`/keybinds`](/reference/slash-commands/keybinds/)
 - [`/config`](/reference/slash-commands/config/)

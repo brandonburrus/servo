@@ -222,6 +222,22 @@
   reports repricing stored usage at the prices of now, a provider named like a catalog
   provider but pointed elsewhere, and inferred prices making caps bind. `/cost` and
   `/usage` (`S74`, `S330`) stay planned.
+- Delivered `S71` and `S331` under `F26`: `/system-prompt` and `/inspect` in the TUI,
+  both as pages. A page is a new surface object, `FrontendServices::page(Page)`
+  (`Page::text`, `Page::table` whose `PageRow`s open to a detail), defaulted to a
+  refusal so existing frontends compile, drawn over everything between the title and
+  the status row in the picker's frame (now shared through `list::top` and
+  `list::bottom`) and specified as the Page component in `DESIGN.md`. `open_view`
+  stays the name reserved for canvases. Text on a page is drawn as given, wrapped and
+  never cut, with escapes and bidirectional overrides spelled out. The session
+  publishes its prompt report (`SessionHandle::system_prompt`) into the cell its
+  hosted handle already shares for `context`, at start, after a reload, and when tools
+  are turned off; `SessionHandle::inspect` is built from the fanout's committed
+  events, and the line behind each record is read verbatim from `events.jsonl`
+  without the lock (`Fanout::set_log` tells the fanout where its log is). The size of
+  a message is one function, `fold::sized`, shared by `context` and `/inspect`.
+  `S332` and `S333` (pruning from `/inspect`) are not built: the current-turn guard
+  they need exists nowhere yet, and the contract for it has not been reviewed.
 
 ## 2026-12-18
 

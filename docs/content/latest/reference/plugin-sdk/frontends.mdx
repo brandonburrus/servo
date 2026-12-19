@@ -74,6 +74,7 @@ when the process starts, so it is the same in every workspace the surface opens
 | `pick_previewing` | `pick` for a choice whose effect can be seen before it is made: the list opens with the cursor on row `start`, and `preview` is called with the row under the cursor each time it moves. A `None` answer means the choice was backed out of, and what the preview changed is still changed, so undoing it is the command's job. The default never calls `preview` and falls back to `pick`. |
 | `theme` | The `Theme` the frontend is drawn in now, which a command that offers a choice of themes opens on and puts back. The default is the default theme, for a surface with no colours of its own. |
 | `set_theme` | Draw in a `Theme` from now on and redraw what is on screen. It writes nothing to config; that is the command's job. The default refuses with an `Invalid` error, for a surface with no colours to change. |
+| `page` | Show a `Page` until the person closes it. `Page::text(title, text)` is text drawn exactly as given, wrapped and never cut; `Page::table(title, columns, rows)` is a table whose `PageRow::new(cells)` rows open to a detail given with `with_detail(text)`. Nothing on a page is logged. The default refuses, and the command's own error is then what the person sees. |
 | `manager` | The `SessionManager` to create, resume, list, or close sessions. |
 | `switch_to` | Move the frontend to another session. |
 | `slash_docs` | Build `CommandDoc` entries for the `/help` surface, with `CommandDoc::new` and its `with_*` methods: the struct is `#[non_exhaustive]`, so a field added later does not break a frontend. |
@@ -334,6 +335,16 @@ pub trait SessionHandle: Send + Sync {
             "this session handle cannot run a shell command for a person".to_owned(),
         ))
     }
+    async fn system_prompt(&self) -> Result<PromptReport> {
+        Err(Error::Other(
+            "this session handle cannot report its system prompt".to_owned(),
+        ))
+    }
+    async fn inspect(&self) -> Result<Inspection> {
+        Err(Error::Other(
+            "this session handle cannot be inspected".to_owned(),
+        ))
+    }
 }
 ```
 
@@ -446,6 +457,23 @@ so nothing the model started can reach it. A sandbox refusal raises the same
 `approval.requested`, with the command's `shell_id` as its `call_id`, and the
 frontend answers it with `resolve_approval`.
 
+
+`system_prompt` returns the prompt the next request carries as a `PromptReport`: the
+exact `text`, the size of each contribution and of each tool definition as `PromptSize`
+values (`id`, `bytes`, estimated `tokens`), the total and the base in tokens, the base's
+budget, the `system_prompt_warn_limit`, and the `warning` startup would give when the
+prompt is over it. The session publishes it when it starts and again after a reload, so
+it answers while a turn runs and never reflects a hook that rewrote one request's prompt.
+
+`inspect` returns an `Inspection` of every committed message: its `id`, `role`, size in
+`bytes` and estimated `tokens`, the `seq` and `kind` of the record it was written from,
+the `commands` it ran, and the `records` about it (`StoredRecord` with `seq`, `kind`, and
+the log's own line in `json`, which is `None` for a record the log has no line for). When
+the log on disk cannot be read, `unread` says why and every `json` is `None`. It is built
+from the committed events, so it answers while a turn runs. `PromptReport`, `PromptSize`,
+`Inspection`, `InspectedMessage`, `StoredRecord`, `Page`, `PageContent`, and `PageRow` are
+`#[non_exhaustive]`: build them with their constructors, so a field added later does not
+break a frontend or a plugin.
 
 `ApprovalReport` carries `asks`, whether a person is asked about a refused
 command, and `headless`, the `ApprovalPolicy` for runs with nobody to ask. A

@@ -270,4 +270,4 @@ The plugin-system spec owns the ordering rule, the duplicate-name and reserved-n
 - Budget:
   - Base contribution: ≤100 tokens. The CLI reports it through `servo session inspect --system-prompt --json`; the verification gate is tracked on the roadmap.
   - Base plus index plus contributions: the warning-only budget `budgets.system_prompt_warn_limit` (default 4000). Exceeding it warns at startup and in `servo session inspect --system-prompt`, listing the top contributors, without trimming context.
-- `servo session inspect --system-prompt` prints the exact rendered prompt and tool schema, with per-contribution size estimates. The planned `/system-prompt` brings inspection to the TUI.
+- `servo session inspect --system-prompt` prints the exact rendered prompt and tool schema, with per-contribution size estimates. `/system-prompt` brings the same report to the TUI as a page, for the running session's own prompt rather than a fresh render from configuration, and `/inspect` brings the session's messages and the records behind them.
