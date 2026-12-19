@@ -69,7 +69,7 @@ These criteria describe intended behavior, not implementation status. Use the
   - The title row shows the working directory and the branch; the status row shows the model on the left and the keys on the right. The session id is printed on exit rather than on a row, and token usage has no home on either row until the protocol carries a context window and the config prices tokens.
   - `/model` switches the model for the next turn: the status row and every later reply name the new one, the session records the change, and a resume starts on the model the session ended on. A name that does not resolve leaves the session where it was. Asked mid-turn, it says the model changes between turns instead of holding the screen, because interrupt keys stay live.
   - Enter sends a turn, Shift-Enter starts a new line, and Ctrl-Enter (Alt-Enter on a terminal that cannot send it) is the alternate submit, which while a turn runs does the other of steering the line into that turn and queueing it that `tui.submit_while_running` does not choose for Enter, and the status row names it; Up and Down walk the input history at its first and last line.
-  - Ctrl-C or Esc during a turn stops the foreground turn's model reply and any command it is running within 2 seconds; Ctrl-C at an empty idle prompt exits.
+  - Ctrl-C or Esc during a turn stops the foreground turn's model reply and any command it is running within 2 seconds, and with them a child turn that command is waiting on, at any depth, even when the command ignores SIGINT; Ctrl-C at an empty idle prompt exits.
   - Slash commands: `/help`, `/new` (with `/clear` as an alias, which keeps the session it leaves and names it), `/resume`, `/copy [n]` (the last reply, as Markdown, to the clipboard, without the characters a terminal or editor would act on), `/model`, `/quit` (with `/exit` as an alias); plugins can add more.
   - A paste is not typing: line breaks are normalised, a paste over 10 lines or 1,000 characters is held behind one `[Pasted N lines]` placeholder and sent whole, and pasted text is never a command, a shell line, a mention, or a reason to open the completion list.
   - One completion list names commands and skills after a leading `/` and workspace files after a typed `@`, says which on its top edge, and lets a directory be walked into. The files honour `.gitignore`, and reading them never holds up typing.
@@ -80,7 +80,7 @@ These criteria describe intended behavior, not implementation status. Use the
 - Inputs: keystrokes. Outputs: rendered conversation.
 - Business rules: the UI shows only what the session reports; it holds no conversation state of its own.
 - Edge cases: terminal resized mid-stream → layout reflows without losing content; very long output → preview stays bounded and scrolling stays responsive.
-- Deferred from the interactive baseline: the prompt and job views depend on inspectability and background jobs. The interrupt guarantee covers only the foreground turn; a child started by `delegate` can outlive its parent's cancel. The roadmap tracks nested cancellation and `serve` separately; forking a session at a finished turn shipped later as `F7` (`/fork`).
+- Deferred from the interactive baseline: the prompt and job views depend on inspectability and background jobs. The roadmap tracks `serve` separately; forking a session at a finished turn shipped later as `F7` (`/fork`).
 - Not in this feature: tabs and the inline viewport (both evaluated and not adopted, see [surfaces](../tech/surfaces.md#evaluated-and-not-adopted)); click and drag actions for the mouse, which only scrolls the transcript; a read-only view of a locked session; other `tui.*` settings; and a one-time notice that there is no sandbox.
 - Dependencies: the agent loop, plugin registry, frontend and slash-command contributions, and session store.
 
@@ -92,7 +92,8 @@ These criteria describe intended behavior, not implementation status. Use the
   - Every committed message, command, and result is saved as it happens, not at exit.
   - A killed session resumes with all completed messages; an in-flight command or model reply is marked interrupted.
   - `servo session ls` lists sessions with their title and last activity, adds the directory under `--all`, and emits the whole record — start time included — under `--json`.
-  - `servo run --resume` with no id resumes the most recent session started in the current directory.
+  - `servo run --resume` with no id resumes the most recent session a person started in the current directory; a child session a plugin started is never chosen and resumes by its id while the session that started it is still stored.
+  - A session killed while a plugin's child session was working resumes cleanly: the resume stops what the child, and any session below it, left running, says so in the log of the session it resumed and in the result of the call that was waiting, and closes the turn each of them left open, so none of them lists as active forever, except a session another process holds: that one is left to its holder, the resume says so, and it does not claim the session's work stopped.
   - A session open in one Servo process cannot be written by another at the same time.
 - Inputs: none beyond normal use. Outputs: stored sessions.
 - Business rules: sessions are kept until the owner deletes them.

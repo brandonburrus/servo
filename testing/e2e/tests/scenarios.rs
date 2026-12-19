@@ -179,6 +179,11 @@ fn a_plugin_can_be_enabled_disabled_and_listed_from_the_cli() {
 }
 
 #[test]
+fn list_is_ls_spelled_the_other_way_on_every_command_that_lists() {
+    common::run("command-aliases");
+}
+
+#[test]
 fn the_user_config_is_set_read_listed_and_unset_from_the_cli() {
     common::run("config-admin");
 }
@@ -236,6 +241,26 @@ fn a_child_session_runs_a_plugin_external_command() {
 #[test]
 fn a_child_resumed_on_its_own_keeps_the_filter_it_was_spawned_under() {
     common::run("child-resume");
+}
+
+#[test]
+fn a_resume_with_no_id_continues_the_parent_even_when_its_child_holds_the_newest_log() {
+    common::run("child-latest");
+}
+
+#[test]
+fn a_resume_stops_the_command_a_killed_child_left_running_and_closes_the_child() {
+    common::run("child-crash");
+}
+
+#[test]
+fn a_resume_settles_every_level_below_it_not_only_the_child() {
+    common::run("grandchild-crash");
+}
+
+#[test]
+fn a_resume_that_cannot_load_its_config_has_already_stopped_what_a_child_left_running() {
+    common::run("child-crash-bad-config");
 }
 
 #[test]

@@ -222,8 +222,10 @@ does not declare is cleared with a following `reasoning.changed` that has no
 remembered level with `reasoning.changed` when it differs from the stored
 override. A `/reload` whose model no longer declares the override clears it on
 its own `session.reloaded` record. `command.reaped` records each process
-group a resume stopped or could not confirm stopped. Together these records
-make a resumed session a continuous log rather than a new file.
+group a resume stopped or could not confirm stopped. When the group belonged to
+a session the resumed one started, at any depth, the record also carries that
+session's `session_id`; a group the session left itself has none. Together these
+records make a resumed session a continuous log rather than a new file.
 
 ## Child sessions
 
@@ -234,8 +236,24 @@ session directory with its own log, working directory, and depth in the tree.
 cache does not erase the relationship.
 
 Because a child records ordinary events, every surface and inspector reads it
-the same way as any other session. The parent does not receive the child's
-events as a merged transcript.
+the same way as any other session, and it is listed and resumed by its ID like
+one, while the session that started it is still stored: a resume reads the
+child's task spec back from the logs of the sessions above it. The one place it
+differs is a resume with no ID, which takes the latest session a person started
+and never a child. The parent does not receive the child's events as a merged
+transcript.
+
+A process killed while a parent waits on a child can leave the child's own
+commands running and its turn unfinished. Resuming the parent settles the
+child: Servo stops what the child left running, then closes its open turn with
+`turn.finished` (`interrupted`), so `servo session ls` shows the child as
+`interrupted` rather than `active`. The same holds for every session below the
+child. The resumed session's log gets one `command.reaped` for each group those
+sessions left, naming the session in `session_id`, and each child's own log
+records its own groups without one. The result of the call that was waiting on
+the child says whether the child's work was stopped, could not be confirmed
+stopped, or only had its turn closed. A child that another process has open is
+left to that process, and Servo says so.
 
 ## Common assumptions
 

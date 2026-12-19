@@ -43,7 +43,7 @@ pub(crate) struct Attachments {
 
 /// A file a sent line carried, as the transcript says it.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Attached {
+pub(crate) struct Mentioned {
     pub(crate) path: String,
     pub(crate) lines: usize,
 }
@@ -347,7 +347,7 @@ fn same_file(_opened: &std::fs::Metadata, path: &Path) -> bool {
 /// This is the shape of the text and not a record that a mention made it, which the
 /// log does not keep: a person who types that whole shape hides their own words from
 /// themselves and from no one else, and the model is sent them as written.
-pub(crate) fn split(text: &str) -> Option<(&str, Vec<Attached>)> {
+pub(crate) fn split(text: &str) -> Option<(&str, Vec<Mentioned>)> {
     let at = text.find(OPEN)?;
     let (typed, mut rest) = (&text[..at], &text[at + 2..]);
     let mut files = Vec::new();
@@ -355,7 +355,7 @@ pub(crate) fn split(text: &str) -> Option<(&str, Vec<Attached>)> {
         let after = rest.strip_prefix(&OPEN[2..])?;
         let (path, after) = after.split_once("\">\n")?;
         let (body, after) = after.split_once(CLOSE)?;
-        files.push(Attached {
+        files.push(Mentioned {
             path: path.to_owned(),
             lines: body.lines().count(),
         });
@@ -476,11 +476,11 @@ mod tests {
         assert_eq!(
             files,
             vec![
-                Attached {
+                Mentioned {
                     path: "src/main.rs".to_owned(),
                     lines: 1
                 },
-                Attached {
+                Mentioned {
                     path: "notes.txt".to_owned(),
                     lines: 2
                 }
@@ -639,7 +639,7 @@ mod tests {
         assert_eq!(line, "read it");
         assert_eq!(
             files,
-            vec![Attached {
+            vec![Mentioned {
                 path: "evil.txt".to_owned(),
                 lines: 7
             }],

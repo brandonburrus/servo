@@ -27,8 +27,8 @@ use ratatui::widgets::Paragraph;
 
 use crate::ansi;
 use crate::app::{
-    App, Block, NoteKind, Status, Summary, Tool, ToolState, Unit, carried_thought,
-    group_normal_start, group_summary_stats, unit_expandable, units,
+    App, Attachment, AttachmentKind, Block, NoteKind, Status, Summary, Tool, ToolState, Unit,
+    carried_thought, group_normal_start, group_summary_stats, plain, unit_expandable, units,
 };
 use crate::menu::Menu;
 use crate::palette_style::PaletteStyle;
@@ -1913,6 +1913,30 @@ fn turned(
     Line::from(spans).style(ink.band)
 }
 
+/// One file a turn carried: its kind, then its name, in the metadata tone and in
+/// the body's column.
+///
+/// The row is clipped, never wrapped: a name is metadata, so a long one gives up
+/// its end rather than taking a second row. Names come out of a log and can hold
+/// anything, so the row is drawn from what [`plain`] leaves of them; a name with
+/// nothing printable in it is as good as none.
+fn attached(attachment: &Attachment, width: usize, ink: Ink) -> Line<'static> {
+    let kind = match attachment.kind {
+        AttachmentKind::Image => "Image",
+        AttachmentKind::Pdf => "PDF",
+        AttachmentKind::Document => "Document",
+    };
+    let name = attachment.name.as_deref().map(plain).unwrap_or_default();
+    let row = match name.is_empty() {
+        true => kind.to_owned(),
+        false => format!("{kind} · {name}"),
+    };
+    Line::from(vec![
+        Span::raw(" ".repeat(MARK)),
+        Span::styled(clip(&row, width.saturating_sub(MARK)), ink.dim),
+    ])
+}
+
 /// The head of a thought: what the model is doing, and how long it has been doing
 /// it.
 ///
@@ -2379,7 +2403,12 @@ fn block_lines_stream(
     let mut thought_height = 0;
     let mut drawn_thought_height = 0;
     match block {
-        Block::User { text, ran, files } => {
+        Block::User {
+            text,
+            ran,
+            files,
+            attachments,
+        } => {
             // The band is the line's own base style, so every span that does not
             // name a background — the text, the padding, the mark — sits on it.
             // Bold on top of the fill would be two signals for one thing.
@@ -2400,11 +2429,17 @@ fn block_lines_stream(
             for row in rows {
                 out.push(turned(None, &row, width, ink, mark));
             }
-            // The files the line named went to the model beside it, and the reader
-            // gets a row each rather than their text: one under the band, in the
-            // way a skill the person loaded is a row and not the skill.
+            // The files sit under the words they were sent with, off the band: the
+            // band is the turn's own words and nothing else, and a file is something
+            // the line carried rather than something its author wrote.
+            for attachment in attachments {
+                out.push(attached(attachment, width, ink));
+            }
+            // The files the line named with `@` went to the model beside it as text,
+            // and the reader gets a row each rather than their text, in the same
+            // place and the same shape as a file the message carried.
             for file in files {
-                out.push(attached_row(file, width, ink));
+                out.push(mentioned(file, width, ink));
             }
         }
         Block::Reply {
@@ -2621,20 +2656,27 @@ fn block_lines_stream(
     out.len() - before
 }
 
-/// The one row a file a line named is drawn as: `Attached src/main.rs, 120 lines`.
-fn attached_row(file: &crate::mention::Attached, width: usize, ink: Ink) -> Line<'static> {
+/// The one row a file a line named with `@` is drawn as: `File · src/main.rs, 120
+/// lines`.
+///
+/// It is the row a file the message carried is, in the body's column and dim, so a
+/// line that carries both reads as one list. The path is what the row is for, so it
+/// is the part that gives way, cut from its middle; the size is short and says how
+/// much the model was given.
+fn mentioned(file: &crate::mention::Mentioned, width: usize, ink: Ink) -> Line<'static> {
     let size = match file.lines {
         1 => "1 line".to_owned(),
         lines => format!("{lines} lines"),
     };
-    let room = width.saturating_sub(MARK).max(1);
-    // The path is what the row is for, so it is the part that gives way: the size
-    // is short and says how much the model was given.
+    let room = width.saturating_sub(MARK);
     let path = crate::list::mid(
         &file.path,
-        room.saturating_sub("Attached , ".len() + size.len()),
+        room.saturating_sub("File · , ".chars().count() + size.len()),
     );
-    heading(&format!("Attached {path}, {size}"), None, width, ink)
+    Line::from(vec![
+        Span::raw(" ".repeat(MARK)),
+        Span::styled(clip(&format!("File · {path}, {size}"), room), ink.dim),
+    ])
 }
 
 /// The one row a skill leaves in the transcript: `Loaded 1 skill: fix`.
@@ -3291,6 +3333,7 @@ mod tests {
             text: text.to_owned(),
             ran: true,
             files: Vec::new(),
+            attachments: Vec::new(),
         }
     }
 
@@ -5086,6 +5129,182 @@ mod tests {
         assert!(body.iter().all(|line| line.chars().count() <= 20));
     }
 
+    /// A turn that carried files, drawn alone.
+    fn carrying(text: &str, attachments: Vec<Attachment>) -> Block {
+        Block::User {
+            text: text.to_owned(),
+            ran: true,
+            files: Vec::new(),
+            attachments,
+        }
+    }
+
+    fn file(kind: AttachmentKind, name: Option<&str>) -> Attachment {
+        Attachment {
+            kind,
+            name: name.map(str::to_owned),
+        }
+    }
+
+    /// The rows a block draws at `width`, with the padding that fills them dropped.
+    fn rows_of(block: &Block, width: usize) -> Vec<String> {
+        let mut lines = Vec::new();
+        block_lines(&mut lines, block, width, ink(), level(), 8, false);
+        lines
+            .iter()
+            .map(|line| line.to_string().trim_end().to_owned())
+            .collect()
+    }
+
+    /// Each file is one dim row under the words it was sent with, in the order it
+    /// was sent, named by its kind and its file name; an image with no name is
+    /// only its kind. The rows sit in the body's column and off the band, because
+    /// the band is the turn's own words and nothing else.
+    #[test]
+    fn a_turn_names_each_file_it_carried_on_a_dim_row_under_its_words() {
+        let block = carrying(
+            "look at these",
+            vec![
+                file(AttachmentKind::Image, Some("shot.png")),
+                file(AttachmentKind::Pdf, Some("spec.pdf")),
+                file(AttachmentKind::Image, None),
+                file(AttachmentKind::Document, Some("notes.txt")),
+            ],
+        );
+        assert_eq!(
+            rows_of(&block, 80),
+            [
+                " ◆ look at these",
+                "   Image · shot.png",
+                "   PDF · spec.pdf",
+                "   Image",
+                "   Document · notes.txt",
+            ]
+        );
+
+        let mut lines = Vec::new();
+        block_lines(&mut lines, &block, 80, ink(), level(), 8, false);
+        assert_eq!(lines[0].style, ink().band, "the words keep the band");
+        for line in &lines[1..] {
+            assert_eq!(line.style, Style::default(), "a file is not on the band");
+            let named: Vec<&Span> = line
+                .spans
+                .iter()
+                .filter(|span| !span.content.trim().is_empty())
+                .collect();
+            assert!(
+                !named.is_empty() && named.iter().all(|span| span.style == ink().dim),
+                "a file is metadata, in the dim tone: {line:?}"
+            );
+        }
+    }
+
+    /// A row is clipped, never wrapped, so a name too long for the terminal gives
+    /// up its end and the turn stays one band row and one row per file, in every
+    /// width, counted in display cells.
+    #[test]
+    fn a_file_name_longer_than_the_row_is_clipped_rather_than_wrapped() {
+        let long = format!("{}.png", "a-very-long-file-name-".repeat(10));
+        let wide = format!("{}.png", "ファイル名".repeat(10));
+        for width in [80, 24, 12] {
+            for name in [&long, &wide] {
+                let block = carrying(
+                    "look",
+                    vec![
+                        file(AttachmentKind::Image, Some(name)),
+                        file(AttachmentKind::Pdf, Some("short.pdf")),
+                    ],
+                );
+                let mut lines = Vec::new();
+                block_lines(&mut lines, &block, width, ink(), level(), 8, false);
+                assert_eq!(lines.len(), 3, "{width}: one row per file, none wrapped");
+                assert_eq!(
+                    cells(&lines[0].to_string()),
+                    width,
+                    "{width}: the band is as wide as it was"
+                );
+                let row = lines[1].to_string();
+                assert!(cells(&row) <= width, "{width}: {row:?} overruns");
+                assert!(row.ends_with('…'), "{width}: {row:?} says it was cut");
+                assert!(row.starts_with("   Image"), "{width}: {row:?}");
+            }
+        }
+        let rows = rows_of(
+            &carrying("x", vec![file(AttachmentKind::Pdf, Some("a.pdf"))]),
+            6,
+        );
+        assert_eq!(
+            rows[1], "   PD…",
+            "a row with room for its kind only is cut there"
+        );
+    }
+
+    /// A name comes out of a log and can hold anything. What reaches the terminal
+    /// is what `plain` leaves of it: no escape, no control character, no line
+    /// break. A name with nothing printable in it is a file with no name.
+    #[test]
+    fn a_control_character_in_a_file_name_never_reaches_the_row() {
+        let hostile = "sh\u{1b}[31mot\u{7}\u{8}.png\r\n\u{1b}]0;owned\u{7}";
+        let block = carrying(
+            "look",
+            vec![
+                file(AttachmentKind::Image, Some(hostile)),
+                file(AttachmentKind::Pdf, Some("\u{1b}[0m\u{7}\t\n")),
+            ],
+        );
+        let rows = rows_of(&block, 80);
+        assert_eq!(rows[1], "   Image · shot.png");
+        assert_eq!(rows[2], "   PDF", "nothing printable is no name");
+        assert!(
+            rows.iter()
+                .flat_map(|row| row.chars())
+                .all(|ch| !ch.is_control()),
+            "{rows:?}"
+        );
+    }
+
+    /// A message of files alone still draws its turn: the mark, then the files. The
+    /// mark is never a row with nothing under it.
+    #[test]
+    fn a_turn_of_files_alone_draws_its_mark_over_them() {
+        let block = carrying(
+            "",
+            vec![
+                file(AttachmentKind::Image, Some("shot.png")),
+                file(AttachmentKind::Pdf, Some("spec.pdf")),
+            ],
+        );
+        assert_eq!(
+            rows_of(&block, 80),
+            [" ◆", "   Image · shot.png", "   PDF · spec.pdf"]
+        );
+
+        let frame = probe_at(&view(&[block], &Status::Idle), 80, 16);
+        let at = (0..16)
+            .find(|&y| frame.row(y).trim_end() == " ◆")
+            .expect("the mark is drawn");
+        assert_eq!(frame.row(at + 1).trim_end(), "   Image · shot.png");
+        assert_eq!(frame.row(at + 2).trim_end(), "   PDF · spec.pdf");
+        assert_eq!(frame.hue(1, at), hue(Role::User), "the mark is still green");
+        assert_eq!(
+            frame.hue(3, at + 1),
+            hue(Role::Dim),
+            "the file is dim, not alert and not prose"
+        );
+    }
+
+    /// A turn that carried nothing draws what it drew before attachments: one
+    /// band row per line of words, and no row under them.
+    #[test]
+    fn a_turn_with_no_files_draws_only_its_words() {
+        let rows = rows_of(&turn("hello"), 80);
+        assert_eq!(rows, [" ◆ hello"]);
+        let mut lines = Vec::new();
+        block_lines(&mut lines, &turn("hello"), 80, ink(), level(), 8, false);
+        assert_eq!(cells(&lines[0].to_string()), 80, "the band is the width");
+        assert_eq!(lines[0].style, ink().band);
+    }
+
     #[test]
     fn a_caret_at_the_end_of_a_full_row_points_at_the_row_below() {
         // The ninth character does not fit eight cells, so it is drawn on the
@@ -5470,6 +5689,7 @@ mod tests {
             text: "run the tests".to_owned(),
             ran: false,
             files: Vec::new(),
+            attachments: Vec::new(),
         }];
         let frame = probe_at(&view(&failed, &Status::Idle), 80, 16);
         let (x, y) = (0..16)
@@ -6510,26 +6730,27 @@ mod tests {
             text: "explain the entrypoint".to_owned(),
             ran: true,
             files: vec![
-                crate::mention::Attached {
+                crate::mention::Mentioned {
                     path: "src/main.rs".to_owned(),
                     lines: 120,
                 },
-                crate::mention::Attached {
+                crate::mention::Mentioned {
                     path: "notes.txt".to_owned(),
                     lines: 1,
                 },
-                crate::mention::Attached {
+                crate::mention::Mentioned {
                     path: "a/very/deep/directory/tree/that/goes/on/and/on/file.rs".to_owned(),
                     lines: 7,
                 },
             ],
+            attachments: Vec::new(),
         }];
         let drawn = drawn_at(&view(&blocks, &Status::Idle), 48, 14);
         assert!(drawn.contains("◆ explain the entrypoint"), "{drawn}");
-        assert!(drawn.contains("Attached src/main.rs, 120 lines"), "{drawn}");
-        assert!(drawn.contains("Attached notes.txt, 1 line\n"), "{drawn}");
+        assert!(drawn.contains("File · src/main.rs, 120 lines"), "{drawn}");
+        assert!(drawn.contains("File · notes.txt, 1 line\n"), "{drawn}");
         assert!(
-            drawn.contains("Attached a/very/deep/d…nd/on/file.rs, 7 lines"),
+            drawn.contains("File · a/very/deep/di…and/on/file.rs, 7 lines"),
             "{drawn}"
         );
         insta::assert_snapshot!(drawn);

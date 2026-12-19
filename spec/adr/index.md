@@ -12,13 +12,13 @@ deliverable, it cites the `F` ID instead of a milestone.
 |---|---|---|---|
 | 0001 | [Single bash tool with progressive command disclosure](0001-single-bash-tool-progressive-disclosure.md) | Proposed | 2026-12-08 |
 | 0002 | [Compile-time Rust plugins now, JSON-RPC subprocess plugins later](0002-compile-time-plugins-then-jsonrpc.md) | Proposed | 2026-12-08 |
-| 0003 | [Fixed agent loop with hooks and a drivable session API](0003-fixed-loop-drivable-sessions.md) | Proposed, amended by 0027 | 2026-12-08 |
+| 0003 | [Fixed agent loop with hooks and a drivable session API](0003-fixed-loop-drivable-sessions.md) | Proposed, amended by 0028 | 2026-12-08 |
 | 0004 | [OpenAI-compatible Chat Completions is the only provider in core](0004-chat-completions-only-core.md) | Proposed | 2026-12-08 |
 | 0005 | [One process per session, no daemon](0005-process-per-session.md) | Proposed | 2026-12-08 |
 | 0006 | [FSL-1.1-MIT for the core, MIT for the plugin SDK and protocol](0006-licensing.md) | Superseded by 0010 | 2026-12-08 |
 | 0007 | [Sandboxing is a pluggable executor; OS-native by default, Docker optional](0007-sandbox-as-pluggable-executor.md) | Proposed, amended by 0018 | 2026-12-08 |
-| 0008 | [Reconcile a command that outlives a killed Servo](0008-reconcile-an-orphaned-command.md) | Proposed | 2026-12-09 |
-| 0009 | [Record a reaped command in the log, and say so in the interrupted result](0009-record-a-reaped-command-in-the-log.md) | Proposed | 2026-12-09 |
+| 0008 | [Reconcile a command that outlives a killed Servo](0008-reconcile-an-orphaned-command.md) | Proposed, amended by 0027 | 2026-12-09 |
+| 0009 | [Record a reaped command in the log, and say so in the interrupted result](0009-record-a-reaped-command-in-the-log.md) | Proposed, amended by 0027 | 2026-12-09 |
 | 0010 | [Publish under the servo-agent prefix, with the SDK as one MIT crate](0010-publishable-crates.md) | Proposed, amended by 0013 | 2026-12-13 |
 | 0011 | [JSONC config with model roles, top-level plugin entries, and project trust boundaries](0011-config-shape-and-trust.md) | Proposed, amended by 0015, 0017, 0021, 0023, 0025 | 2026-12-13 |
 | 0012 | [Publish crates from a GitHub Release with crates.io Trusted Publishing](0012-publish-releases-with-oidc.md) | Superseded by 0014 | 2026-12-14 |
@@ -27,7 +27,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0015 | [macOS containment uses the macos executor, narrowable project policy, and a loopback egress broker](0015-macos-containment-policy-and-egress.md) | Proposed, amended by 0025 | 2026-12-14 |
 | 0016 | [Publish the sandbox plugin as the sixth crate](0016-publish-the-sandbox-plugin.md) | Proposed, amended by 0020, 0024, 0026 | 2026-12-17 |
 | 0017 | [Project trust is a versioned user store keyed by canonical project root](0017-project-trust-store.md) | Proposed, amends 0011 | 2026-12-17 |
-| 0018 | [The executor detects denials, and the core tool path asks and reruns](0018-sandbox-escalation-in-the-tool-path.md) | Proposed, amends 0007, 0015, amended by 0027 | 2026-12-17 |
+| 0018 | [The executor detects denials, and the core tool path asks and reruns](0018-sandbox-escalation-in-the-tool-path.md) | Proposed, amends 0007, 0015, amended by 0028 | 2026-12-17 |
 | 0019 | [Model-managed context is committed edits applied by an SDK policy, selected by manifest priority](0019-model-managed-context-by-edits-and-priority-selection.md) | Proposed | 2026-12-17 |
 | 0020 | [Publish the context and compaction plugins](0020-publish-the-context-and-compaction-plugins.md) | Proposed, amends 0013, amended by 0026 | 2026-12-17 |
 | 0021 | [Config keys and plugin ids use underscores](0021-underscore-config-keys-and-plugin-ids.md) | Proposed, amends 0011 | 2026-12-17 |
@@ -36,4 +36,5 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0024 | [Publish the skills plugin as the tenth crate, and give plugins the workspace](0024-publish-the-skills-plugin.md) | Proposed, amends 0013, 0014, 0016, amended by 0026 | 2026-12-17 |
 | 0025 | [MCP through rmcp, with host-run servers and configuration as the trust boundary](0025-mcp-client.md) | Proposed, amends 0011, 0015 | 2026-12-17 |
 | 0026 | [Publish the MCP plugin as the eleventh crate](0026-publish-the-mcp-plugin.md) | Proposed, amends 0013, 0016, 0020, 0022, 0024 | 2026-12-17 |
-| 0027 | [A person's shell command is a session call with its own events, folded to a user message](0027-person-run-shell-commands.md) | Proposed, amends 0003, 0018 | 2026-12-18 |
+| 0027 | [Resuming a session settles the work its descendants left running](0027-settle-descendants-on-resume.md) | Proposed, amends 0008, 0009 | 2026-12-18 |
+| 0028 | [A person's shell command is a session call with its own events, folded to a user message](0028-person-run-shell-commands.md) | Proposed, amends 0003, 0018 | 2026-12-18 |

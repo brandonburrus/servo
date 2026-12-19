@@ -10,11 +10,12 @@ order: 50
 ```text
 /plugin
 /plugin ls
+/plugin list
 /plugin enable <name>
 /plugin disable <name>
 ```
 
-With no argument or `ls`, it prints a table of installed plugins with their state,
+With no argument, `ls`, or `list`, it prints a table of installed plugins with their state,
 every contribution kind, and when a change would apply. `enable` and `disable`
 update `<name>.disabled` in user config with the same surgical JSONC writer,
 candidate validation, and refusals as the CLI. The running session supplies the

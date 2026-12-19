@@ -1535,7 +1535,7 @@ mod tests {
         let text = |event: &Event| match &event.payload {
             EventPayload::UserMessage { content, .. } => match &content[0] {
                 ContentPart::Text { text } => Some(text.clone()),
-                ContentPart::Image { .. } => None,
+                _ => None,
             },
             EventPayload::ModelResponse { text, .. } => Some(text.clone()),
             _ => None,

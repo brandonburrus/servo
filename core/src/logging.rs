@@ -571,7 +571,7 @@ impl LocalLogHandle {
                         .iter()
                         .filter_map(|part| match part {
                             ContentPart::Text { text } => Some(text.as_str()),
-                            ContentPart::Image { .. } => None,
+                            _ => None,
                         })
                         .collect();
                     fields = fields.string("content", &text.join("\n"));
@@ -931,14 +931,18 @@ impl LocalLogHandle {
                 pid,
                 outcome,
                 reason,
+                session_id,
             } => {
                 let (level, outcome) = match outcome {
                     ReapOutcome::Stopped => (LogLevel::Debug, "stopped"),
                     ReapOutcome::Unverified => (LogLevel::Warn, "unverified"),
                 };
+                // Not `session_id`: that key on every line is the session that
+                // wrote it, and a field of the same name would stand in for it.
                 let mut fields = fields()
                     .int("pid", i64::from(*pid))
-                    .string("outcome", outcome);
+                    .string("outcome", outcome)
+                    .opt_string("descendant_id", session_id.as_ref().map(SessionId::as_str));
                 if self.include_content {
                     fields = fields.opt_string("reason", reason.as_deref());
                 }
@@ -1273,6 +1277,7 @@ mod tests {
             pid: 42,
             outcome: ReapOutcome::Stopped,
             reason: None,
+            session_id: None,
         }
     }
 
@@ -1468,6 +1473,39 @@ mod tests {
 
     fn lines(dir: &tempfile::TempDir) -> Vec<String> {
         read_log(dir).lines().map(str::to_owned).collect()
+    }
+
+    /// A resumed session settling a descendant's group names the descendant in its
+    /// own log line, under a key of its own: `session_id` on every line is the
+    /// session that wrote it, and a second one would hide or repeat that.
+    #[test]
+    fn a_descendants_reaped_command_names_the_descendant_beside_the_writer() {
+        let (dir, _clock, _log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
+        handle.observe(
+            &session(),
+            &EventPayload::CommandReaped {
+                pid: 42,
+                outcome: ReapOutcome::Stopped,
+                reason: None,
+                session_id: Some(SessionId::from("ses_child")),
+            },
+        );
+        let text = read_log(&dir);
+        assert!(text.contains("command.reaped"), "{text}");
+        assert!(text.contains("descendant_id=\"ses_child\""), "{text}");
+        assert_eq!(text.matches("session_id=").count(), 1, "{text}");
+        assert!(text.contains("session_id=\"ses_test\""), "{text}");
+    }
+
+    /// The session's own command logs as it did before the record could name a
+    /// session: no attribute for a descendant that is not there.
+    #[test]
+    fn a_sessions_own_reaped_command_logs_no_descendant() {
+        let (dir, _clock, _log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
+        handle.observe(&session(), &stopped_reap());
+        let text = read_log(&dir);
+        assert!(text.contains("command.reaped"), "{text}");
+        assert!(!text.contains("descendant_id"), "{text}");
     }
 
     #[test]

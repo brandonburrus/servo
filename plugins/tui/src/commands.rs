@@ -621,7 +621,7 @@ impl SlashCommand for Permissions {
     }
 
     fn details(&self) -> &str {
-        "Reports who is asked when the sandbox refuses a command, the headless policy, and every rerun this session was allowed with what it could reach. Each grant covered one run. It is read-only; `/permissions ls` is the same."
+        "Reports who is asked when the sandbox refuses a command, the headless policy, and every rerun this session was allowed with what it could reach. Each grant covered one run. It is read-only; with `ls` or `list` it reports the same."
     }
 
     async fn run(
@@ -630,8 +630,8 @@ impl SlashCommand for Permissions {
         services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        if !matches!(args.trim(), "" | "ls") {
-            services.print("`/permissions` takes nothing, or `ls`. It changes nothing.");
+        if !matches!(args.trim(), "" | "ls" | "list") {
+            services.print("`/permissions` takes nothing, `ls`, or `list`. It changes nothing.");
             return Ok(());
         }
         let Some(report) = session.approval_report() else {
@@ -1247,7 +1247,7 @@ impl SlashCommand for Plugin {
     }
 
     fn details(&self) -> &str {
-        "With no argument or `ls` it lists every installed plugin with its state and \
+        "With no argument, `ls`, or `list` it lists every installed plugin with its state and \
          every contribution kind. `enable` and `disable` write the user config for the \
          named plugin and report its rebuilt contributions. A required plugin, the \
          active frontend plugin, or a plugin providing the selected provider, executor, \
@@ -1265,7 +1265,7 @@ impl SlashCommand for Plugin {
         let words: Vec<&str> = args.split_whitespace().collect();
         let manager = services.manager();
         match words.as_slice() {
-            [] | ["ls"] => {
+            [] | ["ls" | "list"] => {
                 let rows = manager.plugins()?;
                 services.print(&plugins_markdown(&rows));
                 Ok(())
@@ -1281,7 +1281,7 @@ impl SlashCommand for Plugin {
                 Ok(())
             }
             _ => Err(Error::Invalid(
-                "usage: `/plugin`, `/plugin ls`, `/plugin enable <name>`, or \
+                "usage: `/plugin`, `/plugin ls` (or `list`), `/plugin enable <name>`, or \
                  `/plugin disable <name>`"
                     .to_owned(),
             )),
@@ -2786,10 +2786,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn permissions_takes_only_ls_and_says_when_there_is_no_policy() {
+    async fn permissions_takes_only_ls_or_list_and_says_when_there_is_no_policy() {
         let commands = builtins();
         let command = named(&commands, "permissions").expect("`/permissions` is a command");
-        for (args, expected) in [("grant", "takes nothing"), ("ls", "no approval policy")] {
+        for (args, expected) in [
+            ("grant", "takes nothing, `ls`, or `list`"),
+            ("ls", "no approval policy"),
+            ("list", "no approval policy"),
+        ] {
             let surface = Said::new();
             command
                 .run(args, &surface, Fake::ready())
@@ -4732,6 +4736,46 @@ mod tests {
         assert!(surface.said().is_empty(), "{:?}", surface.said());
     }
 
+    /// F105/S377: `list` is `ls` spelled the other way, so it prints the same table.
+    #[tokio::test]
+    async fn plugin_list_prints_what_plugin_ls_prints() {
+        let manager = Arc::new(PluginManager {
+            rows: vec![plugin_row(
+                "alpha",
+                true,
+                PluginContributionsListing::default(),
+            )],
+        });
+        let commands = builtins();
+        let plugin = named(&commands, "plugin").expect("`/plugin` is a command");
+        let mut said = Vec::new();
+        for args in ["", "ls", "list"] {
+            let surface = Said::over(manager.clone());
+            plugin
+                .run(args, &surface, Fake::ready())
+                .await
+                .expect("the listing runs");
+            said.push(surface.said());
+        }
+        assert!(said[0][0].contains("`alpha` 1.2.3 | enabled |"), "{said:?}");
+        assert_eq!(said[1], said[0], "`ls` is the bare command");
+        assert_eq!(said[2], said[0], "`list` is `ls`");
+    }
+
+    /// The alias is listed where `/help <name>` explains the command, not only
+    /// accepted: a spelling nobody can find is a hidden one.
+    #[test]
+    fn help_names_list_on_each_command_that_lists() {
+        let docs = crate::surface::listed(&builtins());
+        for name in ["plugin", "permissions", "config"] {
+            assert!(
+                explained(&docs, name).contains("`list`"),
+                "`/help {name}` names `list`: {}",
+                explained(&docs, name)
+            );
+        }
+    }
+
     #[tokio::test]
     async fn plugin_refuses_bad_usage_and_an_unknown_plugin() {
         let surface = Said::over(Arc::new(PluginManager { rows: Vec::new() }));
@@ -4742,6 +4786,7 @@ mod tests {
             .await
             .expect_err("bad usage");
         assert!(error.to_string().contains("usage: `/plugin`"), "{error}");
+        assert!(error.to_string().contains("(or `list`)"), "{error}");
         let error = plugin
             .run("enable missing", &surface, Fake::ready())
             .await

@@ -1,0 +1,81 @@
+# A servo killed inside `delegate` leaves two things running that its own log
+# knows nothing about: the shim that was waiting on the child, and the child's own
+# command, which is recorded only in the child's session. Resuming the parent has
+# to stop that command too, say so in the parent's log and in the result of the
+# call that was waiting, and close the child's turn, which a kill left open.
+#
+# The harness kills only the servo process, so the child's loop and the parent's
+# shim are orphaned exactly as a `kill -9` leaves them. The kill lands after the
+# child's request, so the child's command is already running. The resume names no
+# id: the child holds the newest log, and the parent is still the one resumed.
+reply:
+  - assert:
+      messages: 2
+      tools: true
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "delegate keep writing"
+          description: "Ask a child session"
+  # The child's first turn: a command that never ends on its own.
+  - assert:
+      tools: true
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "while :; do echo beat >> beats.txt; sleep 0.1; done"
+          description: "Keep writing"
+  # The parent, resumed. The result of the call that was waiting on the child says
+  # which session it was, and what became of it.
+  - assert:
+      last_tool_result: "(?s)waiting on session \\S+\\. Its work was still running at the resume and was stopped"
+    text: "the parent carried on"
+actions:
+  - bin: servo-fixture
+    run: ["run", "--json", "delegate the work"]
+    wait_ms: 15000
+    signals:
+      # Counted from the child's request, so the kill cannot land before the child's
+      # command exists to be orphaned.
+      - after: request
+        requests: 2
+        after_ms: 800
+        signal: kill
+  - bin: servo-fixture
+    run: ["run", "-r", "--json", "carry on"]
+    wait_ms: 15000
+  # The child, listed: its turn was closed, so it no longer reads as active.
+  - bin: servo-fixture
+    run: ["session", "ls", "--json", "--all"]
+expect:
+  requests: 3
+  # Nothing is still appending once every process has exited: the child's loop was
+  # stopped by the resume of its parent.
+  quiet: beats.txt
+  processes:
+    - exit: 137
+      stdout_contains:
+        - '"type":"command.invoked"'
+        - '"type":"child.spawned"'
+    - exit: 0
+      stdout_contains:
+        - '"type":"session.resumed"'
+        - '"type":"command.reaped"'
+        # The group is named against the child that left it.
+        - '"session_id":"{child}"'
+        # The result of the call that was waiting names the same child.
+        - "waiting on session {child}. Its work was still running at the resume and was stopped"
+        - "the parent carried on"
+      stderr_contains:
+        - "a command left by session {child} was still running (pid "
+        - "and was stopped"
+    - exit: 0
+      stdout_contains:
+        - '"depth":1,"status":"interrupted"'
+  events:
+    - type: session.created
+    - type: command.invoked
+    - type: session.resumed
+    - type: command.reaped
+    - type: turn.finished
+      reason: completed

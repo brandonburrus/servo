@@ -8,7 +8,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use servo_agent_sdk::{BlobRef, Event, EventPayload, Sha256Hex, TurnReason};
+use servo_agent_sdk::{BlobRef, ContentPart, Event, EventPayload, Sha256Hex, TurnReason};
 
 /// Why a session cannot be forked where it was asked to be.
 #[derive(Debug)]
@@ -192,10 +192,19 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
             ..
         } => messages_blob.iter().chain(tools_blob).collect(),
         EventPayload::ModelResponse { raw_blob, .. } => vec![raw_blob],
+        // The files a person attached, which the message cites and nothing else
+        // holds. Only these: a file a hook adds to a request lives in that
+        // request's `messages_blob`, which is copied but not opened.
+        EventPayload::UserMessage { content, .. } => content
+            .iter()
+            .filter_map(|part| match part {
+                ContentPart::Image { blob, .. } | ContentPart::Document { blob, .. } => Some(blob),
+                _ => None,
+            })
+            .collect(),
         EventPayload::ModelChanged { .. }
         | EventPayload::ReasoningChanged { .. }
         | EventPayload::SessionRenamed { .. }
-        | EventPayload::UserMessage { .. }
         | EventPayload::TurnStarted { .. }
         | EventPayload::ModelDelta { .. }
         | EventPayload::ModelRetry { .. }
@@ -223,7 +232,7 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
 
 #[cfg(test)]
 mod tests {
-    use servo_agent_sdk::{ContentPart, MsgId, TurnId};
+    use servo_agent_sdk::{MsgId, TurnId};
 
     use super::*;
 
@@ -451,5 +460,48 @@ mod tests {
         .expect("a resume");
         assert_eq!(cited_blobs(&resumed), vec![&blob("prompt")]);
         assert!(cited_blobs(&log("u")[0].payload).is_empty());
+    }
+
+    fn blob(name: &str) -> BlobRef {
+        BlobRef::new(format!("sha256:{name}"))
+    }
+
+    fn user(content: Vec<ContentPart>) -> EventPayload {
+        EventPayload::UserMessage {
+            msg_id: MsgId::from("msg_1"),
+            content,
+            steered: false,
+        }
+    }
+
+    /// The files a person attached are cited by the message and nowhere else, so
+    /// a fork that did not copy them would hold a record it cannot read.
+    #[test]
+    fn a_user_message_cites_every_file_attached_to_it_in_order() {
+        let message = user(vec![
+            ContentPart::Image {
+                media_type: "image/png".to_owned(),
+                blob: blob("img"),
+                name: Some("shot.png".to_owned()),
+            },
+            ContentPart::Document {
+                media_type: "application/pdf".to_owned(),
+                blob: blob("pdf"),
+                name: "spec.pdf".to_owned(),
+            },
+            ContentPart::Text {
+                text: "look".to_owned(),
+            },
+        ]);
+        assert_eq!(cited_blobs(&message), vec![&blob("img"), &blob("pdf")]);
+    }
+
+    #[test]
+    fn a_user_message_of_text_alone_cites_nothing() {
+        let message = user(vec![ContentPart::Text {
+            text: "hi".to_owned(),
+        }]);
+        assert!(cited_blobs(&message).is_empty());
+        assert!(cited_blobs(&user(Vec::new())).is_empty());
     }
 }

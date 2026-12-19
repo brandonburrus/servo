@@ -1,0 +1,93 @@
+---
+title: Interactive Sessions
+description: "Start Servo in a project folder and learn how interactive sessions run in the terminal."
+order: 30
+---
+
+With a provider configured, you can start an interactive Servo session in your terminal.
+Run `servo` in a project folder to open the interactive terminal interface, then start a task when you're ready.
+
+## Start a session
+
+```sh
+cd path/to/your/project
+servo
+```
+
+Type a task and press `Enter`. A good first prompt asks for a read-only overview of the project folder, such as where the tests live.
+
+As Servo works, completed commands and their output appear in the transcript according to your `tui.bash_verbosity` setting, and `tui.transcript_verbosity` controls whether consecutive thoughts and working commands fold into one summary row (the default `condensed`) or each draw as a block (`full`). The current action stays visible, and the model's reply streams in until the turn finishes.
+
+<TuiMock
+  cwd="~/projects/todo-api"
+  branch="main"
+  usage="2.4k in · 340 out"
+  prompt="Add a test for whitespace-only titles."
+  model="openai/gpt-6.2-sol"
+  label="A completed Servo turn with two commands, a reply, and a typed follow-up"
+  caption="A finished turn shows each command above the reply. Enter sends the follow-up still in the prompt."
+>
+  <TuiTurn>
+    Find where todo titles are validated, then run the todo tests.
+  </TuiTurn>
+  <TuiCommand
+    description="Search for title validation and tests"
+    command='rg -n "validateTitle" src tests'
+    result="38ms"
+  />
+  <TuiCommand
+    description="Run the todo test suite"
+    command="npm test -- todo"
+    result="0.9s"
+  />
+  <TuiReply>
+    Title validation lives in `src/todos.ts`, and `tests/todo.test.ts` covers it. The todo suite passes with 12 tests, including empty titles.
+  </TuiReply>
+</TuiMock>
+
+## While a turn runs
+
+You can keep typing while a turn runs. Pressing `Enter` steers your message into the running turn instead of interrupting it: the message waits under `Steering Messages` above the input, and the model reads it at the turn's next step, after the command or reply in progress. In a terminal that reports held modifier keys (kitty, WezTerm, Ghostty and recent iTerm2), the send arrow says `Steer`, and turns to `Queue` in orange while you hold `Ctrl` or `Option`; other terminals show a plain arrow. Press `Ctrl+Enter` (or `Alt+Enter`, `Option+Enter` on macOS, in a terminal that cannot send `Ctrl+Enter`) to queue the message instead, under `Queued Messages`, where it waits until the turn ends and then runs as a turn of its own. Set `tui.submit_while_running` to `"queue"` to swap the two keys.
+
+While the transcript follows the newest output, a streaming block that grows lifts the transcript and leaves the rows above it in place when it folds, so the screen does not bounce. Scroll up to freeze earlier output; scrolling back to the bottom or pressing `Ctrl+End` follows the newest output again.
+
+Press `Esc` or `Ctrl+C` to interrupt the running turn. The [keybinds reference](/reference/keybinds/) lists every terminal shortcut.
+
+Lines that start with `/` control the terminal interface itself instead of reaching the model. Use `/help` to list commands, `/new` or `/resume` to change sessions, `/model` to switch models between turns, and `/effort` to set the reasoning effort. `/sandbox` shows what confines the session's commands, and `/permissions` shows what has been granted beyond that. The [slash commands reference](/reference/slash-commands/) covers every built-in command and how each one behaves.
+
+## Approve a refused command
+
+When a command fails because the sandbox refused something, a question replaces
+the prompt and lists what was refused. `Deny` is selected. Move with the arrow
+keys and choose with `Enter`: allow the named access for one more run, run the
+command once without the sandbox, or deny it. Letters and `Space` do nothing,
+and `Enter` is ignored for the first half second, so typing cannot approve
+anything by accident. The whole command runs again. `Esc` denies, and `Ctrl+C`
+interrupts the turn. See
+[Sandboxing](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command).
+
+## Resume a session
+
+Servo automatically saves session data to local disk. Exit a session with `/quit` or with `Ctrl+C`.
+
+To return to a session from the same directory, run:
+
+```sh
+servo session resume
+```
+
+Without an ID, this opens the most recent session in the current directory. Run `servo session ls` to list the session IDs and titles in that directory.
+
+## Fork a session
+
+To try a different direction without losing the conversation you have, type `/fork` in the terminal interface. Servo copies the session up to the latest finished turn, opens the copy, and switches to it. `/fork 2` ends the copy at the second turn instead. The original is not changed, and `/resume` with its ID switches back.
+
+A fork is listed in `servo session ls` and the `/resume` picker with `(forked)` after its title, and it resumes like any other session. See [/fork](/reference/slash-commands/fork/) for when it is refused, or [Forking a session](/docs/concepts/sessions/#forking-a-session) for forking from the command line.
+
+## Name a session
+
+A new session is titled from its first message by your `summarizer` model (the default model when none is set), so `servo session ls` shows a few words rather than the whole line. To choose the title yourself, type `/rename <name>`, for example `/rename parser rewrite`. The name replaces the first message in `servo session ls` and the `/resume` picker, and it works while a turn is running. See [/rename](/reference/slash-commands/rename/).
+
+## Next
+
+Read [Sessions](/docs/concepts/sessions/) to learn what Servo keeps between turns, or [Sandboxing](/docs/concepts/sandboxing/) to see how Servo confines the commands it runs. Use [servo run](/reference/commands/run/) for non-interactive tasks. The [servo session reference](/reference/commands/session/) covers inspection and other session commands. For terminal controls, see [Keybinds](/reference/keybinds/) and [Slash commands](/reference/slash-commands/).

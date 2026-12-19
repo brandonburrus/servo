@@ -5,9 +5,9 @@ expression: drawn
 ~/src/servo ⤷ agents/tui-visual-design
 
  ◆ explain the entrypoint
- ◌ Attached src/main.rs, 120 lines
- ◌ Attached notes.txt, 1 line
- ◌ Attached a/very/deep/d…nd/on/file.rs, 7 lines
+   File · src/main.rs, 120 lines
+   File · notes.txt, 1 line
+   File · a/very/deep/di…and/on/file.rs, 7 lines
 
 
 

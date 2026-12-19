@@ -66,7 +66,7 @@ impl Session {
             .settings
             .dispatcher
             .as_ref()
-            .map(|dispatcher| CallScope::new(Arc::clone(dispatcher), shell_id));
+            .map(|dispatcher| CallScope::new(Arc::clone(dispatcher), shell_id, cancel));
 
         let tap = ShellTap::new(&self.emitter, shell_id.clone(), self.redaction.pass());
         let call = ShellCall {

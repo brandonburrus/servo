@@ -26,6 +26,7 @@ mod style;
 mod table;
 mod telemetry;
 mod trust;
+mod verbs;
 mod version;
 
 use std::path::Path;

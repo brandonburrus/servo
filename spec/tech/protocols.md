@@ -61,7 +61,7 @@ Output travels in frames of at most 64 KiB, one per write of that size, so a com
 | `-32600` | Not a `command.invoke` this protocol defines | stderr message, exit 1 |
 | `-32001` | Bad token | stderr `servo: the session token does not match`, exit 126 |
 | `-32002` | Unknown command | stderr ``servo: `<name>` is not a command this session hosts``, exit 127 |
-| `-32003` | Command failed (plugin `Err`, or a panic) | stderr message, exit 1 |
+| `-32003` | Command failed (plugin `Err`, a panic, or the call that invoked it was interrupted) | stderr message, exit 1 |
 | `-32004` | Session closing | stderr message, exit 75 |
 
 The shim prints the server's message on one line, prefixed `servo: `, the way a command reports its own failure. Output already streamed stays streamed: a refusal is not a rollback.
@@ -95,10 +95,10 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 | `tool.output` | no | `call_id`, `data` (text chunk) |
 | `tool.vetoed` | yes | `call_id`, `plugin`, `reason` |
 | `tool.finished` | yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
-| `shell.started` | yes | `shell_id`, `command`, `timeout_s`. A command a person asked the session to run, outside any turn ([ADR-0027](../adr/0027-person-run-shell-commands.md)). `shell_id` is minted as `shell_<n>` from the counter messages and turns share. `command` is the redacted copy. |
+| `shell.started` | yes | `shell_id`, `command`, `timeout_s`. A command a person asked the session to run, outside any turn ([ADR-0028](../adr/0028-person-run-shell-commands.md)). `shell_id` is minted as `shell_<n>` from the counter messages and turns share. `command` is the redacted copy. |
 | `shell.output` | no | `shell_id`, `data` (text chunk, redacted) |
 | `shell.finished` | yes | `shell_id`, `msg_id`, `command`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary`. The `tool.finished` fields less `shell_reset` and `cwd`, plus the command and the id of the message it folds to. |
-| `command.reaped` | yes | `pid`, `outcome` (`stopped`\|`unverified`), `reason?` (present only when unverified). A command a killed Servo left running, recorded when a resume reconciles it ([ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md)). |
+| `command.reaped` | yes | `pid`, `outcome` (`stopped`\|`unverified`), `reason?` (present only when unverified), `session_id?` (present only when the group belonged to a descendant session that the resumed session settled, at any depth; the descendant's own log records its own groups without it, so absent means the command was the session's own, and a log written before the field reads the same). A command a killed Servo left running, recorded when a resume reconciles it ([ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md), [ADR-0027](../adr/0027-settle-descendants-on-resume.md)). |
 | `command.invoked` | yes | `call_id?`, `invocation_id`, `name`, `argv` |
 | `command.finished` | yes | `invocation_id`, `exit_code`, `duration_ms` |
 | `turn.finished` | yes | `turn_id`, `reason` (`completed`\|`interrupted`\|`error`\|`stopped`), `stopped_by?` {`plugin`, `reason`} |
@@ -116,8 +116,15 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 
 `shell.started`, `shell.output`, and `shell.finished` are one command a person ran, which has no `call_id` because the model did not call it. The start and the end are committed and the output is broadcast only; a command that ended has exactly one `shell.finished`, and a resume writes the one a dead process owed it. A `command.invoked` from inside the command carries its `shell_id` as `call_id`. The three types are new in the log format, so a log holding them cannot be opened by an older build, which reads a line it does not know as a corrupt log.
 
-`ContentPart` is `{"type":"text","text":…}`. The image form
-`{"type":"image","media_type":…,"blob":…}` is reserved for planned image input.
+`ContentPart` is `{"type":"text","text":…}`, or an attachment that names a blob in
+the session's store instead of carrying bytes: `{"type":"image","media_type":…,"blob":…,"name"?:…}`
+for an image and `{"type":"document","media_type":…,"blob":…,"name":…}` for a PDF.
+`blob` is a `sha256:` reference and `name` is the file name the person gave; an image
+logged before attachments shipped has no `name` and reads and writes as it did. The enum
+is non-exhaustive in the SDK, so a provider plugin's wildcard arm is where it reports a
+part its dialect cannot send. The bytes behind a reference ride beside the messages in
+`ModelRequest.media`, which is never serialized: a hook, the log, and a stored
+`messages_blob` see references only ([providers](providers.md)).
 
 A `model.delta` carries exactly one kind — `text`, `reasoning`, or
 `tool_call_delta` — so a reader never guesses whether a fragment is a thought or
@@ -151,8 +158,8 @@ The default view (`core.identity` policy) builds the request messages in log ord
 | `user.message` | `{role:"user", content}`. A steered message folds exactly like the one that opened its turn: where it sits in the log is where the model reads it, so a resume rebuilds the conversation the live turn saw. |
 | `model.response` | `{role:"assistant", content: text, reasoning?, tool_calls}`. Reasoning is carried only when the reply had some, so a resume draws the thought the live turn drew and the next request can echo it back. Tool calls are dropped when `interrupted` and the call never got a `tool.started`, in which case the synthesized result covers it. |
 | `tool.finished` / `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`. A vetoed call's content is `denied by <plugin>: <reason>`. |
-| `tool.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running when a `command.reaped` record says it was still there. |
-| `shell.finished` | One `{role:"user"}` message at the log position of the event, with the event's `msg_id`: `<shell command="…">`, a newline, what a `tool.finished` of the same outcome folds to (the result header and `output_inline`), a newline, `</shell>`. The command is an attribute with `&`, `"`, `<`, `>`, and line breaks escaped (`&amp;`, `&quot;`, `&lt;`, `&gt;`, `&#10;`, `&#13;`); the result has `</shell` and `<shell`, in any letter case, turned into `<\/shell` and `<\shell` (`</SHELL` becomes `<\/SHELL`), and its trailing newlines dropped, so neither can close or reopen the block. It is a user message because a tool message is paired with the call in an assistant message that made it, and a person's command has no call ([ADR-0027](../adr/0027-person-run-shell-commands.md)). It has an id, so `context.edit` can drop or summarize it. |
+| `tool.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running when a `command.reaped` record says it was still there. When that call was hosting a command and a session below it left something behind (a running group, an open turn, or a session the resume could not settle), it names the sessions it was waiting on and says what became of their work instead. |
+| `shell.finished` | One `{role:"user"}` message at the log position of the event, with the event's `msg_id`: `<shell command="…">`, a newline, what a `tool.finished` of the same outcome folds to (the result header and `output_inline`), a newline, `</shell>`. The command is an attribute with `&`, `"`, `<`, `>`, and line breaks escaped (`&amp;`, `&quot;`, `&lt;`, `&gt;`, `&#10;`, `&#13;`); the result has `</shell` and `<shell`, in any letter case, turned into `<\/shell` and `<\shell` (`</SHELL` becomes `<\/SHELL`), and its trailing newlines dropped, so neither can close or reopen the block. It is a user message because a tool message is paired with the call in an assistant message that made it, and a person's command has no call ([ADR-0028](../adr/0028-person-run-shell-commands.md)). It has an id, so `context.edit` can drop or summarize it. |
 | `shell.started` | Nothing: only the end of a command is a message. |
 | `shell.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running, as for a `bash` call. |
 | `context.edit` | Nothing in the fold itself: the transcript stays whole and the edit is carried on `SessionSnapshot.edits`, in log order, for the context policy to apply. Live and after a resume the same log gives the same edits. |

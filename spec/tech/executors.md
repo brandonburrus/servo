@@ -76,7 +76,7 @@ pub trait ExecChild: Send {
 
 ## Person-run commands
 
-[ADR-0027](../adr/0027-person-run-shell-commands.md). A frontend asks a live session to run a command for the person with `SessionHandle::run_shell(command) -> CallId`, outside any turn: the TUI's `!command` (`S294`) is the one caller today. The call returns the command's id (`shell_<n>`) once `shell.started` is in the log and the command is about to run.
+[ADR-0028](../adr/0028-person-run-shell-commands.md). A frontend asks a live session to run a command for the person with `SessionHandle::run_shell(command) -> CallId`, outside any turn: the TUI's `!command` (`S294`) is the one caller today. The call returns the command's id (`shell_<n>`) once `shell.started` is in the log and the command is about to run.
 
 - **The same executor and the same rules as `bash`.** The command goes through the session's shell manager and so through the selected `Executor::spawn`, in the session's workspace, with the environment a `bash` call gets (the strip list, `SESSION`, `TERM=dumb`, a null stdin), the default `bash.default_timeout_s`, the process-group guard record that [ADR-0008](../adr/0008-reconcile-an-orphaned-command.md) reconciles, and the saved output: a result that left something out is written to `$SESSION/outputs/bash-<n>.txt` under the counter a `bash` call uses, so the numbering is shared and continues after a resume. A sandbox applies to it exactly as to the model's commands.
 - **`SERVO_BASH=1` stays set.** The marker means a command's output reaches the model, and this one's does, so the CLI refuses and hides the interfaces meant for a person for it as it does for the model's commands. The command is the person's, but the agent access rule is about where its output goes.

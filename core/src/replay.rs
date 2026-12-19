@@ -24,8 +24,8 @@ use std::path::PathBuf;
 
 use serde_json::Map;
 use servo_agent_sdk::{
-    BlobRef, Event, EventPayload, Message, ModelRequest, MsgId, ReqId, SessionId, Sha256Hex,
-    ToolDefinition, TurnId,
+    BlobRef, ContentPart, Event, EventPayload, Message, ModelRequest, MsgId, ReqId, SessionId,
+    Sha256Hex, ToolDefinition, TurnId,
 };
 
 use crate::fold::fold;
@@ -374,6 +374,10 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         Some(blob) => blob_json(&dir, blob, seq, "tools")?,
         None => ToolDefinition::bash(),
     };
+    // The files a person attached are cited by hash and read the same way the
+    // prompt is: a blob that is gone, or that no longer hashes to its name, is not
+    // what the model was sent. A list that left an attachment out cites none.
+    let media = attachments_of(&dir, &messages, seq)?;
     let request = ModelRequest {
         system_prompt,
         messages,
@@ -381,6 +385,7 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         params: params.clone(),
         reasoning_effort: reasoning_effort.clone(),
         cache_markers: *cache_markers,
+        media,
     };
     // The one input the recipe does not carry: the endpoint's `extra_body` is
     // merged by the encoder, and the record names the request's own `params` only.
@@ -461,6 +466,30 @@ fn blob_bytes(
         });
     }
     Ok(bytes)
+}
+
+/// The bytes behind every attachment `messages` cite, read and checked.
+fn attachments_of(
+    dir: &std::path::Path,
+    messages: &[Message],
+    seq: u64,
+) -> Result<servo_agent_sdk::Media, ReplayError> {
+    let mut media = servo_agent_sdk::Media::default();
+    for message in messages {
+        let Message::User { content } = message else {
+            continue;
+        };
+        for part in content {
+            let (ContentPart::Image { blob, .. } | ContentPart::Document { blob, .. }) = part
+            else {
+                continue;
+            };
+            if media.get(blob).is_none() {
+                media.insert(blob.clone(), blob_bytes(dir, blob, seq, "attachment")?);
+            }
+        }
+    }
+    Ok(media)
 }
 
 /// One of the lists a rewritten request is stored in: the JSON array of the
@@ -728,6 +757,21 @@ mod tests {
         /// Record one request the way the loop does: encode the request, hash the
         /// bytes, commit the recipe, and return the `seq` it landed at.
         fn record(&self, recipe: Recipe) -> u64 {
+            // The bytes a session would have held for the attachments it cites.
+            let mut media = servo_agent_sdk::Media::default();
+            for message in &recipe.messages {
+                let Message::User { content } = message else {
+                    continue;
+                };
+                for part in content {
+                    if let ContentPart::Image { blob, .. } | ContentPart::Document { blob, .. } =
+                        part
+                        && let Ok(bytes) = store::read_blob_in(&self.dir(), blob)
+                    {
+                        media.insert(blob.clone(), bytes);
+                    }
+                }
+            }
             let request = ModelRequest {
                 system_prompt: recipe.prompt.clone(),
                 messages: recipe.messages.clone(),
@@ -735,6 +779,7 @@ mod tests {
                 params: recipe.params.clone(),
                 reasoning_effort: recipe.reasoning_effort.clone(),
                 cache_markers: recipe.cache_markers,
+                media,
             };
             let wire = encoder().encode(&request).expect("the request encodes");
             let messages_blob = recipe
@@ -807,6 +852,26 @@ mod tests {
         Message::user(text)
     }
 
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+
+    /// An image whose bytes are in the session's blob directory, as a message
+    /// that cites it would find them.
+    fn stored_image(seeded: &Seeded, bytes: &[u8]) -> ContentPart {
+        let hash = seeded.put_blob(bytes);
+        ContentPart::Image {
+            media_type: "image/png".to_owned(),
+            blob: BlobRef::new(format!("sha256:{hash}")),
+            name: Some("shot.png".to_owned()),
+        }
+    }
+
+    fn with_text(mut parts: Vec<ContentPart>, text: &str) -> Vec<ContentPart> {
+        parts.push(ContentPart::Text {
+            text: text.to_owned(),
+        });
+        parts
+    }
+
     /// The commonest case: one user message, one recorded request. The bytes the
     /// replay encodes are the bytes the encoder produced, hash and length both.
     #[test]
@@ -837,6 +902,7 @@ mod tests {
                 params: Map::new(),
                 reasoning_effort: None,
                 cache_markers: false,
+                media: servo_agent_sdk::Media::default(),
             })
             .expect("encodes");
         assert_eq!(replayed.body, expected.body);
@@ -900,6 +966,7 @@ mod tests {
                 params: Map::new(),
                 reasoning_effort: None,
                 cache_markers: true,
+                media: servo_agent_sdk::Media::default(),
             })
             .expect("encodes");
         let seq = seeded.record(Recipe {
@@ -1474,24 +1541,28 @@ mod tests {
         assert!(text.contains("holds 1"), "{text}");
     }
 
-    /// The encoder can still refuse what the record describes — an image part in
-    /// a transcript this build cannot send — and that refusal names the seq rather
-    /// than passing the error off as a mismatch.
+    /// The encoder can still refuse what the record describes — a document that is
+    /// not a PDF, in a transcript this build cannot send — and that refusal names
+    /// the seq rather than passing the error off as a mismatch.
     #[test]
     fn a_request_this_build_cannot_encode_is_refused_as_such() {
         let seeded = Seeded::new();
+        let hash = seeded.put_blob(b"plain words");
         seeded.say_parts(
             "msg_1",
-            vec![ContentPart::Image {
-                media_type: "image/png".to_owned(),
-                blob: "sha256:img".to_owned(),
+            vec![ContentPart::Document {
+                media_type: "text/plain".to_owned(),
+                blob: BlobRef::new(format!("sha256:{hash}")),
+                name: "notes.txt".to_owned(),
             }],
         );
         // The record is written without encoding first: the point is what happens
         // when the rebuild cannot produce bytes at all.
         let seq = seeded.record_citing(Recipe::new(PROMPT, Vec::new(), &["msg_1"]), None, None);
 
-        let error = seeded.replay(seq).expect_err("an image is not encodable");
+        let error = seeded
+            .replay(seq)
+            .expect_err("a text document is not encodable");
         assert!(
             matches!(&error, ReplayError::Unencodable { seq: reported, .. } if *reported == seq),
             "{error:?}"
@@ -1500,6 +1571,138 @@ mod tests {
             error.to_string().contains("could not be encoded"),
             "{error}"
         );
+    }
+
+    /// The attachment is read back by hash and sent as it was, so the replay of a
+    /// request that carried one reproduces the bytes that went out.
+    #[test]
+    fn a_request_that_carried_an_image_replays_to_the_bytes_that_were_sent() {
+        let seeded = Seeded::new();
+        let content = with_text(vec![stored_image(&seeded, PNG)], "what is this?");
+        seeded.say_parts("msg_1", content.clone());
+        let seq = seeded.record(Recipe::new(
+            PROMPT,
+            vec![Message::User { content }],
+            &["msg_1"],
+        ));
+
+        let replayed = seeded.replay(seq).expect("the record replays");
+        assert!(replayed.verified());
+        let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
+        let url = body["messages"][1]["content"][0]["image_url"]["url"]
+            .as_str()
+            .expect("an image part");
+        assert!(url.starts_with("data:image/png;base64,"), "{url}");
+        assert_eq!(body["messages"][1]["content"][1]["text"], "what is this?");
+    }
+
+    #[test]
+    fn an_attachment_blob_that_is_gone_is_a_missing_blob() {
+        let seeded = Seeded::new();
+        let part = stored_image(&seeded, PNG);
+        let content = with_text(vec![part.clone()], "look");
+        seeded.say_parts("msg_1", content.clone());
+        let seq = seeded.record(Recipe::new(
+            PROMPT,
+            vec![Message::User { content }],
+            &["msg_1"],
+        ));
+        let ContentPart::Image { blob, .. } = &part else {
+            unreachable!("an image was built")
+        };
+        let name = blob.as_str().strip_prefix("sha256:").expect("an address");
+        fs::remove_file(seeded.dir().join(BLOBS_DIR).join(name)).expect("remove the attachment");
+
+        let error = seeded.replay(seq).expect_err("the bytes are gone");
+        assert!(
+            matches!(
+                &error,
+                ReplayError::MissingBlob {
+                    field: "attachment",
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn an_attachment_blob_changed_since_is_refused_not_sent() {
+        let seeded = Seeded::new();
+        let part = stored_image(&seeded, PNG);
+        let content = with_text(vec![part.clone()], "look");
+        seeded.say_parts("msg_1", content.clone());
+        let seq = seeded.record(Recipe::new(
+            PROMPT,
+            vec![Message::User { content }],
+            &["msg_1"],
+        ));
+        let ContentPart::Image { blob, .. } = &part else {
+            unreachable!("an image was built")
+        };
+        let name = blob.as_str().strip_prefix("sha256:").expect("an address");
+        fs::write(seeded.dir().join(BLOBS_DIR).join(name), b"not the picture").expect("alter it");
+
+        let error = seeded.replay(seq).expect_err("the bytes are not the image");
+        assert!(
+            matches!(
+                &error,
+                ReplayError::WrongBlob {
+                    field: "attachment",
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+    }
+
+    /// A hook that rewrote the list leaves it in a blob, attachments cited by the
+    /// same references, and the replay reads their bytes the same way.
+    #[test]
+    fn a_rewritten_list_that_cites_an_attachment_still_replays() {
+        let seeded = Seeded::new();
+        let content = with_text(vec![stored_image(&seeded, PNG)], "look");
+        seeded.say_parts("msg_1", content.clone());
+        let mut recipe = Recipe::new(PROMPT, vec![Message::User { content }], &["msg_1"]);
+        recipe.messages_blob = true;
+        let seq = seeded.record(recipe);
+
+        assert!(seeded.replay(seq).expect("the record replays").verified());
+    }
+
+    /// A request that left an attachment out cites a note in its place, so the
+    /// bytes are not needed and the log still verifies without them.
+    #[test]
+    fn a_request_that_left_an_attachment_out_replays_without_its_bytes() {
+        let seeded = Seeded::new();
+        seeded.say_parts(
+            "msg_1",
+            with_text(
+                vec![ContentPart::Image {
+                    media_type: "image/png".to_owned(),
+                    blob: BlobRef::new(format!("sha256:{}", sha256_hex(PNG))),
+                    name: Some("shot.png".to_owned()),
+                }],
+                "look",
+            ),
+        );
+        let mut recipe = Recipe::new(
+            PROMPT,
+            vec![Message::User {
+                content: with_text(
+                    vec![ContentPart::Text {
+                        text: "[image shot.png omitted: model scenario does not accept images]"
+                            .to_owned(),
+                    }],
+                    "look",
+                ),
+            }],
+            &["msg_1"],
+        );
+        recipe.messages_blob = true;
+        let seq = seeded.record(recipe);
+
+        assert!(seeded.replay(seq).expect("the record replays").verified());
     }
 
     /// The store's own failures come through as themselves: a refusal the person

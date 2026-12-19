@@ -1,0 +1,63 @@
+# `--resume` with no id continues the session a person started, never a child a
+# plugin started. A servo killed inside `delegate` leaves the child with the
+# newest log in the directory and the parent unfinished; the resume that follows
+# has to settle the parent, so it must not take the child for the latest.
+#
+# The state is made without a kill, which would leave a timing to get right: the
+# parent delegates and finishes, then the child is resumed by its id, which a
+# child stays open to. That leaves the child holding the newest log, as the crash
+# does. The last resume names no id, and the request it sends is the proof: it
+# carries the parent's history, tool result included, and a child has no tool
+# result to carry.
+reply:
+  - assert:
+      messages: 2
+      tools: true
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "delegate read the tests"
+          description: "Ask a child session"
+  # The child's turn, in the child's own process: it answers its task.
+  - assert:
+      tools: true
+    text: "the child looked"
+  - assert:
+      messages: 4
+      last_tool_result: "(?s)the child looked"
+    text: "the child answered"
+  # The child, resumed by its id: a system prompt, its task, its answer, and the
+  # new message. This is what makes it the newest session in the directory.
+  - assert:
+      messages: 4
+      body: "look again"
+    text: "the child looked again"
+  # The resume with no id. The parent holds a system prompt, its task, the tool
+  # call, its result, and its answer, then the new message: six.
+  - assert:
+      messages: 6
+      last_tool_result: "(?s)the child looked"
+      body: "carry on"
+    text: "the parent carried on"
+actions:
+  - bin: servo-fixture
+    run: ["run", "--json", "delegate the work"]
+  - bin: servo-fixture
+    run: ["run", "--resume={child}", "--json", "look again"]
+  - bin: servo-fixture
+    run: ["run", "-r", "--json", "carry on"]
+expect:
+  requests: 5
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"type":"child.spawned"'
+        - "the child answered"
+    - exit: 0
+      stdout_contains:
+        - session.resumed
+        - "the child looked again"
+    - exit: 0
+      stdout_contains:
+        - session.resumed
+        - "the parent carried on"

@@ -1,0 +1,138 @@
+---
+title: Servo Events
+description: "The event vocabulary stored in the session log and broadcast on the live stream."
+order: 110
+---
+
+The event log is the session's source of truth. Every committed event is appended to `events.jsonl`, broadcast to live listeners, and folded into the transcript for the next model request.
+
+## Events
+
+An event is `{ seq?, ts?, type, …fields }`. Committed events carry `seq` and
+`ts`, are appended to `events.jsonl`, and have a gap-free `seq` starting at 1.
+Transient events are broadcast only and carry neither `seq` nor `ts`; they are
+folded into a later committed event. Schema version for this build is `1`.
+
+| Type | Persisted | Fields |
+|---|---|---|
+| `session.created` | Yes | `schema_version`, `session_id`, `parent_id?`, `depth`, `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [{`id`, `version`}], `system_prompt_sha256`, `system_prompt_blob`, `reasoning_effort?`, `forked_from?` {`session_id`, `turn`, `seq`} |
+| `session.resumed` | Yes | `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`, `reasoning_effort?` (fields present only when this run differs) |
+| `session.reloaded` | Yes | `system_prompt_sha256`, `system_prompt_blob`, `plugins` [{`id`, `version`}], `api?`, `executor?`, `reasoning_effort_cleared?` |
+| `model.changed` | Yes | `provider`, `model`, `api` |
+| `reasoning.changed` | Yes | `reasoning_effort?`; absent clears the stored override |
+| `session.renamed` | Yes | `title`, `generated?`; `generated: true` marks a title the summarizer wrote. The latest name a person gave is the session's title, else the latest generated one |
+| `user.message` | Yes | `msg_id`, `content` [`ContentPart`], `steered?` (`true` when the message was delivered into a turn that was already running; absent for the message that opens a turn) |
+| `turn.started` | Yes | `turn_id` |
+| `model.request` | Yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `reasoning_effort?`, `message_ids`, `messages_blob?`, `tools_blob?`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len` |
+| `model.delta` | No | `req_id` and exactly one of `reasoning`, `text`, `tool_call_delta` (`{index, id?, name?, arguments?}`) |
+| `model.retry` | Yes | `req_id`, `attempt`, `error_kind`, `status?`, `retry_in_ms` |
+| `model.response` | Yes | `req_id`, `msg_id`, `text`, `reasoning?`, `thought_ms?`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`}, `latency_ms`, `raw_blob`, `interrupted` |
+| `model.error` | Yes | `req_id`, `error_kind`, `status?`, `message` |
+| `tool.started` | Yes | `call_id`, `description`, `command`, `timeout_s`, `shell?` |
+| `tool.output` | No | `call_id`, `data` |
+| `tool.finished` | Yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
+| `tool.vetoed` | Yes | `call_id`, `plugin`, `reason` |
+| `approval.requested` | Yes | `approval_id`, `call_id`, `kind` (`sandbox.escalation`), `detail` |
+| `approval.resolved` | Yes | `approval_id`, `decision` (`allow_once` \| `allow_unsandboxed` \| `deny`), `by` (`user` \| `policy`) |
+| `command.invoked` | Yes | `call_id?`, `invocation_id`, `name`, `argv` |
+| `command.finished` | Yes | `invocation_id`, `exit_code`, `duration_ms` |
+| `command.reaped` | Yes | `pid`, `outcome` (`stopped` \| `unverified`), `reason?` |
+| `child.spawned` | Yes | `child_id`, `kind` (`child` \| `fork`), `spec` |
+| `context.edit` | Yes | `op` (`drop` \| `summarize` \| `pin` \| `unpin`), `msg_ids`, `text?` (the summary, for `summarize` only) |
+| `plugin.error` | Yes | `plugin`, `point`, `message` |
+| `plugin.event` | Yes | `plugin`, `kind`, `data` (plugin-defined object; the `sandbox` plugin's `macos` executor emits `kind: "network.denied"` with a redacted destination `host`, `reason`, `command_id`, `port`, `ts_ms`, and optional `session_id`) |
+| `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`} |
+| `warning` | Yes | `code`, `message` (`sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read; a plugin's own warning carries the plugin's id, such as `compaction`, as its code) |
+
+`raw_blob` on `model.response` names Servo's parsed-reply blob: text, reasoning
+when present, tool calls, effective finish reason, and usage. It does not hold
+provider wire bytes, and this build does not store raw wire bytes or server-sent
+event frames. `interrupted` records whether the reply was cut short. The
+`servo session inspect response --json` report includes `raw_wire_bytes: false`
+to make the missing wire bytes explicit; it is a report field, not an event
+field. Credentials are redacted before any event is written.
+
+Readers ignore unknown fields and unknown event types; this build emits only
+the events listed above.
+
+A `network.denied` plugin event is metadata only: the redacted destination host,
+reason, and command id, plus port and timestamps, with no paths, query strings,
+headers, or bodies. The same redacted record is appended to host-wide
+`<servo_home>/logs/network-denials.jsonl` as a `0600` file in a real `0700`
+directory. If that append fails, the sandbox emits a `warning` event with code
+`sandbox.audit` carrying a redacted message.
+
+### Approvals
+
+`approval.requested` and `approval.resolved` record a request to rerun a `bash`
+call the sandbox refused. `detail` has this shape:
+
+```json
+{
+  "exit_code": 1,
+  "denials": [{ "operation": "file-write-create", "target": "/opt/out/a.txt" }],
+  "grant": { "write": ["/opt/out"] }
+}
+```
+
+`operation` is the executor's name for what it refused, and `target` the path or
+address. `grant` is the narrow access on offer and is absent when only an
+unsandboxed run would get past the refusals. It holds `write` paths, `network`,
+or both, where `network` is `"open"` or `{"hosts": ["host:port"]}`. `exit_code`
+is absent when the command was ended by a signal. Paths and hosts are redacted
+like other recorded text.
+
+`by` is `user` when a person answered, including by interrupting, and `policy`
+when the headless policy did or when a resume closed a request that was never
+answered. A build that predates these events cannot open a log that holds them.
+
+### Reasoning effort
+
+`reasoning_effort` on `session.created` and `reasoning.changed` is the stored
+override, not the configured default. An absent field on `reasoning.changed`
+clears the override. `session.resumed` carries `reasoning_effort` only when
+`--effort` or `--thinking` replaced the recorded override or set a level the
+log did not yet remember for the model in use; an unsupported stored
+override is cleared with a following `reasoning.changed` whose effort is absent.
+A `/reload` whose model no longer declares the override clears it with
+`reasoning_effort_cleared` on its own `session.reloaded` record.
+`model.request` records the post-hook canonical effort the request actually
+asked for, which can be the model's configured default. The chat_completions
+encoder (version `4`) writes that canonical effort as `reasoning_effort`,
+overriding `params` and `extra_body` for that key, and removes any configured
+`reasoning_effort` when no canonical effort is set. Replay refuses a
+`model.request` written by an older encoder version.
+
+### Content parts
+
+Text content parts are `{"type":"text","text":…}`.
+
+### Fold to messages
+
+The default `core.identity` view builds the next request in log order:
+
+| Event | Message |
+|---|---|
+| `session.created`, `session.resumed`, `model.changed`, `reasoning.changed`, `session.reloaded`, `session.renamed` | Nothing; these update session identity, model, provider API, executor, stored reasoning-effort override, and title. |
+| `user.message` | `{role:"user", content}`; a steered message reads the same, at the place it sits in the log |
+| `model.response` | `{role:"assistant", content: text, reasoning?, tool_calls}` |
+| `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`; a vetoed call reads `denied by <plugin>: <reason>` |
+| `approval.requested`, `approval.resolved` | Nothing; the call's result carries what the model is told |
+| `command.invoked`, `command.finished` | Nothing; an invocation is a record, not a message |
+| `context.edit` | Nothing; the messages stay whole and the edit is applied to the view, in log order, by the `core.edits` policy of the `context` plugin. A pinned message ignores a later `drop` or `summarize`, and a tool result follows the message that made its call. |
+
+The system message is the session's current system prompt: from the latest
+`session.reloaded` when present, otherwise `session.resumed` when present,
+otherwise `session.created`. It is never part
+of `message_ids`. A `model.request` hook that replaces the prompt changes the
+prompt and its hash in that request without changing the session's own prompt
+record. `session.reloaded` is committed only after the refreshed prompt, plugin
+set, dispatcher, and session wiring are ready; a failed reload leaves the
+previous record in force. A `command.invoked` with no matching `command.finished` is closed with
+exit code `1` on resume before the synthesized `tool.finished` of its turn.
+
+## Related
+
+- [Event types](/docs/architecture/session-events/)
+- [Session Files](/reference/session-files/)
+- [Servo Protocol](/reference/servo-protocol/)

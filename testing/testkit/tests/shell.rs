@@ -552,8 +552,7 @@ async fn an_edit_can_drop_a_commands_message_and_a_resume_agrees() {
             events: log,
             dropped_bytes: 0,
         },
-        Vec::new(),
-        false,
+        servo_agent_core::ResumeFindings::default(),
     );
     resumed.set_context_policy(Arc::new(EditContextPolicy));
     resumed
@@ -602,8 +601,11 @@ async fn a_command_the_process_died_in_is_closed_at_the_resume_and_numbering_goe
             events: log,
             dropped_bytes: 0,
         },
-        reconciled.reaped,
-        !reconciled.failed.is_empty(),
+        servo_agent_core::ResumeFindings {
+            left_behind: reconciled.reaped,
+            unsettled: !reconciled.failed.is_empty(),
+            descendants: Vec::new(),
+        },
     );
     let rig = Rig::drive(resumed, wired, Arc::clone(&sink), provider, dir);
 

@@ -63,7 +63,7 @@ Type `@` to name a file in the project. A list of the workspace's files opens ab
 Explain how @src/main.rs starts up
 ```
 
-When you send the line, Servo reads each file you named and sends its text after your words, so the model has it without running a command. The transcript shows what you typed and one row for each file, such as `Attached src/main.rs, 120 lines`.
+When you send the line, Servo reads each file you named and sends its text after your words, so the model has it without running a command. The transcript shows what you typed and one row for each file, such as `File · src/main.rs, 120 lines`.
 
 A file is read when it is inside the project folder and outside the paths the sandbox protects, is UTF-8 text, and is at most 256 KiB (1 MiB for all the files in one line). A path with spaces is written `@"my notes.txt"`. Anything that cannot be read is sent exactly as you typed it, and a warning under your line says why, so an `@` in ordinary prose never stops a message. The list leaves out hidden files and whatever `.gitignore` ignores, but that only limits what it offers: a path you type out in full is read if it passes the checks above. A mention is read only when you typed it, in a line that does not start with `/` or `!`, so pasted text and the model's own text are never read for mentions. A file that changed while it was being read, or whose name holds a quote, an angle bracket, or a line break, is sent as typed too, with a warning under the line it came from.
 
@@ -108,7 +108,7 @@ To return to a session from the same directory, run:
 servo session resume
 ```
 
-Without an ID, this opens the most recent session in the current directory. Run `servo session ls` to list the session IDs and titles in that directory.
+Without an ID, this opens the most recent session you started in the current directory; a session a plugin spawned is never picked. Run `servo session ls` to list the session IDs and titles in that directory, spawned sessions included.
 
 ## Fork a session
 

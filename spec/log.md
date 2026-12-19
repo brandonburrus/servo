@@ -12,13 +12,13 @@
   (`Files`), from an index read on a background thread that honours `.gitignore`. A
   sent `@path` is read by the surface, not a hook, inside the workspace and outside the
   sandbox's protected paths, and follows the line as `<file path="...">` blocks the
-  transcript parses back into one `Attached` row each; an unreadable mention is sent
+  transcript parses back into one `File` row each; an unreadable mention is sent
   as typed with a warning. `Ctrl+E` (no longer end of line; `End` keeps that) writes the
   line in `$VISUAL` or `$EDITOR`. `/copy [n]` copies a reply as Markdown through the
   platform clipboard tool or OSC 52 over `ssh`, and `/clear` is an alias of `/new` that
   names the session it leaves. The inline viewport and tabs were evaluated and not
   adopted, and the mouse keeps only the wheel (`S78`, `S79`; [surfaces](tech/surfaces.md#evaluated-and-not-adopted)).
-- Added person-run shell commands ([ADR-0027](adr/0027-person-run-shell-commands.md),
+- Added person-run shell commands ([ADR-0028](adr/0028-person-run-shell-commands.md),
   `S294`). A typed `!command` runs through the session's executor for the person,
   outside any turn, by a new defaulted `SessionHandle::run_shell`. Three new events,
   `shell.started` and `shell.finished` (committed) and `shell.output` (transient), fold
@@ -27,6 +27,61 @@
   runs, host redaction does, a sandbox denial asks through the same approval box, and a
   resume closes a start that never finished. A log holding the events does not open in
   an older build, the cost `ADR-0018` accepted for approval events.
+- Completed nested cancellation and recovery (`F6`, [ADR-0027](adr/0027-settle-descendants-on-resume.md)).
+  Interruption propagates to the child turn a parent is waiting on (`S16`). A hosted
+  command is now stopped when its call's turn is cancelled, not only when its shim hangs
+  up, so a shim that ignores SIGINT or was put in the background no longer holds the
+  child; an abandoned `ask` interrupts the turn it started (and one still queued behind
+  another never starts), as a dropped `spawn` already did; and the rule repeats at every
+  level because each child has its own dispatcher. The shim of an interrupted call is
+  told "the call was interrupted". Replaced the stale known gap in the
+  [plugin system](tech/plugin-system.md) with the rule and dropped the deferral in the
+  interactive requirements.
+  Resuming any session now settles the whole tree below it (`S17`). The resumed
+  ancestor, not the child, stops the process groups every descendant left running before
+  anything that can fail, records each in its own log as `command.reaped` with a new
+  `session_id` (the descendant's own log keeps its own groups without one), and then
+  closes each descendant's open turn, ancestor first, so a child a crash left no longer
+  lists as `active`. The call that was waiting on a child says
+  whether the child's work was stopped, could not be confirmed stopped, or only had its
+  turn closed, instead of "may have finished". `servo run -r`, `servo session resume`,
+  and the terminal's resume of the latest take the newest session a person started and
+  skip every session that has a parent; children stay listed and resume by id while the
+  session that started them is stored. Breaking: `Session::resume` takes a
+  `ResumeFindings`, `recovery_with` takes the descendants, `StoreError::NothingToResume`
+  is a struct variant, and `command.reaped` and `ReapedRecord` gain `session_id`. A
+  resume of a user fork (`F7`) walks only the children the fork started itself, not the
+  `child.spawned` records it copied from its source, which are the source's to settle.
+  Amends [ADR-0008](adr/0008-reconcile-an-orphaned-command.md) and
+  [ADR-0009](adr/0009-record-a-reaped-command-in-the-log.md).
+
+- Delivered `F14`, image and document inputs. A person's message can carry PNG, JPEG,
+  GIF, WebP, and PDF files: each is checked by its first bytes, stored as a blob before
+  anything is committed, and cited by `user.message` as an `image` or `document` part
+  ahead of the text. `ContentPart` is now non-exhaustive and `ModelRequest` carries the
+  bytes beside the messages in a never-serialized `media` map (a breaking SDK change);
+  `chat_completions` sends them as `image_url` and `file` data URLs with no new encoder
+  version. `providers.<name>.capabilities.parts` and its per-model form (user-only) pull
+  the `parts` declaration forward from `S425`: a kind it rules out refuses a new
+  attachment, becomes a note for one already in the history, and earns one `attachments`
+  warning per turn, while an undeclared model is sent everything and a refused request
+  earns a hint naming the key. Replay reads attachments back by hash and a fork copies
+  them. `servo run --attach` (`S465`) and a dim row per file in the TUI (`S466`) are the
+  surfaces; attaching from the TUI stays in `S229`. Redaction is a text pass and never
+  reads a file.
+
+- Delivered `F105`, command surface conventions (`S377`, `S378`). `list` now answers
+  wherever `ls` did alone (`servo session|skill|plugin`, `/plugin`, `/permissions`),
+  and `ls` leads on every page, `servo config` included. Every command-line verb is
+  declared once in `cli/src/verbs.rs` with its aliases and the help page it opens;
+  the parser and `servo help <path>` resolve through that table, so a spelling the
+  parser takes is one help can be held to. One inventory test fails a verb that lacks
+  the whole of its `ls`/`list` or `rm`/`remove`/`delete` family, is not listed with a
+  help line and its `(alias: ..)` note, or is listed with no table row, and it checks
+  every slash command in the build for a summary and the `quit`/`exit` pair. A slash
+  command's sub-verbs are matched inside its own `run`, so each command's tests pin
+  them; a defaulted `SlashCommand::verbs()` is the upgrade path. No SDK, ADR, or
+  config change.
 
 - Delivered `F7`, durable user forks. `SessionStore::fork` copies a session's log up
   to a finished turn (any reason; the cut keeps what was committed after the turn

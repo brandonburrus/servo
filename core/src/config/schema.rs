@@ -82,7 +82,10 @@ static PROVIDER: Node = Node::Object(&[
     ("headers", Node::Map(&Node::String)),
     (
         "capabilities",
-        Node::Object(&[("reasoning", Node::Object(&[("efforts", Node::Strings)]))]),
+        Node::Object(&[
+            ("reasoning", Node::Object(&[("efforts", Node::Strings)])),
+            ("parts", Node::Strings),
+        ]),
     ),
     ("caching", Node::Object(&[("mode", Node::String)])),
     (
@@ -90,7 +93,10 @@ static PROVIDER: Node = Node::Object(&[
         Node::Map(&Node::Object(&[
             (
                 "capabilities",
-                Node::Object(&[("reasoning", Node::Object(&[("efforts", Node::Strings)]))]),
+                Node::Object(&[
+                    ("reasoning", Node::Object(&[("efforts", Node::Strings)])),
+                    ("parts", Node::Strings),
+                ]),
             ),
             ("default_reasoning_effort", Node::String),
             ("context_window", Node::Integer),
@@ -794,9 +800,10 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              for F101 / S342",
         ),
         "providers" if segments.contains(&"capabilities") => Some(
-            "provider/model capabilities beyond reasoning are planned for F112 / S421 / S424 / \
-             S425: roles, parts, request params, and reasoning echo; F87 reads only explicitly \
-             declared capabilities.reasoning.efforts and never sniffs the endpoint",
+            "provider/model capabilities beyond reasoning efforts and parts are planned for \
+             F112 / S421 / S424 / S425: roles, request params, and reasoning echo; this build \
+             reads only explicitly declared capabilities.reasoning.efforts and \
+             capabilities.parts and never sniffs the endpoint",
         ),
         "providers" if last == "credential" => Some(
             "credential references are planned for F13 / S362; use api_key_env or \
@@ -1006,6 +1013,44 @@ mod tests {
             error.problem(),
             "sets providers.openai.models.gpt-5.capabilities, which only user config may set"
         );
+    }
+
+    #[test]
+    fn parts_are_user_layer_only_and_the_planned_hint_no_longer_lists_them() {
+        user(json!({
+            "providers": {
+                "openai": {
+                    "capabilities": {"parts": ["text", "image"]},
+                    "models": {"gpt-5": {"capabilities": {"parts": ["pdf"]}}}
+                }
+            }
+        }))
+        .expect("parts are accepted in user config");
+
+        let error = check(json!({
+            "providers": {"openai": {"capabilities": {"parts": ["image"]}}}
+        }))
+        .expect_err("project provider parts are forbidden");
+        assert_eq!(
+            error.problem(),
+            "sets providers.openai.capabilities, which only user config may set"
+        );
+
+        let error = check(json!({
+            "providers": {"openai": {"models": {"gpt-5": {"capabilities": {"parts": ["image"]}}}}}
+        }))
+        .expect_err("project model parts are forbidden");
+        assert_eq!(
+            error.problem(),
+            "sets providers.openai.models.gpt-5.capabilities, which only user config may set"
+        );
+
+        let error = user(json!({
+            "providers": {"openai": {"capabilities": {"roles": ["default"]}}}
+        }))
+        .expect_err("roles stay deferred");
+        assert!(error.hint().contains("F112"), "{}", error.hint());
+        assert!(!error.hint().contains("parts,"), "{}", error.hint());
     }
 
     #[test]

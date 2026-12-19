@@ -21,7 +21,8 @@ use servo_agent_core::EventSink;
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{
-    ApprovalDecision, Capabilities, Event, EventPayload, NetworkGrant, ReapOutcome, TurnReason,
+    ApprovalDecision, Capabilities, Event, EventPayload, NetworkGrant, ReapOutcome, SessionId,
+    TurnReason,
 };
 
 use crate::hint;
@@ -537,8 +538,9 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 pid,
                 outcome,
                 reason,
+                session_id,
             } => {
-                if let Some(line) = reaped(*pid, *outcome, reason.as_deref()) {
+                if let Some(line) = reaped(*pid, *outcome, reason.as_deref(), session_id.as_ref()) {
                     let _ = writeln!(
                         out,
                         "{}",
@@ -579,13 +581,30 @@ fn granted(grant: Option<&Capabilities>) -> String {
 /// failed to read the process table, found the recorded leader gone, or been
 /// unable to confirm an exit after a signal. The line says only what the record
 /// supports, and the reason names the check that failed.
-fn reaped(pid: u32, outcome: ReapOutcome, reason: Option<&str>) -> Option<String> {
+///
+/// A command a descendant session left is named for that session: the resumed
+/// session's own turn did not start it.
+fn reaped(
+    pid: u32,
+    outcome: ReapOutcome,
+    reason: Option<&str>,
+    session: Option<&SessionId>,
+) -> Option<String> {
+    // The id comes out of a log file, like the text the lines around this one
+    // strip, so a terminal sequence in it is dropped rather than obeyed.
+    let owner = match session {
+        Some(session) => format!(
+            "left by session {}",
+            servo_agent_sdk::without_escapes(session.as_str())
+        ),
+        None => "from the interrupted turn".to_owned(),
+    };
     match outcome {
         ReapOutcome::Stopped => Some(format!(
-            "a command from the interrupted turn was still running (pid {pid}) and was stopped"
+            "a command {owner} was still running (pid {pid}) and was stopped"
         )),
         ReapOutcome::Unverified => Some(format!(
-            "a command from the interrupted turn (pid {pid}) could not be confirmed stopped \
+            "a command {owner} (pid {pid}) could not be confirmed stopped \
              and may still be running: {}",
             reason.unwrap_or("no reason given")
         )),
@@ -732,8 +751,8 @@ mod tests {
     use servo_agent_sdk::CommandLevel;
     use servo_agent_sdk::palette::{Palette, Role};
     use servo_agent_sdk::{
-        BlobRef, ErrorKind, Event, EventPayload, FinishReason, MsgId, ReapOutcome, ReqId, TurnId,
-        TurnReason, Usage,
+        BlobRef, ErrorKind, Event, EventPayload, FinishReason, MsgId, ReapOutcome, ReqId,
+        SessionId, TurnId, TurnReason, Usage,
     };
     use std::io::Write;
     use std::sync::{Arc, Mutex};
@@ -1258,6 +1277,7 @@ mod tests {
             7,
             ReapOutcome::Unverified,
             Some("`ps` could not list the process table"),
+            None,
         )
         .expect("unverified is worth a line");
         assert!(line.contains("could not be confirmed stopped"), "{line}");
@@ -1272,7 +1292,7 @@ mod tests {
 
     #[test]
     fn a_stopped_record_says_the_command_was_running_and_was_stopped() {
-        let line = reaped(7, ReapOutcome::Stopped, None).expect("stopped is worth a line");
+        let line = reaped(7, ReapOutcome::Stopped, None, None).expect("stopped is worth a line");
         assert!(line.contains("was still running"), "{line}");
         assert!(line.contains("was stopped"), "{line}");
     }
@@ -1486,6 +1506,7 @@ mod tests {
                 pid: 4711,
                 outcome: ReapOutcome::Stopped,
                 reason: None,
+                session_id: None,
             },
         )
     }
@@ -1506,6 +1527,88 @@ mod tests {
             "{text:?}"
         );
         assert!(text.contains("4711"), "{text:?}");
+    }
+
+    fn reaped_event(outcome: ReapOutcome, reason: Option<&str>, session: Option<&str>) -> Event {
+        Event::committed(
+            10,
+            "2026-01-01T00:00:00Z",
+            EventPayload::CommandReaped {
+                pid: 4711,
+                outcome,
+                reason: reason.map(str::to_owned),
+                session_id: session.map(SessionId::from),
+            },
+        )
+    }
+
+    fn reap_note(event: &Event) -> String {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Command,
+        });
+        out.event(event);
+        String::from_utf8(out.out).expect("the note is text")
+    }
+
+    /// A resume that settled a descendant's command has to say whose it was: the
+    /// resumed session's own turn did not start it, and a line that read as the
+    /// session's own would send the person looking in the wrong log.
+    #[test]
+    fn a_descendants_stopped_command_names_the_session_that_left_it() {
+        let text = reap_note(&reaped_event(ReapOutcome::Stopped, None, Some("ses_child")));
+        assert_eq!(
+            text,
+            "warning: a command left by session ses_child was still running (pid 4711) and was stopped\n"
+        );
+    }
+
+    #[test]
+    fn a_descendants_unconfirmed_command_names_the_session_and_keeps_the_reason() {
+        let text = reap_note(&reaped_event(
+            ReapOutcome::Unverified,
+            Some("the process table could not be read"),
+            Some("ses_child"),
+        ));
+        assert_eq!(
+            text,
+            "warning: a command left by session ses_child (pid 4711) could not be confirmed stopped \
+             and may still be running: the process table could not be read\n"
+        );
+    }
+
+    /// The session's own command reads exactly as it did before the record could
+    /// name a session, so a log with no `session_id` renders the same lines.
+    #[test]
+    fn a_sessions_own_command_reads_as_it_always_did() {
+        assert_eq!(
+            reap_note(&reaped_event(ReapOutcome::Stopped, None, None)),
+            "warning: a command from the interrupted turn was still running (pid 4711) and was stopped\n"
+        );
+        assert_eq!(
+            reap_note(&reaped_event(ReapOutcome::Unverified, Some("gone"), None)),
+            "warning: a command from the interrupted turn (pid 4711) could not be confirmed stopped \
+             and may still be running: gone\n"
+        );
+    }
+
+    /// A session id comes out of a log file and is printed verbatim, so an id a
+    /// hand-edited log filled with a terminal sequence would otherwise reach the
+    /// reader's terminal as one: the line is for reading, not for the terminal to
+    /// obey.
+    #[test]
+    fn a_descendants_session_id_cannot_carry_a_terminal_escape() {
+        let text = reap_note(&reaped_event(
+            ReapOutcome::Stopped,
+            None,
+            Some("ses_\u{1b}]0;owned\u{7}child"),
+        ));
+        assert!(!text.contains('\u{1b}'), "{text:?}");
+        assert!(!text.contains('\u{7}'), "{text:?}");
+        assert_eq!(
+            text,
+            "warning: a command left by session ses_child was still running (pid 4711) and was stopped\n"
+        );
     }
 
     /// A turn that stopped where the person stopped it produced no answer, and a
