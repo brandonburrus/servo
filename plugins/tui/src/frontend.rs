@@ -411,6 +411,15 @@ impl Interactive {
                                 monitor.watch(Arc::clone(session));
                                 dirty = true;
                             }
+                            Action::Shell(command) => {
+                                // Its block comes from the events the session commits
+                                // for it, and there is no turn to watch: the command
+                                // ending is what returns the surface to idle.
+                                if let Err(error) = session.run_shell(&command).await {
+                                    shared.app().failed(error.to_string(), None);
+                                }
+                                dirty = true;
+                            }
                             Action::Slash(line) => {
                                 shared.app().slashed(&line);
                                 let ran = if slash_is_cancellable(&shared, &line) {

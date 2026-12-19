@@ -177,6 +177,12 @@ pub(crate) struct Tool {
     /// call once it is over, and a reader watching one wants the number moving now
     /// rather than the word `running` in the place the time goes.
     pub(crate) started: Option<Instant>,
+    /// Whether the person ran it with `!`, rather than the model asking for it.
+    ///
+    /// Such a command is headed by itself and shows its output, because both are
+    /// what the person asked for, and it is never folded into a summary of the
+    /// model's work.
+    pub(crate) person: bool,
 }
 
 /// How a command ended.
@@ -193,6 +199,22 @@ pub(crate) enum ToolState {
 }
 
 impl Tool {
+    /// Whether the block draws the command under its description. A command the
+    /// person ran is its own description, so a second row would say it twice.
+    pub(crate) fn shows_command(&self, commands: CommandLevel) -> bool {
+        !self.person && (self.expanded || commands != CommandLevel::Description)
+    }
+
+    /// Whether the block draws what the command printed. Output is what a reader
+    /// opts into, except when there is something to answer for — a failure's
+    /// output is the failure — and what a person ran is what they came to see.
+    pub(crate) fn shows_output(&self, commands: CommandLevel) -> bool {
+        self.expanded
+            || self.person
+            || matches!(self.state, ToolState::Failed)
+            || commands == CommandLevel::Output
+    }
+
     /// The skill this command loaded, when loading one is all it did.
     ///
     /// The model loads a skill by running `skill load <name>`, and what that
@@ -320,10 +342,13 @@ pub(crate) fn groupable(block: &Block) -> bool {
         Block::Reply {
             text, reasoning, ..
         } => text.trim().is_empty() && !reasoning.trim().is_empty(),
-        Block::Tool(tool) => matches!(
-            tool.state,
-            ToolState::Composing | ToolState::Running | ToolState::Ok
-        ),
+        Block::Tool(tool) => {
+            !tool.person
+                && matches!(
+                    tool.state,
+                    ToolState::Composing | ToolState::Running | ToolState::Ok
+                )
+        }
         Block::Skill { .. } => true,
         _ => false,
     }
@@ -557,6 +582,8 @@ pub(crate) enum Action {
     Steer(String),
     /// Run this `/name` line here rather than sending it.
     Slash(String),
+    /// Run this command for the person, without a turn: what follows a typed `!`.
+    Shell(String),
     /// Stop the turn that is running.
     Interrupt,
     /// Leave.
@@ -1164,6 +1191,19 @@ impl App {
         self.status = status;
     }
 
+    /// What the surface is doing once a command is over.
+    ///
+    /// A command the model asked for leaves the turn waiting on the model. One the
+    /// person ran has no turn behind it: the surface is idle again, unless a line
+    /// typed while it ran is waiting to become the turn that starts next.
+    fn after_command(&mut self, person: bool) {
+        self.status = match (person, self.queued.is_empty()) {
+            (false, _) => Status::Working,
+            (true, true) => Status::Idle,
+            (true, false) => Status::Thinking,
+        };
+    }
+
     /// Say that the transcript changed from `from` on.
     fn mark(&mut self, from: usize) {
         self.dirty = self.dirty.min(from);
@@ -1361,7 +1401,65 @@ impl App {
     }
 
     fn event(&mut self, event: Event) -> bool {
-        match event.payload {
+        // A command the person ran with `!` is the same block as one the model ran,
+        // told by `person`: it starts, prints and finishes the same way, so it is
+        // folded as the one it is a copy of rather than by a second set of arms.
+        let (payload, person) = match event.payload {
+            EventPayload::ShellStarted {
+                shell_id,
+                command,
+                timeout_s,
+            } => (
+                EventPayload::ToolStarted {
+                    call_id: shell_id,
+                    description: command.clone(),
+                    command,
+                    timeout_s,
+                    shell: None,
+                },
+                true,
+            ),
+            EventPayload::ShellOutput { shell_id, data } => (
+                EventPayload::ToolOutput {
+                    call_id: shell_id,
+                    data,
+                },
+                true,
+            ),
+            EventPayload::ShellFinished {
+                shell_id,
+                exit_code,
+                signal,
+                timed_out,
+                interrupted,
+                duration_ms,
+                output_inline,
+                output_path,
+                output_bytes,
+                output_lines,
+                binary,
+                ..
+            } => (
+                EventPayload::ToolFinished {
+                    call_id: shell_id,
+                    exit_code,
+                    signal,
+                    timed_out,
+                    interrupted,
+                    shell_reset: false,
+                    cwd: None,
+                    duration_ms,
+                    output_inline,
+                    output_path,
+                    output_bytes,
+                    output_lines,
+                    binary,
+                },
+                true,
+            ),
+            other => (other, false),
+        };
+        match payload {
             // A resume restates the model it is running with, and only when this
             // run's differs from the one the log recorded — that is what `-m` on a
             // resume does. Absent, the one already shown is right.
@@ -1585,9 +1683,12 @@ impl App {
                     output_path: None,
                     output_whole: true,
                     binary: false,
-                    expanded: false,
+                    // What a person ran is what they asked to see, so it opens
+                    // with its output showing rather than behind a key.
+                    expanded: person,
                     phase: 0,
                     started: Some(Instant::now()),
+                    person,
                 };
                 match self.started_call(&tool.call_id) {
                     Some(at) => {
@@ -1596,7 +1697,9 @@ impl App {
                     }
                     None => self.push_block(Block::Tool(tool)),
                 }
-                self.finish_reply();
+                if !person {
+                    self.finish_reply();
+                }
                 true
             }
             EventPayload::ToolOutput { call_id, data } => {
@@ -1647,7 +1750,7 @@ impl App {
                             hint: None,
                         });
                     }
-                    self.set_status(Status::Working);
+                    self.after_command(person);
                     return true;
                 }
                 let Some(at) = self.tool(&call_id) else {
@@ -1716,7 +1819,7 @@ impl App {
                 // even if the next response is slow to arrive. The turn's clock is
                 // the one that counts that wait; a reply's is the thought it spent,
                 // and is opened by the thought itself.
-                self.set_status(Status::Working);
+                self.after_command(person);
                 let from = group_start_at(&self.blocks, self.transcript, at);
                 self.mark(from);
                 true
@@ -1989,6 +2092,7 @@ impl App {
                     expanded: false,
                     phase: 0,
                     started: None,
+                    person: false,
                 }));
                 self.mark(self.blocks.len());
                 true
@@ -2166,6 +2270,32 @@ impl App {
         Some(at)
     }
 
+    /// What a line that opens with `!` asks for: its words, run as a command.
+    ///
+    /// Only a `!` that was typed counts, and a space before it makes the line the
+    /// model's, which is how a line that really begins with one is sent. A command
+    /// runs between turns: the session is working for the model, or waiting for
+    /// it, and one command at a time is what it can run, so a line that cannot go
+    /// yet stays where it was typed.
+    fn shell(&mut self, line: String) -> Action {
+        let command = line.strip_prefix('!').unwrap_or(&line).trim();
+        if command.is_empty() {
+            self.failed(
+                "there is no command after the `!`",
+                Some("type the command after it, as in `!ls`".to_owned()),
+            );
+            return Action::None;
+        }
+        if self.status.busy() {
+            self.warning("A turn is running: `!` runs a command between turns, once it has ended");
+            self.input.replace(line);
+            return Action::None;
+        }
+        let command = command.to_owned();
+        self.history.push(&line).ok();
+        Action::Shell(command)
+    }
+
     /// Paste into the field.
     ///
     /// While the approval box is up it takes the field's place and its keys, and a
@@ -2194,6 +2324,9 @@ impl App {
         let typed = draft.typed_at(0);
         if typed && draft.text.starts_with('/') {
             return Action::Slash(draft.text);
+        }
+        if typed && draft.text.starts_with('!') {
+            return self.shell(draft.text);
         }
         // The files the line names are read now, while the person is looking, and
         // follow the line to the session. The line itself stays as typed: it is
@@ -6287,6 +6420,155 @@ last line\n",
         assert!(app.mention_notes.is_empty());
     }
 
+    fn shell_started(id: &str, command: &str) -> StreamItem {
+        event(EventPayload::ShellStarted {
+            shell_id: call(id),
+            command: command.to_owned(),
+            timeout_s: 120,
+        })
+    }
+
+    fn shell_finished(id: &str, command: &str, exit_code: i32, output: &str) -> StreamItem {
+        event(EventPayload::ShellFinished {
+            shell_id: call(id),
+            msg_id: MsgId::from("m9".to_owned()),
+            command: command.to_owned(),
+            exit_code: Some(exit_code),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            duration_ms: 4,
+            output_inline: output.to_owned(),
+            output_path: None,
+            output_bytes: output.len() as u64,
+            output_lines: output.lines().count() as u64,
+            binary: false,
+        })
+    }
+
+    /// Only a typed `!` at the start of the line runs it as a command: a space in
+    /// front, or a paste, makes it the model's, and a `!` with nothing after it
+    /// says what is missing.
+    #[test]
+    fn a_typed_bang_runs_the_line_as_a_command_and_nothing_else_does() {
+        let mut app = app();
+        chars(&mut app, "!ls -la");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Shell("ls -la".to_owned())
+        );
+        assert_eq!(app.history.entries(), ["!ls -la"], "recalled like any line");
+
+        chars(&mut app, " !ls");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send(" !ls".to_owned()),
+            "a space in front sends it to the model"
+        );
+        app.paste("!ls");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Send("!ls".to_owned()),
+            "a pasted one is somebody else's text"
+        );
+
+        chars(&mut app, "!  ");
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+        assert!(
+            matches!(
+                app.blocks.last(),
+                Some(Block::Failure { problem, hint: Some(_) }) if problem.contains("no command")
+            ),
+            "a bare bang says what it wants"
+        );
+    }
+
+    /// The session runs one thing at a time, so a line that cannot run yet is kept
+    /// where it was typed and the surface says why.
+    #[test]
+    fn a_command_waits_for_the_turn_to_end() {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        chars(&mut app, "!make test");
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+        assert_eq!(app.input.text(), "!make test", "still there to send again");
+        assert!(
+            matches!(
+                app.blocks.last(),
+                Some(Block::Note { kind: NoteKind::Warning, text }) if text.contains("A turn is running")
+            ),
+            "the note says why"
+        );
+        finished_turn(&mut app, "t1", TurnReason::Completed);
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Shell("make test".to_owned())
+        );
+    }
+
+    /// A command the person ran is the same block a model's is, told apart: it
+    /// shows its output, is headed by itself, stays out of the summaries of the
+    /// model's work, and hands the surface back when it ends.
+    #[test]
+    fn a_command_the_person_ran_is_a_block_that_shows_what_it_printed() {
+        let mut app = app();
+        app.transcript = TranscriptVerbosity::Condensed;
+        app.apply(shell_started("shell_1", "echo hi"));
+        assert_eq!(
+            app.status,
+            Status::Executing,
+            "Ctrl+C has something to stop"
+        );
+        app.apply(event(EventPayload::ShellOutput {
+            shell_id: call("shell_1"),
+            data: "hi\n".to_owned(),
+        }));
+        let [Block::Tool(tool)] = &app.blocks[..] else {
+            panic!("one command block: {}", app.blocks.len());
+        };
+        assert!(tool.person && tool.expanded);
+        assert_eq!(
+            (tool.description.as_str(), tool.command.as_str()),
+            ("echo hi", "echo hi")
+        );
+        assert_eq!(tool.output, "hi\n");
+
+        app.apply(shell_finished("shell_1", "echo hi", 0, "hi\n"));
+        let Some(Block::Tool(tool)) = app.blocks.first() else {
+            panic!("the block stays");
+        };
+        assert!(tool.state == ToolState::Ok);
+        assert_eq!(tool.output, "hi\n");
+        assert_eq!(app.status, Status::Idle, "there is no turn to wait for");
+        assert!(
+            !groupable(&app.blocks[0]),
+            "it is not part of the model's working"
+        );
+    }
+
+    /// A line typed while the command ran waits for the turn it becomes, so the
+    /// surface does not say it is idle with a turn owed.
+    #[test]
+    fn a_line_typed_over_a_running_command_keeps_the_surface_busy_when_it_ends() {
+        let mut app = app();
+        app.apply(shell_started("shell_1", "sleep 1"));
+        app.queued.push("then fix it".to_owned());
+        app.apply(shell_finished("shell_1", "sleep 1", 0, ""));
+        assert_eq!(app.status, Status::Thinking);
+
+        let mut failed = super::tests::app();
+        failed.apply(shell_started("shell_2", "false"));
+        failed.apply(shell_finished("shell_2", "false", 1, ""));
+        let Some(Block::Tool(tool)) = failed.blocks.first() else {
+            panic!("a block");
+        };
+        assert!(
+            tool.state == ToolState::Failed,
+            "a nonzero exit is a failure"
+        );
+        assert_eq!(failed.status, Status::Idle);
+    }
+
     /// A line that names nothing keeps its hint, and does not take the keys a
     /// list of rows takes.
     ///
@@ -6605,6 +6887,7 @@ last line\n",
             expanded: false,
             phase: 0,
             started: None,
+            person: false,
         };
         let mut app = app();
         app.blocks = vec![
@@ -6710,6 +6993,7 @@ last line\n",
             expanded: false,
             phase: 0,
             started: None,
+            person: false,
         };
         let mut app = app();
         app.blocks = vec![Block::Tool(tool("old")), Block::Tool(tool("new"))];
@@ -6751,6 +7035,7 @@ last line\n",
             expanded: false,
             phase: 0,
             started: None,
+            person: false,
         };
         let finish = || {
             event(EventPayload::TurnFinished {
@@ -6825,6 +7110,7 @@ last line\n",
             expanded: false,
             phase: 0,
             started: None,
+            person: false,
         };
         let mut app = app();
         app.blocks = vec![

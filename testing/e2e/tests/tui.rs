@@ -3051,3 +3051,58 @@ fn copy_asks_the_terminal_over_ssh() {
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
+
+/// The whole shell-escape journey, against the real binary and a scripted model: a
+/// line typed with a `!` runs as a command and shows what it printed without
+/// spending a turn, Ctrl+C stops one that runs long and hands the surface back, and
+/// the model reads what the person ran with the next turn it is sent.
+#[test]
+fn a_bang_line_runs_a_command_without_a_turn_and_the_model_reads_it_next() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![saying("the command printed output")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("!printf 'out%s' put");
+    surface.wait_for("Enter Run");
+    surface.type_at("\r");
+    surface.wait_for("$ printf 'out%s' put");
+    surface.wait_for("output");
+    surface.wait_for(SETTLED);
+    assert_eq!(mock.received(), 0, "a command is not a turn");
+
+    surface.type_at("!sleep 30\r");
+    surface.wait_for("Executing");
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("Executing");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("what did that print\r");
+    surface.wait_for("the command printed output");
+    surface.wait_for(SETTLED);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1);
+    let messages = requests[0]["messages"].as_array().expect("messages");
+    let said: Vec<String> = messages
+        .iter()
+        .filter(|message| message["role"] == "user")
+        .map(|message| message["content"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(said.len(), 3, "two commands and the line: {said:?}");
+    assert!(
+        said[0].starts_with("<shell command=\"printf 'out%s' put\">") && said[0].contains("output"),
+        "{}",
+        said[0]
+    );
+    assert!(
+        said[1].starts_with("<shell command=\"sleep 30\">"),
+        "{}",
+        said[1]
+    );
+    assert_eq!(said[2], "what did that print");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}

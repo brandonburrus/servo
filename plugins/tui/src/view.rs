@@ -699,6 +699,20 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             },
         ];
     }
+    // A line that opens with `!` is a command the next `Enter` runs rather than a
+    // turn it sends, which is not what the key does anywhere else.
+    if view.prompt.starts_with('!') && !view.status.busy() {
+        return vec![
+            Hint {
+                keys: &["Enter"],
+                verb: "Run",
+            },
+            Hint {
+                keys: &["Shift", "Enter"],
+                verb: "Newline",
+            },
+        ];
+    }
     let mut hints = vec![
         Hint {
             keys: &["Shift", "Enter"],
@@ -2753,7 +2767,7 @@ fn tool_lines(
     // A command is drawn as it ran. Wrapping it would move a flag onto a row of
     // its own and read as a different command, so it takes one row and the
     // terminal cuts the end off.
-    let shows_command = tool.expanded || commands != CommandLevel::Description;
+    let shows_command = tool.shows_command(commands);
     let finished = matches!(
         tool.state,
         ToolState::Ok | ToolState::Failed | ToolState::Stopped
@@ -2810,9 +2824,7 @@ fn tool_lines(
     }
     // Output is what a reader opts into, except when there is something to
     // answer for: a failure's output is the failure.
-    let shows_output = tool.expanded
-        || matches!(tool.state, ToolState::Failed)
-        || commands == CommandLevel::Output;
+    let shows_output = tool.shows_output(commands);
     if !shows_output {
         return;
     }
@@ -2905,14 +2917,10 @@ fn tool_arrived(tool: &Tool, width: usize, commands: CommandLevel) -> usize {
     // The outcome is beside the description when it fits and on a row of its own
     // when it does not; one row either way is enough to keep the count moving.
     rows += 1;
-    let shows_command = tool.expanded || commands != CommandLevel::Description;
-    if shows_command && !tool.command.is_empty() {
+    if tool.shows_command(commands) && !tool.command.is_empty() {
         rows += tool.command.lines().count().max(1);
     }
-    let shows_output = tool.expanded
-        || matches!(tool.state, ToolState::Failed)
-        || commands == CommandLevel::Output;
-    if shows_output {
+    if tool.shows_output(commands) {
         let lines = tool.output.lines().count();
         let logical = tool
             .output_lines
@@ -3448,6 +3456,7 @@ mod tests {
             expanded: false,
             phase: 0,
             started: None,
+            person: false,
         }
     }
 
@@ -6060,6 +6069,7 @@ mod tests {
             call_id: CallId::new("c1"),
             phase: 0,
             started: None,
+            person: false,
         })];
         let executing = Status::Executing;
         let drawn = drawn_at(&view(&blocks, &executing), 60, 14);
@@ -6454,6 +6464,37 @@ mod tests {
         // The corners are rounded and the edges straight.
         assert!(frame.row(7).starts_with('╭') && frame.row(7).ends_with('╮'));
         assert!(frame.row(9).starts_with('╰') && frame.row(9).ends_with('╯'));
+    }
+
+    /// A command the person ran is headed by itself and shows what it printed at
+    /// the level that hides a model's output: both are what they asked for, so the
+    /// command is said once and the output is not behind a key.
+    #[test]
+    fn a_command_the_person_ran_is_said_once_and_shows_its_output() {
+        let mut ran = finished("src\nCargo.toml\nREADME.md");
+        ran.description = "ls".to_owned();
+        ran.command = "ls".to_owned();
+        ran.person = true;
+        ran.expanded = true;
+        let blocks = vec![Block::Tool(ran)];
+        let drawn = drawn_at(&view(&blocks, &Status::Idle), 48, 20);
+        assert_eq!(drawn.matches("ls").count(), 1, "{drawn}");
+        for line in ["src", "Cargo.toml", "README.md"] {
+            assert!(drawn.contains(line), "{line} is shown\n{drawn}");
+        }
+        assert!(
+            !drawn.contains('↳'),
+            "no second row for the command\n{drawn}"
+        );
+        insta::assert_snapshot!(drawn);
+
+        // The model's own command at the same level shows neither.
+        let blocks = vec![Block::Tool(finished("src\nCargo.toml\nREADME.md"))];
+        let quiet = drawn_at(&view(&blocks, &Status::Idle), 48, 20);
+        assert!(
+            quiet.contains("cargo test") && !quiet.contains("README.md"),
+            "{quiet}"
+        );
     }
 
     /// The files a line named are a row each under the turn, in the way a skill the
