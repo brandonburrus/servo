@@ -112,6 +112,7 @@ fn answer(text: &str) -> Reply {
         status: None,
         retry_after_s: None,
         delay_ms: 0,
+        usage: None,
     }
 }
 

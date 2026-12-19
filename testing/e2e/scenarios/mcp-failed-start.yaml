@@ -1,0 +1,68 @@
+# A server that cannot start fails its own command and nothing else. The model
+# gets exit 1 with what the server wrote to stderr before it died, the session
+# and the other server carry on, and the CLI reports the same server as a row in
+# the listing (exit 0, because the listing worked) and as an exit 1 for `tools`.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "mcp-broken"
+          description: "List the tools of a server that cannot start"
+  - assert:
+      last_tool_result: '(?s)^exit=1 .*error: mcp server `broken` .*fixture: refusing to start because FIXTURE_FAIL_START is set\nhint: '
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "mcp-broken echo --text hello"
+          description: "Call a tool of a server that cannot start"
+  - assert:
+      last_tool_result: '(?s)^exit=1 .*error: mcp server `broken` .*fixture: refusing to start because FIXTURE_FAIL_START is set'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "mcp-fixture echo --text still-works"
+          description: "Call a tool of the server that can start"
+  - assert:
+      last_tool_result: '^exit=0 [0-9.]+s\nstill-works\n$'
+    text: "one server failed and the other did not"
+actions:
+  - run: ["run", "--json", "use both servers"]
+    write:
+      .servo/config.json: |
+        {
+          "mcp": {
+            "servers": {
+              "broken": {
+                "command": "{mcp_fixture}",
+                "env": { "FIXTURE_FAIL_START": "1" }
+              },
+              "fixture": { "command": "{mcp_fixture}" }
+            }
+          }
+        }
+  - run: ["mcp", "ls"]
+  - run: ["mcp", "ls", "--json"]
+  - run: ["mcp", "tools", "broken"]
+expect:
+  requests: 4
+  processes:
+    - exit: 0
+      stdout_contains:
+        - "one server failed and the other did not"
+    - exit: 0
+      stdout_contains:
+        - "broken"
+        - "failed: mcp server `broken` could not be reached"
+        - "ready"
+    - exit: 0
+      stdout_contains:
+        - '"name": "broken"'
+        - '"status": "failed"'
+        - '"error": "mcp server `broken` could not be reached'
+        - 'fixture: refusing to start because FIXTURE_FAIL_START is set'
+        - '"status": "ready"'
+    - exit: 1
+      stderr_contains:
+        - "Error: mcp server broken could not be reached"
+        - "fixture: refusing to start because FIXTURE_FAIL_START is set"
+        - "Hint: "

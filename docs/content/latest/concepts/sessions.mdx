@@ -26,8 +26,10 @@ that stored path.
 ```sh
 servo session ls            # List sessions from the current directory
 servo session ls --all      # List every session across all directories
-servo session resume        # Resume the latest session
+servo session resume        # Resume the latest session you started
 servo session resume <id>   # Resume a specific session by ID
+servo session fork <id>     # Copy a session into a new one at its latest turn
+servo session rename <id> <name>   # Give a session a name
 ```
 
 ## Resuming a session
@@ -40,9 +42,11 @@ servo run --resume "Now run the failing test by itself."
 servo run --resume=<id> "Try the other approach."
 ```
 
-Without an ID, `--resume` picks the latest session in the working directory.
-The new prompt becomes the next turn, and the earlier conversation stays in
-context.
+Without an ID, `--resume` picks the latest session a person started in the
+working directory. A child session, one a plugin spawned, is never picked: it
+stays in `servo session ls` and resumes by its ID, while the session that
+started it is still stored. The new prompt becomes the
+next turn, and the earlier conversation stays in context.
 
 Resuming a session by ID uses the working directory stored in the session, not
 the directory where you typed the command. Project configuration and the
@@ -64,6 +68,40 @@ those old sessions. Try the following prompt:
 My project has moved from <old folder> to <new folder>. Help me update my servo sessions in ~/.servo/sessions that correspond to my project.
 ```
 </Callout>
+
+## Forking a session
+
+A fork is a new session that starts as a copy of another one up to a finished
+turn, so you can try a different direction without losing the original:
+
+```sh
+servo session fork <id>            # Up to the latest finished turn
+servo session fork <id> --at 2     # Up to the end of the second turn
+```
+
+Turns are counted from 1 in the order they ran. The fork keeps the earlier
+conversation, the model and reasoning effort it was on, and any context edits,
+and leaves out the turns after the one you named. It is listed in the same
+directory with `(forked)` after its title, and resumes like any other session. The original session is not changed, and can keep running while
+you fork it.
+
+Only a session you started can be forked; a session a plugin started for its own
+work is refused.
+
+## Naming a session
+
+A new session is titled from its first message: Servo sends it once to the
+`summarizer` model (the default model when none is set) for a few words, and
+listings show those words. The request runs beside the first turn and never holds
+it up; if it fails, the first line of the message is the title. Set
+`session.auto_title` to `false` in [`config.json`](/reference/configuration/config-json/#session)
+to turn it off.
+
+`/rename <name>` in the terminal interface, or `servo session rename <id> <name>`
+for a session nothing is running, gives it a name of your own, and a name you give
+is never replaced by a generated one. The name is one line, cut to 60 characters,
+and it is kept across resumes and forks. Renaming is not activity: the session
+keeps the date of its last turn.
 
 ## Switching models
 
@@ -103,6 +141,17 @@ unfinished turn `interrupted` and keeps the completed steps.
 On resume, Servo checks commands that were running when the previous process
 stopped. If a command is still alive, Servo records its outcome. Otherwise
 Servo records that the outcome is unknown. 
+
+If the session was waiting on a child session when the process stopped, the
+resume settles the child as well, and every session below it. Servo stops what
+they left running, finishes the turn each of them left open, and names the
+session whose command it stopped, or could not confirm stopped: `servo run`
+prints a `warning:` line on stderr and the terminal surface shows a note. The
+model is told which session it was waiting on and
+whether that session's work was stopped, could not be confirmed stopped, or only
+had its turn closed, so it does not repeat the work blindly. Afterwards
+`servo session ls` shows the child as `interrupted` rather than `active`. A
+child that another process has open is left to that process, and Servo says so.
 
 ## Inspecting a session
 

@@ -95,6 +95,9 @@ impl Frontend for Interactive {
             if let Some(transcript) = answer.transcript {
                 start.transcript = transcript;
             }
+            if let Some(mode) = answer.submit_while_running {
+                start.submit_while_running = mode;
+            }
             refreshed = answer.commands;
         }
         let commands =
@@ -264,6 +267,7 @@ impl Interactive {
         }
         app.commands = start.commands;
         app.transcript = start.transcript;
+        app.submit_while_running = start.submit_while_running;
         let folded = Instant::now();
         app.replay(drain(&mut stream), &warnings);
         app.effort = session.reasoning().effort;
@@ -402,6 +406,16 @@ impl Interactive {
                                 }
                                 dirty = true;
                             }
+                            Action::Steer(line) => {
+                                // Booked after the answer rather than before it, as
+                                // a send is: the answer says which dock the line
+                                // waits in, because a turn that had already decided
+                                // its last reply cannot take it.
+                                let delivery = session.steer(&line).await?;
+                                shared.app().delivered(line, &delivery);
+                                monitor.watch(Arc::clone(session));
+                                dirty = true;
+                            }
                             Action::Slash(line) => {
                                 shared.app().slashed(&line);
                                 let ran = if slash_is_cancellable(&shared, &line) {
@@ -415,6 +429,14 @@ impl Interactive {
                                     // The turn being watched belonged to the session
                                     // that was just put away.
                                     monitor = Monitor::default();
+                                }
+                                // What the command asked to send goes to the session
+                                // now on screen, the way a typed line would.
+                                for turn in shared.take_submitted() {
+                                    shared.app().clear_startup_warnings();
+                                    shared.app().sent_by_command(line.clone());
+                                    session.send(&turn).await?;
+                                    monitor.watch(Arc::clone(session));
                                 }
                                 dirty = true;
                             }
@@ -682,7 +704,9 @@ async fn deliver(
         }
         shared.app().placed = true;
     }
-    // Recorded on the app the prompt is shown in, which a move has just replaced.
+    // Recorded on the app the prompt is shown in, which a move has just replaced;
+    // a fresh app from a move has none of its own, so clearing them is a no-op.
+    shared.app().clear_startup_warnings();
     shared.app().sent(line.clone());
     session.send(&line).await?;
     Ok(moved.map_or(Delivered::Sent, Delivered::Moved))
@@ -707,6 +731,8 @@ async fn slash(
     let before = shared.app().blocks.len();
     if let Some(said) = caught(&name, command.run(args, shared, Arc::clone(session))).await {
         shared.app().failed(said, None);
+        // A command that failed has sent nothing, whatever it asked for first.
+        shared.take_submitted();
     }
     // A command can be the thing that changed the model, and the session is asked
     // rather than the log: a switch made before the first turn commits no
@@ -911,6 +937,7 @@ fn apply_presentation(app: &mut App, manager: &dyn SessionManager, cwd: Option<&
         cwd.map_or_else(Default::default, |cwd| manager.presentation(Path::new(cwd)));
     app.commands = presentation.commands;
     app.transcript = presentation.transcript;
+    app.submit_while_running = presentation.submit_while_running;
 }
 
 /// The name and the arguments of a `/name args` line.
@@ -1734,6 +1761,7 @@ mod tests {
             .expect("the record is not poisoned") = Some(servo_agent_sdk::Presentation {
             commands: servo_agent_sdk::CommandLevel::Output,
             transcript: servo_agent_sdk::TranscriptVerbosity::Full,
+            submit_while_running: servo_agent_sdk::SubmitWhileRunning::Queue,
         });
         let info = Finished::on("a/model").info.expect("the session has info");
         let mut app = App::new(String::new(), History::at(None));
@@ -1742,6 +1770,11 @@ mod tests {
         apply_presentation(&mut app, &manager, Some(&info.cwd));
         assert_eq!(app.commands, servo_agent_sdk::CommandLevel::Output);
         assert_eq!(app.transcript, servo_agent_sdk::TranscriptVerbosity::Full);
+        assert_eq!(
+            app.submit_while_running,
+            servo_agent_sdk::SubmitWhileRunning::Queue,
+            "what Enter does is the destination workspace's too"
+        );
     }
 
     /// A manager that only writes down what it was asked to open, so the request a
@@ -2000,7 +2033,7 @@ mod tests {
         assert!(
             matches!(
                 shared.app().blocks.first(),
-                Some(Block::User { text, ran: true }) if text == "/model a/b"
+                Some(Block::User { text, ran: true, .. }) if text == "/model a/b"
             ),
             "the command before it keeps its mark"
         );
@@ -2359,6 +2392,7 @@ mod tests {
             .expect("the record is not poisoned") = Some(servo_agent_sdk::Presentation {
             commands: servo_agent_sdk::CommandLevel::Output,
             transcript: servo_agent_sdk::TranscriptVerbosity::Full,
+            submit_while_running: servo_agent_sdk::SubmitWhileRunning::default(),
         });
         let shared = surface(&manager, Some(&main));
         let mut session: Arc<dyn SessionHandle> = Taking::named("original");

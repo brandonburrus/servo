@@ -6,7 +6,7 @@
 //! are settled in — that is [`crate::assemble`], which the headless `run` uses
 //! too, so the two surfaces cannot drift.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
@@ -16,14 +16,16 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, ListFilter, Listing, Opened, Placed, PluginRuntimeView,
-    Presentation, Reaped, ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionHandle,
-    SessionManager, SlashCommand, StartupAnswer, StartupQuestion, WorktreeChoice, WorktreeRemoved,
+    CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, Placed,
+    PluginRuntimeView, Presentation, Reaped, ReasoningInfo, Result, ResumeOpts, ResumeTarget,
+    SessionHandle, SessionManager, SlashCommand, StartupAnswer, StartupQuestion, WorktreeChoice,
+    WorktreeRemoved,
 };
 
 use crate::app;
 use crate::args::{Fail, Resume};
 use crate::assemble::{self, Built, Installed, Opening, Request};
+use crate::config;
 use crate::logging::LoggingCell;
 use crate::plugins;
 use crate::sessions;
@@ -69,6 +71,15 @@ pub(crate) struct Sessions {
     cwd: Option<PathBuf>,
     /// The frontend id this surface started, for plugin runtime refusals.
     frontend: Option<String>,
+    /// The warnings about the process, rather than about any one session, that
+    /// have been reported: what the plugins, the config, and the prompt budget have
+    /// to say is the same for the next session, and is said once.
+    ///
+    /// Kept as what was said and not as a flag, because a session opened later can
+    /// have something new to say: a resume into another project loads that
+    /// project's skills and config, and a warning no session has reported yet is
+    /// news whichever session it comes with.
+    announced: Mutex<BTreeSet<String>>,
 }
 
 /// One session this manager opened, and the handle it was opened for.
@@ -120,14 +131,22 @@ fn holds(opened: &Weak<dyn SessionHandle>, session: &Arc<dyn SessionHandle>) -> 
 /// What a listing hands a frontend.
 ///
 /// Ordered by the log's own activity before the limit is applied, which is the
-/// order `resume(Latest)` chooses in: a limit of one names the session a resume
-/// would continue, not the one the cache happens to sort first. A session that
-/// could not be read is named in the warnings rather than dropped, because the
-/// frontends show those and the manager writes to no terminal of its own.
+/// order `resume(Latest)` chooses in: a limit of one names the newest session
+/// listed, not the one the cache happens to sort first. Every session is listed,
+/// children included, so that newest may be a child; `resume(Latest)` takes the
+/// newest a person started and a child is resumed by its id (while the session
+/// that started it is still stored), which is why the listing is where a child is
+/// found. A session that could not be read is named in the warnings rather than
+/// dropped, because the frontends show those and the manager writes to no terminal
+/// of its own.
 fn listing(store: &SessionStore, listed: servo_agent_core::Listed, limit: usize) -> Listing {
     let mut entries = store.ordered_by_activity(listed.entries);
     entries.truncate(limit);
-    let warnings = listed.skipped.iter().map(sessions::skipped_line).collect();
+    let warnings = listed
+        .skipped
+        .iter()
+        .map(sessions::skipped_message)
+        .collect();
     Listing { entries, warnings }
 }
 
@@ -137,6 +156,8 @@ struct Settled {
     left_behind: Vec<Reaped>,
     rewrite: bool,
     unsettled: bool,
+    /// The sessions below the one being resumed, held until it has said what it found.
+    descendants: Vec<assemble::DescendantOpen>,
     /// What the frontend is already owed, before the build adds its own.
     warnings: Vec<String>,
     /// Where the session may move before its first prompt, for `Auto`.
@@ -174,6 +195,7 @@ impl Sessions {
             startup: Mutex::new(question),
             cwd,
             frontend,
+            announced: Mutex::new(BTreeSet::new()),
         }
     }
 
@@ -198,10 +220,11 @@ impl Sessions {
             left_behind,
             rewrite,
             unsettled,
-            mut warnings,
+            descendants,
+            warnings,
             deferred,
         } = settled;
-        warnings.extend(prepared.plugins.warnings().iter().cloned());
+        let plugin_warnings = prepared.plugins.warnings().to_vec();
         let built = assemble::build(Request {
             store,
             open,
@@ -211,6 +234,7 @@ impl Sessions {
             left_behind,
             rewrite,
             unsettled,
+            descendants,
             // A surface renders what it subscribes to; the log is written either
             // way, so nothing is forwarded anywhere else.
             params: serde_json::Map::new(),
@@ -226,14 +250,34 @@ impl Sessions {
         })
         .await
         .map_err(failed)?;
-        self.drive(built, warnings, workspace, deferred)
+        self.drive(built, warnings, plugin_warnings, workspace, deferred)
+    }
+
+    /// The process-wide warnings that have not been reported yet, each once.
+    fn unannounced(&self, warnings: Vec<String>) -> Vec<String> {
+        let said = self
+            .announced
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let mut fresh: Vec<String> = Vec::new();
+        for warning in warnings {
+            if !said.contains(&warning) && !fresh.contains(&warning) {
+                fresh.push(warning);
+            }
+        }
+        fresh
     }
 
     /// Drive a built session, and record the way to end it.
+    ///
+    /// `warnings` is what this session settled, which is its own to say.
+    /// `process_wide` and what the build reports are about the process, and are said
+    /// by whichever session first has them.
     fn drive(
         &self,
         built: Built,
         mut warnings: Vec<String>,
+        mut process_wide: Vec<String>,
         workspace: String,
         deferred: Option<Deferred>,
     ) -> Result<Opened> {
@@ -246,8 +290,10 @@ impl Sessions {
             warnings: reported,
             shadowed,
         } = built;
-        warnings.extend(reported);
-        warnings.extend(shadowed);
+        process_wide.extend(reported);
+        process_wide.extend(shadowed);
+        let fresh = self.unannounced(process_wide);
+        warnings.extend(fresh.iter().cloned());
         let Started { session, closer } =
             servo_agent_core::start(session, hosted, children, fanout);
         self.registry()?.insert(
@@ -260,6 +306,12 @@ impl Sessions {
                 deferred,
             },
         );
+        // Only a session that opened has said them: an open that failed leaves them
+        // for the next.
+        self.announced
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .extend(fresh);
         Ok(Opened { session, warnings })
     }
 
@@ -291,7 +343,9 @@ fn named(path: Option<&Path>) -> Result<Option<String>> {
 /// [`Sessions::resume`] runs the same pass, and it is there the verdicts are
 /// committed. This one is for the failure in between: a config or a plugin set
 /// that will not load ends the command, and the processes a killed run left behind
-/// must not still be writing to the workspace when it does. Nothing is said about
+/// must not still be writing to the workspace when it does, which includes the ones
+/// a session below it left: they are stopped here too, and let go of, with their
+/// verdicts kept in their own sessions for the resume that follows. Nothing is said about
 /// a failure of its own — a resume that cannot reach its session reports that
 /// itself, with more to say about it.
 ///
@@ -345,11 +399,23 @@ impl Sessions {
         name: &str,
         enabled: bool,
     ) -> Result<servo_agent_sdk::PluginToggle> {
+        self.toggle(session, name, enabled).map_err(failed)
+    }
+
+    /// [`Sessions::toggle_plugin`], keeping the hint apart for a caller that
+    /// reports it on its own.
+    fn toggle(
+        &self,
+        session: Option<&Arc<dyn SessionHandle>>,
+        name: &str,
+        enabled: bool,
+    ) -> std::result::Result<servo_agent_sdk::PluginToggle, Fail> {
         // What this manager keeps about the session asking, when one is and this
         // manager opened it.
         let live = match session {
             Some(handle) => self
-                .registry()?
+                .registry()
+                .map_err(|error| Fail::new(error.to_string(), "this is a bug in servo"))?
                 .get(&handle.id())
                 .filter(|registered| registered.holds(handle))
                 .map(|registered| {
@@ -365,11 +431,9 @@ impl Sessions {
             .or_else(|| self.cwd.clone());
         let policy = self.policy();
         let frontend = self.frontend.clone();
-        let sources = app::sources_at(cwd.as_deref(), policy).map_err(failed)?;
-        let setup = servo_agent_core::load_prompt_config(&sources)
-            .map_err(|error| failed(app::fail_from(error)))?;
-        let set = plugins::load_unvalidated(&setup)
-            .map_err(|error| failed(Fail::new(error.problem(), error.hint())))?;
+        let sources = app::sources_at(cwd.as_deref(), policy)?;
+        let setup = servo_agent_core::load_prompt_config(&sources).map_err(app::fail_from)?;
+        let set = plugins::load_unvalidated(&setup, &sources).map_err(app::fail_plugin)?;
         let selected_model = session.map(|handle| handle.model());
         let selected_model = selected_model
             .as_deref()
@@ -426,7 +490,27 @@ impl Sessions {
                 Ok(set)
             },
         )
-        .map_err(|error| failed(Fail::new(error.problem(), error.hint())))
+        .map_err(app::fail_plugin)
+    }
+
+    /// The sources a config command reads and writes: the user file this process
+    /// resolved, whatever workspace the surface is in.
+    fn config_sources(&self) -> std::result::Result<servo_agent_core::Sources, Fail> {
+        Ok(servo_agent_core::Sources::from_process()?)
+    }
+
+    /// One config write, with `<id>.disabled` toggled for `session` when there is
+    /// one: what that session is using is what a disable is refused for.
+    fn write_config(
+        &self,
+        session: Option<&Arc<dyn SessionHandle>>,
+        write: impl FnOnce(
+            &servo_agent_core::Sources,
+            &dyn Fn(&str, bool) -> std::result::Result<servo_agent_sdk::PluginToggle, Fail>,
+        ) -> std::result::Result<servo_agent_sdk::ConfigChange, Fail>,
+    ) -> Result<servo_agent_sdk::ConfigChange> {
+        let sources = self.config_sources().map_err(failed)?;
+        write(&sources, &|id, enabled| self.toggle(session, id, enabled)).map_err(failed)
     }
 }
 
@@ -486,6 +570,7 @@ impl SessionManager for Sessions {
             left_behind,
             rewrite,
             unsettled,
+            descendants: Vec::new(),
             warnings: Vec::new(),
             deferred,
         };
@@ -509,6 +594,7 @@ impl SessionManager for Sessions {
             unsettled,
             recovery,
             skipped,
+            descendants,
         } = assemble::opening_without_blocking(Some(request), Some(here)).await?;
         let Some(locked) = locked else {
             return Err(Error::Invalid(NO_SESSION.to_owned()));
@@ -538,6 +624,7 @@ impl SessionManager for Sessions {
             left_behind,
             rewrite,
             unsettled,
+            descendants,
             warnings,
             // A resumed session keeps the directory it was started in.
             deferred: None,
@@ -555,10 +642,24 @@ impl SessionManager for Sessions {
         Ok(listing(&store, listed, filter.limit.unwrap_or(LIST_LIMIT)))
     }
 
+    async fn fork(&self, opts: ForkOpts) -> Result<Forked> {
+        let (store, _) = sessions::store().map_err(failed)?;
+        // A fork copies files, which may be large, so it runs where a blocking
+        // copy cannot stall the surface that asked for it.
+        tokio::task::spawn_blocking(move || {
+            let source = store.resolve(&opts.source)?;
+            store.fork(&source, opts.turn)
+        })
+        .await
+        .map_err(|error| Error::Other(format!("the fork did not finish: {error}")))?
+        .map_err(|error| failed(sessions::fail(error)))
+    }
+
     fn presentation(&self, cwd: &Path) -> Presentation {
         Presentation {
             commands: app::commands_at_policy(Some(cwd), self.policy()),
             transcript: app::transcript_at_policy(Some(cwd), self.policy()),
+            submit_while_running: app::submit_at_policy(Some(cwd), self.policy()),
         }
     }
 
@@ -589,6 +690,56 @@ impl SessionManager for Sessions {
         enabled: bool,
     ) -> Result<servo_agent_sdk::PluginToggle> {
         self.toggle_plugin(Some(session), name, enabled)
+    }
+
+    fn edit_plugin_setting(
+        &self,
+        edit: &servo_agent_sdk::SettingEdit,
+    ) -> Result<servo_agent_sdk::SettingEditReport> {
+        let sources = app::sources_at(self.cwd.as_deref(), self.policy()).map_err(failed)?;
+        servo_agent_core::edit_plugin_setting(&sources, edit)
+            .map_err(|error| failed(app::fail_from(error)))
+    }
+
+    fn config_list(&self) -> Result<Vec<servo_agent_sdk::ConfigEntry>> {
+        let sources = self.config_sources().map_err(failed)?;
+        config::entries(&sources).map_err(failed)
+    }
+
+    fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>> {
+        let sources = self.config_sources().map_err(failed)?;
+        config::get(&sources, key).map_err(failed)
+    }
+
+    fn config_set(&self, key: &str, value: &str) -> Result<servo_agent_sdk::ConfigChange> {
+        self.write_config(None, |sources, toggle| {
+            config::set(sources, key, value, toggle)
+        })
+    }
+
+    fn config_unset(&self, key: &str) -> Result<servo_agent_sdk::ConfigChange> {
+        self.write_config(None, |sources, toggle| config::unset(sources, key, toggle))
+    }
+
+    fn config_set_for_session(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        key: &str,
+        value: &str,
+    ) -> Result<servo_agent_sdk::ConfigChange> {
+        self.write_config(Some(session), |sources, toggle| {
+            config::set(sources, key, value, toggle)
+        })
+    }
+
+    fn config_unset_for_session(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        key: &str,
+    ) -> Result<servo_agent_sdk::ConfigChange> {
+        self.write_config(Some(session), |sources, toggle| {
+            config::unset(sources, key, toggle)
+        })
     }
 
     fn slash_commands(
@@ -647,6 +798,7 @@ impl SessionManager for Sessions {
             commands: Some(plugins::commands(&plugins)),
             command_level: Some(app::commands_at_policy(self.cwd.as_deref(), policy)),
             transcript: Some(app::transcript_at_policy(self.cwd.as_deref(), policy)),
+            submit_while_running: Some(app::submit_at_policy(self.cwd.as_deref(), policy)),
         })
     }
 
@@ -755,7 +907,7 @@ impl Sessions {
     fn worktrees(&self) -> std::result::Result<Worktrees, Fail> {
         let sources = app::sources_at(self.cwd.as_deref(), self.policy())?;
         let setup = servo_agent_core::load_prompt_config(&sources).map_err(app::fail_from)?;
-        let set = plugins::load_unvalidated(&setup)
+        let set = plugins::load_unvalidated(&setup, &sources)
             .map_err(|error| Fail::new(error.problem(), error.hint()))?;
         let enabled = set
             .enabled()
@@ -1015,6 +1167,7 @@ mod tests {
             api: "chat_completions".to_owned(),
             parent_id: None,
             depth: 0,
+            forked_from: None,
             status: servo_agent_sdk::SessionStatus::Idle,
             servo_version: "0.1.0".to_owned(),
         }
@@ -1026,8 +1179,8 @@ mod tests {
         SessionStore::new(tempfile::tempdir().expect("temp dir").keep())
     }
 
-    /// The order a resume with no id picks in, and the limit applied after it: a
-    /// limit of one names the session a resume would continue.
+    /// The order a resume with no id sorts in, and the limit applied after it: a
+    /// limit of one names the newest session listed.
     #[test]
     fn a_listing_is_newest_first_and_stops_at_the_limit() {
         let store = empty_store();
@@ -1073,6 +1226,32 @@ mod tests {
         );
     }
 
+    /// A resume of the latest passes over a child, so a listing is the only place
+    /// one is found without its id: it has to show it, and show it newest first
+    /// like any other session, even under a limit of one.
+    #[test]
+    fn a_listing_shows_a_child_that_a_resume_of_the_latest_passes_over() {
+        let store = empty_store();
+        let mut child = meta("01JR0000000000000000000CHILD", "2026-12-09T13:00:00.000Z");
+        child.parent_id = Some(SessionId::from("01JR000000000000000000PARENT".to_owned()));
+        child.depth = 1;
+        let listed = servo_agent_core::Listed {
+            entries: vec![
+                meta("01JR000000000000000000PARENT", "2026-12-09T11:00:00.000Z"),
+                child,
+            ],
+            skipped: Vec::new(),
+        };
+
+        let limited = listing(&store, listed, 1);
+        let named: Vec<&str> = limited
+            .entries
+            .iter()
+            .map(|meta| meta.id.as_str())
+            .collect();
+        assert_eq!(named, vec!["01JR0000000000000000000CHILD"]);
+    }
+
     /// `canonicalize` succeeds for a regular file, and a session recorded under
     /// one is a session no turn can ever run in.
     #[test]
@@ -1100,6 +1279,7 @@ mod tests {
             startup: Mutex::new(None),
             cwd: None,
             frontend: None,
+            announced: Mutex::new(BTreeSet::new()),
         };
         let panicked = std::thread::scope(|scope| {
             scope
@@ -1137,12 +1317,14 @@ mod tests {
             startup: Mutex::new(None),
             cwd: None,
             frontend: None,
+            announced: Mutex::new(BTreeSet::new()),
         };
         let settled = Settled {
             store,
             left_behind: Vec::new(),
             rewrite: true,
             unsettled: false,
+            descendants: Vec::new(),
             warnings: vec!["a plugin had something to say".to_owned()],
             deferred: None,
         };
@@ -1184,6 +1366,91 @@ mod tests {
         );
     }
 
+    /// What the config and the plugins have to say is about the process, so a warning
+    /// is said once and the next session does not repeat it, but one the earlier
+    /// sessions did not have is news: a resume into another project loads other
+    /// skills and config. What a session settled is its own, and every session says it.
+    #[tokio::test]
+    async fn a_process_wide_warning_is_said_once_and_a_new_one_when_it_appears() {
+        use crate::assemble::tests::{LEVELS, new_session, prepared_with};
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        let ignored = LEVELS.replace(
+            r#""api_key_env": "PATH","#,
+            r#""api_key_env": "PATH", "extra_body": {"reasoning_effort": "high"},"#,
+        );
+        // The same config again, and then one that is over the prompt's budget too.
+        let over_budget = ignored.replace(
+            r#""model": {"#,
+            r#""budgets": {"system_prompt_warn_limit": 1}, "model": {"#,
+        );
+        let sessions = Sessions::with_policy(ProjectConfigPolicy::RequireTrust);
+        let mut opened = Vec::new();
+        for (config, owed) in [
+            (&ignored, "left one behind"),
+            (&ignored, "left another behind"),
+            (&over_budget, "left a third behind"),
+        ] {
+            let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+            let settled = Settled {
+                store: store.clone(),
+                left_behind: Vec::new(),
+                rewrite: true,
+                unsettled: false,
+                descendants: Vec::new(),
+                warnings: vec![owed.to_owned()],
+                deferred: None,
+            };
+            opened.push(
+                sessions
+                    .build(
+                        settled,
+                        prepared_with(dir.path(), config),
+                        open,
+                        dir.path().to_string_lossy().into_owned(),
+                        false,
+                    )
+                    .await
+                    .expect("a session"),
+            );
+        }
+
+        let ignored = |warning: &String| warning.contains("reasoning_effort is ignored");
+        let budget = |warning: &String| warning.contains("over budgets.system_prompt_warn_limit");
+        assert!(
+            opened[0].warnings.iter().any(ignored),
+            "the first session says what the config says: {:?}",
+            opened[0].warnings
+        );
+        assert!(
+            !opened[1].warnings.iter().any(ignored),
+            "the second does not say it again: {:?}",
+            opened[1].warnings
+        );
+        assert!(
+            opened[2].warnings.iter().any(budget),
+            "a warning no session has reported is reported: {:?}",
+            opened[2].warnings
+        );
+        assert!(
+            !opened[2].warnings.iter().any(ignored),
+            "and the one that was said is still not repeated: {:?}",
+            opened[2].warnings
+        );
+        for (session, owed) in opened.iter().zip([
+            "left one behind",
+            "left another behind",
+            "left a third behind",
+        ]) {
+            assert!(
+                session.warnings.iter().any(|warning| warning == owed),
+                "what a session settled is its own to say: {:?}",
+                session.warnings
+            );
+        }
+    }
+
     /// A listing is the store's answer for one directory, not a manager inventing
     /// a session of its own.
     #[tokio::test]
@@ -1201,6 +1468,23 @@ mod tests {
             .await
             .expect("a directory no session was ever started in");
         assert!(listed.entries.is_empty(), "{:?}", listed.entries);
+    }
+
+    /// A fork goes through the same store a listing reads, and its refusal is
+    /// the store's, carried with the hint a person acts on.
+    #[tokio::test]
+    async fn a_fork_of_a_session_that_is_not_stored_is_refused() {
+        let sessions = Sessions::with_policy(ProjectConfigPolicy::RequireTrust);
+        let error = sessions
+            .fork(ForkOpts::new("01NOSUCHSESSIONFORKZZZZZZZ").at(1))
+            .await
+            .expect_err("nothing is stored under that id");
+        assert!(
+            matches!(&error, Error::Other(message)
+                if message.contains("no session 01NOSUCHSESSIONFORKZZZZZZZ")
+                    && message.contains("servo session ls")),
+            "{error:?}"
+        );
     }
 
     /// A resume that names no session it can find has no workspace to hand a
@@ -1261,6 +1545,7 @@ mod tests {
                     content: vec![servo_agent_sdk::ContentPart::Text {
                         text: "hello".to_owned(),
                     }],
+                    steered: false,
                 },
             ))
             .expect("publish the index");
@@ -1425,6 +1710,7 @@ mod tests {
             startup: Mutex::new(None),
             cwd: None,
             frontend: None,
+            announced: Mutex::new(BTreeSet::new()),
         }
     }
 
@@ -1441,6 +1727,7 @@ mod tests {
             left_behind: Vec::new(),
             rewrite: true,
             unsettled: false,
+            descendants: Vec::new(),
             warnings: Vec::new(),
             deferred,
         };

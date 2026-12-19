@@ -2,11 +2,11 @@
 //!
 //! `servo run --worktree`, a session created with `WorktreeChoice::New`, and the
 //! lazy move before a session's first prompt all come here, so every worktree
-//! Servo makes copies its source's trust decision the same way ([ADR-0021]). The
+//! Servo makes copies its source's trust decision the same way ([ADR-0028]). The
 //! git work itself is the `worktree` plugin's library; this module decides when
 //! to call it and what the person is told.
 //!
-//! [ADR-0021]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0021-worktree-plugin.md
+//! [ADR-0028]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0028-worktree-plugin.md
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -29,6 +29,11 @@ const NAMED_FILES: usize = 20;
 /// The keys of a plugin entry the host owns, which core removes before a plugin
 /// reads its settings; the plugin's own type refuses any key it does not know.
 const HOST_KEYS: &[&str] = &["disabled", "hook_timeout_s", "command", "args"];
+
+/// Provenance metadata a loaded config attaches to a plugin entry
+/// (`core::config::PLUGIN_LAYERS_KEY`, not public outside the core crate), stripped
+/// the same way as `HOST_KEYS` before the plugin's `deny_unknown_fields` type reads it.
+const LAYERS_KEY: &str = "$layers";
 
 /// The `worktree` plugin's settings as a loaded config left them, with what
 /// creating a worktree needs besides.
@@ -119,6 +124,7 @@ impl Worktrees {
         let settings = match enabled {
             true => {
                 let mut entry = plugins.get(ID).cloned().unwrap_or_default();
+                entry.remove(LAYERS_KEY);
                 for key in HOST_KEYS {
                     entry.remove(*key);
                 }

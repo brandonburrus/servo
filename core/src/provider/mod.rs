@@ -235,6 +235,15 @@ impl ConfiguredProviders {
             .config
             .resolve_again(spec, &self.env, "the model you asked for")
             .map_err(|error| Error::Invalid(error.to_string()))?;
+        self.build(model, endpoint)
+    }
+
+    /// The provider that serves `model` from `endpoint`, with its key resolved.
+    fn build(
+        &self,
+        model: crate::config::ResolvedModel,
+        endpoint: Endpoint,
+    ) -> Result<ResolvedProviderWithRedaction> {
         let key = resolve_key(&endpoint, &self.env, self.store.as_deref())?;
         let values = redaction_values_for(&endpoint, &self.env, Some(key.expose_secret()));
         let Some(factory) = self.factories.get(&endpoint.api) else {
@@ -309,6 +318,15 @@ impl Providers for ConfiguredProviders {
 
     fn resolve_with_redaction(&self, spec: &str) -> Result<ResolvedProviderWithRedaction> {
         self.resolve_with_values(spec)
+    }
+
+    fn resolve_summarizer(&self) -> Result<ResolvedProvider> {
+        let (model, endpoint) = self
+            .config
+            .resolve_role(servo_agent_sdk::ModelRole::Summarizer, &self.env)
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+        let (provider, choice, reasoning, _) = self.build(model, endpoint)?;
+        Ok((provider, choice, reasoning))
     }
 }
 #[cfg(test)]
@@ -482,6 +500,42 @@ mod tests {
         assert_eq!(choice.api, "plugin_dialect");
         assert_eq!(reasoning.supported.len(), 2);
         assert_eq!(reasoning.default.expect("a default").as_str(), "high");
+    }
+
+    /// The summarizer role is built the way the default is when nothing sets it
+    /// apart, and keeps its own endpoint when it sits on another provider.
+    #[test]
+    fn the_summarizer_is_the_default_model_unless_the_config_names_one() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let write = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, body).expect("write the config");
+            path
+        };
+        let providers = r#""providers": {
+            "mine": {"api": "chat_completions", "base_url": "http://one.test/v1", "api_key_env": "K"},
+            "other": {"api": "chat_completions", "base_url": "http://two.test/v1", "api_key_env": "K"}
+        }"#;
+        for (summarizer, expected) in [
+            ("", ("mine", "big")),
+            (r#", "summarizer": "mine/small""#, ("mine", "small")),
+            (r#", "summarizer": "other/tiny""#, ("other", "tiny")),
+        ] {
+            let path = write(
+                "config.json",
+                &format!(r#"{{"model": {{"default": "mine/big"{summarizer}}}, {providers}}}"#),
+            );
+            let sources = Sources::new(dir.path())
+                .with_user_config(path)
+                .with_env("K", "k");
+            let config = load(&sources, None).expect("loads");
+            let host = ConfiguredProviders::new(config, sources.env, None)
+                .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
+
+            let (_, choice, _) = host.resolve_summarizer().expect("resolves");
+
+            assert_eq!((choice.provider.as_str(), choice.model.as_str()), expected);
+        }
     }
 
     #[test]

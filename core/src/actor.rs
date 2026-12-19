@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    ChildSpec, EndReason, Error, EventStream, ModelInfo, ReasoningInfo, Result, SessionHandle,
-    Spawned, TurnOutcome,
+    ChildSpec, Delivery, EndReason, Error, EventStream, ModelInfo, ReasoningInfo, Result,
+    SessionHandle, Spawned, TurnOutcome,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -30,6 +30,7 @@ use crate::events::{Fanout, SinkError};
 use crate::fold::fold;
 use crate::session::Approvals;
 use crate::session::{Ids, Session};
+use crate::steer::Steering;
 
 /// What a frontend asks the task that owns the session.
 enum Call {
@@ -37,6 +38,11 @@ enum Call {
     Send {
         input: String,
         reply: oneshot::Sender<Result<TurnId>>,
+    },
+    /// Input for the turn that is running, or a turn of its own when none can read it.
+    Steer {
+        input: String,
+        reply: oneshot::Sender<Result<Delivery>>,
     },
     /// A turn whose answer the caller wants, rather than its name.
     Ask {
@@ -283,6 +289,33 @@ impl SessionHandle for Driven {
         }
     }
 
+    async fn steer(&self, input: &str) -> Result<Delivery> {
+        // Refused and counted for the reasons a send is. The count is released
+        // again by the task that owns the session when the input is steered, because
+        // the turn it joins is already holding the one that keeps the session busy.
+        reached_itself(&self.hosted.id())?;
+        self.idle.begin();
+        let (reply, answer) = oneshot::channel();
+        if self
+            .calls
+            .send(Call::Steer {
+                input: input.to_owned(),
+                reply,
+            })
+            .is_err()
+        {
+            self.idle.finish(None);
+            return Err(gone(&"the session"));
+        }
+        match answer.await {
+            Ok(answered) => answered,
+            Err(_) => {
+                self.idle.finish(None);
+                Err(gone(&"the session"))
+            }
+        }
+    }
+
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
         Ok(self.fanout.subscribe(since))
     }
@@ -297,6 +330,12 @@ impl SessionHandle for Driven {
 
     async fn edit_context(&self, edit: servo_agent_sdk::ContextEdit) -> Result<()> {
         self.hosted.edit_context(edit).await
+    }
+
+    // The same hosted handle: a name is a record in the log, not a call the turn
+    // that is running has to answer.
+    async fn rename(&self, title: &str) -> Result<()> {
+        self.hosted.rename(title).await
     }
 
     async fn context_text(&self, ids: &[servo_agent_sdk::MsgId]) -> Result<String> {
@@ -410,13 +449,31 @@ fn enqueue(
     queue: &mut VecDeque<Pending>,
     reply: oneshot::Sender<Result<TurnId>>,
 ) {
+    let turn = queued(input, ids, queue);
+    let _ = reply.send(Ok(turn));
+}
+
+/// Queue steered input as a turn of its own, because no running turn can read it:
+/// the session is idle, or the turn has already decided its last reply.
+fn enqueue_steered(
+    input: String,
+    ids: &Ids,
+    queue: &mut VecDeque<Pending>,
+    reply: oneshot::Sender<Result<Delivery>>,
+) {
+    let turn = queued(input, ids, queue);
+    let _ = reply.send(Ok(Delivery::Queued(turn)));
+}
+
+/// Put `input` at the back of the queue and name the turn it will run as.
+fn queued(input: String, ids: &Ids, queue: &mut VecDeque<Pending>) -> TurnId {
     let turn = TurnId::from(ids.next("turn"));
-    let _ = reply.send(Ok(turn.clone()));
     queue.push_back(Pending {
-        turn,
+        turn: turn.clone(),
         input,
         answer: None,
     });
+    turn
 }
 
 /// Queue a turn whose caller waits for the answer instead of the name.
@@ -544,6 +601,7 @@ async fn drive(
         fanout: Arc::clone(&fanout),
     };
     let mut queue: VecDeque<Pending> = VecDeque::new();
+    let steering = session.steering();
     // The calls a running turn has to answer after it, held here rather than in
     // the turn: a turn that unwinds would take its own queue with it, and a close
     // waiting in it would be dropped before `end` could answer it. Its caller
@@ -560,7 +618,14 @@ async fn drive(
             deferred: &mut deferred,
             calls: &mut calls,
         };
-        let serving = turns(&mut session, &ids, &mut mailbox, &mut queue, &idle);
+        let serving = turns(
+            &mut session,
+            &ids,
+            &mut mailbox,
+            &mut queue,
+            &idle,
+            &steering,
+        );
         futures::pin_mut!(serving);
         futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(serving))
             .await
@@ -620,6 +685,7 @@ async fn turns(
     mailbox: &mut Mailbox<'_>,
     queue: &mut VecDeque<Pending>,
     idle: &Idle,
+    steering: &Steering,
 ) -> Closing {
     let mut last = TurnReason::Completed;
     loop {
@@ -638,7 +704,7 @@ async fn turns(
         // Idleness was counted when the turn was sent: this turn holds one count,
         // and finishing it releases it.
         let pending = queue.pop_front().expect("the queue is not empty");
-        match run(session, pending, ids, mailbox, queue, idle).await {
+        match run(session, pending, ids, mailbox, queue, idle, steering).await {
             Ran::Turn(reason) => {
                 last = reason;
                 // What is already waiting is answered before the turn that
@@ -695,6 +761,10 @@ enum Ran {
 }
 
 /// Run one turn, serving the frontend's calls for as long as it takes.
+// Each argument is a different handle the task shares with the frontend's calls
+// (the ids, the queue, the idle count, the steering inbox); a bundle struct would
+// only rename them at the one call site.
+#[allow(clippy::too_many_arguments)]
 async fn run(
     session: &mut Session,
     pending: Pending,
@@ -702,6 +772,7 @@ async fn run(
     mailbox: &mut Mailbox<'_>,
     queue: &mut VecDeque<Pending>,
     idle: &Idle,
+    steering: &Steering,
 ) -> Ran {
     let Pending {
         turn,
@@ -710,6 +781,10 @@ async fn run(
     } = pending;
     let cancel = CancellationToken::new();
     let before = session.messages().len();
+    // Open before the turn is first polled: a steer that is already in the mailbox
+    // when this turn is picked up is answered by the select below, possibly ahead of
+    // the turn's own first step, and an inbox not yet open would send it to the queue.
+    steering.open(turn.clone());
 
     let mut left = false;
     let outcome = {
@@ -727,7 +802,9 @@ async fn run(
                         // session is answered: the rest waits its end, because a
                         // model switch mid-turn would change the model under the
                         // request already sent.
-                        if let Some(waiting) = serve_while_running(call, &cancel, ids, queue) {
+                        if let Some(waiting) =
+                            serve_while_running(call, &cancel, ids, queue, steering, idle)
+                        {
                             mailbox.deferred.push_back(waiting);
                         }
                     }
@@ -742,6 +819,19 @@ async fn run(
             }
         }
     };
+    // Input steered into this turn that it ended without reading, because it was
+    // interrupted, failed, or stopped before its next round, is a turn of its own
+    // now. It runs ahead of what queued behind this turn and in the order it was
+    // typed, and it is counted before this turn's own count is released so that a
+    // waiter is never told the session is idle between the two.
+    for input in steering.close().into_iter().rev() {
+        idle.begin();
+        queue.push_front(Pending {
+            turn: TurnId::from(ids.next("turn")),
+            input,
+            answer: None,
+        });
+    }
     let reason = match &outcome {
         Ok(ran) => ran.reason,
         Err(error) => {
@@ -823,6 +913,8 @@ fn serve_while_running(
     cancel: &CancellationToken,
     ids: &Ids,
     queue: &mut VecDeque<Pending>,
+    steering: &Steering,
+    idle: &Idle,
 ) -> Option<Call> {
     match call {
         Call::Interrupt { reply } => {
@@ -833,6 +925,21 @@ fn serve_while_running(
         }
         Call::Send { input, reply } => {
             enqueue(input, ids, queue, reply);
+            None
+        }
+        Call::Steer { input, reply } => {
+            match steering.offer(input) {
+                // The running turn will read it, and it already holds the count that
+                // keeps the session busy, so the one `steer` took is released: a
+                // waiter has no turn of its own to wait for.
+                Ok(turn) => {
+                    idle.finish(None);
+                    let _ = reply.send(Ok(Delivery::Steered(turn)));
+                }
+                // The turn has decided its last reply, so this is a turn of its own
+                // and keeps the count `steer` took for it.
+                Err(input) => enqueue_steered(input, ids, queue, reply),
+            }
             None
         }
         // Asked for an answer, so it queues like a send: the turn it becomes is
@@ -878,6 +985,11 @@ async fn serve(
     match call {
         Call::Send { input, reply } => {
             enqueue(input, ids, queue, reply);
+            Served::Continue
+        }
+        // Nothing is running to steer, so the input is a turn of its own.
+        Call::Steer { input, reply } => {
+            enqueue_steered(input, ids, queue, reply);
             Served::Continue
         }
         Call::Ask { task, reply } => {
@@ -1003,6 +1115,7 @@ mod tests {
     };
     use crate::events::DiscardEvents;
     use crate::session::Ids;
+    use crate::steer::Steering;
 
     /// A command that waits on the session it runs inside waits forever, so the
     /// call is refused rather than left to hang.
@@ -1176,6 +1289,8 @@ mod tests {
             &CancellationToken::new(),
             &Ids::new(),
             &mut queue,
+            &Steering::default(),
+            &Idle::default(),
         );
         assert!(
             matches!(held, Some(Call::SetModel { .. })),
@@ -1202,6 +1317,8 @@ mod tests {
             &CancellationToken::new(),
             &Ids::new(),
             &mut queue,
+            &Steering::default(),
+            &Idle::default(),
         );
         assert!(
             matches!(held, Some(Call::SetReasoning { .. })),
@@ -1370,6 +1487,7 @@ mod tests {
                 id: "msg_1".into(),
                 role: "user",
                 bytes: 5,
+                steered: false,
             }],
             ..Default::default()
         });
@@ -1380,6 +1498,53 @@ mod tests {
         let info = driven.context().await.expect("readable");
         assert_eq!(info.entries.len(), 1);
         assert_eq!(info.edits.len(), 1, "the edit is the log's");
+    }
+
+    /// A name is a record, not a turn: it is committed through the hosted handle
+    /// while a turn is running, and never queued behind it in the mailbox.
+    #[tokio::test]
+    async fn a_session_is_named_while_a_turn_runs_without_going_through_the_mailbox() {
+        struct Keep(std::sync::Mutex<Vec<servo_agent_sdk::EventPayload>>);
+        impl crate::events::EventSink for Keep {
+            fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
+                self.0.lock().expect("the record").push(event.payload);
+                Ok(())
+            }
+        }
+        let keep = Arc::new(Keep(std::sync::Mutex::new(Vec::new())));
+        let hosted = crate::child::CurrentSession::handle(
+            crate::child::Hosting::new(SessionId::from("01J0000000000000000000000A"), 0, "/work")
+                .with_identity(crate::session::Identity::created()),
+            Arc::new(NoChildren),
+            crate::events::Emitter::new(keep.clone()),
+            crate::child::Children::new(),
+        );
+        let (calls, mut mailbox) = mpsc::unbounded_channel();
+        let idle = Arc::new(Idle::default());
+        idle.begin();
+        let driven = Driven {
+            hosted,
+            calls,
+            fanout: Fanout::new(
+                Arc::new(DiscardEvents),
+                Arc::new(DiscardEvents),
+                8,
+                Vec::new(),
+            ),
+            idle,
+            approvals: Arc::default(),
+        };
+
+        driven.rename("  a name ").await.expect("a rename");
+
+        assert_eq!(
+            *keep.0.lock().expect("the record"),
+            vec![servo_agent_sdk::EventPayload::SessionRenamed {
+                title: "a name".to_owned(),
+                generated: false,
+            }]
+        );
+        assert!(mailbox.try_recv().is_err(), "the turn was not asked");
     }
 
     /// A command cannot interrupt the session it runs inside either: the turn it
@@ -1455,6 +1620,105 @@ mod tests {
             .scope(hosted, async { driven.set_reasoning(Some("high")).await })
             .await;
         assert!(matches!(refused, Err(Error::Reentrant(_))), "{refused:?}");
+    }
+
+    /// Steering is an input to the turn the caller is running inside, so the
+    /// command that reaches back for it is refused like one that sends.
+    #[tokio::test]
+    async fn a_command_cannot_steer_the_session_it_runs_inside() {
+        let hosted = SessionId::from("01J0000000000000000000000A");
+        let idle = Arc::new(Idle::default());
+        let (calls, _mailbox) = mpsc::unbounded_channel();
+        let driven = Driven {
+            approvals: Arc::default(),
+            hosted: Arc::new(Hosted(hosted.clone())),
+            calls,
+            fanout: Fanout::new(
+                Arc::new(DiscardEvents),
+                Arc::new(DiscardEvents),
+                8,
+                Vec::new(),
+            ),
+            idle: Arc::clone(&idle),
+        };
+        let refused = crate::child::EXECUTING
+            .scope(hosted, async { driven.steer("hello").await })
+            .await;
+        assert!(matches!(refused, Err(Error::Reentrant(_))), "{refused:?}");
+        assert_eq!(idle.busy(), 0, "a refused steer is not counted as a turn");
+    }
+
+    /// An input the running turn takes is released from the count `steer` made
+    /// for it: the turn it joined already holds the one that keeps the session
+    /// busy, so a waiter must not be left waiting for a turn that was never made.
+    #[test]
+    fn steered_input_the_running_turn_takes_does_not_stay_counted() {
+        let steering = Steering::default();
+        steering.open(servo_agent_sdk::TurnId::from("turn_1"));
+        let idle = Idle::default();
+        idle.begin(); // the running turn's own count
+        idle.begin(); // the one `steer` took before asking the actor
+        let mut queue = std::collections::VecDeque::new();
+        let (reply, mut answered) = oneshot::channel();
+        let held = serve_while_running(
+            Call::Steer {
+                input: "use the v2 api".to_owned(),
+                reply,
+            },
+            &CancellationToken::new(),
+            &Ids::new(),
+            &mut queue,
+            &steering,
+            &idle,
+        );
+        assert!(held.is_none(), "a steer is answered at once");
+        assert!(queue.is_empty(), "it joined the turn instead of queueing");
+        assert_eq!(
+            answered.try_recv().expect("answered at once").unwrap(),
+            servo_agent_sdk::Delivery::Steered(servo_agent_sdk::TurnId::from("turn_1"))
+        );
+        assert_eq!(idle.busy(), 1, "only the running turn is still counted");
+        assert_eq!(steering.pop().as_deref(), Some("use the v2 api"));
+    }
+
+    /// Once the running turn has decided its last reply, an input has nowhere to
+    /// go but a turn of its own, and it keeps the count `steer` took for it.
+    #[test]
+    fn steered_input_the_turn_cannot_take_is_queued_and_stays_counted() {
+        let steering = Steering::default();
+        steering.open(servo_agent_sdk::TurnId::from("turn_1"));
+        assert!(steering.close_if_empty(), "the last reply is decided");
+        let idle = Idle::default();
+        idle.begin();
+        idle.begin();
+        let mut queue = std::collections::VecDeque::new();
+        let (reply, mut answered) = oneshot::channel();
+        let held = serve_while_running(
+            Call::Steer {
+                input: "one more thing".to_owned(),
+                reply,
+            },
+            &CancellationToken::new(),
+            &Ids::new(),
+            &mut queue,
+            &steering,
+            &idle,
+        );
+        assert!(held.is_none());
+        let servo_agent_sdk::Delivery::Queued(turn) = answered
+            .try_recv()
+            .expect("answered at once")
+            .expect("not an error")
+        else {
+            panic!("the inbox was shut, so the input is queued");
+        };
+        assert_eq!(queue.len(), 1);
+        assert_eq!(
+            queue[0].turn, turn,
+            "the id handed back names the queued turn"
+        );
+        assert_eq!(queue[0].input, "one more thing");
+        assert_eq!(idle.busy(), 2, "the queued turn is waited for");
     }
 
     /// Outside a turn nothing is executing, so every wait is allowed.
@@ -2303,6 +2567,8 @@ mod tests {
             &CancellationToken::new(),
             &Ids::new(),
             &mut queue,
+            &Steering::default(),
+            &Idle::default(),
         );
         assert!(held.is_none(), "a reload is refused rather than queued");
         assert!(queue.is_empty());

@@ -1,0 +1,60 @@
+# `list` is `ls` spelled the other way (F105/S377): each command that lists answers
+# to both, help names the alias where a person looks for it, and the alias does not
+# widen what the agent's bash tool may reach. A near miss is still refused.
+reply:
+  - text: "the answer"
+actions:
+  - run: ["run", "a task"]
+    write:
+      .servo/skills/demo/SKILL.md: |
+        ---
+        name: demo
+        description: Demonstrates a skill listing.
+        ---
+
+        Do the demo.
+  - run: ["session", "list"]
+  - run: ["session", "list", "--json"]
+  - run: ["skill", "list"]
+  - run: ["plugin", "list", "--json"]
+  - run: ["plugin", "--help"]
+  - run: ["help", "plugin", "list"]
+  - run: ["secret", "list"]
+    env: { SERVO_BASH: "1" }
+  - run: ["config", "list"]
+    env: { SERVO_BASH: "1" }
+  - run: ["session", "lst"]
+expect:
+  requests: 1
+  processes:
+    - exit: 0
+    - exit: 0
+      stdout_contains:
+        - "LAST-ACTIVITY"
+        - "a task"
+    - exit: 0
+      stdout_contains:
+        - '"title":"a task"'
+    - exit: 0
+      stdout_contains:
+        - "demo"
+    - exit: 0
+      stdout_contains:
+        - '"id":"core"'
+        - '"id":"headless"'
+    - exit: 0
+      stdout_contains:
+        - "(alias: list)"
+    - exit: 0
+      stdout_contains:
+        - "Usage: servo plugin ls [options]"
+        - "Aliases: list."
+    - exit: 2
+      stderr_contains:
+        - "Error: servo secret is not available from a bash tool call"
+    - exit: 2
+      stderr_contains:
+        - "Error: servo config is not available from a bash tool call"
+    - exit: 2
+      stderr_contains:
+        - "Error: session lst is not a sub-command"

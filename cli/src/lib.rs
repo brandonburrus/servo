@@ -7,11 +7,13 @@ mod app;
 mod args;
 mod assemble;
 mod child;
+mod config;
 mod headless;
 mod hint;
 mod inspect;
 mod logging;
 mod manager;
+mod mcp;
 mod plugins;
 mod run;
 mod sandbox;
@@ -19,10 +21,12 @@ mod secrets;
 mod sessions;
 mod shim;
 mod sink;
+mod skills;
 mod style;
 mod table;
 mod telemetry;
 mod trust;
+mod verbs;
 mod version;
 mod worktree;
 
@@ -55,15 +59,34 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
         return as_command(&name, &argv);
     }
     let access = args::Access::from_env();
-    let command = match args::parse(std::env::args_os().skip(1)) {
-        Ok(command) => command,
-        Err(fail) => return usage(fail),
-    };
+    let args::Invocation { overrides, command } =
+        match args::parse_invocation(std::env::args_os().skip(1)) {
+            Ok(invocation) => invocation,
+            Err(fail) => return usage(fail),
+        };
     // Refused before config, credentials, or a runtime can be read: an agent
     // reaching for an interactive surface gets an immediate error.
-    if let Some(fail) = access.denied(&command) {
+    if let Some(fail) = access
+        .denied(&command)
+        .or_else(|| access.denies_overrides(&overrides))
+    {
         return usage(fail);
     }
+    // These write the user file, and what they check a write against would
+    // include the override: `-c sandbox.mode=none plugin disable sandbox` would
+    // pass a check the next plain `servo` fails.
+    let writes_config = matches!(
+        command,
+        Command::Config(_)
+            | Command::Plugin(PluginArgs::Enable { .. } | PluginArgs::Disable { .. })
+    );
+    if writes_config && !overrides.is_empty() {
+        return usage(Fail::new(
+            "`-c` does not apply to `servo config` or `servo plugin enable|disable`",
+            "`-c` changes one run; these read and write the user config file",
+        ));
+    }
+    servo_agent_core::set_config_overrides(overrides);
     match command {
         Command::Help(topic) => {
             print!("{}", style::stdout(args::help(topic, access)));
@@ -101,6 +124,14 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             "the terminal frontend is not in this build",
             "use `servo run <task>` for a headless run",
         ),
+        Command::Session(SessionArgs::Fork { id, at }) => match sessions::fork(&id, at) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Session(SessionArgs::Rename { id, name }) => match sessions::rename(&id, &name) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Session(SessionArgs::Resume { id }) => surface(
             "tui",
             started(Some(ResumeTarget::from_arg(id.as_deref()))),
@@ -116,6 +147,14 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             Err(fail) => usage(fail),
         },
         Command::Sandbox(SandboxArgs::Status { json }) => match sandbox::status(json) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Skill(skill_args) => match skills::run(skill_args, access) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Mcp(mcp_args) => match mcp::run(mcp_args) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -135,6 +174,10 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
                 Err(fail) => usage(fail),
             }
         }
+        Command::Config(config_args) => match config::run(config_args) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Session(SessionArgs::Ls { all, json }) => match sessions::ls(all, json) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
@@ -187,9 +230,8 @@ fn inspect_prompt(json: bool) -> ExitCode {
     let app::Rendered { prompt, plugins } = rendered;
     let commands = plugins.index();
     let tools = vec![servo_agent_sdk::bash_tool_schema()];
-    for warning in plugins.warnings() {
-        eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
-    }
+    // Plugin load warnings are for the surfaces that start sessions; this only
+    // reports the prompt, which none of them are part of.
     if json {
         match serde_json::to_string_pretty(&inspect::report(&prompt, &tools, &commands)) {
             Ok(text) => {
@@ -202,10 +244,9 @@ fn inspect_prompt(json: bool) -> ExitCode {
             ),
         }
     } else {
+        // The report already ends with the budget warning, so saying it here too
+        // would print it twice on a terminal.
         print!("{}", inspect::human(&prompt, &tools));
-        if let Some(warning) = app::budget_warning(&prompt) {
-            eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
-        }
         ExitCode::SUCCESS
     }
 }
@@ -289,6 +330,7 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     // and that is the wrong project whenever one is resumed from another.
     start.commands = app::commands_at_policy(cwd, policy);
     start.transcript = app::transcript_at_policy(cwd, policy);
+    start.submit_while_running = app::submit_at_policy(cwd, policy);
     let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),

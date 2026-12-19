@@ -4,9 +4,9 @@
 //! ([`git::Checkout`]), and the worktree operations built on the `git` binary.
 //! It registers `/worktree` and `/branch`. The CLI calls the same library to
 //! create a worktree before a session is built in it, because a session's
-//! workspace is fixed once the session exists ([ADR-0021]).
+//! workspace is fixed once the session exists ([ADR-0028]).
 //!
-//! [ADR-0021]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0021-worktree-plugin.md
+//! [ADR-0028]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0028-worktree-plugin.md
 
 mod commands;
 pub mod git;

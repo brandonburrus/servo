@@ -13,20 +13,24 @@ Lines that start with `/` are handled by the terminal interface and are not sent
 | `/help [command]` | List commands, or explain one by name or alias |
 | `/new` | Start a new session in the current directory and switch to it |
 | `/resume [session-id]` | Pick a previous session from this directory, or resume one by ID prefix |
+| `/fork [turn]` | Copy this session up to a finished turn into a new session and switch to it |
+| `/rename <name>` | Give this session a name, which listings show in place of its first message |
 | `/model [provider/model]` | Show the current model, or switch it between turns |
 | `/sandbox` | Show what confines this session's commands, including network policy and protected paths |
-| `/permissions [ls]` | Show who answers for a refused command, the headless policy, and what this session was granted |
 | `/effort [level]` | Show the current reasoning effort and supported levels, or set it between turns (`/thinking` is an alias) |
 | `/reload` | Re-read config and plugin registrations, re-render the prompt, and rebuild session wiring for later turns |
 | `/compact` | Summarize the older conversation to free the context window (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
 | `/worktree [new [name]\|ls\|rm [name]]` | Show the session's checkout, create a git worktree and switch to it, list the repository's worktrees, or remove one Servo created (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
 | `/branch [name]` | Show the session's branch, or switch its checkout to another branch in place (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
-| `/plugin [ls\|enable <name>\|disable <name>]` | List installed plugins, or enable or disable one in user config |
+| `/permissions [ls\|list]` | Show who answers for a refused command, the headless policy, and what this session was granted |
+| `/plugin [command]` | List installed plugins (`ls` or `list`, the default), or `enable` or `disable` one by name in user config |
+| `/config [command]` | List the user config (`ls` or `list`, the default), or `get`, `set`, or `unset` one key |
+| `/mcp [ls\|tools <name>\|add <name> ...\|rm <name>\|login <name>]` | List MCP servers and their status, see a server's tools, add or remove a server, or log in to one (contributed by the `mcp` plugin) |
 | `/quit` | Exit the terminal interface (`/exit` and `/q` also work) |
 
 ## `/help` and `/quit`
 
-With no argument, `/help` lists every command registered in the current build, along with the arguments each one takes and any aliases. Pass a command name or alias to read only that command's help, for example `/help q` explains `/quit`.
+With no argument, `/help` lists every command registered in the current build, along with the arguments each one takes and any aliases. Each command is one line: a description that does not fit the terminal is cut with `…`. Pass a command name or alias to read only that command's help, for example `/help q` explains `/quit`.
 
 `/quit` exits the terminal interface and closes the session the same way a finished turn does, so you can resume it later. `/exit` and `/q` are aliases.
 
@@ -34,7 +38,7 @@ With no argument, `/help` lists every command registered in the current build, a
 
 `/reload` is explicit and idle-only. It rebuilds the plugin set from the current config and re-renders the system prompt, then swaps hooks, commands, provider, executor, context policy, and slash commands for subsequent turns. A turn or plugin command still running is refused rather than interrupted. A failed reload reports the error and leaves the previous wiring in place; a successful one commits `session.reloaded`.
 
-`/new` and `/resume` route to the slash commands of the plugins the session they
+`/new`, `/resume`, and `/fork` route to the slash commands of the plugins the session they
 open loaded, so a plugin turned off or on since the previous session was opened
 is off or on there.
 
@@ -44,15 +48,23 @@ is off or on there.
 
 - [`/new`](/reference/slash-commands/new/)
 - [`/resume`](/reference/slash-commands/resume/)
+- [`/fork`](/reference/slash-commands/fork/)
+- [`/rename`](/reference/slash-commands/rename/)
 - [`/model`](/reference/slash-commands/model/)
 - [`/sandbox`](/reference/slash-commands/sandbox/)
-- [`/permissions`](/reference/slash-commands/permissions/)
 - [`/effort`](/reference/slash-commands/effort/)
 - [`/reload`](/reference/slash-commands/reload/)
 - [`/compact`](/reference/slash-commands/compact/)
 - [`/worktree`](/reference/slash-commands/worktree/)
 - [`/branch`](/reference/slash-commands/branch/)
+- [`/permissions`](/reference/slash-commands/permissions/)
 - [`/plugin`](/reference/slash-commands/plugin/)
+- [`/config`](/reference/slash-commands/config/)
+- [`/mcp`](/reference/slash-commands/mcp/)
+
+## Skills
+
+Each [skill](/reference/built-in-plugins/skills/) is a slash command named for it, `/<name>`. It sends the skill's instructions, followed by `ARGUMENTS: <args>` when you typed any, as your next turn, so the model starts with the skill loaded. The transcript shows your line and a `Loaded 1 skill` row, not the skill's text. `/help` shows the skill's `argument-hint` after its name when it has one, and nothing when it does not. `/help` lists skills in a table of their own under **Skills**, and the list that opens as you type `/` marks each one with `[Skill]`. A skill never replaces a built-in or plugin command of the same name; the other command wins and a warning at startup says so.
 
 ## Plugin commands
 

@@ -39,6 +39,8 @@ flowchart TB
 
 - Each session is a tokio task owning its state; the session actor (`core/src/actor.rs`). All mutation goes through its mailbox (`send`, `ask`, `interrupt`, `set_model`, `end`). The task owns the `Session` for as long as any handle on it exists, which is what lets a handle be `Send + Sync` without a mutex over a session the running turn is inside of.
   - A `send` while a turn runs queues and returns, so a person can type ahead; the queue drains one turn at a time.
+  - A `steer` while a turn runs delivers the input to that turn instead of queueing it, and answers `Delivery::Steered` with the turn's id. The turn owns an inbox that is open from the moment the task picks it up until it decides its last reply; the task offers the input to it, and an inbox that is shut hands the input back, so the same call answers `Delivery::Queued` with a turn of its own. A `steer` on an idle session is that second case. The two answers are one atomic decision rather than a check followed by a send, so there is no moment at which an accepted input is never read.
+  - Input accepted by a turn that ends before reading it, because it was interrupted, failed, or stopped, is not lost: the task takes what is left in the inbox and queues it as turns of its own, in the order it arrived and ahead of the turns queued behind the one that ended. They are counted before the ending turn's count is released, so a `wait_idle` is never told the session is idle between the two. A close drops them with the rest of the queue.
   - `set_model` waits for the turn to end, because switching mid-turn would change the model under a request already sent.
   - An `ask` is answered by the turn it starts: its answer when the turn finished, its error when it did not. A turn that failed after the model had already said something is a failed turn, so the text it stopped at is not handed back as an answer the asker could take for one.
   - `interrupt` cancels the turn in flight and is a no-op when nothing is running, so a cancel key lands the same way whatever the session was doing.
@@ -70,23 +72,42 @@ on user input:
   hooks.user_message(&mut input)  -> Continue | Stop(reason)
     (Stop at either point commits no user.message: the turn gets turn.started and
      turn.finished{stopped, stopped_by}, and the model is never asked)
-  emit user.message
+  emit user.message          (attached files first, then the text; each file was checked and
+                              stored before anything was committed, and a refused file leaves
+                              the log as it was)
   emit turn.started
   turn:
+    deliver steered input, one message at a time, in arrival order:
+      hooks.user_message(&mut input)  -> Continue | Stop(reason)
+        (Stop commits nothing for that input and ends the turn stopped; what waited
+         behind it stays in the inbox for the task to queue. A cancel that lands
+         while the hooks run puts the input back as typed instead of committing it)
+      emit user.message{steered: true}
     messages = context_policy.view(conversation)
     req = ModelRequest{ system_prompt, messages, tools:[bash], params,
                         reasoning_effort: Option<ReasoningEffort> }
     hooks.model_request(&mut req)  -> Continue | Stop(reason)
     validate req.reasoning_effort against the model profile and encoder
       (a refusal fails the turn without sending a request)
+    leave out each attachment the model is declared not to take, in place of a note
+      (one `attachments` warning per turn; what `messages_blob` records is what is sent)
+    req.media = the bytes behind every attachment the messages cite, from the session's
+      copy or read back from the blob store and checked against their hashes
+      (a blob that is gone or altered fails the round before the model is asked)
     wire = provider.encode(req); emit model.request{hash, recipe}
     resp = retry(provider.send(wire)) streaming deltas to broadcast (not persisted;
       a delta is text, a reasoning step, or a tool call being written — a surface
       draws all three so a turn that has produced nothing yet is still moving)
+    last = resp.tool_calls is empty and the steering inbox could be closed empty
+      (decided before the reply is committed, so that committing it is what makes it
+       the last: an input offered after this point queues as a turn of its own, and
+       one accepted before it keeps the turn going. A reply with calls is never last.)
     hooks.model_response(&resp)     (read-only, before the reply is committed)
     emit model.response{text, reasoning?, tool_calls, usage, raw_blob}
     (a reply that breaks off commits the text it did produce, then fails the turn)
-    if resp.tool_calls is empty: emit turn.finished(completed); return
+    if resp.tool_calls is empty:
+      if last: emit turn.finished(completed); return
+      goto turn    (the steered input accepted before the decision is answered in this turn)
     for call in resp.tool_calls (sequential, in order):
       args = parse(call)          -> on error: tool result "invalid arguments: …"
       hooks.tool_before(&mut call) -> Continue | Deny(reason)
@@ -109,6 +130,8 @@ on session end (the frontend's call, once, only if the session started):
   hooks.session_end(reason)
 on interrupt (Ctrl-C / SessionHandle::interrupt):
   cancel token fires: HTTP stream aborted, running command's process group signalled
+  a hosted command the call is running is stopped too, which drops the child turns it awaits;
+    each child's own dispatcher does the same for its turn, at every level
   partial assistant text kept (marked interrupted); incomplete tool calls dropped
   complete-but-unexecuted tool calls get synthesized results "interrupted by user"
   emit turn.finished(interrupted)
@@ -202,7 +225,7 @@ Rules:
 - Names match `^[a-z][a-z0-9-]{1,31}$`.
 - Index order is plugin priority, then name. The index is rendered into the system prompt under a `Commands` heading as `- <name>: <summary>`.
 
-MCP tools and `@tool` functions are planned adapters. MCP uses one command per server with tools as subcommands, so the index grows per server, not per tool. See [plugin-system.md](plugin-system.md#adapters).
+The `mcp` plugin adapts MCP servers: one command per server with tools as subcommands, so the index grows per server, not per tool ([MCP client](mcp.md)). `@tool` functions are a planned adapter. See [plugin-system.md](plugin-system.md#adapters).
 
 ## System prompt
 

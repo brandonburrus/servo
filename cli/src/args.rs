@@ -6,13 +6,18 @@
 
 use std::ffi::OsString;
 use std::fmt;
+use std::path::PathBuf;
 
 use lexopt::prelude::*;
-use servo_agent_core::BASH_ENV;
-use servo_agent_sdk::{ApprovalPolicy, WorktreeChoice};
+use servo_agent_core::{BASH_ENV, ConfigError, ConfigOverride};
+use servo_agent_plugin_mcp::{AddRequest, McpError, parse_scope};
+use servo_agent_sdk::ApprovalPolicy;
+use servo_agent_sdk::ConfigScope;
+use servo_agent_sdk::WorktreeChoice;
 use servo_agent_sdk::{CommandLevel, ReasoningEffort};
 
 use crate::style;
+use crate::verbs;
 
 /// What the user asked for, fully resolved.
 #[derive(Debug, PartialEq, Eq)]
@@ -25,10 +30,22 @@ pub(crate) enum Command {
     Trust(TrustArgs),
     Plugin(PluginArgs),
     Sandbox(SandboxArgs),
+    Mcp(McpArgs),
+    Skill(SkillArgs),
+    Config(ConfigArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
     Help(HelpTopic),
     /// `-V`, `--version`: where this build came from.
     Version,
+}
+
+/// One whole command line: the `-c` overrides before the command, and the
+/// command.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Invocation {
+    /// `-c key=value`, in the order given: values for this run only.
+    pub(crate) overrides: Vec<ConfigOverride>,
+    pub(crate) command: Command,
 }
 
 /// Who is invoking this process, as far as the command line can tell.
@@ -116,9 +133,35 @@ impl Access {
                 Some(plugin_toggle_denied())
             }
             Command::Help(topic) if topic.is_plugin_toggle() => Some(plugin_toggle_denied()),
+            Command::Mcp(McpArgs::Add(_) | McpArgs::Rm { .. } | McpArgs::Login { .. }) => {
+                Some(mcp_admin_denied())
+            }
+            Command::Help(topic) if topic.is_mcp_admin() => Some(mcp_admin_denied()),
+            Command::Config(_) => Some(config_denied()),
+            Command::Help(topic) if topic.is_config() => Some(config_denied()),
             _ => None,
         }
     }
+
+    /// The refusal for `-c` overrides under this access: a command must not be
+    /// able to run `servo` with its own sandbox or provider settings.
+    pub(crate) fn denies_overrides(self, overrides: &[ConfigOverride]) -> Option<Fail> {
+        (self == Self::AgentBash && !overrides.is_empty()).then(|| {
+            Fail::new(
+                "`-c` is not available from a bash tool call",
+                "drop the override; a run takes the config a person set",
+            )
+        })
+    }
+}
+
+/// The refusal for reading or writing config: the file names endpoints and
+/// headers, and a write could widen the sandbox the command runs in.
+fn config_denied() -> Fail {
+    Fail::new(
+        "`servo config` is not available from a bash tool call",
+        "ask a person to read or change the config",
+    )
 }
 
 /// The refusal for changing which plugins load: an agent that could disable one
@@ -130,11 +173,36 @@ fn plugin_toggle_denied() -> Fail {
     )
 }
 
+/// The refusal for changing which MCP servers run, or logging in to one: a server
+/// is a program that runs on the host outside the sandbox, so an agent that could add
+/// one could run anything, and a login is interactive.
+fn mcp_admin_denied() -> Fail {
+    Fail::new(
+        "`servo mcp add`, `rm`, and `login` are not available from a bash tool call",
+        "ask a person to change MCP servers; `servo mcp ls` and `servo mcp tools` show what is configured",
+    )
+}
+
 /// `servo session`: what to do with stored sessions.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SessionArgs {
-    Ls { all: bool, json: bool },
-    Resume { id: Option<String> },
+    Ls {
+        all: bool,
+        json: bool,
+    },
+    Resume {
+        id: Option<String>,
+    },
+    /// Copy a session up to a finished turn into a new one.
+    Fork {
+        id: String,
+        at: Option<u32>,
+    },
+    /// Give a stored session a name.
+    Rename {
+        id: String,
+        name: String,
+    },
     Inspect(InspectArgs),
 }
 
@@ -163,10 +231,51 @@ pub(crate) enum PluginArgs {
     Disable { name: String, json: bool },
 }
 
+/// `servo mcp`: the MCP servers this install is configured with.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum McpArgs {
+    Ls {
+        json: bool,
+    },
+    Tools {
+        name: String,
+        json: bool,
+    },
+    /// Boxed because a request holds every flag `add` takes.
+    Add(Box<AddRequest>),
+    Rm {
+        name: String,
+        scope: ConfigScope,
+    },
+    Login {
+        name: String,
+    },
+}
+
+/// `servo skill`: the skills a session in this directory could load.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SkillArgs {
+    Ls { json: bool },
+    Load { name: String },
+}
+
 /// `servo sandbox`: what so far confines a session.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SandboxArgs {
     Status { json: bool },
+}
+
+/// `servo config`: read and write the user config file.
+///
+/// Keys and values stay text here: the key grammar and the value reading belong
+/// to core, which the terminal surface's `/config` shares.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ConfigArgs {
+    Get { key: String },
+    Set { key: String, value: String },
+    List { json: bool },
+    Unset { key: String },
+    Edit,
 }
 
 /// The command a help text belongs to.
@@ -182,6 +291,8 @@ pub(crate) enum HelpTopic {
     Session,
     SessionLs,
     SessionResume,
+    SessionFork,
+    SessionRename,
     SessionInspect,
     SessionInspectRequest,
     SessionInspectResponse,
@@ -200,6 +311,21 @@ pub(crate) enum HelpTopic {
     PluginDisable,
     Sandbox,
     SandboxStatus,
+    Mcp,
+    McpLs,
+    McpTools,
+    McpAdd,
+    McpRm,
+    McpLogin,
+    Skill,
+    SkillLs,
+    SkillLoad,
+    Config,
+    ConfigGet,
+    ConfigSet,
+    ConfigList,
+    ConfigUnset,
+    ConfigEdit,
 }
 
 impl HelpTopic {
@@ -226,6 +352,26 @@ impl HelpTopic {
     fn is_plugin_toggle(self) -> bool {
         matches!(self, Self::PluginEnable | Self::PluginDisable)
     }
+
+    /// Whether this page documents a command that changes which MCP servers run, or
+    /// logs in to one, which an agent must not invoke or read about.
+    fn is_mcp_admin(self) -> bool {
+        matches!(self, Self::McpAdd | Self::McpRm | Self::McpLogin)
+    }
+
+    /// Whether this page documents reading or writing config, which an agent
+    /// must not invoke or read about.
+    fn is_config(self) -> bool {
+        matches!(
+            self,
+            Self::Config
+                | Self::ConfigGet
+                | Self::ConfigSet
+                | Self::ConfigList
+                | Self::ConfigUnset
+                | Self::ConfigEdit
+        )
+    }
 }
 
 /// `servo run`: one task, headless.
@@ -248,8 +394,8 @@ pub(crate) struct RunArgs {
     pub model: Option<String>,
     /// `--effort/--thinking`: the reasoning level this run asks for.
     pub effort: Option<ReasoningEffort>,
-    /// `--resume[=<id>]`: continue a stored session, or the latest one in this
-    /// directory when no id is attached.
+    /// `--resume[=<id>]`: continue a stored session, or the latest one a person
+    /// started in this directory when no id is attached.
     pub resume: Option<Resume>,
     /// `--approve`: how this run answers a request to rerun a refused command,
     /// over `permissions.approval.headless`.
@@ -257,12 +403,16 @@ pub(crate) struct RunArgs {
     /// `--worktree[=<name>]` or `--no-worktree`; neither leaves `worktree.auto`
     /// to decide.
     pub worktree: WorktreeChoice,
+    /// `--attach <path>`, repeatable: files that go to the model ahead of the
+    /// task, in the order given.
+    pub attach: Vec<PathBuf>,
 }
 
 /// Which session `--resume` continues.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Resume {
-    /// `--resume` alone: the latest session in the current directory.
+    /// `--resume` alone: the latest session a person started in the current
+    /// directory. A child session a plugin started is never the latest.
     Latest,
     Id(String),
 }
@@ -328,6 +478,20 @@ impl fmt::Display for Fail {
     }
 }
 
+impl Fail {
+    /// The same failure with more said after its hint.
+    pub(crate) fn hint_more(mut self, more: &str) -> Self {
+        self.hint.push_str(more);
+        self
+    }
+}
+
+impl From<ConfigError> for Fail {
+    fn from(error: ConfigError) -> Self {
+        crate::app::fail_from(error)
+    }
+}
+
 impl From<lexopt::Error> for Fail {
     fn from(error: lexopt::Error) -> Self {
         let hint = match &error {
@@ -346,33 +510,64 @@ impl From<lexopt::Error> for Fail {
     }
 }
 
-/// Parse the arguments after `argv[0]`.
+/// Parse the arguments after `argv[0]`, without the `-c` overrides.
+#[cfg(test)]
 pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Fail> {
+    parse_invocation(args).map(|invocation| invocation.command)
+}
+
+/// Parse the arguments after `argv[0]`.
+///
+/// `-c key=value` is global and comes before the command, as `git -c` does, so it
+/// can never be mistaken for one of a command's own options.
+pub(crate) fn parse_invocation(
+    args: impl IntoIterator<Item = OsString>,
+) -> Result<Invocation, Fail> {
     let mut parser = lexopt::Parser::from_args(args);
-    let Some(arg) = parser.next()? else {
-        return Ok(Command::Tui);
+    let mut overrides = Vec::new();
+    let command = loop {
+        let Some(arg) = parser.next()? else {
+            break Command::Tui;
+        };
+        match arg {
+            Short('c') => {
+                let text = parser.value()?.into_string().map_err(|_| {
+                    Fail::new(
+                        "`-c` takes `key=value` as text",
+                        "write it as `-c tui.bash_verbosity=output`",
+                    )
+                })?;
+                overrides.push(ConfigOverride::parse(&text)?);
+            }
+            Short('h') | Long("help") => break Command::Help(HelpTopic::Root),
+            // Answered before anything can resolve config or start a runtime: a
+            // script probing an install must not need one to exist.
+            Short('V') | Long("version") => break Command::Version,
+            Value(name) => break command(&mut parser, name)?,
+            other => return Err(other.unexpected().into()),
+        }
     };
-    let name = match arg {
-        Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Root)),
-        // Answered before anything can resolve config or start a runtime: a
-        // script probing an install must not need one to exist.
-        Short('V') | Long("version") => return Ok(Command::Version),
-        Value(value) => value,
-        other => return Err(other.unexpected().into()),
-    };
+    Ok(Invocation { overrides, command })
+}
+
+/// The command `name` names, with the rest of its arguments.
+fn command(parser: &mut lexopt::Parser, name: OsString) -> Result<Command, Fail> {
     let name = name
         .into_string()
         .map_err(|_| Fail::new("a command has to be text", "run `servo --help`"))?;
-    match name.as_str() {
-        "run" => run_args(&mut parser),
-        "session" => session_args(&mut parser),
-        "secret" => secret_args(&mut parser),
-        "trust" => trust_args(&mut parser),
-        "plugin" => plugin_args(&mut parser),
-        "sandbox" => sandbox_args(&mut parser),
-        "help" => help_args(&mut parser),
-        other => Err(Fail::new(
-            format!("`{other}` is not a command"),
+    match verbs::resolve(HelpTopic::Root, &name).map(|verb| verb.name) {
+        Some("run") => run_args(parser),
+        Some("session") => session_args(parser),
+        Some("secret") => secret_args(parser),
+        Some("trust") => trust_args(parser),
+        Some("plugin") => plugin_args(parser),
+        Some("sandbox") => sandbox_args(parser),
+        Some("skill") => skill_args(parser),
+        Some("config") => config_args(parser),
+        Some("mcp") => mcp_args(parser),
+        Some("help") => help_args(parser),
+        _ => Err(Fail::new(
+            format!("`{name}` is not a command"),
             "run `servo --help` to see the commands",
         )),
     }
@@ -390,10 +585,20 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
         resume: None,
         approve: None,
         worktree: WorktreeChoice::Auto,
+        attach: Vec::new(),
     };
     while let Some(arg) = parser.next()? {
         match arg {
             Short('q') | Long("quiet") => args.quiet = true,
+            Long("attach") => {
+                let value = parser.value().map_err(|_| {
+                    Fail::new(
+                        "`--attach` takes a file",
+                        "pass the path of an image or a PDF, such as `--attach shot.png`",
+                    )
+                })?;
+                args.attach.push(PathBuf::from(value));
+            }
             Long("bash-verbosity") => {
                 let value = parser.value()?.into_string().map_err(|_| {
                     Fail::new(
@@ -548,13 +753,15 @@ fn session_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             let sub = value.into_string().map_err(|_| {
                 Fail::new("a sub-command has to be text", "see `servo session --help`")
             })?;
-            match sub.as_str() {
-                "ls" => ls_args(parser, false, false),
-                "resume" => resume_args(parser),
-                "inspect" => inspect_args(parser),
-                other => Err(Fail::new(
-                    format!("`session {other}` is not a sub-command"),
-                    "the sub-commands are `ls`, `resume`, and `inspect`",
+            match verbs::resolve(HelpTopic::Session, &sub).map(|verb| verb.name) {
+                Some("ls") => ls_args(parser, false, false),
+                Some("resume") => resume_args(parser),
+                Some("fork") => fork_args(parser),
+                Some("rename") => rename_args(parser),
+                Some("inspect") => inspect_args(parser),
+                _ => Err(Fail::new(
+                    format!("`session {sub}` is not a sub-command"),
+                    "the sub-commands are `ls`, `resume`, `fork`, `rename`, and `inspect`",
                 )),
             }
         }
@@ -599,6 +806,91 @@ fn resume_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     Ok(Command::Session(SessionArgs::Resume { id }))
 }
 
+/// `servo session fork <id> [--at <turn>]`.
+fn fork_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut id = None;
+    let mut at = None;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionFork)),
+            Long("at") => {
+                let value = parser.value()?;
+                let turn = value
+                    .to_str()
+                    .and_then(|text| text.parse::<u32>().ok())
+                    .filter(|turn| *turn > 0)
+                    .ok_or_else(|| {
+                        Fail::new(
+                            format!("`--at {}` is not a turn", value.to_string_lossy()),
+                            "turns are counted from 1, in the order they ran",
+                        )
+                    })?;
+                at = Some(turn);
+            }
+            Value(value) => {
+                if id.is_some() {
+                    return Err(Fail::new(
+                        "`session fork` takes one session id",
+                        "the id is what `servo session ls` prints",
+                    ));
+                }
+                id = Some(value.into_string().map_err(|_| {
+                    Fail::new("a session id has to be text", "see `servo session ls`")
+                })?);
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let id = id.ok_or_else(|| {
+        Fail::new(
+            "`session fork` needs the session to copy",
+            "the id is what `servo session ls` prints",
+        )
+    })?;
+    Ok(Command::Session(SessionArgs::Fork { id, at }))
+}
+
+/// `servo session rename <id> <name>...`.
+///
+/// The words after the id are the name, joined by one space, so a name does not
+/// have to be quoted. A name that starts with a dash follows `--`.
+fn rename_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut id = None;
+    let mut words: Vec<String> = Vec::new();
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionRename)),
+            Value(value) => {
+                let text = value.into_string().map_err(|_| {
+                    Fail::new("a name has to be text", "see `servo session rename --help`")
+                })?;
+                if id.is_none() {
+                    id = Some(text);
+                } else {
+                    words.push(text);
+                }
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let id = id.ok_or_else(|| {
+        Fail::new(
+            "`session rename` needs the session to rename",
+            "the id is what `servo session ls` prints",
+        )
+    })?;
+    if words.is_empty() {
+        return Err(Fail::new(
+            "`session rename` needs a name",
+            "`servo session rename <id> <name>`",
+        ));
+    }
+    Ok(Command::Session(SessionArgs::Rename {
+        id,
+        name: words.join(" "),
+    }))
+}
+
 /// `servo secret <cmd>`: listing is the default.
 fn secret_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
@@ -611,15 +903,13 @@ fn secret_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             let sub = value.into_string().map_err(|_| {
                 Fail::new("a sub-command has to be text", "see `servo secret --help`")
             })?;
-            match sub.as_str() {
-                "ls" | "list" => secret_ls_args(parser, false),
-                "set" => secret_name_args(parser, SecretSub::Set, HelpTopic::SecretSet),
-                "get" => secret_name_args(parser, SecretSub::Get, HelpTopic::SecretGet),
-                "rm" | "remove" | "delete" => {
-                    secret_name_args(parser, SecretSub::Rm, HelpTopic::SecretRm)
-                }
-                other => Err(Fail::new(
-                    format!("`secret {other}` is not a sub-command"),
+            match verbs::resolve(HelpTopic::Secret, &sub).map(|verb| verb.name) {
+                Some("ls") => secret_ls_args(parser, false),
+                Some("set") => secret_name_args(parser, SecretSub::Set, HelpTopic::SecretSet),
+                Some("get") => secret_name_args(parser, SecretSub::Get, HelpTopic::SecretGet),
+                Some("rm") => secret_name_args(parser, SecretSub::Rm, HelpTopic::SecretRm),
+                _ => Err(Fail::new(
+                    format!("`secret {sub}` is not a sub-command"),
                     "the sub-commands are `ls`, `set`, `get`, and `rm`",
                 )),
             }
@@ -701,6 +991,187 @@ fn secret_name_args(
     }))
 }
 
+/// `servo mcp <cmd>`: listing is the default.
+fn mcp_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let Some(arg) = parser.next()? else {
+        return Ok(Command::Mcp(McpArgs::Ls { json: false }));
+    };
+    match arg {
+        Short('h') | Long("help") => Ok(Command::Help(HelpTopic::Mcp)),
+        Long("json") => mcp_ls_args(parser, true),
+        Value(value) => {
+            let sub = value
+                .into_string()
+                .map_err(|_| Fail::new("a sub-command has to be text", "see `servo mcp --help`"))?;
+            match verbs::resolve(HelpTopic::Mcp, &sub).map(|verb| verb.name) {
+                Some("ls") => mcp_ls_args(parser, false),
+                Some("tools") => mcp_tools_args(parser),
+                Some("add") => mcp_add_args(parser),
+                Some("rm") => mcp_rm_args(parser),
+                Some("login") => mcp_login_args(parser),
+                _ => Err(Fail::new(
+                    format!("`mcp {sub}` is not a sub-command"),
+                    "the sub-commands are `ls`, `tools`, `add`, `rm`, and `login`",
+                )),
+            }
+        }
+        other => Err(Fail::new(
+            other.unexpected().to_string(),
+            "options belong to a sub-command; see `servo mcp --help`",
+        )),
+    }
+}
+
+fn mcp_ls_args(parser: &mut lexopt::Parser, mut json: bool) -> Result<Command, Fail> {
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpLs)),
+            Long("json") => json = true,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Mcp(McpArgs::Ls { json }))
+}
+
+/// A server name given as the one bare word of `servo mcp <sub>`.
+fn mcp_name(slot: &mut Option<String>, value: OsString, sub: &str) -> Result<(), Fail> {
+    let text = value
+        .into_string()
+        .map_err(|_| Fail::new("a server name has to be text", "see `servo mcp ls`"))?;
+    if slot.replace(text).is_some() {
+        return Err(Fail::new(
+            format!("`mcp {sub}` takes one server name"),
+            "pass one name from `servo mcp ls`",
+        ));
+    }
+    Ok(())
+}
+
+fn mcp_needs_name(name: Option<String>, sub: &str) -> Result<String, Fail> {
+    name.ok_or_else(|| {
+        Fail::new(
+            format!("`mcp {sub}` needs a server name"),
+            "pass a name from `servo mcp ls`",
+        )
+    })
+}
+
+fn mcp_tools_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut name = None;
+    let mut json = false;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpTools)),
+            Long("json") => json = true,
+            Value(value) => mcp_name(&mut name, value, "tools")?,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Mcp(McpArgs::Tools {
+        name: mcp_needs_name(name, "tools")?,
+        json,
+    }))
+}
+
+fn mcp_login_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut name = None;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpLogin)),
+            Value(value) => mcp_name(&mut name, value, "login")?,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Mcp(McpArgs::Login {
+        name: mcp_needs_name(name, "login")?,
+    }))
+}
+
+fn mcp_rm_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut name = None;
+    let mut scope = None;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpRm)),
+            Long("scope") => {
+                let value = parser.value()?.into_string().map_err(|_| {
+                    Fail::new(
+                        "`--scope` takes `user` or `project`",
+                        "see `servo mcp rm --help`",
+                    )
+                })?;
+                let parsed = parse_scope(&value).map_err(mcp_fail)?;
+                if scope.replace(parsed).is_some() {
+                    return Err(Fail::new("`--scope` was given twice", "give it once"));
+                }
+            }
+            Value(value) => mcp_name(&mut name, value, "rm")?,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Mcp(McpArgs::Rm {
+        name: mcp_needs_name(name, "rm")?,
+        scope: scope.unwrap_or(ConfigScope::User),
+    }))
+}
+
+/// `servo mcp add <name> [flags] [-- <command> [args...]]`.
+///
+/// The program after `--` is cut off before the flags are read, because `lexopt`
+/// would swallow the `--` and hand the program's own flags back as options. What
+/// each flag means, and what a request needs to be valid, is the plugin's
+/// [`AddRequest`], which `/mcp add` reads the same way.
+fn mcp_add_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let raw: Vec<OsString> = parser.raw_args()?.collect();
+    let (flags, program) = match raw.iter().position(|arg| arg == "--") {
+        Some(at) => (&raw[..at], &raw[at + 1..]),
+        None => (&raw[..], &[][..]),
+    };
+    let mut inner = lexopt::Parser::from_args(flags.iter().cloned());
+    let mut name = None;
+    let mut given = Vec::new();
+    while let Some(arg) = inner.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpAdd)),
+            Long(flag) => {
+                let flag = flag.to_owned();
+                let value = inner.value()?.into_string().map_err(|_| {
+                    Fail::new(
+                        format!("`--{flag}` takes text"),
+                        "see `servo mcp add --help`",
+                    )
+                })?;
+                given.push((flag, value));
+            }
+            Value(value) => mcp_name(&mut name, value, "add")?,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let mut request = AddRequest::new(mcp_needs_name(name, "add")?);
+    for (flag, value) in given {
+        request.flag(&flag, &value).map_err(mcp_fail)?;
+    }
+    request.program(
+        program
+            .iter()
+            .map(|word| {
+                word.to_str().map(str::to_owned).ok_or_else(|| {
+                    Fail::new(
+                        "the program and its arguments have to be text",
+                        "see `servo mcp add --help`",
+                    )
+                })
+            })
+            .collect::<Result<_, _>>()?,
+    );
+    Ok(Command::Mcp(McpArgs::Add(Box::new(request))))
+}
+
+/// A plugin refusal in the command line's own shape.
+fn mcp_fail(error: McpError) -> Fail {
+    Fail::new(error.problem(), error.hint())
+}
+
 /// `servo sandbox <cmd>`: reporting status is the only command, and the default.
 fn sandbox_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
@@ -713,10 +1184,10 @@ fn sandbox_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             let sub = value
                 .into_string()
                 .map_err(|_| Fail::new("a command has to be text", "see `servo sandbox --help`"))?;
-            match sub.as_str() {
-                "status" => sandbox_status_args(parser, false),
-                other => Err(Fail::new(
-                    format!("`sandbox {other}` is not a command"),
+            match verbs::resolve(HelpTopic::Sandbox, &sub).map(|verb| verb.name) {
+                Some("status") => sandbox_status_args(parser, false),
+                _ => Err(Fail::new(
+                    format!("`sandbox {sub}` is not a command"),
                     "the command is `status`",
                 )),
             }
@@ -736,6 +1207,73 @@ fn sandbox_status_args(parser: &mut lexopt::Parser, mut json: bool) -> Result<Co
     Ok(Command::Sandbox(SandboxArgs::Status { json }))
 }
 
+/// `servo skill <cmd>`: listing is the default; `load` prints one skill.
+fn skill_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let Some(arg) = parser.next()? else {
+        return Ok(Command::Skill(SkillArgs::Ls { json: false }));
+    };
+    match arg {
+        Short('h') | Long("help") => Ok(Command::Help(HelpTopic::Skill)),
+        Long("json") => skill_ls_args(parser, true),
+        Value(value) => {
+            let sub = value.into_string().map_err(|_| {
+                Fail::new("a sub-command has to be text", "see `servo skill --help`")
+            })?;
+            match verbs::resolve(HelpTopic::Skill, &sub).map(|verb| verb.name) {
+                Some("ls") => skill_ls_args(parser, false),
+                Some("load") => skill_load_args(parser),
+                _ => Err(Fail::new(
+                    format!("`skill {sub}` is not a sub-command"),
+                    "the sub-commands are `ls` and `load`",
+                )),
+            }
+        }
+        other => Err(Fail::new(
+            other.unexpected().to_string(),
+            "options belong to a sub-command; see `servo skill --help`",
+        )),
+    }
+}
+
+fn skill_ls_args(parser: &mut lexopt::Parser, mut json: bool) -> Result<Command, Fail> {
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SkillLs)),
+            Long("json") => json = true,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Skill(SkillArgs::Ls { json }))
+}
+
+fn skill_load_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut name = None;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SkillLoad)),
+            Value(value) => {
+                let text = value.into_string().map_err(|_| {
+                    Fail::new("a skill name has to be text", "see `servo skill --help`")
+                })?;
+                if name.replace(text).is_some() {
+                    return Err(Fail::new(
+                        "only one skill name is accepted",
+                        "pass one name from `servo skill ls`",
+                    ));
+                }
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let Some(name) = name else {
+        return Err(Fail::new(
+            "`skill load` needs a skill name",
+            "pass a name from `servo skill ls`",
+        ));
+    };
+    Ok(Command::Skill(SkillArgs::Load { name }))
+}
+
 /// `servo trust <cmd>`: status is the default.
 fn trust_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
@@ -748,12 +1286,14 @@ fn trust_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             let sub = value.into_string().map_err(|_| {
                 Fail::new("a sub-command has to be text", "see `servo trust --help`")
             })?;
-            match sub.as_str() {
-                "status" => trust_status_args(parser, false),
-                "grant" => trust_leaf_args(parser, HelpTopic::TrustGrant, TrustArgs::Grant),
-                "revoke" => trust_leaf_args(parser, HelpTopic::TrustRevoke, TrustArgs::Revoke),
-                other => Err(Fail::new(
-                    format!("`trust {other}` is not a sub-command"),
+            match verbs::resolve(HelpTopic::Trust, &sub).map(|verb| verb.name) {
+                Some("status") => trust_status_args(parser, false),
+                Some("grant") => trust_leaf_args(parser, HelpTopic::TrustGrant, TrustArgs::Grant),
+                Some("revoke") => {
+                    trust_leaf_args(parser, HelpTopic::TrustRevoke, TrustArgs::Revoke)
+                }
+                _ => Err(Fail::new(
+                    format!("`trust {sub}` is not a sub-command"),
                     "the sub-commands are `status`, `grant`, and `revoke`",
                 )),
             }
@@ -802,12 +1342,12 @@ fn plugin_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             let sub = value.into_string().map_err(|_| {
                 Fail::new("a sub-command has to be text", "see `servo plugin --help`")
             })?;
-            match sub.as_str() {
-                "ls" => plugin_ls_args(parser, false),
-                "enable" => plugin_set_args(parser, true),
-                "disable" => plugin_set_args(parser, false),
-                other => Err(Fail::new(
-                    format!("`plugin {other}` is not a sub-command"),
+            match verbs::resolve(HelpTopic::Plugin, &sub).map(|verb| verb.name) {
+                Some("ls") => plugin_ls_args(parser, false),
+                Some("enable") => plugin_set_args(parser, true),
+                Some("disable") => plugin_set_args(parser, false),
+                _ => Err(Fail::new(
+                    format!("`plugin {sub}` is not a sub-command"),
                     "the sub-commands are `ls`, `enable`, and `disable`",
                 )),
             }
@@ -870,6 +1410,150 @@ fn plugin_set_args(parser: &mut lexopt::Parser, enabled: bool) -> Result<Command
     }))
 }
 
+fn config_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let Some(arg) = parser.next()? else {
+        return Ok(Command::Config(ConfigArgs::List { json: false }));
+    };
+    match arg {
+        Short('h') | Long("help") => Ok(Command::Help(HelpTopic::Config)),
+        Long("json") => config_list_args(parser, true),
+        Value(value) => {
+            let sub = value.into_string().map_err(|_| {
+                Fail::new("a sub-command has to be text", "see `servo config --help`")
+            })?;
+            match verbs::resolve(HelpTopic::Config, &sub).map(|verb| verb.name) {
+                Some("get") => config_key_args(parser, HelpTopic::ConfigGet).map(|key| {
+                    key.map_or(Command::Help(HelpTopic::ConfigGet), |key| {
+                        Command::Config(ConfigArgs::Get { key })
+                    })
+                }),
+                Some("set") => config_set_args(parser),
+                Some("ls") => config_list_args(parser, false),
+                Some("unset") => config_key_args(parser, HelpTopic::ConfigUnset).map(|key| {
+                    key.map_or(Command::Help(HelpTopic::ConfigUnset), |key| {
+                        Command::Config(ConfigArgs::Unset { key })
+                    })
+                }),
+                Some("edit") => config_edit_args(parser),
+                _ => Err(Fail::new(
+                    format!("`config {sub}` is not a sub-command"),
+                    "the sub-commands are `get`, `set`, `ls`, `unset`, and `edit`",
+                )),
+            }
+        }
+        other => Err(Fail::new(
+            other.unexpected().to_string(),
+            "options belong to a sub-command; see `servo config --help`",
+        )),
+    }
+}
+
+/// The one key `config get` and `config unset` take, or `None` when help was
+/// asked for instead.
+fn config_key_args(parser: &mut lexopt::Parser, topic: HelpTopic) -> Result<Option<String>, Fail> {
+    let verb = if topic == HelpTopic::ConfigGet {
+        "get"
+    } else {
+        "unset"
+    };
+    let mut key = None;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(None),
+            Value(value) => {
+                let text = value
+                    .into_string()
+                    .map_err(|_| Fail::new("a key has to be text", "see `servo config --help`"))?;
+                if key.replace(text).is_some() {
+                    return Err(Fail::new(
+                        format!("`config {verb}` takes one key"),
+                        "quote a key segment that holds a space",
+                    ));
+                }
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    key.map(Some).ok_or_else(|| {
+        Fail::new(
+            format!("`config {verb}` needs a key"),
+            "name one, such as `tui.bash_verbosity`",
+        )
+    })
+}
+
+fn config_set_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let text = |value: OsString| {
+        value.into_string().map_err(|_| {
+            Fail::new(
+                "a key and a value have to be text",
+                "see `servo config set --help`",
+            )
+        })
+    };
+    let mut key = None;
+    loop {
+        if key.is_some() {
+            // Taken whole, so a value that starts with `-`, such as `-5`, is a
+            // value rather than an option.
+            let Some(value) = parser.raw_args()?.next() else {
+                break;
+            };
+            let key = key.take().expect("the key was read");
+            if let Some(extra) = parser.raw_args()?.next() {
+                return Err(Fail::new(
+                    format!(
+                        "`config set` takes one value, but `{}` came after it",
+                        extra.to_string_lossy()
+                    ),
+                    "quote a value with spaces, such as '[\"A\", \"B\"]'",
+                ));
+            }
+            return Ok(Command::Config(ConfigArgs::Set {
+                key,
+                value: text(value)?,
+            }));
+        }
+        let Some(arg) = parser.next()? else {
+            break;
+        };
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::ConfigSet)),
+            Value(value) => key = Some(text(value)?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Err(match key {
+        None => Fail::new(
+            "`config set` needs a key and a value",
+            "such as `servo config set tui.bash_verbosity output`",
+        ),
+        Some(key) => Fail::new(
+            format!("`config set {key}` needs a value"),
+            "pass the value after the key; `servo config unset` removes a key",
+        ),
+    })
+}
+
+fn config_list_args(parser: &mut lexopt::Parser, mut json: bool) -> Result<Command, Fail> {
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::ConfigList)),
+            Long("json") => json = true,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Config(ConfigArgs::List { json }))
+}
+
+fn config_edit_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    match parser.next()? {
+        None => Ok(Command::Config(ConfigArgs::Edit)),
+        Some(Short('h') | Long("help")) => Ok(Command::Help(HelpTopic::ConfigEdit)),
+        Some(other) => Err(other.unexpected().into()),
+    }
+}
+
 fn inspect_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
         return Err(Fail::new(
@@ -898,16 +1582,17 @@ fn inspect_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             let subject = value
                 .into_string()
                 .map_err(|_| Fail::new("an inspect subject has to be text", "try `request`"))?;
-            let response = match subject.as_str() {
-                "request" => false,
-                "response" => true,
-                _ => {
-                    return Err(Fail::new(
-                        format!("`session inspect {subject}` is not a subject"),
-                        "the subjects are `--system-prompt`, `request`, and `response`",
-                    ));
-                }
-            };
+            let response =
+                match verbs::resolve(HelpTopic::SessionInspect, &subject).map(|verb| verb.name) {
+                    Some("request") => false,
+                    Some("response") => true,
+                    _ => {
+                        return Err(Fail::new(
+                            format!("`session inspect {subject}` is not a subject"),
+                            "the subjects are `--system-prompt`, `request`, and `response`",
+                        ));
+                    }
+                };
             let topic = if response {
                 HelpTopic::SessionInspectResponse
             } else {
@@ -969,6 +1654,8 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
         HelpTopic::Session => SESSION_HELP,
         HelpTopic::SessionLs => SESSION_LS_HELP,
         HelpTopic::SessionResume => SESSION_RESUME_HELP,
+        HelpTopic::SessionFork => SESSION_FORK_HELP,
+        HelpTopic::SessionRename => SESSION_RENAME_HELP,
         HelpTopic::SessionInspect => SESSION_INSPECT_HELP,
         HelpTopic::SessionInspectRequest => SESSION_INSPECT_REQUEST_HELP,
         HelpTopic::SessionInspectResponse => SESSION_INSPECT_RESPONSE_HELP,
@@ -987,16 +1674,45 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
         HelpTopic::PluginDisable => PLUGIN_DISABLE_HELP,
         HelpTopic::Sandbox => SANDBOX_HELP,
         HelpTopic::SandboxStatus => SANDBOX_STATUS_HELP,
+        HelpTopic::Mcp => MCP_HELP,
+        HelpTopic::McpLs => MCP_LS_HELP,
+        HelpTopic::McpTools => MCP_TOOLS_HELP,
+        HelpTopic::McpAdd => MCP_ADD_HELP,
+        HelpTopic::McpRm => MCP_RM_HELP,
+        HelpTopic::McpLogin => MCP_LOGIN_HELP,
+        HelpTopic::Skill => SKILL_HELP,
+        HelpTopic::SkillLs => SKILL_LS_HELP,
+        HelpTopic::SkillLoad => SKILL_LOAD_HELP,
+        HelpTopic::Config => CONFIG_HELP,
+        HelpTopic::ConfigGet => CONFIG_GET_HELP,
+        HelpTopic::ConfigSet => CONFIG_SET_HELP,
+        HelpTopic::ConfigList => CONFIG_LIST_HELP,
+        HelpTopic::ConfigUnset => CONFIG_UNSET_HELP,
+        HelpTopic::ConfigEdit => CONFIG_EDIT_HELP,
     };
     match access {
         Access::Human => text.to_owned(),
         Access::AgentBash => match topic {
             // The index stays a list of what this caller can actually invoke.
-            HelpTopic::Root => without_lines(text, &["(none)", "secret <cmd>", "trust <cmd>"])
-                .replace("List, enable, or disable plugins", "List plugins"),
+            HelpTopic::Root => without_lines(
+                text,
+                &[
+                    "(none)",
+                    "secret <cmd>",
+                    "trust <cmd>",
+                    "config <cmd>",
+                    "-c <key>",
+                ],
+            )
+            .replace("List, enable, or disable plugins", "List plugins")
+            .replace(
+                "List, add, or remove MCP servers, or log in to one",
+                "List MCP servers and their tools",
+            ),
             HelpTopic::Session => without_lines(text, &["resume [id]"]),
             HelpTopic::Plugin => without_lines(text, &["enable <name>", "disable <name>"]),
             HelpTopic::Run => without_options(text, &["--worktree", "--no-worktree"]),
+            HelpTopic::Mcp => without_lines(text, &["add <name>", "rm <name>", "login <name>"]),
             _ => text.to_owned(),
         },
     }
@@ -1046,19 +1762,23 @@ fn without_options(text: &str, flags: &[&str]) -> String {
 }
 
 const ROOT_HELP: &str = "\
-Usage: servo [command]
+Usage: servo [options] [command]
 
 Commands:
   (none)                 Start an interactive session in the terminal
   run <task|->           Run one task headlessly and exit
-  session <cmd>          List, resume, or inspect a session
+  session <cmd>          List, resume, fork, or inspect a session
   secret <cmd>           Store, list, and remove secrets from the OS keychain
   trust <cmd>            Show, grant, or revoke trust for this project root
   plugin <cmd>           List, enable, or disable plugins
+  mcp <cmd>              List, add, or remove MCP servers, or log in to one
   sandbox <cmd>          Show how commands would be confined
+  skill <cmd>            List the skills a session here can load, or print one
+  config <cmd>           Read or change the user config file
   help [command]         Show this text, or one command's
 
 Options:
+  -c <key>=<value>       Set a config key for this run only; repeatable
   -h, --help             Show this text, or the one for a command
   -V, --version          Print the version and the build target
 
@@ -1075,6 +1795,8 @@ Arguments:
 
 Options:
   --json                Write every event to stdout as JSON lines
+  --attach <path>       Send a file with the task: a PNG, JPEG, GIF, or WebP
+                        image, or a PDF. Repeat it for more than one
   --no-stream           Ask for the whole reply at once instead of the deltas as
                         they arrive, so the answer prints when the turn ends
                         rather than as it comes
@@ -1086,7 +1808,9 @@ Options:
       --effort LEVEL, --thinking LEVEL
                         Ask for a reasoning effort level the model supports
   -r, --resume[=<id>]   Continue a session: the id after `=`, or the latest one
-                        in this directory
+                        started in this directory by a person, not a child
+                        session (a child resumes by its id while the session
+                        that started it is still stored)
       --worktree[=<name>]
                         Work in a new git worktree on branch `servo/<name>`,
                         branched from this directory's HEAD (default name:
@@ -1107,8 +1831,12 @@ Usage: servo session <cmd>
 Work with stored sessions. Without a command, list them.
 
 Sub-commands:
-  ls [options]       List sessions, newest first
+  ls [options]       List sessions, newest first (alias: list)
   resume [id]        Resume a session in the terminal, keeping its transcript
+  fork <id> [--at <turn>]
+                     Copy a session up to a finished turn into a new one
+  rename <id> <name>
+                     Give a session a name
   inspect <subject>  Show the system prompt, re-encode a request, or show a response
 ";
 
@@ -1116,6 +1844,7 @@ const SESSION_LS_HELP: &str = "\
 Usage: servo session ls [options]
 
 List sessions, newest first. By default only those started in this directory.
+Aliases: `list`.
 
 Options:
   --all     List sessions from every directory
@@ -1126,7 +1855,40 @@ const SESSION_RESUME_HELP: &str = "\
 Usage: servo session resume [id]
 
 Resume a session in the terminal, keeping its transcript. Without an id, the
-most recent session in this directory.
+most recent session a person started in this directory; a child session resumes
+by its id while the session that started it is still stored.
+";
+
+const SESSION_FORK_HELP: &str = "\
+Usage: servo session fork <id> [--at <turn>]
+
+Copy a session up to the end of a finished turn into a new session in the same
+directory. The session is left as it was, and may be running.
+
+Arguments:
+  <id>         A session id, or enough of one to name it, as `servo session ls`
+               prints it
+
+Options:
+  --at <turn>  The turn to end on, counted from 1 (default: the latest finished)
+
+Prints the new session's id and how to resume it.
+";
+
+const SESSION_RENAME_HELP: &str = "\
+Usage: servo session rename <id> <name>
+
+Give a session a name, which a listing shows as its title in place of the first
+line of its first message. Naming it again replaces the name.
+
+Arguments:
+  <id>         A session id, or enough of one to name it, as `servo session ls`
+               prints it
+  <name>       The words after the id, joined by single spaces. One line, cut to
+               60 characters; a name that starts with a dash follows `--`
+
+A session another servo process is running cannot be renamed from here; use
+`/rename` inside it. Prints the name as it is stored.
 ";
 
 const SESSION_INSPECT_HELP: &str = "\
@@ -1241,6 +2003,41 @@ Options:
   --json    Print one versioned JSON object (schema_version 1)
 ";
 
+const SKILL_HELP: &str = "\
+Usage: servo skill <cmd>
+
+The skills a session in this directory could load. Without a command, list them.
+A skill is a directory holding a `SKILL.md`, found in the user's and the
+project's skill directories (see the `skills` config entry). Project skills load
+only once the project is trusted.
+
+Sub-commands:
+  ls [options]       List the skills, and what was left out (alias: list)
+  load <name>        Print a skill's instructions and the files it carries
+";
+
+const SKILL_LS_HELP: &str = "\
+Usage: servo skill ls [options]
+
+List every skill a session here can load, with where it came from, then the
+skills that share a name with an earlier one, the ones skipped as invalid and
+why, and any project skills withheld because the project is not trusted.
+Aliases: `list`.
+
+Options:
+  --json    Print one versioned JSON object (schema_version 1)
+";
+
+const SKILL_LOAD_HELP: &str = "\
+Usage: servo skill load <name>
+
+Print what the model gets from `skill load <name>`: the skill's instructions (the
+first 200 lines), the path to its directory, and the other files it carries.
+
+Arguments:
+  <name>    A skill name from `servo skill ls`
+";
+
 const TRUST_HELP: &str = "\
 Usage: servo trust <cmd>
 
@@ -1283,7 +2080,7 @@ Usage: servo plugin <cmd>
 What this build installs. Without a command, list the plugins.
 
 Sub-commands:
-  ls [options]             List every plugin, whether it is on, and what it adds
+  ls [options]             List every plugin, whether it is on, and what it adds (alias: list)
   enable <name> [options]  Turn a plugin on in the user config
   disable <name> [options] Turn a plugin off in the user config
 ";
@@ -1295,7 +2092,7 @@ List every plugin this build links, in load order, with whether the settings lef
 it on and what it contributes: its commands, hooks, prompt blocks, slash commands,
 frontends, providers, executors, context policies, external commands, secret
 stores, and redactors. A plugin that is off is still listed, because it is still
-in the build.
+in the build. Aliases: `list`.
 
 Options:
   --json    Print one JSON object per plugin
@@ -1325,6 +2122,172 @@ Options:
   --json    Print one JSON object for the resulting plugin
 ";
 
+const MCP_HELP: &str = "\
+Usage: servo mcp <cmd>
+
+The MCP servers this install is configured with. Without a command, list them.
+
+Sub-commands:
+  ls [options]             List every server with its status and tool count (alias: list)
+  tools <name> [options]   List one server's tools
+  add <name> [options]     Add a server to the config
+  rm <name> [options]      Remove a server from the config (aliases: remove, delete)
+  login <name>             Log in to a remote server with OAuth
+";
+
+const MCP_LS_HELP: &str = "\
+Usage: servo mcp ls [options]
+
+Connect to every configured server and list it with its type, scope, status, tool
+count, and the file that defines it. A definition that a nearer file overrides is
+listed as shadowed. A server that cannot be started is a row with its reason, not
+a failed command. Aliases: `list`.
+
+Options:
+  --json    Print an array of objects: name, type, scope, source, status, and,
+            where they apply, error, tools, and shadowed_by
+";
+
+const MCP_TOOLS_HELP: &str = "\
+Usage: servo mcp tools <name> [options]
+
+List the tools of one server, as `mcp-<name>` does: each tool's name and the first
+line of its description. Exits 1 when the server cannot be started or reached.
+
+Arguments:
+  <name>    A server name, as `servo mcp ls` prints it
+
+Options:
+  --json    Print an array of objects: name, title, description, and input_schema
+";
+
+const MCP_ADD_HELP: &str = "\
+Usage: servo mcp add <name> [options] -- <command> [args...]
+       servo mcp add <name> --url <url> [options]
+
+Add a server to the config, keeping the file's comments and formatting. A program
+after `--` makes a stdio server, and `--url` makes a remote one. The entry is
+checked before anything is written, and a name already defined in the target file
+is refused. The server starts with the next session, or after `/reload` in a
+running one.
+
+No option takes a secret value: store it with `servo secret set <name>`, then name
+it with `--env-secret`, `--header-secret`, or `--oauth-client-secret`.
+
+Options:
+      --scope SCOPE          Write to the `user` config (default), or to the
+                             trusted project's `.servo.json`
+      --description TEXT     The server's line in the command index
+      --env KEY=VALUE        Set an environment variable for the program
+      --env-secret KEY=SECRET
+                             Set one from a stored secret
+      --type TYPE            `stdio`, `http` (Streamable HTTP), or `sse` (legacy
+                             HTTP+SSE); `http` when --url is given
+      --url URL              The server's address
+      --header NAME=VALUE    Send a header with every request
+      --header-secret NAME=SECRET
+                             Send a header whose value is a stored secret
+      --oauth-client-id ID   Use a pre-registered OAuth client
+      --oauth-client-secret SECRET
+                             The stored secret holding that client's secret
+      --oauth-scope SCOPE    Ask for an OAuth scope (repeatable)
+      --oauth-callback-port PORT
+                             Listen for the login callback on this port
+";
+
+const MCP_RM_HELP: &str = "\
+Usage: servo mcp rm <name> [options]
+
+Remove a server from the config, keeping the file's comments and formatting. In
+project scope that is the nearest project file that defines it. When no other file
+still defines the name, its stored OAuth login is deleted too. The server stops
+with the next session, or after `/reload` in a running one. Aliases: `remove`,
+`delete`.
+
+Options:
+  --scope SCOPE    Remove from the `user` config (default), or from the project's
+                   `.servo.json`
+";
+
+const MCP_LOGIN_HELP: &str = "\
+Usage: servo mcp login <name>
+
+Log in to a remote (`http` or `sse`) server with OAuth: print the authorization
+URL, open it in the browser, and wait up to five minutes for the callback. The
+credentials are stored in the secret store as `mcp/<name>`. Refused for a stdio
+server.
+";
+
+const CONFIG_HELP: &str = "\
+Usage: servo config <cmd>
+
+Read and write the user config file: `~/.servo/config.json`, or `$SERVO_CONFIG`.
+A project's `.servo.json` is never read or written here. Without a command, list
+the keys the file sets.
+
+Sub-commands:
+  get <key>              Print the value the user config sets at a key
+  set <key> <value>      Set a key, keeping comments and formatting
+  ls [options]           List every key the user config sets (alias: list)
+  unset <key>            Remove a key
+  edit                   Open the user config in $VISUAL or $EDITOR
+
+A key is dot-separated, such as `tui.bash_verbosity`. Quote a name that holds a
+dot, `providers.openai.models.\"gpt-4.1\".context_window`, or bracket it,
+`providers.openai.models[gpt-4.1].context_window`.
+";
+
+const CONFIG_GET_HELP: &str = "\
+Usage: servo config get <key>
+
+Print the value the user config file sets at <key>: a string as it is, anything
+else as JSON. Exits 1 with no output when the file does not set the key, and 2
+when this build does not read that key.
+";
+
+const CONFIG_SET_HELP: &str = "\
+Usage: servo config set <key> <value>
+
+Set <key> in the user config file, keeping its comments, trailing commas, and the
+order of its keys. <value> is JSON when it parses as JSON (`5000`, `true`,
+`[\"A\",\"B\"]`) and the text itself otherwise (`output`); quote a string that
+would parse as JSON, `'\"true\"'`. Missing blocks are created, and the whole file
+is validated before it is written, so a refused value leaves it untouched.
+
+It then says when a running servo applies the change: after `/reload`, in the
+next session, or after a restart. A new `servo` reads it straight away. Setting
+`<plugin>.disabled` is the same change as `servo plugin enable|disable`, with the
+same refusals.
+";
+
+const CONFIG_LIST_HELP: &str = "\
+Usage: servo config ls [options]
+
+List every key the user config file sets, with its value as JSON. Project files,
+the environment, and `-c` are not shown. Aliases: `list`.
+
+Options:
+  --json    Print one JSON object per key, with `key` and `value`
+";
+
+const CONFIG_UNSET_HELP: &str = "\
+Usage: servo config unset <key>
+
+Remove <key> from the user config file, keeping everything else as it is written.
+The block it was in stays, even when it is left empty. Validated and reported as
+`servo config set` is; a key the file does not set is left alone.
+";
+
+const CONFIG_EDIT_HELP: &str = "\
+Usage: servo config edit
+
+Open a copy of the user config file in $VISUAL, or $EDITOR when that is unset, and
+write it back when the editor exits 0 and the result is valid. A nonzero exit
+leaves the config untouched. A result that does not validate, or a config that
+changed while you edited, is refused too, and the draft is kept where the hint
+says. Then it says when a running servo applies each changed key.
+";
+
 /// `help [command]`, where the command names a [`HelpTopic`].
 fn help_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let mut topic = HelpTopic::Root;
@@ -1335,51 +2298,23 @@ fn help_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                 .map_err(|_| Fail::new("arguments have to be text", "see `servo --help`"))?,
             other => return Err(other.unexpected().into()),
         };
-        topic = match (topic, name.as_str()) {
-            (HelpTopic::Root, name) => root_topic(name).ok_or_else(|| {
-                Fail::new(
+        topic = match verbs::resolve(topic, &name) {
+            Some(verb) => verb.topic,
+            None if topic == HelpTopic::Root => {
+                return Err(Fail::new(
                     format!("`{name}` is not a command"),
                     "the commands are listed by `servo --help`",
-                )
-            })?,
-            (HelpTopic::Session, "ls") => HelpTopic::SessionLs,
-            (HelpTopic::Session, "resume") => HelpTopic::SessionResume,
-            (HelpTopic::Session, "inspect") => HelpTopic::SessionInspect,
-            (HelpTopic::SessionInspect, "request") => HelpTopic::SessionInspectRequest,
-            (HelpTopic::SessionInspect, "response") => HelpTopic::SessionInspectResponse,
-            (HelpTopic::Secret, "ls" | "list") => HelpTopic::SecretLs,
-            (HelpTopic::Secret, "set") => HelpTopic::SecretSet,
-            (HelpTopic::Secret, "get") => HelpTopic::SecretGet,
-            (HelpTopic::Secret, "rm" | "remove" | "delete") => HelpTopic::SecretRm,
-            (HelpTopic::Trust, "status") => HelpTopic::TrustStatus,
-            (HelpTopic::Trust, "grant") => HelpTopic::TrustGrant,
-            (HelpTopic::Trust, "revoke") => HelpTopic::TrustRevoke,
-            (HelpTopic::Plugin, "ls") => HelpTopic::PluginLs,
-            (HelpTopic::Plugin, "enable") => HelpTopic::PluginEnable,
-            (HelpTopic::Plugin, "disable") => HelpTopic::PluginDisable,
-            (HelpTopic::Sandbox, "status") => HelpTopic::SandboxStatus,
-            (_, other) => {
+                ));
+            }
+            None => {
                 return Err(Fail::new(
-                    format!("`{other}` is not a subject of the command before it"),
+                    format!("`{name}` is not a subject of the command before it"),
                     "see `servo --help` for the commands that take a subject",
                 ));
             }
         };
     }
     Ok(Command::Help(topic))
-}
-
-fn root_topic(name: &str) -> Option<HelpTopic> {
-    Some(match name {
-        "run" => HelpTopic::Run,
-        "session" => HelpTopic::Session,
-        "secret" => HelpTopic::Secret,
-        "trust" => HelpTopic::Trust,
-        "plugin" => HelpTopic::Plugin,
-        "sandbox" => HelpTopic::Sandbox,
-        "help" => HelpTopic::Root,
-        _ => return None,
-    })
 }
 
 #[cfg(test)]
@@ -1432,6 +2367,8 @@ mod tests {
             &["session", "ls"][..],
             &["session", "inspect", "--system-prompt"][..],
             &["plugin"][..],
+            &["skill"][..],
+            &["skill", "load", "review"][..],
             &["--version"][..],
             &["--help"][..],
         ] {
@@ -1445,6 +2382,225 @@ mod tests {
             Access::Human.denied(&parse_args(&[]).unwrap()).is_none(),
             "a person still opens the terminal"
         );
+    }
+
+    fn invoke(args: &[&str]) -> Result<Invocation, Fail> {
+        parse_invocation(args.iter().map(OsString::from))
+    }
+
+    fn config(args: ConfigArgs) -> Command {
+        Command::Config(args)
+    }
+
+    #[test]
+    fn config_reads_each_sub_command() {
+        let list = config(ConfigArgs::List { json: false });
+        assert_eq!(parse_args(&["config"]).unwrap(), list);
+        assert_eq!(parse_args(&["config", "list"]).unwrap(), list);
+        assert_eq!(parse_args(&["config", "ls"]).unwrap(), list);
+        assert_eq!(
+            parse_args(&["config", "--json"]).unwrap(),
+            config(ConfigArgs::List { json: true })
+        );
+        assert_eq!(
+            parse_args(&["config", "ls", "--json"]).unwrap(),
+            config(ConfigArgs::List { json: true })
+        );
+        assert_eq!(
+            parse_args(&["config", "get", "tui.bash_verbosity"]).unwrap(),
+            config(ConfigArgs::Get {
+                key: "tui.bash_verbosity".to_owned()
+            })
+        );
+        assert_eq!(
+            parse_args(&["config", "set", "tui.bash_verbosity", "output"]).unwrap(),
+            config(ConfigArgs::Set {
+                key: "tui.bash_verbosity".to_owned(),
+                value: "output".to_owned()
+            })
+        );
+        assert_eq!(
+            parse_args(&["config", "unset", "tui.bash_verbosity"]).unwrap(),
+            config(ConfigArgs::Unset {
+                key: "tui.bash_verbosity".to_owned()
+            })
+        );
+        assert_eq!(
+            parse_args(&["config", "edit"]).unwrap(),
+            config(ConfigArgs::Edit)
+        );
+    }
+
+    #[test]
+    fn a_config_value_that_looks_like_an_option_is_still_the_value() {
+        for value in ["-5", "--json", "-h", "[\"A\", \"B\"]", ""] {
+            assert_eq!(
+                parse_args(&["config", "set", "k", value]).unwrap(),
+                config(ConfigArgs::Set {
+                    key: "k".to_owned(),
+                    value: value.to_owned()
+                }),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn config_asks_for_its_help_pages() {
+        for (argv, topic) in [
+            (&["config", "--help"][..], HelpTopic::Config),
+            (&["config", "get", "--help"][..], HelpTopic::ConfigGet),
+            (&["config", "get", "-h"][..], HelpTopic::ConfigGet),
+            (&["config", "set", "--help"][..], HelpTopic::ConfigSet),
+            (&["config", "list", "--help"][..], HelpTopic::ConfigList),
+            (&["config", "unset", "--help"][..], HelpTopic::ConfigUnset),
+            (&["config", "edit", "--help"][..], HelpTopic::ConfigEdit),
+            (&["help", "config"][..], HelpTopic::Config),
+            (&["help", "config", "get"][..], HelpTopic::ConfigGet),
+            (&["help", "config", "set"][..], HelpTopic::ConfigSet),
+            (&["help", "config", "ls"][..], HelpTopic::ConfigList),
+            (&["help", "config", "list"][..], HelpTopic::ConfigList),
+            (&["help", "config", "unset"][..], HelpTopic::ConfigUnset),
+            (&["help", "config", "edit"][..], HelpTopic::ConfigEdit),
+        ] {
+            assert_eq!(parse_args(argv).unwrap(), Command::Help(topic), "{argv:?}");
+        }
+        for topic in [
+            HelpTopic::Config,
+            HelpTopic::ConfigGet,
+            HelpTopic::ConfigSet,
+            HelpTopic::ConfigList,
+            HelpTopic::ConfigUnset,
+            HelpTopic::ConfigEdit,
+        ] {
+            let page = help(topic, Access::Human);
+            assert!(page.starts_with("Usage: servo config"), "{page}");
+            assert!(page.ends_with('\n'), "{page:?}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_config_command_is_a_usage_error() {
+        for (argv, problem) in [
+            (&["config", "get"][..], "`config get` needs a key"),
+            (&["config", "unset"][..], "`config unset` needs a key"),
+            (
+                &["config", "get", "a", "b"][..],
+                "`config get` takes one key",
+            ),
+            (
+                &["config", "unset", "a", "b"][..],
+                "`config unset` takes one key",
+            ),
+            (
+                &["config", "set"][..],
+                "`config set` needs a key and a value",
+            ),
+            (&["config", "set", "k"][..], "`config set k` needs a value"),
+            (
+                &["config", "set", "k", "v", "w"][..],
+                "takes one value, but `w`",
+            ),
+            (
+                &["config", "frob"][..],
+                "`config frob` is not a sub-command",
+            ),
+            (&["config", "--all"][..], "--all"),
+            (&["config", "edit", "x"][..], "x"),
+            (&["config", "ls", "--all"][..], "--all"),
+            (&["config", "get", "--json"][..], "--json"),
+            (&["config", "set", "--json"][..], "--json"),
+            (&["help", "config", "frob"][..], "`frob` is not a subject"),
+        ] {
+            let fail = parse_args(argv).unwrap_err();
+            assert!(fail.to_string().contains(problem), "{argv:?}: {fail}");
+        }
+    }
+
+    #[test]
+    fn overrides_come_before_the_command_in_order() {
+        let invocation = invoke(&["-c", "a=1", "-c", "b.c=two", "run", "task"]).unwrap();
+        assert!(matches!(invocation.command, Command::Run(_)));
+        let keys: Vec<String> = invocation
+            .overrides
+            .iter()
+            .map(|item| format!("{}={}", item.key.join("."), item.value))
+            .collect();
+        assert_eq!(keys, vec!["a=1".to_owned(), "b.c=\"two\"".to_owned()]);
+        let bare = invoke(&["-c", "tui.bash_verbosity=output"]).unwrap();
+        assert_eq!(bare.command, Command::Tui);
+        assert_eq!(bare.overrides.len(), 1);
+        let glued = invoke(&["-ctui.bash_verbosity=output", "session"]).unwrap();
+        assert_eq!(glued.overrides.len(), 1);
+        assert!(invoke(&["run", "task"]).unwrap().overrides.is_empty());
+        assert_eq!(
+            invoke(&["-c", "a=1", "--version"]).unwrap().command,
+            Command::Version
+        );
+        assert_eq!(
+            invoke(&["-c", "a=1", "-h"]).unwrap().command,
+            Command::Help(HelpTopic::Root)
+        );
+    }
+
+    #[test]
+    fn a_malformed_override_is_a_usage_error() {
+        for (argv, problem) in [
+            (&["-c"][..], "missing argument"),
+            (&["-c", "nokey"][..], "no `=value`"),
+            (&["-c", "=v"][..], "empty key segment"),
+            (&["run", "-c", "a=1", "task"][..], "-c"),
+            (&["--frob"][..], "--frob"),
+        ] {
+            let fail = invoke(argv).unwrap_err();
+            assert!(fail.to_string().contains(problem), "{argv:?}: {fail}");
+        }
+    }
+
+    #[test]
+    fn an_agent_bash_call_cannot_read_or_change_config() {
+        for argv in [
+            &["config"][..],
+            &["config", "get", "model.default"][..],
+            &["config", "set", "sandbox.mode", "none"][..],
+            &["config", "list", "--json"][..],
+            &["config", "unset", "sandbox.mode"][..],
+            &["config", "edit"][..],
+            &["config", "--help"][..],
+            &["help", "config"][..],
+            &["help", "config", "set"][..],
+        ] {
+            let command = parse_args(argv).expect("a parsed command");
+            let fail = Access::AgentBash
+                .denied(&command)
+                .unwrap_or_else(|| panic!("{argv:?} should be refused"));
+            assert!(
+                fail.to_string().contains("`servo config`"),
+                "{argv:?}: {fail}"
+            );
+            assert!(Access::Human.denied(&command).is_none(), "{argv:?}");
+        }
+        let overrides = invoke(&["-c", "sandbox.mode=none", "run", "task"])
+            .unwrap()
+            .overrides;
+        let fail = Access::AgentBash
+            .denies_overrides(&overrides)
+            .expect("an override is refused");
+        assert!(fail.to_string().contains("`-c`"), "{fail}");
+        assert!(Access::Human.denies_overrides(&overrides).is_none());
+        assert!(Access::AgentBash.denies_overrides(&[]).is_none());
+        let root = help(HelpTopic::Root, Access::AgentBash);
+        assert!(!root.contains("config <cmd>"), "{root}");
+        assert!(!root.contains("-c <key>"), "{root}");
+        let human = help(HelpTopic::Root, Access::Human);
+        assert!(human.contains("config <cmd>"), "{human}");
+        assert!(human.contains("-c <key>=<value>"), "{human}");
+    }
+
+    #[test]
+    fn a_failure_can_say_more_in_its_hint() {
+        let fail = Fail::new("problem", "hint").hint_more("; more");
+        assert_eq!(fail.message(), "problem (hint; more)");
     }
 
     #[test]
@@ -1640,6 +2796,60 @@ mod tests {
         assert!(help(HelpTopic::SecretLs, Access::Human).contains("--json"));
     }
 
+    /// F105/S377: `list` runs whatever `ls` runs, flags and all, on every command that
+    /// lists. The spellings are declared once, in `verbs`, and the inventory test there
+    /// holds the help pages to them.
+    #[test]
+    fn list_is_an_alias_of_ls_wherever_a_command_lists() {
+        for parent in ["session", "secret", "plugin", "skill", "config"] {
+            for flags in [&[][..], &["--json"][..]] {
+                let spelled = |verb: &str| {
+                    let mut argv = vec![parent, verb];
+                    argv.extend(flags);
+                    parse_args(&argv).unwrap_or_else(|fail| panic!("{argv:?}: {fail}"))
+                };
+                assert_eq!(spelled("list"), spelled("ls"), "{parent} list {flags:?}");
+            }
+        }
+        assert_eq!(
+            parse_args(&["session", "list", "--all"]).unwrap(),
+            Command::Session(SessionArgs::Ls {
+                all: true,
+                json: false
+            })
+        );
+        assert_eq!(
+            parse_args(&["help", "plugin", "list"]).unwrap(),
+            Command::Help(HelpTopic::PluginLs)
+        );
+    }
+
+    /// An alias widens what is accepted by exactly the spellings the table names: a
+    /// near miss is still not a sub-command.
+    #[test]
+    fn a_spelling_the_table_does_not_name_is_still_refused() {
+        for argv in [
+            &["session", "lst"][..],
+            &["plugin", "remove", "secrets"][..],
+            &["skill", "delete"][..],
+            &["config", "rm", "tui.theme"][..],
+            &["trust", "list"][..],
+        ] {
+            let error = parse_args(argv).unwrap_err();
+            assert!(
+                error.problem.contains("is not a sub-command"),
+                "{argv:?}: {}",
+                error.problem
+            );
+        }
+        let error = parse_args(&["help", "session", "list", "extra"]).unwrap_err();
+        assert!(
+            error.problem.contains("is not a subject"),
+            "{}",
+            error.problem
+        );
+    }
+
     #[test]
     fn an_agent_bash_call_cannot_manage_or_read_about_secrets() {
         let access = Access::AgentBash;
@@ -1699,6 +2909,80 @@ mod tests {
         );
         assert!(parse_args(&["trust", "grant", "--json"]).is_err());
         assert!(parse_args(&["trust", "bogus"]).is_err());
+    }
+
+    #[test]
+    fn skill_lists_by_default_and_ls_takes_json() {
+        for (argv, json) in [
+            (&["skill"][..], false),
+            (&["skill", "ls"][..], false),
+            (&["skill", "--json"][..], true),
+            (&["skill", "ls", "--json"][..], true),
+        ] {
+            assert_eq!(
+                parse_args(argv).unwrap(),
+                Command::Skill(SkillArgs::Ls { json }),
+                "{argv:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn skill_load_takes_one_name() {
+        assert_eq!(
+            parse_args(&["skill", "load", "review"]).unwrap(),
+            Command::Skill(SkillArgs::Load {
+                name: "review".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn a_bad_skill_command_is_a_usage_error() {
+        for argv in [
+            &["skill", "load"][..],
+            &["skill", "load", "a", "b"][..],
+            &["skill", "load", "--json", "a"][..],
+            &["skill", "bogus"][..],
+            &["skill", "ls", "--bogus"][..],
+            &["skill", "ls", "extra"][..],
+            &["skill", "--bogus"][..],
+        ] {
+            assert!(parse_args(argv).is_err(), "{argv:?} should be refused");
+        }
+        let missing = parse_args(&["skill", "load"]).unwrap_err();
+        assert!(
+            missing.to_string().contains("needs a skill name"),
+            "{missing}"
+        );
+        let unknown = parse_args(&["skill", "bogus"]).unwrap_err();
+        assert!(
+            unknown
+                .to_string()
+                .contains("`skill bogus` is not a sub-command"),
+            "{unknown}"
+        );
+    }
+
+    #[test]
+    fn every_skill_help_topic_is_reachable() {
+        for (argv, topic) in [
+            (&["skill", "--help"][..], HelpTopic::Skill),
+            (&["skill", "ls", "--help"][..], HelpTopic::SkillLs),
+            (&["skill", "load", "-h"][..], HelpTopic::SkillLoad),
+            (&["help", "skill"][..], HelpTopic::Skill),
+            (&["help", "skill", "ls"][..], HelpTopic::SkillLs),
+            (&["help", "skill", "load"][..], HelpTopic::SkillLoad),
+        ] {
+            assert_eq!(parse_args(argv).unwrap(), Command::Help(topic), "{argv:?}");
+        }
+        assert!(help(HelpTopic::Root, Access::Human).contains("skill <cmd>"));
+        assert!(
+            help(HelpTopic::Root, Access::AgentBash).contains("skill <cmd>"),
+            "an agent may ask for skills"
+        );
+        assert!(help(HelpTopic::SkillLs, Access::Human).contains("--json"));
+        assert!(help(HelpTopic::SkillLoad, Access::Human).contains("first 200 lines"));
     }
 
     #[test]
@@ -1804,8 +3088,49 @@ mod tests {
                 resume: None,
                 approve: None,
                 worktree: WorktreeChoice::Auto,
+                attach: Vec::new(),
             })
         );
+    }
+
+    #[test]
+    fn attach_is_repeatable_and_keeps_its_order() {
+        let Command::Run(args) = parse_args(&[
+            "run",
+            "--attach",
+            "shot.png",
+            "describe",
+            "--attach=docs/spec.pdf",
+            "--attach",
+            "shot.png",
+        ])
+        .unwrap() else {
+            panic!("expected run")
+        };
+        assert_eq!(
+            args.attach,
+            [
+                PathBuf::from("shot.png"),
+                PathBuf::from("docs/spec.pdf"),
+                PathBuf::from("shot.png"),
+            ]
+        );
+        assert_eq!(args.task, Task::Text("describe".to_owned()));
+    }
+
+    #[test]
+    fn attach_without_a_path_says_what_it_takes() {
+        let fail = parse_args(&["run", "task", "--attach"]).unwrap_err();
+        assert!(
+            fail.to_string().contains("`--attach` takes a file"),
+            "{fail}"
+        );
+    }
+
+    #[test]
+    fn attach_is_listed_in_the_run_help() {
+        let help = help(HelpTopic::Run, Access::Human);
+        assert!(help.contains("--attach <path>"), "{help}");
     }
 
     #[test]
@@ -2258,9 +3583,18 @@ mod tests {
 
         let session = help(HelpTopic::Session, Access::Human);
         assert!(session.starts_with("Usage: servo session"));
-        for sub in ["ls", "resume", "inspect"] {
+        for sub in ["ls", "resume", "fork", "rename", "inspect"] {
             assert!(session.contains(sub), "session help is missing {sub}");
         }
+
+        let fork = help(HelpTopic::SessionFork, Access::Human);
+        assert!(fork.starts_with("Usage: servo session fork <id> [--at <turn>]"));
+        assert!(fork.contains("--at <turn>"));
+        assert_eq!(
+            help(HelpTopic::SessionFork, Access::AgentBash),
+            fork,
+            "forking is not interactive, so an agent reads the same page"
+        );
         assert!(
             !session.contains("--all"),
             "the session index borrowed a ls flag"
@@ -2277,6 +3611,8 @@ mod tests {
             HelpTopic::Session,
             HelpTopic::SessionLs,
             HelpTopic::SessionResume,
+            HelpTopic::SessionFork,
+            HelpTopic::SessionRename,
             HelpTopic::SessionInspect,
             HelpTopic::SessionInspectRequest,
         ] {
@@ -2384,7 +3720,7 @@ mod tests {
         assert_eq!(error.problem, "`session rm` is not a sub-command");
         assert_eq!(
             error.hint,
-            "the sub-commands are `ls`, `resume`, and `inspect`"
+            "the sub-commands are `ls`, `resume`, `fork`, `rename`, and `inspect`"
         );
     }
 
@@ -2402,6 +3738,117 @@ mod tests {
         );
         let error = parse_args(&["session", "resume", "01ABC", "01DEF"]).unwrap_err();
         assert_eq!(error.problem, "`session resume` takes one session id");
+    }
+
+    #[test]
+    fn fork_takes_an_id_and_an_optional_turn() {
+        assert_eq!(
+            parse_args(&["session", "fork", "01ABC"]).unwrap(),
+            Command::Session(SessionArgs::Fork {
+                id: "01ABC".to_owned(),
+                at: None
+            })
+        );
+        for args in [
+            &["session", "fork", "01ABC", "--at", "3"][..],
+            &["session", "fork", "--at=3", "01ABC"][..],
+        ] {
+            assert_eq!(
+                parse_args(args).unwrap(),
+                Command::Session(SessionArgs::Fork {
+                    id: "01ABC".to_owned(),
+                    at: Some(3)
+                }),
+                "{args:?}"
+            );
+        }
+        assert_eq!(
+            parse_args(&["session", "fork", "--help"]).unwrap(),
+            Command::Help(HelpTopic::SessionFork)
+        );
+        assert_eq!(
+            parse_args(&["help", "session", "fork"]).unwrap(),
+            Command::Help(HelpTopic::SessionFork)
+        );
+    }
+
+    #[test]
+    fn fork_refuses_what_is_not_an_id_and_a_turn() {
+        let error = parse_args(&["session", "fork"]).unwrap_err();
+        assert_eq!(error.problem, "`session fork` needs the session to copy");
+        let error = parse_args(&["session", "fork", "01ABC", "01DEF"]).unwrap_err();
+        assert_eq!(error.problem, "`session fork` takes one session id");
+        for turn in ["0", "-1", "x", "4294967296"] {
+            let error = parse_args(&["session", "fork", "01ABC", "--at", turn]).unwrap_err();
+            assert_eq!(error.problem, format!("`--at {turn}` is not a turn"));
+            assert_eq!(
+                error.hint,
+                "turns are counted from 1, in the order they ran"
+            );
+        }
+        assert!(parse_args(&["session", "fork", "01ABC", "--at"]).is_err());
+        assert!(parse_args(&["session", "fork", "01ABC", "--json"]).is_err());
+    }
+
+    #[test]
+    fn rename_takes_an_id_and_the_words_after_it_as_the_name() {
+        assert_eq!(
+            parse_args(&["session", "rename", "01ABC", "fix", "the", "parser"]).unwrap(),
+            Command::Session(SessionArgs::Rename {
+                id: "01ABC".to_owned(),
+                name: "fix the parser".to_owned()
+            })
+        );
+        assert_eq!(
+            parse_args(&["session", "rename", "01ABC", "fix the parser"]).unwrap(),
+            Command::Session(SessionArgs::Rename {
+                id: "01ABC".to_owned(),
+                name: "fix the parser".to_owned()
+            })
+        );
+        assert_eq!(
+            parse_args(&["session", "rename", "01ABC", "--", "--odd", "name"]).unwrap(),
+            Command::Session(SessionArgs::Rename {
+                id: "01ABC".to_owned(),
+                name: "--odd name".to_owned()
+            }),
+            "a name that starts with a dash follows `--`"
+        );
+        assert_eq!(
+            parse_args(&["session", "rename", "--help"]).unwrap(),
+            Command::Help(HelpTopic::SessionRename)
+        );
+        assert_eq!(
+            parse_args(&["help", "session", "rename"]).unwrap(),
+            Command::Help(HelpTopic::SessionRename)
+        );
+    }
+
+    #[test]
+    fn rename_refuses_a_missing_id_or_name_and_an_unknown_flag() {
+        let error = parse_args(&["session", "rename"]).unwrap_err();
+        assert_eq!(
+            error.problem,
+            "`session rename` needs the session to rename"
+        );
+        let error = parse_args(&["session", "rename", "01ABC"]).unwrap_err();
+        assert_eq!(error.problem, "`session rename` needs a name");
+        assert_eq!(error.hint, "`servo session rename <id> <name>`");
+        assert!(parse_args(&["session", "rename", "01ABC", "--json"]).is_err());
+    }
+
+    #[test]
+    fn an_agent_may_rename_a_session() {
+        let rename = parse_args(&["session", "rename", "01ABC", "a name"]).unwrap();
+        assert!(Access::AgentBash.denied(&rename).is_none());
+        assert!(help(HelpTopic::Session, Access::AgentBash).contains("rename <id>"));
+    }
+
+    #[test]
+    fn an_agent_may_fork_a_session() {
+        let fork = parse_args(&["session", "fork", "01ABC"]).unwrap();
+        assert!(Access::AgentBash.denied(&fork).is_none());
+        assert!(help(HelpTopic::Session, Access::AgentBash).contains("fork <id>"));
     }
 
     #[test]
@@ -2470,6 +3917,26 @@ mod tests {
         let error =
             parse_args(&["session", "inspect", "response", "01ABC", "12", "-q"]).unwrap_err();
         assert!(error.problem.contains("-q"), "{}", error.problem);
+    }
+
+    /// A resume reads a child's spawn spec back from the logs of the sessions above
+    /// it, and refuses a child whose ancestor is gone, so the two places that tell a
+    /// person a child resumes by its id say it only holds while its parent is stored.
+    #[test]
+    fn the_resume_help_says_a_child_resumes_by_id_only_while_its_parent_is_stored() {
+        let stored = "by its id while the session that started it is still stored";
+        for (topic, said) in [
+            (HelpTopic::Run, format!("(a child resumes {stored})")),
+            (
+                HelpTopic::SessionResume,
+                format!("a child session resumes {stored}."),
+            ),
+        ] {
+            let text = help(topic, Access::Human);
+            // The help is wrapped to a column, so the sentence is read unwrapped.
+            let unwrapped = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(unwrapped.contains(&said), "{text}");
+        }
     }
 
     #[test]
@@ -2561,5 +4028,403 @@ mod tests {
         );
         assert!(help(HelpTopic::Root, Access::Human).contains("sandbox <cmd>"));
         assert!(help(HelpTopic::SandboxStatus, Access::Human).contains("--json"));
+    }
+
+    fn add_request(name: &str, flags: &[(&str, &str)], program: &[&str]) -> AddRequest {
+        let mut request = AddRequest::new(name);
+        for (flag, value) in flags {
+            request
+                .flag(flag, value)
+                .expect("a flag the request accepts");
+        }
+        request.program(program.iter().map(|word| (*word).to_owned()).collect());
+        request
+    }
+
+    #[test]
+    fn every_mcp_listing_form_parses_and_its_aliases_resolve() {
+        let listing = |json| Command::Mcp(McpArgs::Ls { json });
+        assert_eq!(parse_args(&["mcp"]).unwrap(), listing(false));
+        assert_eq!(parse_args(&["mcp", "ls"]).unwrap(), listing(false));
+        assert_eq!(parse_args(&["mcp", "list"]).unwrap(), listing(false));
+        assert_eq!(parse_args(&["mcp", "--json"]).unwrap(), listing(true));
+        assert_eq!(parse_args(&["mcp", "ls", "--json"]).unwrap(), listing(true));
+        assert_eq!(
+            parse_args(&["mcp", "tools", "github"]).unwrap(),
+            Command::Mcp(McpArgs::Tools {
+                name: "github".to_owned(),
+                json: false
+            })
+        );
+        assert_eq!(
+            parse_args(&["mcp", "tools", "github", "--json"]).unwrap(),
+            Command::Mcp(McpArgs::Tools {
+                name: "github".to_owned(),
+                json: true
+            })
+        );
+        assert_eq!(
+            parse_args(&["mcp", "login", "linear"]).unwrap(),
+            Command::Mcp(McpArgs::Login {
+                name: "linear".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn mcp_rm_defaults_to_the_user_scope_and_takes_every_alias() {
+        for sub in ["rm", "remove", "delete"] {
+            assert_eq!(
+                parse_args(&["mcp", sub, "github"]).unwrap(),
+                Command::Mcp(McpArgs::Rm {
+                    name: "github".to_owned(),
+                    scope: ConfigScope::User
+                }),
+                "mcp {sub}"
+            );
+        }
+        assert_eq!(
+            parse_args(&["mcp", "rm", "github", "--scope", "project"]).unwrap(),
+            Command::Mcp(McpArgs::Rm {
+                name: "github".to_owned(),
+                scope: ConfigScope::Project
+            })
+        );
+        assert_eq!(
+            parse_args(&["mcp", "rm", "--scope=project", "github"]).unwrap(),
+            Command::Mcp(McpArgs::Rm {
+                name: "github".to_owned(),
+                scope: ConfigScope::Project
+            })
+        );
+    }
+
+    #[test]
+    fn mcp_add_collects_the_flags_the_name_and_the_program_after_the_dashes() {
+        let command = parse_args(&[
+            "mcp",
+            "add",
+            "github",
+            "--scope",
+            "project",
+            "--env",
+            "MODE=ro",
+            "--env-secret=TOKEN=github-pat",
+            "--",
+            "gh-mcp",
+            "stdio",
+        ])
+        .unwrap();
+        assert_eq!(
+            command,
+            Command::Mcp(McpArgs::Add(Box::new(add_request(
+                "github",
+                &[
+                    ("scope", "project"),
+                    ("env", "MODE=ro"),
+                    ("env-secret", "TOKEN=github-pat")
+                ],
+                &["gh-mcp", "stdio"]
+            ))))
+        );
+    }
+
+    #[test]
+    fn mcp_add_reads_a_remote_server_with_its_flags_in_any_order() {
+        let command = parse_args(&[
+            "mcp",
+            "add",
+            "--url",
+            "https://mcp.example.com/mcp",
+            "linear",
+            "--header-secret",
+            "X-Api-Key=linear-key",
+            "--oauth-scope",
+            "read",
+            "--oauth-scope",
+            "write",
+        ])
+        .unwrap();
+        assert_eq!(
+            command,
+            Command::Mcp(McpArgs::Add(Box::new(add_request(
+                "linear",
+                &[
+                    ("url", "https://mcp.example.com/mcp"),
+                    ("header-secret", "X-Api-Key=linear-key"),
+                    ("oauth-scope", "read"),
+                    ("oauth-scope", "write"),
+                ],
+                &[]
+            ))))
+        );
+    }
+
+    /// Everything after `--` belongs to the program, flags and `--help` included.
+    #[test]
+    fn mcp_add_leaves_what_follows_the_dashes_to_the_program() {
+        let command = parse_args(&[
+            "mcp", "add", "x", "--", "prog", "--scope", "project", "--help", "-h", "--",
+        ])
+        .unwrap();
+        assert_eq!(
+            command,
+            Command::Mcp(McpArgs::Add(Box::new(add_request(
+                "x",
+                &[],
+                &["prog", "--scope", "project", "--help", "-h", "--"]
+            ))))
+        );
+    }
+
+    #[test]
+    fn mcp_add_without_a_program_still_parses_so_the_request_can_say_what_is_missing() {
+        let command = parse_args(&["mcp", "add", "github"]).unwrap();
+        assert_eq!(
+            command,
+            Command::Mcp(McpArgs::Add(Box::new(add_request("github", &[], &[]))))
+        );
+    }
+
+    #[test]
+    fn the_mcp_forms_refuse_what_they_cannot_read() {
+        for (argv, problem) in [
+            (&["mcp", "bogus"][..], "`mcp bogus` is not a sub-command"),
+            (&["mcp", "ls", "extra"][..], "extra"),
+            (&["mcp", "ls", "--bogus"][..], "--bogus"),
+            (&["mcp", "tools"][..], "`mcp tools` needs a server name"),
+            (&["mcp", "tools", "a", "b"][..], "one server name"),
+            (&["mcp", "rm"][..], "`mcp rm` needs a server name"),
+            (&["mcp", "rm", "a", "b"][..], "one server name"),
+            (
+                &["mcp", "rm", "a", "--scope", "global"][..],
+                "`global` is not a scope",
+            ),
+            (&["mcp", "rm", "a", "--scope"][..], "--scope"),
+            (
+                &["mcp", "rm", "a", "--scope", "user", "--scope", "user"][..],
+                "--scope",
+            ),
+            (&["mcp", "login"][..], "`mcp login` needs a server name"),
+            (&["mcp", "login", "a", "b"][..], "one server name"),
+            (&["mcp", "add"][..], "`mcp add` needs a server name"),
+            (
+                &["mcp", "add", "--", "prog"][..],
+                "`mcp add` needs a server name",
+            ),
+            (
+                &["mcp", "add", "a", "b", "--", "prog"][..],
+                "one server name",
+            ),
+            (
+                &["mcp", "add", "a", "--token", "x", "--", "p"][..],
+                "`--token` is not a flag",
+            ),
+            (
+                &["mcp", "add", "a", "--env", "NOEQUALS", "--", "p"][..],
+                "KEY=VALUE",
+            ),
+            (
+                &["mcp", "add", "a", "--scope", "global", "--", "p"][..],
+                "`global` is not a scope",
+            ),
+            (&["mcp", "add", "a", "--env"][..], "--env"),
+            (&["mcp", "add", "a", "-e", "--", "p"][..], "-e"),
+        ] {
+            let error = parse_args(argv).expect_err(&format!("{argv:?} is refused"));
+            assert!(
+                error.problem.contains(problem),
+                "{argv:?}: {} / {}",
+                error.problem,
+                error.hint
+            );
+            assert!(!error.hint.is_empty(), "{argv:?} has no hint");
+        }
+    }
+
+    #[test]
+    fn every_mcp_help_topic_is_reachable() {
+        for (argv, topic) in [
+            (&["mcp", "--help"][..], HelpTopic::Mcp),
+            (&["mcp", "-h"][..], HelpTopic::Mcp),
+            (&["mcp", "ls", "--help"][..], HelpTopic::McpLs),
+            (&["mcp", "list", "-h"][..], HelpTopic::McpLs),
+            (&["mcp", "tools", "--help"][..], HelpTopic::McpTools),
+            (&["mcp", "add", "--help"][..], HelpTopic::McpAdd),
+            (&["mcp", "add", "x", "-h"][..], HelpTopic::McpAdd),
+            (&["mcp", "rm", "--help"][..], HelpTopic::McpRm),
+            (&["mcp", "remove", "-h"][..], HelpTopic::McpRm),
+            (&["mcp", "login", "--help"][..], HelpTopic::McpLogin),
+            (&["help", "mcp"][..], HelpTopic::Mcp),
+            (&["help", "mcp", "ls"][..], HelpTopic::McpLs),
+            (&["help", "mcp", "list"][..], HelpTopic::McpLs),
+            (&["help", "mcp", "tools"][..], HelpTopic::McpTools),
+            (&["help", "mcp", "add"][..], HelpTopic::McpAdd),
+            (&["help", "mcp", "rm"][..], HelpTopic::McpRm),
+            (&["help", "mcp", "delete"][..], HelpTopic::McpRm),
+            (&["help", "mcp", "login"][..], HelpTopic::McpLogin),
+        ] {
+            assert_eq!(parse_args(argv).unwrap(), Command::Help(topic), "{argv:?}");
+        }
+        let error = parse_args(&["help", "mcp", "frobnicate"]).unwrap_err();
+        assert!(error.problem.contains("not a subject"), "{}", error.problem);
+    }
+
+    #[test]
+    fn the_index_lists_mcp_and_each_mcp_page_says_what_it_takes() {
+        let index = help(HelpTopic::Root, Access::Human);
+        assert!(index.contains("mcp <cmd>"), "{index}");
+
+        for (topic, usage) in [
+            (HelpTopic::Mcp, "Usage: servo mcp <cmd>"),
+            (HelpTopic::McpLs, "Usage: servo mcp ls [options]"),
+            (
+                HelpTopic::McpTools,
+                "Usage: servo mcp tools <name> [options]",
+            ),
+            (HelpTopic::McpAdd, "Usage: servo mcp add <name>"),
+            (HelpTopic::McpRm, "Usage: servo mcp rm <name> [options]"),
+            (HelpTopic::McpLogin, "Usage: servo mcp login <name>"),
+        ] {
+            let text = help(topic, Access::Human);
+            assert!(text.starts_with(usage), "{topic:?}: {text}");
+            assert!(text.ends_with('\n'), "{topic:?} does not end in a newline");
+        }
+        let add = help(HelpTopic::McpAdd, Access::Human);
+        for flag in [
+            "--scope",
+            "--description",
+            "--env ",
+            "--env-secret",
+            "--type",
+            "--url",
+            "--header ",
+            "--header-secret",
+            "--oauth-client-id",
+            "--oauth-client-secret",
+            "--oauth-scope",
+            "--oauth-callback-port",
+        ] {
+            assert!(add.contains(flag), "`mcp add` help is missing {flag}");
+        }
+        assert!(help(HelpTopic::McpLs, Access::Human).contains("--json"));
+        assert!(help(HelpTopic::McpTools, Access::Human).contains("--json"));
+        assert!(
+            help(HelpTopic::Mcp, Access::Human).contains("list"),
+            "an alias is shown"
+        );
+        assert!(
+            help(HelpTopic::Mcp, Access::Human).contains("delete"),
+            "an alias is shown"
+        );
+    }
+
+    #[test]
+    fn an_agent_bash_call_can_list_servers_and_their_tools() {
+        for argv in [
+            &["mcp"][..],
+            &["mcp", "ls"][..],
+            &["mcp", "list", "--json"][..],
+            &["mcp", "tools", "github"][..],
+            &["mcp", "tools", "github", "--json"][..],
+            &["mcp", "--help"][..],
+            &["mcp", "ls", "--help"][..],
+            &["mcp", "tools", "--help"][..],
+            &["help", "mcp"][..],
+            &["help", "mcp", "tools"][..],
+        ] {
+            let command = parse_args(argv).expect("a parsed command");
+            assert!(
+                Access::AgentBash.denied(&command).is_none(),
+                "{argv:?} is still available"
+            );
+        }
+    }
+
+    #[test]
+    fn an_agent_bash_call_cannot_add_remove_or_log_in_to_a_server_or_read_about_doing_so() {
+        for argv in [
+            &["mcp", "add", "x", "--", "y"][..],
+            &["mcp", "add", "x", "--url", "https://example.com/mcp"][..],
+            &["mcp", "rm", "x"][..],
+            &["mcp", "remove", "x", "--scope", "project"][..],
+            &["mcp", "login", "x"][..],
+            &["mcp", "add", "--help"][..],
+            &["mcp", "rm", "--help"][..],
+            &["mcp", "login", "--help"][..],
+            &["help", "mcp", "add"][..],
+            &["help", "mcp", "rm"][..],
+            &["help", "mcp", "login"][..],
+        ] {
+            let command = parse_args(argv).expect("a parsed command");
+            let fail = Access::AgentBash
+                .denied(&command)
+                .unwrap_or_else(|| panic!("{argv:?} should be refused"));
+            assert!(
+                fail.to_string()
+                    .contains("not available from a bash tool call"),
+                "{argv:?}: {fail}"
+            );
+            assert!(
+                !fail.hint.is_empty() && fail.hint.contains("ask a person"),
+                "{argv:?}: {}",
+                fail.hint
+            );
+            assert!(
+                Access::Human.denied(&command).is_none(),
+                "a person may run {argv:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_agent_bash_call_does_not_see_how_to_add_remove_or_log_in_in_help() {
+        let root = help(HelpTopic::Root, Access::AgentBash);
+        assert!(root.contains("mcp <cmd>"), "{root}");
+        assert!(!root.contains("add, or remove MCP"), "{root}");
+        assert!(root.contains("List MCP servers and their tools"), "{root}");
+
+        let mcp = help(HelpTopic::Mcp, Access::AgentBash);
+        assert!(mcp.contains("ls [options]"), "{mcp}");
+        assert!(mcp.contains("tools <name>"), "{mcp}");
+        for hidden in ["add <name>", "rm <name>", "login <name>"] {
+            assert!(!mcp.contains(hidden), "{hidden} shown: {mcp}");
+        }
+        assert!(mcp.ends_with('\n'), "{mcp:?}");
+
+        let human = help(HelpTopic::Mcp, Access::Human);
+        for shown in ["add <name>", "rm <name>", "login <name>"] {
+            assert!(human.contains(shown), "{shown} missing: {human}");
+        }
+        assert!(
+            help(HelpTopic::Root, Access::Human).contains("add, or remove MCP"),
+            "a person still reads the whole index"
+        );
+    }
+
+    #[test]
+    fn the_mcp_help_pages_read_as_written() {
+        let mut pages = String::new();
+        for (name, topic, access) in [
+            (
+                "root, as an agent sees it",
+                HelpTopic::Root,
+                Access::AgentBash,
+            ),
+            ("mcp", HelpTopic::Mcp, Access::Human),
+            (
+                "mcp, as an agent sees it",
+                HelpTopic::Mcp,
+                Access::AgentBash,
+            ),
+            ("mcp ls", HelpTopic::McpLs, Access::Human),
+            ("mcp tools", HelpTopic::McpTools, Access::Human),
+            ("mcp add", HelpTopic::McpAdd, Access::Human),
+            ("mcp rm", HelpTopic::McpRm, Access::Human),
+            ("mcp login", HelpTopic::McpLogin, Access::Human),
+        ] {
+            pages.push_str(&format!("=== {name} ===\n{}\n", help(topic, access)));
+        }
+        insta::assert_snapshot!(pages);
     }
 }

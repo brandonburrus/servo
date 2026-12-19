@@ -15,7 +15,7 @@ use servo_agent_core::{
     RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, Shell, ShellSettings, fold,
     render,
 };
-use servo_agent_sdk::{EndReason, Error, SessionHandle};
+use servo_agent_sdk::{Delivery, EndReason, Error, SessionHandle};
 use servo_agent_sdk::{EventPayload, PromptEnv, TurnReason};
 use servo_agent_testkit::{FakeSession, RecordingSink, Script, ScriptedProvider, text_reply};
 
@@ -57,6 +57,8 @@ struct Driven {
     session: Arc<dyn SessionHandle>,
     closer: servo_agent_core::Closer,
     sink: Arc<RecordingSink>,
+    /// What the loop asked the model, in order.
+    provider: Arc<ScriptedProvider>,
     _dir: PathBuf,
 }
 
@@ -94,7 +96,7 @@ impl Driven {
         let session = Session::start(
             settings,
             prompt(&cwd),
-            provider,
+            provider.clone(),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
             Emitter::with_clock(Arc::clone(&fanout) as Arc<dyn EventSink>, || {
                 "1970-01-01T00:00:00.000Z".to_owned()
@@ -111,6 +113,7 @@ impl Driven {
             session: started.session,
             closer: started.closer,
             sink,
+            provider,
             _dir: dir,
         }
     }
@@ -275,6 +278,7 @@ async fn a_turn_nobody_is_left_to_read_is_stopped_instead_of_run_to_the_end() {
         session,
         closer,
         sink,
+        provider: _,
         _dir,
     } = driven;
     let ended = Arc::clone(&sink);
@@ -327,6 +331,10 @@ struct NoRoom;
 
 impl BlobStore for NoRoom {
     fn write(&self, _bytes: &[u8]) -> servo_agent_sdk::Result<servo_agent_sdk::BlobRef> {
+        Err(Error::Other("no room on the disk".to_owned()))
+    }
+
+    fn read(&self, _blob: &servo_agent_sdk::BlobRef) -> servo_agent_sdk::Result<Vec<u8>> {
         Err(Error::Other("no room on the disk".to_owned()))
     }
 }
@@ -425,4 +433,292 @@ async fn closing_reports_the_reason_it_was_given() {
         matches!(session.wait_idle().await, Err(Error::Other(_))),
         "the session is over, so it has no turn to hand back"
     );
+}
+
+/// A `bash` call for a scripted reply to ask for.
+fn call(command: &str) -> Vec<servo_agent_sdk::ModelDelta> {
+    servo_agent_testkit::tool_call_reply(
+        "call_1",
+        "bash",
+        &serde_json::json!({"command": command, "description": "A command"}).to_string(),
+    )
+}
+
+/// Every `user.message` the log holds: its text and whether it was steered in.
+fn said(sink: &RecordingSink) -> Vec<(String, bool)> {
+    sink.payloads()
+        .into_iter()
+        .filter_map(|payload| match payload {
+            EventPayload::UserMessage {
+                content, steered, ..
+            } => match &content[..] {
+                [servo_agent_sdk::ContentPart::Text { text }] => Some((text.clone(), steered)),
+                other => panic!("one text part: {other:?}"),
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// How each turn the log holds ended, in order.
+fn endings(sink: &RecordingSink) -> Vec<TurnReason> {
+    sink.payloads()
+        .into_iter()
+        .filter_map(|payload| match payload {
+            EventPayload::TurnFinished { reason, .. } => Some(reason),
+            _ => None,
+        })
+        .collect()
+}
+
+fn started_a_command(payload: &EventPayload) -> bool {
+    matches!(payload, EventPayload::ToolStarted { .. })
+}
+
+/// Words steered into a running turn reach the model on its next request without
+/// the turn restarting: one turn, the call's result, then the steered message.
+#[tokio::test]
+async fn input_steered_during_a_tool_round_reaches_the_model_inside_the_same_turn() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let driven = Driven::scripted(vec![
+        Script::Gated(call("true"), Arc::clone(&gate)),
+        Script::Deltas(text_reply("done")),
+    ])
+    .await;
+    let first = driven
+        .session
+        .send("build it")
+        .await
+        .expect("the turn starts");
+
+    let delivery = driven
+        .session
+        .steer("use the v2 api")
+        .await
+        .expect("the session takes it");
+    assert_eq!(delivery, Delivery::Steered(first.clone()));
+    gate.notify_one();
+    let outcome = driven.session.wait_idle().await.expect("the turn ends");
+
+    assert_eq!(outcome.turn_id, first, "it never became a turn of its own");
+    assert_eq!(outcome.reason, TurnReason::Completed);
+    assert_eq!(outcome.text, "done");
+    assert_eq!(
+        driven.sink.types(),
+        [
+            "session.created",
+            "user.message",
+            "turn.started",
+            "model.request",
+            "model.response",
+            "tool.started",
+            "tool.finished",
+            "user.message",
+            "model.request",
+            "model.response",
+            "turn.finished",
+        ]
+    );
+    assert_eq!(
+        said(&driven.sink),
+        [
+            ("build it".to_owned(), false),
+            ("use the v2 api".to_owned(), true)
+        ]
+    );
+    let requests = driven.provider.requests();
+    assert_eq!(requests.len(), 2);
+    let [
+        servo_agent_sdk::Message::User { .. },
+        servo_agent_sdk::Message::Assistant { .. },
+        servo_agent_sdk::Message::Tool { .. },
+        servo_agent_sdk::Message::User { content },
+    ] = &requests[1].messages[..]
+    else {
+        panic!("the second request: {:?}", requests[1].messages);
+    };
+    assert_eq!(
+        content,
+        &[servo_agent_sdk::ContentPart::Text {
+            text: "use the v2 api".to_owned()
+        }]
+    );
+    let snapshot = driven.session.snapshot().await.expect("the log is folded");
+    assert_eq!(
+        snapshot.messages.len(),
+        5,
+        "the steered message is part of the transcript a resume would rebuild"
+    );
+    driven.close().await;
+}
+
+/// A reply with no calls would have ended the turn. Input accepted before it was
+/// decided is read first, so the turn goes on and answers it instead of finishing
+/// with words the model never saw.
+#[tokio::test]
+async fn input_steered_while_the_last_reply_is_written_keeps_the_turn_going() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let driven = Driven::scripted(vec![
+        Script::Gated(text_reply("first"), Arc::clone(&gate)),
+        Script::Deltas(text_reply("second")),
+    ])
+    .await;
+    let first = driven.session.send("hello").await.expect("it starts");
+
+    let delivery = driven
+        .session
+        .steer("and also this")
+        .await
+        .expect("the session takes it");
+    assert_eq!(delivery, Delivery::Steered(first));
+    gate.notify_one();
+    let outcome = driven.session.wait_idle().await.expect("the turn ends");
+
+    assert_eq!(outcome.text, "second", "the steered words were answered");
+    assert_eq!(driven.provider.attempts(), 2);
+    assert_eq!(endings(&driven.sink), [TurnReason::Completed]);
+    assert_eq!(
+        driven
+            .sink
+            .types()
+            .iter()
+            .filter(|kind| *kind == "turn.started")
+            .count(),
+        1
+    );
+    driven.close().await;
+}
+
+/// With no turn running there is nothing to steer, so the input is a turn of its
+/// own and the answer says so.
+#[tokio::test]
+async fn steering_an_idle_session_runs_the_input_as_a_turn_of_its_own() {
+    let driven = Driven::open(["ok"]).await;
+
+    let delivery = driven
+        .session
+        .steer("hello")
+        .await
+        .expect("the session takes it");
+    let Delivery::Queued(turn) = delivery else {
+        panic!("an idle session has no turn to steer: {delivery:?}");
+    };
+    let outcome = driven.session.wait_idle().await.expect("the turn ends");
+
+    assert_eq!(outcome.turn_id, turn);
+    assert_eq!(outcome.text, "ok");
+    assert_eq!(
+        said(&driven.sink),
+        [("hello".to_owned(), false)],
+        "a message that opens a turn is not marked steered"
+    );
+    driven.close().await;
+}
+
+/// A turn that ends before it reads what was steered into it does not lose the
+/// words: they run next, as a turn of their own.
+#[tokio::test]
+async fn input_steered_into_a_turn_that_is_interrupted_runs_as_the_next_turn() {
+    let driven = Driven::scripted(vec![
+        Script::Deltas(call("sleep 60")),
+        Script::Deltas(text_reply("handled")),
+    ])
+    .await;
+    let first = driven.session.send("start").await.expect("it starts");
+    wait_for(&driven.sink, started_a_command).await;
+
+    let delivery = driven
+        .session
+        .steer("redo it")
+        .await
+        .expect("the session takes it");
+    assert_eq!(delivery, Delivery::Steered(first.clone()));
+    driven.session.interrupt().await.expect("the turn is cut");
+    let outcome = driven
+        .session
+        .wait_idle()
+        .await
+        .expect("the requeued turn ends");
+
+    assert_ne!(outcome.turn_id, first, "the words became the next turn");
+    assert_eq!(outcome.text, "handled");
+    assert_eq!(
+        endings(&driven.sink),
+        [TurnReason::Interrupted, TurnReason::Completed]
+    );
+    assert_eq!(
+        said(&driven.sink),
+        [("start".to_owned(), false), ("redo it".to_owned(), false)],
+        "committed when it ran as a turn, not before"
+    );
+    driven.close().await;
+}
+
+/// The requeued words were typed while the turn was running, so they run before
+/// a turn that was queued behind it, and the turns keep the order they were
+/// typed in apart from that.
+#[tokio::test]
+async fn requeued_steering_runs_ahead_of_turns_queued_after_it() {
+    let driven = Driven::scripted(vec![
+        Script::Deltas(call("sleep 60")),
+        Script::Deltas(text_reply("steered answer")),
+        Script::Deltas(text_reply("queued answer")),
+    ])
+    .await;
+    driven.session.send("one").await.expect("it starts");
+    wait_for(&driven.sink, started_a_command).await;
+    let queued = driven.session.send("two").await.expect("it queues");
+    let delivery = driven
+        .session
+        .steer("steered")
+        .await
+        .expect("the session takes it");
+    assert!(matches!(delivery, Delivery::Steered(_)), "{delivery:?}");
+
+    driven.session.interrupt().await.expect("the turn is cut");
+    let outcome = driven.session.wait_idle().await.expect("every turn ends");
+
+    assert_eq!(outcome.turn_id, queued, "the queued turn ran last");
+    assert_eq!(outcome.text, "queued answer");
+    assert_eq!(
+        said(&driven.sink),
+        [
+            ("one".to_owned(), false),
+            ("steered".to_owned(), false),
+            ("two".to_owned(), false)
+        ]
+    );
+    driven.close().await;
+}
+
+/// Closing the session takes the unread words with it, and nobody waiting on the
+/// session is left waiting for a turn that will never run.
+#[tokio::test]
+async fn closing_with_steered_input_unread_drops_it_and_releases_waiters() {
+    let driven = Driven::scripted(vec![Script::Deltas(call("sleep 60"))]).await;
+    driven.session.send("start").await.expect("it starts");
+    wait_for(&driven.sink, started_a_command).await;
+    driven
+        .session
+        .steer("too late")
+        .await
+        .expect("the session takes it");
+
+    driven
+        .closer
+        .close(EndReason::Completed)
+        .await
+        .expect("the session ends");
+
+    assert!(
+        matches!(
+            tokio::time::timeout(Duration::from_secs(5), driven.session.wait_idle())
+                .await
+                .expect("a waiter is told rather than left waiting"),
+            Err(Error::Other(_))
+        ),
+        "the session is over"
+    );
+    assert_eq!(driven.provider.attempts(), 1, "the unread words never ran");
+    assert_eq!(said(&driven.sink), [("start".to_owned(), false)]);
 }

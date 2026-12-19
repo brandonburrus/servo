@@ -2,8 +2,145 @@
 
 ## 2026-12-18
 
+- Completed nested cancellation and recovery (`F6`, [ADR-0027](adr/0027-settle-descendants-on-resume.md)).
+  Interruption propagates to the child turn a parent is waiting on (`S16`). A hosted
+  command is now stopped when its call's turn is cancelled, not only when its shim hangs
+  up, so a shim that ignores SIGINT or was put in the background no longer holds the
+  child; an abandoned `ask` interrupts the turn it started (and one still queued behind
+  another never starts), as a dropped `spawn` already did; and the rule repeats at every
+  level because each child has its own dispatcher. The shim of an interrupted call is
+  told "the call was interrupted". Replaced the stale known gap in the
+  [plugin system](tech/plugin-system.md) with the rule and dropped the deferral in the
+  interactive requirements.
+  Resuming any session now settles the whole tree below it (`S17`). The resumed
+  ancestor, not the child, stops the process groups every descendant left running before
+  anything that can fail, records each in its own log as `command.reaped` with a new
+  `session_id` (the descendant's own log keeps its own groups without one), and then
+  closes each descendant's open turn, ancestor first, so a child a crash left no longer
+  lists as `active`. The call that was waiting on a child says
+  whether the child's work was stopped, could not be confirmed stopped, or only had its
+  turn closed, instead of "may have finished". `servo run -r`, `servo session resume`,
+  and the terminal's resume of the latest take the newest session a person started and
+  skip every session that has a parent; children stay listed and resume by id while the
+  session that started them is stored. Breaking: `Session::resume` takes a
+  `ResumeFindings`, `recovery_with` takes the descendants, `StoreError::NothingToResume`
+  is a struct variant, and `command.reaped` and `ReapedRecord` gain `session_id`. A
+  resume of a user fork (`F7`) walks only the children the fork started itself, not the
+  `child.spawned` records it copied from its source, which are the source's to settle.
+  Amends [ADR-0008](adr/0008-reconcile-an-orphaned-command.md) and
+  [ADR-0009](adr/0009-record-a-reaped-command-in-the-log.md).
+
+- Delivered `F14`, image and document inputs. A person's message can carry PNG, JPEG,
+  GIF, WebP, and PDF files: each is checked by its first bytes, stored as a blob before
+  anything is committed, and cited by `user.message` as an `image` or `document` part
+  ahead of the text. `ContentPart` is now non-exhaustive and `ModelRequest` carries the
+  bytes beside the messages in a never-serialized `media` map (a breaking SDK change);
+  `chat_completions` sends them as `image_url` and `file` data URLs with no new encoder
+  version. `providers.<name>.capabilities.parts` and its per-model form (user-only) pull
+  the `parts` declaration forward from `S425`: a kind it rules out refuses a new
+  attachment, becomes a note for one already in the history, and earns one `attachments`
+  warning per turn, while an undeclared model is sent everything and a refused request
+  earns a hint naming the key. Replay reads attachments back by hash and a fork copies
+  them. `servo run --attach` (`S465`) and a dim row per file in the TUI (`S466`) are the
+  surfaces; attaching from the TUI stays in `S229`. Redaction is a text pass and never
+  reads a file.
+
+- Delivered `F105`, command surface conventions (`S377`, `S378`). `list` now answers
+  wherever `ls` did alone (`servo session|skill|plugin`, `/plugin`, `/permissions`),
+  and `ls` leads on every page, `servo config` included. Every command-line verb is
+  declared once in `cli/src/verbs.rs` with its aliases and the help page it opens;
+  the parser and `servo help <path>` resolve through that table, so a spelling the
+  parser takes is one help can be held to. One inventory test fails a verb that lacks
+  the whole of its `ls`/`list` or `rm`/`remove`/`delete` family, is not listed with a
+  help line and its `(alias: ..)` note, or is listed with no table row, and it checks
+  every slash command in the build for a summary and the `quit`/`exit` pair. A slash
+  command's sub-verbs are matched inside its own `run`, so each command's tests pin
+  them; a defaulted `SlashCommand::verbs()` is the upgrade path. No SDK, ADR, or
+  config change.
+
+- Delivered `F7`, durable user forks. `SessionStore::fork` copies a session's log up
+  to a finished turn (any reason; the cut keeps what was committed after the turn
+  until the next question) into a new depth-0 session in the same directory, with
+  its own copies of the blobs and saved outputs the kept records cite and
+  `forked_from` {`session_id`, `turn`, `seq`} on its `session.created` and in
+  `meta.json`. The source is read without its lock and never written. `servo
+  session fork <id> [--at <turn>]` and `/fork [turn]` (which switches to the fork)
+  are its surfaces, through a new defaulted `SessionManager::fork`; a child session
+  is refused so a fork can never run on a wider grant than its source.
+
+- Added `/rename <name>` and `servo session rename <id> <name>` (`S457`, under `F7`;
+  `S61` keeps archive and unarchive). A name is a committed `session.renamed`, a new
+  event: the latest is the session's title, ahead of the first message, and a
+  rebuilt `meta.json` reads it. `SessionHandle::rename` (defaulted, so a child
+  refuses) commits it through the hosted handle without waiting for a running turn;
+  `SessionStore::rename` opens a stored session under its lock and appends it. A
+  name is not activity, so it moves neither `updated_at` nor the log tail that dates
+  a session. A fork's listing mark is now `(forked)`, with the source and turn left
+  to `forked_from` in `--json`.
+
+- Added automatic session titles (`S458`, under `F7`). With `session.auto_title` (new,
+  default on, the first key of the `session` root), the first message of a new session
+  is sent as one tool-less request to the `model.summarizer` role (the default model
+  when unset) and the answer is committed as a `session.renamed` with
+  `generated: true`. It is a direct provider call from core, not a child session, so
+  nothing is stored beyond its result; it runs beside the turn, gives up after 30
+  seconds, and a failure is silent. A person's name always beats a generated one:
+  `session.renamed` gained `generated?`, and `Providers::resolve_summarizer` and
+  `Config::resolve_role` give a summarizer on another provider its own endpoint and
+  key instead of the default role's overrides.
+
+- Corrected the roadmap IDs in the unsupported `messages` api hint: it named `F13`/`S361`
+  (secrets and the planned `/provider` command) where the Anthropic Messages provider is
+  `F9`/`S23`, in the error text, `providers.md`, and `config.md`.
+
+- Aligned `S362` (provider management) with the key sources config has today: a stored key
+  lives under `provider/<name>` and config holds `api_key_env` or `api_key_secret`; the
+  reported key source is keychain or environment, since no file source is defined.
+- Implemented configuration commands (`F89`, `S285`, `S286`, `S287`, `S325`,
+  [ADR-0023](adr/0023-config-commands-and-overrides.md)): `servo config
+  get|set|list|unset|edit` reads and writes only the user config file, editing one
+  key through jsonc-parser's CST so comments and formatting survive, validating
+  the whole candidate file before a write, and reporting when a running servo
+  applies each change (`after /reload`, `next session`, `restart`). A global
+  `-c key=value` overrides a key for one invocation, above the environment and
+  below the dedicated flags. Both are refused under `SERVO_BASH`. `servo sandbox
+  status` now names the source of a config error. Updated the config, surfaces,
+  and architecture specs and the roadmap.
+- Added `/config` to the terminal surface (`S352`), closing `F89` and the `M5`
+  exit-gate item for managing configuration from the CLI and slash surfaces: it
+  lists, reads, sets, and unsets the user config through the session manager
+  with the same validation and timing report as `servo config`, and never
+  applies a change to the running session.
+
+- Drew loaded skills as one row in the terminal (`F49`, `S462`): the turn a skill's
+  slash command sends now opens with a `<skill name="...">` tag and shows as
+  `Loaded 1 skill: <name>`, as does a successful `skill load <name>` the model
+  runs, and a condensed group says `Thought for 10.0s, ran 4 commands, loaded 2
+  skills`. The model still receives the whole skill.
+- Fixed warnings from `/new` and `/resume` showing as plain output (`F49`, `S461`):
+  a command gives warnings through the new `FrontendServices::warn`, which the TUI
+  draws as a warning note, and the skipped-session text is bare so the surface adds
+  the one label. The manager now says the process-wide warnings (plugins, config,
+  prompt budget, shadowed commands) with the first session it opens only, so a new
+  session does not repeat what the interface said when it opened.
+- Tidied how skills and `/help` read in the terminal (`F49`, `S460`, `S439`, `S461`): a skill's slash command shows only its `argument-hint` (cut to 30
+  characters) and no `[args]`, its description is cut at a word, it is a command of kind `Skill`
+  (`SlashCommand::kind`, `CommandDoc::kind`) that the command list marks `[Skill]` and
+  `/help` lists in a table of its own, `/help` keeps every row on one line (cutting the description to the terminal's
+  width), `/plugin` is spelled `/plugin [command]`, and the warnings a session
+  opened with clear when the first line is sent to the model. `session inspect
+  --system-prompt` says the budget warning once and no longer repeats plugin load
+  warnings.
+- Added the `argument-hint`, `disable-model-invocation`, and `user-invocable`
+  skill frontmatter fields (`F49`, `S459`): the hint is what `/help` shows after
+  `/<name>`, a skill held back from the model is left out of the prompt block, the
+  model's `skill ls`, and its `skill load` (refused with a pointer to the slash
+  command), and a skill only the model may load gets no slash command. A value
+  that is not true or false skips the skill and names the field. Updated the
+  roadmap, ADR-0024, the extensions and surfaces specs, and the docs.
+
 - Implemented automatic worktrees (`F101`: `S341`, `S342`, `S343`, `S344`, `S368`,
-  `S369`, and the new `S457`, [ADR-0021](adr/0021-worktree-plugin.md)): the
+  `S369`, and the new `S457`, [ADR-0028](adr/0028-worktree-plugin.md)): the
   `servo-agent-plugin-worktree` crate joins the published set and registers
   `/worktree` and `/branch`; `servo run --worktree[=NAME]` and `--no-worktree`;
   `worktree.root` and `worktree.auto` replace the reserved `session.worktree_root`;
@@ -26,9 +163,71 @@
   cancel a slow command with Esc or Ctrl-C, the terminal surface races such a command
   against a wait that keeps drawing and drops it on a cancel (which stops the summarizer
   child), and other keys typed meanwhile are ignored.
+- Implemented prompt caching (`F102`, `S346`–`S351`): `providers.<name>.caching.mode`
+  and the model's own override choose how an endpoint's cache is fed (`prefix`,
+  `markers`, `none`), `markers` puts `cache_control` breakpoints on at most three
+  messages and `model.request.cache_markers` records the fact so a replay builds the
+  same bytes, `Usage` gains `cache_write_tokens` read from the three spellings
+  gateways use, and everything that rewrites the prefix says so where it happens
+  unless the mode is `none`. The mock endpoint's `extends_previous` assertion holds
+  every request to the previous one through tool rounds and a resume. Hit rate and
+  discounted cost moved to the cost surfaces of `F12` (`S31`, `S74`, `S328`,
+  `S330`), because a surface the model reads cannot show whether a request hit
+  without breaking `S350`. The `messages` api hint now names `F9`/`S23`, and the
+  prompt's `date` is documented as the day it was rendered, which a resume renders
+  again.
 
 ## 2026-12-17
 
+- Added the MCP client (`F50`, `S134`-`S136`, `S241`, `S306`-`S308`, `S357`,
+  `S465`-`S467`, [ADR-0025](adr/0025-mcp-client.md),
+  [ADR-0026](adr/0026-publish-the-mcp-plugin.md), [MCP client](tech/mcp.md)): the
+  `mcp` plugin (`servo-agent-plugin-mcp`) turns each server in the top-level
+  `mcp.servers` map, which replaces the config spec's array placeholder, into one
+  `mcp-<server>` command with the server's tools as subcommands. It connects over
+  stdio, Streamable HTTP, and legacy SSE through `rmcp`, and runs the OAuth flow
+  for remote servers, keeping credentials in the secret `mcp/<server>`. Servers
+  run on the host, outside the sandbox: user config and a trusted project's config
+  are the boundary, and the nearest definition of a name wins whole. Four additive
+  SDK seams carry it (`Command::help`, `PluginConfig::layers`,
+  `Registry::secrets`, `SessionManager::edit_plugin_setting`). The `add` and `rm`
+  verbs of `servo mcp` and `/mcp` may write a trusted project's `.servo.json`
+  (amending [ADR-0011](adr/0011-config-shape-and-trust.md)), and the `macos`
+  executor write-protects every `.servo.json` under the working directory and from
+  the project root down to it (amending
+  [ADR-0015](adr/0015-macos-containment-policy-and-egress.md)). That protection is
+  defense in depth with a known limit: a sandboxed command can build a directory
+  tree outside the workspace and rename it in, as it can with the `.git`
+  protections. `servo-agent-plugin-mcp` becomes the eleventh published crate, and
+  `scripts/publish-crates.sh` and the release skill gain it. Updated the plugin
+  system, config, extensions, and agent loop specs, the architecture, the ADR
+  index, and the roadmap.
+- Implemented skills (`F49`, `S133`, `S240`, `S305`, `S463`, `S460`,
+  [ADR-0024](adr/0024-publish-the-skills-plugin.md)): the `skills` plugin finds
+  `SKILL.md` directories per the Agent Skills specification in configurable
+  global and project directories (project ones only for a trusted project), lists
+  them in the prompt, and adds the `skill` command (`skill load <name>` prints the
+  first 200 lines, the path, and the other files; `skill ls` reports what was
+  found, shadowed, and skipped), a yielding `/<name> [args]` slash command per
+  skill, and `servo skill [ls|load]`. Plugins now register with a `HostContext`,
+  can report warnings, and slash commands can yield and submit a turn. Agent
+  definitions moved from `S305` to new `S464` under `F54`, and
+  `servo-agent-plugin-skills` is the tenth published crate. Updated the
+  roadmap, architecture, plugin system, configuration, surfaces, extensions, and
+  quality specs, and the docs.
+- Renamed `F48` to "Context files" and specified the `context_files` plugin: the
+  top-level config entry replaces `agent-files`, the default root files gain
+  `CONTEXT.md`, `nested` becomes `read_nested`, `S442` moves under
+  `context_files.instruction_files`, and new `S456` adds Cursor-style `*.mdc`
+  rule files under `context_files.rule_files` in four modes (always, glob,
+  described, manual). Context files load even when project trust is declined.
+- Made config keys and plugin ids underscore-joined
+  ([ADR-0021](adr/0021-underscore-config-keys-and-plugin-ids.md)): the id shape
+  in `Manifest::is_valid_id` is a breaking SDK contract change that affected no
+  shipped id; command, slash, and frontend names stay hyphenated.
+- Made `servo-agent-plugin-context-files` the ninth published crate
+  ([ADR-0022](adr/0022-publish-the-context-files-plugin.md)), between
+  `servo-agent-plugin-compaction` and `servo-agent` in the publish order.
 - Fixed review findings on model-managed context and compaction: a summary is redacted
   before it is committed; a child role on another provider keeps that provider's own
   endpoint and key; `ChildSpec::without_tools` offers the summarizer no tool and

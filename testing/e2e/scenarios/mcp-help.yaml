@@ -1,0 +1,57 @@
+# What the model reads when it asks a server for help: the live tool list with
+# its usage block, then one tool's description, its flags, and its input schema.
+# The server has no `description`, so the index line is the default summary.
+reply:
+  - assert:
+      messages: 2
+      body: "- mcp-fixture: Call tools on the fixture MCP server; run mcp-fixture to list them\\."
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "mcp-fixture --help"
+          description: "Read the server's help"
+  - assert:
+      # The list is computed from the connected server, so it is its twelve tools
+      # and not a fixed text, and the usage block follows it.
+      last_tool_result: '(?s)^exit=0 .*fixture: stdio server, 12 tools\n\nadd +Add two integers\.\n.*\nstructured +Return structured content and no text\.\n\nUsage:\n  mcp-fixture <tool> --help +show a tool.s description and input schema\n  mcp-fixture <tool> --json .<object>. +call a tool with a JSON object\n'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "mcp-fixture add --help"
+          description: "Read one tool's help"
+  - assert:
+      # The title, the generated flags with their types, and the schema the
+      # server sent.
+      last_tool_result: '(?s)^exit=0 .*\nmcp-fixture add\nInteger addition\n\nAdd two integers\.\n\nFlags:\n  --a <integer> +\(required\)\n  --b <integer> +\(required\)\n\nInput schema:\n\{.*"a": \{\s*"type": "integer"\s*\}.*"required": \[\s*"a",\s*"b"\s*\]'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "mcp-fixture echo -h"
+          description: "Read the other tool's help, with the short flag"
+  - assert:
+      # The whole description, not the one line the list shows, and the
+      # property's own description beside its flag.
+      last_tool_result: '(?s)^exit=0 .*\nmcp-fixture echo\n\nReturn the text it is given\.\nA second line the listing does not show\.\n\nFlags:\n  --text <string> +\(required\) +What to return\.\n'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "mcp-fixture add --help --a 1"
+          description: "Ask for help and call at once"
+  - assert:
+      # `--help` is only help when it is the whole call: beside other flags it is
+      # an argument the tool does not have, and nothing was called.
+      last_tool_result: '(?s)^exit=2 .*error: .*--help.*\nhint: '
+    text: "the help read as the spec says"
+actions:
+  - run: ["run", "--json", "read the fixture server's help"]
+    write:
+      .servo/config.json: |
+        {
+          "mcp": { "servers": { "fixture": { "command": "{mcp_fixture}" } } }
+        }
+expect:
+  requests: 5
+  processes:
+    - exit: 0
+      stdout_contains:
+        - "the help read as the spec says"

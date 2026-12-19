@@ -25,6 +25,18 @@ use crossterm::terminal::{
 /// them. The hook outlives the screen it was installed for.
 static ENHANCED: AtomicBool = AtomicBool::new(false);
 
+/// Whether the terminal reports keys in full: it answered the keyboard-enhancement
+/// query and the flags were pushed, so it tells Ctrl+Enter from Enter and reports a
+/// modifier key going down and up on its own.
+///
+/// A terminal that did not keeps sending Ctrl+Enter as a plain Enter or a bare
+/// newline, so a hint that names it would name a key the reader cannot press, and
+/// it never says that Ctrl or Option is held, so a control that follows the key has
+/// nothing to follow.
+pub(crate) fn enhanced_keys() -> bool {
+    ENHANCED.load(Ordering::Relaxed)
+}
+
 /// How many times the panic hook has given the terminal back.
 ///
 /// A hook runs for every panic, and not every panic is the end of the process: one
@@ -137,8 +149,19 @@ impl Screen {
         // these flags a terminal sends it as a plain Enter: the prompt is sent
         // instead of the line being continued. A terminal that does not offer
         // them keeps Ctrl-J, which needs no flags to be told apart.
+        //
+        // The rest are what lets the send control follow a held Ctrl or Option:
+        // a bare modifier is only reported when every key is, and its release only
+        // with event types. Reporting every key sends the keys that type text as
+        // escape codes too, and `REPORT_ALTERNATE_KEYS` is what carries a shifted
+        // character through them (`!` for Shift+1). The terminal's own composed
+        // text (an AltGr character, a dead key) is the part this reader has no
+        // field for, so a terminal that composes text that way types it wrong.
         if supports_keyboard_enhancement().unwrap_or(false) {
-            let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES;
+            let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
+                | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+                | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS;
             if execute!(stdout(), PushKeyboardEnhancementFlags(flags)).is_ok() {
                 ENHANCED.store(true, Ordering::Relaxed);
             }

@@ -300,6 +300,7 @@ impl FakeSession {
                 system_prompt_sha256: Sha256Hex::new("0".repeat(64)),
                 system_prompt_blob: BlobRef::new(""),
                 reasoning_effort: None,
+                forked_from: None,
             },
         );
         events.push(event.clone());
@@ -630,6 +631,7 @@ impl SessionHandle for FakeSession {
             content: vec![ContentPart::Text {
                 text: input.to_owned(),
             }],
+            steered: false,
         });
         self.commit(EventPayload::TurnStarted {
             turn_id: turn_id.clone(),
@@ -1005,6 +1007,7 @@ impl SessionManager for FakeManager {
                     api: info.api,
                     parent_id: None,
                     depth: session.depth(),
+                    forked_from: None,
                     status: session.status(),
                     servo_version: "fake".to_owned(),
                 }
@@ -1076,6 +1079,17 @@ mod tests {
         assert_eq!(outcome.text, "hello");
         assert_eq!(session.sent(), ["hi"]);
         assert!(!session.is_busy());
+    }
+
+    /// A handle that cannot steer must not claim a delivery it did not make: the
+    /// default sends the input as a turn and says it was queued.
+    #[tokio::test]
+    async fn a_handle_that_cannot_steer_queues_the_input_and_says_so() {
+        let session = FakeSession::with_script([FakeTurn::new("use v2", "ok")]);
+        let delivery = session.steer("use v2").await.unwrap();
+        let outcome = session.finish_turn();
+        assert_eq!(delivery, servo_agent_sdk::Delivery::Queued(outcome.turn_id));
+        assert_eq!(session.sent(), ["use v2"]);
     }
 
     #[tokio::test]
@@ -1521,7 +1535,7 @@ mod tests {
         let text = |event: &Event| match &event.payload {
             EventPayload::UserMessage { content, .. } => match &content[0] {
                 ContentPart::Text { text } => Some(text.clone()),
-                ContentPart::Image { .. } => None,
+                _ => None,
             },
             EventPayload::ModelResponse { text, .. } => Some(text.clone()),
             _ => None,

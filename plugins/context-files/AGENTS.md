@@ -1,0 +1,76 @@
+# AGENTS.md
+
+`servo-agent-plugin-context-files` (plugin id `context_files`) puts a
+repository's own instructions in front of the model: `AGENTS.md` and relatives,
+Cursor `*.mdc` rules, and Copilot `*.instructions.md` files. User-facing
+behavior is documented in `docs/content/latest/reference/built-in-plugins/context-files.mdx`;
+the slices are `S132`, `S441`, `S442`, and `S456` in `spec/ROADMAP.md`.
+
+## How it fits
+
+- Two prompt blocks (`prompt.rs`): `files` (order 200) and `rules` (order 210),
+  after the command index (100). Root files and always-on rules ride here.
+- Two hooks (`hooks.rs`) cooperate through per-session `Seen` state. `Track`
+  (`tool_before`, priority 1000) records the workspace paths a bash command names
+  into `pending`, keyed by `call_id`. `Attach` (`tool_after`, priority 50) removes
+  that entry by the output's `call_id` and appends new context files and matching
+  glob rules in a `<context_files>` block.
+- `files.rs` reads and caps files and finds nested ones; `rules.rs` parses rule
+  front matter by hand (three keys do not justify a YAML dependency); `paths.rs`
+  guesses paths from command text.
+- Registration is conditional: `rules` only when a rule directory is enabled, the
+  hooks only when `read_nested` or a rule directory is on.
+
+## Gotchas
+
+- **Hook priorities are load-bearing.** `Attach` must run before the secrets
+  redactor (priority 100) so attached text is redacted like all other output.
+  `Track` must run after every plugin that rewrites a command so it sees the
+  command that actually runs. Change a priority and you change what leaks or what
+  is tracked.
+- `Track` stores per `call_id` because `Attach` runs in a different hook call;
+  an output with no pending entry is ignored. `Attach` removes the entry, so
+  nothing accumulates.
+- Nothing may read outside the workspace root (`ctx.cwd()`). `paths::touched`
+  drops paths that resolve outside it, `nearest_dir` and `nested_for` never climb
+  above it, and config entries are validated as relative with no `..`
+  (`check_relative`). A context file is text the model is told to trust.
+- The per-file cap is `Limits`: `max_context_read_tokens` (default 1500, at the
+  spec's `bytes / 4`) and `max_context_read_lines` (default 300), whichever is
+  hit first. `excerpt` reads only the capped prefix, so a huge file costs the
+  same as a small one. Every path that shows file text goes through `Limits`.
+- Prompt blocks render once per session, so `render` must be deterministic for a
+  given workspace: no clocks, no hash-order iteration (rules are sorted by path).
+  The `attached` set is session state, rebuilt on every `model_request` from the
+  messages actually sent, after the context policy (`Resync`), so resume and
+  dropped outputs both work without persisting anything. Attachments are
+  recognised only by the manifest line that ends a `<context_files>` block, and
+  bodies have the block's tags escaped so they cannot forge one: change the block
+  format in `hooks.rs` and `attached_in` together. `Attach` caps one command's
+  attachments at four per-file limits and names the rest.
+- Nothing from outside the workspace is read: root files, nested files, rule
+  directories and rule files are checked with `files::contained` (canonical path
+  inside the canonical root) before they are read, because a repository can hold
+  a symlink to any file the user can read. Rule files are read only up to
+  `RULE_READ_LIMIT`, and the rule cache is keyed by the registered `Config`, so a
+  reload invalidates it.
+- Path detection (`paths.rs`) is a guess from the command string: its own small
+  lexer (quotes, operators, heredocs), `cd` and subshell tracking, directory
+  flags, and glob expansion. Keep failures benign: a wrong guess may miss or add
+  an attachment, never alter the command. A path that does not exist counts only
+  when its parent does, which is what keeps commit messages and search phrases
+  out.
+- Scans are bounded (`SCAN_LIMIT` 20,000 entries for nested files, `WALK_LIMIT`
+  5,000 per rule directory). Past a bound the answer degrades to "none".
+- Context files load regardless of project trust; trust gates config, not
+  repository content the model can already read.
+
+## Relations
+
+- Depends only on `servo-agent-sdk`; `task deps:rule` enforces it. Do not import
+  core or another plugin.
+- Sibling `secrets` owns redaction and the priority-100 `tool_after` hook this
+  plugin is ordered against. It is otherwise independent of `secrets`,
+  `sandbox`, and `jobs`.
+- Published crate (ADR-0022); a change to its published surface follows the
+  `release` skill.

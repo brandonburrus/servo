@@ -56,6 +56,14 @@ identical bytes so stored `body_sha256` hashes re-verify. Bump
 `encoder_version` in the same change that alters encoding. `send` ends after a
 `ModelDelta::Finish`; cancelling the token stops it promptly.
 
+`ModelRequest.messages` holds attachments as references: a user message's
+`ContentPart::Image` or `ContentPart::Document` names a blob in the session's
+store, and the bytes ride beside the messages in `ModelRequest.media`, which the
+host fills in last and never serializes. An encoder reads what it sends from
+`media`, and refuses a part it cannot send instead of writing the reference.
+`ContentPart` is non-exhaustive, so a provider's `match` on it needs a wildcard
+arm, which is the place to report a kind of part the dialect has no form for.
+
 `ModelRequest.reasoning_effort` carries the canonical effort a session asks for.
 `accepts_reasoning_effort` defaults to accepting every level; a dialect without
 the knob returns an error so the session refuses the effort before a request is
@@ -167,6 +175,7 @@ impl Provider for EchoProvider {
                     input_tokens: 0,
                     output_tokens: 0,
                     cached_tokens: None,
+                    cache_write_tokens: None,
                 },
             }),
         ])))

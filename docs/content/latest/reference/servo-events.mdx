@@ -15,17 +15,18 @@ folded into a later committed event. Schema version for this build is `1`.
 
 | Type | Persisted | Fields |
 |---|---|---|
-| `session.created` | Yes | `schema_version`, `session_id`, `parent_id?`, `depth`, `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [{`id`, `version`}], `system_prompt_sha256`, `system_prompt_blob`, `reasoning_effort?` |
+| `session.created` | Yes | `schema_version`, `session_id`, `parent_id?`, `depth`, `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [{`id`, `version`}], `system_prompt_sha256`, `system_prompt_blob`, `reasoning_effort?`, `forked_from?` {`session_id`, `turn`, `seq`} |
 | `session.resumed` | Yes | `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`, `reasoning_effort?` (fields present only when this run differs) |
 | `session.reloaded` | Yes | `system_prompt_sha256`, `system_prompt_blob`, `plugins` [{`id`, `version`}], `api?`, `executor?`, `reasoning_effort_cleared?` |
 | `model.changed` | Yes | `provider`, `model`, `api` |
 | `reasoning.changed` | Yes | `reasoning_effort?`; absent clears the stored override |
-| `user.message` | Yes | `msg_id`, `content` [`ContentPart`] |
+| `session.renamed` | Yes | `title`, `generated?`; `generated: true` marks a title the summarizer wrote. The latest name a person gave is the session's title, else the latest generated one |
+| `user.message` | Yes | `msg_id`, `content` [`ContentPart`], `steered?` (`true` when the message was delivered into a turn that was already running; absent for the message that opens a turn). A part is `{"type":"text","text"}`, `{"type":"image","media_type","blob","name?"}`, or `{"type":"document","media_type","blob","name"}`; `blob` is a `sha256:` reference into the session's `blobs/`, and attached files come ahead of the text |
 | `turn.started` | Yes | `turn_id` |
-| `model.request` | Yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `reasoning_effort?`, `message_ids`, `messages_blob?`, `tools_blob?`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len` |
+| `model.request` | Yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `reasoning_effort?`, `cache_markers?`, `message_ids`, `messages_blob?`, `tools_blob?`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len` |
 | `model.delta` | No | `req_id` and exactly one of `reasoning`, `text`, `tool_call_delta` (`{index, id?, name?, arguments?}`) |
 | `model.retry` | Yes | `req_id`, `attempt`, `error_kind`, `status?`, `retry_in_ms` |
-| `model.response` | Yes | `req_id`, `msg_id`, `text`, `reasoning?`, `thought_ms?`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`}, `latency_ms`, `raw_blob`, `interrupted` |
+| `model.response` | Yes | `req_id`, `msg_id`, `text`, `reasoning?`, `thought_ms?`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`, `cache_write_tokens?`}, `latency_ms`, `raw_blob`, `interrupted` |
 | `model.error` | Yes | `req_id`, `error_kind`, `status?`, `message` |
 | `tool.started` | Yes | `call_id`, `description`, `command`, `timeout_s`, `shell?` |
 | `tool.output` | No | `call_id`, `data` |
@@ -35,13 +36,13 @@ folded into a later committed event. Schema version for this build is `1`.
 | `approval.resolved` | Yes | `approval_id`, `decision` (`allow_once` \| `allow_unsandboxed` \| `deny`), `by` (`user` \| `policy`) |
 | `command.invoked` | Yes | `call_id?`, `invocation_id`, `name`, `argv` |
 | `command.finished` | Yes | `invocation_id`, `exit_code`, `duration_ms` |
-| `command.reaped` | Yes | `pid`, `outcome` (`stopped` \| `unverified`), `reason?` |
+| `command.reaped` | Yes | `pid`, `outcome` (`stopped` \| `unverified`), `reason?`, `session_id?` (the child session the group belonged to; absent when the command was the session's own) |
 | `child.spawned` | Yes | `child_id`, `kind` (`child` \| `fork`), `spec` |
 | `context.edit` | Yes | `op` (`drop` \| `summarize` \| `pin` \| `unpin`), `msg_ids`, `text?` (the summary, for `summarize` only) |
 | `plugin.error` | Yes | `plugin`, `point`, `message` |
 | `plugin.event` | Yes | `plugin`, `kind`, `data` (plugin-defined object; the `sandbox` plugin's `macos` executor emits `kind: "network.denied"` with a redacted destination `host`, `reason`, `command_id`, `port`, `ts_ms`, and optional `session_id`) |
 | `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`} |
-| `warning` | Yes | `code`, `message` (`sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read; a plugin's own warning carries the plugin's id, such as `compaction`, as its code) |
+| `warning` | Yes | `code`, `message` (`sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read; `attachments` when a request left out a file the model is declared not to take, or an endpoint refused a request that carried a file for a model whose inputs the config never declared; a plugin's own warning carries the plugin's id, such as `compaction`, as its code; `prompt_cache` when a resume starts the provider's prompt cache cold) |
 
 `raw_blob` on `model.response` names Servo's parsed-reply blob: text, reasoning
 when present, tool calls, effective finish reason, and usage. It does not hold
@@ -102,6 +103,16 @@ overriding `params` and `extra_body` for that key, and removes any configured
 `reasoning_effort` when no canonical effort is set. Replay refuses a
 `model.request` written by an older encoder version.
 
+`model.response.usage.input_tokens` is the whole prompt. `cached_tokens` (tokens
+the provider read from its prompt cache) and `cache_write_tokens` (tokens it
+wrote into it) are parts of that number, not additions to it, and are left out
+when the provider reports none. A reported zero is kept: a miss is information.
+
+`model.request` carries `cache_markers: true` when the encoder marked the
+request for the provider's prompt cache (`caching.mode` of `markers`), and
+omits it otherwise. Only the fact is recorded: the markers are part of the
+bytes sent and never of the log, and a replay builds them again from the flag.
+
 ### Content parts
 
 Text content parts are `{"type":"text","text":…}`.
@@ -112,8 +123,8 @@ The default `core.identity` view builds the next request in log order:
 
 | Event | Message |
 |---|---|
-| `session.created`, `session.resumed`, `model.changed`, `reasoning.changed`, `session.reloaded` | Nothing; these update session identity, model, provider API, executor, and stored reasoning-effort override. |
-| `user.message` | `{role:"user", content}` |
+| `session.created`, `session.resumed`, `model.changed`, `reasoning.changed`, `session.reloaded`, `session.renamed` | Nothing; these update session identity, model, provider API, executor, stored reasoning-effort override, and title. |
+| `user.message` | `{role:"user", content}`; a steered message reads the same, at the place it sits in the log |
 | `model.response` | `{role:"assistant", content: text, reasoning?, tool_calls}` |
 | `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`; a vetoed call reads `denied by <plugin>: <reason>` |
 | `approval.requested`, `approval.resolved` | Nothing; the call's result carries what the model is told |

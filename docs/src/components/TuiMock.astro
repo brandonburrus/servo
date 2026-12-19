@@ -31,7 +31,7 @@ const {
 
 const busy = status === 'busy' || queued.length > 0;
 const hasPrompt = prompt.trim().length > 0;
-const action = hasPrompt ? (busy ? 'queue' : 'send') : 'idle';
+const action = hasPrompt ? (busy ? 'steer' : 'send') : 'idle';
 const queuedShown = queued.slice(0, 2);
 const moreCount = queued.length - queuedShown.length;
 ---
@@ -91,7 +91,7 @@ const moreCount = queued.length - queuedShown.length;
         {action !== 'idle' && <span class="tui-mock-caret" aria-hidden="true"></span>}
       </span>
       <span class="tui-mock-action">
-        {action === 'queue' && <span class="tui-mock-queue-word">queue</span>}
+        {action === 'steer' && <span class="tui-mock-queue-word">Steer</span>}
         <span class="tui-mock-arrow" aria-hidden="true">→</span>
       </span>
     </div>
@@ -101,16 +101,16 @@ const moreCount = queued.length - queuedShown.length;
       <span class="tui-mock-hints">
         <span class="tui-mock-hint">
           <kbd>Shift</kbd><span class="tui-mock-plus">+</span><kbd>Enter</kbd>
-          <span class="tui-mock-verb">newline</span>
+          <span class="tui-mock-verb">Newline</span>
         </span>
         <span class="tui-mock-hint">
           <kbd>Ctrl</kbd><span class="tui-mock-plus">+</span><kbd>O</kbd>
-          <span class="tui-mock-verb">expand</span>
+          <span class="tui-mock-verb">Expand</span>
         </span>
         {busy && (
           <span class="tui-mock-hint">
             <kbd>Ctrl</kbd><span class="tui-mock-plus">+</span><kbd>Enter</kbd>
-            <span class="tui-mock-verb">queue</span>
+            <span class="tui-mock-verb">Queue</span>
           </span>
         )}
       </span>

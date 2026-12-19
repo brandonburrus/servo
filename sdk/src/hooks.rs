@@ -338,7 +338,8 @@ pub enum HookEvent<'a> {
         turn: &'a TurnId,
         messages: &'a [Message],
     },
-    /// The input about to be committed as this turn's user message.
+    /// The input about to be committed as a user message: the one that opens the
+    /// turn, or one steered into it while it runs.
     UserMessage { input: &'a mut String },
     /// The request about to be encoded and sent.
     ModelRequest { request: &'a mut ModelRequest },

@@ -23,6 +23,8 @@ input.
 servo run "explain the failing test"
 printf 'summarize this repo' | servo run -
 servo run --worktree=fix-login "fix the failing login test"
+servo run --attach error.png "what does this error mean?"
+servo run --attach spec.pdf --attach diagram.png "does the diagram match the spec?"
 ```
 
 ## Options
@@ -33,12 +35,32 @@ servo run --worktree=fix-login "fix the failing login test"
 | `--no-stream` | Request the reply whole instead of streaming deltas. The answer prints when the turn ends. |
 | `--bash-verbosity LEVEL` | Command block detail: `description`, `command`, or `output`. Overrides `tui.bash_verbosity` for this run. |
 | `-q`, `--quiet` | Keep the command block, drop its output and progress. |
+| `--attach <path>` | Send a file with the task: a PNG, JPEG, GIF, or WebP image, or a PDF. Repeat the flag for more than one; the model reads them in the order given, ahead of the task. See [Attach files](#attach-files). |
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
 | `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level it declares. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
-| `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session in this directory. |
+| `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session a person started in this directory, never one a plugin spawned. |
 | `--worktree[=<name>]` | Run in a new git worktree on its own `servo/<name>` branch. See [Worktrees](#worktrees). |
 | `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
 | `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. |
+
+## Attach files
+
+`--attach <path>` puts a file in front of the model along with the task. Servo
+reads the file's first bytes to decide what it is, so the name does not matter:
+a PDF called `photo.png` is sent as a PDF, and a text file called `scan.pdf` is
+refused. Each file can be at most 32 MiB, and your endpoint may enforce a lower
+limit of its own.
+
+A file is checked before the run starts. A path that is missing, is not a regular
+file, cannot be read, is empty, is too large, or is not one of the five kinds ends
+the run with exit code `2`, a line saying why, and no session. So does a kind that
+your config declares the model does not take; see
+[`capabilities.parts`](/reference/configuration/config-json/#attachments).
+
+The session keeps a copy of each file, so `--resume` sends it again with every
+later turn, and a [fork](/reference/commands/session/) keeps its own copy. Servo
+removes secrets from the text of a message, not from a file: a key shown in a
+screenshot, or written in a PDF, is sent as it is.
 
 ## Refused commands
 
@@ -89,6 +111,18 @@ started with `--worktree` resumes in its worktree and never gets a second one.
 - the run was started by the agent's `bash` tool (`SERVO_BASH`). The flag is also
   left out of `servo run --help` there, and `worktree.auto` is ignored, so such a
   run always stays in its directory.
+
+## Resuming a killed run
+
+`servo run --resume` first stops any command the killed run left running, and
+says so on stderr: `warning: a command from the interrupted turn was still
+running (pid N) and was stopped`. When the killed run was waiting on a child
+session, the resume also stops what that child, and any session below it, left
+running, and names the session: `warning: a command left by session <id> was
+still running (pid N) and was stopped`. A command that cannot be confirmed
+stopped warns instead and gives the reason. A session that another process holds
+open, or that cannot be opened or read, gets a `warning:` line of its own. The
+child then lists as `interrupted` in `servo session ls`.
 
 ## Streams and exit codes
 

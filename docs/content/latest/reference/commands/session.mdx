@@ -1,25 +1,25 @@
 ---
 title: servo session
-description: "List, resume, and inspect stored sessions with servo session."
+description: "List, resume, fork, rename, and inspect stored sessions with servo session."
 order: 20
 ---
 
 `servo session` manages the sessions Servo keeps on disk. Use it to find a
-session from an earlier terminal or run, reopen it, or inspect what Servo
-recorded.
+session from an earlier terminal or run, reopen it, branch it from an earlier
+turn, or inspect what Servo recorded.
 
 ## Synopsis
 
 ```text
-servo session [ls|resume|inspect]
+servo session [ls|resume|fork|rename|inspect]
 ```
 
 Without a subcommand it lists sessions, newest first.
 
 ## `servo session ls [--all] [--json]`
 
-By default only sessions started in the current directory. `--all` includes
-every directory.
+Aliases: `list`. By default only sessions started in the current directory,
+including the ones a plugin spawned. `--all` includes every directory.
 
 The table's `BRANCH` column shows the git branch each session's directory is on
 now. It is read from git when you list, not recorded with the session, so a branch switched
@@ -30,25 +30,89 @@ since the session ran shows the new branch, and a session in a
 
 ```json
 {"id":"01J...","cwd":"/work/repo","title":"Fix the failing test","created_at":"2026-12-15T11:58:00.000Z","updated_at":"2026-12-15T12:00:02.000Z","model":"gpt-5","provider":"openai","api":"chat_completions","parent_id":"01H...","depth":1,"status":"idle","servo_version":"0.2.0","branch":"servo/fix-login"}
+{"id":"01K...","cwd":"/work/repo","title":"Fix the failing test","created_at":"2026-12-15T11:58:00.000Z","updated_at":"2026-12-15T11:59:40.000Z","model":"gpt-5","provider":"openai","api":"chat_completions","depth":0,"forked_from":{"session_id":"01J...","turn":2,"seq":41},"status":"idle","servo_version":"0.5.0"}
 ```
 
 | Field | Notes |
 |---|---|
 | `id`, `cwd`, `model`, `provider`, `api`, `servo_version` | Always present. `provider` is the configured name; `api` is the encoder. |
-| `title` | Absent until a title exists. |
+| `title` | The name given with `rename`, else the first line of the first message. Absent until a title exists. |
 | `created_at`, `updated_at` | RFC 3339 UTC with millisecond precision. |
 | `parent_id` | Present for a session a plugin spawned. |
 | `depth` | Spawn depth: `0` for a session a person started. |
+| `forked_from` | Present for a fork: the `session_id` it was copied from, the `turn` it ends on (counted from 1), and the `seq` of the last record it copied. |
 | `status` | `active`, `idle`, `interrupted`, or `error`. |
 | `branch` | The branch the session's directory is on now, read when you list. Absent when it is on none, such as a detached HEAD or a directory outside git. |
+
+The table marks a fork with `(forked)` after its title, because a fork starts
+with its source's first message. `--json` has `forked_from` for where it came
+from.
 
 ## `servo session resume [id]`
 
 Resumes a session in the terminal, keeping its transcript. Without an id, the
-most recent session in this directory. The terminal surface and configuration
-layers come from the session's stored working directory, not the current one. A
-session started in a worktree resumes in that worktree, and a resume never
-creates another one.
+most recent session a person started in this directory; a session a plugin
+spawned (one with a `parent_id`) is never chosen, and resumes by its id while the
+session that started it is still stored. The
+terminal surface and configuration layers come from the session's stored
+working directory, not the current one. A session started in a worktree
+resumes in that worktree, and a resume never creates another one.
+
+## `servo session fork <id> [--at <turn>]`
+
+Copies a session up to the end of a finished turn into a new session in the same
+directory, and prints the new id and the command that resumes it:
+
+```text
+$ servo session fork 01J8 --at 2
+Forked 01J8Q2... at turn 2 into 01K3TA....
+Resume with: servo session resume 01K3TA...
+```
+
+- `<id>` is a session id, or enough of one to name a single session.
+- `--at <turn>` counts the session's turns from 1, in the order they ran. Without
+  it, the fork ends on the latest turn that finished. A turn that was
+  interrupted, failed, or was stopped by a plugin is a branch point too, and the
+  output says how it ended.
+- The fork keeps everything the session recorded through that turn, including a
+  model, effort, or context change made after it and before the next message. The
+  turns after it are not part of the fork.
+- The source session is not changed, and it may be running in another terminal:
+  the fork reads it without waiting for it, and takes its own lock.
+- The fork holds its own copy of the files its log cites (the system prompt,
+  stored replies, and saved command output), so it keeps working if the source is
+  deleted. It does not inherit the source's background jobs.
+
+`servo session fork` refuses, with exit 2, a session with no finished turn, a turn
+the session does not have (naming how many it has), a turn that has not finished,
+a session another session started, a session missing a file its log cites, and a
+session from before saved outputs were named through `$SESSION`, which can be
+resumed but not forked.
+
+## `servo session rename <id> <name>`
+
+Gives a stored session a name, which the listing shows as its title in place of
+the first line of its first message:
+
+```text
+$ servo session rename 01J8 parser rewrite
+Renamed 01J8Q2... to parser rewrite.
+```
+
+- `<id>` is a session id, or enough of one to name a single session.
+- `<name>` is every word after the id, joined by single spaces, so it needs no
+  quotes. A name that starts with a dash follows `--`.
+- The name is trimmed and cut to 60 characters, with a trailing `…` when it is
+  cut; the line printed is the name as it is stored. Naming a session again
+  replaces the name, and a fork made after it starts with the name its source had.
+- Renaming is not activity. The session keeps the date of its last turn, so it
+  does not become the session `servo session resume` opens.
+- A session another Servo process is running is refused, as for any command that
+  writes to a session; use `/rename` inside it.
+
+`servo session rename` refuses, with exit 2, a name that is empty or holds a
+control character such as a line break, a session that was never started, a
+session another process is running, and an id that names no session.
 
 ## `servo session inspect <subject>`
 
@@ -57,7 +121,7 @@ creates another one.
 | `--system-prompt` | The rendered system prompt, its tool schema, and each contribution's size in words. |
 | `--system-prompt --json` | The stable report below. |
 | `request <session> <seq>` | Re-encodes the stored request and checks its stored hash. Human-readable replay; no `--json`. |
-| `response <session> <seq>` | Reads a stored response, verifies its parsed reply hash, and prints the reply and usage. |
+| `response <session> <seq>` | Reads a stored response, verifies its parsed reply hash, and prints the reply and usage, including the tokens the provider read from and wrote to its prompt cache (`-` or `null` when it reported none). |
 | `response <session> <seq> --json` | The verified report below. |
 
 `--system-prompt --json` writes the same budget numbers the verification suite
@@ -96,7 +160,7 @@ reads. `schema_version` is `1`.
     "thought_ms": 900,
     "tool_calls": [{ "call_id": "c1", "name": "bash", "arguments_raw": "{\"command\":\"ls\"}" }],
     "finish_reason": "stop",
-    "usage": { "input_tokens": 800, "output_tokens": 60, "cached_tokens": 120 },
+    "usage": { "input_tokens": 800, "output_tokens": 60, "cached_tokens": 120, "cache_write_tokens": null },
     "latency_ms": 1400,
     "interrupted": false
   }

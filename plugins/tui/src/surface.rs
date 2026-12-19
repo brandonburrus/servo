@@ -54,6 +54,8 @@ pub(crate) struct Shared {
     level: CommandLevel,
     manager: Arc<dyn SessionManager>,
     switched: Mutex<Option<Arc<dyn SessionHandle>>>,
+    /// Turns a command asked to send, held until the command has returned.
+    submitted: Submitted,
     /// Every frame the surface draws goes through here, so a command's frames
     /// are measured as well as the loop's.
     frames: Mutex<Frames>,
@@ -79,6 +81,7 @@ impl Shared {
             level,
             manager,
             switched: Mutex::new(None),
+            submitted: Submitted::default(),
             frames: Mutex::new(Frames::new()),
         }
     }
@@ -218,6 +221,11 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .take()
+    }
+
+    /// The turns the command that just ran asked to send, in the order it asked.
+    pub(crate) fn take_submitted(&self) -> Vec<String> {
+        self.submitted.take()
     }
 
     /// Put a different session's app up, after a switch.
@@ -365,6 +373,26 @@ impl Shared {
     }
 }
 
+/// Turns a command has asked the surface to send.
+///
+/// They wait here until the command returns: a command that fails after asking
+/// has sent nothing, and the loop is what knows whether it did.
+#[derive(Debug, Default)]
+struct Submitted(Mutex<Vec<String>>);
+
+impl Submitted {
+    fn push(&self, text: String) {
+        self.0
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .push(text);
+    }
+
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(|poison| poison.into_inner()))
+    }
+}
+
 /// The command `name` routes to, by its own name or by an alias.
 pub(crate) fn named<'a>(
     commands: &'a [Arc<dyn SlashCommand>],
@@ -379,6 +407,11 @@ pub(crate) fn named<'a>(
 impl FrontendServices for Shared {
     fn print(&self, markdown: &str) {
         self.app().said(markdown);
+        let _ = self.draw();
+    }
+
+    fn warn(&self, message: &str) {
+        self.app().warning(message);
         let _ = self.draw();
     }
 
@@ -463,6 +496,11 @@ impl FrontendServices for Shared {
         chosen
     }
 
+    fn submit(&self, text: String) -> Result<()> {
+        self.submitted.push(text);
+        Ok(())
+    }
+
     fn manager(&self) -> Arc<dyn SessionManager> {
         Arc::clone(&self.manager)
     }
@@ -522,7 +560,12 @@ pub(crate) fn candidates(commands: &[Arc<dyn SlashCommand>]) -> Vec<Candidate> {
         .iter()
         .map(|command| Candidate {
             name: command.name().to_owned(),
-            summary: command.summary().to_owned(),
+            // A command of a kind says so before what it does, so a list of
+            // commands that mixes kinds reads as one.
+            summary: match command.kind() {
+                Some(kind) => format!("[{kind}] {}", command.summary()),
+                None => command.summary().to_owned(),
+            },
             aliases: command
                 .aliases()
                 .iter()
@@ -555,16 +598,18 @@ fn adopted(mut app: App, commands: &[Arc<dyn SlashCommand>], level: CommandLevel
 pub(crate) fn listed(commands: &[Arc<dyn SlashCommand>]) -> Vec<CommandDoc> {
     commands
         .iter()
-        .map(|command| CommandDoc {
-            name: command.name().to_owned(),
-            usage: command.usage().to_owned(),
-            summary: command.summary().to_owned(),
-            details: command.details().to_owned(),
-            aliases: command
-                .aliases()
-                .iter()
-                .map(|alias| (*alias).to_owned())
-                .collect(),
+        .map(|command| {
+            CommandDoc::new(command.name(), command.summary())
+                .with_usage(command.usage())
+                .with_kind(command.kind().map(str::to_owned))
+                .with_details(command.details())
+                .with_aliases(
+                    command
+                        .aliases()
+                        .iter()
+                        .map(|alias| (*alias).to_owned())
+                        .collect(),
+                )
         })
         .collect()
 }
@@ -704,6 +749,23 @@ mod tests {
 
     use super::*;
     use crate::history::History;
+
+    #[test]
+    fn submitted_turns_come_back_in_the_order_they_were_asked_for_and_only_once() {
+        let submitted = Submitted::default();
+        submitted.push("first".to_owned());
+        submitted.push("second".to_owned());
+        assert_eq!(submitted.take(), ["first", "second"]);
+        assert!(
+            submitted.take().is_empty(),
+            "taken turns are not sent twice"
+        );
+    }
+
+    #[test]
+    fn nothing_submitted_is_nothing_to_send() {
+        assert!(Submitted::default().take().is_empty());
+    }
 
     /// A keystroke is what the person at the keyboard did, and the terminal reports
     /// a great deal they did not: a resize, a focus change, a mouse move and the key

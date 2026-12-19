@@ -736,6 +736,7 @@ mod tests {
             api: String::new(),
             parent_id: None,
             depth: 0,
+            forked_from: None,
             status: SessionStatus::Idle,
             servo_version: String::new(),
         }

@@ -11,9 +11,11 @@
 //! that a live interrupt would have committed. A plugin command the dead process
 //! was hosting is closed the same way, before the call that hosted it.
 
+use std::borrow::Cow;
+
 use servo_agent_sdk::{
-    ApprovalBy, ApprovalDecision, ApprovalId, CallId, Event, EventPayload, InvocationId, TurnId,
-    TurnReason,
+    ApprovalBy, ApprovalDecision, ApprovalId, CallId, Event, EventPayload, InvocationId, Reaped,
+    SessionId, TurnId, TurnReason,
 };
 
 /// The log as a store found it on disk, which is what a resume is built from.
@@ -76,6 +78,82 @@ impl Leftover {
     }
 }
 
+/// What a resume found of one session below the one it resumes.
+///
+/// A servo killed inside a command that started a child leaves that child's own
+/// commands running and its turn open, and the log of the session that resumes
+/// says only that the command "may have finished". The resume stops what the
+/// descendants left, and this is what it learned, so that the one call that could
+/// have been waiting on them can say so.
+///
+/// Every field is about this session alone. What is below it is in `children`, and
+/// a reader that wants the account of a subtree reads it through them: a
+/// grandchild's outcome reaches the session that started it only that way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Descendant {
+    /// The session.
+    pub id: SessionId,
+    /// Its last turn never finished: it was running when the servo died.
+    pub interrupted: bool,
+    /// What became of the process groups this session itself left running.
+    pub reaped: Vec<Reaped>,
+    /// This session could not be settled, so work it left running may still be: a
+    /// record in its `run/` could not be settled, another process holds it or it
+    /// could not be opened, its log could not be read, or the sessions it started
+    /// could not be listed.
+    pub unsettled: bool,
+    /// The sessions it started, each with the same account.
+    pub children: Vec<Descendant>,
+}
+
+/// Whether the log's last turn was started and never finished.
+///
+/// That is the turn the process died in, which a resume closes. A log with no turn
+/// at all, or whose last turn finished, was not interrupted.
+#[must_use]
+pub fn turn_left_open(events: &[Event]) -> bool {
+    last_turn(events).is_some_and(|(turn_id, at)| !finished_in(&events[at..], &turn_id))
+}
+
+/// How little a session below the resumed one promises about its own work, weakest
+/// first so that the weakest of several is their minimum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Outcome {
+    /// What it was doing could not be confirmed stopped, or the session could not
+    /// be reached: it may still be running.
+    Unknown,
+    /// A command it left running was found and stopped.
+    Stopped,
+    /// Nothing of it was running; only its turn was open, and was closed.
+    Closed,
+}
+
+impl Descendant {
+    /// What the resume has to say about this session and everything below it, or
+    /// nothing when it left nothing worth saying.
+    fn outcome(&self) -> Option<Outcome> {
+        let own = if self.unsettled
+            || self
+                .reaped
+                .iter()
+                .any(|reaped| matches!(reaped, Reaped::Unverified { .. }))
+        {
+            Some(Outcome::Unknown)
+        } else if self
+            .reaped
+            .iter()
+            .any(|reaped| matches!(reaped, Reaped::Stopped { .. }))
+        {
+            Some(Outcome::Stopped)
+        } else {
+            self.interrupted.then_some(Outcome::Closed)
+        };
+        own.into_iter()
+            .chain(self.children.iter().filter_map(Self::outcome))
+            .min()
+    }
+}
+
 /// What a call reads when servo ended while asking whether to rerun it.
 const UNANSWERED_APPROVAL_NOTE: &str = "The sandbox refused part of this command. servo ended \
     before the request to rerun it was answered, so it was not rerun. What it did \
@@ -117,14 +195,22 @@ impl Recovery {
 /// conversation has moved past it.
 #[must_use]
 pub fn recovery(events: &[Event]) -> Recovery {
-    recovery_with(events, None)
+    recovery_with(events, None, &[])
 }
 
 /// The same repair, with what opening the session found of the command the dead
 /// process was running. The log alone cannot say, so a caller that has asked the
 /// executor passes the answer in, and the one call it can belong to says so.
+///
+/// `descendants` is what the resume found below this session. They are blamed on
+/// the running call only when that call was hosting a command: nothing else can
+/// wait on a child.
 #[must_use]
-pub fn recovery_with(events: &[Event], leftover: Option<Leftover>) -> Recovery {
+pub fn recovery_with(
+    events: &[Event],
+    leftover: Option<Leftover>,
+    descendants: &[Descendant],
+) -> Recovery {
     let last_seq = events
         .iter()
         .filter_map(|event| event.seq)
@@ -134,16 +220,7 @@ pub fn recovery_with(events: &[Event], leftover: Option<Leftover>) -> Recovery {
 
     // The turn in flight is the last `turn.started`; if it was finished, there is
     // nothing to repair and the next turn is the whole story.
-    let Some((turn_id, at)) =
-        events
-            .iter()
-            .enumerate()
-            .rev()
-            .find_map(|(index, event)| match &event.payload {
-                EventPayload::TurnStarted { turn_id } => Some((turn_id.clone(), index)),
-                _ => None,
-            })
-    else {
+    let Some((turn_id, at)) = last_turn(events) else {
         return Recovery {
             turn_id: None,
             repair: Vec::new(),
@@ -153,12 +230,7 @@ pub fn recovery_with(events: &[Event], leftover: Option<Leftover>) -> Recovery {
     };
 
     let in_flight: Vec<&Event> = events[at..].iter().collect();
-    let finished = in_flight.iter().any(|event| {
-        matches!(
-            &event.payload,
-            EventPayload::TurnFinished { turn_id: id, .. } if *id == turn_id
-        )
-    });
+    let finished = finished_in(&events[at..], &turn_id);
 
     let mut recovery = Recovery {
         turn_id: Some(turn_id.clone()),
@@ -173,19 +245,26 @@ pub fn recovery_with(events: &[Event], leftover: Option<Leftover>) -> Recovery {
     // This runs whether or not the turn was finished. A command the session ran
     // in the background outlives the call that started it, so a turn can be over
     // while the command is not, and a resume has to close it either way.
-    let mut open: Vec<InvocationId> = Vec::new();
+    let mut open: Vec<(InvocationId, Option<CallId>)> = Vec::new();
     for event in &in_flight {
         match &event.payload {
-            EventPayload::CommandInvoked { invocation_id, .. } => open.push(invocation_id.clone()),
+            EventPayload::CommandInvoked {
+                invocation_id,
+                call_id,
+                ..
+            } => open.push((invocation_id.clone(), call_id.clone())),
             EventPayload::CommandFinished { invocation_id, .. } => {
-                if let Some(index) = open.iter().position(|id| id == invocation_id) {
+                if let Some(index) = open.iter().position(|(id, _)| id == invocation_id) {
                     open.remove(index);
                 }
             }
             _ => {}
         }
     }
-    for invocation_id in open {
+    // The calls that were hosting a command when the process died: the only ones
+    // that can have been waiting on a session below this one.
+    let hosting: Vec<CallId> = open.iter().filter_map(|(_, call)| call.clone()).collect();
+    for (invocation_id, _) in open {
         // The same exit code a live stop earns: it did not finish on its own.
         recovery.repair.push(EventPayload::CommandFinished {
             invocation_id,
@@ -269,9 +348,11 @@ pub fn recovery_with(events: &[Event], leftover: Option<Leftover>) -> Recovery {
     let note = running.as_ref().map(|running| {
         // Waiting on an answer, the command had already exited.
         if pending.iter().any(|(_, call)| *call == running) {
-            UNANSWERED_APPROVAL_NOTE
+            Cow::Borrowed(UNANSWERED_APPROVAL_NOTE)
+        } else if hosting.contains(running) {
+            running_note(leftover, descendants)
         } else {
-            leftover.map_or(NO_VERDICT_NOTE, Leftover::note)
+            Cow::Borrowed(leftover.map_or(NO_VERDICT_NOTE, Leftover::note))
         }
     });
     // The first unanswered occurrence of that id, not the last: the loop starts
@@ -279,6 +360,7 @@ pub fn recovery_with(events: &[Event], leftover: Option<Leftover>) -> Recovery {
     // announced the same id twice ran the earlier occurrence first, and a crash
     // during it leaves both unanswered.
     let noted = note
+        .as_ref()
         .and(running.as_ref())
         .and_then(|running| unanswered.iter().position(|call| call == running));
 
@@ -287,7 +369,11 @@ pub fn recovery_with(events: &[Event], leftover: Option<Leftover>) -> Recovery {
         // started but nobody can settle gets the note above instead of an empty
         // result. Everything else is the same synthesized interrupt the live path
         // writes: it may have produced output the dead process was holding.
-        let note = if Some(index) == noted { note } else { None };
+        let note = if Some(index) == noted {
+            note.as_deref()
+        } else {
+            None
+        };
         recovery.repair.push(EventPayload::ToolFinished {
             call_id: call.clone(),
             exit_code: None,
@@ -311,6 +397,86 @@ pub fn recovery_with(events: &[Event], leftover: Option<Leftover>) -> Recovery {
         stopped_by: None,
     });
     recovery
+}
+
+/// The last turn the log started, and where its `turn.started` sits.
+fn last_turn(events: &[Event]) -> Option<(TurnId, usize)> {
+    events
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, event)| match &event.payload {
+            EventPayload::TurnStarted { turn_id } => Some((turn_id.clone(), index)),
+            _ => None,
+        })
+}
+
+/// Whether the turn that began the events has a `turn.finished` among them.
+fn finished_in(events: &[Event], turn_id: &TurnId) -> bool {
+    events.iter().any(|event| {
+        matches!(
+            &event.payload,
+            EventPayload::TurnFinished { turn_id: id, .. } if id == turn_id
+        )
+    })
+}
+
+/// What the call the dead process was running says, when it was hosting a command
+/// and something was found below it.
+///
+/// A hosted command is the only thing that can wait on a child, so the call's own
+/// verdict is about its shim, and a shim that was gone, or about which nothing was
+/// found, says nothing of the work below it: both are set aside once a session
+/// below has something to report. What is left is the weakest of what the call's
+/// own group and each session below it promise, because a stopped group is not
+/// claimed beside one that could not be confirmed.
+fn running_note(leftover: Option<Leftover>, descendants: &[Descendant]) -> Cow<'static, str> {
+    let named: Vec<(&SessionId, Outcome)> = descendants
+        .iter()
+        .filter_map(|descendant| Some((&descendant.id, descendant.outcome()?)))
+        .collect();
+    if named.is_empty() {
+        return Cow::Borrowed(leftover.map_or(NO_VERDICT_NOTE, Leftover::note));
+    }
+    let own = match leftover {
+        Some(Leftover::LeftAlone) => Some(Outcome::Unknown),
+        Some(Leftover::Stopped) => Some(Outcome::Stopped),
+        Some(Leftover::Ended) | None => None,
+    };
+    let outcome = own
+        .into_iter()
+        .chain(named.iter().map(|(_, outcome)| *outcome))
+        .min()
+        .unwrap_or(Outcome::Closed);
+    let ids: Vec<&str> = named.iter().map(|(id, _)| id.as_str()).collect();
+    Cow::Owned(waiting_on(&ids, outcome))
+}
+
+/// The note for a call that was waiting on `ids`, whose outcome was `outcome`.
+fn waiting_on(ids: &[&str], outcome: Outcome) -> String {
+    let (noun, its, they, turns) = if ids.len() == 1 {
+        ("session", "Its", "it", "Its turn was")
+    } else {
+        ("sessions", "Their", "they", "Their turns were")
+    };
+    let head = format!(
+        "servo was killed while this command ran, which was waiting on {noun} {}",
+        ids.join(", ")
+    );
+    match outcome {
+        Outcome::Unknown => format!(
+            "{head}. {its} work could not be confirmed stopped at the resume and may still \
+             be running, so what {they} did is unknown."
+        ),
+        Outcome::Stopped => format!(
+            "{head}. {its} work was still running at the resume and was stopped, so whatever \
+             {they} did up to that point happened."
+        ),
+        Outcome::Closed => format!(
+            "{head} to answer. {turns} closed at the resume, so whatever {they} did up to that \
+             point happened."
+        ),
+    }
 }
 
 /// The tool calls the turn's replies announced, in order, with every repeat kept
@@ -381,6 +547,7 @@ mod tests {
             content: vec![ContentPart::Text {
                 text: "run it".to_owned(),
             }],
+            steered: false,
         }
     }
 
@@ -451,6 +618,7 @@ mod tests {
             system_prompt_sha256: Sha256Hex::new("abc"),
             system_prompt_blob: BlobRef::new("sha256:abc"),
             reasoning_effort: None,
+            forked_from: None,
         }
     }
 
@@ -725,7 +893,7 @@ mod tests {
             committed(2, reply("req_2", "msg_3", &["call_a"])),
             committed(3, tool_started("call_a")),
         ];
-        let repair = recovery_with(&events, Some(Leftover::Stopped)).repair;
+        let repair = recovery_with(&events, Some(Leftover::Stopped), &[]).repair;
 
         let (note, bytes, lines) = result_of(&repair, "call_a");
         assert!(note.contains("was stopped"), "{note}");
@@ -744,7 +912,7 @@ mod tests {
             committed(2, reply("req_2", "msg_3", &["call_a"])),
             committed(3, tool_started("call_a")),
         ];
-        let repair = recovery_with(&events, Some(Leftover::LeftAlone)).repair;
+        let repair = recovery_with(&events, Some(Leftover::LeftAlone), &[]).repair;
 
         let (note, _, _) = result_of(&repair, "call_a");
         assert!(note.contains("could not be confirmed stopped"), "{note}");
@@ -761,7 +929,7 @@ mod tests {
             committed(1, started("turn_1")),
             committed(2, reply("req_2", "msg_3", &["call_a"])),
         ];
-        let repair = recovery_with(&events, Some(Leftover::Ended)).repair;
+        let repair = recovery_with(&events, Some(Leftover::Ended), &[]).repair;
 
         let (note, bytes, lines) = result_of(&repair, "call_a");
         assert_eq!(note, "");
@@ -779,7 +947,7 @@ mod tests {
             committed(3, tool_started("call_a")),
             committed(4, tool_finished("call_a")),
         ];
-        let repair = recovery_with(&events, Some(Leftover::Ended)).repair;
+        let repair = recovery_with(&events, Some(Leftover::Ended), &[]).repair;
 
         let (note, _, _) = result_of(&repair, "call_b");
         assert_eq!(note, "", "the log does not say call_b started");
@@ -795,7 +963,7 @@ mod tests {
             committed(2, reply("req_2", "msg_3", &["call_a", "call_a"])),
             committed(3, tool_started("call_a")),
         ];
-        let repair = recovery_with(&events, Some(Leftover::Stopped)).repair;
+        let repair = recovery_with(&events, Some(Leftover::Stopped), &[]).repair;
 
         let notes: Vec<String> = repair
             .iter()
@@ -845,7 +1013,7 @@ mod tests {
             committed(2, reply("req_2", "msg_3", &["call_a"])),
             committed(3, tool_started("call_a")),
         ];
-        let repair = recovery_with(&events, Some(Leftover::Ended)).repair;
+        let repair = recovery_with(&events, Some(Leftover::Ended), &[]).repair;
 
         let (note, _, _) = result_of(&repair, "call_a");
         assert!(note.contains("may have finished"), "{note}");
@@ -969,6 +1137,531 @@ mod tests {
             assert_eq!(results.iter().filter(|result| *result == call).count(), 1);
         }
         assert_eq!(snapshot.turns[0].reason, Some(TurnReason::Interrupted));
+    }
+
+    fn invoked(call: Option<&str>, invocation: &str) -> EventPayload {
+        EventPayload::CommandInvoked {
+            call_id: call.map(CallId::from),
+            invocation_id: InvocationId::from(invocation),
+            name: "delegate".to_owned(),
+            argv: Vec::new(),
+        }
+    }
+
+    /// A turn the process died in, inside a bash call whose shim had asked the
+    /// session to run a command: the one shape in which a call can be waiting on a
+    /// child.
+    fn inside_a_hosted_command() -> Vec<Event> {
+        vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a"])),
+            committed(3, tool_started("call_a")),
+            committed(4, invoked(Some("call_a"), "inv_1")),
+        ]
+    }
+
+    /// A session below the resumed one whose turn the kill left open and which
+    /// left nothing running: all that is known of it is that it had not answered.
+    fn child(id: &str) -> Descendant {
+        Descendant {
+            id: SessionId::from(id),
+            interrupted: true,
+            reaped: Vec::new(),
+            unsettled: false,
+            children: Vec::new(),
+        }
+    }
+
+    fn left_stopped(id: &str) -> Descendant {
+        Descendant {
+            reaped: vec![Reaped::Stopped { pid: 41 }],
+            ..child(id)
+        }
+    }
+
+    fn left_unverified(id: &str) -> Descendant {
+        Descendant {
+            reaped: vec![Reaped::Unverified {
+                pid: 42,
+                reason: "ps could not be read".to_owned(),
+            }],
+            ..child(id)
+        }
+    }
+
+    fn note_with(
+        events: &[Event],
+        leftover: Option<Leftover>,
+        descendants: &[Descendant],
+    ) -> String {
+        result_of(
+            &recovery_with(events, leftover, descendants).repair,
+            "call_a",
+        )
+        .0
+    }
+
+    const CLOSED: &str = "servo was killed while this command ran, which was waiting on \
+        session c1 to answer. Its turn was closed at the resume, so whatever it did up to \
+        that point happened.";
+    const STOPPED: &str = "servo was killed while this command ran, which was waiting on \
+        session c1. Its work was still running at the resume and was stopped, so whatever \
+        it did up to that point happened.";
+    const UNKNOWN: &str = "servo was killed while this command ran, which was waiting on \
+        session c1. Its work could not be confirmed stopped at the resume and may still be \
+        running, so what it did is unknown.";
+
+    /// The three things a resume can know about a child the call was waiting on,
+    /// each said in the words it earns, and each naming the session so the model
+    /// can look it up.
+    #[test]
+    fn a_call_waiting_on_a_child_says_what_became_of_the_child() {
+        let events = inside_a_hosted_command();
+
+        assert_eq!(note_with(&events, None, &[child("c1")]), CLOSED);
+        assert_eq!(note_with(&events, None, &[left_stopped("c1")]), STOPPED);
+        assert_eq!(note_with(&events, None, &[left_unverified("c1")]), UNKNOWN);
+    }
+
+    /// A session the resume could not reach or settle may still be running, so it
+    /// reads as the weakest outcome even though no verdict was reached about it.
+    #[test]
+    fn a_child_that_could_not_be_settled_leaves_the_outcome_unknown() {
+        let events = inside_a_hosted_command();
+        let held = Descendant {
+            interrupted: false,
+            unsettled: true,
+            ..child("c1")
+        };
+
+        assert_eq!(note_with(&events, None, &[held]), UNKNOWN);
+    }
+
+    /// Every child that has something to say is named, in the order they were
+    /// started, and the sentence agrees with how many there are.
+    #[test]
+    fn several_children_are_named_and_the_note_agrees_with_their_number() {
+        let events = inside_a_hosted_command();
+
+        assert_eq!(
+            note_with(&events, None, &[child("c1"), child("c2")]),
+            "servo was killed while this command ran, which was waiting on sessions c1, c2 \
+             to answer. Their turns were closed at the resume, so whatever they did up to \
+             that point happened."
+        );
+        assert_eq!(
+            note_with(&events, None, &[left_stopped("c1"), left_stopped("c2")]),
+            "servo was killed while this command ran, which was waiting on sessions c1, c2. \
+             Their work was still running at the resume and was stopped, so whatever they \
+             did up to that point happened."
+        );
+        assert_eq!(
+            note_with(
+                &events,
+                None,
+                &[left_unverified("c1"), left_unverified("c2")]
+            ),
+            "servo was killed while this command ran, which was waiting on sessions c1, c2. \
+             Their work could not be confirmed stopped at the resume and may still be \
+             running, so what they did is unknown."
+        );
+    }
+
+    /// The note says no more than its weakest member allows: one child that could
+    /// not be confirmed stopped keeps the stopped one beside it from being claimed.
+    #[test]
+    fn several_children_read_as_the_weakest_of_them() {
+        let events = inside_a_hosted_command();
+
+        let said = note_with(&events, None, &[left_stopped("c1"), left_unverified("c2")]);
+        assert!(said.contains("sessions c1, c2"), "{said}");
+        assert!(said.contains("could not be confirmed stopped"), "{said}");
+        assert!(!said.contains("was stopped"), "{said}");
+    }
+
+    /// Only the children that have something to say are named: one that finished
+    /// its work long before the kill, or whose commands were already gone, has
+    /// nothing to do with what the call was waiting on.
+    #[test]
+    fn a_child_with_nothing_to_report_is_not_named() {
+        let events = inside_a_hosted_command();
+        let finished = Descendant {
+            interrupted: false,
+            ..child("done")
+        };
+        let gone = Descendant {
+            interrupted: false,
+            reaped: vec![Reaped::Gone],
+            ..child("gone")
+        };
+
+        assert_eq!(
+            note_with(
+                &events,
+                None,
+                &[finished.clone(), child("c1"), gone.clone()]
+            ),
+            CLOSED
+        );
+        assert_eq!(
+            note_with(&events, Some(Leftover::Ended), &[finished, gone]),
+            note_with(&events, Some(Leftover::Ended), &[]),
+            "nothing below the call said anything, so its note is the one it always had"
+        );
+    }
+
+    /// A grandchild's outcome reaches the call through the child that started it:
+    /// the call waited on the child, so the child is the one it names, and what
+    /// the grandchild left is what the note says.
+    #[test]
+    fn a_grandchilds_outcome_reaches_the_note_through_its_parent() {
+        let events = inside_a_hosted_command();
+        let grandchild = Descendant {
+            interrupted: false,
+            ..left_stopped("g1")
+        };
+        let middle = Descendant {
+            interrupted: false,
+            children: vec![grandchild],
+            ..child("c1")
+        };
+
+        assert_eq!(
+            note_with(&events, None, std::slice::from_ref(&middle)),
+            STOPPED
+        );
+
+        let unreachable = Descendant {
+            interrupted: false,
+            unsettled: true,
+            ..child("g1")
+        };
+        let held_below = Descendant {
+            children: vec![unreachable],
+            ..middle
+        };
+        assert_eq!(note_with(&events, None, &[held_below]), UNKNOWN);
+    }
+
+    /// The call's own verdict is about the shim that was running it, so it says
+    /// nothing about the work below it when it is "gone" or missing; a verdict
+    /// that the shim itself could not be confirmed stopped still counts, and so
+    /// does a stopped shim beside a child that is only known to have been closed.
+    #[test]
+    fn the_calls_own_verdict_and_the_childrens_read_as_the_weakest_of_them() {
+        let events = inside_a_hosted_command();
+        let closed = || vec![child("c1")];
+        let stopped = || vec![left_stopped("c1")];
+        let unknown = || vec![left_unverified("c1")];
+
+        for (own, below, expected, case) in [
+            (
+                None,
+                closed(),
+                CLOSED,
+                "no verdict says nothing of the work",
+            ),
+            (
+                Some(Leftover::Ended),
+                closed(),
+                CLOSED,
+                "a shim that was gone says nothing of it",
+            ),
+            (
+                Some(Leftover::Stopped),
+                closed(),
+                STOPPED,
+                "a stopped shim is a stop",
+            ),
+            (
+                Some(Leftover::LeftAlone),
+                closed(),
+                UNKNOWN,
+                "an unconfirmed shim is unknown",
+            ),
+            (None, stopped(), STOPPED, "no verdict beside a stop"),
+            (
+                Some(Leftover::Ended),
+                stopped(),
+                STOPPED,
+                "a gone shim beside a stop",
+            ),
+            (Some(Leftover::Stopped), stopped(), STOPPED, "two stops"),
+            (
+                Some(Leftover::LeftAlone),
+                stopped(),
+                UNKNOWN,
+                "unknown outranks a stop",
+            ),
+            (None, unknown(), UNKNOWN, "no verdict beside unknown"),
+            (
+                Some(Leftover::Ended),
+                unknown(),
+                UNKNOWN,
+                "a gone shim beside unknown",
+            ),
+            (
+                Some(Leftover::Stopped),
+                unknown(),
+                UNKNOWN,
+                "unknown below outranks a stop",
+            ),
+            (
+                Some(Leftover::LeftAlone),
+                unknown(),
+                UNKNOWN,
+                "unknown twice",
+            ),
+        ] {
+            assert_eq!(note_with(&events, own, &below), expected, "{case}");
+        }
+    }
+
+    /// Only a hosted command can wait on a child. A plain `sleep 5` running beside
+    /// an orphaned child has nothing to do with it, and blaming the child on it
+    /// would tell the model a different command may have done what it did.
+    #[test]
+    fn a_call_that_was_not_hosting_a_command_is_not_blamed_on_the_children() {
+        let events = vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a"])),
+            committed(3, tool_started("call_a")),
+        ];
+        let below = [left_stopped("c1")];
+
+        assert_eq!(
+            note_with(&events, Some(Leftover::Stopped), &below),
+            note_with(&events, Some(Leftover::Stopped), &[])
+        );
+        assert_eq!(
+            note_with(&events, None, &below),
+            NO_VERDICT_NOTE,
+            "a missing verdict is still a missing verdict"
+        );
+    }
+
+    /// Pins an approximation, not an ideal (ADR-0027, Consequences). The blame is
+    /// by an open `command.invoked` with the call's id, not by what the command
+    /// is, so a hosted command that never delegated, here `hello`, is blamed on an
+    /// older session below that the kill left interrupted, stopped or unsettled,
+    /// and the call's own "may have finished" is dropped. Refining it means
+    /// recording the call on `child.spawned`, which is a protocol change: when that
+    /// lands, this test is the one to change on purpose.
+    #[test]
+    fn a_hosted_command_that_did_not_delegate_is_still_blamed_on_older_sessions_below_it() {
+        let mut events = inside_a_hosted_command();
+        events[3] = committed(
+            4,
+            EventPayload::CommandInvoked {
+                call_id: Some(CallId::from("call_a")),
+                invocation_id: InvocationId::from("inv_1"),
+                name: "hello".to_owned(),
+                argv: Vec::new(),
+            },
+        );
+        let unblamed = note_with(&events, Some(Leftover::Ended), &[]);
+        assert!(unblamed.contains("may have finished"), "{unblamed}");
+
+        let older = [left_stopped("c1")];
+        let blamed = note_with(&events, Some(Leftover::Ended), &older);
+
+        assert_eq!(blamed, STOPPED);
+        assert!(!blamed.contains("may have finished"), "{blamed}");
+        let interrupted = note_with(&events, Some(Leftover::Ended), &[child("c1")]);
+        assert_eq!(interrupted, CLOSED, "an interrupted session is blamed too");
+        let unsettled = Descendant {
+            interrupted: false,
+            unsettled: true,
+            ..child("c1")
+        };
+        assert_eq!(
+            note_with(&events, Some(Leftover::Ended), &[unsettled]),
+            UNKNOWN,
+            "so is one that could not be settled"
+        );
+    }
+
+    /// The command has to be the running call's: one another call hosted, or one
+    /// that had already ended, is not what the shell was waiting on.
+    #[test]
+    fn a_command_another_call_hosted_or_one_that_ended_is_not_what_the_call_waited_on() {
+        let other = vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a", "call_b"])),
+            committed(3, tool_started("call_b")),
+            committed(4, invoked(Some("call_b"), "inv_1")),
+            committed(
+                5,
+                EventPayload::CommandFinished {
+                    invocation_id: InvocationId::from("inv_1"),
+                    exit_code: 0,
+                    duration_ms: 3,
+                },
+            ),
+            committed(6, tool_finished("call_b")),
+            committed(7, tool_started("call_a")),
+            committed(8, invoked(Some("call_b"), "inv_2")),
+        ];
+        let ended = vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a"])),
+            committed(3, tool_started("call_a")),
+            committed(4, invoked(Some("call_a"), "inv_1")),
+            committed(
+                5,
+                EventPayload::CommandFinished {
+                    invocation_id: InvocationId::from("inv_1"),
+                    exit_code: 0,
+                    duration_ms: 3,
+                },
+            ),
+        ];
+        let below = [left_stopped("c1")];
+
+        for events in [other, ended] {
+            assert_eq!(
+                note_with(&events, Some(Leftover::Ended), &below),
+                note_with(&events, Some(Leftover::Ended), &[])
+            );
+        }
+    }
+
+    /// A hosted command that no call started, such as one a background job
+    /// ran, has no call whose result could carry the blame.
+    #[test]
+    fn a_command_no_call_started_blames_nothing_on_the_running_call() {
+        let events = vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a"])),
+            committed(3, tool_started("call_a")),
+            committed(4, invoked(None, "inv_1")),
+        ];
+
+        assert_eq!(
+            note_with(&events, Some(Leftover::Ended), &[left_stopped("c1")]),
+            note_with(&events, Some(Leftover::Ended), &[])
+        );
+    }
+
+    /// The command exited and the call was waiting on an answer, which a child
+    /// cannot be part of: the approval note keeps the call.
+    #[test]
+    fn the_pending_approval_note_outranks_the_children() {
+        let mut events = inside_a_hosted_command();
+        events.push(committed(
+            5,
+            EventPayload::ApprovalRequested {
+                approval_id: ApprovalId::from("apr_7"),
+                call_id: CallId::from("call_a"),
+                kind: servo_agent_sdk::ESCALATION_KIND.to_owned(),
+                detail: servo_agent_sdk::Escalation {
+                    exit_code: Some(1),
+                    denials: Vec::new(),
+                    grant: None,
+                },
+            },
+        ));
+
+        assert_eq!(
+            note_with(&events, Some(Leftover::Stopped), &[left_unverified("c1")]),
+            UNANSWERED_APPROVAL_NOTE
+        );
+    }
+
+    /// With no call running there is nothing to say, whatever was found below.
+    #[test]
+    fn nothing_is_blamed_when_no_call_was_running() {
+        let events = vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a"])),
+        ];
+
+        let repair = recovery_with(&events, None, &[left_unverified("c1")]).repair;
+        assert_eq!(result_of(&repair, "call_a").0, "");
+        assert_eq!(repair, recovery(&events).repair);
+    }
+
+    /// A result that carries a child's account is still counted in bytes and
+    /// lines, like every other note a call is given.
+    #[test]
+    fn a_note_about_a_child_is_counted_like_any_other() {
+        let events = inside_a_hosted_command();
+        let repair = recovery_with(&events, None, &[left_stopped("c1")]).repair;
+
+        let (note, bytes, lines) = result_of(&repair, "call_a");
+        assert_eq!(bytes, note.len() as u64);
+        assert_eq!(lines, 1);
+    }
+
+    /// The hosted command is closed before the call that hosted it whatever was
+    /// found below, so the order the repair has always had is kept.
+    #[test]
+    fn what_was_found_below_does_not_reorder_the_repair() {
+        let events = inside_a_hosted_command();
+        let with = recovery_with(&events, None, &[left_stopped("c1")]).repair;
+        let without = recovery_with(&events, None, &[]).repair;
+
+        let kinds = |repair: &[EventPayload]| -> Vec<&'static str> {
+            repair
+                .iter()
+                .map(|payload| match payload {
+                    EventPayload::CommandFinished { .. } => "command.finished",
+                    EventPayload::ToolFinished { .. } => "tool.finished",
+                    EventPayload::TurnFinished { .. } => "turn.finished",
+                    _ => "other",
+                })
+                .collect()
+        };
+        assert_eq!(
+            kinds(&with),
+            ["command.finished", "tool.finished", "turn.finished"]
+        );
+        assert_eq!(kinds(&with), kinds(&without));
+    }
+
+    /// The turn the process died in is the one a resume closes, and whether one
+    /// is left open is what says a session was running when the servo was killed.
+    #[test]
+    fn a_turn_that_never_finished_is_left_open() {
+        let events = vec![
+            committed(1, created()),
+            committed(2, started("turn_1")),
+            committed(3, reply("req_2", "msg_3", &[])),
+        ];
+        assert!(turn_left_open(&events));
+    }
+
+    #[test]
+    fn a_turn_that_finished_or_never_started_is_not_left_open() {
+        let finished = vec![
+            committed(1, started("turn_1")),
+            committed(2, finished("turn_1", TurnReason::Interrupted)),
+        ];
+        assert!(!turn_left_open(&finished), "a finished turn is closed");
+        assert!(!turn_left_open(&[]), "an empty log ran nothing");
+        assert!(
+            !turn_left_open(&[committed(1, created()), committed(2, user("msg_1"))]),
+            "a message with no turn started nothing"
+        );
+    }
+
+    /// Only the last turn counts: an earlier one that never finished is past
+    /// repairing, and the session moved on from it.
+    #[test]
+    fn only_the_last_turn_decides_whether_a_turn_was_left_open() {
+        let moved_on = vec![
+            committed(1, started("turn_1")),
+            committed(2, started("turn_2")),
+            committed(3, finished("turn_2", TurnReason::Completed)),
+        ];
+        assert!(!turn_left_open(&moved_on));
+
+        let reopened = vec![
+            committed(1, started("turn_1")),
+            committed(2, finished("turn_1", TurnReason::Completed)),
+            committed(3, started("turn_2")),
+        ];
+        assert!(turn_left_open(&reopened));
     }
 
     /// A store that hands over a slice rather than a vector is read the same way,

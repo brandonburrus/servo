@@ -2,9 +2,13 @@
 
 use std::io::Read;
 use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_agent_core::TuiConfig;
+use servo_agent_core::{
+    Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, PARTS_CAPABILITIES_HINT, ReasoningProfile,
+};
 use servo_agent_core::{LockedDir, NewSession, Session, SinkError, StoreError, Turn};
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::Reaped;
@@ -48,6 +52,7 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
         resume,
         approve,
         worktree,
+        attach,
     } = args;
     // `--no-stream` is one request knob, so it travels as one: in `params`, where
     // the encoder reads it and where the record of what was sent keeps it.
@@ -72,13 +77,14 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
         unsettled,
         recovery,
         skipped,
+        descendants,
     } = assemble::opening_without_blocking(resume, None)
         .await
         .map_err(crate::assemble::OpenError::into_fail)?;
     // The newest session may be one the store could not read, and continuing an
     // older conversation without a word would look like the newest one resumed.
     for line in &skipped {
-        eprintln!("{line}");
+        eprintln!("{}", style::stderr(format_args!("warning: {line}")));
     }
     // What the reconciliation could not settle is a command that may still be
     // writing to this workspace. It is said here rather than inside the pass so a
@@ -88,6 +94,9 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
     }
     let resuming = locked.is_some();
     let task = read_task(task)?;
+    // Read and checked before a session is made for them, like the task: a file
+    // that cannot be sent ends the run with nothing stored under its name.
+    let attachments = read_attachments(&attach)?;
 
     // The index is read and the log repaired here, on the same lock the
     // reconciliation above held. This is where an unreadable log or a directory
@@ -141,6 +150,12 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
         prepared
     };
     let workspace = assemble::workspace(stored_cwd, &prepared, &cwd);
+    check_declared_parts(
+        &prepared.config.reasoning_profile(&prepared.config.model),
+        &prepared.config.model.provider,
+        &prepared.config.model.id,
+        &attachments,
+    )?;
     for warning in prepared.plugins.warnings() {
         eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
     }
@@ -181,6 +196,7 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
         left_behind,
         rewrite,
         unsettled,
+        descendants,
         params,
         effort,
         asks: false,
@@ -211,7 +227,7 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
     // stopped before the input was committed adds nothing, and the newest
     // assistant message is then the previous turn's.
     let before = session.messages().len();
-    let (code, reason, named) = match session.send(&task, &cancel).await {
+    let (code, reason, named) = match session.send_with(&task, attachments, &cancel).await {
         Ok(turn) => {
             if !json {
                 print_answer(&session, before, &sink);
@@ -465,6 +481,82 @@ pub(crate) fn torn_log_warning(dropped: u64) -> Option<String> {
         .then(|| format!("{dropped} bytes at the end of the log were incomplete and were dropped"))
 }
 
+/// The files `--attach` named, each read whole and checked.
+fn read_attachments(paths: &[PathBuf]) -> Result<Vec<Attachment>, Fail> {
+    paths.iter().map(|path| read_attachment(path)).collect()
+}
+
+/// One file, refused here with the path the person typed when it cannot be sent.
+///
+/// The size is read before the bytes and the read itself is capped a byte past
+/// the limit, so a path that names a huge file, or a file that is still growing,
+/// never fills memory before it is turned away.
+fn read_attachment(path: &Path) -> Result<Attachment, Fail> {
+    let shown = path.display();
+    let unreadable = |error: std::io::Error| {
+        Fail::new(
+            format!("`{shown}` could not be read: {error}"),
+            "check the path given to `--attach`",
+        )
+    };
+    let name = path.file_name().map_or_else(
+        || shown.to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let metadata = std::fs::metadata(path).map_err(unreadable)?;
+    if !metadata.is_file() {
+        return Err(Fail::new(
+            format!("`{shown}` is not a file"),
+            "`--attach` takes a file, not a directory or a device",
+        ));
+    }
+    if metadata.len() > MAX_ATTACHMENT_BYTES as u64 {
+        return Err(refused(AttachmentError::TooLarge {
+            name,
+            bytes: usize::try_from(metadata.len()).unwrap_or(usize::MAX),
+        }));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| {
+            file.take(MAX_ATTACHMENT_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(unreadable)?;
+    let attachment = Attachment::new(&name, bytes);
+    attachment.kind().map_err(refused)?;
+    Ok(attachment)
+}
+
+fn refused(error: AttachmentError) -> Fail {
+    Fail::new(error.to_string(), error.hint())
+}
+
+/// Refuse a file of a kind the model this run will use is declared not to take.
+///
+/// The session checks again when it takes the message, but by then it is made;
+/// asking here is what lets the run end with nothing stored for it.
+fn check_declared_parts(
+    profile: &ReasoningProfile,
+    provider: &str,
+    model: &str,
+    attachments: &[Attachment],
+) -> Result<(), Fail> {
+    for attachment in attachments {
+        let part = attachment.kind().map_err(refused)?.part();
+        if !profile.accepts(part) {
+            return Err(Fail::new(
+                format!(
+                    "provider `{provider}` model `{model}` is declared not to accept {} input",
+                    part.as_str()
+                ),
+                PARTS_CAPABILITIES_HINT,
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The task text, from the arguments or from stdin.
 fn read_task(task: Task) -> Result<String, Fail> {
     let text = match task {
@@ -647,11 +739,122 @@ mod tests {
     use crate::assemble::store_prompt;
 
     use super::{
-        Pending, StoreError, answer_since, command_level, exit_code, failure_lines, merge_verdict,
-        pending_outcomes, placed, read_task, reconcile, report_teardown_failure, same_pid,
-        torn_log_warning, turn_answer,
+        Pending, StoreError, answer_since, check_declared_parts, command_level, exit_code,
+        failure_lines, merge_verdict, pending_outcomes, placed, read_attachment, read_attachments,
+        read_task, reconcile, report_teardown_failure, same_pid, torn_log_warning, turn_answer,
     };
     use servo_agent_sdk::{CallId, Message, TurnReason};
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    const PDF: &[u8] = b"%PDF-1.7\n%%EOF\n";
+
+    /// A file in a directory of its own, named as a person would name it.
+    fn file_in(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let path = dir.path().join(name);
+        fs::write(&path, bytes).expect("the file is written");
+        path
+    }
+
+    #[test]
+    fn a_file_is_read_whole_and_named_by_its_file_name() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = file_in(&dir, "shot.png", PNG);
+
+        let attachment = read_attachment(&path).expect("an image is taken");
+
+        assert_eq!(attachment.name(), "shot.png");
+        assert_eq!(attachment.bytes(), PNG);
+    }
+
+    #[test]
+    fn files_are_taken_in_the_order_given_and_a_repeat_is_not_dropped() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let image = file_in(&dir, "shot.png", PNG);
+        let pdf = file_in(&dir, "spec.pdf", PDF);
+
+        let attachments =
+            read_attachments(&[pdf.clone(), image.clone(), pdf]).expect("all are taken");
+
+        let names: Vec<&str> = attachments.iter().map(|a| a.name()).collect();
+        assert_eq!(names, ["spec.pdf", "shot.png", "spec.pdf"]);
+        assert!(read_attachments(&[]).expect("none is fine").is_empty());
+    }
+
+    #[test]
+    fn a_path_that_cannot_be_sent_is_refused_naming_it_and_what_to_do() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let missing = dir.path().join("nope.png");
+        let empty = file_in(&dir, "blank.png", b"");
+        let words = file_in(&dir, "notes.txt", b"just words");
+
+        for (path, said) in [
+            (missing.clone(), "could not be read"),
+            (dir.path().to_path_buf(), "is not a file"),
+            (empty, "is empty"),
+            (words, "is not a PNG, JPEG, GIF, WebP, or PDF file"),
+        ] {
+            let fail = read_attachment(&path).expect_err("refused");
+            assert!(fail.to_string().contains(said), "{path:?}: {fail}");
+        }
+        // The first bad file ends the run, so the ones after it are not read.
+        let fail = read_attachments(&[missing, file_in(&dir, "shot.png", PNG)])
+            .expect_err("the first is missing");
+        assert!(fail.to_string().contains("nope.png"), "{fail}");
+    }
+
+    /// A path naming a huge file is refused from its size alone, so this sparse
+    /// file costs nothing to make and nothing to turn away.
+    #[test]
+    fn a_file_over_the_limit_is_refused_before_it_is_read() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("huge.png");
+        let file = fs::File::create(&path).expect("the file is made");
+        file.set_len(servo_agent_core::MAX_ATTACHMENT_BYTES as u64 + 1)
+            .expect("the file is extended");
+
+        let fail = read_attachment(&path).expect_err("one byte over");
+
+        assert!(fail.to_string().contains("32 MiB limit"), "{fail}");
+    }
+
+    #[test]
+    fn a_kind_the_model_is_declared_not_to_take_is_refused_naming_the_model_and_the_key() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let image = read_attachment(&file_in(&dir, "shot.png", PNG)).expect("taken");
+        let pdf = read_attachment(&file_in(&dir, "spec.pdf", PDF)).expect("taken");
+        let text_and_images = servo_agent_core::ReasoningProfile {
+            parts: Some(
+                [servo_agent_core::Part::Text, servo_agent_core::Part::Image]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..Default::default()
+        };
+
+        check_declared_parts(
+            &text_and_images,
+            "openai",
+            "gpt-5",
+            std::slice::from_ref(&image),
+        )
+        .expect("an image is declared");
+        let fail = check_declared_parts(&text_and_images, "openai", "gpt-5", &[image, pdf.clone()])
+            .expect_err("a pdf is not");
+        let said = fail.message();
+        assert!(said.contains("provider `openai` model `gpt-5`"), "{said}");
+        assert!(said.contains("not to accept pdf input"), "{said}");
+        assert!(said.contains("capabilities.parts"), "{said}");
+
+        // Nothing declared takes everything, and nothing attached asks nothing.
+        check_declared_parts(
+            &servo_agent_core::ReasoningProfile::default(),
+            "p",
+            "m",
+            &[pdf],
+        )
+        .expect("undeclared takes every kind");
+        check_declared_parts(&text_and_images, "p", "m", &[]).expect("no file, no question");
+    }
 
     /// A run with no `--bash-verbosity` shows what `tui.bash_verbosity` asked for, and a run
     /// that was given the flag shows that instead. The flag's default is not an
@@ -889,6 +1092,7 @@ mod tests {
                     content: vec![servo_agent_sdk::ContentPart::Text {
                         text: "hello".to_owned(),
                     }],
+                    steered: false,
                 },
             ))
             .expect("publish the index");

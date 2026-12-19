@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0021: Worktrees are a published plugin, placed by the session manager, inheriting the source's trust"
+title: "ADR-0028: Worktrees are a published plugin, placed by the session manager, inheriting the source's trust"
 description: Ship F101 as servo-agent-plugin-worktree, the ninth published crate, with worktree.* settings in place of the reserved session.worktree_root, one host-side creation path behind SessionManager, and a copied trust decision for every worktree Servo creates.
 tags: [spec, adr, plugins, sessions, config]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-18T00:00:00Z" }
 ---
 
-# ADR-0021: Worktrees are a published plugin, placed by the session manager, inheriting the source's trust
+# ADR-0028: Worktrees are a published plugin, placed by the session manager, inheriting the source's trust
 
 **Status**: Proposed
 **Date**: 2026-12-18

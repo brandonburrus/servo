@@ -31,7 +31,7 @@ pub enum SessionStatus {
 pub struct SessionMeta {
     pub id: SessionId,
     /// The directory the session was started in; `session resume` with no id
-    /// picks the newest session with this cwd.
+    /// picks the newest session a person started with this cwd.
     pub cwd: String,
     /// The first line of the first user message, shortened for a listing. Absent
     /// until the session has been given something to do.
@@ -54,6 +54,24 @@ pub struct SessionMeta {
     /// written before child sessions existed, and read as `0`.
     #[serde(default)]
     pub depth: u8,
+    /// Set for a session copied from another one at a finished turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<ForkedFrom>,
     pub status: SessionStatus,
     pub servo_version: String,
+}
+
+/// Where a fork was cut from: the session it copied and the turn it ends on.
+///
+/// The fork holds its own copy of everything before the cut, so this is lineage
+/// to show a person, not a reference a resume follows: a fork whose source is
+/// gone still resumes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForkedFrom {
+    /// The session the fork was copied from.
+    pub session_id: SessionId,
+    /// The turn the fork ends on, counted from 1 in the source's log.
+    pub turn: u32,
+    /// The `seq` of the last record copied from the source.
+    pub seq: u64,
 }

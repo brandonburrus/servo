@@ -260,6 +260,9 @@ pub trait SessionHandle: Send + Sync {
     /// its first turn, and this does not return until that turn is over: what a
     /// plugin asked a child to do is what it usually wants the answer to.
     /// [`ask`](SessionHandle::ask) continues the conversation.
+    ///
+    /// Dropping the returned future interrupts the child turn it started, so a
+    /// plugin that is stopped does not leave the child working for nobody.
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
 
     /// Send one turn and return the text of the child's last reply.
@@ -267,6 +270,15 @@ pub trait SessionHandle: Send + Sync {
     /// Fails with [`Error::Reentrant`](crate::Error::Reentrant) when this handle
     /// names the session the caller is running inside, which includes a handle on
     /// that session kept from before the command started.
+    ///
+    /// On a child's handle, dropping the returned future interrupts the turn it
+    /// started, and only that turn: the child stays usable and the next `ask` runs
+    /// as any other. An `ask` dropped while it is still queued behind a running
+    /// turn never starts, and nothing is committed to the child's log for it.
+    ///
+    /// A top-level session's handle does not do this. Its turns run to their end
+    /// whether or not anyone is still waiting, so dropping the future discards the
+    /// answer and leaves the turn running; stopping it is [`interrupt`](SessionHandle::interrupt).
     async fn ask(&self, task: &str) -> Result<String>;
 
     /// Send one turn and return as soon as it has started.
@@ -276,6 +288,21 @@ pub trait SessionHandle: Send + Sync {
     /// as events; [`wait_idle`](SessionHandle::wait_idle) is how a caller that wants it as
     /// one string waits for it.
     async fn send(&self, input: &str) -> Result<TurnId>;
+
+    /// Deliver input to the turn that is running, or queue it when none can take it.
+    ///
+    /// A steered input joins the running turn: it is committed as a
+    /// `user.message` with `steered` set at the turn's next round boundary, so the
+    /// model reads it on its next request without the turn restarting. Once the
+    /// turn's last reply is decided, or when the session is idle, there is no turn
+    /// to steer and the input is queued as a turn of its own. The answer says which
+    /// happened, because a surface shows the two differently.
+    ///
+    /// The default queues, which is honest for a handle that cannot steer: it
+    /// reports [`Delivery::Queued`] rather than claiming a delivery it did not make.
+    async fn steer(&self, input: &str) -> Result<Delivery> {
+        self.send(input).await.map(Delivery::Queued)
+    }
 
     /// Watch the session's events.
     ///
@@ -326,6 +353,19 @@ pub trait SessionHandle: Send + Sync {
     /// config the session started with. A name that does not resolve leaves the
     /// session on the model it was using.
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
+
+    /// Name the session, replacing what a listing shows for it.
+    ///
+    /// The name is trimmed and cut to the length a title is shown at; an empty
+    /// one, or one with a control character in it, is refused. It is a committed
+    /// `session.renamed`, so it needs no turn to be idle and it survives a
+    /// resume. A session that has not started yet has no log to name: it is
+    /// refused until the first message makes it one.
+    async fn rename(&self, _title: &str) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot be renamed".to_owned(),
+        ))
+    }
 
     /// What the session's context holds: the messages an edit can name, how many
     /// tokens the last request used, the model's limit, and the edits so far.
@@ -434,6 +474,19 @@ pub enum StreamItem {
 
 /// A session's events, from wherever the caller asked to start.
 pub type EventStream = BoxStream<'static, StreamItem>;
+
+/// Where [`SessionHandle::steer`] put an input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    /// Into the running turn, which carries the id named here. It is committed at
+    /// the turn's next round boundary and does not start a turn of its own. A turn
+    /// that ends first (interrupted, failed, or stopped) never reads it, and the
+    /// session then runs it as the next turn instead of losing it.
+    Steered(TurnId),
+    /// As a turn of its own, named here: the session was idle, or the running turn
+    /// had already decided its last reply.
+    Queued(TurnId),
+}
 
 /// How a turn ended, and what it said.
 #[derive(Clone, Debug, PartialEq, Eq)]

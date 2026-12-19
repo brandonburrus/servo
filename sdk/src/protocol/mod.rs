@@ -43,11 +43,11 @@ pub use event::{
 };
 pub use hook::HookPoint;
 pub use message::{
-    ContentPart, FinishReason, Message, ModelDelta, ModelReply, ModelRequest, ReasoningEffort,
-    ToolCall, Usage, WireRequest,
+    ContentPart, FinishReason, Media, Message, ModelDelta, ModelReply, ModelRequest,
+    ReasoningEffort, ToolCall, Usage, WireRequest,
 };
 pub use prompt::PromptEnv;
-pub use session::{SessionMeta, SessionStatus};
+pub use session::{ForkedFrom, SessionMeta, SessionStatus};
 pub use snapshot::{
     ContextEdit, ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord, answered_calls,
 };

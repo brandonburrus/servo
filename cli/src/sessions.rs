@@ -8,9 +8,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use servo_agent_core::{SessionStore, Skipped, Sources, StoreError};
+use servo_agent_core::{ForkRefusal, SessionStore, Skipped, Sources, StoreError};
 use servo_agent_plugin_worktree::git;
-use servo_agent_sdk::{SessionMeta, SessionStatus};
+use servo_agent_sdk::{SessionMeta, SessionStatus, TurnReason};
 
 use crate::args::Fail;
 
@@ -100,21 +100,44 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
         StoreError::InvalidId(_) => "session ids come from `servo session ls`",
         StoreError::InvalidBlob(_) => "a blob is named by the sha256 of its own bytes",
         StoreError::NotInitialized(_) => "start a new session instead of resuming this one",
-        StoreError::NothingToResume(_) => "start one without `--resume`",
+        StoreError::NothingToResume {
+            only_children: true,
+            ..
+        } => {
+            "a child session is never the latest; resume one by its id, which `servo session ls` lists, while the session that started it is still stored"
+        }
+        StoreError::NothingToResume { .. } => "start one without `--resume`",
         StoreError::Ambiguous { .. } => "type more of the id to name one session",
+        StoreError::Fork { refusal, .. } => match refusal {
+            ForkRefusal::NoFinishedTurn => "fork it once a turn has finished",
+            ForkRefusal::NoSuchTurn { .. } => "turns are counted from 1, in the order they ran",
+            ForkRefusal::Unfinished { .. } => {
+                "fork an earlier turn, or resume the session so the turn is settled first"
+            }
+            ForkRefusal::Child => "fork the session that started it",
+            ForkRefusal::Missing { .. } => {
+                "the session lost a file its log cites, so it cannot be copied whole"
+            }
+            ForkRefusal::AbsoluteSpill { .. } => {
+                "this log predates `$SESSION` naming, so it can be resumed but not forked"
+            }
+        },
+        StoreError::Name(_) => "give a name of one line with at least one visible character",
         StoreError::Corrupt { .. } | StoreError::Io { .. } => {
             "check that the session directory is readable"
         }
     }
 }
 
-/// The one line a session that had to be passed over costs.
+/// What a session that had to be passed over costs, without the `warning:` label.
 ///
-/// Both places that can pass one over print the same line: a listing showing what
+/// Bare, like every other warning the manager hands a frontend, because each
+/// frontend draws its own label: one that added it here would show it twice. Both
+/// places that can pass a session over say the same thing: a listing showing what
 /// it left out, and `--resume` continuing an older conversation because the newest
 /// one could not be read.
-pub(crate) fn skipped_line(skipped: &Skipped) -> String {
-    format!("warning: skipped {skipped}")
+pub(crate) fn skipped_message(skipped: &Skipped) -> String {
+    format!("skipped {skipped}")
 }
 
 /// Print the stored sessions, newest first.
@@ -126,7 +149,10 @@ pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
     let filter = (!all).then_some(cwd.as_str());
     let listed = store.list(filter).map_err(fail)?;
     for skipped in &listed.skipped {
-        eprintln!("{}", skipped_line(skipped));
+        eprintln!(
+            "{}",
+            crate::style::stderr(format_args!("warning: {}", skipped_message(skipped)))
+        );
     }
     let rows = rows(&listed.entries);
     if json {
@@ -172,6 +198,69 @@ fn rows(metas: &[SessionMeta]) -> Vec<Row<'_>> {
         .collect()
 }
 
+/// Copy a stored session up to a finished turn into a new one, and say how to
+/// reach it.
+///
+/// The new id goes to stdout with the command that resumes it, because the fork
+/// is what this command produces: a script that forks reads the id from where it
+/// reads any answer.
+pub(crate) fn fork(id: &str, at: Option<u32>) -> Result<u8, Fail> {
+    let (store, _) = store()?;
+    let source = store.resolve(id).map_err(fail)?;
+    let forked = store.fork(&source, at).map_err(fail)?;
+    println!(
+        "{}",
+        crate::style::stdout(format_args!(
+            "Forked `{source}` at turn {}{} into `{}`.",
+            forked.from.turn,
+            ended(forked.reason),
+            forked.id
+        ))
+    );
+    println!(
+        "{}",
+        crate::style::stdout(format_args!(
+            "Resume with: `servo session resume {}`",
+            forked.id
+        ))
+    );
+    Ok(0)
+}
+
+/// `servo session rename <id> <name>`: put a name on a stored session.
+///
+/// The session is opened under its lock, so one another process is running is
+/// refused with the usual in-use error; `/rename` is how a running one is named.
+pub(crate) fn rename(id: &str, name: &str) -> Result<u8, Fail> {
+    let (store, _) = store()?;
+    let session = store.resolve(id).map_err(fail)?;
+    let title = store.rename(&session, name).map_err(fail)?;
+    println!(
+        "{}",
+        crate::style::stdout(format_args!("Renamed `{session}` to `{title}`."))
+    );
+    Ok(0)
+}
+
+/// How a turn that did not simply complete ended, for the line that names it.
+fn ended(reason: TurnReason) -> &'static str {
+    match reason {
+        TurnReason::Completed => "",
+        TurnReason::Interrupted => " (interrupted)",
+        TurnReason::Error => " (ended in an error)",
+        TurnReason::Stopped => " (stopped by a plugin)",
+    }
+}
+
+/// What a listing says about a fork, after its title.
+///
+/// A fork starts with its source's first message, so without this the two rows
+/// would read the same. Where it came from is `forked_from` in `--json`, not a
+/// row's width.
+pub(crate) fn lineage(meta: &SessionMeta) -> Option<String> {
+    meta.forked_from.as_ref().map(|_| "(forked)".to_owned())
+}
+
 /// The listing as a table, header included: an empty one still says what the
 /// columns are.
 ///
@@ -197,7 +286,12 @@ fn table(rows: &[Row<'_>], all: bool) -> String {
                 row.push(meta.cwd.clone());
             }
             row.push(branch.clone().unwrap_or_else(|| "-".to_owned()));
-            row.push(meta.title.clone().unwrap_or_default());
+            let title = meta.title.clone().unwrap_or_default();
+            row.push(match lineage(meta) {
+                Some(lineage) if title.is_empty() => lineage,
+                Some(lineage) => format!("{title} {lineage}"),
+                None => title,
+            });
             row.push(meta.id.to_string());
             row
         })
@@ -237,6 +331,7 @@ mod tests {
             api: "chat_completions".to_owned(),
             parent_id: None,
             depth: 0,
+            forked_from: None,
             status: SessionStatus::Idle,
             servo_version: "0.1.0".to_owned(),
         }
@@ -255,10 +350,38 @@ mod tests {
             },
         };
 
-        let line = skipped_line(&skipped);
-        assert!(line.starts_with("warning: skipped "), "{line}");
+        let line = skipped_message(&skipped);
+        assert!(line.starts_with("skipped "), "{line}");
+        assert!(
+            !line.contains("warning:"),
+            "the frontend adds the label: {line}"
+        );
         assert!(line.contains(skipped.id.as_str()), "{line}");
         assert!(line.contains("expected value at line 1"), "{line}");
+    }
+
+    /// A directory holding only children is not an empty one, and the person is
+    /// told where they went; an empty one keeps the advice to start a session.
+    /// A child resumes by id only while the session that started it is stored, so
+    /// the hint does not promise the id works once that session is deleted.
+    #[test]
+    fn a_resume_with_only_children_is_pointed_at_their_ids() {
+        let only_children = StoreError::NothingToResume {
+            cwd: "/work".to_owned(),
+            only_children: true,
+        };
+        let hint = hint(&only_children);
+        assert_eq!(
+            hint,
+            "a child session is never the latest; resume one by its id, which \
+             `servo session ls` lists, while the session that started it is still stored"
+        );
+
+        let empty = StoreError::NothingToResume {
+            cwd: "/work".to_owned(),
+            only_children: false,
+        };
+        assert_eq!(super::hint(&empty), "start one without `--resume`");
     }
 
     #[test]
@@ -355,6 +478,90 @@ mod tests {
         let listed = rows(&metas);
         assert_eq!(listed[0].branch.as_deref(), Some("feature"));
         assert_eq!(listed[1].branch, None);
+    }
+
+    #[test]
+    fn a_fork_is_listed_as_forked() {
+        let source = meta(
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            Some("write the store"),
+            "2026-01-02T03:04:05.000Z",
+        );
+        let mut fork = meta(
+            "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            Some("write the store"),
+            "2026-01-01T00:00:00.000Z",
+        );
+        fork.forked_from = Some(servo_agent_sdk::ForkedFrom {
+            session_id: source.id.clone(),
+            turn: 2,
+            seq: 40,
+        });
+        let mut untitled = fork.clone();
+        untitled.id = SessionId::from("c");
+        untitled.title = None;
+        let metas = [source, fork, untitled];
+        assert_eq!(
+            table(&rows(&metas), false),
+            "LAST-ACTIVITY     STATUS  BRANCH  TITLE                     ID\n\
+             2026-01-02 03:04  idle    -       write the store           01ARZ3NDEKTSV4RRFFQ69G5FAV\n\
+             2026-01-01 00:00  idle    -       write the store (forked)  01ARZ3NDEKTSV4RRFFQ69G5FAW\n\
+             2026-01-01 00:00  idle    -       (forked)                  c\n"
+        );
+    }
+
+    #[test]
+    fn a_turn_that_did_not_complete_is_named_in_the_fork_line() {
+        assert_eq!(ended(TurnReason::Completed), "");
+        assert_eq!(ended(TurnReason::Interrupted), " (interrupted)");
+        assert_eq!(ended(TurnReason::Error), " (ended in an error)");
+        assert_eq!(ended(TurnReason::Stopped), " (stopped by a plugin)");
+    }
+
+    #[test]
+    fn every_fork_refusal_has_a_hint() {
+        use servo_agent_core::ForkRefusal;
+        for refusal in [
+            ForkRefusal::NoFinishedTurn,
+            ForkRefusal::NoSuchTurn { asked: 3, turns: 2 },
+            ForkRefusal::Unfinished { turn: 2 },
+            ForkRefusal::Child,
+            ForkRefusal::Missing {
+                path: PathBuf::from("/s/blobs/x"),
+            },
+            ForkRefusal::AbsoluteSpill {
+                path: PathBuf::from("/s/outputs/call_1.txt"),
+            },
+        ] {
+            let error = StoreError::Fork {
+                source: SessionId::from("01S"),
+                refusal,
+            };
+            let fail = fail(error);
+            let problem = fail.to_string();
+            assert!(problem.starts_with("cannot fork 01S: "), "{problem}");
+            assert!(
+                fail.message().len() > problem.len() + 3,
+                "{}",
+                fail.message()
+            );
+        }
+    }
+
+    #[test]
+    fn every_name_refusal_has_a_hint() {
+        for refusal in [
+            servo_agent_core::NameRefusal::Empty,
+            servo_agent_core::NameRefusal::Control,
+        ] {
+            let fail = fail(StoreError::Name(refusal));
+            assert_eq!(fail.to_string(), refusal.to_string());
+            assert!(
+                fail.message().len() > fail.to_string().len() + 3,
+                "{}",
+                fail.message()
+            );
+        }
     }
 
     #[test]

@@ -1,0 +1,38 @@
+# A resume says out loud when the provider's prompt cache starts cold, and only
+# then: the same prompt resumes silently, a prompt that is not the one the last
+# request sent is reported once, and an endpoint declared `none` is never told
+# about a cache it does not have. Turning a plugin off is the change that makes
+# the prompt differ, the way a new day or a config edit would.
+reply:
+  - text: "first"
+  - text: "same prompt"
+  - text: "plugin off"
+  - text: "no cache to lose"
+actions:
+  - run: ["run", "--json", "first"]
+  - run: ["run", "-r", "--json", "again"]
+  - run: ["plugin", "disable", "context"]
+  - run: ["run", "-r", "--json", "after the plugin is off"]
+  - run: ["run", "-r", "--json", "on an endpoint with no cache"]
+    write:
+      .servo/config.json: |
+        { "providers": { "mock": { "caching": { "mode": "none" } } } }
+expect:
+  requests: 4
+  processes:
+    - exit: 0
+      stdout_contains: ["first"]
+      stdout_absent: ["prompt_cache"]
+    - exit: 0
+      stdout_contains: ["session.resumed", "same prompt"]
+      stdout_absent: ["prompt_cache"]
+    - exit: 0
+    - exit: 0
+      stdout_contains:
+        - '"code":"prompt_cache"'
+        - the system prompt differs from the one the last request sent
+        - invalidated in full
+        - plugin off
+    - exit: 0
+      stdout_contains: ["session.resumed", "no cache to lose"]
+      stdout_absent: ["prompt_cache"]

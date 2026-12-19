@@ -1,0 +1,36 @@
+# What the transcript already shows is not attached again: a resumed session that
+# touches the same directory gets no second copy of the nested context file, and
+# the file is still in the history the model is sent.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "cat sub/x.rs"
+          description: "Read the file"
+  - assert:
+      last_tool_result: "(?s)<context_files>.*SUB-MARKER"
+    text: "first done"
+  - assert:
+      body: "SUB-MARKER"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "cd sub && cat x.rs"
+          description: "Read it after a resume"
+  - assert:
+      last_tool_result: "(?s)\\Aexit=0[^<]*\\z"
+    text: "second done"
+actions:
+  - run: ["run", "--bash-verbosity", "output", "read the file"]
+    write:
+      AGENTS.md: "ROOT-MARKER use tabs\n"
+      sub/AGENTS.md: "SUB-MARKER sub rules\n"
+      sub/x.rs: "fn main() {}\n"
+  - run: ["run", "--resume", "read it again"]
+expect:
+  requests: 4
+  processes:
+    - exit: 0
+      stdout_contains: ["first done"]
+    - exit: 0
+      stdout_contains: ["second done"]

@@ -1,0 +1,85 @@
+# The same kill through two levels: the parent delegates, the child delegates, and
+# the grandchild is the one running the command that never ends. The resume of the
+# parent walks all the way down: it stops the grandchild's command, names it in the
+# parent's log against the grandchild, closes the child's log and the grandchild's,
+# and tells the call that was waiting about the session it waited on, which is the
+# child, not the grandchild.
+reply:
+  - assert:
+      messages: 2
+      tools: true
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "delegate go deeper"
+          description: "Ask a child session"
+  # The child's first turn: it delegates in turn.
+  - assert:
+      tools: true
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "delegate keep writing"
+          description: "Ask a grandchild session"
+  # The grandchild's first turn: a command that never ends on its own.
+  - assert:
+      tools: true
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "while :; do echo beat >> beats.txt; sleep 0.1; done"
+          description: "Keep writing"
+  # The parent, resumed.
+  - assert:
+      last_tool_result: "(?s)waiting on session \\S+\\. Its work was still running at the resume and was stopped"
+    text: "the parent carried on"
+actions:
+  - bin: servo-fixture
+    run: ["run", "--json", "delegate the work"]
+    wait_ms: 20000
+    signals:
+      - after: request
+        requests: 3
+        after_ms: 800
+        signal: kill
+  - bin: servo-fixture
+    run: ["run", "-r", "--json", "carry on"]
+    wait_ms: 20000
+  - bin: servo-fixture
+    run: ["session", "ls", "--json", "--all"]
+expect:
+  requests: 4
+  quiet: beats.txt
+  processes:
+    - exit: 137
+      stdout_contains:
+        - '"type":"child.spawned"'
+    - exit: 0
+      stdout_contains:
+        - '"type":"command.reaped"'
+        # The group is named against the grandchild that left it, in the parent's
+        # log, though the child sits between them.
+        - '"session_id":"{grandchild}"'
+        # The call was waiting on the child, so the result names the child, and
+        # says what became of the work below it.
+        - "waiting on session {child}. Its work was still running at the resume and was stopped"
+        - "the parent carried on"
+      stderr_contains:
+        - "a command left by session {grandchild} was still running (pid "
+        - "and was stopped"
+      # The child left no group of its own, and the middle level does not repeat
+      # the grandchild's.
+      stderr_absent:
+        - "a command left by session {child} "
+    # Both levels below the parent were closed, so neither lists as active.
+    - exit: 0
+      stdout_contains:
+        - '"depth":1,"status":"interrupted"'
+        - '"depth":2,"status":"interrupted"'
+  events:
+    - type: session.created
+    - type: command.invoked
+    - type: session.resumed
+    - type: command.reaped
+    - type: turn.finished
+      reason: completed

@@ -1,0 +1,360 @@
+---
+type: Technical Spec
+title: MCP client
+description: "The mcp plugin: server configuration and scopes, the mcp-<server> commands, stdio, Streamable HTTP, and legacy SSE connections, OAuth, and the servo mcp and /mcp surfaces."
+tags: [spec, tech, plugins, mcp]
+status: draft
+generated: { by: "claude-code/1.0", at: "2026-12-17T00:00:00Z" }
+---
+
+# MCP client
+
+**Status**: Draft for review · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F50`) · **Decisions**: [ADR-0001](../adr/0001-single-bash-tool-progressive-disclosure.md), [ADR-0025](../adr/0025-mcp-client.md), [ADR-0026](../adr/0026-publish-the-mcp-plugin.md)
+
+The `mcp` plugin (`servo-agent-plugin-mcp`) connects Servo to Model Context
+Protocol servers. Each configured server becomes one command, `mcp-<server>`,
+and its tools are subcommands, so the command index grows by one line per
+server rather than one tool definition per capability
+([ADR-0001](../adr/0001-single-bash-tool-progressive-disclosure.md)). The model
+never sees an MCP tool schema until it asks for one.
+
+The plugin speaks MCP through `rmcp`, the official Rust SDK, and negotiates any
+protocol revision from `2024-11-05` through `2026-07-28`. Servers run on the
+host, outside the executor and its sandbox; the trust boundary is the
+configuration that names them ([ADR-0025](../adr/0025-mcp-client.md)).
+
+## Configuration
+
+Servers live under the top-level `mcp` plugin entry, keyed by server name:
+
+```jsonc
+{
+  "mcp": {
+    "servers": {
+      // stdio: Servo starts the program and speaks MCP on its stdin and stdout.
+      "github": {
+        "command": "github-mcp-server",
+        "args": ["stdio"],
+        "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": { "secret": "github-pat" } },
+        "description": "GitHub issues, pull requests, and code search."
+      },
+      // Streamable HTTP, with OAuth when the server asks for it.
+      "linear": { "type": "http", "url": "https://mcp.linear.app/mcp" },
+      // Legacy HTTP+SSE (protocol 2024-11-05), with a static header.
+      "legacy": {
+        "type": "sse",
+        "url": "https://example.com/sse",
+        "headers": { "X-Api-Key": { "secret": "legacy-key" } }
+      }
+    }
+  }
+}
+```
+
+| Key | Type | Applies to | Meaning |
+|---|---|---|---|
+| `type` | `"stdio"` \| `"http"` \| `"sse"` | all | Transport. Optional; `stdio` when absent. `http` is Streamable HTTP; `sse` is the legacy HTTP+SSE transport. |
+| `command` | string | stdio, required | Program to start, resolved on Servo's `PATH`. |
+| `args` | array of strings | stdio | Arguments, passed unchanged. Default `[]`. |
+| `env` | object of string → value | stdio | Variables added to the server's environment. |
+| `url` | string | http, sse, required | `http` or `https` URL of the MCP endpoint (`http`) or the SSE stream (`sse`). |
+| `headers` | object of string → value | http, sse | Headers sent with every request. `Accept`, `Content-Type`, `Mcp-Session-Id`, `Mcp-Protocol-Version`, and `Last-Event-Id` are refused. |
+| `oauth` | object | http, sse | Optional pre-registered OAuth client: `client_id` (string), `client_secret` (a secret reference only), `scopes` (array of strings), `callback_port` (integer 1024-65535). |
+| `description` | string | all | The command's index summary, sixty words at most. Default: `Call tools on the <name> MCP server; run mcp-<name> to list them.` |
+
+A **value** in `env` or `headers` is either a plain string or a secret reference
+`{ "secret": "<name>" }`, resolved from the secret store when the server
+connects. Secret values never live in config, and a resolved value is redacted
+from model-visible text like any other secret the process has read. A reference
+to a missing secret fails that server's connection with a hint naming
+`servo secret set <name>`; with the `secrets` plugin disabled, every reference
+fails the same way. `oauth.client_secret` accepts only a reference.
+
+**Names.** A server name matches `^[a-z][a-z0-9]*(-[a-z0-9]+)*$` and is at most
+28 characters, so `mcp-<name>` is a valid command name of at most 32.
+
+**Validation.** Unknown keys, a key that does not apply to the server's `type`,
+a missing required key, a URL that is not `http` or `https`, and a refused header
+are config errors in the standard `error:`/`hint:` shape, naming the file and the
+key path. Each layer's `mcp` block is checked on its own, before precedence is
+applied.
+
+### Scopes and precedence
+
+A server is defined in **user** config or in **project** config:
+
+- **User:** `SERVO_CONFIG`, else `$SERVO_HOME/config.json`, else
+  `~/.servo/config.json`.
+- **Project:** the `.servo.json` files from the project root to the working
+  directory. Project `mcp` entries are plugin entries, so they need a project
+  trust grant (`F37`, [ADR-0017](../adr/0017-project-trust-store.md)) exactly as
+  every other plugin entry does: headless surfaces and the CLI refuse with the
+  `servo trust grant` hint, and the TUI asks. A project the person declines
+  contributes no servers.
+
+When the same name is defined in more than one file, the **nearest** definition
+wins whole: a project file nearer the working directory beats a farther one, and
+any project file beats user config. Definitions are never merged field by field.
+Every losing definition is reported as `shadowed` with the file that won, by
+`servo mcp ls` and `/mcp ls`.
+
+A `-c` override on the command line is the nearest layer of all, in user scope with
+the source `-c`: it wins whole for a name it defines, so it must give a complete
+server entry rather than one field of an existing one.
+
+The plugin reads each layer through `PluginConfig::layers()` rather than the
+merged settings, because core merges objects key by key and a merge would build a
+server neither file wrote.
+
+## The `mcp-<server>` command
+
+Each effective server registers one hosted command. Its index line is the
+server's `description`.
+
+```text
+mcp-<server>                              list the server's tools
+mcp-<server> --help                       the same list, with usage
+mcp-<server> <tool> --help                the tool's description and input schema
+mcp-<server> <tool>                       call with no arguments ({})
+mcp-<server> <tool> --json '<object>'     call with a JSON object
+mcp-<server> <tool> --json -              call with a JSON object read from stdin
+mcp-<server> <tool> --<property> <value>  call with top-level scalar properties
+```
+
+**Listing.** One line per tool, sorted by name: the tool name, two spaces, and the
+first line of its description cut to 100 characters. Above the list, one line
+names the server, its transport, and the tool count, and a usage block follows
+`--help`. The listing needs a live connection; `--help` is answered by the
+plugin through `Command::help` rather than the static `CommandSpec::help`.
+
+**Tool help.** The tool's title (when set), its full description, the generated
+property flags with their types and which are required, and the input JSON Schema
+pretty-printed.
+
+**Arguments.**
+
+- `--json` takes a JSON object; anything else is a usage error. `--json -` reads
+  the object from stdin and is a usage error when nothing was piped.
+- `--<property> <value>` and `--<property>=<value>` set a top-level property whose
+  schema type is `string`, `integer`, `number`, or `boolean`, or an `enum` of
+  those. Values are converted by type: strings verbatim, integers and numbers
+  parsed, booleans `true` or `false`. A property whose schema allows several of
+  those types takes the first that parses, in that order from the most specific.
+  Other properties (objects, arrays, untyped) are reachable only through `--json`.
+- `--json` and property flags cannot be combined. A repeated flag, an unknown
+  property, or a value that does not convert is a usage error that lists the
+  accepted flags.
+- Arguments are not validated against the schema beyond these conversions; the
+  server validates them.
+
+**Output.** Content blocks print in order:
+
+| Block | Printed as |
+|---|---|
+| `text` | The text, unchanged. |
+| embedded text resource | Its text, unchanged. |
+| `image`, `audio`, embedded blob resource | One compact JSON line with the block's fields, the base64 payload replaced by `"<N bytes elided>"`. A binary payload is no use through a shell and would spend the context. |
+| `resource_link` | One compact JSON line with the block's fields. |
+
+`structuredContent` prints as pretty JSON, but only when no `text` block was
+printed: servers are asked to mirror structured results as text, and printing
+both would spend the context twice.
+
+**Exit codes.**
+
+| Code | When |
+|---|---|
+| `0` | The call returned a result without `isError`. |
+| `1` | The result set `isError` (its content goes to stderr), the server returned a JSON-RPC error, the server could not be reached or started, or it needs authorization. The message names the server and tool; a failed start includes the last lines the server wrote to stderr. |
+| `2` | Usage: an unknown tool (with a hint to run `mcp-<server>`), a bad flag, or invalid JSON. |
+
+A server that needs authorization fails with:
+
+```text
+error: mcp server `<name>` needs authorization
+hint: run `servo mcp login <name>` in a terminal, or `/mcp login <name>`
+```
+
+The model cannot run either: login is interactive.
+
+## Connections
+
+The plugin keeps one connection per effective server for a session. A child session
+registers its own plugin set, so it starts its own servers rather than sharing the
+parent's ([ADR-0005](../adr/0005-process-per-session.md)).
+
+- **Start.** The `SessionStart` hook starts every effective server in the
+  background and returns at once. A command whose server is not yet connected
+  waits for it. A connection that does not finish its handshake within 30
+  seconds fails. Commands registered after a `/reload` connect on first use.
+- **Negotiation.** The client first tries `server/discover` (protocol
+  `2026-07-28`) and falls back to `initialize` (`2025-11-25` down to
+  `2024-11-05`), as rmcp's `ClientLifecycleMode::Auto` does.
+- **stdio.** The program runs with Servo's environment plus `env`, in the
+  session's working directory, in its own process group, with stdin and stdout
+  carrying MCP. Its stderr is read line by line, and the last 20 lines are kept to
+  explain a failed start or a connection that closed during a request. A program that
+  cannot be started, or that exits during the handshake, is not retried.
+- **Streamable HTTP.** Requests go through the workspace HTTP client (rustls with
+  compiled-in roots), with `headers` and, when logged in, a bearer token. An
+  expired MCP session is re-initialized. Only same-origin 307 and 308 redirects are
+  followed, at most 10, so headers never leave the server's origin. A JSON reply or
+  one SSE event over 16 MiB fails the request.
+- **Legacy SSE.** The client opens the SSE stream at `url`, waits up to 15 seconds
+  for the `endpoint` event, and posts JSON-RPC messages to that endpoint; replies
+  arrive on the stream. An endpoint on a different origin than `url` is refused as a
+  failure retrying will not fix, so a server cannot redirect the client's headers
+  elsewhere. No redirects are followed. The bearer token is asked for on every
+  request, so a login that expires during a long session is refreshed.
+- **Reconnect.** A connection that is found closed before a request (the process
+  exited or the stream ended while idle) is dropped and made again. A start that
+  fails in a way worth retrying (a remote server that is not answering yet) is tried
+  again up to three times, after 0.5, 1, and 2 seconds, then fails the request; the
+  next request starts a fresh cycle, so a server that recovers is picked up without a
+  reload. A request that is in flight when the connection closes is not repeated,
+  because a tool call may already have taken effect: it exits 1 and says to run the
+  command again.
+- **Tool list.** Fetched once per connection (every page, up to 64) and refreshed
+  when the server sends `notifications/tools/list_changed`.
+- **Stop.** When the session ends, its connections close together within about
+  four seconds: a stdio server's stdin is closed, its process group gets `SIGTERM`
+  after 3 seconds, and what is still running is killed when the connection drops.
+- **Reload.** `/reload` registers the plugin again, which builds fresh connections
+  and stops the old ones; each server starts again the first time a command needs it.
+  A plugin keeps no process-global state, so nothing carries over.
+
+## OAuth
+
+Remote servers (`http`, `sse`) that answer `401` need a login. Servo implements
+the MCP authorization flow through rmcp's `AuthorizationManager`:
+
+1. **Discovery:** an unauthenticated GET of the server URL for its `WWW-Authenticate`
+   challenge, then protected-resource metadata (from the challenge or the well-known
+   URL), then authorization-server metadata or OpenID configuration. A server that
+   answers the GET with neither a challenge nor well-known documents cannot be logged
+   in to.
+2. **Client identity:** the configured `oauth.client_id` (with `oauth.client_secret`
+   read from the secret store when set), else dynamic client registration. Client ID
+   metadata documents are not used, because Servo hosts no document to point at.
+   Each login registers a new client.
+3. **Authorization:** PKCE (`S256`) with the `resource` parameter. Servo listens on
+   `127.0.0.1` (port `oauth.callback_port`, or an ephemeral one) at `/callback`,
+   opens the system browser (`open` on macOS, `xdg-open` elsewhere), and always
+   prints the URL too. It waits up to five minutes and exchanges the code. A request
+   to the callback with a wrong or missing `state` gets a 400 and the wait goes on,
+   because any local process can reach the port; a provider `error` with the right
+   `state` ends the login.
+4. **Storage:** the credentials (client id, tokens, scopes, issuer, and the server
+   URL they belong to) are one JSON value in the secret store under
+   `mcp/<server>`. A credential whose URL no longer matches the server's `url`, or
+   whose client id differs from a pinned `oauth.client_id`, is ignored, so a
+   re-pointed server asks for a new login. A client secret is read from its own
+   secret each time and is never written into `mcp/<server>`.
+5. **Use:** a connection loads the credential and sends the access token,
+   refreshing it within 30 seconds of expiry and once on a `401`; a refreshed
+   token is written back. A refresh the server rejects leaves the server in
+   `needs login`.
+
+`servo mcp login <name>` and `/mcp login <name>` run the flow. `servo mcp rm`
+deletes `mcp/<name>` when no remaining file defines the name.
+
+## Surfaces
+
+`servo mcp` and `/mcp` are one delivery ([surfaces](surfaces.md#command-structure)).
+
+```text
+servo mcp [ls] [--json]
+servo mcp tools <name> [--json]
+servo mcp add <name> [--scope user|project] [--description TEXT]
+              [--env KEY=VALUE]... [--env-secret KEY=SECRET] ... -- <command> [args...]
+servo mcp add <name> --type http|sse --url URL [--scope user|project] [--description TEXT]
+              [--header NAME=VALUE]... [--header-secret NAME=SECRET]...
+              [--oauth-client-id ID] [--oauth-client-secret SECRET]
+              [--oauth-scope SCOPE]... [--oauth-callback-port PORT]
+servo mcp rm <name> [--scope user|project]
+servo mcp login <name>
+```
+
+- **`ls`** (default; alias `list`) connects to every effective server in parallel
+  with a 10-second limit and prints `NAME`, `TYPE`, `SCOPE`, `STATUS`, `TOOLS`,
+  and `SOURCE`. Status is `ready`, `failed: <reason>`, `needs login`, or
+  `shadowed by <file>`. A project that is not trusted contributes no rows, and a
+  line on stderr names it with the `servo trust grant` hint. `--json` prints an array of
+  `{name, type, scope, source, status, error?, tools?, shadowed_by?}` with
+  `status` one of `ready`, `failed`, `needs_login`, `shadowed`.
+- **`tools <name>`** lists the server's tools as `mcp-<name>` does; `--json`
+  prints `[{name, title?, description?, input_schema}]`.
+- **`add`** writes `mcp.servers.<name>` with a JSONC-preserving edit. `--type`
+  defaults to `stdio`, or `http` when `--url` is given. `--env-secret`,
+  `--header-secret`, and `--oauth-client-secret` name a stored secret; no flag
+  takes a secret value. `--scope` defaults to `user`. `--scope project` writes the
+  trusted project root's `.servo.json`, creating it if absent, and is refused in
+  an untrusted project with the `servo trust grant` hint. A name already defined
+  at that scope, in any file of it, is refused with a hint to `rm` it first. The
+  entry is validated before anything is written.
+- **`rm`** (aliases `remove`, `delete`) removes the entry from the given scope
+  (default `user`); in project scope, from the nearest project file that defines
+  it. A name the scope does not define is refused, naming where it is defined.
+- **`login`** runs the OAuth flow for an `http` or `sse` server; it is refused for
+  a stdio server.
+- Errors use the standard `error:`/`hint:` pair. A usage, validation, or config
+  error exits 2. A server that fails during `ls` is reported in its row, not as an
+  exit status; `tools <name>` and `login <name>` have no row, so a server failure
+  there exits 1.
+
+`/mcp [ls|tools <name>|add …|rm <name>|login <name>]` takes the same arguments.
+`/mcp ls` reports the session's live connections and starts any that have not
+started, so a server that will not start is reported where it is listed. `add`
+and `rm` say the change applies after `/reload`, and a name added or removed
+since the session started cannot be changed again until then, because `/mcp` reads
+the definitions the session registered with.
+
+**Agent access.** Under `SERVO_BASH`, `servo mcp add`, `rm`, and `login` (and
+their help) are refused with exit 2 and omitted from help: adding a server is
+host code execution outside the sandbox, and login is interactive. `servo mcp ls`
+and `tools` stay available.
+
+## Containment
+
+Servers run outside the executor ([ADR-0025](../adr/0025-mcp-client.md)): a
+stdio server can do anything its user can, and remote traffic leaves from the
+host rather than through the egress broker, so `sandbox.network` does not
+apply to it. A stdio server also inherits Servo's environment, as any program a
+person starts from a shell does. The boundary is configuration:
+
+- User config is the user's own.
+- Project config needs a trust grant, and granting trust to a project that
+  defines MCP servers grants their programs host execution.
+- The `macos` executor write-protects every `.servo.json` under the working
+  directory and from the project root down to it, so a sandboxed command cannot
+  ordinarily plant a server in a trusted project and have it run unsandboxed after
+  the next reload. The protection has a known limit: Seatbelt checks the path being
+  created, so a command that builds a directory tree outside the workspace and
+  renames it in can place a `.servo.json` inside it. The `.git` protections share
+  the limit. Treat the write protection as defense in depth, not as the boundary.
+
+## SDK seams
+
+The plugin uses four additive `servo-agent-sdk` contributions, documented in
+the [plugin system](plugin-system.md):
+
+- `Command::help`, for help computed when asked.
+- `PluginConfig::layers()` (with `ConfigScope` and `SettingsLayer`), each file's
+  own settings with its scope and path.
+- `Registry::secrets()` (a `SecretsHandle`), the build's secret store, readable once
+  registration is over.
+- `SessionManager::edit_plugin_setting` (with `SettingEdit`), so `/mcp add` and
+  `/mcp rm` write config through the host's JSONC writer, which core also exposes as
+  `servo_agent_core::edit_plugin_setting` for the CLI.
+
+## Testing
+
+- Unit tests cover config parsing and precedence, argument conversion, output
+  rendering, the legacy SSE transport, and the OAuth credential store.
+- Integration tests in the plugin drive real connections against fixture servers:
+  a stdio server binary and in-process Streamable HTTP, legacy SSE, and OAuth
+  authorization servers on loopback.
+- End-to-end tests run the real `servo` binary: a scripted model calls
+  `mcp-<server>` against the stdio fixture, and `servo mcp add`, `ls`, `tools`,
+  and `rm` round-trip config.

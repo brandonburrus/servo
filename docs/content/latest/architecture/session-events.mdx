@@ -61,13 +61,14 @@ The default view maps each event to at most one message:
 |---|---|
 | `session.created`, latest `session.reloaded`, latest `session.resumed` | The system message, pointing at the stored system prompt blob. |
 | `reasoning.changed` | No message. It updates the session's stored reasoning-effort override; an absent `reasoning_effort` clears it. |
-| `user.message` | A user message with its content parts. |
+| `user.message` | A user message with its content parts. A message steered into a running turn is the same message at the position it was committed. |
 | `model.response` | An assistant message with text, reasoning when present, and any tool calls. |
 | `tool.finished`, `tool.vetoed` | A tool result keyed by call ID. A vetoed call reads `denied by <plugin>: <reason>`. |
 | `approval.requested`, `approval.resolved` | No message. These record a request to rerun a refused command; the call's result tells the model what happened. |
 | `command.invoked`, `command.finished` | No message. These record plugin command invocations inside the session. |
 | `turn.started`, `model.request`, `model.retry`, `model.error`, `turn.finished` | No message. These record the mechanics of a turn. |
 | `model.changed` | No message. It records a model switch. |
+| `session.renamed` | No message. It records a name a person gave the session; the latest one is its title. |
 
 The sequence is ordered by `seq`. Tool results match the assistant's call IDs.
 Providers reject an assistant message whose tool call has no matching result,
@@ -92,7 +93,8 @@ A normal turn follows a fixed event sequence:
 2. `model.request` records the exact request recipe. It contains the provider
    and API names, encoder version, wire model ID, `message_ids` the transcript
    held, tool list reference, params, post-hook `reasoning_effort` when one is
-   asked for, prompt hash, and the encoded body's SHA-256 and length.
+   asked for, whether the request was marked for the provider's prompt cache,
+   prompt hash, and the encoded body's SHA-256 and length.
 3. The model streams `model.delta` events (while redaction is active, text and
    reasoning stream as safe redacted prefixes; tool-call id and name metadata
    is streamed as it arrives while argument fragments are buffered and emitted
@@ -112,6 +114,12 @@ A normal turn follows a fixed event sequence:
    `error`, or `stopped`.
 
 </Steps>
+
+A frontend can steer input into a turn that is running with
+`SessionHandle::steer`. Between rounds, after the results of the reply's calls,
+the loop commits it as a `user.message` with `steered: true` inside the same turn,
+and the next `model.request` carries it. The turn does not start over, and a
+resume rebuilds the same conversation from the log.
 
 Command invocations within the loop record `command.invoked` and
 `command.finished` with their own invocation IDs. They describe calls into
@@ -205,8 +213,10 @@ does not declare is cleared with a following `reasoning.changed` that has no
 remembered level with `reasoning.changed` when it differs from the stored
 override. A `/reload` whose model no longer declares the override clears it on
 its own `session.reloaded` record. `command.reaped` records each process
-group a resume stopped or could not confirm stopped. Together these records
-make a resumed session a continuous log rather than a new file.
+group a resume stopped or could not confirm stopped. When the group belonged to
+a session the resumed one started, at any depth, the record also carries that
+session's `session_id`; a group the session left itself has none. Together these
+records make a resumed session a continuous log rather than a new file.
 
 ## Child sessions
 
@@ -217,8 +227,24 @@ session directory with its own log, working directory, and depth in the tree.
 cache does not erase the relationship.
 
 Because a child records ordinary events, every surface and inspector reads it
-the same way as any other session. The parent does not receive the child's
-events as a merged transcript.
+the same way as any other session, and it is listed and resumed by its ID like
+one, while the session that started it is still stored: a resume reads the
+child's task spec back from the logs of the sessions above it. The one place it
+differs is a resume with no ID, which takes the latest session a person started
+and never a child. The parent does not receive the child's events as a merged
+transcript.
+
+A process killed while a parent waits on a child can leave the child's own
+commands running and its turn unfinished. Resuming the parent settles the
+child: Servo stops what the child left running, then closes its open turn with
+`turn.finished` (`interrupted`), so `servo session ls` shows the child as
+`interrupted` rather than `active`. The same holds for every session below the
+child. The resumed session's log gets one `command.reaped` for each group those
+sessions left, naming the session in `session_id`, and each child's own log
+records its own groups without one. The result of the call that was waiting on
+the child says whether the child's work was stopped, could not be confirmed
+stopped, or only had its turn closed. A child that another process has open is
+left to that process, and Servo says so.
 
 ## Common assumptions
 
