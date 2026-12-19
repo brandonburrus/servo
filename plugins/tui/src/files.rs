@@ -69,12 +69,13 @@ pub(crate) struct Index {
 impl Index {
     /// An index of `paths`, each with whether it is a directory.
     ///
-    /// A path that cannot be written as a mention is left out: one with a quote or
-    /// a line break in its name has no spelling a line could carry back.
+    /// A path that cannot be written as a mention is left out: one with a quote, an
+    /// angle bracket or a line break in its name has no spelling a line could carry
+    /// back.
     pub(crate) fn new(paths: impl IntoIterator<Item = (String, bool)>) -> Self {
         let mut entries: Vec<Entry> = paths
             .into_iter()
-            .filter(|(path, _)| !path.is_empty() && !path.contains(['"', '\n']))
+            .filter(|(path, _)| !path.is_empty() && !path.contains(['"', '<', '>', '\n', '\r']))
             .map(|(path, dir)| {
                 let path = match dir && !path.ends_with('/') {
                     true => format!("{path}/"),
@@ -326,6 +327,8 @@ mod tests {
             [
                 ("odd\"name", false),
                 ("two\nlines", false),
+                ("angle<name", false),
+                ("angle>name", false),
                 ("dir", true),
                 ("dir", true),
             ]

@@ -55,7 +55,7 @@ behavior is `spec/tech/surfaces.md`, and the user-facing pages are
   (5 s) old. `ignore::WalkBuilder` runs with `require_git(false)` so `.gitignore`
   holds outside a repository, skips hidden entries, does not follow links, and
   walks sorted so the `SCAN_LIMIT` (20,000) cut is the same every time. A path with
-  a quote or a line break is dropped: no mention spelling could carry it back.
+  a quote, an angle bracket or a line break is dropped: no mention spelling could carry it back.
 - **Mentions are expanded by the surface, not a hook.** `App::submit` calls
   `mention::attach` and parks the files in `App::attached` and the warnings in
   `mention_notes`; the `Send` and `Steer` arms in `frontend.rs` call `App::wire`
