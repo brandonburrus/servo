@@ -480,7 +480,16 @@ Future domains, owned by existing roadmap slices, are:
   sent at least one model request, `requests` are model rounds (a retry of one round
   is not another), `tokens` are input plus output as the provider reports them,
   and `cost` is priced per request at `providers.*.pricing` (a request on a model
-  with no price adds nothing to `cost`, and a warning names the model once).
+  with no price adds nothing to `cost`, and a warning names the model once). Cost is
+  counted in exact whole units (a trillionth of a dollar: tokens times micro-USD per
+  million tokens), the limit is converted to them once with rounding, and a cap is
+  reached when the sum is equal to or past it, so ten requests of exactly $0.10
+  reach a `$1.00` cap and the eleventh is refused; the usage report counts in the
+  same units. `tokens` and `cost` count what the provider reports, and an endpoint
+  that reports zero tokens (one that ignores `stream_options.include_usage`) counts
+  as nothing: the first such reply from each model under a `tokens` or `cost` limit
+  is a warning that those caps cannot count it, and `turns` and `requests` still
+  hold.
   `predictive_stopping` (boolean, default `true`) also refuses a request whose
   estimated input alone would cross `tokens` or `cost`; with it off, a request is
   refused only after a limit is reached. `reminder` (an object, `S373`) tells the

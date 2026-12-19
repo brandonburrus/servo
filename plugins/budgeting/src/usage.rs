@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use servo_agent_sdk::protocol::TurnId;
 use servo_agent_sdk::{PriceTable, Pricing};
 
+use crate::cost;
 use crate::ledger;
 use crate::totals::{group_digits, grouped};
 
@@ -142,6 +143,8 @@ pub struct Report {
     total: Figures,
     /// Requests on a model the config states no price for.
     unpriced_requests: u64,
+    /// Requests whose reply reported no input and no output tokens.
+    no_usage_requests: u64,
 }
 
 impl Report {
@@ -239,6 +242,17 @@ impl Report {
                 grouped(count)
             )),
         }
+        match self.no_usage_requests {
+            0 => {}
+            1 => notes.push(
+                "1 request recorded no token usage, so its tokens and cost are not counted"
+                    .to_owned(),
+            ),
+            count => notes.push(format!(
+                "{} requests recorded no token usage, so their tokens and cost are not counted",
+                grouped(count)
+            )),
+        }
         notes
     }
 
@@ -267,6 +281,7 @@ impl Report {
             }).collect::<Vec<_>>(),
             "total": figures_json(&self.total),
             "unpriced_requests": self.unpriced_requests,
+            "no_usage_requests": self.no_usage_requests,
         })
     }
 }
@@ -345,30 +360,32 @@ struct Tally {
     /// Requests on a model with a price, and with none.
     priced: u64,
     unpriced: u64,
-    /// What the priced requests cost, in the units a price is stated in
-    /// (micro-USD per million tokens times tokens), so that a sum of any length is
-    /// exact and becomes dollars once. Summing each request's dollars as floats
-    /// drifts: three requests of $0.10 make $0.30000000000000004.
+    /// Requests whose reply reported no tokens at all. A round with no reply (it was
+    /// refused, failed, or interrupted) is not one: nothing was reported either way.
+    no_usage: u64,
+    /// What the priced requests cost, in [`cost`] units, so that a sum of any length
+    /// is exact and becomes dollars once. The budget is enforced in the same units,
+    /// so the report and the stop agree to the last unit.
     cost_units: u128,
 }
-
-/// The divisor from [`Tally::cost_units`] to dollars: a million for micro-USD and
-/// a million for tokens per million.
-const UNITS_PER_USD: f64 = 1.0e12;
 
 impl Tally {
     fn add(&mut self, session: usize, record: &ledger::RequestRecord, price: Option<Pricing>) {
         self.turns.insert((session, record.turn_id.clone()));
         self.requests += 1;
         let usage = record.usage.unwrap_or_default();
+        if record
+            .usage
+            .is_some_and(|usage| usage.input_tokens == 0 && usage.output_tokens == 0)
+        {
+            self.no_usage += 1;
+        }
         self.input_tokens = self.input_tokens.saturating_add(usage.input_tokens);
         self.output_tokens = self.output_tokens.saturating_add(usage.output_tokens);
         match price {
             Some(price) => {
                 self.priced += 1;
-                self.cost_units += u128::from(usage.input_tokens)
-                    * u128::from(price.input_micros_per_mtok)
-                    + u128::from(usage.output_tokens) * u128::from(price.output_micros_per_mtok);
+                self.cost_units = self.cost_units.saturating_add(cost::of_usage(usage, price));
             }
             None => self.unpriced += 1,
         }
@@ -377,7 +394,7 @@ impl Tally {
     /// The cost of what was priced, or `None` when requests were counted and none
     /// of them could be: `$0.00` would claim they were free.
     fn cost_usd(&self) -> Option<f64> {
-        (self.unpriced == 0 || self.priced > 0).then(|| self.cost_units as f64 / UNITS_PER_USD)
+        (self.unpriced == 0 || self.priced > 0).then(|| cost::to_usd(self.cost_units))
     }
 
     fn figures(&self) -> Figures {
@@ -455,6 +472,7 @@ pub fn report(query: &Query, prices: &PriceTable) -> Outcome {
                 .collect(),
             total: total.figures(),
             unpriced_requests: total.unpriced,
+            no_usage_requests: total.no_usage,
         },
         unreadable,
     }
@@ -873,6 +891,110 @@ mod tests {
         );
     }
 
+    /// An endpoint that ignores `stream_options.include_usage` answers every request
+    /// with zero tokens, so the table would show real requests with no tokens or cost
+    /// and nothing to say why.
+    #[test]
+    fn a_reply_that_reported_no_tokens_is_counted_and_a_round_with_no_reply_is_not() {
+        let sessions = Sessions::new();
+        let log = Log::default().created().turn("turn_1");
+        let log = round(
+            log,
+            "turn_1",
+            "req_1",
+            "gpt-5",
+            "2026-12-18T10:00:00.000Z",
+            (0, 0),
+        );
+        let log = round(
+            log,
+            "turn_1",
+            "req_2",
+            "gpt-5",
+            "2026-12-18T10:01:00.000Z",
+            (0, 0),
+        );
+        // A request that was refused, failed or interrupted has no response at all.
+        let log = log.push(request_record("turn_1", "req_3", 1, "openai", "gpt-5"));
+        let log = round(
+            log,
+            "turn_1",
+            "req_4",
+            "gpt-5",
+            "2026-12-18T10:03:00.000Z",
+            (100, 10),
+        );
+
+        let report = report(&one_session(&sessions, &log), &priced()).report;
+
+        assert_eq!(report.total.requests, 4);
+        assert_eq!(report.no_usage_requests, 2);
+    }
+
+    #[test]
+    fn a_reply_that_reported_only_input_or_only_output_did_record_usage() {
+        let sessions = Sessions::new();
+        let log = Log::default().created().turn("turn_1");
+        let log = round(
+            log,
+            "turn_1",
+            "req_1",
+            "gpt-5",
+            "2026-12-18T10:00:00.000Z",
+            (7, 0),
+        );
+        let log = round(
+            log,
+            "turn_1",
+            "req_2",
+            "gpt-5",
+            "2026-12-18T10:01:00.000Z",
+            (0, 7),
+        );
+
+        let report = report(&one_session(&sessions, &log), &priced()).report;
+
+        assert_eq!(report.no_usage_requests, 0);
+    }
+
+    #[test]
+    fn no_usage_requests_are_counted_across_sessions_and_only_since_the_day_asked() {
+        let sessions = Sessions::new();
+        let old = round(
+            Log::default().created().turn("turn_1"),
+            "turn_1",
+            "req_1",
+            "gpt-5",
+            "2026-12-01T10:00:00.000Z",
+            (0, 0),
+        );
+        let recent = |req: &str| {
+            round(
+                Log::default().created().turn("turn_1"),
+                "turn_1",
+                req,
+                "gpt-5",
+                "2026-12-18T10:00:00.000Z",
+                (0, 0),
+            )
+        };
+        let query = all(
+            vec![
+                sessions.source("s1", None, &old),
+                sessions.source("s2", None, &recent("req_2")),
+                sessions.source("s3", None, &recent("req_3")),
+            ],
+            Some("2026-12-10"),
+        );
+
+        let report = report(&query, &PriceTable::new()).report;
+
+        assert_eq!(
+            report.no_usage_requests, 2,
+            "the December 1st one is before"
+        );
+    }
+
     #[test]
     fn a_free_model_costs_zero_dollars_and_is_not_unpriced() {
         let sessions = Sessions::new();
@@ -1183,6 +1305,7 @@ mod tests {
             )],
             total: figures(2, 5, 1_234_567, 89, Some(0.0123)),
             unpriced_requests: 0,
+            no_usage_requests: 0,
         }
     }
 
@@ -1371,6 +1494,50 @@ mod tests {
     }
 
     #[test]
+    fn requests_that_recorded_no_usage_are_counted_in_a_line_below_the_table() {
+        let mut report = simple_report();
+        report.no_usage_requests = 3;
+        assert!(report.render_text(draw).ends_with(
+            "\n3 requests recorded no token usage, so their tokens and cost are not counted\n"
+        ));
+
+        report.no_usage_requests = 1;
+        assert!(report.render_text(draw).ends_with(
+            "\n1 request recorded no token usage, so its tokens and cost are not counted\n"
+        ));
+
+        report.no_usage_requests = 0;
+        assert!(!report.render_text(draw).contains("no token usage"));
+    }
+
+    #[test]
+    fn the_no_usage_line_follows_the_unpriced_line() {
+        let mut report = simple_report();
+        report.unpriced_requests = 2;
+        report.no_usage_requests = 2;
+
+        let text = report.render_text(draw);
+
+        let notes = text.split("\n\n").nth(1).expect("notes after a blank line");
+        let lines: Vec<_> = notes.lines().collect();
+        assert_eq!(lines.len(), 2, "{notes}");
+        assert!(lines[0].starts_with("2 requests used models"), "{notes}");
+        assert!(
+            lines[1].starts_with("2 requests recorded no token usage"),
+            "{notes}"
+        );
+    }
+
+    #[test]
+    fn the_json_always_carries_the_no_usage_count_as_a_number() {
+        let mut report = simple_report();
+        assert_eq!(report.to_json()["no_usage_requests"], 0);
+
+        report.no_usage_requests = 4;
+        assert_eq!(report.to_json()["no_usage_requests"], 4);
+    }
+
+    #[test]
     fn both_notes_come_after_a_blank_line_turns_first() {
         let mut report = simple_report();
         report.rows = vec![
@@ -1410,6 +1577,7 @@ mod tests {
         assert_eq!(
             keys(&json),
             [
+                "no_usage_requests",
                 "rows",
                 "schema_version",
                 "scope",

@@ -89,7 +89,15 @@ prices and the model additively.
   crash leaves, is ignored; corruption anywhere else is an error.
 - **Limits:** `turns` (Servo turns that sent a request), `requests` (model rounds),
   `tokens` (input plus output), and `cost` (USD at the configured prices), each
-  optional. With none set the plugin registers no hook, so an install that never
+  optional. Cost is counted in whole units of a trillionth of a dollar (tokens times
+  micro-USD per million tokens), the configured limit is converted once with
+  rounding, and the stop, the reminder, and the usage report all use those units, so
+  a cap is reached exactly: summed as floats, ten requests of $0.10 are
+  0.9999999999999999 and a `$1.00` cap would let an eleventh out. A provider that
+  reports no usage (an endpoint that ignores `stream_options.include_usage`)
+  contributes zero to `tokens` and `cost`, so those caps never trip for it; the
+  plugin warns once per model when a reply reports zero tokens under such a limit,
+  and the usage report counts those requests in `no_usage_requests`. With none set the plugin registers no hook, so an install that never
   asked for a cap is unbounded, as before. `predictive_stopping` (default on)
   refuses a request whose estimated input would cross `tokens` or `cost`; output is
   unknowable before the reply, so a limit can still be overshot by one reply.
@@ -137,9 +145,11 @@ prices and the model additively.
 - **Easier:** An owner can cap a session, and a resumed session cannot reset its
   cap by restarting.
 - **Harder:** There are eleven crates to publish and hold in step on each bump. The
-  first hook of a session does a blocking file read, so the manifest asks for a
-  longer hook timeout than the default. A hook that faults turns enforcement off
-  for the rest of the session, recorded as `plugin.error`.
+  first hook of a session does a blocking file read that never yields, so no hook
+  timeout can interrupt it and it holds the (current-thread) runtime for as long as
+  one read and parse of the log takes: about half a second for a 150 MB log of
+  200,000 records in a release build, once per session. A hook that faults turns
+  enforcement off for the rest of the session, recorded as `plugin.error`.
 
 ## Revisit When
 

@@ -7,11 +7,15 @@ use serde::Serialize;
 use servo_agent_sdk::protocol::{ModelRequest, Usage};
 use servo_agent_sdk::{PriceTable, Pricing};
 
+use crate::cost;
 use crate::ledger::Ledger;
 use crate::settings::Limits;
 
 /// How far the byte estimate is trusted to be wrong in either direction.
 const RATIO_RANGE: (f64, f64) = (0.25, 4.0);
+
+/// [`cost`] units in a cent.
+const UNITS_PER_CENT: u128 = 10_000_000_000;
 
 /// A session's use of each dimension a limit can cap.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -22,8 +26,8 @@ pub(crate) struct Totals {
     pub requests: u64,
     /// Input plus output tokens the providers reported.
     pub tokens: u64,
-    /// USD, for the requests whose model has a price.
-    pub cost: f64,
+    /// What the requests whose model has a price cost, in [`cost`] units.
+    pub cost_units: u128,
 }
 
 impl Totals {
@@ -57,7 +61,7 @@ impl Totals {
             .saturating_add(usage.input_tokens)
             .saturating_add(usage.output_tokens);
         if let Some(price) = price {
-            self.cost += price.cost_usd(usage.input_tokens, usage.output_tokens);
+            self.cost_units = self.cost_units.saturating_add(cost::of_usage(usage, price));
         }
     }
 
@@ -86,12 +90,12 @@ impl Totals {
             .or_else(|| count(self.tokens, limits.tokens, "tokens"))
             .or_else(|| {
                 limits
-                    .cost
-                    .filter(|limit| self.cost >= *limit)
+                    .cost_units()
+                    .filter(|limit| self.cost_units >= *limit)
                     .map(|limit| {
                         format!(
                             "budget reached: {} of {}",
-                            dollars(self.cost),
+                            dollars(self.cost_units),
                             dollars(limit)
                         )
                     })
@@ -117,9 +121,9 @@ impl Totals {
         if let Some(limit) = limits.tokens {
             parts.push(count(self.tokens, limit, "tokens"));
         }
-        if let Some(limit) = limits.cost {
+        if let Some(limit) = limits.cost_units() {
             parts.push(if cost_priced {
-                dollars_left(limit - self.cost)
+                dollars_left(limit.saturating_sub(self.cost_units))
             } else {
                 "cost unpriced".to_owned()
             });
@@ -149,8 +153,10 @@ impl Totals {
             })
         });
         tokens.or_else(|| {
-            let limit = limits.cost?;
-            let after = self.cost + price?.cost_usd(next_input_tokens, 0);
+            let limit = limits.cost_units()?;
+            let after = self
+                .cost_units
+                .saturating_add(cost::of_input(next_input_tokens, price?));
             (after > limit).then(|| {
                 format!(
                     "budget reached: the next request would bring cost to about {} of {}",
@@ -188,9 +194,10 @@ pub(crate) fn group_digits(digits: &str) -> String {
     grouped
 }
 
-/// USD to the cent, or to the hundredth of a cent below a cent, where a limit
-/// small enough to reach is otherwise shown as `$0.00 of $0.00`.
-fn dollars(usd: f64) -> String {
+/// Cost units as USD to the cent, or to the hundredth of a cent below a cent, where
+/// a limit small enough to reach is otherwise shown as `$0.00 of $0.00`.
+fn dollars(units: u128) -> String {
+    let usd = cost::to_usd(units);
     let places = if usd > 0.0 && usd < 0.01 { 4 } else { 2 };
     let text = format!("{usd:.places$}");
     let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
@@ -200,13 +207,14 @@ fn dollars(usd: f64) -> String {
 /// What is left of a cost limit, to the cent and rounded down, never below `$0.00`.
 ///
 /// Down, because this is what the model is told it may still spend: a figure that
-/// rounds up is a promise the budget does not keep. The nudge before the floor is
-/// for floating point, where `0.3 - 0.1` is `0.19999999999999998` and would
-/// otherwise read as nineteen cents; it is a hundred-millionth of a cent, far under
-/// anything a price can express.
-fn dollars_left(usd: f64) -> String {
-    let cents = (usd.max(0.0) * 100.0 + 1e-6).floor() as u64;
-    format!("${}.{:02}", grouped(cents / 100), cents % 100)
+/// rounds up is a promise the budget does not keep.
+fn dollars_left(units: u128) -> String {
+    let cents = units / UNITS_PER_CENT;
+    format!(
+        "${}.{:02}",
+        group_digits(&(cents / 100).to_string()),
+        cents % 100
+    )
 }
 
 /// Input tokens for `request`, estimated as a quarter of the bytes it will carry.
@@ -320,7 +328,7 @@ mod tests {
         assert_eq!(totals.requests, 3);
         assert_eq!(totals.tokens, 1_800_000);
         // 1.5M in at $1 and 0.3M out at $10: $1.50 + $3.00.
-        assert!((totals.cost - 4.5).abs() < 1e-9, "{}", totals.cost);
+        assert_eq!(totals.cost_units, cost::from_usd(4.5));
     }
 
     #[test]
@@ -348,10 +356,10 @@ mod tests {
         let totals = Totals::from_ledger(&ledger, &priced());
 
         assert_eq!(totals.tokens, 3_000_000);
-        assert!(
-            (totals.cost - 1.0).abs() < 1e-9,
-            "only gpt-5 is priced: {}",
-            totals.cost
+        assert_eq!(
+            totals.cost_units,
+            cost::from_usd(1.0),
+            "only gpt-5 is priced"
         );
     }
 
@@ -372,7 +380,7 @@ mod tests {
 
         let totals = Totals::from_ledger(&ledger, &free);
 
-        assert_eq!(totals.cost, 0.0);
+        assert_eq!(totals.cost_units, 0);
         assert_eq!(totals.tokens, 18_000_000);
         assert_eq!(
             totals.requests, 2,
@@ -397,7 +405,7 @@ mod tests {
         totals.add_reply(usage(10, 5), None);
 
         assert_eq!(totals.tokens, 2_100_015);
-        assert!((totals.cost - 3.0).abs() < 1e-9, "{}", totals.cost);
+        assert_eq!(totals.cost_units, cost::from_usd(3.0));
     }
 
     #[test]
@@ -442,11 +450,11 @@ mod tests {
             (
                 limits(None, None, None, Some(2.0)),
                 Totals {
-                    cost: 1.999,
+                    cost_units: cost::from_usd(1.999),
                     ..Totals::default()
                 },
                 Totals {
-                    cost: 2.04,
+                    cost_units: cost::from_usd(2.04),
                     ..Totals::default()
                 },
                 "budget reached: $2.04 of $2.00",
@@ -458,11 +466,39 @@ mod tests {
         }
     }
 
+    /// Ten replies of exactly $0.10, as a session log holds them, are exactly the cap.
+    #[test]
+    fn a_resumed_log_that_cost_exactly_the_cap_has_reached_it() {
+        let ledger = Ledger {
+            requests: (0..10)
+                .map(|index| {
+                    record(
+                        "turn_1",
+                        &format!("req_{index}"),
+                        "gpt-5",
+                        Some(usage(100_000, 0)),
+                    )
+                })
+                .collect(),
+        };
+        let one_dollar_per_mtok =
+            PriceTable::new().with_model("openai", "gpt-5", Pricing::per_mtok(1.0, 1.0).unwrap());
+
+        let totals = Totals::from_ledger(&ledger, &one_dollar_per_mtok);
+
+        assert_eq!(
+            totals
+                .reached(&limits(None, None, None, Some(1.0)), true)
+                .as_deref(),
+            Some("budget reached: $1.00 of $1.00")
+        );
+    }
+
     #[test]
     fn a_total_exactly_on_the_cap_is_reached() {
         let at = Totals {
             tokens: 2_000_000,
-            cost: 2.0,
+            cost_units: cost::from_usd(2.0),
             ..Totals::default()
         };
         assert!(
@@ -482,7 +518,7 @@ mod tests {
             turns: 5,
             requests: 5,
             tokens: 5,
-            cost: 5.0,
+            cost_units: cost::from_usd(5.0),
         };
 
         assert_eq!(
@@ -512,7 +548,7 @@ mod tests {
             turns: 99,
             requests: 99,
             tokens: u64::MAX,
-            cost: 1e12,
+            cost_units: cost::from_usd(1e12),
         };
         assert_eq!(spent.reached(&Limits::default(), true), None);
     }
@@ -522,7 +558,7 @@ mod tests {
         let big = Totals {
             requests: 1_200,
             tokens: 1_234_567_890,
-            cost: 1234.5,
+            cost_units: cost::from_usd(1234.5),
             ..Totals::default()
         };
         assert_eq!(
@@ -545,7 +581,7 @@ mod tests {
     #[test]
     fn a_cost_below_a_cent_is_shown_to_the_tenth_of_a_cent_it_matters_at() {
         let spent = Totals {
-            cost: 0.0012,
+            cost_units: cost::from_usd(0.0012),
             ..Totals::default()
         };
         assert_eq!(
@@ -600,7 +636,7 @@ mod tests {
     #[test]
     fn a_request_is_refused_when_its_input_alone_would_cross_the_cost_limit() {
         let used = Totals {
-            cost: 1.9,
+            cost_units: cost::from_usd(1.9),
             ..Totals::default()
         };
         let capped = limits(None, None, None, Some(2.0));
@@ -618,10 +654,58 @@ mod tests {
         );
     }
 
+    /// One unit is a trillionth of a dollar: at a price of one micro-USD per million
+    /// tokens, a token is one unit, so a million tokens is exactly $0.000001.
+    #[test]
+    fn a_cost_projection_exactly_on_the_cap_fits_and_one_unit_over_does_not() {
+        let cheapest = Pricing::per_mtok(0.000_001, 0.0).ok();
+        let capped = limits(None, None, None, Some(0.000_001));
+        let used = Totals::default();
+
+        assert_eq!(used.would_exceed(&capped, 1_000_000, cheapest), None);
+        assert!(
+            used.would_exceed(&capped, 1_000_001, cheapest).is_some(),
+            "one token, one unit, over"
+        );
+    }
+
+    #[test]
+    fn a_cost_projection_after_nine_dimes_fits_a_tenth_and_not_a_hair_more() {
+        let price = Pricing::per_mtok(1.0, 1.0).ok();
+        let capped = limits(None, None, None, Some(1.0));
+        let mut used = Totals::default();
+        for _ in 0..9 {
+            used.add_reply(usage(100_000, 0), price);
+        }
+
+        assert_eq!(used.would_exceed(&capped, 100_000, price), None);
+        assert!(used.would_exceed(&capped, 100_001, price).is_some());
+    }
+
+    #[test]
+    fn the_largest_counts_at_the_largest_price_saturate_the_cost_and_reach_any_limit() {
+        let top = Pricing {
+            input_micros_per_mtok: u64::MAX,
+            output_micros_per_mtok: u64::MAX,
+        };
+        let mut used = Totals::default();
+        used.add_reply(usage(u64::MAX, u64::MAX), Some(top));
+        used.add_reply(usage(u64::MAX, u64::MAX), Some(top));
+        let capped = limits(None, None, None, Some(1e20));
+
+        assert_eq!(used.cost_units, u128::MAX, "saturated, not wrapped");
+        assert!(used.reached(&capped, true).is_some());
+        assert!(
+            Totals::default()
+                .would_exceed(&capped, u64::MAX, Some(top))
+                .is_some()
+        );
+    }
+
     #[test]
     fn a_cost_projection_needs_a_price_and_an_unpriced_model_is_not_guessed() {
         let used = Totals {
-            cost: 1.9,
+            cost_units: cost::from_usd(1.9),
             ..Totals::default()
         };
         assert_eq!(
@@ -634,7 +718,7 @@ mod tests {
     fn tokens_are_judged_before_cost_and_an_unset_limit_predicts_nothing() {
         let used = Totals {
             tokens: 90,
-            cost: 1.9,
+            cost_units: cost::from_usd(1.9),
             ..Totals::default()
         };
         let price = Pricing::per_mtok(1_000_000.0, 0.0).ok();
@@ -733,7 +817,7 @@ mod tests {
             turns: 7,
             requests: 28,
             tokens: 1_660_000,
-            cost: 0.42,
+            cost_units: cost::from_usd(0.42),
         };
 
         assert_eq!(
@@ -748,7 +832,7 @@ mod tests {
             turns: 7,
             requests: 28,
             tokens: 9,
-            cost: 0.42,
+            cost_units: cost::from_usd(0.42),
         };
 
         assert_eq!(
@@ -767,7 +851,7 @@ mod tests {
             turns: 11,
             requests: 40,
             tokens: 2_500_000,
-            cost: 2.75,
+            cost_units: cost::from_usd(2.75),
         };
 
         assert_eq!(
@@ -778,9 +862,9 @@ mod tests {
 
     #[test]
     fn dollars_are_rounded_down_so_the_model_is_never_told_it_has_more() {
-        let left = |cost: f64| {
+        let left = |spent: f64| {
             Totals {
-                cost,
+                cost_units: cost::from_usd(spent),
                 ..Totals::default()
             }
             .remaining(&limits(None, None, None, Some(2.0)), true)
@@ -794,7 +878,7 @@ mod tests {
     #[test]
     fn a_remainder_that_floating_point_leaves_a_hair_short_still_reads_as_the_cent() {
         let used = Totals {
-            cost: 0.1,
+            cost_units: cost::from_usd(0.1),
             ..Totals::default()
         };
 
@@ -810,7 +894,7 @@ mod tests {
         let used = Totals {
             requests: 1,
             tokens: 1,
-            cost: 0.0,
+            cost_units: cost::from_usd(0.0),
             ..Totals::default()
         };
 
@@ -828,7 +912,7 @@ mod tests {
         let used = Totals {
             turns: 7,
             requests: 28,
-            cost: 0.42,
+            cost_units: cost::from_usd(0.42),
             ..Totals::default()
         };
 

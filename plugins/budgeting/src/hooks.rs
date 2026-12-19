@@ -42,6 +42,8 @@ struct Budget {
     counted: Option<TurnId>,
     /// The provider and model pairs already warned about as unpriced.
     warned: BTreeSet<(String, String)>,
+    /// The provider and model pairs already warned about as reporting no usage.
+    warned_no_usage: BTreeSet<(String, String)>,
     /// How the byte estimate has compared with the provider's count, 1.0 until a
     /// reply measures it.
     ratio: f64,
@@ -59,6 +61,7 @@ impl Default for Budget {
             turn: None,
             counted: None,
             warned: BTreeSet::new(),
+            warned_no_usage: BTreeSet::new(),
             ratio: 1.0,
             last_estimate: None,
             last_reminded: 0,
@@ -85,10 +88,16 @@ fn seed(config: &Config, ctx: &SessionCtx) -> Result<(), String> {
         None => Totals::default(),
         Some(home) => {
             let path = ledger::log_path(home, ctx.session_id().as_str());
-            // A blocking read in a hook, once per session: it holds one runtime
-            // thread for as long as the read takes, which is milliseconds for a
-            // log of tens of thousands of records and the manifest's hook timeout
-            // for anything slower. Past that, read it with `spawn_blocking`.
+            // A blocking read in a hook, once per session. It never awaits, so the
+            // hook timeout cannot interrupt it (the timeout is only checked when a
+            // hook yields), and on the CLI's current-thread runtime it stops every
+            // other task, the TUI's input and drawing included, until it returns:
+            // about half a second for a 150 MB log of 200,000 records in a release
+            // build, growing with the log. Ceiling: a session with a log far past
+            // that stalls its first turn. Upgrade path: skip lines by their `type`
+            // before parsing them (`ledger::parse` parses every line, and most of a
+            // log is tool output the totals never read), or read it with
+            // `spawn_blocking`.
             match ledger::read(&path) {
                 Ok(ledger) => Totals::from_ledger(&ledger, &config.prices),
                 // No file is a session that has not written anything yet.
@@ -243,6 +252,30 @@ impl Hook for RecordReply {
             return Ok(HookOutcome::Continue);
         };
         let price = price_of(&self.0, ctx);
+        // An endpoint that ignores `stream_options.include_usage` says zero, and a
+        // real reply always read at least its prompt. Nothing else shows that the
+        // `tokens` and `cost` caps are counting nothing, so say so, once per model.
+        let limits = &self.0.limits;
+        if reply.usage.input_tokens == 0
+            && reply.usage.output_tokens == 0
+            && (limits.tokens.is_some() || limits.cost.is_some())
+            && let Some(model) = ctx.model()
+        {
+            let first = ctx.with_state(|budget: &mut Budget| {
+                budget
+                    .warned_no_usage
+                    .insert((model.provider.clone(), model.model.clone()))
+            });
+            if first {
+                ctx.warn(&format!(
+                    "{provider}/{model} reported no token usage, so budgeting.limits.tokens and \
+                     budgeting.limits.cost cannot count its replies; turns and requests are \
+                     still enforced",
+                    provider = model.provider,
+                    model = model.model,
+                ));
+            }
+        }
         ctx.with_state(|budget: &mut Budget| {
             budget.totals.add_reply(reply.usage, price);
             // The estimate belongs to the request this reply answers, and is spent
@@ -762,6 +795,36 @@ mod tests {
         );
     }
 
+    /// At $1 per million input tokens each of these is exactly $0.10 and the ten are
+    /// exactly the cap. Summed as floats they come to 0.9999999999999999, which is
+    /// under it, and an eleventh request goes out that the owner capped away.
+    #[tokio::test]
+    async fn ten_requests_that_cost_exactly_the_cap_stop_the_eleventh() {
+        let rig = Setup {
+            limits: cost(1.0),
+            predictive: false,
+            prices: PriceTable::new().with_model(
+                "openai",
+                "gpt-5",
+                Pricing::per_mtok(1.0, 10.0).unwrap(),
+            ),
+            model: Some(("openai", "gpt-5")),
+            ..Setup::default()
+        }
+        .build();
+        rig.start_turn("turn_1").await;
+
+        for _ in 0..10 {
+            assert_eq!(rig.ask_small().await, HookOutcome::Continue);
+            rig.answer(100_000, 0).await;
+        }
+
+        assert_eq!(
+            rig.ask_small().await,
+            stopped("budget reached: $1.00 of $1.00")
+        );
+    }
+
     #[tokio::test]
     async fn a_model_priced_at_zero_never_reaches_a_cost_limit() {
         let rig = Setup {
@@ -776,7 +839,7 @@ mod tests {
         rig.answer(9_000_000, 9_000_000).await;
 
         assert_eq!(rig.ask_small().await, HookOutcome::Continue);
-        assert_eq!(rig.totals().cost, 0.0);
+        assert_eq!(rig.totals().cost_units, 0);
         assert!(rig.warnings().is_empty(), "free is priced, not unpriced");
     }
 
@@ -1055,7 +1118,85 @@ mod tests {
         let totals = rig.totals();
         assert_eq!(totals.tokens, 110_000);
         // $1.00 in plus $0.30 out.
-        assert!((totals.cost - 1.3).abs() < 1e-9, "{}", totals.cost);
+        assert_eq!(totals.cost_units, crate::cost::from_usd(1.3));
+    }
+
+    /// An endpoint that ignores `stream_options.include_usage` reports zero tokens, so
+    /// `tokens` and `cost` can never reach their caps while `turns` and `requests`
+    /// still do. The owner is told once, because nothing else shows it.
+    #[tokio::test]
+    async fn a_reply_with_no_usage_under_a_token_or_cost_limit_warns_once_per_model() {
+        for limits in [tokens(1_000), cost(1.0)] {
+            let rig = Setup {
+                limits,
+                prices: gpt5(),
+                model: Some(("openai", "gpt-5")),
+                ..Setup::default()
+            }
+            .build();
+
+            rig.answer(0, 0).await;
+            rig.answer(0, 0).await;
+
+            assert_eq!(
+                rig.warnings(),
+                ["budgeting: openai/gpt-5 reported no token usage, so \
+                     budgeting.limits.tokens and budgeting.limits.cost cannot count its replies; \
+                     turns and requests are still enforced"],
+                "once, however many replies"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_second_model_that_reports_no_usage_gets_its_own_warning() {
+        let rig = Setup {
+            limits: tokens(1_000),
+            model: Some(("openai", "gpt-5")),
+            ..Setup::default()
+        }
+        .build();
+        rig.answer(0, 0).await;
+
+        rig.state.set_model(Some(ModelRef {
+            provider: "local".to_owned(),
+            model: "qwen".to_owned(),
+        }));
+        rig.answer(0, 0).await;
+        rig.answer(0, 0).await;
+
+        let warnings = rig.warnings();
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings[1].contains("local/qwen reported no token usage"));
+    }
+
+    /// The warning is about caps that cannot count; with none set there is nothing
+    /// to warn of, and a reply that did report something is not the problem.
+    #[tokio::test]
+    async fn no_usage_warning_without_a_token_or_cost_limit_or_when_any_usage_was_reported() {
+        let only_requests = Setup {
+            limits: requests(5),
+            model: Some(("openai", "gpt-5")),
+            ..Setup::default()
+        }
+        .build();
+        only_requests.answer(0, 0).await;
+
+        let reported = Setup {
+            limits: tokens(1_000),
+            model: Some(("openai", "gpt-5")),
+            ..Setup::default()
+        }
+        .build();
+        reported.answer(1, 0).await;
+        reported.answer(0, 1).await;
+
+        let unknown_model = only(tokens(1_000)).build();
+        unknown_model.answer(0, 0).await;
+
+        for rig in [only_requests, reported, unknown_model] {
+            assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
+        }
     }
 
     #[tokio::test]
@@ -1073,7 +1214,7 @@ mod tests {
         for rig in [unpriced, unknown] {
             rig.answer(5, 7).await;
             let totals = rig.totals();
-            assert_eq!((totals.tokens, totals.cost), (12, 0.0));
+            assert_eq!((totals.tokens, totals.cost_units), (12, 0));
         }
     }
 

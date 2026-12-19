@@ -4,6 +4,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use servo_agent_sdk::{Error, PluginConfig, Result};
 
+use crate::cost;
+
 /// The caps the owner set. A dimension left unset is unbounded.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Limits {
@@ -18,6 +20,12 @@ pub(crate) struct Limits {
 }
 
 impl Limits {
+    /// The cost cap in the units the spend is counted in, so that reaching it is a
+    /// comparison of whole numbers.
+    pub(crate) fn cost_units(&self) -> Option<u128> {
+        self.cost.map(cost::from_usd)
+    }
+
     /// Whether any dimension is capped. With none, the plugin has nothing to watch.
     pub(crate) fn any(&self) -> bool {
         self.turns.is_some()

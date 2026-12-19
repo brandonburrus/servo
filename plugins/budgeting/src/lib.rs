@@ -9,6 +9,7 @@
 //! With `reminder` set, the model is also told what is left, as a line on the end of
 //! a tool result: a model that knows its limit can wrap up instead of being cut off.
 
+mod cost;
 mod hooks;
 mod ledger;
 mod settings;
@@ -36,15 +37,15 @@ struct Budgeting;
 
 impl Plugin for Budgeting {
     fn manifest(&self) -> Manifest {
+        // No `hook_timeout_s`: the first hook of a session reads its event log, but
+        // that read is synchronous and never yields, so no timeout could interrupt it
+        // (see `hooks::seed`), and a long one would only look like it covered the read.
         Manifest::new(
             PLUGIN_ID,
             env!("CARGO_PKG_VERSION"),
             "Session budgets: stops further turns and model requests at the turns, requests, \
              tokens, or cost limits the owner sets",
         )
-        // The first hook of a session reads its event log to learn what a resumed
-        // session already used, which is longer than the default for a long log.
-        .with_hook_timeout_s(30)
     }
 
     fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
@@ -110,11 +111,13 @@ mod tests {
     }
 
     #[test]
-    fn the_manifest_names_the_plugin_and_gives_the_seed_read_a_long_hook_timeout() {
+    fn the_manifest_names_the_plugin_and_leaves_the_hook_timeout_to_the_host() {
         let manifest = plugin().manifest();
         assert_eq!(manifest.id, "budgeting");
         assert_eq!(manifest.id, PLUGIN_ID);
-        assert_eq!(manifest.hook_timeout_s, Some(30));
+        // The seed read is synchronous, so no timeout, long or short, can interrupt
+        // it; a longer one would only look like it covered the read.
+        assert_eq!(manifest.hook_timeout_s, None, "the host default applies");
         assert!(Manifest::is_valid_id(manifest.id));
         assert!(
             manifest.description.split_whitespace().count() < 60,

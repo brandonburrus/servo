@@ -521,6 +521,7 @@ mod tests {
         assert_eq!(
             keys,
             [
+                "no_usage_requests",
                 "rows",
                 "schema_version",
                 "scope",

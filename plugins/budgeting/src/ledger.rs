@@ -74,6 +74,11 @@ pub(crate) fn log_path(servo_home: &Path, session_id: &str) -> PathBuf {
 
 /// Read the log at `path`.
 ///
+/// This reads the whole file and parses every line before the caller gets a
+/// record, synchronously and without yielding, so a caller on an async runtime
+/// holds its thread for the duration (see `hooks::seed` for what that costs and
+/// how to lift it).
+///
 /// # Errors
 ///
 /// The file cannot be read, or a line other than the last is not a record.
@@ -111,7 +116,9 @@ fn parse(log: &[u8]) -> Result<Ledger, LedgerError> {
         };
         // The log's `type` tag has no catch-all variant, so a record of a type this
         // reader does not use is never handed to the typed parser: a newer log
-        // written by a newer Servo still reads.
+        // written by a newer Servo still reads. It has already been parsed into a
+        // `Value` above, though, which is most of this function's cost on a long
+        // log; looking at the line's `type` before that parse is the upgrade path.
         let used = matches!(
             value.get("type").and_then(Value::as_str),
             Some("session.created" | "model.request" | "model.response")
