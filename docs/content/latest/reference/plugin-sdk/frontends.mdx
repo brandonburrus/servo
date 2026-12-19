@@ -188,6 +188,11 @@ pub trait SessionHandle: Send + Sync {
             "this session handle cannot be renamed".to_owned(),
         ))
     }
+    async fn run_shell(&self, command: &str) -> Result<CallId> {
+        Err(Error::Other(
+            "this session handle cannot run a shell command for a person".to_owned(),
+        ))
+    }
 }
 ```
 
@@ -234,6 +239,24 @@ trimmed and cut to 60 characters with a trailing ellipsis; an empty name or one
 with a control character is refused, and so is a session that has not had its
 first message yet. It does not wait for a running turn, and a resumed session
 keeps the name.
+
+`run_shell` runs `command` for the person driving the session, outside any turn,
+and returns its `shell_<n>` id once it has started. It goes through the
+session's own executor with the environment a `bash` call gets, so the sandbox
+applies to it as it does to the model's commands, and it is not a model call: no
+`ToolBefore` or `ToolAfter` hook sees it, though host redaction does. The session
+commits `shell.started` before the call returns, broadcasts `shell.output` while
+the command runs, and commits `shell.finished` when it ends; that record folds
+into a user message the model reads before its next turn (see
+[Servo Events](/reference/servo-events/#commands-a-person-ran)). It is refused
+while a turn is running or queued and while another such command is running. It
+counts as busy until it ends, so `wait_idle` covers it, `interrupt` stops it, and
+a `send` made meanwhile queues behind it. Only the handle a frontend drives
+implements it: the one a command runs with and a child's keep the default
+refusal, and the driven handle also refuses a caller running inside the session,
+so nothing the model started can reach it. A sandbox refusal raises the same
+`approval.requested`, with the command's `shell_id` as its `call_id`, and the
+frontend answers it with `resolve_approval`.
 
 
 `ApprovalReport` carries `asks`, whether a person is asked about a refused

@@ -23,10 +23,15 @@ Terminal conventions Servo observes: `NO_COLOR` (non-empty disables colour),
 `COLORTERM` (`truecolor` or `24bit` selects 24-bit colour), `TERM=dumb` (plain
 output), and `HOME` (fallback for the home directory; when unset or empty, Servo
 uses the account's home directory). `VISUAL`, then `EDITOR`, names the editor
-[`servo config edit`](/reference/commands/config/#servo-config-edit) opens; an
-empty value counts as unset, the value runs through `sh` so it may carry
-arguments (`code --wait`), and nothing else reads either variable. Credentials
-use arbitrary variable names named by `api_key_env`.
+[`servo config edit`](/reference/commands/config/#servo-config-edit) opens and
+the editor `Ctrl+E` writes a prompt in; an empty value counts as unset, and the
+value runs through `sh` so it may carry arguments (`code --wait`). `TMPDIR`
+names the directory the `Ctrl+E` draft file is written in (`/tmp` when unset).
+[`/copy`](/reference/slash-commands/copy/) reads `SSH_CONNECTION` and `SSH_TTY`
+(either one set means Servo runs at the far end of an `ssh` session, so the
+terminal is asked to copy), and `WAYLAND_DISPLAY` and `DISPLAY` (set, they select
+`wl-copy` or `xclip` when that tool is on `PATH`). Credentials use arbitrary
+variable names named by `api_key_env`.
 
 Variables Servo sets in every session command and command shim, overriding
 inherited values:

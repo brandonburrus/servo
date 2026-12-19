@@ -1,0 +1,53 @@
+---
+title: /copy
+description: "Copy the last reply to the clipboard as the Markdown the model wrote."
+order: 28
+---
+
+`/copy` puts the last reply on your clipboard. `/copy 2` copies the one before
+it, `/copy 3` the one before that. The text is the Markdown the model wrote, not
+the way the terminal draws it, so a code fence arrives as a code fence.
+
+A reply is what the model said last in a turn, so a turn that wrote a few words
+before running a command and gave its answer after it has one reply, the answer.
+The newest reply is the newest turn that said something, which skips a turn that
+only ran commands.
+
+```text
+/copy
+Copied the reply, 1204 characters, with `pbcopy`.
+```
+
+## How it reaches the clipboard
+
+Servo uses the first of these that applies:
+
+| Where Servo runs | How the reply is copied |
+|---|---|
+| Over `ssh` (`SSH_CONNECTION` or `SSH_TTY` is set) | The terminal is asked with an OSC 52 escape, so the reply lands on the clipboard of the machine you are sitting at. |
+| macOS | `pbcopy`. |
+| Linux with `WAYLAND_DISPLAY` set | `wl-copy`. |
+| Linux with `DISPLAY` set | `xclip -selection clipboard`. |
+| None of the above, or the tool is not installed | The terminal is asked with an OSC 52 escape. |
+
+A clipboard tool that fails, or that has not finished within 5 seconds, is
+reported as an error naming its exit status. Servo does not then try the
+terminal, so a refusal never turns into a second copy you did not ask for.
+
+An OSC 52 request cannot be confirmed. The line says the terminal was asked and
+that nothing says it did, because a terminal that does not allow the escape
+ignores it. A reply whose encoded form is over 100,000 bytes is refused rather
+than sent, since a terminal drops a longer sequence whole.
+
+## Errors
+
+`/copy` changes nothing and says why when:
+
+- the argument is not a positive whole number,
+- the session has no reply yet,
+- fewer replies exist than the number you gave.
+
+## See also
+
+- [Slash commands](/reference/slash-commands/)
+- [Interactive Sessions](/docs/interactive-sessions/)

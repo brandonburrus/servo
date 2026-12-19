@@ -30,8 +30,8 @@ process crash and `kill -9`. It does not claim durability across power loss,
 because Servo does not issue a full filesystem barrier on every append.
 
 Transient events are broadcast to live subscribers and never written to disk.
-`model.delta` streams model tokens as they arrive, and `tool.output` streams
-command output while it runs. While redaction is active, reply text and reasoning
+`model.delta` streams model tokens as they arrive, and `tool.output` and
+`shell.output` stream command output while it runs. While redaction is active, reply text and reasoning
 `model.delta` events still stream incrementally: each chunk is emitted with the
 longest safe prefix the redactor can release, holding back only a tail that may
 still complete a secret, so a secret split across chunks cannot be shown.
@@ -64,6 +64,7 @@ The default view maps each event to at most one message:
 | `user.message` | A user message with its content parts. A message steered into a running turn is the same message at the position it was committed. |
 | `model.response` | An assistant message with text, reasoning when present, and any tool calls. |
 | `tool.finished`, `tool.vetoed` | A tool result keyed by call ID. A vetoed call reads `denied by <plugin>: <reason>`. |
+| `shell.finished` | A user message at the position of the event, `<shell command="…">` around the result, with the id the event carries. A command a person ran has no call to answer, so it is not a tool result. `shell.started` adds no message. |
 | `approval.requested`, `approval.resolved` | No message. These record a request to rerun a refused command; the call's result tells the model what happened. |
 | `command.invoked`, `command.finished` | No message. These record plugin command invocations inside the session. |
 | `turn.started`, `model.request`, `model.retry`, `model.error`, `turn.finished` | No message. These record the mechanics of a turn. |
@@ -120,6 +121,13 @@ A frontend can steer input into a turn that is running with
 the loop commits it as a `user.message` with `steered: true` inside the same turn,
 and the next `model.request` carries it. The turn does not start over, and a
 resume rebuilds the same conversation from the log.
+
+A person can run a shell command from the terminal interface between turns,
+which is not a turn and not a model call. It records `shell.started`, transient
+`shell.output`, and `shell.finished`, and the fold turns the finished record into
+one user message the model reads on its next request. No hook runs around it,
+host redaction still applies, and `context.edit` can drop or summarize the
+message like any other. See [Servo Events](/reference/servo-events/#commands-a-person-ran).
 
 Command invocations within the loop record `command.invoked` and
 `command.finished` with their own invocation IDs. They describe calls into
@@ -189,7 +197,8 @@ next turn:
   `deny` by `policy`, and the result of its call says it was not rerun,
 - every tool call with no result receives a tool result,
 - every started tool call without an ending receives `tool.finished` marked
-  interrupted,
+  interrupted, and every `shell.started` without a `shell.finished` receives
+  one marked interrupted,
 - `turn.finished` with reason `interrupted` closes the turn.
 
 The repair preserves the tool-call/result pairing invariant, so the provider
@@ -249,7 +258,7 @@ therefore safe to inspect.
 | Part | Role |
 |---|---|
 | `events.jsonl` | Append-only authoritative log. Committed records carry `seq` and `ts`. |
-| Transient events | `model.delta` and `tool.output` stream live and are folded into later committed events. |
+| Transient events | `model.delta`, `tool.output`, and `shell.output` stream live and are folded into later committed events. |
 | Fold | Pure function turning events into the canonical transcript and state, shared by live and resumed sessions. |
 | System prompt | Stored as a blob and cited by `session.created`, `session.resumed`, or `session.reloaded`; never part of `message_ids`. |
 | Reasoning effort | Stored as an override by `session.created`, `session.resumed`, and `reasoning.changed`; `model.request` records the canonical effort actually asked for. |

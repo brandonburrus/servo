@@ -4,17 +4,18 @@ description: "Reference the slash commands available in the Servo terminal inter
 order: 20
 ---
 
-Lines that start with `/` are handled by the terminal interface and are not sent to the model. Run `/help` to list every command available in your build, including commands added by plugins.
+Lines you type that start with `/` are handled by the terminal interface and are not sent to the model. Text you paste is never a command: a pasted `/Users/me/notes.md` goes to the model as text. Run `/help` to list every command available in your build, including commands added by plugins.
 
 ## Built-in commands
 
 | Command | Action |
 |---|---|
 | `/help [command]` | List commands, or explain one by name or alias |
-| `/new` | Start a new session in the current directory and switch to it |
+| `/new` | Start a new session in the current directory and switch to it (`/clear` is an alias) |
 | `/resume [session-id]` | Pick a previous session from this directory, or resume one by ID prefix |
 | `/fork [turn]` | Copy this session up to a finished turn into a new session and switch to it |
 | `/rename <name>` | Give this session a name, which listings show in place of its first message |
+| `/copy [n]` | Copy the last reply, or the one `n` replies back, to the clipboard as Markdown |
 | `/model [provider/model]` | Show the current model, or switch it between turns |
 | `/sandbox` | Show what confines this session's commands, including network policy and protected paths |
 | `/permissions [ls]` | Show who answers for a refused command, the headless policy, and what this session was granted |
@@ -48,6 +49,7 @@ is off or on there.
 - [`/resume`](/reference/slash-commands/resume/)
 - [`/fork`](/reference/slash-commands/fork/)
 - [`/rename`](/reference/slash-commands/rename/)
+- [`/copy`](/reference/slash-commands/copy/)
 - [`/model`](/reference/slash-commands/model/)
 - [`/sandbox`](/reference/slash-commands/sandbox/)
 - [`/permissions`](/reference/slash-commands/permissions/)

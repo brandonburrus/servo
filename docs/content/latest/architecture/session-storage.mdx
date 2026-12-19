@@ -21,7 +21,7 @@ see the [Servo Events](/reference/servo-events/) and [Session Files](/reference/
 | `events.jsonl` | Append-only authoritative event log. |
 | `meta.json` | Listing and open cache, rebuilt from the log when missing or stale. |
 | `blobs/<sha256>` | Content-addressed system prompts and parsed replies. |
-| `outputs/bash-<n>.txt` | Full output for a shell result the log truncated inline. |
+| `outputs/bash-<n>.txt` | Full output for a shell result the log truncated inline, whether the model ran the command or a person did with `!`. |
 | `lock` | Exclusive `flock` held by the one process allowed to write the session. |
 | `run/<pid>-<n>.guard` | Process group of a running command, so a later resume can reconcile it. |
 | `dropped` | Byte count and offset of a torn log tail until a resume records it. |
