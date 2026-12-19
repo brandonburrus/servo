@@ -105,7 +105,7 @@ owning roadmap slice until the code that reads it ships:
   and recorded rather than re-guessed per reply. Explicit pricing wins; P4
   `F118`/`S447` adds models.dev catalog fetch/caching as an offline-tolerant
   inference fallback. Explicit pricing shipped with `F12`/`S31`
-  ([ADR-0028](0028-publish-the-budgeting-plugin.md)), and `caching.mode` with
+  ([ADR-0029](0029-publish-the-budgeting-plugin.md)), and `caching.mode` with
   `F102`; cache rates stay rejected until `S468`.
 - **Sandbox network** is `{ mode, allow, deny }`, deny wins (implemented in `F35`; see [ADR-0015](0015-macos-containment-policy-and-egress.md)). A project `sandbox` block may narrow the effective policy but never widen it.
 

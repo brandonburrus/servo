@@ -39,12 +39,14 @@ servo-agent-plugin-mcp.workspace = true
 servo-agent-plugin-sandbox.workspace = true
 servo-agent-plugin-secrets.workspace = true
 servo-agent-plugin-skills.workspace = true
+servo-agent-plugin-worktree.workspace = true
 servo-agent-sdk.workspace = true
 servo-agent-tui = { workspace = true, optional = true }
 async-trait.workspace = true
 base64.workspace = true
 jiff.workspace = true
 lexopt.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "signal", "io-std", "time", "sync"] }
 tokio-util = { workspace = true, features = ["rt"] }

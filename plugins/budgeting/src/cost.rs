@@ -68,7 +68,7 @@ mod tests {
 
     /// `input_tokens` is the whole prompt and the cache counts are parts of it, so
     /// pricing the cached part again, or at another rate, would be a different
-    /// ceiling than the one ADR-0028 records: every input token at the input rate.
+    /// ceiling than the one ADR-0029 records: every input token at the input rate.
     #[test]
     fn cached_tokens_are_priced_as_the_input_they_are_part_of() {
         let price = Pricing::per_mtok(1.25, 10.0).unwrap();

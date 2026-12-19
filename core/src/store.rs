@@ -694,6 +694,37 @@ impl SessionStore {
         })
     }
 
+    /// The process holding `id` open, or `None` when no process does.
+    ///
+    /// A shared lock is tried without waiting and dropped at once, so the probe
+    /// never writes the pid file and never blocks. It holds that shared lock for
+    /// the moment it takes to drop it: a resume that tries to take the session in
+    /// that same moment is told the session is locked. Only operations a person
+    /// types probe, which is why that window is accepted rather than closed.
+    pub fn holder(&self, id: &SessionId) -> Result<Option<u32>, StoreError> {
+        let dir = self.dir(id)?;
+        if !dir.is_dir() {
+            return Err(StoreError::NotFound(id.clone()));
+        }
+        let path = dir.join(LOCK_FILE);
+        let mut options = OpenOptions::new();
+        options.read(true);
+        let file = match open_private(&path, &mut options) {
+            Ok(file) => file,
+            // A session that was never locked has no lock file, and nothing holds it.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(StoreError::io(&path, error)),
+        };
+        match Flock::lock(file, FlockArg::LockSharedNonblock) {
+            Ok(_released_on_drop) => Ok(None),
+            Err((_, error)) if error == Errno::EWOULDBLOCK || error == Errno::EAGAIN => {
+                // A holder that has not written its pid yet is still a holder.
+                Ok(Some(read_pid(&path).unwrap_or(0)))
+            }
+            Err((_, error)) => Err(StoreError::io(&path, io::Error::from(error))),
+        }
+    }
+
     /// The newest session a person started in `cwd`, which is what `--resume`
     /// means, and the directories a listing had to leave out while choosing it.
     ///
@@ -2678,6 +2709,46 @@ mod tests {
         // The lock is not sticky: closing the sink frees it.
         drop(events);
         store.open(&id).expect("open after release");
+    }
+
+    #[test]
+    fn the_holder_of_an_open_session_is_named_and_a_closed_one_has_none() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        assert_eq!(store.holder(&id).expect("probe"), Some(std::process::id()));
+        // The probe takes nothing, so a second probe answers the same.
+        assert_eq!(store.holder(&id).expect("probe"), Some(std::process::id()));
+        drop(open);
+        drop(events);
+        assert_eq!(store.holder(&id).expect("probe"), None);
+        // Nor does a probe of a free session leave it locked behind itself.
+        store.open(&id).expect("open after probe");
+    }
+
+    #[test]
+    fn the_holder_of_a_session_that_does_not_exist_is_an_error() {
+        let (_home, store) = store();
+        match store.holder(&SessionId::from("nope")) {
+            Err(StoreError::NotFound(id)) => assert_eq!(id.as_str(), "nope"),
+            other => panic!("expected NotFound, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_session_whose_lock_file_is_gone_has_no_holder() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        let dir = store.dir(&id).expect("dir");
+        drop(open);
+        drop(events);
+        std::fs::remove_file(dir.join(LOCK_FILE)).expect("remove lock");
+        assert_eq!(store.holder(&id).expect("probe"), None);
     }
 
     #[test]

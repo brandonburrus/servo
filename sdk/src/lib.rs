@@ -69,8 +69,8 @@ pub use hooks::{
     SessionCtx, SessionState, WarnFn,
 };
 pub use manager::{
-    CreateOpts, ForkOpts, Forked, ListFilter, Listing, Opened, Presentation, ResumeOpts,
-    ResumeTarget, SessionManager, StartupAnswer, StartupQuestion,
+    CreateOpts, ForkOpts, Forked, ListFilter, Listing, Opened, Placed, Presentation, ResumeOpts,
+    ResumeTarget, SessionManager, StartupAnswer, StartupQuestion, WorktreeChoice, WorktreeRemoved,
 };
 pub use manifest::{API_VERSION, Manifest};
 pub use palette::{Paint, Palette, Role, Tone};

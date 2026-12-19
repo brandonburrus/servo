@@ -1560,12 +1560,13 @@ fn help_lists_the_commands_this_build_has() {
     surface.wait_for(SETTLED);
 
     surface.type_at("/help\r");
-    // A row near the end of the listing: the table is taller than the surface,
-    // so the first rows have scrolled above it by the time it settles.
-    surface.wait_for("/help [command]");
+    // The listing draws whole, already scrolled to its last rows: the plugin
+    // commands at the end, past the built-ins (`/help` included) near the top.
+    surface.wait_for("/worktree [new");
     surface.wait_for("/fixture-thing");
-    // The alias suffix is the table's second column, so waiting on it waits for
-    // the listing itself rather than for a name the completion list also shows.
+    // The alias suffix is the table's second column, on a built-in's row
+    // (`/quit`, `/effort`) that scrolled off the top; page up to read it.
+    surface.type_at("\x1b[5~\x1b[5~");
     surface.wait_for("alias:");
     assert_eq!(mock.received(), 0, "help is answered by the surface");
 
@@ -2816,6 +2817,223 @@ fn a_refused_command_is_answered_at_the_surface() {
     );
     resumed.type_at("\u{3}");
     assert_eq!(resumed.wait_for_exit(), 0);
+}
+
+/// Run git in `dir` with a configuration of its own.
+fn git_in(dir: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Servo Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Servo Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .output()
+        .expect("git runs");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// The worktrees Servo made for `proj` under a home's default root, found by
+/// walking into plain grouping directories (such as the `default_prefix`
+/// subdirectory, `agents` by default) and stopping at a directory with its own
+/// `.git` file, which is what a linked worktree has.
+fn worktrees_of(home: &Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    collect_worktrees(&home.join(".servo/worktrees/proj"), &mut found);
+    found
+}
+
+fn collect_worktrees(dir: &Path, found: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries {
+        let path = entry.expect("an entry").path();
+        if path.join(".git").is_file() {
+            found.push(path);
+        } else if path.is_dir() {
+            collect_worktrees(&path, found);
+        }
+    }
+}
+
+/// With `worktree.auto` on, a surface opened and left makes no checkout; the
+/// first prompt moves the session into a worktree the title row names; and
+/// `/branch`, `/worktree new`, `/worktree ls`, and removing a worktree act on
+/// real checkouts.
+#[test]
+fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let base = scratch.path().canonicalize().expect("a canonical scratch");
+    let home = base.join("home");
+    let repo = base.join("proj");
+    for directory in [&home.join(".servo"), &repo] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::write(
+        home.join(".servo/config.json"),
+        r#"{ "worktree": { "auto": true } }"#,
+    )
+    .expect("a user config");
+    git_in(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    std::fs::write(repo.join("README"), "hello\n").expect("a file");
+    git_in(&repo, &["add", "README"]);
+    git_in(&repo, &["commit", "--quiet", "-m", "first"]);
+    let mock = Mock::start(vec![Reply {
+        assert: Assert::default(),
+        text: Some("answered in the worktree".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+        usage: None,
+    }]);
+
+    // Opened and left without a prompt: the repository is trusted, nothing else.
+    let mut surface = Surface::start_in(&repo, &home, &[], &mock);
+    surface.wait_for("Trust this project");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert!(worktrees_of(&home).is_empty(), "{:?}", worktrees_of(&home));
+
+    // The first prompt is answered in a worktree of its own.
+    let mut surface = Surface::start_in(&repo, &home, &[], &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("hello\r");
+    surface.wait_for("answered in the worktree");
+    let made = worktrees_of(&home);
+    assert_eq!(made.len(), 1, "{made:?}");
+    let first = made[0]
+        .file_name()
+        .expect("a name")
+        .to_string_lossy()
+        .into_owned();
+    surface.wait_for(&format!("servo/agents/{first}"));
+    let sessions = std::fs::read_dir(home.join(".servo/sessions"))
+        .expect("the session store")
+        .filter_map(|entry| {
+            let meta = entry.expect("an entry").path().join("meta.json");
+            std::fs::read_to_string(meta).ok()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        sessions.len(),
+        1,
+        "the unused session left nothing: {sessions:?}"
+    );
+    assert!(
+        sessions[0].contains(&*made[0].to_string_lossy()),
+        "{}",
+        sessions[0]
+    );
+
+    // `/branch` switches the checkout in place and the title row follows.
+    surface.type_at("/branch feature\r");
+    surface.wait_for("Switched to new branch");
+    surface.wait_for("feature");
+    assert_eq!(
+        git_in(&made[0], &["branch", "--show-current"]).trim(),
+        "feature"
+    );
+
+    // `/worktree new` opens a fresh session in another worktree.
+    surface.type_at("/worktree new second\r");
+    surface.wait_for("Opened a new session in");
+    surface.wait_for("servo/second");
+    assert!(home.join(".servo/worktrees/proj/second/README").is_file());
+
+    // Bare `/worktree` names this checkout: a worktree of `proj`, on its branch.
+    surface.type_at("/worktree\r");
+    surface.wait_for("a worktree of");
+    surface.wait_for("servo/second");
+
+    // `/branch main` is refused: `main` is checked out in the repository's main
+    // checkout, which this worktree is not, whether or not a session holds it.
+    surface.type_at("/branch main\r");
+    surface.wait_for("is checked out in");
+    assert_eq!(
+        git_in(&made[0], &["branch", "--show-current"]).trim(),
+        "feature",
+        "the refused switch changed nothing"
+    );
+
+    // `/worktree ls` lists the three checkouts.
+    surface.type_at("/worktree ls\r");
+    surface.wait_for("servo/second");
+
+    // The first worktree is free now but dirty: removing it is refused, naming
+    // the file, until it is cleaned.
+    std::fs::write(made[0].join("scratch"), "left by hand").expect("a dirty file");
+    surface.type_at(&format!("/worktree rm {first}\r"));
+    // A single word, never split by the terminal's own line wrap, unlike the
+    // two-word phrase around it.
+    surface.wait_for("committed");
+    surface.wait_for("scratch");
+    assert!(made[0].exists(), "a dirty worktree is not removed");
+    std::fs::remove_file(made[0].join("scratch")).expect("cleaned");
+
+    // Clean now: removing it asks, then removes it. `/branch feature` moved it
+    // off its `servo/*` name earlier, so the branch is kept as not Servo's own
+    // to delete, merged or not.
+    surface.type_at(&format!("/worktree rm {first}\r"));
+    // "Remove `" is the question's own first word, always at the start of its
+    // line regardless of how long the drawn name made the path before it; a
+    // phrase further into the line can land on either side of the terminal's
+    // wrap depending on that length.
+    surface.wait_for("Remove `");
+    surface.type_at("yes\r");
+    // A single word: the longer path can shift the line wrap between "is"
+    // and "kept", and this is the one unbroken word in that phrase.
+    surface.wait_for("kept");
+    assert!(!made[0].exists(), "the worktree was removed");
+    assert!(
+        !git_in(&repo, &["branch", "--list", "feature"])
+            .trim()
+            .is_empty(),
+        "a branch not named servo/* is kept however the removal went"
+    );
+
+    // A worktree with a commit nothing else reaches keeps its branch, named,
+    // once it is removed: `/worktree new` for a worktree to leave ahead, then
+    // another to free it, since a session cannot remove the one it is in.
+    surface.type_at("/worktree new ahead\r");
+    surface.wait_for("Opened a new session in");
+    surface.wait_for("servo/ahead");
+    let ahead = home.join(".servo/worktrees/proj/ahead");
+    git_in(
+        &ahead,
+        &["commit", "--quiet", "--allow-empty", "-m", "ahead of main"],
+    );
+    surface.type_at("/worktree new elsewhere\r");
+    surface.wait_for("Opened a new session in");
+    surface.wait_for("servo/elsewhere");
+
+    surface.type_at("/worktree rm ahead\r");
+    surface.wait_for("nothing else reaches");
+    surface.wait_for("ahead of main");
+    surface.type_at("yes\r");
+    surface.wait_for("branch servo/ahead is kept");
+    assert!(!ahead.exists(), "the worktree itself was still removed");
+    assert!(
+        !git_in(&repo, &["branch", "--list", "servo/ahead"])
+            .trim()
+            .is_empty(),
+        "its unmerged branch was kept"
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 
 /// `/mcp` is a slash command the plugin brings: it lists the servers the session

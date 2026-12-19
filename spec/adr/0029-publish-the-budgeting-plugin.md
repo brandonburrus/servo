@@ -1,18 +1,18 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0028: Publish the budgeting plugin as the twelfth crate, and let it rebuild its totals from the session log"
+title: "ADR-0029: Publish the budgeting plugin as the thirteenth crate, and let it rebuild its totals from the session log"
 description: Publish servo-agent-plugin-budgeting because the CLI links it, and settle how a plugin learns prices, the model in use, and what a resumed session already spent.
 tags: [spec, adr]
 status: draft
 generated: { by: "claude-code/sonnet-5-5", at: "2026-12-18T00:00:00Z" }
 ---
 
-# ADR-0028: Publish the budgeting plugin as the twelfth crate, and let it rebuild its totals from the session log
+# ADR-0029: Publish the budgeting plugin as the thirteenth crate, and let it rebuild its totals from the session log
 
 **Status**: Proposed
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
-**Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0016](0016-publish-the-sandbox-plugin.md) · [ADR-0020](0020-publish-the-context-and-compaction-plugins.md) · [ADR-0022](0022-publish-the-context-files-plugin.md) · [ADR-0024](0024-publish-the-skills-plugin.md) · [ADR-0026](0026-publish-the-mcp-plugin.md)
+**Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0016](0016-publish-the-sandbox-plugin.md) · [ADR-0020](0020-publish-the-context-and-compaction-plugins.md) · [ADR-0022](0022-publish-the-context-files-plugin.md) · [ADR-0024](0024-publish-the-skills-plugin.md) · [ADR-0026](0026-publish-the-mcp-plugin.md) · [ADR-0028](0028-worktree-plugin.md)
 
 ## Context
 
@@ -40,14 +40,14 @@ registry package cannot resolve unless the plugin is on crates.io, as with
 
 ## Decision
 
-Publish `servo-agent-plugin-budgeting` as the twelfth crate, and give plugins the
+Publish `servo-agent-plugin-budgeting` as the thirteenth crate, and give plugins the
 prices and the model additively.
 
 - **Published set:** `servo-agent-plugin-budgeting` sets `publish = true`, keeps the
   `servo-agent` prefix, the FSL-1.1-MIT license, and its own `LICENSE.md`, and
   depends only on `servo-agent-sdk` among workspace crates. It publishes after
-  `servo-agent-plugin-mcp` and before `servo-agent`; `scripts/publish-crates.sh`
-  and the release skill carry the twelve-crate list. The release procedure in
+  `servo-agent-plugin-worktree` and before `servo-agent`; `scripts/publish-crates.sh`
+  and the release skill carry the thirteen-crate list. The release procedure in
   [ADR-0014](0014-local-releases-with-the-release-skill.md) is otherwise unchanged.
 - **Prices:** `HostContext::pricing()` returns the `PriceTable` the host built from
   the config, empty when none is stated. The plugin takes it when it registers, so
@@ -145,7 +145,7 @@ prices and the model additively.
 
 - **Easier:** An owner can cap a session, and a resumed session cannot reset its
   cap by restarting.
-- **Harder:** There are twelve crates to publish and hold in step on each bump. The
+- **Harder:** There are thirteen crates to publish and hold in step on each bump. The
   first hook of a session does a blocking file read that never yields, so no hook
   timeout can interrupt it and it holds the (current-thread) runtime for as long as
   one read and parse of the log takes: about half a second for a 150 MB log of
@@ -216,4 +216,4 @@ where there is one.
 
 ## Related
 
-[ADR-0003](0003-fixed-loop-drivable-sessions.md) · [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0024](0024-publish-the-skills-plugin.md) · [ADR-0026](0026-publish-the-mcp-plugin.md) · [Tech spec: Config](../tech/config.md) · [Tech spec: Plugin system](../tech/plugin-system.md) · [Tech spec: Sessions](../tech/sessions.md) · [Roadmap: F12](../ROADMAP.md)
+[ADR-0003](0003-fixed-loop-drivable-sessions.md) · [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0024](0024-publish-the-skills-plugin.md) · [ADR-0026](0026-publish-the-mcp-plugin.md) · [ADR-0028](0028-worktree-plugin.md) · [Tech spec: Config](../tech/config.md) · [Tech spec: Plugin system](../tech/plugin-system.md) · [Tech spec: Sessions](../tech/sessions.md) · [Roadmap: F12](../ROADMAP.md)

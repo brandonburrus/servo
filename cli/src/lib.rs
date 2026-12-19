@@ -29,6 +29,7 @@ mod trust;
 mod usage;
 mod verbs;
 mod version;
+mod worktree;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -97,7 +98,7 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             ExitCode::SUCCESS
         }
         Command::Run(run_args) => match runtime() {
-            Ok(runtime) => match runtime.block_on(run::run(run_args)) {
+            Ok(runtime) => match runtime.block_on(run::run(run_args, access)) {
                 Ok(code) => ExitCode::from(code),
                 Err(fail) => usage(fail),
             },

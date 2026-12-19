@@ -29,12 +29,25 @@ use crate::picker::{self, Picker};
 use crate::terminal::Screen;
 use crate::view::{self, View};
 
+/// The terminal a surface draws on.
+///
+/// The writer is boxed so a test can draw into nothing: the process's own stdout
+/// is a terminal only when a person is running it.
+pub(crate) type Tty = Terminal<CrosstermBackend<Box<dyn io::Write + Send>>>;
+
+/// The terminal on the process's stdout, sized as it is now.
+pub(crate) fn tty() -> io::Result<Tty> {
+    Terminal::new(CrosstermBackend::new(Box::new(io::stdout())))
+}
+
 /// The terminal, the app, and the keys, as a command sees them.
 pub(crate) struct Shared {
     app: Mutex<App>,
     screen: Mutex<Screen>,
-    terminal: Mutex<Terminal<CrosstermBackend<io::Stdout>>>,
-    keys: tokio::sync::Mutex<EventStream>,
+    terminal: Mutex<Tty>,
+    /// Opened on the first read rather than with the surface: opening it takes
+    /// the controlling terminal, which a test has none of.
+    keys: tokio::sync::Mutex<Option<EventStream>>,
     commands: Mutex<Vec<Arc<dyn SlashCommand>>>,
     /// The command level the surface was started on, kept so a replacement app
     /// shows what the first one was told to show.
@@ -53,7 +66,7 @@ impl Shared {
     pub(crate) fn new(
         app: App,
         screen: Screen,
-        terminal: Terminal<CrosstermBackend<io::Stdout>>,
+        terminal: Tty,
         commands: Vec<Arc<dyn SlashCommand>>,
         manager: Arc<dyn SessionManager>,
     ) -> Self {
@@ -63,7 +76,7 @@ impl Shared {
             app: Mutex::new(app),
             screen: Mutex::new(screen),
             terminal: Mutex::new(terminal),
-            keys: tokio::sync::Mutex::new(EventStream::new()),
+            keys: tokio::sync::Mutex::new(None),
             commands: Mutex::new(commands),
             level,
             manager,
@@ -73,6 +86,24 @@ impl Shared {
         }
     }
 
+    /// A surface that draws into nothing and owns no terminal, for a test that
+    /// drives what the loop does without a person at a keyboard.
+    #[cfg(test)]
+    pub(crate) fn detached(app: App, manager: Arc<dyn SessionManager>) -> Self {
+        use ratatui::layout::Rect;
+        use ratatui::{TerminalOptions, Viewport};
+
+        // A fixed viewport is the one size ratatui does not ask the terminal for.
+        let terminal = Terminal::with_options(
+            CrosstermBackend::new(Box::new(io::sink()) as Box<dyn io::Write + Send>),
+            TerminalOptions {
+                viewport: Viewport::Fixed(Rect::new(0, 0, 80, 24)),
+            },
+        )
+        .expect("a fixed viewport needs no terminal");
+        Self::new(app, Screen::untaken(), terminal, Vec::new(), manager)
+    }
+
     /// The app, for a caller that might be holding nothing else.
     pub(crate) fn app(&self) -> MutexGuard<'_, App> {
         self.app.lock().unwrap_or_else(|poison| poison.into_inner())
@@ -80,7 +111,7 @@ impl Shared {
 
     /// Take back the terminal and its screen so another surface can keep drawing
     /// on the same alternate screen instead of leaving and re-entering it.
-    pub(crate) fn into_terminal(self) -> (Screen, Terminal<CrosstermBackend<io::Stdout>>) {
+    pub(crate) fn into_terminal(self) -> (Screen, Tty) {
         (
             self.screen
                 .into_inner()
@@ -140,7 +171,7 @@ impl Shared {
     /// the command to finish instead of drawing them into a prompt.
     pub(crate) async fn next_key(&self) -> Option<Input> {
         let mut keys = self.keys.lock().await;
-        match keys.next().await {
+        match keys.get_or_insert_with(EventStream::new).next().await {
             Some(Ok(event)) => {
                 // The key is in hand here whether the loop reads it or a command
                 // asking a question does, so this is where its wait begins. Only
