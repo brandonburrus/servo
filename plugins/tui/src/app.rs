@@ -2756,12 +2756,18 @@ impl App {
         self.history.reset();
     }
 
+    /// Keep a line to be recalled, showing nothing of it: what a command that
+    /// keeps its line off the screen is owed.
+    pub(crate) fn recall(&mut self, line: &str) {
+        self.history.push(line).ok();
+    }
+
     /// The line that ran a command, echoed where a typed line goes.
     ///
     /// It is remembered for recall and counted as nothing else: a command is not a
     /// turn, so the queue the status line counts never sees it.
     pub(crate) fn slashed(&mut self, line: &str) {
-        self.history.push(line).ok();
+        self.recall(line);
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,

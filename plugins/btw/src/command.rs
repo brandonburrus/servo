@@ -29,6 +29,12 @@ impl SlashCommand for SideQuestion {
         "<question>"
     }
 
+    /// The box leaves the screen as it was, which a line echoed into the
+    /// conversation would not.
+    fn echoed(&self) -> bool {
+        false
+    }
+
     fn details(&self) -> &str {
         "Asks the model one question from the conversation so far, from a copy of it: no command \
          is run to answer, and the answer shows in a box that closes with a key. The \
@@ -261,6 +267,13 @@ mod tests {
             details.contains("no command") && details.contains("not added"),
             "{details}"
         );
+    }
+
+    /// The box leaves nothing behind, and a line echoed into the conversation
+    /// would be what it left.
+    #[test]
+    fn the_line_that_asks_is_not_echoed() {
+        assert!(!SideQuestion.echoed());
     }
 
     /// With nothing to ask there is nothing to fork: a fork is a copy of the whole

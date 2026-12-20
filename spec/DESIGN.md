@@ -672,6 +672,8 @@ inferred from the words, and the two never trade places.
   frame) holding text instead of rows. Nothing is added to the transcript and
   nothing is left behind once it closes, so the rows under it are exactly the rows
   that were there.
+- **The line that asked is not echoed.** `/btw` leaves no `◆` line behind it, so
+  closing the box leaves the screen as it was. Up recalls the line.
 - **The conversation keeps drawing.** The box is drawn over a transcript that is
   still live: a turn running behind it keeps streaming, and its rows move under the
   box without moving the box.

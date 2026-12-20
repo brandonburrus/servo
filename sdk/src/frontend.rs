@@ -307,6 +307,16 @@ pub trait SlashCommand: Send + Sync + 'static {
         false
     }
 
+    /// Whether the line that ran the command is shown in the conversation, where a
+    /// typed line goes.
+    ///
+    /// A command whose answer is kept out of the conversation returns `false`, so
+    /// that nothing of it is left on screen once it is done. The line is still kept
+    /// for recall, as any typed line is. Defaults to `true`.
+    fn echoed(&self) -> bool {
+        true
+    }
+
     /// Run it against the session the frontend is showing.
     async fn run(
         &self,
@@ -585,6 +595,12 @@ mod tests {
     #[test]
     fn a_slash_command_cannot_be_cancelled_unless_it_says_so() {
         assert!(!Plain.cancellable());
+    }
+
+    /// A command's line is part of what is on screen unless it says otherwise.
+    #[test]
+    fn a_slash_command_is_echoed_unless_it_says_otherwise() {
+        assert!(Plain.echoed());
     }
 
     /// A surface that implements only what the trait requires, and remembers what

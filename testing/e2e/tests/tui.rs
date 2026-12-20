@@ -4095,6 +4095,11 @@ fn a_side_question_is_answered_in_a_box_and_leaves_no_trace() {
     surface.wait_for("you asked whether the build is green");
     surface.type_at("\u{1b}");
     surface.wait_until_gone("you asked whether the build is green");
+    assert!(
+        !surface.screen.text().contains("what did I just ask"),
+        "the line that asked is still on screen:\n{}",
+        surface.screen.text()
+    );
 
     turn(&mut surface, "and now", "all clear");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());

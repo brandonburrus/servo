@@ -26,10 +26,16 @@ pub trait SlashCommand: Send + Sync + 'static {
     fn usage(&self) -> &str { "" }
     fn details(&self) -> &str { "" }
     fn cancellable(&self) -> bool { false }
+    fn echoed(&self) -> bool { true }
     async fn run(&self, args: &str, services: &dyn FrontendServices,
                  session: Arc<dyn SessionHandle>) -> Result<()>;
 }
 ```
+
+`echoed` says whether the line that ran the command is shown in the conversation,
+where a typed line goes. A command whose answer is kept out of the conversation
+returns `false`, as `/btw` does, so nothing of it is left on screen. The line is
+still kept for recall.
 
 `cancellable` says a person may cancel the command with Esc or Ctrl-C while it runs.
 A frontend awaits a command, so one that waits on something slow would otherwise hold

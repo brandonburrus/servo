@@ -16,7 +16,8 @@
   or the transcript, and closing the box before the answer lands cancels it. The box's keys are rows of the
   keymap table. The spec's `ForkSpec` is dropped: its durable half is `SessionManager::fork`, and a fork that
   runs tools would not be ephemeral. Added the `btw` plugin as the fourteenth published crate and the
-  `FrontendServices::aside` seam. A fork runs no hooks, so the budgeting plugin neither counts nor stops a side
+  `FrontendServices::aside` seam, with `SlashCommand::echoed` so the line that asked stays off the screen
+  (it is still kept for recall). A fork runs no hooks, so the budgeting plugin neither counts nor stops a side
   question; the budgets page lists it with the other limits. The loop's control flow did not change, which
   answers the open question about `/btw` fitting in a plugin.
 - Removed every reference to the `Verification gate` CI job, which `ci.yml` no longer has,

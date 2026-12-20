@@ -503,7 +503,7 @@ impl Interactive {
                                 dirty = true;
                             }
                             Action::Slash(line) => {
-                                shared.app().slashed(&line);
+                                echo(&shared, &line);
                                 let ran = if slash_is_cancellable(&shared, &line) {
                                     slash_cancellable(&shared, session, &line, &mut signals).await
                                 } else {
@@ -966,6 +966,21 @@ async fn slash(
     let said = switched.map(|next| (next, shared.take_since(before)));
     let _ = shared.draw();
     said
+}
+
+/// Put a `/name` line where a typed line goes, unless its command keeps it off the
+/// screen. Either way it is there to recall.
+fn echo(shared: &Shared, line: &str) {
+    let (name, _) = route(line);
+    // A line that names no command is shown, so the refusal under it has
+    // something to refer to.
+    let shown = shared.find(&name).is_none_or(|command| command.echoed());
+    let mut app = shared.app();
+    if shown {
+        app.slashed(line);
+    } else {
+        app.recall(line);
+    }
 }
 
 /// Whether the command a `/name` line names says a person may cancel it.
@@ -2757,6 +2772,62 @@ mod tests {
             frontend.commands.get().map(Vec::len),
             Some(1),
             "the first registry is the one it keeps, because a session may already be running against it"
+        );
+    }
+
+    /// A command that keeps its line off the screen, as `/btw` does.
+    struct Unseen;
+
+    #[async_trait]
+    impl SlashCommand for Unseen {
+        fn name(&self) -> &str {
+            "unseen"
+        }
+
+        fn summary(&self) -> &str {
+            "keeps its line off the screen"
+        }
+
+        fn echoed(&self) -> bool {
+            false
+        }
+
+        async fn run(
+            &self,
+            _args: &str,
+            _services: &dyn FrontendServices,
+            _session: Arc<dyn SessionHandle>,
+        ) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The line of a command that keeps it off the screen is remembered and not
+    /// shown; every other line, one that names no command included, is shown as it
+    /// always was.
+    #[test]
+    fn a_command_line_is_echoed_unless_its_command_keeps_it_off_the_screen() {
+        let shared = surface(&Arc::new(Where::default()), None);
+        shared.replace_slash_commands(vec![Arc::new(Unseen), Arc::new(Quiet("seen"))]);
+
+        echo(&shared, "/unseen what was that");
+        assert!(shared.app().blocks.is_empty(), "nothing is shown");
+        echo(&shared, "/seen");
+        echo(&shared, "/nonesuch");
+
+        let shown: Vec<String> = shared
+            .app()
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::User { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shown, ["/seen", "/nonesuch"]);
+        assert_eq!(
+            shared.app().history.entries(),
+            ["/unseen what was that", "/seen", "/nonesuch"]
         );
     }
 

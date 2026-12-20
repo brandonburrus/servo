@@ -93,6 +93,11 @@ The default waits and prints the answer under its title, for a surface with
 nowhere to float one. The terminal surface draws a centred box in the picker's
 language that closes with a key and leaves the view as it was.
 
+Leaving the view as it was also needs the line that asked to stay off it, so
+`SlashCommand::echoed` is a third defaulted SDK method: `true` for every command,
+`false` for `/btw`. The line is still kept in the prompt history, because recall
+is the person's own record on their own machine and the model never reads it.
+
 ### Side requests are not recorded
 
 The fork's requests are not in the session's log, so they are not replayable and
