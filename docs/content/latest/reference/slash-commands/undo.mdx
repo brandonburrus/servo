@@ -54,7 +54,9 @@ recorded. Nested repositories and submodules are left as they are.
 
 If you changed files by hand or with a `!` command, or a background job did, since the last restore point,
 Servo records that state as a restore point of its own before it restores anything.
-The report names those files, and `/undo` can bring them back.
+The report names those files, and `/undo` can bring them back. When a call was
+interrupted before the session had any restore point, `/undo` records what it changed
+the same way, and lists it as `Changes since the last checkpoint`.
 
 ## What it prints
 
@@ -103,7 +105,12 @@ undo. The same applies to the changes Servo saved first.
   removed an object it needed), in which case that point is refused and nothing is
   changed;
 - the restore would need to put a file where a directory is and that directory
-  holds ignored files, which a restore will not delete.
+  holds ignored files, which a restore will not delete;
+- the restore would write over an ignored file whose content no restore point has,
+  as happens when the change you are undoing added the `.gitignore` rule that
+  now hides it. The message names the file; move it aside and run `/undo` again;
+- the restore would bring back a file whose name is not valid text, which Servo
+  cannot check for something in its way.
 
 A restore that fails part way is rolled back, so the checkout is left as it was and
 the report says so.

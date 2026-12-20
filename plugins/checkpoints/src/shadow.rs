@@ -35,6 +35,10 @@ const SETTINGS: [(&str, &str); 9] = [
 /// were interrupted halfway is configured again rather than trusted.
 const CONFIGURED: &str = "servo.configured";
 
+/// The attributes the shadow applies to every path, in place of the checkout's:
+/// none of the conversions git can make between a file and its blob.
+const NEUTRAL_ATTRIBUTES: &str = "* -text -ident -filter -working-tree-encoding\n";
+
 /// Where the settings are kept in the shadow's config, for an opener that has
 /// none of its own.
 const MAX_HISTORY_KEY: &str = "servo.maxhistory";
@@ -265,22 +269,34 @@ enum Status {
 struct Change {
     status: Status,
     path: String,
+    /// Whether the name git printed was not valid text, so `path` is a stand-in
+    /// that names no file on disk.
+    lossy: bool,
     /// A nested repository, which a restore never enters.
     gitlink: bool,
+    /// The mode and blob id the path has in the newer of the two states.
+    new_mode: String,
+    new_oid: String,
 }
 
 /// The changes `git diff-tree -r -z --raw` printed: for each, a
 /// `:<old mode> <new mode> <old id> <new id> <status>` field and then the path.
 fn parse_changes(raw: &[u8]) -> Result<Vec<Change>, Refusal> {
-    let text = String::from_utf8_lossy(raw);
-    let mut fields = text.split('\0').filter(|field| !field.is_empty());
+    let mut fields = raw
+        .split(|byte| *byte == 0)
+        .filter(|field| !field.is_empty());
     let mut changes = Vec::new();
     while let Some(meta) = fields.next() {
-        let path = fields
+        let meta = String::from_utf8_lossy(meta);
+        let raw_path = fields
             .next()
             .ok_or_else(|| Refusal::new("git diff-tree ended in the middle of a change"))?;
+        let (path, lossy) = match std::str::from_utf8(raw_path) {
+            Ok(path) => (path.to_owned(), false),
+            Err(_) => (String::from_utf8_lossy(raw_path).into_owned(), true),
+        };
         let parts: Vec<&str> = meta.trim_start_matches(':').split(' ').collect();
-        let [old_mode, new_mode, _, _, status] = parts.as_slice() else {
+        let [old_mode, new_mode, _, new_oid, status] = parts.as_slice() else {
             return Err(Refusal::new(format!("git diff-tree said {meta:?}")));
         };
         let status = match status.chars().next() {
@@ -292,8 +308,11 @@ fn parse_changes(raw: &[u8]) -> Result<Vec<Change>, Refusal> {
         };
         changes.push(Change {
             status,
-            path: path.to_owned(),
+            path,
+            lossy,
             gitlink: *old_mode == "160000" || *new_mode == "160000",
+            new_mode: (*new_mode).to_owned(),
+            new_oid: (*new_oid).to_owned(),
         });
     }
     Ok(changes)
@@ -384,7 +403,12 @@ pub(crate) struct Shadow {
     repo: Repo,
     root: PathBuf,
     plugin_dir: PathBuf,
+    /// The checkout's git directory shared by its worktrees, where its own
+    /// `info/exclude` is.
+    common: PathBuf,
     max_history: usize,
+    /// The configured patterns written after the checkout's own ignore rules.
+    exclude: Vec<String>,
     lock: Arc<Mutex<()>>,
 }
 
@@ -476,38 +500,54 @@ impl Shadow {
             &alternates.join("alternates"),
             format!("{objects_line}\n").as_bytes(),
         )?;
-        // What the checkout's own `.git/info/exclude` ignores, then the configured
-        // patterns, read afresh on every open because the user edits both.
         let info = git_dir.join("info");
         create_private_dir(&info)?;
-        let mut exclude = fs::read(common.join("info/exclude")).unwrap_or_default();
-        if !settings.exclude.is_empty() && !exclude.is_empty() && !exclude.ends_with(b"\n") {
-            exclude.push(b'\n');
-        }
-        for pattern in &settings.exclude {
-            exclude.extend_from_slice(pattern.as_bytes());
-            exclude.push(b'\n');
-        }
-        let rules_changed = write_if_changed(&info.join("exclude"), &exclude)?;
+        // The checkout's attributes would convert line endings, expand `$Id$`, or
+        // re-encode a file on its way in or out, so what an undo wrote back would
+        // not be what it recorded. `info/attributes` outranks every other source.
+        write_if_changed(&info.join("attributes"), NEUTRAL_ATTRIBUTES.as_bytes())?;
 
         let lock = lock_for(fs::canonicalize(&git_dir).unwrap_or(git_dir));
         let shadow = Self {
             repo,
             root,
             plugin_dir,
+            common,
             max_history: settings.max_history,
+            exclude: settings.exclude,
             lock,
         };
-        if rules_changed {
-            shadow.rebaseline()?;
+        {
+            let _guard = shadow.guard();
+            shadow.sync_rules()?;
         }
         Ok(Some(shadow))
     }
 
+    /// Bring the shadow's ignore rules up to date with the checkout's own
+    /// `.git/info/exclude`, then the configured patterns. Run on every snapshot,
+    /// because the person edits the first while a session runs. The caller holds
+    /// the lock.
+    fn sync_rules(&self) -> Result<(), Refusal> {
+        let mut exclude = fs::read(self.common.join("info/exclude")).unwrap_or_default();
+        if !self.exclude.is_empty() && !exclude.is_empty() && !exclude.ends_with(b"\n") {
+            exclude.push(b'\n');
+        }
+        for pattern in &self.exclude {
+            exclude.extend_from_slice(pattern.as_bytes());
+            exclude.push(b'\n');
+        }
+        let info = self.plugin_dir.join("repo/info");
+        if write_if_changed(&info.join("exclude"), &exclude)? {
+            self.rebaseline_locked()?;
+        }
+        Ok(())
+    }
+
     /// Move the newest state past what the ignore rules now skip, without a row:
-    /// a rule added since the last snapshot is not a change to the files.
-    fn rebaseline(&self) -> Result<(), Refusal> {
-        let _guard = self.guard();
+    /// a rule added since the last snapshot is not a change to the files. The
+    /// caller holds the lock.
+    fn rebaseline_locked(&self) -> Result<(), Refusal> {
         let Some(head) = self.head()? else {
             return Ok(());
         };
@@ -663,6 +703,11 @@ impl Shadow {
         }
         let changes = self.changes(&pre, &target)?;
         self.refuse_to_destroy_ignored_files(&changes)?;
+        // Read before anything is restored: once the files have moved, a failure
+        // has to be a rollback and not a reason to stop.
+        let head = self
+            .head()?
+            .ok_or_else(|| Refusal::new("the checkpoint history has no newest state"))?;
 
         // The shadow's index holds `pre` exactly, because the snapshot above
         // just wrote it from the work tree. Reusing it, rather than reading
@@ -673,30 +718,20 @@ impl Shadow {
             .repo
             .output(&["read-tree", "--reset", "-u", &target], b"")?;
         if !restored.success {
-            let problem = restored.refusal().problem;
-            let rolled_back = self
-                .repo
-                .output(&["read-tree", "--reset", "-u", &pre], b"")?;
-            return Err(Refusal::new(if rolled_back.success {
-                format!("the undo failed and was rolled back: {problem}")
-            } else {
-                format!(
-                    "the undo failed ({problem}) and rolling it back failed too: {}",
-                    rolled_back.refusal().problem
-                )
-            }));
+            return Err(self.rolled_back(&pre, &restored.refusal().problem));
         }
 
-        let head = self
-            .head()?
-            .ok_or_else(|| Refusal::new("the checkpoint history has no newest state"))?;
         let spec = RowSpec {
             kind: Kind::Undo,
             label: &format!("/undo to before {}", row.label),
             call: None,
             prompt: None,
         };
-        self.record(&head, &spec, &pre, &target, changes.len())?;
+        // An undo with no row of its own could not be undone and would not be
+        // reported, so a failure here puts the files back too.
+        if let Err(refusal) = self.record(&head, &spec, &pre, &target, changes.len()) {
+            return Err(self.rolled_back(&pre, &refusal.problem));
+        }
 
         let mut undone = Undone {
             outside,
@@ -717,6 +752,28 @@ impl Shadow {
         Ok(undone)
     }
 
+    /// Put the work tree back to `pre` after an undo failed with `problem`, and
+    /// say what happened to both.
+    fn rolled_back(&self, pre: &str, problem: &str) -> Refusal {
+        let back = self
+            .repo
+            .output(&["read-tree", "--reset", "-u", pre], b"")
+            .and_then(|output| {
+                if output.success {
+                    Ok(())
+                } else {
+                    Err(output.refusal())
+                }
+            });
+        Refusal::new(match back {
+            Ok(()) => format!("the undo failed and was rolled back: {problem}"),
+            Err(refusal) => format!(
+                "the undo failed ({problem}) and rolling it back failed too: {}",
+                refusal.problem
+            ),
+        })
+    }
+
     /// The per-repository lock, held for a whole public call so two callers
     /// never interleave their reads and ref updates. A holder that panicked
     /// left nothing half-written that the next call cannot see, so poison is
@@ -728,6 +785,7 @@ impl Shadow {
     /// Record the work tree's state as a row when it differs from the newest
     /// state. The caller holds the lock.
     fn snapshot_locked(&self, spec: &RowSpec<'_>) -> Result<Captured, Refusal> {
+        self.sync_rules()?;
         let tree = self.capture()?;
         let Some(head) = self.head()? else {
             let baseline = self.commit(&tree, None, "baseline", unix_now())?;
@@ -780,6 +838,31 @@ impl Shadow {
         let added = self.repo.output(&["add", "-A", "--ignore-errors"], b"")?;
         if !added.success && !only_empty_nested_repositories(&added.stderr) {
             return Err(added.refusal());
+        }
+        // `add -A` records a nested repository as one entry naming its commit.
+        // A restore never enters one, so a row whose only change is such an entry
+        // could not be undone and would still use up the history.
+        let staged = self
+            .repo
+            .output(&["ls-files", "--stage", "-z"], b"")?
+            .bytes()?;
+        let mut nested = Vec::new();
+        for entry in staged.split(|byte| *byte == 0) {
+            // `<mode> <id> <stage>\t<path>`
+            if entry.starts_with(b"160000 ")
+                && let Some(tab) = entry.iter().position(|byte| *byte == b'\t')
+            {
+                nested.extend_from_slice(&entry[tab + 1..]);
+                nested.push(0);
+            }
+        }
+        if !nested.is_empty() {
+            self.repo
+                .output(
+                    &["update-index", "--force-remove", "-z", "--stdin"],
+                    &nested,
+                )?
+                .bytes()?;
         }
         Ok(self.repo.run(&["write-tree"])?.trim().to_owned())
     }
@@ -913,8 +996,10 @@ impl Shadow {
         }
         self.update_refs(&commands)?;
         if dropped > 0 {
-            let marker = self.plugin_dir.join(PRUNE_DUE);
-            fs::write(&marker, b"").map_err(|error| io_refusal("write", &marker, &error))?;
+            // The refs have moved, so the row stands whatever happens here. A
+            // marker that cannot be written only leaves the dropped rows' content
+            // on disk until a later drop writes it.
+            let _ = fs::write(self.plugin_dir.join(PRUNE_DUE), b"");
         }
         Ok(Row {
             seq,
@@ -993,36 +1078,74 @@ impl Shadow {
         Ok(tree)
     }
 
-    /// Refuse when a restore would put a file where a directory is and that
-    /// directory holds files the checkout ignores. Git replaces the directory
-    /// with everything in it, which would destroy files no checkpoint holds.
+    /// Refuse a restore that would write over something no row holds.
+    ///
+    /// A path the restore would bring back (`Added`) was not in the work tree
+    /// when it was captured, or it would be in `pre` already. So anything found
+    /// there is ignored now, and its content is in no checkpoint: a directory
+    /// holding ignored files, which git would replace with everything in it, or a
+    /// file that is not the one the restore would write.
     fn refuse_to_destroy_ignored_files(&self, changes: &[Change]) -> Result<(), Refusal> {
         for change in changes
             .iter()
             .filter(|change| !change.gitlink && change.status == Status::Added)
         {
-            let in_the_way = fs::symlink_metadata(self.root.join(&change.path))
-                .is_ok_and(|metadata| metadata.is_dir());
-            if !in_the_way {
-                continue;
-            }
-            let ignored = self.repo.run(&[
-                "ls-files",
-                "--others",
-                "--ignored",
-                "--exclude-standard",
-                "-z",
-                "--",
-                &format!(":(literal){}", change.path),
-            ])?;
-            if let Some(first) = ignored.split('\0').find(|path| !path.is_empty()) {
+            if change.lossy {
                 return Err(Refusal::new(format!(
-                    "{} is a directory holding ignored files such as {first}, and the undo needs a file there; nothing was changed",
+                    "{} is not valid text, so the undo cannot tell whether it would write over something there; nothing was changed",
+                    change.path
+                )));
+            }
+            let Ok(metadata) = fs::symlink_metadata(self.root.join(&change.path)) else {
+                continue;
+            };
+            if metadata.is_dir() {
+                let ignored = self.repo.run(&[
+                    "ls-files",
+                    "--others",
+                    "--ignored",
+                    "--exclude-standard",
+                    "-z",
+                    "--",
+                    &format!(":(literal){}", change.path),
+                ])?;
+                if let Some(first) = ignored.split('\0').find(|path| !path.is_empty()) {
+                    return Err(Refusal::new(format!(
+                        "{} is a directory holding ignored files such as {first}, and the undo needs a file there; nothing was changed",
+                        change.path
+                    )));
+                }
+            } else if !self.already_holds(change, &metadata)? {
+                return Err(Refusal::new(format!(
+                    "{} is ignored and holds content no checkpoint has, and the undo would write over it; move it aside and undo again; nothing was changed",
                     change.path
                 )));
             }
         }
         Ok(())
+    }
+
+    /// Whether the file or link at `change`'s path is already what the restore
+    /// would write there, so writing it loses nothing.
+    fn already_holds(&self, change: &Change, metadata: &fs::Metadata) -> Result<bool, Refusal> {
+        let held = if metadata.file_type().is_symlink() {
+            let Ok(target) = fs::read_link(self.root.join(&change.path)) else {
+                return Ok(false);
+            };
+            if change.new_mode != "120000" {
+                return Ok(false);
+            }
+            self.repo.run_stdin(
+                &["hash-object", "--stdin"],
+                target.as_os_str().as_encoded_bytes(),
+            )?
+        } else if metadata.is_file() {
+            self.repo
+                .run(&["hash-object", "--no-filters", "--", &change.path])?
+        } else {
+            return Ok(false);
+        };
+        Ok(held.trim() == change.new_oid)
     }
 
     /// Delete the objects dropped rows alone held, if a drop left a marker.
@@ -1519,7 +1642,7 @@ mod tests {
     }
 
     #[test]
-    fn a_nested_repository_is_one_entry_and_its_files_are_not_captured() {
+    fn a_nested_repository_is_not_captured_at_all() {
         let fx = Fixture::new();
         let nested = fx.root.join("nested");
         repository(&nested, true);
@@ -1527,9 +1650,178 @@ mod tests {
         let shadow = started(&fx, 100);
         write(&fx.root, "a.txt", "a\n");
         let row = call(&shadow, "a");
-        assert_eq!(fx.paths_in(&row.after), ["README", "a.txt", "nested"]);
-        let entry = fx.shadow_git(&["ls-tree", &row.after, "nested"]);
-        assert!(entry.starts_with("160000 commit "), "{entry}");
+        assert_eq!(
+            fx.paths_in(&row.after),
+            ["README", "a.txt"],
+            "not as a file and not as an entry that names its commit"
+        );
+    }
+
+    #[test]
+    fn a_change_inside_only_a_nested_repository_is_not_a_change() {
+        let fx = Fixture::new();
+        let nested = fx.root.join("nested");
+        repository(&nested, true);
+        crate::git::testing::commit(&nested, "inner.txt", "first\n", "first");
+        let shadow = started(&fx, 100);
+
+        crate::git::testing::commit(&nested, "inner.txt", "second\n", "second");
+        let moved = shadow
+            .snapshot(Kind::Call, "commit inside", None, None)
+            .expect("snapshots");
+
+        assert_eq!(
+            moved, None,
+            "a row nothing could restore would use up the history"
+        );
+        assert!(shadow.rows().expect("rows").is_empty());
+    }
+
+    /// The attributes of the checkout never change what is recorded or put back:
+    /// line-ending rules, `$Id$` expansion, and the like would otherwise hand an
+    /// undo different bytes than the file had.
+    #[test]
+    fn attributes_in_the_checkout_do_not_change_the_bytes_an_undo_restores() {
+        let fx = Fixture::new();
+        write(
+            &fx.root,
+            ".gitattributes",
+            "*.txt text eol=lf\n*.id ident\n",
+        );
+        write(&fx.root, "crlf.txt", "one\r\ntwo\r\n");
+        write(&fx.root, "stamp.id", "$Id: kept as written $\n");
+        let shadow = started(&fx, 100);
+        write(&fx.root, "crlf.txt", "changed\n");
+        write(&fx.root, "stamp.id", "changed\n");
+        let row = call(&shadow, "rewrite both");
+
+        shadow.undo(&row).expect("undoes");
+
+        assert_eq!(read(&fx.root, "crlf.txt"), "one\r\ntwo\r\n");
+        assert_eq!(read(&fx.root, "stamp.id"), "$Id: kept as written $\n");
+    }
+
+    /// A path git prints as bytes that are not text cannot be checked for a
+    /// directory in its way by the name the report would show, so a restore that
+    /// would put it back is refused rather than guessed at.
+    #[test]
+    fn a_path_that_is_not_text_makes_a_restore_that_would_recreate_it_refuse() {
+        let raw = b":000000 100644 0000000000000000000000000000000000000000 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 A\0caf\xe9\0";
+        let changes = parse_changes(raw).expect("parses");
+        assert!(changes[0].lossy);
+        let fx = Fixture::new();
+        let shadow = fx.open(100);
+
+        let refusal = shadow
+            .refuse_to_destroy_ignored_files(&changes)
+            .expect_err("refused");
+
+        assert!(refusal.problem.contains("not valid text"), "{refusal}");
+        assert!(refusal.problem.contains("nothing was changed"), "{refusal}");
+    }
+
+    #[test]
+    fn a_path_that_is_text_is_not_lossy() {
+        let changes = parse_changes(
+            b":000000 100644 0000000000000000000000000000000000000000 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 A\0caf\xc3\xa9\0",
+        )
+        .expect("parses");
+        assert_eq!(changes[0].path, "caf\u{e9}");
+        assert!(!changes[0].lossy);
+    }
+
+    /// A file an undo would bring back can be sitting there already, ignored for
+    /// now and so held by no row. Writing over it would lose what it holds.
+    #[test]
+    fn an_ignored_file_an_undo_would_overwrite_with_other_content_is_refused() {
+        let fx = Fixture::new();
+        let shadow = started(&fx, 100);
+        write(&fx.root, "config.txt", "v1\n");
+        call(&shadow, "add config");
+        write(&fx.root, ".gitignore", "config.txt\n");
+        write(&fx.root, "config.txt", "v2\n");
+        let second = call(&shadow, "ignore and change it");
+
+        let refusal = shadow.undo(&second).expect_err("v2 is held by no row");
+
+        assert!(refusal.problem.contains("config.txt"), "{refusal}");
+        assert!(refusal.problem.contains("nothing was changed"), "{refusal}");
+        assert_eq!(read(&fx.root, "config.txt"), "v2\n");
+        assert_eq!(read(&fx.root, ".gitignore"), "config.txt\n");
+        assert_eq!(shadow.rows().expect("rows").len(), 2, "no undo row");
+    }
+
+    #[test]
+    fn an_ignored_file_that_already_holds_what_an_undo_would_write_is_left_alone() {
+        let fx = Fixture::new();
+        let shadow = started(&fx, 100);
+        write(&fx.root, "config.txt", "v1\n");
+        call(&shadow, "add config");
+        write(&fx.root, ".gitignore", "config.txt\n");
+        let second = call(&shadow, "ignore it");
+
+        shadow.undo(&second).expect("nothing would be lost");
+
+        assert_eq!(read(&fx.root, "config.txt"), "v1\n");
+        assert!(!fx.root.join(".gitignore").exists());
+    }
+
+    #[test]
+    fn rules_the_user_changes_mid_session_apply_to_the_next_snapshot() {
+        let fx = Fixture::new();
+        let shadow = started(&fx, 100);
+        write(&fx.root, "private.log", "secret\n");
+        fs::create_dir_all(fx.root.join(".git/info")).expect("info");
+        fs::write(fx.root.join(".git/info/exclude"), "private.log\n").expect("exclude");
+        write(&fx.root, "a.txt", "a\n");
+
+        let row = call(&shadow, "make files");
+
+        assert_eq!(fx.paths_in(&row.after), ["README", "a.txt"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_undo_that_cannot_record_itself_is_rolled_back() {
+        use std::os::unix::fs::PermissionsExt;
+        let fx = Fixture::new();
+        let shadow = started(&fx, 100);
+        write(&fx.root, "a.txt", "a\n");
+        let row = call(&shadow, "make a");
+        let refs = fx.plugin_dir.join("repo/refs/servo");
+        let _unlock = Unlock(refs.clone());
+        fs::set_permissions(&refs, fs::Permissions::from_mode(0o555)).expect("lock");
+        if fs::write(refs.join("probe"), "").is_ok() {
+            // Running as a user permissions do not bind: the failure cannot be made.
+            return;
+        }
+
+        let refusal = shadow.undo(&row).expect_err("no ref can be written");
+
+        assert!(refusal.problem.contains("rolled back"), "{refusal}");
+        assert!(
+            fx.root.join("a.txt").exists(),
+            "the files are as they were before the attempt"
+        );
+        drop(_unlock);
+        assert_eq!(shadow.rows().expect("rows").len(), 1, "no undo row");
+    }
+
+    #[test]
+    fn a_prune_marker_that_cannot_be_written_does_not_fail_a_recorded_row() {
+        let fx = Fixture::new();
+        fs::create_dir(fx.plugin_dir.join("prune-due")).expect("a directory in its place");
+        let shadow = started(&fx, 1);
+        write(&fx.root, "a.txt", "a\n");
+        call(&shadow, "one");
+        write(&fx.root, "b.txt", "b\n");
+
+        let second = shadow
+            .snapshot(Kind::Call, "two", None, None)
+            .expect("the refs moved, so the row stands");
+
+        assert_eq!(second.expect("a row").label, "two");
+        assert_eq!(shadow.rows().expect("rows").len(), 1, "the cap still held");
     }
 
     #[test]
@@ -2511,22 +2803,6 @@ mod tests {
         shadow.undo(&second).expect("undoes");
 
         assert_eq!(read(&fx.root, "keep.db"), "v1\n");
-    }
-
-    #[test]
-    fn a_gitignore_rule_the_undone_change_added_does_not_keep_the_file_from_returning() {
-        let fx = Fixture::new();
-        let shadow = started(&fx, 100);
-        write(&fx.root, "config.txt", "v1\n");
-        call(&shadow, "add config");
-        write(&fx.root, ".gitignore", "config.txt\n");
-        write(&fx.root, "config.txt", "v2\n");
-        let second = call(&shadow, "ignore and change it");
-
-        shadow.undo(&second).expect("undoes");
-
-        assert_eq!(read(&fx.root, "config.txt"), "v1\n");
-        assert!(!fx.root.join(".gitignore").exists());
     }
 
     #[test]

@@ -107,10 +107,10 @@ repository's own git directory, never the checkout's.
   A change nobody checkpointed, made by the person, a job, or an interrupted call
   between calls, is recorded as a row of its own (kind `outside`) before the next
   call's, and an `/undo` records a row of kind `undo`, so an undo is itself undoable.
-- **Snapshot points.** `ToolAfter` records the call. On the first call of a turn,
+- **Snapshot points.** `ToolAfter` records the call. Before every call,
   `ToolBefore` first snapshots whatever changed since the last row, so a change made
-  between turns, which `ToolAfter` never sees, is named rather than folded into the
-  model's call. With no history yet, that first snapshot is the baseline
+  between turns or while one runs, which `ToolAfter` never sees, is named rather than
+  folded into the model's call. With no history yet, that first snapshot is the baseline
   (kind `start`). `ToolBefore` runs at priority 1000 so it sees the final arguments
   and can read the call's `description` for the label.
 - **Storage borrows the checkout's objects.** `objects/info/alternates` points at
@@ -183,8 +183,23 @@ session ends before the next message.
 
 A restore checks every blob of the target tree first (`ls-tree -r` with
 `cat-file --batch-check`, skipping gitlinks); a missing object refuses the restore
-and changes nothing. A failure part way rolls back to the pre-undo state and reports
-both results. Ignored files, nested repositories, and submodules are not touched.
+and changes nothing. A failure part way, or a failure to record the undo's own row once the
+files have moved, rolls back to the pre-undo state and reports both results.
+Ignored files, nested repositories, and submodules are not touched.
+
+A restore also refuses, before writing anything, when it would write over something
+no row holds: a directory holding ignored files where a file must return, or an
+ignored file whose content differs from what would be written (a `.gitignore` rule
+the undone change added is how that happens). The alternative, saving the file into
+the undo's own before-state, was left out to keep the rule simple: the person moves
+the file aside and undoes again.
+
+The shadow neutralises what the checkout's attributes could do to the bytes
+(`info/attributes` of `* -text -ident -filter -working-tree-encoding`, which outranks
+`.gitattributes`), reads the checkout's ignore rules again before every snapshot, and
+leaves nested repositories out altogether: git's entry for one names a commit a
+restore never enters, so a row whose only change was that entry could not be undone
+and would only use up the history.
 
 ### Plugins get a per-session state directory
 
@@ -316,7 +331,7 @@ A plugin computes `<servo_home>/sessions/<id>/plugins/<id>` from the context.
 - **Cons:** A change made between turns, by the person or a job, is folded into the
   next call's row, so undoing that call also reverts the person's own work without
   saying so.
-- **Why rejected:** `ToolBefore` on a turn's first call records those changes as an
+- **Why rejected:** `ToolBefore` records those changes before each call as an
   `outside` row, and the report names them.
 
 ### Off by default

@@ -58,7 +58,9 @@ enum Slot {
     Unopened,
     /// Not a checkout, or git would not run: said once, then left alone.
     Off,
-    On(Arc<Shadow>),
+    /// Open, with the settings it was opened by: a reload that changes them
+    /// reopens it, because the old ones are what it would keep using.
+    On(Arc<Shadow>, Settings),
 }
 
 /// What the hooks of one session keep between calls.
@@ -67,9 +69,6 @@ struct State {
     shadow: Slot,
     /// The first line of the message that opened this turn.
     prompt: Option<String>,
-    /// Whether this turn's first call has gone by: it is the one that looks for
-    /// changes made outside any call since the last one.
-    first_call_seen: bool,
     /// The label each call in flight is to be recorded under, by call id.
     calls: BTreeMap<String, String>,
     /// Whether a failure has been reported: one warning a session is enough.
@@ -101,12 +100,13 @@ fn first_line(text: &str) -> Option<String> {
     Some(line.chars().take(LABEL_CHARS).collect())
 }
 
-/// What a call is called in the picker: what the model said it was for, or else
-/// the command itself.
+/// What a call is called in the picker: what the model said it was for.
+///
+/// Never the command. A hook sees the arguments as they will run, with any
+/// credential in them, and only the host's own copy is scrubbed afterwards; a
+/// label is kept in the restore point for as long as the session is.
 fn label_of(args: &BashArgs) -> String {
-    first_line(&args.description)
-        .or_else(|| first_line(&args.command))
-        .unwrap_or_else(|| "bash call".to_owned())
+    first_line(&args.description).unwrap_or_else(|| "bash call".to_owned())
 }
 
 impl Shared {
@@ -121,9 +121,10 @@ impl Shared {
         // the child changed.
         ctx.session()?;
         match ctx.with_state(|state: &mut State| state.shadow.clone()) {
-            Slot::On(shadow) => return Some(shadow),
+            Slot::On(shadow, opened) if opened == self.settings => return Some(shadow),
             Slot::Off => return None,
-            Slot::Unopened => {}
+            // Not open yet, or open by settings a reload has since changed.
+            Slot::On(..) | Slot::Unopened => {}
         }
         let dir = ctx.plugin_dir()?;
         let root = checkout_root(ctx.cwd());
@@ -141,7 +142,10 @@ impl Shared {
         let (slot, found) = match opened {
             Some(Ok(Some(shadow))) => {
                 let shadow = Arc::new(shadow);
-                (Slot::On(shadow.clone()), Some(shadow))
+                (
+                    Slot::On(shadow.clone(), self.settings.clone()),
+                    Some(shadow),
+                )
             }
             Some(Ok(None)) => {
                 ctx.warn(&format!(
@@ -207,7 +211,6 @@ impl Hook for Reset {
     async fn call(&self, _event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
         ctx.with_state(|state: &mut State| {
             state.prompt = None;
-            state.first_call_seen = false;
             state.calls.clear();
         });
         Ok(HookOutcome::Continue)
@@ -256,7 +259,10 @@ impl Hook for Prompt {
     }
 }
 
-/// Look for changes made since the last call, before this turn's first one runs.
+/// Look for changes made since the last call, before each call runs: a person's
+/// edit, a background job, or a call that was interrupted before it could be
+/// recorded. They get a restore point of their own, so undoing the call after
+/// them does not take them with it.
 struct Before(Arc<Shared>);
 
 #[async_trait]
@@ -277,11 +283,8 @@ impl Hook for Before {
         };
         let label = label_of(&call.args);
         let id = call.call_id.as_str().to_owned();
-        let first = ctx.with_state(|state: &mut State| {
-            state.calls.insert(id, label);
-            !std::mem::replace(&mut state.first_call_seen, true)
-        });
-        if first && let Some(shadow) = self.0.shadow(ctx).await {
+        ctx.with_state(|state: &mut State| state.calls.insert(id, label));
+        if let Some(shadow) = self.0.shadow(ctx).await {
             let prompt = ctx.with_state(|state: &mut State| state.prompt.clone());
             // The first snapshot of a session is its baseline, and a later one is a
             // row only when something moved the tree since the last call.
@@ -440,26 +443,56 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_a_turns_first_call_looks_for_outside_changes() {
+    async fn every_call_looks_for_outside_changes_before_it_runs() {
         let project = Project::new();
         project.turn("go").await;
         project.call("one", "x", |p| p.write("a", "1")).await;
         // Made while the same turn runs, by something other than the call before it:
-        // it rides with the call after it instead of getting a row of its own.
+        // it is a restore point of its own, so undoing the next call leaves it.
         project.write("hand", "?");
         project.call("two", "y", |p| p.write("b", "2")).await;
-        assert_eq!(labels(&project), ["two", "one"]);
-        assert_eq!(project.rows()[0].files, 2);
+        assert_eq!(labels(&project), ["two", OUTSIDE_LABEL, "one"]);
+        assert_eq!(project.rows()[0].files, 1);
+        assert_eq!(project.rows()[1].files, 1);
     }
 
     #[tokio::test]
-    async fn a_call_without_a_description_is_named_for_its_command() {
+    async fn a_reload_that_changes_the_settings_reopens_the_shadow_by_them() {
+        let mut project = Project::new();
+        project.turn("go").await;
+        project.call("one", "x", |p| p.write("a", "1")).await;
+        project.call("two", "y", |p| p.write("b", "2")).await;
+        assert_eq!(project.rows().len(), 2);
+
+        project.reload(Settings {
+            max_history: 1,
+            exclude: vec!["*.db".to_owned()],
+        });
+        project
+            .call("three", "z", |p| {
+                p.write("c", "3");
+                p.write("app.db", "3");
+            })
+            .await;
+
+        let rows = project.rows();
+        assert_eq!(rows.len(), 1, "the new cap held");
+        assert_eq!(rows[0].label, "three");
+        assert_eq!(rows[0].files, 1, "the new pattern kept app.db out");
+    }
+
+    #[tokio::test]
+    async fn a_call_without_a_description_is_not_named_for_its_command() {
         let project = Project::new();
         project.turn("go").await;
         project
-            .call("   ", "cargo fmt\ncargo test", |p| p.write("a", "1"))
+            .call(
+                "   ",
+                "curl -H 'Authorization: sk-live-123' https://x\ncargo test",
+                |p| p.write("a", "1"),
+            )
             .await;
-        assert_eq!(labels(&project), ["cargo fmt"]);
+        assert_eq!(labels(&project), ["bash call"]);
     }
 
     #[tokio::test]

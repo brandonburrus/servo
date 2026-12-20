@@ -16,8 +16,8 @@ configuration are never written. The default build links the plugin. Setting
   restore points, put the files back to how they were before the one you pick, and
   say what changed.
 - A `tool_after` hook that records what each `bash` call changed, and a
-  `tool_before` hook that records anything changed since the last call, before the
-  first call of each turn.
+  `tool_before` hook that records anything changed since the last call, before each
+  call.
 - `turn_start`, `user_message`, and `session_end` hooks that keep each point's label,
   tell the model about an undo, and reclaim space.
 - The `checkpoints.max_history` setting.
@@ -30,7 +30,7 @@ calls leaves several points, each labelled with what the call said it was for.
 | Point | Made when |
 |---|---|
 | A call | A `bash` call finished and the checkout differs from before it. A call that changed nothing records nothing. |
-| Changes since the last checkpoint | Before the first call of a turn, the checkout differs from the last point. This is what you, a background job, or an interrupted call changed in between. |
+| Changes since the last checkpoint | Before a call, the checkout differs from the last point. This is what you, a background job, or an interrupted call changed in between. |
 | An undo | `/undo` restored a point, so the undo can itself be undone. |
 
 The first time the plugin looks at a session, it records the checkout as it stands.
@@ -39,7 +39,8 @@ not a point you can restore.
 
 A call that was interrupted records no point of its own, because its `tool_after`
 hook does not run. What it changed is recorded as changes since the last checkpoint
-when the next turn makes its first call.
+when the next call is about to run, or when you run `/undo` and there is no point to
+pick yet.
 
 ## Only inside a git checkout
 
@@ -61,8 +62,9 @@ never touches it, so an ignored file the model deleted cannot be brought back.
   config of your repository is written, so `git status` and `git log` read the same
   with or without the plugin.
 - **Your git configuration and hooks.** The plugin runs `git` with your global and
-  system configuration turned off and with no hooks, filters, or line-ending
-  conversion, so the bytes it records are the bytes on disk and nothing your
+  system configuration turned off, no hooks, and no filters, and your
+  repository's `.gitattributes` is overridden so no line-ending, `$Id$`, or encoding
+  conversion applies. The bytes it records are the bytes on disk, and nothing your
   repository configures runs.
 - **Ignored files, nested repositories, and submodules.** They are not recorded and
   not restored. Files matching `checkpoints.exclude` are treated the same way.

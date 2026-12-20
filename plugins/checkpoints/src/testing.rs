@@ -242,6 +242,33 @@ impl Project {
         *self.handle.cwd.lock().unwrap() = dir;
     }
 
+    /// The plugin is registered again with `settings`, as a `/reload` does: new
+    /// hooks, over the session state the old ones left.
+    pub(crate) fn reload(&mut self, settings: Settings) {
+        self.hooks = hooks::all(&Arc::new(Shared::new(settings)));
+    }
+
+    /// A call the turn was interrupted in: the hooks before it, and `change` as
+    /// whatever it did before it stopped, but no hook after it.
+    pub(crate) async fn interrupted_call(&self, description: &str, change: impl FnOnce(&Project)) {
+        let ctx = self.ctx();
+        let mut call = BashCall {
+            args: BashArgs {
+                command: "x".to_owned(),
+                description: description.to_owned(),
+                dir: None,
+                timeout: None,
+            },
+            call_id: CallId::from("interrupted"),
+        };
+        for hook in self.at(HookPoint::ToolBefore) {
+            hook.call(&mut HookEvent::ToolBefore { call: &mut call }, &ctx)
+                .await
+                .expect("hook");
+        }
+        change(self);
+    }
+
     /// Write a file under the checkout.
     pub(crate) fn write(&self, file: &str, text: &str) {
         let path = self.root.join(file);

@@ -277,6 +277,7 @@ impl ChildSessions {
             // at its depth, in its directory, and recorded in its log.
             let handle: Arc<dyn SessionHandle> = CurrentSession::handle(
                 Hosting::new(id.clone(), request.depth, &dir)
+                    .with_dir(open.dir())
                     .with_commands(hosted)
                     .with_model(selector.clone())
                     .with_reasoning(reasoning_selector.clone())

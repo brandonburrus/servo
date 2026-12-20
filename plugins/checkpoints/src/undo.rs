@@ -12,9 +12,9 @@ use async_trait::async_trait;
 use servo_agent_sdk::{Error, FrontendServices, PickItem, Result, SessionHandle, SlashCommand};
 
 use crate::git::Refusal;
-use crate::hooks::checkout_root;
+use crate::hooks::{OUTSIDE_LABEL, checkout_root};
 use crate::settings::ID;
-use crate::shadow::{Row, Shadow};
+use crate::shadow::{Kind, Row, Shadow};
 use crate::summary::{self, Notes};
 
 /// The `/undo` command. It holds nothing from registration: what the session's
@@ -146,7 +146,18 @@ impl SlashCommand for Undo {
         };
         let rows = {
             let shadow = shadow.clone();
-            blocking(move || shadow.rows()).await?
+            blocking(move || -> Result<Vec<Row>, Refusal> {
+                let rows = shadow.rows()?;
+                if !rows.is_empty() {
+                    return Ok(rows);
+                }
+                // A call that was interrupted is never followed by the hook that
+                // records it, so with no row yet, what it changed is only a
+                // difference from the baseline. Recording it makes it a row to pick.
+                shadow.snapshot(Kind::Outside, OUTSIDE_LABEL, None, None)?;
+                shadow.rows()
+            })
+            .await?
         };
         let rows = match rows {
             Ok(rows) if !rows.is_empty() => rows,
@@ -438,6 +449,29 @@ mod tests {
             surface.text()
         );
         assert!(!project.plugin_dir().join("repo").exists());
+    }
+
+    #[tokio::test]
+    async fn changes_from_an_interrupted_first_call_can_be_picked_and_undone() {
+        let project = Project::new();
+        project.turn("go").await;
+        project
+            .interrupted_call("Edit the readme", |p| {
+                p.write("README", "half done\n");
+                p.write("new.txt", "made\n");
+            })
+            .await;
+        // No hook ran after the call, so there is no row of its own yet.
+        let surface = Surface::choosing(Some(0));
+        run(&project, &surface, "").await;
+
+        let offered = surface.offered.lock().unwrap();
+        assert_eq!(offered.len(), 1);
+        assert_eq!(offered[0].label, "Changes since the last checkpoint");
+        drop(offered);
+        assert_eq!(project.read("README").as_deref(), Some("hello\n"));
+        assert_eq!(project.read("new.txt"), None);
+        assert!(surface.text().contains("Restored"), "{}", surface.text());
     }
 
     #[tokio::test]
