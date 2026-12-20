@@ -4056,3 +4056,217 @@ fn a_resumed_session_shows_the_files_its_turn_carried() {
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
+
+/// Wait until the mock has been asked `count` times: a request in flight is not
+/// something the screen shows, and a test that cancels one has to know it was sent.
+fn wait_for_requests(mock: &Mock, count: usize) {
+    let deadline = Instant::now() + PATIENCE;
+    while mock.received() < count {
+        assert!(
+            Instant::now() < deadline,
+            "the model was asked {} times, not {count}",
+            mock.received()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The whole side-question journey against the real binary and a scripted model: a
+/// question typed after a turn is answered in a box that closes with Esc, the
+/// request carries the conversation and the same tools plus the question, and
+/// neither the question nor the answer is in the transcript the next turn sends, in
+/// the log, or in a session of their own.
+#[test]
+fn a_side_question_is_answered_in_a_box_and_leaves_no_trace() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        says("the build is green"),
+        says("you asked whether the build is green"),
+        asserting(
+            "all clear",
+            body("the build is green", Some("what did I just ask")),
+        ),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "is the build green", "the build is green");
+
+    surface.type_at("/btw what did I just ask\r");
+    surface.wait_for("you asked whether the build is green");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("you asked whether the build is green");
+    assert!(
+        !surface.screen.text().contains("what did I just ask"),
+        "the line that asked is still on screen:\n{}",
+        surface.screen.text()
+    );
+
+    turn(&mut surface, "and now", "all clear");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+
+    let requests = mock.requests();
+    assert_eq!(
+        requests.len(),
+        3,
+        "the turn, the side question, the next turn"
+    );
+    assert!(
+        requests[0]["tools"].is_array(),
+        "the turn offers the tool, or the comparison below proves nothing"
+    );
+    assert_eq!(
+        requests[1]["tools"], requests[0]["tools"],
+        "the side question keeps the tool schema, so the provider's cache covers the conversation"
+    );
+    assert_eq!(
+        requests[1]["messages"].as_array().expect("messages").len(),
+        4,
+        "the system prompt, the turn, its answer, and the question"
+    );
+    let (role, text) = last_message(&requests[1]);
+    assert_eq!(role, "user");
+    assert!(text.contains("what did I just ask"), "{text}");
+    assert_eq!(
+        requests[2]["messages"].as_array().expect("messages").len(),
+        4,
+        "the next turn is the conversation plus its own line, and nothing of the side question"
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    let logs = session_log_with_children(scratch.path());
+    assert!(
+        !logs.contains("what did I just ask"),
+        "the question is in a log"
+    );
+    assert!(
+        !logs.contains("you asked whether the build is green"),
+        "the answer is in a log"
+    );
+    only_session(scratch.path());
+}
+
+/// A question asked while a command is running is answered without waiting for it:
+/// the box shows the answer while the turn is still going, the request leaves the
+/// unfinished call out, and the turn then finishes as if nothing had been asked.
+#[test]
+fn a_side_question_asked_over_a_running_turn_leaves_the_turn_alone() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        running("sleep 3"),
+        says("a build script is running"),
+        saying("the build finished"),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("start the build\r");
+    surface.wait_for("Executing");
+    surface.type_at("/btw what is running\r");
+    surface.wait_for("a build script is running");
+    assert!(
+        surface.screen.text().contains("Executing"),
+        "the turn is still going behind the box"
+    );
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("a build script is running");
+
+    surface.wait_for("the build finished");
+    surface.wait_for(SETTLED);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 3, "two rounds and a side question");
+    let side = requests[1]["messages"].as_array().expect("messages");
+    assert_eq!(
+        side.len(),
+        3,
+        "the system prompt, the turn's line, and the question: the call still running is left out"
+    );
+    assert!(
+        side.iter().all(|message| message["role"] != "tool"),
+        "no result the model has not been given yet"
+    );
+    let round = requests[2]["messages"].as_array().expect("messages");
+    assert_eq!(
+        round[round.len() - 1]["role"],
+        "tool",
+        "the turn's second round is the command's result, with nothing of the question"
+    );
+    assert!(
+        !requests[2].to_string().contains("what is running"),
+        "the side question is not in the turn's request"
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Closing the box before the answer lands cancels the question, and the surface
+/// carries on: the next turn is answered and its request holds nothing of it.
+#[test]
+fn closing_the_box_before_the_answer_arrives_cancels_the_question() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        says("the build is green"),
+        slow_reply(),
+        asserting("all clear", body("the build is green", Some("is it flaky"))),
+    ]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "is the build green", "the build is green");
+
+    surface.type_at("/btw is it flaky\r");
+    wait_for_requests(&mock, 2);
+    surface.type_at("\u{1b}");
+
+    turn(&mut surface, "and now", "all clear");
+    assert!(
+        !surface.screen.text().contains("too late"),
+        "the answer that was cancelled is never shown"
+    );
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert!(!session_log_with_children(scratch.path()).contains("is it flaky"));
+}
+
+/// A session with no message has nothing to ask about, and says so rather than
+/// opening a box.
+#[test]
+fn a_side_question_before_any_message_says_there_is_nothing_to_ask_about() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/btw anything there\r");
+    surface.wait_for("nothing to fork");
+    assert_eq!(mock.received(), 0, "nothing was asked of the model");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A build with the plugin off has no `/btw`, and nothing is asked of the model.
+#[test]
+fn a_session_with_the_btw_plugin_disabled_has_no_side_questions() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    std::fs::create_dir_all(scratch.path().join(".servo")).expect("a servo home");
+    std::fs::write(
+        scratch.path().join(".servo/config.json"),
+        r#"{"btw": {"disabled": true}}"#,
+    )
+    .expect("a user config");
+    let mock = Mock::start(vec![says("the build is green")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "is the build green", "the build is green");
+
+    surface.type_at("/btw is it flaky\r");
+    surface.wait_for("there is no `/btw`");
+    assert_eq!(mock.received(), 1, "nothing was asked of the model");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}

@@ -340,6 +340,10 @@ impl Interactive {
         // and the actor stays silent about the turn it could not record. The probe
         // is polled rather than awaited so the fold keeps draining while a turn runs.
         let mut monitor = Monitor::default();
+        // The answer a floated box is waiting on, polled here rather than inside the
+        // command that floated it: that command is awaited by this loop, so the
+        // session's events would not be read for as long as the answer took.
+        let mut reply = Reply::default();
 
         // A failure from here on is a failure of a surface that is up, not of the
         // start: the session is open and has a log, so this is held until the
@@ -406,6 +410,7 @@ impl Interactive {
                 if !shared.app().status.busy() {
                     shared.app().history.flush();
                 }
+                reply.follow(&shared);
                 tokio::select! {
                     // Folded without a draw: a burst of deltas is one redraw on the
                     // next tick, not one redraw each.
@@ -498,7 +503,7 @@ impl Interactive {
                                 dirty = true;
                             }
                             Action::Slash(line) => {
-                                shared.app().slashed(&line);
+                                echo(&shared, &line);
                                 let ran = if slash_is_cancellable(&shared, &line) {
                                     slash_cancellable(&shared, session, &line, &mut signals).await
                                 } else {
@@ -585,6 +590,12 @@ impl Interactive {
                         None => break,
                         Some(_) => dirty = true,
                     },
+                    // The answer to a box a command floated. The turn behind it is
+                    // still being read and drawn by the arms around this one.
+                    landed = reply.landed(), if reply.is_waiting() => {
+                        shared.app().landed(landed);
+                        dirty = true;
+                    }
                     // A Ctrl-C the process was sent rather than typed: raw mode
                     // turns a typed one into a keypress, so this is a supervisor's or
                     // a `kill`. Stopping the turn is what a typed one does; a second
@@ -761,6 +772,54 @@ impl Monitor {
     }
 }
 
+/// The reply a floated box is waiting on, owned by the loop.
+///
+/// A command floats the box and returns; the reply it handed over is parked on the
+/// surface, and the loop takes it from there so that it is polled beside the
+/// session's stream, the keys and the tick rather than inside the command's own
+/// wait. Whoever holds it decides whether the work behind it is still wanted:
+/// dropping it is how a box that was closed cancels what it was waiting for.
+#[derive(Default)]
+struct Reply {
+    waiting: Option<futures::future::BoxFuture<'static, Result<String>>>,
+}
+
+impl Reply {
+    /// Take what a command parked, and let go of what no box is waiting for.
+    ///
+    /// Asked of the app rather than told by whatever closed the box: a key, a
+    /// session switch and a second box each end one in a different place, and a
+    /// reply kept for a box that is gone would go on spending what it was asked to.
+    /// A reply that replaces another drops it as it is put in its place.
+    fn follow(&mut self, shared: &Shared) {
+        if let Some(parked) = shared.take_aside() {
+            self.waiting = Some(parked);
+        }
+        if !shared.app().aside_open() {
+            self.waiting = None;
+        }
+    }
+
+    /// Whether a reply is out.
+    fn is_waiting(&self) -> bool {
+        self.waiting.is_some()
+    }
+
+    /// What the reply came to, once it has. With none out this never resolves, so
+    /// an arm that polls it asks nothing of the loop until there is something to
+    /// wait for.
+    async fn landed(&mut self) -> Result<String> {
+        let Some(waiting) = self.waiting.as_mut() else {
+            return std::future::pending().await;
+        };
+        // Held in `self` while it is polled, so a `select` that drops this call for
+        // another arm leaves the reply where it was rather than losing it.
+        let landed = waiting.await;
+        self.waiting = None;
+        landed
+    }
+}
+
 /// What a keypress asks for, with the app let go of before anything is awaited.
 ///
 /// The lock is taken and released inside this call: a guard that outlived it would
@@ -909,6 +968,21 @@ async fn slash(
     said
 }
 
+/// Put a `/name` line where a typed line goes, unless its command keeps it off the
+/// screen. Either way it is there to recall.
+fn echo(shared: &Shared, line: &str) {
+    let (name, _) = route(line);
+    // A line that names no command is shown, so the refusal under it has
+    // something to refer to.
+    let shown = shared.find(&name).is_none_or(|command| command.echoed());
+    let mut app = shared.app();
+    if shown {
+        app.slashed(line);
+    } else {
+        app.recall(line);
+    }
+}
+
 /// Whether the command a `/name` line names says a person may cancel it.
 fn slash_is_cancellable(shared: &Shared, line: &str) -> bool {
     let (name, _) = route(line);
@@ -1022,7 +1096,7 @@ async fn caught(
 
 /// What a panic payload said, for the line the surface shows in place of
 /// unwinding with the plugin that panicked.
-fn panicked(payload: &(dyn std::any::Any + Send)) -> &str {
+pub(crate) fn panicked(payload: &(dyn std::any::Any + Send)) -> &str {
     payload
         .downcast_ref::<&str>()
         .copied()
@@ -2698,6 +2772,363 @@ mod tests {
             frontend.commands.get().map(Vec::len),
             Some(1),
             "the first registry is the one it keeps, because a session may already be running against it"
+        );
+    }
+
+    /// A command that keeps its line off the screen, as `/btw` does.
+    struct Unseen;
+
+    #[async_trait]
+    impl SlashCommand for Unseen {
+        fn name(&self) -> &str {
+            "unseen"
+        }
+
+        fn summary(&self) -> &str {
+            "keeps its line off the screen"
+        }
+
+        fn echoed(&self) -> bool {
+            false
+        }
+
+        async fn run(
+            &self,
+            _args: &str,
+            _services: &dyn FrontendServices,
+            _session: Arc<dyn SessionHandle>,
+        ) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The line of a command that keeps it off the screen is remembered and not
+    /// shown; every other line, one that names no command included, is shown as it
+    /// always was.
+    #[test]
+    fn a_command_line_is_echoed_unless_its_command_keeps_it_off_the_screen() {
+        let shared = surface(&Arc::new(Where::default()), None);
+        shared.replace_slash_commands(vec![Arc::new(Unseen), Arc::new(Quiet("seen"))]);
+
+        echo(&shared, "/unseen what was that");
+        assert!(shared.app().blocks.is_empty(), "nothing is shown");
+        echo(&shared, "/seen");
+        echo(&shared, "/nonesuch");
+
+        let shown: Vec<String> = shared
+            .app()
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::User { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shown, ["/seen", "/nonesuch"]);
+        assert_eq!(
+            shared.app().history.entries(),
+            ["/unseen what was that", "/seen", "/nonesuch"]
+        );
+    }
+
+    /// A command that floats a box and returns, as `/btw` does.
+    struct Floats {
+        reply: std::sync::Mutex<Option<futures::future::BoxFuture<'static, Result<String>>>>,
+    }
+
+    impl Floats {
+        fn with(reply: futures::future::BoxFuture<'static, Result<String>>) -> Arc<Self> {
+            Arc::new(Self {
+                reply: std::sync::Mutex::new(Some(reply)),
+            })
+        }
+    }
+
+    #[async_trait]
+    impl SlashCommand for Floats {
+        fn name(&self) -> &str {
+            "float"
+        }
+
+        fn summary(&self) -> &str {
+            "floats a box"
+        }
+
+        async fn run(
+            &self,
+            _args: &str,
+            services: &dyn FrontendServices,
+            _session: Arc<dyn SessionHandle>,
+        ) -> Result<()> {
+            let reply = self
+                .reply
+                .lock()
+                .expect("the record is not poisoned")
+                .take()
+                .expect("run once");
+            services.aside("btw", reply).await
+        }
+    }
+
+    /// `what`, failing the test rather than hanging it when the loop would have
+    /// waited for something that is not coming.
+    async fn within<T>(what: impl Future<Output = T>) -> T {
+        tokio::time::timeout(Duration::from_secs(2), what)
+            .await
+            .expect("the loop would have waited for ever")
+    }
+
+    /// A reply that lands when the test says so.
+    fn arriving() -> (
+        tokio::sync::oneshot::Sender<Result<String>>,
+        futures::future::BoxFuture<'static, Result<String>>,
+    ) {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let reply = Box::pin(async move {
+            receive
+                .await
+                .unwrap_or_else(|_| Err(Error::Other("nothing was sent".to_owned())))
+        });
+        (send, reply)
+    }
+
+    /// A surface with the `/float` command installed, and a session to run it on.
+    fn floating(
+        reply: futures::future::BoxFuture<'static, Result<String>>,
+    ) -> (Shared, Arc<dyn SessionHandle>) {
+        let shared = surface(&Arc::new(Where::default()), None);
+        shared.replace_slash_commands(vec![Floats::with(reply)]);
+        (shared, Taking::named("s"))
+    }
+
+    /// A command that floats a box is back in the loop at once, with the box up and
+    /// pending: the loop's `select` is awaiting it, so a command that waited for its
+    /// reply would stop the session's events being read.
+    #[tokio::test]
+    async fn a_command_that_floats_a_box_returns_to_the_loop_at_once() {
+        let (shared, session) = floating(Box::pin(std::future::pending()));
+
+        let ran = tokio::time::timeout(
+            Duration::from_secs(2),
+            slash(&shared, &session, "/float what is a mutex"),
+        )
+        .await
+        .expect("the command did not wait for its reply");
+
+        assert!(ran.is_none(), "it opened no other session");
+        let app = shared.app();
+        assert_eq!(
+            app.aside.as_ref().map(|open| open.title.as_str()),
+            Some("btw")
+        );
+        assert!(
+            app.blocks
+                .iter()
+                .all(|block| !matches!(block, Block::Output(_))),
+            "the box is not a block"
+        );
+    }
+
+    /// The loop takes the parked reply into its own hands, once, and holds it while
+    /// a box is waiting on it.
+    #[tokio::test]
+    async fn the_loop_takes_the_reply_a_command_floated() {
+        let (shared, session) = floating(Box::pin(std::future::pending()));
+        let mut reply = Reply::default();
+        assert!(
+            !reply.is_waiting(),
+            "nothing is out before a command floats one"
+        );
+
+        slash(&shared, &session, "/float").await;
+        reply.follow(&shared);
+
+        assert!(reply.is_waiting());
+        assert!(
+            shared.take_aside().is_none(),
+            "it is the loop's, not the slot's"
+        );
+    }
+
+    /// While the reply is out, the session's events are still read, folded and
+    /// drawn, with the box over them: the one thing the box exists to allow.
+    #[tokio::test]
+    async fn a_turn_keeps_drawing_behind_a_pending_box() {
+        let (send, reply) = arriving();
+        let (shared, session) = floating(reply);
+        let mut waiting = Reply::default();
+        slash(&shared, &session, "/float").await;
+        waiting.follow(&shared);
+        let mut stream: EventStream =
+            Box::pin(futures::stream::iter(vec![started("t1")]).chain(futures::stream::pending()));
+
+        // The loop's two arms, as it polls them: the session's stream and the reply.
+        within(async {
+            tokio::select! {
+                item = stream.next() => shared.fold(item.expect("the session wrote an event")),
+                _ = waiting.landed(), if waiting.is_waiting() => panic!("the reply had not landed"),
+            }
+        })
+        .await;
+
+        assert!(shared.app().status.busy(), "the turn was folded");
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).expect("a buffer");
+        terminal
+            .draw(|frame| {
+                crate::view::draw(frame, &crate::view::View::from(&*shared.app()));
+            })
+            .expect("the frame renders");
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(screen.contains("btw"), "the box is over the turn");
+        assert!(
+            screen.contains("Working") || screen.contains("Thinking"),
+            "{screen}"
+        );
+        assert!(waiting.is_waiting(), "and the reply is still out");
+        drop(send);
+    }
+
+    /// The reply that lands is shown in the box, and the loop has nothing more to
+    /// wait for.
+    #[tokio::test]
+    async fn the_reply_that_lands_is_shown_in_the_box() {
+        let (send, reply) = arriving();
+        let (shared, session) = floating(reply);
+        let mut waiting = Reply::default();
+        slash(&shared, &session, "/float").await;
+        waiting.follow(&shared);
+        let mut stream: EventStream = Box::pin(futures::stream::pending());
+
+        send.send(Ok("because it is lazy".to_owned()))
+            .expect("the loop is waiting");
+        within(async {
+            tokio::select! {
+                _ = stream.next() => panic!("the session had nothing to say"),
+                landed = waiting.landed(), if waiting.is_waiting() => shared.app().landed(landed),
+            }
+        })
+        .await;
+
+        assert_eq!(
+            shared.app().aside.as_ref().map(|open| open.state.clone()),
+            Some(crate::aside::State::Answered(
+                "because it is lazy".to_owned()
+            ))
+        );
+        assert!(
+            !waiting.is_waiting(),
+            "a reply that landed is not waited on again"
+        );
+    }
+
+    /// A reply that fails is shown as the failure in the box, and the surface
+    /// carries on.
+    #[tokio::test]
+    async fn a_reply_that_fails_is_shown_as_the_failure() {
+        let (send, reply) = arriving();
+        let (shared, session) = floating(reply);
+        let mut waiting = Reply::default();
+        slash(&shared, &session, "/float").await;
+        waiting.follow(&shared);
+
+        send.send(Err(Error::Other("no route".to_owned())))
+            .expect("the loop is waiting");
+        let landed = within(waiting.landed()).await;
+        shared.app().landed(landed);
+
+        assert!(matches!(
+            shared.app().aside.as_ref().map(|open| open.state.clone()),
+            Some(crate::aside::State::Failed { problem, .. }) if problem == "no route"
+        ));
+    }
+
+    /// Closing the box before the reply lands drops the reply, which is what stops
+    /// the work behind it.
+    #[tokio::test]
+    async fn closing_the_box_drops_the_reply() {
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let held = Dropped(Arc::clone(&dropped));
+        let (shared, session) = floating(Box::pin(async move {
+            let _held = held;
+            std::future::pending().await
+        }));
+        let mut waiting = Reply::default();
+        slash(&shared, &session, "/float").await;
+        waiting.follow(&shared);
+        let was = || dropped.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(!was(), "the reply is out while the box is up");
+
+        shared
+            .app()
+            .key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        waiting.follow(&shared);
+
+        assert!(was(), "the work behind the box was dropped with it");
+        assert!(!waiting.is_waiting());
+    }
+
+    /// A second box replaces the first, and the first one's reply is dropped as the
+    /// loop takes the second's.
+    #[tokio::test]
+    async fn a_second_box_takes_over_from_the_first_reply() {
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let held = Dropped(Arc::clone(&dropped));
+        let (shared, session) = floating(Box::pin(async move {
+            let _held = held;
+            std::future::pending().await
+        }));
+        let mut waiting = Reply::default();
+        slash(&shared, &session, "/float").await;
+        waiting.follow(&shared);
+
+        shared.replace_slash_commands(vec![Floats::with(Box::pin(std::future::pending()))]);
+        slash(&shared, &session, "/float").await;
+        waiting.follow(&shared);
+
+        assert!(
+            dropped.load(std::sync::atomic::Ordering::SeqCst),
+            "the old reply is gone"
+        );
+        assert!(waiting.is_waiting(), "the new one is out");
+    }
+
+    /// Showing another session drops the box with the app it was in, and the reply
+    /// it was waiting on goes with it.
+    #[tokio::test]
+    async fn a_session_switch_drops_the_reply() {
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let held = Dropped(Arc::clone(&dropped));
+        let (shared, session) = floating(Box::pin(async move {
+            let _held = held;
+            std::future::pending().await
+        }));
+        let mut waiting = Reply::default();
+        slash(&shared, &session, "/float").await;
+        waiting.follow(&shared);
+
+        shared.replace(App::new("b/model".to_owned(), History::at(None)));
+        waiting.follow(&shared);
+
+        assert!(dropped.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!waiting.is_waiting());
+    }
+
+    /// With no reply out there is nothing to wait for, so the arm that polls the
+    /// reply stays out of the loop's way.
+    #[tokio::test]
+    async fn a_loop_with_no_reply_out_waits_on_nothing() {
+        let mut waiting = Reply::default();
+        assert!(!waiting.is_waiting());
+        assert!(
+            waiting.landed().now_or_never().is_none(),
+            "it never resolves"
         );
     }
 }

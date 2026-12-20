@@ -664,6 +664,46 @@ inferred from the words, and the two never trade places.
 - `/resume` is this box; a command hands over rows and waits, the surface draws
   and moves it.
 
+### Aside box
+
+- **An answer that is not part of the conversation.** `/btw` and any command that
+  calls `FrontendServices::aside` float one: the picker's box (rounded dim border,
+  title on the top edge, centred in the band, cleared underneath, measured once per
+  frame) holding text instead of rows. Nothing is added to the transcript and
+  nothing is left behind once it closes, so the rows under it are exactly the rows
+  that were there.
+- **The line that asked is not echoed.** `/btw` leaves no `◆` line behind it, so
+  closing the box leaves the screen as it was. Up recalls the line.
+- **The conversation keeps drawing.** The box is drawn over a transcript that is
+  still live: a turn running behind it keeps streaming, and its rows move under the
+  box without moving the box.
+- **Three states, one frame.** Pending shows the spinner glyphs of the readout and
+  the question on the top edge; answered shows the reply rendered as markdown the
+  way a reply is; failed shows the failure in the run's vocabulary (`!` in `ALERT`,
+  `error:` and what went wrong, then `hint:` in `DIM`). The box does not resize
+  between them more than its content demands.
+- **The top edge carries the keys**, as the picker's does, built from the keymap:
+  `Esc close` while it is pending, and `Esc close · ↑↓ scroll` once the answer
+  overflows. The question is truncated with `…` before the keys are.
+- **It never takes the screen.** It is never taller than the band and never over the
+  status row; an answer longer than the box scrolls, and the window shows on the
+  bottom edge as `1–10 of 24` in `FAINT`, the picker's mark.
+- **Keys:** these are the defaults of the `aside` context's actions, and they move
+  like any binding. `Esc` and `Ctrl+C` (`aside.cancel`, fixed) and `Enter` and
+  `Space` (`aside.close`) close; Up/Down and `j`/`k` scroll a row; PgUp/PgDn a page;
+  Home/End the ends. Nothing else is taken, and nothing else reaches the field.
+  Ctrl+C closes the box and nothing more: it does not interrupt the turn running
+  behind it, and the field's caret is not drawn while the box is up.
+- **The status row teaches the box's key, not the field's.** While it is up the
+  row ends with `Esc Close` and drops the keys the box swallows (`Newline`,
+  `Expand`).
+- **It is modal, and says so to the end.** An approval question that arrives behind
+  it is answered only after the box closes: the first Esc or Enter closes the box,
+  and the second answers the question. The wheel still scrolls the transcript.
+- **Closing before the answer lands cancels it.** The surface owns the future the
+  answer comes from, and dropping it stops the work. A session switch, a replacing
+  box and leaving the surface drop it too.
+
 ### Keybinds screen
 
 - **One rounded box over the whole band between the title row and the status row**,
@@ -677,7 +717,7 @@ inferred from the words, and the two never trade places.
   listens for text, and is gone while it waits for a key or an answer.
 - **The first row is the search.** `Search ` in `DIM`, then what is typed in
   `PROSE`, or `by key, action, or context` in `FAINT` while nothing is. Once
-  something is typed, `N of 35` (the rows matching, of all of them) is held against
+  something is typed, `N of 43` (the rows matching, of all of them) is held against
   the right edge in `FAINT`. A search nothing matches is one `FAINT` row, `No
   binding matches that`.
 - **One row per action, in the order of the table** (the order the status row
@@ -705,7 +745,7 @@ inferred from the words, and the two never trade places.
   nothing under the list moves when it fills.
 - **The bottom edge names the window** in `FAINT` when the list is longer than the
   box, as a picker's does (the first row on screen, the picker's range dash, the last,
-  then `of` and the total: rows 1 to 17 of 35), and is bare otherwise.
+  then `of` and the total: rows 1 to 17 of 43), and is bare otherwise.
 - **The status row teaches the screen's own keys**, not the field's: `Enter Rebind`,
   `Ctrl+R Reset`, `Esc Close`; `Esc Cancel` while it waits for a key; `Enter Move`
   and `Esc Keep` while it asks about a conflict.

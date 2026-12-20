@@ -12,6 +12,7 @@
 
 mod actor;
 pub mod admin;
+mod aside;
 mod attachment;
 mod child;
 mod clock;

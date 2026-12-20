@@ -439,6 +439,26 @@ pub trait SessionHandle: Send + Sync {
             "this session handle cannot run a shell command for a person".to_owned(),
         ))
     }
+
+    /// A copy of this session as it has committed, kept in memory only.
+    ///
+    /// It is cut at the last point a new message can follow: a call still running,
+    /// and the reply that made it, are left out. It is offered the same prompt, tool
+    /// schema, model and effort as this session, so the request it sends is this
+    /// session's next request with one more message and shares its cached prefix,
+    /// and it refuses every call the model makes in answer, so nothing runs. Nothing
+    /// it does reaches this session's log, the store, or what observes either, and
+    /// it ends when the last handle on it drops.
+    ///
+    /// It works while a turn is running, answering from what the session has
+    /// committed so far. Refused for a session with nothing committed, because
+    /// there is nothing to fork. A handle that cannot fork, such as a child's,
+    /// answers with an error.
+    async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot be forked".to_owned(),
+        ))
+    }
 }
 
 /// What an explicit session reload refreshed.
@@ -760,5 +780,18 @@ mod tests {
         assert_eq!(spec.max_depth, DEFAULT_MAX_DEPTH);
         assert_eq!(spec.system_prompt, None);
         assert_eq!(spec.model, None);
+    }
+
+    /// A handle that never said it can fork answers with a refusal that says so,
+    /// rather than with a copy of itself that would write where it must not.
+    #[tokio::test]
+    async fn a_handle_that_cannot_fork_says_so() {
+        let Err(error) = Bare.ephemeral_fork().await else {
+            panic!("the default refuses");
+        };
+        assert!(
+            matches!(&error, crate::Error::Invalid(message) if message.contains("cannot be forked")),
+            "{error}"
+        );
     }
 }

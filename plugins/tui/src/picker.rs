@@ -128,14 +128,22 @@ impl Picker {
             .collect()
     }
 
-    /// Which rows are on screen, when the list is longer than the box. It sits on
-    /// the box's bottom edge, so the box says where it is without spending a row.
+    /// Which rows are on screen, when the list is longer than the box.
     fn range(&self, first: usize, last: usize) -> Option<String> {
-        if first == 0 && last + 1 >= self.rows.len() {
-            return None;
-        }
-        Some(format!("{}–{} of {}", first + 1, last + 1, self.rows.len()))
+        range(first, last, self.rows.len())
     }
+}
+
+/// Which of `total` rows are on screen, when there are more than the box holds. It
+/// sits on the box's bottom edge, so the box says where it is without spending a
+/// row, and every box that scrolls says it the same way.
+pub(crate) fn range(first: usize, last: usize, total: usize) -> Option<String> {
+    if first == 0 && last + 1 >= total {
+        return None;
+    }
+    // Escaped so the range reads with the same dash (U+2013) the box has always
+    // drawn it with, whatever a text editor does to the character.
+    Some(format!("{}\u{2013}{} of {}", first + 1, last + 1, total))
 }
 
 /// The rows the box has room for on a terminal `height` rows tall.
@@ -259,27 +267,9 @@ pub(crate) fn seam(
 /// moves one.
 fn keys_line(keymap: &Keymap) -> String {
     let first = |action: KeyAction| keymap.first(action).map(|key| key.caps().join("+"));
-    let arrows = keymap
-        .keys(KeyAction::PickerPrevious)
-        .iter()
-        .any(|key| key.is_plain(KeyCode::Up))
-        && keymap
-            .keys(KeyAction::PickerNext)
-            .iter()
-            .any(|key| key.is_plain(KeyCode::Down));
-    let moving = match arrows {
-        true => Some("\u{2191}\u{2193}".to_owned()),
-        false => match (
-            first(KeyAction::PickerPrevious),
-            first(KeyAction::PickerNext),
-        ) {
-            (Some(previous), Some(next)) => Some(format!("{previous}/{next}")),
-            (Some(key), None) | (None, Some(key)) => Some(key),
-            (None, None) => None,
-        },
-    };
     [
-        moving.map(|keys| format!("{keys} choose")),
+        moving(keymap, KeyAction::PickerPrevious, KeyAction::PickerNext)
+            .map(|keys| format!("{keys} choose")),
         first(KeyAction::PickerChoose).map(|keys| format!("{keys} select")),
         first(KeyAction::PickerCancel).map(|keys| format!("{keys} cancel")),
     ]
@@ -287,6 +277,29 @@ fn keys_line(keymap: &Keymap) -> String {
     .flatten()
     .collect::<Vec<_>>()
     .join(" \u{b7} ")
+}
+
+/// How a box names the keys that move through it on its top edge: `\u{2191}\u{2193}` while
+/// the arrows are the keys, otherwise the first key of each end, and the one end's
+/// when only one has a key. Nothing when neither does, so the part is left out.
+pub(crate) fn moving(keymap: &Keymap, previous: KeyAction, next: KeyAction) -> Option<String> {
+    let first = |action: KeyAction| keymap.first(action).map(|key| key.caps().join("+"));
+    let arrows = keymap
+        .keys(previous)
+        .iter()
+        .any(|key| key.is_plain(KeyCode::Up))
+        && keymap
+            .keys(next)
+            .iter()
+            .any(|key| key.is_plain(KeyCode::Down));
+    match arrows {
+        true => Some("\u{2191}\u{2193}".to_owned()),
+        false => match (first(previous), first(next)) {
+            (Some(previous), Some(next)) => Some(format!("{previous}/{next}")),
+            (Some(key), None) | (None, Some(key)) => Some(key),
+            (None, None) => None,
+        },
+    }
 }
 
 /// The box's top edge: what is being chosen, the keys that choose it, and a rule

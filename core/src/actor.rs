@@ -25,6 +25,7 @@ use tokio_util::sync::CancellationToken;
 
 use servo_agent_sdk::{ApprovalDecision, ApprovalId, ApprovalReport};
 
+use crate::aside::AsideSeed;
 use crate::child::{Children, answer_since, answered, end_reason};
 use crate::events::{Fanout, SinkError};
 use crate::fold::fold;
@@ -142,6 +143,7 @@ pub fn start(
 ) -> Started {
     let ids = session.ids();
     let approvals = session.approvals();
+    let aside = session.aside_seed();
     let (calls, mailbox) = mpsc::unbounded_channel();
     let idle = Arc::new(Idle::default());
     // On the session's own runtime even when a child is being built from a
@@ -162,6 +164,7 @@ pub fn start(
     Started {
         session: Arc::new(Driven {
             approvals,
+            aside,
             hosted,
             calls,
             fanout,
@@ -176,6 +179,8 @@ struct Driven {
     /// Answered here rather than through the mailbox: the turn that asked is
     /// the one holding the session.
     approvals: Arc<Approvals>,
+    /// What a copy of the session is built from, read here for the same reason.
+    aside: AsideSeed,
     /// The same session seen by a command running inside it, which can start
     /// children but cannot drive.
     hosted: Arc<dyn SessionHandle>,
@@ -435,6 +440,18 @@ impl SessionHandle for Driven {
         }
         answer.await.map_err(|_| gone(&"the session"))?
     }
+
+    // From the events already committed and what the session published, not from
+    // the mailbox: the session belongs to the turn that is running, and a copy is
+    // owed to a person who asked while it ran.
+    async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>> {
+        // A handle outlives a close, and what the session published outlives it
+        // too: without this a closed session could still be asked things.
+        if self.idle.ended() {
+            return Err(gone(&self.hosted.id()));
+        }
+        self.aside.fork(&self.fanout.committed())
+    }
 }
 
 /// Refuse a call that would wait for the turn the caller is running.
@@ -541,6 +558,10 @@ impl Idle {
 
     fn busy(&self) -> u32 {
         self.state().busy
+    }
+
+    fn ended(&self) -> bool {
+        self.state().ended
     }
 
     /// Nothing more will run, so a waiter is told rather than given the turn
@@ -1300,6 +1321,7 @@ mod tests {
         Call, Closer, Driven, EndReason, Fanout, Idle, LastWords, Mailbox, closing, reached_itself,
         serve_while_running,
     };
+    use crate::aside::AsideSeed;
     use crate::events::DiscardEvents;
     use crate::session::Ids;
     use crate::steer::Steering;
@@ -1336,6 +1358,7 @@ mod tests {
         let idle = Arc::new(Idle::default());
         let (calls, _mailbox) = mpsc::unbounded_channel();
         let driven = Driven {
+            aside: AsideSeed::default(),
             approvals: Arc::default(),
             hosted: Arc::new(Hosted(hosted.clone())),
             calls,
@@ -1536,6 +1559,7 @@ mod tests {
                 Vec::new(),
             ),
             idle: Arc::new(Idle::default()),
+            aside: AsideSeed::default(),
         };
         let refused = crate::child::EXECUTING
             .scope(hosted, async { driven.run_shell("ls").await })
@@ -1561,6 +1585,7 @@ mod tests {
                 Vec::new(),
             ),
             idle: Arc::new(Idle::default()),
+            aside: AsideSeed::default(),
         };
         for empty in ["", "  \n\t "] {
             let refused = driven.run_shell(empty).await;
@@ -1869,6 +1894,7 @@ mod tests {
         );
         let (calls, _mailbox) = mpsc::unbounded_channel();
         let driven = Driven {
+            aside: AsideSeed::default(),
             hosted,
             calls,
             fanout: Fanout::new(
@@ -1934,6 +1960,7 @@ mod tests {
         let idle = Arc::new(Idle::default());
         idle.begin();
         let driven = Driven {
+            aside: AsideSeed::default(),
             hosted,
             calls,
             fanout: Fanout::new(
@@ -1966,6 +1993,7 @@ mod tests {
         let idle = Arc::new(Idle::default());
         let (calls, _mailbox) = mpsc::unbounded_channel();
         let driven = Driven {
+            aside: AsideSeed::default(),
             approvals: Arc::default(),
             hosted: Arc::new(Hosted(hosted.clone())),
             calls,
@@ -1991,6 +2019,7 @@ mod tests {
         let idle = Arc::new(Idle::default());
         let (calls, _mailbox) = mpsc::unbounded_channel();
         let driven = Driven {
+            aside: AsideSeed::default(),
             approvals: Arc::default(),
             hosted: Arc::new(Hosted(hosted.clone())),
             calls,
@@ -2016,6 +2045,7 @@ mod tests {
         let idle = Arc::new(Idle::default());
         let (calls, _mailbox) = mpsc::unbounded_channel();
         let driven = Driven {
+            aside: AsideSeed::default(),
             approvals: Arc::default(),
             hosted: Arc::new(Hosted(hosted.clone())),
             calls,
@@ -2041,6 +2071,7 @@ mod tests {
         let idle = Arc::new(Idle::default());
         let (calls, _mailbox) = mpsc::unbounded_channel();
         let driven = Driven {
+            aside: AsideSeed::default(),
             approvals: Arc::default(),
             hosted: Arc::new(Hosted(hosted.clone())),
             calls,
@@ -3052,6 +3083,7 @@ mod tests {
         let idle = Arc::new(Idle::default());
         let (calls, _mailbox) = mpsc::unbounded_channel();
         let driven = Driven {
+            aside: AsideSeed::default(),
             approvals: Arc::default(),
             hosted: Arc::new(Hosted(hosted.clone())),
             calls,

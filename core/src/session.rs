@@ -31,6 +31,7 @@ mod person_shell;
 
 pub(crate) use escalation::Approvals;
 
+use crate::aside::{AsideSeed, Seed};
 use crate::attachment::Attachment;
 use crate::child::{ModelSelector, ReasoningSelector, SharedContext};
 use crate::config::{CacheMode, PARTS_CAPABILITIES_HINT, Part, ReasoningProfile};
@@ -582,6 +583,8 @@ pub struct Session {
     last_input_tokens: Option<u64>,
     /// Whether the model is offered no tool. See [`Session::disable_tools`].
     tools_disabled: bool,
+    /// Whether every call the model makes is refused. See [`Session::refuse_tools`].
+    tools_refused: bool,
     /// Whether the last reply ended at the output token limit, which a caller
     /// waiting for the whole answer needs to know.
     last_reply_truncated: bool,
@@ -596,6 +599,9 @@ pub struct Session {
     /// Input steered into the turn that is running, left by the task that drives
     /// this session and read by the turn at its next round boundary.
     steering: Steering,
+    /// What a copy of this session is built from, published for the handle that
+    /// has to make one while a turn holds the session.
+    aside: AsideSeed,
 }
 
 impl fmt::Debug for Session {
@@ -626,7 +632,7 @@ impl Session {
             api_by_model.insert(key.clone(), settings.api.clone());
             reasoning_by_model.insert(key, effort.clone());
         }
-        Self {
+        let session = Self {
             hooks: chain_for(&settings, emitter.clone()),
             approvals: Arc::default(),
             redaction: RedactionBoundary::default(),
@@ -655,12 +661,16 @@ impl Session {
             context_share: None,
             last_input_tokens: None,
             tools_disabled: false,
+            tools_refused: false,
             last_reply_truncated: false,
             steered: BTreeSet::new(),
             refresher: None,
             auto_title: false,
             steering: Steering::default(),
-        }
+            aside: AsideSeed::default(),
+        };
+        session.publish_aside();
+        session
     }
 
     /// Open a stored session again.
@@ -854,11 +864,13 @@ impl Session {
             context_share: None,
             last_input_tokens: None,
             tools_disabled: false,
+            tools_refused: false,
             last_reply_truncated: false,
             steered: BTreeSet::new(),
             refresher: None,
             auto_title: false,
             steering: Steering::default(),
+            aside: AsideSeed::default(),
         };
         session.steered = steered;
         for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
@@ -875,6 +887,7 @@ impl Session {
                 }
             }
         }
+        session.publish_aside();
         session
     }
 
@@ -1007,6 +1020,7 @@ impl Session {
             selector.set(self.model_selector());
         }
         self.sync_reasoning();
+        self.publish_aside();
         Ok(choice)
     }
 
@@ -1054,6 +1068,49 @@ impl Session {
     /// refusal so the conversation stays valid.
     pub fn disable_tools(&mut self) {
         self.tools_disabled = true;
+        self.publish_aside();
+    }
+
+    /// The cell a copy of this session is built from, for the handle that holds
+    /// no way into the session itself.
+    pub(crate) fn aside_seed(&self) -> AsideSeed {
+        self.aside.clone()
+    }
+
+    /// Publish what a copy of this session is built from, as it stands now.
+    ///
+    /// Called wherever any of it changes, because the handle that reads it does so
+    /// while a turn owns the session: a copy cut from a stale one would ask the
+    /// model something the session no longer does.
+    fn publish_aside(&self) {
+        self.aside.publish(Seed {
+            settings: SessionSettings {
+                // A copy runs nothing and answers nobody who could be hooked, so
+                // it takes the session's identity and none of its wiring.
+                hooks: Vec::new(),
+                hook_timeouts: BTreeMap::new(),
+                dispatcher: None,
+                providers: None,
+                blobs: None,
+                ..self.settings.clone()
+            },
+            blobs: self.settings.blobs.as_ref().map(Arc::downgrade),
+            prompt: self.prompt.clone(),
+            provider: Arc::clone(&self.provider),
+            context_policy: Arc::clone(&self.context_policy),
+            redaction: self.redaction.clone(),
+            tools_disabled: self.tools_disabled,
+        });
+    }
+
+    /// Answer every call the model makes with a refusal, and offer the tool anyway.
+    ///
+    /// For a session that must not act but has to ask the model the way another
+    /// does: the schema is part of the request a provider caches its prefix over,
+    /// so removing it, as [`disable_tools`](Self::disable_tools) does, would make
+    /// the two sessions' requests differ from the first byte after the prompt.
+    pub(crate) fn refuse_tools(&mut self) {
+        self.tools_refused = true;
     }
 
     /// Whether the last turn's final reply stopped at the output token limit.
@@ -1191,6 +1248,7 @@ impl Session {
         self.settings.reasoning_effort = requested;
         self.identity.seal(self.identity_records());
         self.sync_reasoning();
+        self.publish_aside();
         Ok(self.reasoning_info())
     }
 
@@ -1351,6 +1409,7 @@ impl Session {
         }
         self.shell.withhold(redaction.withheld());
         self.redaction = redaction;
+        self.publish_aside();
     }
 
     /// The selector this session asks now, for another handle on the same model.
@@ -1376,6 +1435,7 @@ impl Session {
     /// Install the host-selected context policy.
     pub fn set_context_policy(&mut self, policy: Arc<dyn ContextPolicy>) {
         self.context_policy = policy;
+        self.publish_aside();
     }
 
     /// Install the host's explicit reload entry point.
@@ -1544,6 +1604,7 @@ impl Session {
         self.settings.reasoning_effort = retained;
         self.identity.seal(self.identity_records());
         self.sync_reasoning();
+        self.publish_aside();
         if let Some(on_commit) = refresh.on_commit {
             on_commit();
         }
@@ -2791,8 +2852,9 @@ impl Session {
         // made the call is in the transcript by now.
         self.sync_context();
         // A session that was offered no tool answers a call it makes anyway with a
-        // refusal, the way it answers one it cannot parse: nothing runs.
-        let parsed = if self.tools_disabled {
+        // refusal, the way it answers one it cannot parse: nothing runs. One that
+        // was offered the tool and told to refuse it says the same.
+        let parsed = if self.tools_disabled || self.tools_refused {
             Err("tools are disabled in this session; reply in text".to_owned())
         } else {
             serde_json::from_str::<BashArgs>(&call.arguments_raw)
@@ -10575,6 +10637,39 @@ mod tests {
         );
     }
 
+    /// A copy of the session is built from what the session asks the model with,
+    /// so a reload that changes the prompt, the plugins and what the model is
+    /// shown changes what a copy made afterwards is built from.
+    #[tokio::test]
+    async fn a_reload_changes_what_a_copy_of_the_session_is_built_from() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let mut session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(Keeps::default())),
+        );
+        let seed = session.aside_seed();
+        let first = seed.get().expect("published when the session was opened");
+        assert_eq!(first.prompt.text(), "before");
+        assert_eq!(first.context_policy.id(), "identity");
+        let path = cwd.path().to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            Ok(refresh(&path, reload_prompt("after")))
+        })));
+
+        session.reload().await.expect("the reload succeeds");
+
+        let reloaded = seed.get().expect("published again");
+        assert_eq!(reloaded.prompt.text(), "after");
+        assert_eq!(reloaded.context_policy.id(), "reverse");
+        assert_eq!(reloaded.settings.plugins[0].version, "2.0.0");
+    }
+
     #[tokio::test]
     async fn a_reloaded_prompt_is_redacted_with_the_values_already_known() {
         let cwd = tempfile::tempdir().expect("temp dir");
@@ -12272,6 +12367,64 @@ mod tests {
             "{output_inline}"
         );
         assert!(!output_inline.contains("it ran"));
+    }
+
+    /// A session that refuses its calls keeps offering the tool, so its requests
+    /// carry the schema a session that runs them does (which is what lets the
+    /// provider's cache serve both), and never runs what the model asks for: the
+    /// call is answered in the same words a session without tools uses, and the
+    /// model gets to answer in text.
+    #[tokio::test]
+    async fn a_session_that_refuses_its_calls_still_offers_the_tool_and_runs_none() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            running("printf 'it ran'"),
+            saying("done", FinishReason::STOP),
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider.clone());
+        session.refuse_tools();
+
+        let turn = session
+            .send("read this", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        let asked = provider.asked();
+        assert_eq!(
+            asked.len(),
+            2,
+            "the model was asked again after the refusal"
+        );
+        assert!(
+            asked
+                .iter()
+                .all(|request| request.tools == servo_agent_sdk::ToolDefinition::bash()),
+            "{asked:?}"
+        );
+        assert!(
+            committed_of(&keeps, |payload: &servo_agent_sdk::EventPayload| matches!(
+                payload,
+                servo_agent_sdk::EventPayload::ToolStarted { .. }
+            ))
+            .is_empty(),
+            "the command never started"
+        );
+        let answers: Vec<String> = committed_of(&keeps, on_result)
+            .into_iter()
+            .filter_map(|payload| match payload {
+                servo_agent_sdk::EventPayload::ToolFinished { output_inline, .. } => {
+                    Some(output_inline)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            answers,
+            ["tools are disabled in this session; reply in text"],
+            "the call is answered once, in words the model can read"
+        );
     }
 
     /// Reads the window a hook's context carries and writes it down.

@@ -1,0 +1,26 @@
+# What the btw plugin installs, through the real binary: one slash command and
+# nothing for the model or the loop, no hook, no command, no policy. Asking a side
+# question needs a session with a turn behind it, which only the interactive
+# surface has; those scenarios are in `tests/tui.rs`.
+#
+# Each listing line is one plugin with its keys in order, so a substring that
+# runs from the description to the slash commands can only be this plugin's.
+reply: []
+actions:
+  - run: ["plugin", "ls", "--json"]
+  # Turned off, the build runs without it and no slash command is left.
+  - run: ["plugin", "disable", "btw", "--json"]
+  - run: ["plugin", "ls", "--json"]
+expect:
+  requests: 0
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"commands":[],"context_policies":[],"description":"Side questions: /btw asks the model about the conversation without adding to it","enabled":true,"executors":[],"external_commands":[],"frontends":[],"hooks":[],"id":"btw","prompts":[],"providers":[],"redactors":[],"required":false,"secret_stores":[],"slash_commands":["btw"]'
+    - exit: 0
+      stdout_contains:
+        - '"changed":true'
+        - '"enabled":false,"executors":[],"external_commands":[],"frontends":[],"hooks":[],"id":"btw"'
+    - exit: 0
+      stdout_contains:
+        - '"enabled":false,"executors":[],"external_commands":[],"frontends":[],"hooks":[],"id":"btw","prompts":[],"providers":[],"redactors":[],"required":false,"secret_stores":[],"slash_commands":[]'

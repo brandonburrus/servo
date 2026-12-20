@@ -22,7 +22,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0010 | [Publish under the servo-agent prefix, with the SDK as one MIT crate](0010-publishable-crates.md) | Proposed, amended by 0013 | 2026-12-13 |
 | 0011 | [JSONC config with model roles, top-level plugin entries, and project trust boundaries](0011-config-shape-and-trust.md) | Proposed, amended by 0015, 0017, 0021, 0023, 0025, 0028, 0031 | 2026-12-13 |
 | 0012 | [Publish crates from a GitHub Release with crates.io Trusted Publishing](0012-publish-releases-with-oidc.md) | Superseded by 0014 | 2026-12-14 |
-| 0013 | [Publish the secrets plugin as the fifth crate](0013-publish-the-secrets-plugin.md) | Proposed, amended by 0014, 0016, 0020, 0022, 0024, 0026, 0028, 0029 | 2026-12-16 |
+| 0013 | [Publish the secrets plugin as the fifth crate](0013-publish-the-secrets-plugin.md) | Proposed, amended by 0014, 0016, 0020, 0022, 0024, 0026, 0028, 0029, 0032 | 2026-12-16 |
 | 0014 | [Release locally with the release skill](0014-local-releases-with-the-release-skill.md) | Proposed, amended by 0016, 0024, 0029 | 2026-12-17 |
 | 0015 | [macOS containment uses the macos executor, narrowable project policy, and a loopback egress broker](0015-macos-containment-policy-and-egress.md) | Proposed, amended by 0025 | 2026-12-14 |
 | 0016 | [Publish the sandbox plugin as the sixth crate](0016-publish-the-sandbox-plugin.md) | Proposed, amended by 0020, 0024, 0026, 0029 | 2026-12-17 |
@@ -38,6 +38,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0026 | [Publish the MCP plugin as the eleventh crate](0026-publish-the-mcp-plugin.md) | Proposed, amends 0013, 0016, 0020, 0022, 0024, amended by 0029 | 2026-12-17 |
 | 0027 | [Resuming a session settles the work its descendants left running](0027-settle-descendants-on-resume.md) | Proposed, amends 0008, 0009 | 2026-12-18 |
 | 0028 | [Worktrees are a published plugin, placed by the session manager, inheriting the source's trust](0028-worktree-plugin.md) | Proposed, amends 0011, 0013, 0017, 0020, amended by 0029 | 2026-12-18 |
-| 0029 | [Publish the budgeting plugin as the thirteenth crate, and let it rebuild its totals from the session log](0029-publish-the-budgeting-plugin.md) | Proposed, amends 0013, 0014, 0016, 0020, 0022, 0024, 0026, 0028, amended by 0031 | 2026-12-18 |
+| 0029 | [Publish the budgeting plugin as the thirteenth crate, and let it rebuild its totals from the session log](0029-publish-the-budgeting-plugin.md) | Proposed, amends 0013, 0014, 0016, 0020, 0022, 0024, 0026, 0028, amended by 0031, 0032 | 2026-12-18 |
 | 0030 | [A person's shell command is a session call with its own events, folded to a user message](0030-person-run-shell-commands.md) | Proposed, amends 0003, 0018 | 2026-12-18 |
 | 0031 | [Prices come from config first and the models.dev catalog second, and the budget prices the cache](0031-price-from-config-then-catalog-and-price-the-cache.md) | Proposed, amends 0011, 0029 | 2026-12-19 |
+| 0032 | [Side questions are a published plugin over an ephemeral fork and an aside box](0032-btw-plugin-and-ephemeral-forks.md) | Proposed, amends 0013, 0029 | 2026-12-19 |
