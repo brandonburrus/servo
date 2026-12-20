@@ -1695,6 +1695,13 @@ async fn choose_theme(
         let _ = services.set_theme(original);
         return Ok(());
     };
+    // The row is judged by its own error, not by its name: a user file shadowed
+    // by a built-in shares the built-in's name, which would otherwise be adopted.
+    if let Some(error) = &entry.error {
+        let _ = services.set_theme(original);
+        services.print(&unusable(&entry.name, error));
+        return Ok(());
+    }
     match adopt(services, manager, session, list, &entry.name) {
         Ok(said) => services.print(&said),
         Err(said) => {
@@ -1734,6 +1741,11 @@ fn adopt(
     Ok(said)
 }
 
+/// Why a theme that is listed with an error is refused.
+fn unusable(name: &str, error: &str) -> String {
+    format!("The theme `{name}` cannot be used: {error}")
+}
+
 /// The theme `name` names, or the words for why it cannot be used.
 fn usable(
     manager: &dyn SessionManager,
@@ -1752,7 +1764,7 @@ fn usable(
         ));
     };
     if let Some(error) = &entry.error {
-        return Err(format!("The theme `{name}` cannot be used: {error}"));
+        return Err(unusable(name, error));
     }
     manager
         .theme(name)
@@ -5465,6 +5477,26 @@ mod tests {
         assert!(
             items[5].detail.is_some(),
             "the row says why it cannot be used"
+        );
+    }
+
+    /// Taking the shadowed file's row is refused, although its name is a built-in's:
+    /// Enter on a row that says it cannot be used changes and writes nothing.
+    #[tokio::test]
+    async fn theme_list_taking_a_shadowed_row_refuses_it_and_writes_nothing() {
+        let surface = Themed::over(ThemeManager::new().with_user(
+            "dark",
+            Some("shadowed by the built-in theme of the same name"),
+        ))
+        .choosing(&[], Some(5));
+        *surface.theme.lock().expect("the record is not poisoned") =
+            Theme::builtin("light").expect("a built-in");
+        theme_command(&surface, "").await;
+        assert_eq!(surface.now(), "light", "the theme in use stays");
+        assert!(surface.manager.writes().is_empty());
+        assert_eq!(
+            surface.said(),
+            ["The theme `dark` cannot be used: shadowed by the built-in theme of the same name"]
         );
     }
 

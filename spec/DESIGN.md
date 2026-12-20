@@ -261,7 +261,9 @@ theme may. It is painted only where the terminal takes an exact tone, which is
 24-bit colour with colour on. With 16 colours no slot is a page, with `NO_COLOR`
 there is no colour at all, and a written stream such as `servo run` has no cell to
 fill, so in each case the terminal's own background shows. A third fill over the
-page is a design change.
+page is a design change. The page is laid together with the theme's `Prose` ink as
+the frame's base, so text that names no colour of its own reads against it; with
+no page painted, both are the terminal's.
 
 **The Floor Rule.** With 16 colours, roles fall back to the slot they belong to
 (`Prose` → `White` (`Black` for a theme made for paper, the terminal's default ink
@@ -961,7 +963,10 @@ inferred from the words, and the two never trade places.
   the six glyphs of its own spelling. What the command left uncoloured keeps
   `DIM` — or the dim `ALERT` red of a failure — so the colour is the command's
   emphasis inside the surface's quiet, and
-  a program that colours nothing is drawn exactly as it was before. The model is
+  a program that colours nothing is drawn exactly as it was before. One colour is
+  not kept: over a painted page, a foreground under 1.5:1 against it, on text with
+  no background of its own (black on a dark page, white on paper), takes the
+  block's ink, because the program chose it for another background. The model is
   shown the words and none of the sequences. **The capture is never named on the surface.**
   The block keeps the path so an expanded one can read the file back, and draws
   the output rather than a row saying where it went: a path in the middle of a

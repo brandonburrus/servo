@@ -41,7 +41,7 @@ use servo_agent_sdk::StartupQuestion;
 use servo_agent_sdk::SubmitWhileRunning;
 use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::Usage;
-use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
 
 use crate::markdown;
 
@@ -316,7 +316,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     // with 16 colours and `NO_COLOR` all style it as nothing.
     frame
         .buffer_mut()
-        .set_style(area, view.palette.style(Role::Page));
+        .set_style(area, view.palette.page_style());
     let worded = send(view).word.is_some();
     let asking = view.startup.is_some();
     // The completion list takes its rows before the field asks for any: it stands
@@ -1220,6 +1220,9 @@ struct Ink {
     warn: Style,
     /// Whether the frame has no colour, which a command's own colours answer to.
     plain: bool,
+    /// The page painted under the frame, which a command's own colours also
+    /// answer to.
+    page: Option<Rgb>,
 }
 
 impl Ink {
@@ -1235,6 +1238,10 @@ impl Ink {
             alert: palette.style(Role::Alert),
             warn: palette.style(Role::Warn),
             plain: palette.plain(),
+            page: match palette.paint(Role::Page) {
+                Paint::Background(Tone::Rgb(r, g, b)) => Some((r, g, b)),
+                _ => None,
+            },
         }
     }
 }
@@ -3001,7 +3008,7 @@ fn tool_lines(
     };
     // An expanded command is meant to be read in full: the transcript's own
     // viewport is what keeps it on screen, so nothing is dropped here.
-    let mut painter = ansi::Painter::new(output_ink, ink.plain);
+    let mut painter = ansi::Painter::new(output_ink, ink.plain).on_page(ink.page);
     if tool.expanded {
         let lines: Vec<&str> = tool.output.lines().collect();
         for line in lines {
@@ -3480,6 +3487,20 @@ mod tests {
     impl Probe {
         fn row(&self, y: usize) -> &str {
             self.symbols.get(y).map(String::as_str).unwrap_or_default()
+        }
+
+        /// The cell `wanted` starts on, by the first row that says it.
+        fn find(&self, wanted: &str) -> (usize, usize) {
+            self.symbols
+                .iter()
+                .enumerate()
+                .find_map(|(y, row)| row.find(wanted).map(|at| (row[..at].chars().count(), y)))
+                .unwrap_or_else(|| {
+                    panic!(
+                        "`{wanted}` is not on the screen:\n{}",
+                        self.symbols.join("\n")
+                    )
+                })
         }
 
         /// The background a cell is given, which is the terminal's own (`Reset`)
@@ -5591,6 +5612,45 @@ mod tests {
         }
     }
 
+    /// Text that names no colour of its own takes the theme's prose ink with the
+    /// page: the terminal's ink was chosen for the terminal's background, and on a
+    /// dark terminal it would be white on a white page.
+    #[test]
+    fn unstyled_text_takes_the_themes_ink_where_the_page_is_painted() {
+        let blocks = vec![
+            turn("hello there"),
+            Block::Reply {
+                reasoning: String::new(),
+                text: "the answer".to_owned(),
+                running: false,
+                thought: None,
+                thinking: false,
+            },
+        ];
+        let status = Status::Idle;
+        let theme =
+            servo_agent_sdk::palette::Theme::builtin("light-high-contrast").expect("a built-in");
+        let painted = Palette::new(theme.clone(), true, false);
+        let view = themed(&blocks, &status, &painted);
+        let probe = probe_at(&view, 60, 16);
+        for wanted in ["hello", "answer", "run the tests"] {
+            let (x, y) = probe.find(wanted);
+            assert_eq!(probe.hue(x, y), Color::Rgb(0, 0, 0), "{wanted} is in black");
+        }
+
+        let terminals = Palette::new(theme, false, false);
+        let view = themed(&blocks, &status, &terminals);
+        let probe = probe_at(&view, 60, 16);
+        let blank = (0..16)
+            .find(|y| probe.row(*y).trim().is_empty())
+            .expect("a blank row between blocks");
+        assert_eq!(
+            probe.hue(0, blank),
+            Color::Reset,
+            "with no page the terminal keeps its own ink"
+        );
+    }
+
     /// Nothing is painted where there is no page to paint: a theme that never
     /// paints one, a terminal with sixteen colours, and no colour at all.
     #[test]
@@ -6311,7 +6371,7 @@ mod tests {
             frame.row(hint)
         );
         assert_eq!(frame.hue(MARK - 2, error), hue(Role::Alert), "the `!`");
-        assert_eq!(frame.hue(0, error), Color::Reset, "the margin is bare");
+        assert_eq!(frame.hue(0, error), hue(Role::Prose), "the margin is bare");
         let body = frame.row(error).find("Error:").expect("the word is there");
         assert_eq!(frame.hue(body, error), hue(Role::Alert));
         assert_eq!(frame.hue(body, hint), hue(Role::Dim));
@@ -7495,12 +7555,12 @@ mod tests {
         let typed = at("r").expect("the words before it are drawn");
         assert_eq!(
             frame.hue(typed, 8),
-            Color::Reset,
+            hue(Role::Prose),
             "typed text keeps the prose ink"
         );
         assert_eq!(
             frame.hue(label + 17 + 1, 8),
-            Color::Reset,
+            hue(Role::Prose),
             "and so do the words after"
         );
     }

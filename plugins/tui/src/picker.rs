@@ -220,9 +220,7 @@ pub(crate) fn draw(
     frame.render_widget(Clear, area);
     // Clearing puts back the terminal's own background, which would leave a hole
     // in a page the theme paints: the box sits on the page like everything else.
-    frame
-        .buffer_mut()
-        .set_style(area, palette.style(Role::Page));
+    frame.buffer_mut().set_style(area, palette.page_style());
     let width = area.width as usize;
     // The box draws exactly the rows it was given room for, between its edges, so
     // the bottom edge is on the last row of the box rather than below it.

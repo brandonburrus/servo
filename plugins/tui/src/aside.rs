@@ -313,7 +313,7 @@ pub(crate) fn draw(
     // in a page the theme paints.
     frame
         .buffer_mut()
-        .set_style(plan.area, palette.style(Role::Page));
+        .set_style(plan.area, palette.page_style());
     frame.render_widget(Paragraph::new(drawn), plan.area);
 }
 

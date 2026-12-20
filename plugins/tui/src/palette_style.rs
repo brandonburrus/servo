@@ -18,6 +18,13 @@ pub(crate) trait PaletteStyle {
     /// The style a token group of a snippet is drawn with: its hue, and nothing
     /// else, because whether a group is italic is the group's and not the theme's.
     fn code_style(&self, group: Code) -> Style;
+
+    /// What a frame is laid with before anything is drawn on it: the page, and
+    /// the theme's prose ink over it, so text that names no colour of its own
+    /// reads against the page the theme chose. The terminal's own ink was chosen
+    /// for the terminal's own background, so where no page is painted both stay
+    /// the terminal's.
+    fn page_style(&self) -> Style;
 }
 
 impl PaletteStyle for Palette {
@@ -27,6 +34,13 @@ impl PaletteStyle for Palette {
 
     fn code_style(&self, group: Code) -> Style {
         painted(self.code(group))
+    }
+
+    fn page_style(&self) -> Style {
+        match self.paint(Role::Page) {
+            Paint::Background(tone) => Style::new().bg(colour(tone)).patch(self.style(Role::Prose)),
+            _ => Style::new(),
+        }
     }
 }
 

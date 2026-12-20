@@ -73,6 +73,11 @@ How a theme is drawn depends on the terminal:
 `servo run` writes lines instead of filling cells, so it uses the theme's colours
 for its stream and never paints a page, band, or selected row.
 
+Where a page is painted, text with no colour of its own is drawn in the theme's
+`prose` colour. A command's own colours are kept, except one that would be all
+but invisible on the page, such as black on a dark page: that text is drawn in
+the colour of the rest of the command's output.
+
 On 16 colours, the roles are:
 
 | Role | Terminal colour |
