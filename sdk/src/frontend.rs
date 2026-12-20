@@ -9,6 +9,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use futures::future::BoxFuture;
 
 use crate::Result;
 use crate::manager::{ResumeTarget, SessionManager};
@@ -310,6 +311,16 @@ pub trait SlashCommand: Send + Sync + 'static {
         false
     }
 
+    /// Whether the line that ran the command is shown in the conversation, where a
+    /// typed line goes.
+    ///
+    /// A command whose answer is kept out of the conversation returns `false`, so
+    /// that nothing of it is left on screen once it is done. The line is still kept
+    /// for recall, as any typed line is. Defaults to `true`.
+    fn echoed(&self) -> bool {
+        true
+    }
+
     /// Run it against the session the frontend is showing.
     async fn run(
         &self,
@@ -355,6 +366,24 @@ pub trait FrontendServices: Send + Sync {
         Err(crate::Error::Invalid(
             "this surface cannot send a turn from a command".to_owned(),
         ))
+    }
+
+    /// Show what `reply` resolves to apart from the conversation, until the person
+    /// closes it.
+    ///
+    /// For an answer that is not part of the conversation: nothing is added to it
+    /// or to the log, and nothing is left behind once it is closed. A surface that
+    /// can float it returns at once and owns `reply`, so the conversation goes on
+    /// drawing while the answer is out; closing it before the answer lands drops
+    /// `reply`, which is how a command's work is cancelled. The default waits for
+    /// the answer and prints it with `title`, for a surface with nowhere to float
+    /// one.
+    ///
+    /// An error `reply` ends in is shown where the answer would have been.
+    async fn aside(&self, title: &str, reply: BoxFuture<'static, Result<String>>) -> Result<()> {
+        let said = reply.await?;
+        self.print(&format!("**{title}**\n\n{said}"));
+        Ok(())
     }
 
     /// Ask one question and return what was typed.
@@ -610,6 +639,12 @@ mod tests {
         assert!(!Plain.cancellable());
     }
 
+    /// A command's line is part of what is on screen unless it says otherwise.
+    #[test]
+    fn a_slash_command_is_echoed_unless_it_says_otherwise() {
+        assert!(Plain.echoed());
+    }
+
     /// A surface that implements only what the trait requires, and remembers what
     /// it was asked to print.
     #[derive(Default)]
@@ -687,6 +722,39 @@ mod tests {
     #[test]
     fn a_frontend_starts_on_the_dark_theme_unless_told_otherwise() {
         assert_eq!(FrontendStart::default().theme.name(), "dark");
+    }
+
+    /// A surface with nowhere to float an answer waits for it and prints it under
+    /// its title.
+    #[tokio::test]
+    async fn a_surface_with_no_box_prints_the_aside_under_its_title() {
+        let surface = Bare::default();
+        surface
+            .aside(
+                "btw",
+                Box::pin(async { Ok("because it is lazy".to_owned()) }),
+            )
+            .await
+            .expect("the answer arrives");
+        assert_eq!(
+            *surface.printed.lock().unwrap(),
+            ["**btw**\n\nbecause it is lazy"]
+        );
+    }
+
+    /// A reply that fails is the command's failure, and nothing is printed for it.
+    #[tokio::test]
+    async fn an_aside_that_fails_prints_nothing_and_reports_the_failure() {
+        let surface = Bare::default();
+        let error = surface
+            .aside(
+                "btw",
+                Box::pin(async { Err(crate::Error::Other("no route".to_owned())) }),
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("no route"), "{error}");
+        assert!(surface.printed.lock().unwrap().is_empty());
     }
 
     #[test]

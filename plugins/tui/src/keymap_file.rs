@@ -577,6 +577,117 @@ mod tests {
         );
     }
 
+    /// The floated answer has nothing to type into, so a letter is bindable there
+    /// as it is in a picker, and an action that moves takes its keys with it.
+    #[test]
+    fn the_box_takes_a_letter_and_a_moved_close_key_closes_it() {
+        let (keymap, warnings) = from_text(r#"{ "aside": { "close": ["q"] } }"#);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let aside = |code| keymap.aside(&press(code, KeyModifiers::NONE));
+        assert_eq!(aside(KeyCode::Char('q')), Some(KeyAction::AsideClose));
+        assert_eq!(
+            aside(KeyCode::Enter),
+            None,
+            "the entry replaced `enter`, which no longer closes the box"
+        );
+        assert_eq!(
+            aside(KeyCode::Esc),
+            Some(KeyAction::AsideCancel),
+            "the keys that cannot be taken away are still there"
+        );
+        assert_eq!(
+            keymap.focus(&press(KeyCode::Char('q'), KeyModifiers::NONE)),
+            None,
+            "the field's `q` is a letter it types"
+        );
+    }
+
+    /// The box stands alone: a key moved there is no conflict with the same key in
+    /// the picker, the field, or the transcript, and does not take it from them.
+    #[test]
+    fn a_key_given_to_the_box_conflicts_with_no_other_place() {
+        let (keymap, warnings) = from_text(
+            r#"{ "aside": { "scroll_down": "n", "top": "ctrl+o" },
+                 "picker": { "next": "n" } }"#,
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let ctrl_o = press(KeyCode::Char('o'), KeyModifiers::CONTROL);
+        assert_eq!(keymap.aside(&ctrl_o), Some(KeyAction::AsideTop));
+        assert_eq!(
+            keymap.focus(&ctrl_o),
+            Some(KeyAction::ToggleOutput),
+            "the transcript keeps the key it had"
+        );
+        let n = press(KeyCode::Char('n'), KeyModifiers::NONE);
+        assert_eq!(keymap.aside(&n), Some(KeyAction::AsideScrollDown));
+        assert_eq!(keymap.picker(&n), Some(KeyAction::PickerNext));
+    }
+
+    /// Inside the box a key is one action's, like anywhere: two overrides asking for
+    /// it get neither, and one asking for a key a default holds takes it and says so.
+    #[test]
+    fn two_actions_of_the_box_cannot_both_run_a_key() {
+        let (keymap, warnings) =
+            from_text(r#"{ "aside": { "scroll_down": "n", "page_down": "n" } }"#);
+        let said = one_warning(&warnings);
+        assert!(
+            said.contains("`aside.scroll_down`, `aside.page_down` all claim `n`")
+                || said.contains("`aside.page_down`, `aside.scroll_down` all claim `n`"),
+            "{said}"
+        );
+        assert_eq!(written(&keymap, KeyAction::AsideScrollDown), ["down", "j"]);
+        assert_eq!(written(&keymap, KeyAction::AsidePageDown), ["pagedown"]);
+
+        let (keymap, warnings) = from_text(r#"{ "aside": { "page_down": ["pagedown", "j"] } }"#);
+        let said = one_warning(&warnings);
+        assert!(
+            said.contains(
+                "`j` now runs `aside.page_down`, so `aside.scroll_down` no longer has it"
+            ),
+            "{said}"
+        );
+        assert_eq!(written(&keymap, KeyAction::AsideScrollDown), ["down"]);
+    }
+
+    /// What closes the box however it is bound stays where a person expects it, as
+    /// what cancels a picker does: the keys cannot be moved, and no other action
+    /// can be given them.
+    #[test]
+    fn the_keys_that_always_close_the_box_cannot_be_moved_or_given_away() {
+        let (keymap, warnings) = from_text(r#"{ "aside": { "cancel": "q" } }"#);
+        assert!(
+            one_warning(&warnings).contains("`aside.cancel` is fixed and cannot be changed"),
+            "{warnings:?}"
+        );
+        assert_eq!(written(&keymap, KeyAction::AsideCancel), ["esc", "ctrl+c"]);
+        for text in ["esc", "ctrl+c"] {
+            let (keymap, warnings) =
+                from_text(&format!(r#"{{ "aside": {{ "scroll_up": "{text}" }} }}"#));
+            assert!(
+                one_warning(&warnings).contains("always interrupts or cancels"),
+                "{text}: {warnings:?}"
+            );
+            assert_eq!(written(&keymap, KeyAction::AsideScrollUp), ["up", "k"]);
+        }
+    }
+
+    /// A change the `/keybinds` screen writes for the box is one the loader reads
+    /// back as asked: it writes the action that gave a key up along with the one that
+    /// took it, so the file holds no conflict.
+    #[test]
+    fn a_change_to_a_key_of_the_box_makes_a_file_the_loader_reads_back() {
+        let (_, keymap) = written_then_read(
+            "",
+            &[
+                (KeyAction::AsidePageDown, vec![key("n"), key("space")]),
+                (KeyAction::AsideClose, vec![key("enter")]),
+            ],
+        );
+        assert_eq!(written(&keymap, KeyAction::AsidePageDown), ["n", "space"]);
+        assert_eq!(written(&keymap, KeyAction::AsideClose), ["enter"]);
+        assert_eq!(written(&keymap, KeyAction::AsideCancel), ["esc", "ctrl+c"]);
+    }
+
     #[test]
     fn a_file_that_cannot_be_read_leaves_the_defaults_and_says_where() {
         for text in [

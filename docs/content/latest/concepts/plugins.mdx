@@ -55,7 +55,7 @@ load, and refuses duplicate ids. A different sandbox is still a different
 
 ## Built-in plugins
 
-The default build links twelve plugins:
+The default build links thirteen plugins:
 
 | Plugin | Required | Contributes |
 |---|---|---|
@@ -65,6 +65,7 @@ The default build links twelve plugins:
 | [`context`](/reference/built-in-plugins/context/) | No, enabled by default | The `context` command, the `core.edits` context policy, and the tool-result meter |
 | [`compaction`](/reference/built-in-plugins/compaction/) | No, enabled by default | `/compact`, the `compaction` context policy, and optional automatic compaction |
 | [`worktree`](/reference/built-in-plugins/worktree/) | No, enabled by default | `/worktree`, `/branch`, and git worktrees for sessions, including automatic ones with `worktree.auto` |
+| [`btw`](/reference/built-in-plugins/btw/) | No, enabled by default | `/btw`, a side question answered from the conversation in a box that leaves no trace |
 | [`tui`](/reference/built-in-plugins/tui/) | No, enabled by default | The terminal interface and its slash commands |
 | [`sandbox`](/reference/built-in-plugins/sandbox/) | No, enabled by default | The `macos` executor factory (`sandbox-exec`), loopback egress broker, and denial audit |
 | [`context_files`](/reference/built-in-plugins/context-files/) | No, enabled by default | Repository context files and Cursor and Copilot rule files in the system prompt, with nested files attached to command output |
@@ -74,7 +75,7 @@ The default build links twelve plugins:
 
 ## Loading and startup checks
 
-Plugins register in a fixed order: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `tui` when its feature is compiled in, `sandbox`, `context_files`, `skills`, `mcp`, then `budgeting`. The composition root lists the plugins for the build.
+Plugins register in a fixed order: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `btw`, `tui` when its feature is compiled in, `sandbox`, `context_files`, `skills`, `mcp`, then `budgeting`. The composition root lists the plugins for the build.
 A plugin's manifest priority orders its own contributions within a kind, such as
 prompt blocks or hooks at the same point. It does not reorder the plugin list.
 

@@ -15,6 +15,7 @@ use crossterm::event::{
     Event as Input, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
 };
 use futures::StreamExt;
+use futures::future::BoxFuture;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
@@ -63,6 +64,8 @@ pub(crate) struct Shared {
     switched: Mutex<Option<Arc<dyn SessionHandle>>>,
     /// Turns a command asked to send, held until the command has returned.
     submitted: Submitted,
+    /// The reply a command floated a box for, held until the command has returned.
+    parked: Mutex<Option<BoxFuture<'static, Result<String>>>>,
     /// Every frame the surface draws goes through here, so a command's frames
     /// are measured as well as the loop's.
     frames: Mutex<Frames>,
@@ -90,6 +93,7 @@ impl Shared {
             manager,
             switched: Mutex::new(None),
             submitted: Submitted::default(),
+            parked: Mutex::new(None),
             frames: Mutex::new(Frames::new()),
         }
     }
@@ -289,6 +293,15 @@ impl Shared {
     /// The turns the command that just ran asked to send, in the order it asked.
     pub(crate) fn take_submitted(&self) -> Vec<String> {
         self.submitted.take()
+    }
+
+    /// The reply the command that just ran floated a box for, which the loop owns
+    /// from here on.
+    pub(crate) fn take_aside(&self) -> Option<BoxFuture<'static, Result<String>>> {
+        self.parked
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
     }
 
     /// Put a different session's app up, after a switch.
@@ -668,6 +681,26 @@ impl FrontendServices for Shared {
         Ok(())
     }
 
+    /// Float a box for `reply` and return at once.
+    ///
+    /// The command that asked is awaited inside the loop's own `select`, so the
+    /// session's events are not read while it runs; waiting here for a reply that
+    /// takes as long as a model does would freeze the conversation behind the box.
+    /// The reply is parked for the loop instead, which polls it beside everything
+    /// else and drops it when the box goes, and the box is drawn pending now.
+    async fn aside(&self, title: &str, reply: BoxFuture<'static, Result<String>>) -> Result<()> {
+        self.app().float(title);
+        let displaced = self
+            .parked
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .replace(Box::pin(survived(reply)));
+        // Dropped after the lock is let go, since stopping the work behind it is
+        // code this surface does not own.
+        drop(displaced);
+        self.draw()
+    }
+
     fn manager(&self) -> Arc<dyn SessionManager> {
         Arc::clone(&self.manager)
     }
@@ -889,6 +922,23 @@ struct Frame {
     delta: Option<Duration>,
 }
 
+/// `reply`, with a panic in it caught and answered as the failure it is.
+///
+/// The loop polls the reply itself, where a panic would unwind through the code that
+/// closes the session; a command's own panic is caught the same way for the same
+/// reason.
+async fn survived(reply: BoxFuture<'static, Result<String>>) -> Result<String> {
+    use futures::FutureExt;
+
+    match std::panic::AssertUnwindSafe(reply).catch_unwind().await {
+        Ok(landed) => landed,
+        Err(payload) => Err(Error::Other(format!(
+            "the reply panicked: {}",
+            crate::frontend::panicked(&*payload)
+        ))),
+    }
+}
+
 /// The rows a terminal is assumed to have when it will not say.
 const DEFAULT_ROWS: u16 = 24;
 
@@ -1073,5 +1123,171 @@ mod tests {
     fn a_short_terminal_gets_a_short_box() {
         assert!(picker::room(12) < picker::room(40));
         assert!(picker::room(3) >= 1, "one row is always worth showing");
+    }
+
+    /// A reply that never lands, which the surface would wait on forever if it
+    /// awaited it.
+    fn never() -> BoxFuture<'static, Result<String>> {
+        Box::pin(std::future::pending())
+    }
+
+    /// Flags that the future holding it was dropped, which is what stops the work
+    /// behind a reply.
+    struct Dropped(Arc<std::sync::atomic::AtomicBool>);
+
+    impl Drop for Dropped {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// A reply that never lands and says when it is dropped.
+    fn watched(dropped: &Arc<std::sync::atomic::AtomicBool>) -> BoxFuture<'static, Result<String>> {
+        let held = Dropped(Arc::clone(dropped));
+        Box::pin(async move {
+            let _held = held;
+            std::future::pending().await
+        })
+    }
+
+    fn was(dropped: &Arc<std::sync::atomic::AtomicBool>) -> bool {
+        dropped.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// A manager that opens nothing: a box is the surface's own, and asks no one.
+    struct NoSessions;
+
+    #[async_trait]
+    impl SessionManager for NoSessions {
+        async fn create(
+            &self,
+            _opts: servo_agent_sdk::CreateOpts,
+        ) -> Result<servo_agent_sdk::Opened> {
+            Err(Error::Other("this manager opens nothing".into()))
+        }
+
+        async fn resume(
+            &self,
+            _opts: servo_agent_sdk::ResumeOpts,
+        ) -> Result<servo_agent_sdk::Opened> {
+            Err(Error::Other("this manager resumes nothing".into()))
+        }
+
+        async fn list(
+            &self,
+            _filter: servo_agent_sdk::ListFilter,
+        ) -> Result<servo_agent_sdk::Listing> {
+            Ok(servo_agent_sdk::Listing::default())
+        }
+
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        async fn close(
+            &self,
+            _session: Arc<dyn SessionHandle>,
+            _reason: servo_agent_sdk::EndReason,
+        ) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn surface() -> Shared {
+        let app = App::new("a/model".to_owned(), History::at(None));
+        Shared::detached(app, Arc::new(NoSessions))
+    }
+
+    /// Float a box, failing the test rather than hanging it if the surface waits
+    /// for a reply that is never coming.
+    async fn float(shared: &Shared, title: &str, reply: BoxFuture<'static, Result<String>>) {
+        tokio::time::timeout(Duration::from_secs(2), shared.aside(title, reply))
+            .await
+            .expect("the surface did not wait for the reply")
+            .expect("floated");
+    }
+
+    /// The command that floated the box returns at once: the surface owns the reply
+    /// from here, and the loop it was called from has a stream to keep reading.
+    #[tokio::test]
+    async fn an_aside_returns_without_waiting_for_the_reply() {
+        use futures::FutureExt;
+
+        let shared = surface();
+        let returned = shared.aside("btw", never()).now_or_never();
+
+        assert!(matches!(returned, Some(Ok(()))), "it did not wait");
+        let app = shared.app();
+        let open = app.aside.as_ref().expect("the box is up");
+        assert_eq!(open.title, "btw");
+        assert_eq!(open.state, crate::aside::State::Pending);
+        assert!(app.blocks.is_empty(), "nothing is said in the transcript");
+        drop(app);
+        assert!(
+            shared.take_aside().is_some(),
+            "the reply is parked for the loop"
+        );
+    }
+
+    /// What is parked is handed over once: the loop that took it owns it.
+    #[tokio::test]
+    async fn the_parked_reply_is_handed_over_once() {
+        let shared = surface();
+        assert!(shared.take_aside().is_none(), "nothing was floated");
+        float(&shared, "btw", never()).await;
+        assert!(shared.take_aside().is_some());
+        assert!(shared.take_aside().is_none(), "it is the loop's now");
+    }
+
+    /// One aside at a time: floating another puts its reply where the first was and
+    /// drops the first, which is how the work behind it is stopped.
+    #[tokio::test]
+    async fn a_second_aside_drops_the_reply_of_the_first() {
+        let first = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let second = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let shared = surface();
+
+        float(&shared, "one", watched(&first)).await;
+        assert!(!was(&first), "parked, not dropped");
+        float(&shared, "two", watched(&second)).await;
+
+        assert!(was(&first), "the replaced reply is dropped");
+        assert!(!was(&second));
+        assert_eq!(
+            shared
+                .app()
+                .aside
+                .as_ref()
+                .map(|open| open.title.clone())
+                .as_deref(),
+            Some("two")
+        );
+        drop(shared.take_aside());
+        assert!(was(&second), "and so is one nobody took");
+    }
+
+    /// A reply that panics is the box's failure, not an unwind through the loop that
+    /// closes the session.
+    #[tokio::test]
+    async fn a_reply_that_panics_is_a_failure_rather_than_an_unwind() {
+        let shared = surface();
+        float(&shared, "btw", Box::pin(async { panic!("it fell over") })).await;
+
+        let landed = shared.take_aside().expect("parked").await;
+
+        let error = landed.expect_err("a panic is a failure");
+        assert!(error.to_string().contains("it fell over"), "{error}");
+    }
+
+    /// A different session is a different surface: the box and what it waits on do
+    /// not follow the person into it.
+    #[tokio::test]
+    async fn a_switched_to_session_has_no_box() {
+        let shared = surface();
+        float(&shared, "btw", never()).await;
+
+        shared.replace(App::new("b/model".to_owned(), History::at(None)));
+
+        assert!(shared.app().aside.is_none());
     }
 }

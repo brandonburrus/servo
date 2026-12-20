@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/view.rs
+expression: "drawn_at(&view, 40, 24)"
+---
+~/src/servo ⤷ agents/tui-visual-design
+
+ ◆ what is a mutex
+
+ ● A mutex is a lock that one thread
+   holds at a time.
+
+╭ btw: what is the differ…  Esc close ─╮
+│ A mutex is held by one thread at a   │
+│ time; a semaphore counts how many    │
+│ may hold it.                         │
+╰──────────────────────────────────────╯
+
+
+
+
+
+
+
+╭──────────────────────────────────────╮
+│ run the tests                      → │
+╰──────────────────────────────────────╯
+
+claude-sonnet-5                Esc Close

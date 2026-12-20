@@ -45,6 +45,9 @@ pub(crate) enum Context {
     Picker,
     /// The request to run a refused command again.
     Approval,
+    /// The answer floated over the transcript, which a command asked a question
+    /// of the model to put there.
+    Aside,
 }
 
 impl Context {
@@ -56,6 +59,7 @@ impl Context {
             Self::Completion => "completion",
             Self::Picker => "picker",
             Self::Approval => "approval",
+            Self::Aside => "aside",
         }
     }
 
@@ -66,6 +70,7 @@ impl Context {
             Self::Completion,
             Self::Picker,
             Self::Approval,
+            Self::Aside,
         ]
         .into_iter()
         .find(|context| context.id() == id)
@@ -90,7 +95,7 @@ impl Context {
     /// answers a line, a letter is text: only a box with nothing to type into can
     /// give one a meaning.
     pub(crate) fn binds_characters(self) -> bool {
-        self == Self::Picker
+        matches!(self, Self::Picker | Self::Aside)
     }
 }
 
@@ -171,6 +176,14 @@ actions! {
     ApprovalNext, Approval, "next", "Next choice", ["down"], false;
     ApprovalChoose, Approval, "choose", "Choose", ["enter"], true;
     ApprovalDeny, Approval, "deny", "Deny", ["esc"], true;
+    AsideCancel, Aside, "cancel", "Close", ["esc", "ctrl+c"], true;
+    AsideClose, Aside, "close", "Alternate close", ["enter", "space"], false;
+    AsideScrollUp, Aside, "scroll_up", "Scroll up", ["up", "k"], false;
+    AsideScrollDown, Aside, "scroll_down", "Scroll down", ["down", "j"], false;
+    AsidePageUp, Aside, "page_up", "Page up", ["pageup"], false;
+    AsidePageDown, Aside, "page_down", "Page down", ["pagedown"], false;
+    AsideTop, Aside, "top", "Jump to top", ["home"], false;
+    AsideBottom, Aside, "bottom", "Jump to bottom", ["end"], false;
 }
 
 impl KeyAction {
@@ -613,6 +626,21 @@ impl Keymap {
         self.find_weaker(&[Context::Picker], Key::of(event), false)
     }
 
+    /// What a key does to a floated answer. It is a box like the picker's, with
+    /// nothing to type into, so what is held with a key is ignored when the key
+    /// itself is bound.
+    pub(crate) fn aside(&self, event: &KeyEvent) -> Option<KeyAction> {
+        self.find_weaker(&[Context::Aside], Key::of(event), false)
+    }
+
+    /// The key a hint names for closing the floated answer: the first of the keys
+    /// that cannot be taken away, and the first of the others when a map has lost
+    /// them.
+    pub(crate) fn closing(&self) -> Option<Key> {
+        self.first(KeyAction::AsideCancel)
+            .or_else(|| self.first(KeyAction::AsideClose))
+    }
+
     /// What a key does to an approval request: exactly the key, since a key with a
     /// modifier is the field's or the transcript's, never an answer, and `Esc`
     /// refuses however it is held.
@@ -919,6 +947,125 @@ mod tests {
             Some(KeyAction::ApprovalDeny),
             "refusing needs no care"
         );
+    }
+
+    /// The floated answer is a place of its own: its keys are looked up in it and
+    /// nowhere else, and a letter is bindable there because it has nothing to type
+    /// into.
+    #[test]
+    fn the_aside_is_a_context_that_stands_alone() {
+        assert_eq!(Context::from_id("aside"), Some(Context::Aside));
+        assert_eq!(Context::Aside.id(), "aside");
+        assert!(Context::Aside.binds_characters());
+        for other in [
+            Context::Prompt,
+            Context::Transcript,
+            Context::Completion,
+            Context::Picker,
+            Context::Approval,
+        ] {
+            assert!(
+                !Context::Aside.competes_with(other),
+                "a key bound in the box is no conflict with one bound in {other:?}"
+            );
+        }
+    }
+
+    /// What the box answers to by default: the keys its edge teaches, the picker's
+    /// for moving and closing, and the transcript's for paging and the ends.
+    #[test]
+    fn the_box_answers_to_its_default_keys() {
+        let keys = Keymap::default();
+        let aside = |code, modifiers| keys.aside(&press(code, modifiers));
+        let none = KeyModifiers::NONE;
+        for (code, modifiers, action) in [
+            (KeyCode::Esc, none, KeyAction::AsideCancel),
+            (
+                KeyCode::Char('c'),
+                KeyModifiers::CONTROL,
+                KeyAction::AsideCancel,
+            ),
+            (KeyCode::Enter, none, KeyAction::AsideClose),
+            (KeyCode::Char(' '), none, KeyAction::AsideClose),
+            (KeyCode::Up, none, KeyAction::AsideScrollUp),
+            (KeyCode::Char('k'), none, KeyAction::AsideScrollUp),
+            (KeyCode::Down, none, KeyAction::AsideScrollDown),
+            (KeyCode::Char('j'), none, KeyAction::AsideScrollDown),
+            (KeyCode::PageUp, none, KeyAction::AsidePageUp),
+            (KeyCode::PageDown, none, KeyAction::AsidePageDown),
+            (KeyCode::Home, none, KeyAction::AsideTop),
+            (KeyCode::End, none, KeyAction::AsideBottom),
+        ] {
+            assert_eq!(aside(code, modifiers), Some(action), "{code:?}");
+        }
+    }
+
+    /// A key the box has no row for is nothing, whatever another place does with it:
+    /// the field's keys, the transcript's, and a letter all stay out, and what the
+    /// box does with its own keys is not done by the other places.
+    #[test]
+    fn a_key_bound_in_another_place_does_not_reach_the_box() {
+        let keys = Keymap::default();
+        let none = KeyModifiers::NONE;
+        let ctrl = KeyModifiers::CONTROL;
+        for (code, modifiers) in [
+            (KeyCode::Tab, none),
+            (KeyCode::Char('x'), none),
+            (KeyCode::Char('o'), ctrl),
+            (KeyCode::Char('e'), ctrl),
+            (KeyCode::Char('u'), ctrl),
+            (KeyCode::Backspace, none),
+            (KeyCode::Delete, none),
+            (KeyCode::Left, none),
+            (KeyCode::Char('J'), KeyModifiers::SHIFT),
+        ] {
+            assert_eq!(
+                keys.aside(&press(code, modifiers)),
+                None,
+                "{code:?} with {modifiers:?} is not the box's"
+            );
+        }
+        assert_eq!(keys.focus(&press(KeyCode::Char('k'), none)), None);
+        assert_eq!(keys.completion(&press(KeyCode::PageDown, none)), None);
+        assert_eq!(keys.picker(&press(KeyCode::PageDown, none)), None);
+        assert_eq!(keys.approval(&press(KeyCode::Char('j'), none)), None);
+    }
+
+    /// What is held with a key the box has is ignored, as it is in a picker: the
+    /// box has nothing to type into, and `Ctrl+Alt+C` is still the Ctrl+C that
+    /// closes it.
+    #[test]
+    fn what_is_held_with_a_key_of_the_box_does_not_take_it_away() {
+        let keys = Keymap::default();
+        let ctrl_alt = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        assert_eq!(
+            keys.aside(&press(KeyCode::Char('c'), ctrl_alt)),
+            Some(KeyAction::AsideCancel)
+        );
+        assert_eq!(
+            keys.aside(&press(KeyCode::Esc, KeyModifiers::SHIFT)),
+            Some(KeyAction::AsideCancel)
+        );
+        assert_eq!(
+            keys.aside(&press(KeyCode::Enter, KeyModifiers::SUPER)),
+            Some(KeyAction::AsideClose)
+        );
+    }
+
+    /// The key a hint names for closing the box is the one that always does, and a
+    /// map that has lost it names the other, or none.
+    #[test]
+    fn the_key_that_closes_the_box_is_named_from_the_map() {
+        assert_eq!(Keymap::default().closing(), Some(key("esc")));
+        let mut keys = Keymap::default_keys();
+        keys[KeyAction::AsideCancel as usize].clear();
+        assert_eq!(
+            Keymap::from_keys(keys.clone()).closing(),
+            Some(key("enter")),
+            "the next key that closes it"
+        );
+        keys[KeyAction::AsideClose as usize].clear();
+        assert_eq!(Keymap::from_keys(keys).closing(), None);
     }
 
     #[test]

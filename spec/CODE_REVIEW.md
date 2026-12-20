@@ -383,7 +383,7 @@ All are "read from code", not measured. Write the benchmarks first (`quality.md`
 | F29 ask-user | Same bash deadline problem; `approval.requested` has `kind: String` but `detail: Escalation` and a sandbox-only `ApprovalDecision`; `Approvals` must become a typed question registry; the TUI box reuses `StartupQuestion` (choices only); ARCH-29 |
 | F52 checkpoints | `ToolAfter` is skipped when the turn is cancelled (the interrupted command is the one undo most needs), never fires for `!` commands (ADR-0030), and is lost on a hook fault; `ToolAfter` lacks the call's command and directory; `run_git` is private and strips `GIT_DIR`/`GIT_WORK_TREE` that a shadow repository needs |
 | F8 fork isolation | `git::add` branches only from the source HEAD; a fork at an earlier turn needs F52's snapshot |
-| F55 `/btw` | Missing a constructor that seeds a session from a snapshot without `resume`'s repair and `session.resumed` commit (`disable_tools`, `DiscardEvents`, `blobs: None` exist) |
+| F55 `/btw` | Shipped since this snapshot ([ADR-0032](adr/0032-btw-plugin-and-ephemeral-forks.md)): the fork reuses `resume` over events cut at the last settled point, so the repair and `session.resumed` stay in the fork's memory |
 | F38 command permission rules | Matching bash strings is not a boundary; needs per-call, per-command dispatcher capabilities; hooks that gate must fail closed (COR-3) |
 | F51 user hooks (S309 to S311) | No turn-end, pre-compaction, permission-request, or notification point; `HookOutcome` cannot express allow/ask and is exhaustive; S311 `hook.completed` hits ARCH-1; content-bound trust (SEC-2) |
 | F56 web fetch | A hosted fetch bypasses `sandbox.network` unless routed through the policy with private-range and redirect checks |

@@ -26,9 +26,10 @@ in `spec/ROADMAP.md`.
   `keymap.rs`: the action, the place that takes it (`Context`), its `keybinds.json`
   id, its `/keybinds` label, its default keys, and whether a person may move it
   (`fixed`). `App::route`, `perform`, and `answer`, the picker and startup loops in
-  `surface.rs`, the status-row hints (`view.rs` `control_hints`), and the picker's
-  top edge (`picker.rs` `keys_line`) all read the one `Keymap`, so a moved key is
-  taught and answered everywhere. `keymap_file.rs` reads `keybinds.json` at
+  `surface.rs`, `Aside::key`, the status-row hints (`view.rs` `control_hints`), and
+  the top edges of the picker (`picker.rs` `keys_line`) and the answer box
+  (`aside.rs` `keys_line`) all read the one `Keymap`, so a moved key is taught and
+  answered everywhere. `keymap_file.rs` reads `keybinds.json` at
   startup, in `Interactive::run`, and its problems are startup warnings, never a
   refusal to open; `keymap_file::write` is the one writer, and refuses an edit the
   loader would not read back as asked. To add a key: add a row to `DEFS`, handle
@@ -49,19 +50,35 @@ in `spec/ROADMAP.md`.
 ## Gotchas
 
 - **Key resolution is per place, not global.** Prompt and transcript are one
-  conflict set (`Keymap::focus`); completion, picker, and approval each stand
-  alone. The completion list and the approval box look keys up exactly (`Esc`, and
+  conflict set (`Keymap::focus`); completion, picker, approval, and the answer box
+  (`Context::Aside`, `Keymap::aside`) each stand alone. The completion list and the approval box look keys up exactly (`Esc`, and
   `Tab` for the list, survive a held modifier) so `Shift+Up` still scrolls under an
   open list; the focus set retries the nearest weaker form of a key (`Alt+Shift+Up`
   is `Shift+Up`, `Ctrl+Alt+C` is `Ctrl+C`) but never turns Enter or a Ctrl
-  character into a plainer key; a picker retries every key down to the bare one.
+  character into a plainer key; a picker and the answer box retry every key down
+  to the bare one.
   Modifiers a binding cannot name (Super, Hyper, Meta) stay part of the key, so
   `Super+Enter` is never `Enter`.
 - **Fixed and reserved keys cannot be moved**: `Esc`, `Ctrl+C`, and the keys of a
   `fixed` action in the same set (`usable` in `keymap_file.rs`). Plain characters
-  are bindable only in the picker, because everywhere else a letter is text.
+  are bindable only in the picker and the answer box, because everywhere else a
+  letter is text.
   Loosening either risks a surface with no key that interrupts a turn or denies
   an escalation.
+- **The answer box is modal and its close keys are two actions.** A command's
+  `FrontendServices::aside` floats `aside.rs` over the transcript band: `Shared::aside`
+  puts the box in `App.aside` and parks the reply on `Shared`, the loop takes it into
+  its own `Reply` and polls it beside the stream, and the box drops it when it
+  closes (`Reply::follow` asks the app, so a key, a session switch, and a second box
+  all end it in one place). While the box is up `App::handle` gives it every key
+  first and drops what it has no row for, and `App::paste` drops pastes, so the
+  field is never typed into through it and Ctrl+C never interrupts the turn behind
+  it. `aside.cancel` (`esc`, `ctrl+c`) is `fixed` so the box can always be closed;
+  `aside.close` (`enter`, `space`) is the same effect on keys a person may move.
+  They are two actions because `fixed` is per action and `usable` refuses Esc and
+  Ctrl+C to any other one. `Keymap::closing` is the one key the status row and the
+  box's edge name for closing. The box learns how many rows it has from the frame
+  (`Aside::drew`, a `Cell`), because only the draw knows the wrapped height.
 - **One `EventStream` for the life of the process.** The startup question's
   stream is handed to the surface that follows (`Shared::into_terminal`,
   `KeptTerminal::keys`) and never dropped while keys are still read. Dropping a

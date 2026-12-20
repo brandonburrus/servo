@@ -967,6 +967,8 @@ pub(crate) struct App {
     closed: Option<(u64, usize)>,
     /// The list a command is asking the person to choose from, while it waits.
     pub(crate) picker: Option<crate::picker::Picker>,
+    /// The answer floated over the transcript, while one is open.
+    pub(crate) aside: Option<crate::aside::Aside>,
     /// The question blocking the session from opening, while the surface waits.
     pub(crate) startup: Option<StartupQuestion>,
     /// The approval request on screen, if one is waiting.
@@ -1073,6 +1075,7 @@ impl App {
             walk: None,
             closed: None,
             picker: None,
+            aside: None,
             startup: None,
             approval: None,
             startup_pick: 0,
@@ -1090,6 +1093,27 @@ impl App {
             thinking: None,
             turn_ms: None,
         }
+    }
+
+    /// Float a box for an answer that has not landed, in place of one that was open.
+    pub(crate) fn float(&mut self, title: &str) {
+        self.aside = Some(crate::aside::Aside::pending(title));
+    }
+
+    /// Show what the reply the box was waiting on came to.
+    ///
+    /// A box that was closed first has nothing to show it in: the loop drops the
+    /// reply with the box, so this is only reached by one that raced the close.
+    pub(crate) fn landed(&mut self, reply: servo_agent_sdk::Result<String>) {
+        if let Some(open) = &mut self.aside {
+            open.answer(reply);
+        }
+    }
+
+    /// Whether a box is floated over the transcript, which is what the loop keeps
+    /// the reply it is waiting on for.
+    pub(crate) fn aside_open(&self) -> bool {
+        self.aside.is_some()
     }
 
     /// Put `question` in the prompt slot until it is answered.
@@ -1207,6 +1231,11 @@ impl App {
     /// built twice as often as it changes is a block built for nothing.
     pub(crate) fn spin(&mut self) {
         self.collect_files();
+        // The box turns on its own count: the one below only moves while a turn is
+        // running, and an answer is pending just as often with the session idle.
+        if let Some(open) = &mut self.aside {
+            open.tick();
+        }
         self.clock();
         if !self.status.busy() {
             return;
@@ -2506,9 +2535,10 @@ impl App {
     ///
     /// While the approval box is up it takes the field's place and its keys, and a
     /// paste is not an answer to it: it is dropped as the typing it stands for is,
-    /// rather than landing in a field nobody can see.
+    /// rather than landing in a field nobody can see. A floated answer is modal in
+    /// the same way, and a paste is no more a key it answers to than a letter is.
     pub(crate) fn paste(&mut self, text: &str) {
-        if self.approval.is_none() {
+        if self.approval.is_none() && self.aside.is_none() {
             self.input.paste(text);
         }
     }
@@ -2735,12 +2765,18 @@ impl App {
         self.history.reset();
     }
 
+    /// Keep a line to be recalled, showing nothing of it: what a command that
+    /// keeps its line off the screen is owed.
+    pub(crate) fn recall(&mut self, line: &str) {
+        self.history.push(line).ok();
+    }
+
     /// The line that ran a command, echoed where a typed line goes.
     ///
     /// It is remembered for recall and counted as nothing else: a command is not a
     /// turn, so the queue the status line counts never sees it.
     pub(crate) fn slashed(&mut self, line: &str) {
-        self.history.push(line).ok();
+        self.recall(line);
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,
@@ -2871,6 +2907,15 @@ impl App {
         }
         // A handle of its own, so the map can be read while the app is changed.
         let keymap = Arc::clone(&self.keymap);
+        // The box is modal, so it answers before anything else does: what it does
+        // not take is dropped rather than passed to the field behind it, and Ctrl+C
+        // does not reach the turn it is floating over.
+        if let Some(open) = &mut self.aside {
+            if open.key(&keymap, &key) {
+                self.aside = None;
+            }
+            return Action::None;
+        }
         if self.approval.is_some() {
             if let Some(action) = keymap.approval(&key) {
                 return self.answer(action);
@@ -3114,9 +3159,10 @@ impl App {
                 self.scroll = 0;
             }
             KeyAction::Follow => self.resume(),
-            // The keys of the list, a box, and an approval request are read where
-            // they have the keyboard. Named one by one so that an action added to
-            // the field or the transcript without a handler does not compile.
+            // The keys of the list, a box, an approval request, and a floated answer
+            // are read where they have the keyboard. Named one by one so that an
+            // action added to the field or the transcript without a handler does
+            // not compile.
             KeyAction::CompletionPrevious
             | KeyAction::CompletionNext
             | KeyAction::Complete
@@ -3128,7 +3174,15 @@ impl App {
             | KeyAction::ApprovalPrevious
             | KeyAction::ApprovalNext
             | KeyAction::ApprovalChoose
-            | KeyAction::ApprovalDeny => {}
+            | KeyAction::ApprovalDeny
+            | KeyAction::AsideCancel
+            | KeyAction::AsideClose
+            | KeyAction::AsideScrollUp
+            | KeyAction::AsideScrollDown
+            | KeyAction::AsidePageUp
+            | KeyAction::AsidePageDown
+            | KeyAction::AsideTop
+            | KeyAction::AsideBottom => {}
         }
         Action::None
     }
@@ -8592,5 +8646,226 @@ last line\n",
         assert!(app.list().is_some());
         app.key(keyed_press(KeyCode::Up, KeyModifiers::CONTROL));
         assert_eq!(app.input.text(), "older prompt");
+    }
+
+    /// What an aside leaves of the conversation: nothing is added to it, and the
+    /// box is a pending one until its reply lands.
+    #[test]
+    fn floating_an_aside_adds_no_block_to_the_transcript() {
+        let mut app = app();
+        app.sent("what is a mutex".to_owned());
+        let before = app.blocks.len();
+
+        app.float("btw");
+
+        assert_eq!(app.blocks.len(), before, "the box is not a block");
+        let open = app.aside.as_ref().expect("a box is open");
+        assert_eq!(open.title, "btw");
+        assert_eq!(open.state, crate::aside::State::Pending);
+    }
+
+    /// One aside at a time: asking another while one is open puts the new one up
+    /// in its place, pending, with nothing left of the old answer.
+    #[test]
+    fn a_second_aside_replaces_the_first() {
+        let mut app = app();
+        app.float("one");
+        app.landed(Ok("first answer".to_owned()));
+
+        app.float("two");
+
+        let open = app.aside.as_ref().expect("a box is open");
+        assert_eq!(open.title, "two");
+        assert_eq!(open.state, crate::aside::State::Pending);
+    }
+
+    /// The reply that lands is shown in the box, and a failure is shown there
+    /// too, as the problem it ended in.
+    #[test]
+    fn a_reply_that_lands_is_shown_in_the_box() {
+        let mut app = app();
+        app.float("btw");
+        app.landed(Ok("because".to_owned()));
+        assert_eq!(
+            app.aside.as_ref().map(|open| open.state.clone()),
+            Some(crate::aside::State::Answered("because".to_owned()))
+        );
+
+        app.float("btw");
+        app.landed(Err(servo_agent_sdk::Error::Other("no route".to_owned())));
+        assert!(matches!(
+            app.aside.as_ref().map(|open| &open.state),
+            Some(crate::aside::State::Failed { problem, .. }) if problem == "no route"
+        ));
+    }
+
+    /// A reply with no box left to land in is dropped on the floor, not turned into
+    /// a block: the box was closed, and a closed box is what nobody wanted.
+    #[test]
+    fn a_reply_with_no_box_open_shows_nowhere() {
+        let mut app = app();
+        app.landed(Ok("late".to_owned()));
+        assert!(app.aside.is_none());
+        assert!(app.blocks.is_empty(), "nothing is said in the transcript");
+    }
+
+    /// The box is modal: what is typed while it is up does not reach the field.
+    #[test]
+    fn typing_while_the_box_is_up_does_not_reach_the_field() {
+        let mut app = app();
+        app.float("btw");
+
+        chars(&mut app, "abc");
+        app.paste("pasted");
+
+        assert_eq!(app.input.text(), "");
+        assert!(app.aside.is_some(), "no letter closes it");
+    }
+
+    /// Closing leaves the view as it was: no block, the field empty, and the keys
+    /// are the field's again.
+    #[test]
+    fn closing_the_box_leaves_the_view_as_it_was() {
+        let mut app = app();
+        app.sent("what is a mutex".to_owned());
+        let before = app.blocks.len();
+        app.float("btw");
+        app.landed(Ok("because".to_owned()));
+
+        assert_eq!(pressed(&mut app, KeyCode::Esc), Action::None);
+
+        assert!(app.aside.is_none());
+        assert_eq!(app.blocks.len(), before);
+        chars(&mut app, "ok");
+        assert_eq!(app.input.text(), "ok", "the field has the keys back");
+    }
+
+    /// Enter closes the box rather than sending whatever the field holds.
+    #[test]
+    fn enter_closes_the_box_and_sends_nothing() {
+        let mut app = app();
+        app.input.insert("a draft");
+        app.float("btw");
+
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+
+        assert!(app.aside.is_none());
+        assert_eq!(
+            app.input.text(),
+            "a draft",
+            "the draft is still in the field"
+        );
+    }
+
+    /// Ctrl+C closes the box and nothing more: it does not interrupt the turn
+    /// running behind it, and once the box is gone it is Ctrl+C again.
+    #[test]
+    fn ctrl_c_closes_the_box_and_does_not_interrupt_the_turn() {
+        let mut app = app();
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: TurnId::from("turn_1"),
+        }));
+        app.float("btw");
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+
+        assert_eq!(app.key(ctrl_c), Action::None);
+        assert!(app.aside.is_none(), "the box is closed");
+
+        assert_eq!(
+            app.key(ctrl_c),
+            Action::Interrupt,
+            "the next one is the turn's"
+        );
+    }
+
+    /// The box has its own frame counter, advanced on the tick while the reply is
+    /// pending, because the readout's only turns while a turn is running.
+    #[test]
+    fn the_tick_turns_the_spinner_only_while_the_reply_is_pending() {
+        let mut app = app();
+        app.float("btw");
+        app.spin();
+        app.spin();
+        let pending = app.aside.as_ref().expect("a box").frame();
+        assert_eq!(pending, 2, "idle surface, pending box: it still turns");
+
+        app.landed(Ok("because".to_owned()));
+        app.spin();
+        assert_eq!(app.aside.as_ref().expect("a box").frame(), pending);
+    }
+
+    /// What a frame drew of the answer reaches the box, so the keys scroll through
+    /// the rows that were really there.
+    #[test]
+    fn a_frame_tells_the_box_how_much_it_drew() {
+        let mut app = app();
+        app.float("btw");
+        app.landed(Ok("a long answer".to_owned()));
+        // As a frame with room for ten of its thirty rows would have said.
+        app.aside
+            .as_ref()
+            .expect("a box")
+            .drew(crate::aside::Shown { rows: 30, page: 10 });
+
+        key(&mut app, KeyCode::End);
+
+        assert_eq!(app.aside.as_ref().expect("a box").top(), 20);
+    }
+
+    /// The box answers to the keymap, not to keys of its own: the key a person gave
+    /// the close action closes it, and the one it replaced no longer does.
+    #[test]
+    fn a_key_a_person_gave_the_close_action_closes_the_floated_answer() {
+        let mut app = keyed(r#"{ "aside": { "close": "q" } }"#);
+        app.float("btw");
+
+        assert_eq!(
+            app.key(keyed_press(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::None
+        );
+        assert!(app.aside.is_some(), "Enter was moved off closing it");
+        assert_eq!(
+            app.key(keyed_press(KeyCode::Char('q'), KeyModifiers::NONE)),
+            Action::None
+        );
+        assert!(app.aside.is_none(), "the moved key closes it");
+        assert_eq!(app.input.text(), "", "and neither went to the field");
+
+        app.float("btw");
+        app.key(keyed_press(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(
+            app.aside.is_none(),
+            "the keys that cannot be moved still close it"
+        );
+    }
+
+    /// A key given to the field, the transcript, or a picker is that place's: with
+    /// the box up it is dropped, so the field is not typed into and the transcript
+    /// is not scrolled through the box.
+    #[test]
+    fn a_key_the_field_or_the_transcript_has_does_not_reach_the_floated_answer() {
+        let mut app = keyed(
+            r#"{ "prompt": { "newline": "alt+n" },
+                 "transcript": { "toggle_output": "ctrl+t" },
+                 "picker": { "next": "n" } }"#,
+        );
+        app.input.insert("draft");
+        app.float("btw");
+        for event in [
+            keyed_press(KeyCode::Char('n'), KeyModifiers::ALT),
+            keyed_press(KeyCode::Char('t'), KeyModifiers::CONTROL),
+            keyed_press(KeyCode::Char('n'), KeyModifiers::NONE),
+            keyed_press(KeyCode::Char('o'), KeyModifiers::CONTROL),
+            keyed_press(KeyCode::Backspace, KeyModifiers::NONE),
+            keyed_press(KeyCode::Tab, KeyModifiers::NONE),
+        ] {
+            assert_eq!(app.key(event), Action::None, "{event:?}");
+            assert!(app.aside.is_some(), "{event:?} does not close it");
+            assert_eq!(
+                app.input.text(),
+                "draft",
+                "{event:?} does not reach the field"
+            );
+        }
     }
 }

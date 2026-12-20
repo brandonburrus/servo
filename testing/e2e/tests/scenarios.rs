@@ -153,6 +153,11 @@ fn the_compaction_plugin_can_be_turned_off_and_the_build_still_runs() {
 }
 
 #[test]
+fn the_btw_plugin_installs_one_slash_command_and_can_be_turned_off() {
+    common::run("btw");
+}
+
+#[test]
 fn a_session_killed_mid_command_resumes_where_it_stopped() {
     common::run("resume");
 }
