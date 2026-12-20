@@ -501,6 +501,7 @@ mod tests {
             dispatcher: None,
             hooks: Vec::new(),
             hook_timeouts: std::collections::BTreeMap::new(),
+            session_dir: None,
             reasoning: crate::config::ReasoningProfile::default(),
             reasoning_effort: None,
         };

@@ -25,6 +25,7 @@ Lines you type that start with `/` are handled by the terminal interface and are
 | `/btw <question>` | Ask the model a side question about the conversation, answered in a box that leaves no trace (from the [btw plugin](/reference/built-in-plugins/btw/)) |
 | `/worktree [new [name]\|ls\|rm [name]]` | Show the session's checkout, create a git worktree and switch to it, list the repository's worktrees, or remove one Servo created (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
 | `/branch [name]` | Show the session's branch, or switch its checkout to another branch in place (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
+| `/undo` | Put the files a session changed back to how they were before a change you pick, and tell the model (from the [checkpoints plugin](/reference/built-in-plugins/checkpoints/)) |
 | `/permissions [ls\|list]` | Show who answers for a refused command, the headless policy, and what this session was granted |
 | `/plugin [command]` | List installed plugins (`ls` or `list`, the default), or `enable` or `disable` one by name in user config |
 | `/config [command]` | List the user config (`ls` or `list`, the default), or `get`, `set`, or `unset` one key |
@@ -64,6 +65,7 @@ is off or on there.
 - [`/btw`](/reference/slash-commands/btw/)
 - [`/worktree`](/reference/slash-commands/worktree/)
 - [`/branch`](/reference/slash-commands/branch/)
+- [`/undo`](/reference/slash-commands/undo/)
 - [`/permissions`](/reference/slash-commands/permissions/)
 - [`/plugin`](/reference/slash-commands/plugin/)
 - [`/config`](/reference/slash-commands/config/)

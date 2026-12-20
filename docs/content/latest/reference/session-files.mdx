@@ -21,6 +21,7 @@ sessions/<ulid>/
   blobs/<sha256>         # content-addressed prompts, parsed replies, and attached files
   outputs/bash-<n>.txt   # full bash output the log truncated
   run/<pid>-<n>.guard    # process group of a command still running
+  plugins/<id>/          # a plugin's own state for this session
   bin/                   # command shims, rebuilt at each start
 ```
 
@@ -35,6 +36,16 @@ The id is the name the UI shows; `servo session ls` puts it last on the row,
 after the title, because a ULID is 26 cells of noise ahead of what the session
 is about.
 
+## Plugin state
+
+A plugin that keeps files for a session keeps them in `plugins/<plugin id>/`,
+for example the [checkpoints plugin](/reference/built-in-plugins/checkpoints/)'s
+restore-point repository in `plugins/checkpoints/`. Servo creates nothing there:
+a plugin makes its own directory, mode `0700`, when it first writes. Under the
+`macos` executor, commands the model runs cannot write, rename, or remove anything
+in `plugins/`, so what a plugin finds there is what it left. The directory goes with
+the session when the session is removed, and a fork does not copy it.
+
 ## Forks
 
 A fork made by `servo session fork` is an ordinary session directory beside its
@@ -46,9 +57,11 @@ the last record copied). Every other record keeps its `seq` and `ts`, except tha
 
 The fork holds its own copies of every blob and saved output its log cites, so
 `$SESSION/outputs/bash-<n>.txt` in a copied result reads the fork's file and
-`servo session inspect` verifies copied records. `run/`, `jobs/`, `dropped`, and
-`reaped` are not copied. The source directory is never written, and the log is
-written whole, so a crash leaves either no fork or a complete one.
+`servo session inspect` verifies copied records. `run/`, `jobs/`, `plugins/`,
+`dropped`, and `reaped` are not copied, so a fork starts with none of its
+source's plugin state, such as restore points. The source directory is never
+written, and the log is written whole, so a crash leaves either no fork or a
+complete one.
 
 ## Resume and recovery
 

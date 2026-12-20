@@ -153,6 +153,11 @@ fn the_compaction_plugin_can_be_turned_off_and_the_build_still_runs() {
 }
 
 #[test]
+fn the_checkpoints_plugin_lists_what_it_installs_checks_its_settings_and_stays_out_of_the_way() {
+    common::run("checkpoints");
+}
+
+#[test]
 fn the_btw_plugin_installs_one_slash_command_and_can_be_turned_off() {
     common::run("btw");
 }

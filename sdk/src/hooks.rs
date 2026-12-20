@@ -20,7 +20,7 @@ use crate::protocol::{
 use async_trait::async_trait;
 
 use crate::Result;
-use crate::session::SessionHandle;
+use crate::session::{PLUGIN_STATE_DIR, SessionHandle};
 
 /// The provider and model a session is asking, as the config names them.
 ///
@@ -159,9 +159,27 @@ impl SessionState {
         *lock(&self.cells.session) = session;
     }
 
+    /// Record the session's own directory in the store, or that the host has none
+    /// to give.
+    ///
+    /// The host sets it once, when it builds the chain, so a hook reads where its
+    /// plugin keeps this session's state through [`SessionCtx::plugin_dir`].
+    pub fn set_session_dir(&self, dir: Option<PathBuf>) {
+        *lock(&self.cells.session_dir) = dir;
+    }
+
     /// Say where a plugin's warnings go: called with the plugin's id and the text.
     pub fn set_warner(&self, warner: WarnFn) {
         *lock(&self.cells.warner) = Some(Warner(warner));
+    }
+
+    /// Say how the host scrubs text it is about to record, or that it does not.
+    ///
+    /// The host sets it when the session gets its redaction boundary and again when
+    /// a reload replaces the boundary, so [`SessionCtx::redact`] always uses the one
+    /// the session records with.
+    pub fn set_redactor(&self, redactor: Option<RedactFn>) {
+        *lock(&self.cells.redactor) = redactor.map(Scrubber);
     }
 
     /// Record the context window of the model the session asks now, in tokens,
@@ -227,6 +245,38 @@ impl SessionCtx {
     #[must_use]
     pub fn context_window(&self) -> Option<u64> {
         Some(self.state.context_window.load(Ordering::Relaxed)).filter(|tokens| *tokens > 0)
+    }
+
+    /// `text` with what the host would scrub from it removed: the session's
+    /// secrets and anything its redactor recognises as one.
+    ///
+    /// A hook sees a call's arguments as they will run, credentials included,
+    /// while the host scrubs only the copy it records. A plugin that keeps any of
+    /// that text itself, such as a label in its own store, passes it through here
+    /// first. It is synchronous and cheap. Without a redactor, which is a session
+    /// whose secrets plugin is off or a host that never set one, the text comes
+    /// back unchanged, so the call is never a reason to refuse to work.
+    #[must_use]
+    pub fn redact(&self, text: &str) -> String {
+        let redactor = lock(&self.state.redactor).clone();
+        match redactor {
+            Some(Scrubber(redact)) => redact(text),
+            None => text.to_owned(),
+        }
+    }
+
+    /// Where this plugin keeps this session's state: `<session>/plugins/<plugin>`.
+    ///
+    /// The directory is not created, so a plugin makes it before it writes. The
+    /// `macos` executor write-protects the parent, which is what lets a plugin
+    /// trust what it finds here: the commands the model runs cannot have edited
+    /// it. Absent when the host has no session directory to give, as in a test
+    /// that never set one.
+    #[must_use]
+    pub fn plugin_dir(&self) -> Option<PathBuf> {
+        lock(&self.state.session_dir)
+            .as_ref()
+            .map(|dir| dir.join(PLUGIN_STATE_DIR).join(&self.plugin))
     }
 
     /// The provider and model the session asks, when the host has said.
@@ -325,12 +375,29 @@ struct StateMap {
     model: Mutex<Option<ModelRef>>,
     /// The handle a hook may use on its own session, when the host gave one.
     session: Mutex<Option<Arc<dyn SessionHandle>>>,
+    /// The session's own directory, from which each plugin's is named.
+    session_dir: Mutex<Option<PathBuf>>,
     /// Where a plugin's warnings go.
     warner: Mutex<Option<Warner>>,
+    /// How the host scrubs text it records.
+    redactor: Mutex<Option<Scrubber>>,
 }
 
 /// How the host takes a plugin's warning: the plugin's id, then the text.
 pub type WarnFn = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
+/// How the host scrubs one piece of text of what the session must not record.
+pub type RedactFn = Arc<dyn Fn(&str) -> String + Send + Sync>;
+
+/// The host's scrubber, which has no useful `Debug` of its own.
+#[derive(Clone)]
+struct Scrubber(RedactFn);
+
+impl fmt::Debug for Scrubber {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Scrubber")
+    }
+}
 
 /// A plugin's warning channel, which has no useful `Debug` of its own.
 #[derive(Clone)]
@@ -560,6 +627,59 @@ mod tests {
 
         state.set_model(None);
         assert_eq!(second.model(), None, "a switch to no known model");
+    }
+
+    /// Redaction belongs to the session: every plugin's context scrubs through what
+    /// the host last set, and a host that set nothing leaves the text alone.
+    #[test]
+    fn a_context_redacts_through_what_the_host_set_and_leaves_text_alone_otherwise() {
+        let state = SessionState::new();
+        let id = SessionId::from("sess_1");
+        let first = state.ctx(&id, "/work".as_ref(), "checkpoints");
+        let second = state.ctx(&id, "/work".as_ref(), "jobs");
+        assert_eq!(
+            first.redact("key sk-live-1"),
+            "key sk-live-1",
+            "until the host says"
+        );
+
+        state.set_redactor(Some(Arc::new(|text: &str| {
+            text.replace("sk-live-1", "[redacted]")
+        })));
+        assert_eq!(first.redact("key sk-live-1"), "key [redacted]");
+        assert_eq!(second.redact("key sk-live-1"), "key [redacted]");
+        assert_eq!(first.redact("nothing here"), "nothing here");
+
+        state.set_redactor(None);
+        assert_eq!(
+            first.redact("key sk-live-1"),
+            "key sk-live-1",
+            "a host that withdraws it"
+        );
+    }
+
+    /// A plugin's directory is named from the session's, and by the plugin the
+    /// context was minted for, so one plugin cannot be handed another's.
+    #[test]
+    fn a_plugins_directory_is_the_sessions_own_with_the_plugins_id() {
+        let state = SessionState::new();
+        let id = SessionId::from("sess_1");
+        let checkpoints = state.ctx(&id, "/work".as_ref(), "checkpoints");
+        assert_eq!(checkpoints.plugin_dir(), None, "until the host says");
+
+        state.set_session_dir(Some(PathBuf::from("/s/sessions/sess_1")));
+        assert_eq!(
+            checkpoints.plugin_dir(),
+            Some(PathBuf::from("/s/sessions/sess_1/plugins/checkpoints"))
+        );
+        let jobs = state.ctx(&id, "/work".as_ref(), "jobs");
+        assert_eq!(
+            jobs.plugin_dir(),
+            Some(PathBuf::from("/s/sessions/sess_1/plugins/jobs"))
+        );
+
+        state.set_session_dir(None);
+        assert_eq!(checkpoints.plugin_dir(), None, "a host that withdraws it");
     }
 
     /// A hook has no handle on a session that did not give it one, and a warning

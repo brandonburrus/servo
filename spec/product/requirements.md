@@ -1,7 +1,7 @@
 ---
 type: Feature Requirements
 title: Feature requirements
-description: "Acceptance-level requirements for each product area: the loop, plugins, the TUI, persistence, inspectability, jobs, and evaluation."
+description: "Acceptance-level requirements for each product area: the loop, plugins, the TUI, persistence, inspectability, jobs, checkpoints and undo, and evaluation."
 tags: [spec, product, requirements]
 status: draft
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
@@ -128,6 +128,32 @@ These criteria describe intended behavior, not implementation status. Use the
 - Business rules: implemented as a built-in plugin that can be disabled.
 - Edge cases: a job produces unbounded output → stored output is capped and the cap is reported.
 - Dependencies: the executor, plugin registry, and session lifecycle hooks.
+
+## Checkpoints and undo
+- Serves: interactive session.
+- Independent test: in a scripted session inside a git checkout, the model runs `bash` calls that change a tracked file and add a new one; the person types `/undo`, picks the first row, and sees the tracked file back as it was, the new file gone, and a report naming both. The next message to the model carries a note saying what was restored, and `git status`, `git log`, and `git stash list` in the checkout are the same as before the session.
+- Description: the session keeps a restore point for each change it makes to the checkout, in a git repository the session owns, and `/undo` puts the files back to the state before a chosen change, says what it did, and tells the model.
+- Acceptance criteria:
+  - A `bash` call that changes the checkout records one restore point. A call that changes nothing records none.
+  - `/undo` lists the restore points newest first, each with a label (the call's description), the number of files it changed and the prompt it came from, and its age. Esc changes nothing.
+  - Picking a restore point puts every file the change touched back as it was before the change, and prints which files were changed back, which were re-created, and which were removed, at most 20 of each followed by a count of the rest.
+  - A file the model deleted is re-created, and a file the model created is removed.
+  - Ignored files are never captured and never touched: an ignored file the model changed or deleted is left as it is, and a restore never writes one.
+  - A file matched by `checkpoints.exclude` is treated the same way, even when the checkout tracks it, and a file that starts being ignored or excluded after a restore point was recorded is left alone when that point is restored.
+  - Changes made between calls, by the person or by anything else, are recorded as a restore point of their own before the next call's, labelled "Changes since the last checkpoint". An `/undo` records the current state first, and the report names any outside change it reverted and how to bring it back.
+  - An undo is itself a restore point, so a second `/undo` that picks it brings everything back.
+  - At most `checkpoints.max_history` restore points are kept (default 50). Recording one past the cap drops the oldest, and a dropped point's content is reclaimed when the session ends. The oldest point kept still restores.
+  - The checkout's git history is untouched: no ref, index, `HEAD`, stash, reflog, or config entry is written, so `git status` and `git log` read as they did before.
+  - Outside a git checkout the plugin warns once per session that checkpoints are off, and records nothing, so `/undo` has nothing to restore.
+  - `/undo` is refused while a turn is running, when there is nothing to undo yet, and when the plugin's hooks have been switched off for the session by a failure, because the model could not be told what the undo moved.
+  - A restore point's label is the call's description with anything the session redacts removed, and never the command.
+  - The next message the person sends carries a short note of what an undo restored, once, and not again after it.
+  - A restore that cannot be completed leaves the checkout as it was before the attempt and says so, and a restore point whose content is gone is refused with nothing changed.
+  - A resumed session lists the restore points it already had; a fork starts with none.
+- Inputs: `bash` calls, files in the checkout, `/undo`, the picked row. Outputs: restore points, the printed report, files on disk, the model note.
+- Business rules: implemented as a built-in plugin that is on by default and can be disabled (`checkpoints.disabled`); its settings are `checkpoints.max_history` (integer 1 to 1000, default 50) and `checkpoints.exclude` (gitignore-style patterns, default none), and anything else stops startup naming the key. It restores files, not the conversation: `/fork` rewinds the conversation. The restore points live in the session's plugin state directory, which sandboxed commands cannot write.
+- Edge cases: a nested repository or submodule is not captured at all, so a change inside one is no change, and it is left alone; a symlink and a file's executable bit round-trip; a restore that would write over something no restore point holds (a directory holding ignored files where a file must return, or an ignored file whose content differs from what would be written) is refused, naming it, rather than lose it; an interrupted call runs no `ToolAfter` hook, so what it changed is recorded as a change since the last checkpoint when the next call is about to run, or when `/undo` finds no restore point yet and records it to be picked; a huge non-ignored file stays on disk until its point is dropped and the session ends; a child session records nothing of its own; an object the checkout's own `git gc` pruned makes that point refuse to restore.
+- Dependencies: the plugin hooks and session state directory, the session lifecycle, and the terminal UI for `/undo`; the executor's protection of the state directory when it is the `macos` executor.
 
 ## Evaluation and test harness
 - Serves: run the benchmark subset; protects every other journey.

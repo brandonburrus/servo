@@ -81,7 +81,9 @@ servo session fork <id> --at 2     # Up to the end of the second turn
 
 Turns are counted from 1 in the order they ran. The fork keeps the earlier
 conversation, the model and reasoning effort it was on, and any context edits,
-and leaves out the turns after the one you named. It is listed in the same
+and leaves out the turns after the one you named. It does not copy the source's
+[checkpoints](/docs/concepts/checkpoints/), which belong to the session they were
+made in. It is listed in the same
 directory with `(forked)` after its title, and resumes like any other session. The original session is not changed, and can keep running while
 you fork it.
 
@@ -167,5 +169,6 @@ servo session inspect response <session> <seq>   # stored reply, usage, and hash
 
 - [Interactive sessions](/docs/interactive-sessions/) starts and drives a session from the terminal.
 - [Worktrees](/docs/concepts/worktrees/) gives a session its own checkout and branch instead of sharing its working directory with every other session there.
+- [Checkpoints](/docs/concepts/checkpoints/) keeps a restore point for each change a session makes to your git checkout, so `/undo` can take it back.
 - [Session events](/docs/architecture/session-events/) lists every event in the log.
 - [servo session reference](/reference/commands/session/) covers every flag and output field.

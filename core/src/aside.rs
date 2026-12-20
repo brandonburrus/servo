@@ -606,6 +606,7 @@ mod tests {
             providers: None,
             hooks: Vec::new(),
             hook_timeouts: std::collections::BTreeMap::new(),
+            session_dir: None,
         }
     }
 

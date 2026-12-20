@@ -32,6 +32,16 @@ use crate::Result;
 /// process into a tree.
 pub const DEFAULT_MAX_DEPTH: u8 = 2;
 
+/// The name, inside a session's own directory, of the directory that holds each
+/// plugin's per-session state: `<session>/plugins/<plugin id>/`.
+///
+/// The name is a constant because three parties have to agree on it: the host that
+/// owns the session directory, the plugins that keep state under it, and the
+/// executor that decides whether a sandboxed command may write there. The `macos`
+/// executor write-protects it, so what a plugin keeps here cannot be rewritten by
+/// the commands the model runs.
+pub const PLUGIN_STATE_DIR: &str = "plugins";
+
 /// Which of the session's commands a child may see.
 ///
 /// The filter applies to both the index line in the prompt and the `PATH` shim, so
@@ -226,6 +236,41 @@ pub trait SessionHandle: Send + Sync {
     /// worktree. A handle that cannot say answers `None`.
     fn cwd(&self) -> Option<std::path::PathBuf> {
         None
+    }
+
+    /// The session's own directory in the store, when the handle can say.
+    ///
+    /// It holds the log and the host's files, so a plugin never writes at its top
+    /// level: [`plugin_dir`](Self::plugin_dir) is the place a plugin keeps its
+    /// own. A handle that cannot say, such as one that only reproduces a stored
+    /// log or a test's stub, answers `None`.
+    fn dir(&self) -> Option<PathBuf> {
+        None
+    }
+
+    /// Where `plugin` keeps this session's state: `<session>/plugins/<plugin>`.
+    ///
+    /// The directory is not created. The host write-protects the parent from the
+    /// commands the model runs, so a plugin may trust what it finds here, and
+    /// removes it with the session. A fork does not copy it, because a plugin's
+    /// state describes the session it was made in. `plugin` is the caller's own
+    /// id: a plugin reaching into another's directory is a plugin the host
+    /// already runs with full trust, and nothing here pretends otherwise.
+    fn plugin_dir(&self, plugin: &str) -> Option<PathBuf> {
+        self.dir()
+            .map(|dir| dir.join(PLUGIN_STATE_DIR).join(plugin))
+    }
+
+    /// Whether `plugin`'s hooks are still being called in this session.
+    ///
+    /// A hook that errors, panics, or runs past its timeout turns off every hook of
+    /// its plugin for the rest of the session, and the host reports it as a plugin
+    /// error. A slash command that works with its plugin's hooks, such as one that
+    /// leaves something for a hook to deliver, asks first and refuses when they are
+    /// off. A handle that cannot say answers `true`, as one with no hooks of its
+    /// own does.
+    fn hooks_active(&self, _plugin: &str) -> bool {
+        true
     }
 
     /// What confines this session's commands, when the handle can say.
@@ -649,6 +694,84 @@ impl fmt::Debug for dyn SessionHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A handle that can only say what the caller built it with: where its
+    /// session is, and which plugin's hooks, if any, have been turned off.
+    struct Rooted(Option<PathBuf>, Option<&'static str>);
+
+    #[async_trait]
+    impl SessionHandle for Rooted {
+        fn id(&self) -> SessionId {
+            SessionId::from("sess_1")
+        }
+        fn depth(&self) -> u8 {
+            0
+        }
+        fn dir(&self) -> Option<PathBuf> {
+            self.0.clone()
+        }
+        fn hooks_active(&self, plugin: &str) -> bool {
+            self.1 != Some(plugin)
+        }
+        async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
+            Err(crate::Error::Invalid("not here".to_owned()))
+        }
+        async fn ask(&self, _task: &str) -> Result<String> {
+            Err(crate::Error::Invalid("not here".to_owned()))
+        }
+        async fn send(&self, _input: &str) -> Result<TurnId> {
+            Err(crate::Error::Invalid("not here".to_owned()))
+        }
+        async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+            Err(crate::Error::Invalid("not here".to_owned()))
+        }
+        async fn snapshot(&self) -> Result<SessionSnapshot> {
+            Ok(SessionSnapshot::default())
+        }
+        async fn interrupt(&self) -> Result<()> {
+            Ok(())
+        }
+        async fn wait_idle(&self) -> Result<TurnOutcome> {
+            Err(crate::Error::Invalid("no turn".to_owned()))
+        }
+        async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
+            Err(crate::Error::Invalid("not here".to_owned()))
+        }
+    }
+
+    #[test]
+    fn a_plugins_directory_is_named_under_the_session_directory() {
+        let handle = Rooted(Some(PathBuf::from("/s/sessions/01J")), None);
+        assert_eq!(
+            handle.plugin_dir("checkpoints"),
+            Some(PathBuf::from("/s/sessions/01J/plugins/checkpoints"))
+        );
+        assert_eq!(
+            handle.plugin_dir("other"),
+            Some(PathBuf::from("/s/sessions/01J/plugins/other")),
+            "each plugin has its own"
+        );
+    }
+
+    #[test]
+    fn a_handle_that_cannot_name_its_directory_names_no_plugin_directory() {
+        assert_eq!(Rooted(None, None).dir(), None);
+        assert_eq!(Rooted(None, None).plugin_dir("checkpoints"), None);
+    }
+
+    #[test]
+    fn a_handle_that_does_not_say_has_its_plugins_hooks_running() {
+        let handle = Rooted(None, None);
+        assert!(handle.hooks_active("checkpoints"));
+        assert!(handle.hooks_active("anything"));
+    }
+
+    #[test]
+    fn a_handle_can_say_one_plugins_hooks_are_off_and_no_other() {
+        let handle = Rooted(None, Some("checkpoints"));
+        assert!(!handle.hooks_active("checkpoints"));
+        assert!(handle.hooks_active("jobs"));
+    }
 
     #[test]
     fn reasoning_info_defaults_to_no_effort_and_no_levels() {

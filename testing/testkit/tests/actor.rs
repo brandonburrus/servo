@@ -40,6 +40,7 @@ fn settings(cwd: &Path) -> SessionSettings {
         dispatcher: None,
         hooks: Vec::new(),
         hook_timeouts: std::collections::BTreeMap::new(),
+        session_dir: None,
     }
 }
 

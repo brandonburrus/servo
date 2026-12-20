@@ -97,6 +97,9 @@ How later features map onto the API (validation of "zero loop changes"):
     run/<servo_pid>-<ordinal>.guard  # a running command's process group, so a later
                                   # process can stop it (ADR-0008)
     jobs/<job_id>.log             # background job output (jobs plugin)
+    plugins/<plugin id>/          # a plugin's own per-session state (PLUGIN_STATE_DIR), made
+                                  # by the plugin when it first writes; the checkpoints
+                                  # plugin keeps its shadow repository here
     bin/                          # command shims, rebuilt at each process start
 <runtime_dir>/servo-<uid>/<ulid>.sock # a dispatcher socket, one per session that hosts
                                       # commands; dir 0700, socket 0600
@@ -107,6 +110,14 @@ How later features map onto the API (validation of "zero loop changes"):
   so the spill a result points at is named `$SESSION/outputs/bash-1.txt`: short
   enough to read at a glance, and — because it is a variable the shell expands —
   already the argument that reads it back.
+- **`plugins/<plugin id>/` is a plugin's own state for this session**
+  ([ADR-0034](../adr/0034-checkpoints-plugin.md)). The host never creates it or reads
+  it: a plugin finds it through `SessionHandle::plugin_dir` or `SessionCtx::plugin_dir`
+  (the path is `<session>/plugins/<plugin id>`, built from the SDK's `PLUGIN_STATE_DIR`)
+  and makes it `0700` when it first writes. The `macos` executor write-denies the whole
+  `plugins/` directory, so a command the model runs cannot rewrite what a plugin later
+  trusts. Losing it loses only what that plugin kept, never the session, and it goes
+  with the session directory. A child keeps its own, beside its own log.
 - A child session is a sibling of the session that started it, with the same
   layout: `parent_id` and `depth` in its `meta.json` are what make it a child, and
   a session started by a person has no `parent_id` and a `depth` of `0`. Its own
@@ -206,8 +217,10 @@ a resume resolves one.
   output a kept record names is copied into the fork,
   owner-only and never over an existing file, so `$SESSION/outputs/bash-<n>.txt` in a
   copied result reads the fork's own file and a replay of a copied request verifies.
-  `run/`, `dropped`, `reaped`, `jobs/`, and `bin/` are not copied: the fork has run
-  nothing, its background jobs are its source's, and a resume rebuilds `bin/`.
+  `run/`, `dropped`, `reaped`, `jobs/`, `plugins/`, and `bin/` are not copied: the fork has run
+  nothing, its background jobs are its source's, a plugin's state describes the session it was
+  made in (a fork starts with no restore points of the `checkpoints` plugin, for one), and a
+  resume rebuilds `bin/`.
   Copied `child.spawned` records stay as history: a child still resumes through its
   own `parent_id`, which names the source, and a resume of the fork does not settle
   it ([ADR-0027](../adr/0027-settle-descendants-on-resume.md)), because only the

@@ -64,10 +64,40 @@ pub struct HookChain {
     session: SessionId,
     cwd: PathBuf,
     emitter: Emitter,
-    /// The plugins whose hooks are off, because one of them faulted. Locked only
-    /// for the lookup and the insert, never across an await. Shared by the chains
-    /// a reload makes, so a fault stays one for the whole session.
-    off: Arc<Mutex<BTreeSet<String>>>,
+    /// The plugins whose hooks are off, because one of them faulted. Shared by the
+    /// chains a reload makes, so a fault stays one for the whole session, and with
+    /// the handles that ask about it.
+    off: HookFaults,
+}
+
+/// Which plugins' hooks the session has turned off, because one of them faulted.
+///
+/// Cloned wherever it is read: the chain writes it, and a session's handles read it
+/// to answer [`SessionHandle::hooks_active`](servo_agent_sdk::SessionHandle::hooks_active).
+/// Locked only for the lookup and the insert, never across an await.
+#[derive(Clone, Debug, Default)]
+pub struct HookFaults(Arc<Mutex<BTreeSet<String>>>);
+
+impl HookFaults {
+    /// Whether `plugin`'s hooks are off.
+    #[must_use]
+    pub fn is_off(&self, plugin: &str) -> bool {
+        self.0
+            .lock()
+            .expect("the disabled set is never poisoned")
+            .contains(plugin)
+    }
+
+    pub(crate) fn turn_off(&self, plugin: &str) {
+        self.0
+            .lock()
+            .expect("the disabled set is never poisoned")
+            .insert(plugin.to_owned());
+    }
+
+    fn count(&self) -> usize {
+        self.0.lock().map_or(0, |off| off.len())
+    }
 }
 
 #[derive(Clone)]
@@ -106,7 +136,7 @@ impl HookChain {
             session,
             cwd,
             emitter,
-            off: Arc::default(),
+            off: HookFaults::default(),
         }
     }
 
@@ -162,7 +192,7 @@ impl HookChain {
             session: self.session.clone(),
             cwd: self.cwd.clone(),
             emitter: self.emitter.clone(),
-            off: Arc::clone(&self.off),
+            off: self.off.clone(),
         }
     }
 
@@ -174,6 +204,31 @@ impl HookChain {
     /// Tell every plugin's context the window of the model the session asks now.
     pub fn set_context_window(&self, tokens: Option<u64>) {
         self.state.set_context_window(tokens);
+    }
+
+    /// Tell every plugin's context where the session's own directory is, so each
+    /// can name the directory it keeps state in.
+    pub fn set_session_dir(&self, dir: Option<PathBuf>) {
+        self.state.set_session_dir(dir);
+    }
+
+    /// The faults this chain records, for a handle to read.
+    #[must_use]
+    pub fn faults(&self) -> HookFaults {
+        self.off.clone()
+    }
+
+    /// Record faults in `shared` instead, so a handle built before the session
+    /// reads what the session's chain writes. Called once, before any hook runs.
+    pub fn share_faults(&mut self, shared: &HookFaults) {
+        self.off = shared.clone();
+    }
+
+    /// Tell every plugin's context how the session scrubs what it records.
+    pub fn set_redaction(&self, boundary: &crate::RedactionBoundary) {
+        let boundary = boundary.clone();
+        self.state
+            .set_redactor(Some(Arc::new(move |text: &str| boundary.redact_text(text))));
     }
 
     /// Tell every plugin's context the provider and model the session asks now.
@@ -310,10 +365,7 @@ impl HookChain {
     }
 
     fn is_off(&self, plugin: &str) -> bool {
-        self.off
-            .lock()
-            .expect("the disabled set is never poisoned")
-            .contains(plugin)
+        self.off.is_off(plugin)
     }
 
     /// Turn one plugin's hooks off and say so in the log.
@@ -321,10 +373,7 @@ impl HookChain {
     /// The next point skips it, so a plugin that faults once cannot fault again: a
     /// hook that hangs would otherwise hang every point of the session.
     fn fault(&self, plugin: &str, point: HookPoint, message: String) {
-        self.off
-            .lock()
-            .expect("the disabled set is never poisoned")
-            .insert(plugin.to_owned());
+        self.off.turn_off(plugin);
         self.emitter.commit(EventPayload::PluginError {
             plugin: plugin.to_owned(),
             point,
@@ -337,7 +386,7 @@ impl std::fmt::Debug for HookChain {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HookChain")
             .field("points", &self.points.keys().collect::<Vec<_>>())
-            .field("off", &self.off.lock().map_or(0, |off| off.len()))
+            .field("off", &self.off.count())
             .finish_non_exhaustive()
     }
 }
@@ -781,6 +830,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_fault_is_recorded_where_the_chain_was_told_to_share_it() {
+        let failing = Probe::new(HookPoint::UserMessage, 0, Answer::Raise);
+        let (mut chain, _) = chain(vec![("failing", failing)], BTreeMap::new());
+        let shared = HookFaults::default();
+        chain.share_faults(&shared);
+        assert!(!shared.is_off("failing"), "nothing has faulted yet");
+
+        let mut input = "hi".to_owned();
+        chain
+            .run(HookEvent::UserMessage { input: &mut input }, None)
+            .await;
+
+        assert!(shared.is_off("failing"));
+        assert!(!shared.is_off("another"), "only the plugin that faulted");
+        assert!(
+            chain.faults().is_off("failing"),
+            "the chain reads what it wrote"
+        );
+    }
+
+    #[tokio::test]
     async fn a_slow_hook_times_out_and_is_turned_off() {
         let sleepy = Probe::new(
             HookPoint::UserMessage,
@@ -865,6 +935,17 @@ mod tests {
             );
         }
         assert_eq!(seen.load(Ordering::Relaxed), 2);
+        // The chain hands the directory it was told to every plugin's context,
+        // each named by its own id.
+        let ctx = chain
+            .state()
+            .ctx(&SessionId::from("sess_1"), "/work".as_ref(), "counter");
+        assert_eq!(ctx.plugin_dir(), None, "until the host says");
+        chain.set_session_dir(Some(PathBuf::from("/s/sessions/sess_1")));
+        assert_eq!(
+            ctx.plugin_dir(),
+            Some(PathBuf::from("/s/sessions/sess_1/plugins/counter"))
+        );
         // The chain keeps the state, so this is a context the host would mint for
         // the same plugin: a different one would read zero.
         let host = chain.state();

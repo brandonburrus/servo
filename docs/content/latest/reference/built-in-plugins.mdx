@@ -4,7 +4,7 @@ description: "The plugins compiled into the default Servo binary, their load ord
 order: 70
 ---
 
-Servo ships its core behavior as plugins. The default build links thirteen: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, and `budgeting`. A build can leave out the terminal interface, and another surface can link its own frontend in its place.
+Servo ships its core behavior as plugins. The default build links fourteen: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, and `budgeting`. A build can leave out the terminal interface, and another surface can link its own frontend in its place.
 
 ## Load order
 
@@ -16,13 +16,14 @@ Plugins register in this fixed order, so contributions that do not set an explic
 4. `context`
 5. `compaction`
 6. `worktree`
-7. `btw`
-8. `tui` (when the `tui` feature is enabled; default builds enable it)
-9. `sandbox` (linked in every build; its `macos` executor is available only on macOS)
-10. `context_files` (linked in every build)
-11. `skills`
-12. `mcp` (linked in every build)
-13. `budgeting`
+7. `checkpoints`
+8. `btw`
+9. `tui` (when the `tui` feature is enabled; default builds enable it)
+10. `sandbox` (linked in every build; its `macos` executor is available only on macOS)
+11. `context_files` (linked in every build)
+12. `skills`
+13. `mcp` (linked in every build)
+14. `budgeting`
 
 Test builds can also link the `fixtures` plugin. It is not part of a released binary.
 
@@ -37,6 +38,8 @@ Test builds can also link the `fixtures` plugin. It is not part of a released bi
 `compaction` is optional: setting `compaction.disabled` to `true` removes `/compact` and automatic compaction, and the session never compacts.
 
 `worktree` is optional: setting `worktree.disabled` to `true` removes `/worktree` and `/branch`, `servo run --worktree` is refused, and `worktree.auto` has no effect, so Servo never creates a worktree.
+
+`checkpoints` is optional: setting `checkpoints.disabled` to `true` removes `/undo` and the hooks that record restore points, so nothing is recorded.
 
 `btw` is optional: setting `btw.disabled` to `true` removes `/btw`, and nothing else changes.
 
@@ -54,7 +57,7 @@ Test builds can also link the `fixtures` plugin. It is not part of a released bi
 
 ## Configuration blocks
 
-Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` are shared blocks: the host owns their domain settings, and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `headless`, `secrets`, `context`, `compaction`, and `worktree` reject unknown keys. `context_files` takes its own [settings](/reference/built-in-plugins/context-files/#settings), `skills` takes `global_dirs` and `project_dirs`, `mcp` accepts one plugin-owned key, `servers`, and `budgeting` takes `limits` and `predictive_stopping`. See [Configuration](/reference/configuration/) for host-owned keys.
+Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` are shared blocks: the host owns their domain settings, and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `headless`, `secrets`, `context`, `compaction`, and `worktree` reject unknown keys. `checkpoints` takes [`max_history` and `exclude`](/reference/built-in-plugins/checkpoints/#settings) and rejects any other key. `context_files` takes its own [settings](/reference/built-in-plugins/context-files/#settings), `skills` takes `global_dirs` and `project_dirs`, `mcp` accepts one plugin-owned key, `servers`, and `budgeting` takes `limits` and `predictive_stopping`. See [Configuration](/reference/configuration/) for host-owned keys.
 
 ```jsonc
 {
@@ -78,6 +81,7 @@ Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` 
 | [Context](/reference/built-in-plugins/context/) | `context` command, `core.edits` context policy, and the tool-result meter |
 | [Compaction](/reference/built-in-plugins/compaction/) | `/compact`, the `compaction` context policy, and optional automatic summarizing of older turns |
 | [Worktree](/reference/built-in-plugins/worktree/) | A git worktree of its own for a session, `/worktree`, `/branch`, and the `worktree.root` and `worktree.auto` settings |
+| [Checkpoints](/reference/built-in-plugins/checkpoints/) | A restore point for each change a session makes to your git checkout, `/undo`, and the `checkpoints.max_history` setting |
 | [Sandbox](/reference/built-in-plugins/sandbox/) | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection and one-run grants, `/sandbox` |
 
 ## Related
@@ -87,5 +91,6 @@ Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` 
 - [MCP servers concept](/docs/concepts/mcp/)
 - [Budgets concept](/docs/concepts/budgets/)
 - [Plugins concept](/docs/concepts/plugins/)
+- [Checkpoints concept](/docs/concepts/checkpoints/)
 - [Plugin SDK](/reference/plugin-sdk/)
 - [Configuration](/reference/configuration/)

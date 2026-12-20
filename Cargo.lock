@@ -3140,6 +3140,7 @@ dependencies = [
  "servo-agent-core",
  "servo-agent-plugin-btw",
  "servo-agent-plugin-budgeting",
+ "servo-agent-plugin-checkpoints",
  "servo-agent-plugin-compaction",
  "servo-agent-plugin-context",
  "servo-agent-plugin-context-files",
@@ -3233,6 +3234,18 @@ version = "0.8.0"
 dependencies = [
  "async-trait",
  "nix 0.31.4",
+ "serde",
+ "serde_json",
+ "servo-agent-sdk",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "servo-agent-plugin-checkpoints"
+version = "0.8.0"
+dependencies = [
+ "async-trait",
  "serde",
  "serde_json",
  "servo-agent-sdk",

@@ -1,0 +1,77 @@
+# What the checkpoints plugin installs and how it is configured, through the real
+# binary. Taking a checkpoint and undoing it need a git checkout and the
+# interactive surface's `/undo`; that scenario is in `tests/tui.rs`. Here the
+# plugin must also stay out of the way of a run outside a checkout, where it
+# has nothing to snapshot.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "echo hi from bash"
+          description: "Print a line"
+  - text: "done with the plugin on"
+actions:
+  # By default: `/undo` and a hook at each of the five points it watches.
+  - run: ["plugin", "ls", "--json"]
+  # A configured history and excluded patterns are accepted.
+  - run: ["plugin", "ls", "--json"]
+    write:
+      .servo/config.json: |
+        { "checkpoints": { "max_history": 5, "exclude": ["data/", "*.sqlite"] } }
+  # A pattern that would capture something the checkout ignores is refused.
+  - run: ["plugin", "ls"]
+    write:
+      .servo/config.json: |
+        { "checkpoints": { "exclude": ["!keep"] } }
+  # A history that is not from 1 to 1000 stops the build naming the key.
+  - run: ["plugin", "ls"]
+    write:
+      .servo/config.json: |
+        { "checkpoints": { "max_history": 0 } }
+  # Outside a git checkout a run with a tool call is unaffected.
+  - run: ["run", "--json", "run echo"]
+    write:
+      .servo/config.json: "{}"
+  # And it can be turned off.
+  - run: ["plugin", "disable", "checkpoints", "--json"]
+  - run: ["plugin", "ls", "--json"]
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"id":"checkpoints"'
+        - '"slash_commands":["undo"]'
+        - '"point":"turn_start"'
+        - '"point":"user_message"'
+        - '"point":"tool_before"'
+        - '"point":"tool_after"'
+        - '"point":"session_end"'
+    - exit: 0
+      stdout_contains:
+        - '"id":"checkpoints"'
+    - exit: 2
+      stderr_contains:
+        - "checkpoints.exclude"
+    - exit: 2
+      stderr_contains:
+        - "checkpoints.max_history"
+        - "1 to 1000"
+    - exit: 0
+    - exit: 0
+      stdout_contains:
+        - '"id":"checkpoints"'
+        - '"enabled":false'
+        - '"changed":true'
+    - exit: 0
+      stdout_contains:
+        - '"id":"checkpoints"'
+        - '"enabled":false'
+        - '"slash_commands":[]'
+  events:
+    - type: session.created
+    - type: turn.started
+    - type: tool.started
+    - type: tool.finished
+    - type: turn.finished
+      reason: completed

@@ -284,7 +284,7 @@ The setting arrives with background jobs (`F33`).
   requires (`servo-agent-plugin-context-files`). See
   [ADR-0021](../adr/0021-underscore-config-keys-and-plugin-ids.md).
 - **Plugins and built-ins are top-level entries.** Each entry is keyed by plugin id
-  directly at the root: `jobs`, `secrets`, `mcp`, `budgeting`, `context`, `compaction`, `worktree`, `hooks`,
+  directly at the root: `jobs`, `secrets`, `mcp`, `budgeting`, `context`, `compaction`, `worktree`, `checkpoints`, `hooks`,
   `context_files`, or an external `<id>`. There is no `plugin`/`plugins` wrapper and
   no `external` marker; an external plugin entry uses host-owned `command` and
   `args` directly once the subprocess host exists (`F53`/`S142`), and until then an
@@ -317,6 +317,21 @@ The setting arrives with background jobs (`F33`).
   is an error. With `worktree.disabled: true`, `servo run --worktree` is refused
   naming the plugin and `worktree.auto` has no effect. A project layer sets the
   entry only with a trust grant, like any plugin entry.
+- **Checkpoint settings** (`F52`, [ADR-0034](../adr/0034-checkpoints-plugin.md)) are
+  the `checkpoints` plugin's entry, with two keys. `checkpoints.max_history`, the
+  number of restore points `/undo` keeps, is an integer from 1 to 1000 and defaults
+  to `50`. `checkpoints.exclude`, default `[]`, is a list of gitignore-style patterns
+  a checkpoint skips on top of what the checkout ignores, neither capturing nor
+  restoring what they match (tracked files included). Each entry is a non-empty
+  string on one line that does not start with `!` or `#`, and a `!` rule in one of
+  the checkout's `.gitignore` files still wins. A value out of range or of the wrong
+  type, or any other key, stops the build naming the key, as
+  `compaction.auto_threshold_percent` does. A change applies from the first tool call
+  of a session started or resumed after it. Restore points past the cap are dropped oldest first, and their content is
+  reclaimed when the session ends. The host-owned `checkpoints.hook_timeout_s`
+  applies (the plugin declares 30 seconds, and the key overrides it), and
+  `checkpoints.disabled: true` removes the hooks and `/undo`. A project layer sets
+  the entry only with a trust grant, like any plugin entry.
 - **Disabled secrets plugin:** with `secrets.disabled: true`, or a build without the `secrets` plugin, there is no keychain storage or retrieval, no default or `api_key_secret` provider key resolution (startup fails with an error naming the plugin when a provider needs it), no `servo secret` operations (the command reports the disabled plugin), no redaction hooks, and no redactor contribution for the host boundary to apply. Telemetry's credential sanitizer remains independent and still applies to traces.
 - **Experimental and planned keys.** `experimental` is an opaque object accepted
   only in user config and ignored by validation; no known key names inside it
@@ -565,6 +580,7 @@ owning roadmap item; they are not accepted early.
   "context": {},        // shipped: takes no settings, only `disabled`/`hook_timeout_s`
   "compaction": { "auto": false, "auto_threshold_percent": 80 }, // shipped (F11): and `hook_timeout_s`, default 120
   "worktree": { "root": "~/.servo/worktrees", "auto": false, "default_prefix": "agents" }, // shipped (F101): root defaults to <SERVO_HOME>/worktrees
+  "checkpoints": { "max_history": 50, "exclude": [] }, // shipped (F52): integer 1 to 1000, gitignore patterns; and `hook_timeout_s`, default 30
   "hooks": { "handlers": [] },
   "context_files": {
     // Replaces the default list when set; paths are relative to the workspace root.
@@ -654,6 +670,10 @@ Future domains, owned by existing roadmap slices, are:
   with `compaction.auto_threshold_percent` (integer 1–100, default `80`, percentage
   of the resolved model's context window, used only when `auto` is true; both ship
   with `F11` and a value outside the range stops the build naming the key),
+  `checkpoints.max_history` (integer 1 to 1000, default `50`, the restore points `/undo`
+  keeps) and `checkpoints.exclude` (list of gitignore-style patterns, default `[]`;
+  both ship with `F52`, and a value outside the range or of the wrong type stops
+  the build naming the key),
   `hooks.handlers`, `context_files.files`, `context_files.read_nested`,
   `context_files.max_context_read_tokens` / `context_files.max_context_read_lines`
   (integers of at least 1; the per-file read limits, defaults 1500 and 300),

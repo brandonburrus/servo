@@ -110,6 +110,7 @@ fn settings(cwd: &Path, hooks: Vec<RegisteredHook>) -> SessionSettings {
         dispatcher: None,
         hooks,
         hook_timeouts: BTreeMap::new(),
+        session_dir: None,
     }
 }
 

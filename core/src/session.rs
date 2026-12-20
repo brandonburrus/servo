@@ -272,6 +272,10 @@ pub struct SessionSettings {
     pub hooks: Vec<RegisteredHook>,
     /// Per-plugin hook timeouts, from `<id>.hook_timeout_s`.
     pub hook_timeouts: BTreeMap<String, Duration>,
+    /// This session's own directory in the store, from which each plugin's
+    /// per-session state directory is named. `None` for a session with no
+    /// directory of its own, such as a test's.
+    pub session_dir: Option<PathBuf>,
 }
 
 /// How a turn ended.
@@ -906,6 +910,15 @@ impl Session {
         &self.settings.cwd
     }
 
+    /// The session's own directory in the store, when it has one.
+    ///
+    /// A plugin's child resolves it for the handle the plugin keeps, because the
+    /// handle is built from what the child came up with.
+    #[must_use]
+    pub fn session_dir(&self) -> Option<&std::path::Path> {
+        self.settings.session_dir.as_deref()
+    }
+
     /// The emitter this session's events go through.
     ///
     /// A plugin's child session needs its own, so that `child.spawned` for a
@@ -1408,8 +1421,21 @@ impl Session {
             dispatcher.set_redaction(redaction.clone());
         }
         self.shell.withhold(redaction.withheld());
+        self.hooks.set_redaction(&redaction);
         self.redaction = redaction;
         self.publish_aside();
+    }
+
+    /// Record which plugins' hooks fault in `shared`, so the handles built over it
+    /// answer [`SessionHandle::hooks_active`] from what this session's chain writes.
+    pub fn share_faults(&mut self, shared: &crate::HookFaults) {
+        self.hooks.share_faults(shared);
+    }
+
+    /// The faults this session's chain records, for a handle made after it.
+    #[must_use]
+    pub fn faults(&self) -> crate::HookFaults {
+        self.hooks.faults()
     }
 
     /// The selector this session asks now, for another handle on the same model.
@@ -1584,6 +1610,7 @@ impl Session {
         self.shell = refresh.shell;
         let (removed, added) = self.hooks.replace(&refresh.hooks, &refresh.hook_timeouts);
         self.redaction = refresh.redaction;
+        self.hooks.set_redaction(&self.redaction);
         if let Some(dispatcher) = self.settings.dispatcher.as_ref() {
             dispatcher.set_redaction(self.redaction.clone());
         }
@@ -3417,6 +3444,7 @@ fn chain_for(settings: &SessionSettings, emitter: Emitter) -> HookChain {
     );
     chain.set_model(&settings.provider, &settings.model);
     chain.set_context_window(settings.reasoning.context_window);
+    chain.set_session_dir(settings.session_dir.clone());
     chain
 }
 
@@ -4112,6 +4140,7 @@ mod tests {
             dispatcher: None,
             hooks: Vec::new(),
             hook_timeouts: super::BTreeMap::new(),
+            session_dir: None,
             reasoning: crate::config::ReasoningProfile::default(),
             reasoning_effort: None,
         }
@@ -12499,6 +12528,67 @@ mod tests {
         assert_eq!(*seen.lock().unwrap(), [Some(100), Some(300)]);
     }
 
+    /// Reads the plugin directory a hook's context names and writes it down.
+    struct DirProbe(Arc<Mutex<Vec<Option<std::path::PathBuf>>>>);
+
+    #[async_trait]
+    impl servo_agent_sdk::Hook for DirProbe {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            servo_agent_sdk::HookPoint::UserMessage
+        }
+
+        async fn call(
+            &self,
+            _event: &mut servo_agent_sdk::HookEvent<'_>,
+            ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            self.0.lock().unwrap().push(ctx.plugin_dir());
+            Ok(servo_agent_sdk::HookOutcome::Continue)
+        }
+    }
+
+    /// A hook is told where its plugin keeps this session's state when the
+    /// session has a directory, and is told nothing when it has none.
+    #[tokio::test]
+    async fn a_hook_reads_where_its_plugin_keeps_the_sessions_state() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut set = settings(&cwd);
+        set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+            "probe",
+            Arc::new(DirProbe(Arc::clone(&seen))),
+        )];
+        set.session_dir = Some(std::path::PathBuf::from("/s/sessions/sess_1"));
+        let provider = Plays::new([saying("one", FinishReason::STOP)]);
+        let mut session = session_with_settings(&cwd, &keeps, set, provider);
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("turn");
+
+        let keeps = Keeps::default();
+        let mut bare = settings(&cwd);
+        bare.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+            "probe",
+            Arc::new(DirProbe(Arc::clone(&seen))),
+        )];
+        let provider = Plays::new([saying("one", FinishReason::STOP)]);
+        let mut session = session_with_settings(&cwd, &keeps, bare, provider);
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("turn");
+
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                Some(std::path::PathBuf::from("/s/sessions/sess_1/plugins/probe")),
+                None
+            ]
+        );
+    }
+
     /// Reads the model a hook's context carries and writes it down.
     struct ModelProbe(Arc<Mutex<Vec<Option<servo_agent_sdk::ModelRef>>>>);
 
@@ -12554,6 +12644,134 @@ mod tests {
         assert_eq!(
             *seen.lock().unwrap(),
             [model("test", "test"), model("beta", "b")]
+        );
+    }
+
+    /// Writes down what a hook's context makes of a piece of text a plugin keeps.
+    struct ScrubProbe(Arc<Mutex<Vec<String>>>);
+
+    #[async_trait]
+    impl servo_agent_sdk::Hook for ScrubProbe {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            servo_agent_sdk::HookPoint::UserMessage
+        }
+
+        async fn call(
+            &self,
+            _event: &mut servo_agent_sdk::HookEvent<'_>,
+            ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(ctx.redact("keep session-secret and configured-key"));
+            Ok(servo_agent_sdk::HookOutcome::Continue)
+        }
+    }
+
+    /// A hook scrubs what it keeps the way the session scrubs what it records: not
+    /// at all before the host installs a boundary, and through it after.
+    #[tokio::test]
+    async fn a_hook_scrubs_through_the_sessions_redaction_boundary() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut set = settings(&cwd);
+        set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+            "probe",
+            Arc::new(ScrubProbe(Arc::clone(&seen))),
+        )];
+        let provider = Plays::new([
+            saying("one", FinishReason::STOP),
+            saying("two", FinishReason::STOP),
+        ]);
+        let mut session = session_with_settings(&cwd, &keeps, set, provider);
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("turn");
+        session.set_redaction(test_redaction().with_seeds(["configured-key"]));
+        session
+            .send("second", &CancellationToken::new())
+            .await
+            .expect("turn");
+
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                "keep session-secret and configured-key",
+                "keep [redacted] and [redacted]",
+            ]
+        );
+    }
+
+    /// A reload replaces the boundary the session records with, and a hook scrubs
+    /// through the new one: its configured values and the ones the session already
+    /// knew.
+    #[tokio::test]
+    async fn a_hook_scrubs_through_the_boundary_a_reload_installed() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let (mut session, _) = knowing_a_key(cwd.path(), "after");
+        let ctx = session.hooks.state().ctx(
+            &servo_agent_sdk::SessionId::from("sess_1"),
+            cwd.path(),
+            "probe",
+        );
+        assert_eq!(
+            ctx.redact("resolved-key configured-key"),
+            "[redacted] configured-key"
+        );
+
+        session.reload().await.expect("the reload succeeds");
+
+        assert_eq!(
+            ctx.redact("resolved-key configured-key"),
+            "[redacted] [redacted]"
+        );
+    }
+
+    /// A hook that faults is recorded where the session was told to share its
+    /// faults, which is what lets a handle built before the session answer for it.
+    #[tokio::test]
+    async fn a_plugin_whose_hook_faults_is_off_in_the_faults_the_session_shares() {
+        struct Fails;
+
+        #[async_trait]
+        impl servo_agent_sdk::Hook for Fails {
+            fn point(&self) -> servo_agent_sdk::HookPoint {
+                servo_agent_sdk::HookPoint::UserMessage
+            }
+
+            async fn call(
+                &self,
+                _event: &mut servo_agent_sdk::HookEvent<'_>,
+                _ctx: &servo_agent_sdk::SessionCtx,
+            ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+                Err(servo_agent_sdk::Error::Invalid("no".to_owned()))
+            }
+        }
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+            "shaky",
+            Arc::new(Fails),
+        )];
+        let provider = Plays::new([saying("one", FinishReason::STOP)]);
+        let mut session = session_with_settings(&cwd, &keeps, set, provider);
+        let shared = crate::HookFaults::default();
+        session.share_faults(&shared);
+        assert!(!shared.is_off("shaky"));
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("turn");
+
+        assert!(shared.is_off("shaky"));
+        assert!(
+            session.faults().is_off("shaky"),
+            "the session reads what it wrote"
         );
     }
 

@@ -65,8 +65,8 @@ pub use frontend::{
     SubmitWhileRunning, TranscriptVerbosity,
 };
 pub use hooks::{
-    BashCall, BashOutput, EndReason, Hook, HookEvent, HookOutcome, ModelRef, RegisteredHook,
-    SessionCtx, SessionState, WarnFn,
+    BashCall, BashOutput, EndReason, Hook, HookEvent, HookOutcome, ModelRef, RedactFn,
+    RegisteredHook, SessionCtx, SessionState, WarnFn,
 };
 pub use manager::{
     CreateOpts, ForkOpts, Forked, ListFilter, Listing, Opened, Placed, Presentation, ResumeOpts,
@@ -95,6 +95,6 @@ pub use secrets::{
 };
 pub use session::{
     ApprovalReport, ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, Delivery, EventStream, ModelInfo,
-    ModelRole, ReasoningInfo, ReloadReport, ReplyEnd, SessionHandle, Spawned, StreamItem,
-    TurnOutcome,
+    ModelRole, PLUGIN_STATE_DIR, ReasoningInfo, ReloadReport, ReplyEnd, SessionHandle, Spawned,
+    StreamItem, TurnOutcome,
 };

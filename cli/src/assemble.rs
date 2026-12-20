@@ -818,6 +818,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     let context = SharedContext::default();
     let posture = Arc::new(Mutex::new(None));
     let hosting = Hosting::new(open.meta().id.clone(), open.meta().depth, &workspace)
+        .with_dir(open.dir())
         // What this session hosts and the model it asks: every child of it
         // inherits both, and the child's filter can only narrow the first.
         .with_commands(hosted)
@@ -920,6 +921,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         dispatcher,
         hooks: prepared.plugins.hooks().to_vec(),
         hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
+        session_dir: Some(open.dir().to_path_buf()),
     };
     let mut session = if resuming {
         Session::resume(
@@ -955,6 +957,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         session.disable_tools();
     }
     session.set_session_handle(hosted_handle.clone());
+    session.share_faults(&hosting.faults());
     session.share_identity(&identity);
     session.set_auto_title(prepared.config.session.auto_title);
     session.set_context_policy(prepared.plugins.context_policy());
@@ -2693,6 +2696,27 @@ pub(crate) mod tests {
         };
         assert_eq!(built.session.reasoning_info(), expected);
         assert_eq!(built.hosted.reasoning(), expected);
+    }
+
+    /// The handle a command and a surface hold names the session's own directory
+    /// in the store, which is what a plugin's per-session state is named under.
+    #[tokio::test]
+    async fn the_hosted_handle_names_the_directory_of_the_session_in_the_store() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+        let session_dir = open.dir().to_path_buf();
+        let built = build(Request {
+            workspace: dir.path().to_string_lossy().into_owned(),
+            ..request(&store, prepared_with(dir.path(), LEVELS), open)
+        })
+        .await
+        .expect("a session");
+        assert_eq!(built.hosted.dir(), Some(session_dir.clone()));
+        assert_eq!(
+            built.hosted.plugin_dir("checkpoints"),
+            Some(session_dir.join("plugins").join("checkpoints"))
+        );
     }
 
     /// With no flag the model's declared default is the level in force, and the
