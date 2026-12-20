@@ -25,8 +25,8 @@ use servo_agent_sdk::ProcessExecutor;
 use servo_agent_sdk::{
     AuditSink, Capabilities, Denial, Error, ExecChild, Executor, ExecutorContext, ExecutorFactory,
     ExecutorInfo, ExitStatus, Grant, HostPort, Manifest, NetworkDenial, NetworkGrant, NetworkMode,
-    NetworkPolicy, Plugin, PluginConfig, Registry, Result, SandboxPosture, SessionId, Signal,
-    SpawnSpec, TextRedactor,
+    NetworkPolicy, PLUGIN_STATE_DIR, Plugin, PluginConfig, Registry, Result, SandboxPosture,
+    SessionId, Signal, SpawnSpec, TextRedactor,
 };
 
 use crate::denials::REFUSALS_DROPPED;
@@ -354,7 +354,9 @@ impl Layout {
         let mut write_denied_entries = Vec::new();
         if let Some(session) = &own_session {
             push_entry_with_ancestors(&mut write_denied_entries, session);
-            for name in ["blobs", "outputs", "run", "bin"] {
+            // `PLUGIN_STATE_DIR` is where plugins keep per-session state they later
+            // trust, such as the checkpoint repository `/undo` restores from.
+            for name in ["blobs", "outputs", "run", "bin", PLUGIN_STATE_DIR] {
                 let path = session.join(name);
                 write_denied.push(path.clone());
                 push_entry_with_ancestors(&mut write_denied_entries, &path);
@@ -3415,6 +3417,7 @@ mod tests {
             session.join("blobs"),
             session.join("outputs"),
             session.join("bin"),
+            session.join("plugins/checkpoints"),
             logs.clone(),
         ] {
             std::fs::create_dir_all(&dir).expect("dir");
@@ -3430,6 +3433,7 @@ mod tests {
             (session.join("lock"), "lock"),
             (session.join("dropped"), "dropped"),
             (session.join("reaped"), "reaped"),
+            (session.join("plugins/checkpoints/index"), "index"),
         ];
         for (path, text) in &original {
             std::fs::write(path, text).expect("fixture");
@@ -3473,6 +3477,9 @@ mod tests {
             session.join("blobs/new"),
             session.join("outputs/new"),
             session.join("bin/new"),
+            session.join("plugins/checkpoints/index"),
+            session.join("plugins/checkpoints/new"),
+            session.join("plugins/another/new"),
         ];
         let writes = protected_writes
             .iter()
@@ -3488,6 +3495,11 @@ mod tests {
             ),
             (session.join("meta.json"), session.join("other.json")),
             (session.join("run"), session.join("run-moved")),
+            (session.join("plugins"), session.join("plugins-moved")),
+            (
+                session.join("plugins/checkpoints"),
+                session.join("plugins/moved"),
+            ),
         ]
         .into_iter()
         .map(|(from, to)| format!("mv {} {}", shell_quote(&from), shell_quote(&to)))
@@ -3508,6 +3520,9 @@ mod tests {
         assert!(!workspace.join("nested/.git2").exists());
         assert!(session.join("run").is_dir());
         assert!(!session.join("run-moved").exists());
+        assert!(session.join("plugins/checkpoints").is_dir());
+        assert!(!session.join("plugins-moved").exists());
+        assert!(!session.join("plugins/moved").exists());
         for path in [
             workspace.join(".git/hooks/new-hook"),
             workspace.join("nested/.git/hooks/new-hook"),
@@ -4039,6 +4054,7 @@ mod tests {
             "outputs",
             "run",
             "bin",
+            "plugins",
             "meta.json",
             "meta.json.tmp",
             "events.jsonl",
