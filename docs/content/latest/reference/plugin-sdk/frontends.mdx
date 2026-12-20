@@ -173,6 +173,12 @@ pub trait SessionHandle: Send + Sync {
     fn id(&self) -> SessionId;
     fn depth(&self) -> u8;
     fn model(&self) -> String;
+    fn dir(&self) -> Option<PathBuf> {
+        None
+    }
+    fn plugin_dir(&self, plugin: &str) -> Option<PathBuf> {
+        self.dir().map(|dir| dir.join(PLUGIN_STATE_DIR).join(plugin))
+    }
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
     async fn ask(&self, task: &str) -> Result<String>;
     async fn send(&self, input: &str) -> Result<TurnId>;
@@ -232,6 +238,16 @@ pub trait SessionHandle: Send + Sync {
     }
 }
 ```
+
+`dir` is the session's own directory in the store, which holds its log and the
+host's files, and `plugin_dir(plugin)` is `<dir>/plugins/<plugin>`
+(`PLUGIN_STATE_DIR` is `"plugins"`): where `plugin` keeps this session's state, the
+same path `SessionCtx::plugin_dir()` gives a [hook](/reference/plugin-sdk/hooks/).
+Neither creates anything, so a plugin makes the directory, mode `0700`, before it
+writes. A handle that cannot say, such as a test stub, answers `None`, and a child's
+handle names the child's own directory, never its parent's. The `macos` executor
+write-denies `plugins/`, so a command the model runs cannot change what a plugin
+kept there, and a fork does not copy it.
 
 `ask` sends one turn and returns the reply text; `send` starts a turn and
 returns its `TurnId`. `steer` delivers input to the turn that is running instead

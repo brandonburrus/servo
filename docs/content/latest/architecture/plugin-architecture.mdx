@@ -44,6 +44,9 @@ a plugin can depend on the contract without pulling in the host.
   <Block title="servo-agent-plugin-budgeting" mono>
     Session budgets: turns, requests, tokens, and cost limits that stop a session, and the usage report.
   </Block>
+  <Block title="servo-agent-plugin-checkpoints" mono>
+    Checkpoints: a restore point for each change a session makes to your git checkout, and `/undo`.
+  </Block>
   <Block title="servo-agent-fixture-plugin" mono>
     Test-only plugin installed by the E2E `servo-fixture` binary.
   </Block>
@@ -55,9 +58,9 @@ a plugin can depend on the contract without pulling in the host.
   </Block>
 </Blocks>
 
-Only fourteen crates set `publish = true`: `servo-agent-sdk` (MIT), `servo-agent-core`,
+Only fifteen crates set `publish = true`: `servo-agent-sdk` (MIT), `servo-agent-core`,
 `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`,
-`servo-agent-plugin-context`, `servo-agent-plugin-compaction`, `servo-agent-plugin-context-files`, `servo-agent-plugin-skills`, `servo-agent-plugin-mcp`, `servo-agent-plugin-worktree`, `servo-agent-plugin-budgeting`, `servo-agent-plugin-btw`, and `servo-agent` (FSL-1.1-MIT).
+`servo-agent-plugin-context`, `servo-agent-plugin-compaction`, `servo-agent-plugin-context-files`, `servo-agent-plugin-skills`, `servo-agent-plugin-mcp`, `servo-agent-plugin-worktree`, `servo-agent-plugin-budgeting`, `servo-agent-plugin-btw`, `servo-agent-plugin-checkpoints`, and `servo-agent` (FSL-1.1-MIT).
 The fixture plugin, testkit, and E2E crates stay `publish = false`.
 
 ## Directions of dependency
@@ -85,7 +88,7 @@ Two compile checks hold the separation:
 ## How plugins load
 
 Plugins are compiled into the binary, and the composition root lists them in
-load order: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `tui` when its feature is on, `sandbox`, `context_files`, `skills`, `mcp`, then `budgeting`. Registration
+load order: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `tui` when its feature is on, `sandbox`, `context_files`, `skills`, `mcp`, then `budgeting`. Registration
 happens in that order. An error registering one plugin stops startup naming that
 plugin and its settings key. `Manifest::priority` orders contributions among
 themselves within their kind, for example prompt blocks with equal `order()` or

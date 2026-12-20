@@ -1788,11 +1788,14 @@ fn help_lists_the_commands_this_build_has() {
     surface.type_at("/help\r");
     // The listing draws whole, already scrolled to its last rows: the plugin
     // commands at the end, past the built-ins (`/help` included) near the top.
-    surface.wait_for("/worktree [new");
     surface.wait_for("/fixture-thing");
+    // With every plugin's commands listed, the first of theirs has scrolled off
+    // the top, so page up to it.
+    surface.type_at("\x1b[5~");
+    surface.wait_for("/worktree [new");
     // The alias suffix is the table's second column, on a built-in's row
-    // (`/quit`, `/effort`) that scrolled off the top; page up to read it.
-    surface.type_at("\x1b[5~\x1b[5~");
+    // (`/quit`, `/effort`) further up still.
+    surface.type_at("\x1b[5~");
     surface.wait_for("alias:");
     assert_eq!(mock.received(), 0, "help is answered by the surface");
 
@@ -1822,8 +1825,12 @@ fn a_switched_surface_still_completes() {
 
     surface.type_at("/new\r");
     surface.wait_for(SETTLED);
-    // The first Enter finishes the name, the second runs it.
+    // The first Enter finishes the name, the second runs it. The listing draws
+    // scrolled to its last rows, so wait for one of those, then page up to the
+    // alias column of a built-in's row.
     surface.type_at("/he\r\r");
+    surface.wait_for("/mcp [ls");
+    surface.type_at("\x1b[5~\x1b[5~");
     surface.wait_for("alias:");
 
     surface.type_at("\u{3}");
@@ -4266,6 +4273,192 @@ fn a_session_with_the_btw_plugin_disabled_has_no_side_questions() {
     surface.type_at("/btw is it flaky\r");
     surface.wait_for("there is no `/btw`");
     assert_eq!(mock.received(), 1, "nothing was asked of the model");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A turn that edits one file and makes another is taken back with `/undo`: the
+/// files are as they were before it, the surface names what moved, the model is
+/// told at its next message, and the checkout's own git history is untouched.
+#[test]
+fn undo_restores_the_files_a_turn_changed_and_names_what_it_restored() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let base = scratch.path().canonicalize().expect("a canonical scratch");
+    let home = base.join("home");
+    let repo = base.join("proj");
+    for directory in [&home.join(".servo"), &repo] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    git_in(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    std::fs::write(repo.join("README"), "hello\n").expect("a file");
+    git_in(&repo, &["add", "README"]);
+    git_in(&repo, &["commit", "--quiet", "-m", "first"]);
+    let refs_before = git_in(&repo, &["for-each-ref"]);
+
+    let mock = Mock::start(vec![
+        running("printf 'changed\\n' > README && printf 'made\\n' > new.txt"),
+        saying("the readme is edited"),
+        // After the undo, the model's next message carries what moved.
+        asserting("noted", body("the person ran /undo", None)),
+    ]);
+    let mut surface = Surface::start_in(&repo, &home, &[], &mock);
+    surface.wait_for("Trust this project");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "edit the readme", "the readme is edited");
+    assert_eq!(
+        std::fs::read_to_string(repo.join("README")).expect("read"),
+        "changed\n"
+    );
+    assert!(repo.join("new.txt").is_file());
+
+    // The picker offers the call that made the change; Enter takes the newest.
+    surface.type_at("/undo\r");
+    surface.wait_for("Wait for the build");
+    surface.type_at("\r");
+    surface.wait_for("Restored");
+    surface.wait_for("new.txt");
+    surface.wait_for(SETTLED);
+    assert_eq!(
+        std::fs::read_to_string(repo.join("README")).expect("read"),
+        "hello\n",
+        "the edited file is as it was"
+    );
+    assert!(!repo.join("new.txt").exists(), "the made file is gone");
+
+    // The model is told, and only once: the mock checks the request it receives.
+    turn(&mut surface, "carry on", "noted");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+
+    // Taking the checkpoint and the restore left the checkout's git alone.
+    assert_eq!(git_in(&repo, &["status", "--porcelain"]), "");
+    assert_eq!(git_in(&repo, &["for-each-ref"]), refs_before);
+    assert_eq!(git_in(&repo, &["rev-list", "--count", "HEAD"]).trim(), "1");
+    let sessions = home.join(".servo/sessions");
+    let kept = std::fs::read_dir(&sessions)
+        .expect("the session store")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .path()
+                .join("plugins/checkpoints/repo")
+        })
+        .filter(|path| path.is_dir())
+        .count();
+    assert_eq!(kept, 1, "the session kept its shadow repository");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A reply that asks for one command, saying what it is for.
+fn running_for(command: &str, description: &str) -> Reply {
+    let mut reply = running(command);
+    reply.tool_calls[0].arguments["description"] = serde_json::json!(description);
+    reply
+}
+
+/// A longer journey: two turns of changes with a hand edit between them, an ignored
+/// file the model writes to, and three undos. The picker is read newest first, an
+/// undo reaches back past the person's own edit and brings it back with the next
+/// one, and an ignored file is never touched.
+#[test]
+fn undo_reaches_back_past_a_hand_edit_leaves_ignored_files_alone_and_can_be_undone() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let base = scratch.path().canonicalize().expect("a canonical scratch");
+    let home = base.join("home");
+    let repo = base.join("proj");
+    for directory in [&home.join(".servo"), &repo] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    git_in(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    std::fs::write(repo.join("README"), "hello\n").expect("a file");
+    std::fs::write(repo.join(".gitignore"), "build.log\n").expect("an ignore file");
+    git_in(&repo, &["add", "README", ".gitignore"]);
+    git_in(&repo, &["commit", "--quiet", "-m", "first"]);
+    std::fs::write(repo.join("build.log"), "kept\n").expect("an ignored file");
+    // Skipped by configuration, not by git: the checkout does not ignore it.
+    std::fs::write(
+        home.join(".servo/config.json"),
+        r#"{ "checkpoints": { "exclude": ["*.dat"] } }"#,
+    )
+    .expect("a user config");
+
+    let mock = Mock::start(vec![
+        running_for(
+            "printf 'changed\\n' > README && echo noise >> build.log && echo blob > cache.dat",
+            "Edit the readme",
+        ),
+        saying("first done"),
+        running_for("printf 'second\\n' > other.txt", "Make another file"),
+        saying("second done"),
+    ]);
+    let mut surface = Surface::start_in(&repo, &home, &[], &mock);
+    surface.wait_for("Trust this project");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    turn(&mut surface, "edit the readme", "first done");
+    // The person edits a file while the surface is idle.
+    std::fs::write(repo.join("mine.txt"), "by hand\n").expect("a hand edit");
+    turn(&mut surface, "make another file", "second done");
+
+    // Newest first: the second call, then what the person did, then the first call.
+    surface.type_at("/undo\r");
+    surface.wait_for("Make another file");
+    surface.wait_for("Changes since the last checkpoint");
+    surface.wait_for("Edit the readme");
+    surface.type_at("\r");
+    surface.wait_for("Removed");
+    surface.wait_for(SETTLED);
+    assert!(!repo.join("other.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(repo.join("mine.txt")).expect("read"),
+        "by hand\n",
+        "the hand edit came before that call, so it stays"
+    );
+
+    // Reaching back past the hand edit takes it away too, and says so; the
+    // ignored file is not part of any of it.
+    surface.type_at("/undo\r");
+    surface.wait_for("/undo to before");
+    surface.type_at("\u{1b}[B\u{1b}[B\u{1b}[B\r");
+    // The first undo's report is still on the screen, so wait for words only this
+    // one's can hold.
+    surface.wait_for("Changed back");
+    surface.wait_for(SETTLED);
+    assert_eq!(
+        std::fs::read_to_string(repo.join("README")).expect("read"),
+        "hello\n"
+    );
+    assert!(!repo.join("mine.txt").exists(), "made after the first call");
+    assert_eq!(
+        std::fs::read_to_string(repo.join("build.log")).expect("read"),
+        "kept\nnoise\n",
+        "an ignored file is neither captured nor restored"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("cache.dat")).expect("read"),
+        "blob\n",
+        "an excluded file is neither captured nor restored"
+    );
+
+    // The newest row is that undo: taking it back puts the edits back.
+    surface.type_at("/undo\r");
+    surface.wait_for("/undo to before");
+    surface.type_at("\r");
+    surface.wait_for("Re-created");
+    surface.wait_for(SETTLED);
+    assert_eq!(
+        std::fs::read_to_string(repo.join("README")).expect("read"),
+        "changed\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("mine.txt")).expect("read"),
+        "by hand\n"
+    );
+    assert!(!repo.join("other.txt").exists());
+    assert_eq!(git_in(&repo, &["rev-list", "--count", "HEAD"]).trim(), "1");
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);

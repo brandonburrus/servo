@@ -86,6 +86,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
         servo_agent_plugin_context::plugin(),
         servo_agent_plugin_compaction::plugin(),
         servo_agent_plugin_worktree::plugin(),
+        servo_agent_plugin_checkpoints::plugin(),
         servo_agent_plugin_btw::plugin(),
     ];
     plugins.extend(tui());
@@ -663,6 +664,23 @@ mod tests {
             ids().contains(&servo_agent_plugin_worktree::ID),
             "{:?}",
             ids()
+        );
+    }
+
+    /// The checkpoints plugin is linked like the other shipped plugins, so `/undo`
+    /// exists and its settings are validated in every build, and it loads right
+    /// after the worktree plugin whose checkouts it snapshots.
+    #[test]
+    fn the_build_links_the_checkpoints_plugin_after_the_worktree_plugin() {
+        let ids = ids();
+        let worktree = ids
+            .iter()
+            .position(|id| *id == servo_agent_plugin_worktree::ID)
+            .expect("worktree is linked");
+        assert_eq!(
+            ids.get(worktree + 1),
+            Some(&servo_agent_plugin_checkpoints::ID),
+            "{ids:?}"
         );
     }
 

@@ -56,7 +56,7 @@ config file (`SERVO_CONFIG`, otherwise `<servo_home>/config.json`) is protected
 wherever it points. Paths are canonicalized through their longest existing
 prefix, so an absent protected path is still denied, then deduplicated. The
 current command's own session directory is allowed after the protected denies,
-except its host-owned state (`blobs`, `outputs`, `bin`, `run`, `meta.json`,
+except its host-owned state (`blobs`, `outputs`, `bin`, `run`, `plugins`, `meta.json`,
 `meta.json.tmp`, `events.jsonl`, `lock`, `dropped`, `dropped.tmp`, `reaped`, and
 `reaped.tmp`). The Servo home's `cache` (the models.dev prices a cost limit is
 computed from) stays readable but cannot be written, renamed, or replaced. Writes to Git metadata (`config`, `config.worktree`, `hooks`, and

@@ -33,6 +33,7 @@ tui = ["dep:servo-agent-tui"]
 servo-agent-core.workspace = true
 servo-agent-plugin-btw.workspace = true
 servo-agent-plugin-budgeting.workspace = true
+servo-agent-plugin-checkpoints.workspace = true
 servo-agent-plugin-compaction.workspace = true
 servo-agent-plugin-context.workspace = true
 servo-agent-plugin-context-files.workspace = true

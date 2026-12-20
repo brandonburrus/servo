@@ -1,0 +1,132 @@
+---
+title: Checkpoints
+description: "How Servo keeps a restore point for each change a session makes to your git checkout, so /undo can take it back without touching your git history."
+order: 26
+---
+
+A model that edits your files will sometimes edit them wrongly. Checkpoints are
+Servo's answer for a git checkout: as the session works, Servo keeps a restore
+point for each change it makes, and `/undo` puts the files back to how they were
+before the one you pick. You do not commit first, stash, or turn anything on.
+
+## What a checkpoint is
+
+A checkpoint is a pair of snapshots of your checkout: how it looked just before a
+change and how it looked just after. Servo takes them by looking at the files,
+because the model has one tool, `bash`, and a shell command can change anything.
+Nothing depends on which command ran or how it was written.
+
+One change is one checkpoint. A turn in which the model edits a file, runs a
+formatter, and adds a test leaves three, each labelled with what that `bash` call
+said it was for, so you can keep the first two and take back the third. A call that
+changes nothing leaves nothing.
+
+## When one is taken
+
+- **After each `bash` call** that changed your checkout.
+- **Before the first call of a turn**, for anything that changed since the last
+  checkpoint without a call of the model's: you edited a file in your editor, ran a
+  `!` command, a background job wrote something, or a call was interrupted halfway. These get a
+  checkpoint of their own, labelled `Changes since the last checkpoint`, so the model
+  is never blamed for your edit and an undo never throws it away unnoticed.
+- **When you run `/undo`**, so an undo can itself be undone.
+
+The first time Servo looks at a session it notes the checkout as it stands. That
+starting point is what the first change is measured from. You cannot restore to it
+on its own, because nothing came before it.
+
+## Your git history stays yours
+
+Checkpoints live in a git repository of their own, inside the session's directory
+(`<SERVO_HOME>/sessions/<id>/plugins/checkpoints/`), and it is the only repository
+Servo writes. It does not make a commit, a branch, a tag, or a stash in yours, does
+not touch your index or `HEAD`, and does not run your repository's hooks or read
+its configuration. Run `git status`, `git log`, and `git stash list` before and after
+a session: they read the same, except for the files the model changed.
+
+To avoid copying your whole repository, the checkpoint repository borrows the files
+yours already stores and keeps only what is new or changed. It reads your repository
+and never writes to it.
+
+The same rules decide which files count as yours: whatever git ignores, Servo
+ignores. A `.gitignore` entry, an entry in `.git/info/exclude`, and your global
+excludes file all apply. Ignored files, such as `node_modules`, build output, and
+`.env`, are never recorded and never touched by an undo. The other side of that is
+that an ignored file the model deleted is gone for good; `/undo` cannot bring it
+back.
+
+You can skip more than git does with `checkpoints.exclude`, a list of
+gitignore-style patterns: a large `data/` directory your repository tracks, or
+database files that should never be rolled back. A file that starts being ignored
+or excluded after a restore point recorded it is also left alone when you restore
+that point.
+
+<Callout type="note" label="Only inside a git checkout">
+Checkpoints need a git checkout to know what is ignored, what is a nested
+repository, and what counts as yours. In any other directory Servo says once that
+checkpoints are off and records nothing.
+</Callout>
+
+## Taking a change back
+
+`/undo` lists the restore points, newest first, and restores the files to just before
+the one you pick. It names what it did: the files it changed back, the files it
+re-created because the change had deleted them, and the files it removed because the
+change had created them. The next message you send tells the model what moved, so it
+reads a file again instead of trusting what it remembers. `/undo` restores files and
+leaves the conversation alone; to go back in the conversation, use `/fork`. See
+[`/undo`](/reference/slash-commands/undo/) for the list, the report, and the refusals.
+
+Picking a point also takes back every change after it, because the later changes
+were made on top of it. To keep an earlier change, pick a later point.
+
+## Limits
+
+- **History is capped.** Servo keeps the last 50 restore points by default.
+  `checkpoints.max_history` takes a number from 1 to 1000. Older ones are dropped,
+  and the space they alone used is reclaimed when the session ends.
+- **The cap counts changes, not bytes.** One very large file that is not ignored stays
+  on disk until the checkpoint holding it is dropped and the session ends.
+- **The first look costs time.** Servo reads every file your checkout does not ignore
+  once, when the session first needs a checkpoint. In a very large checkout that can
+  take a while, and the plugin's hooks have 30 seconds unless you raise
+  `checkpoints.hook_timeout_s`.
+- **A fork starts fresh.** Checkpoints belong to the session they were made in, so a
+  fork has none of its source's. A resumed session keeps its own.
+- **Child sessions add none of their own.** A child a plugin starts takes no
+  checkpoints; the parent's call that ran it is recorded, and holds what the child
+  changed.
+- **The sandbox protects them.** Under the `macos` executor, commands the model runs
+  cannot write to the checkpoint repository. With `sandbox.mode: "none"` nothing
+  stands between the model's commands and the files.
+- **An undo is not in the log.** It is recorded in the checkpoint repository and in the
+  next message to the model, not as an event in the session log.
+
+## Turning it off or changing what is kept
+
+```jsonc title="~/.servo/config.json"
+{
+  "checkpoints": { "max_history": 100, "exclude": ["data/", "*.sqlite"] }
+}
+```
+
+```jsonc title="~/.servo/config.json"
+{
+  "checkpoints": { "disabled": true }
+}
+```
+
+With `disabled: true` nothing is recorded and `/undo` is an unknown command. Run
+`servo plugin disable checkpoints` for the same effect from the shell.
+
+## Where to go next
+
+- [Checkpoints plugin reference](/reference/built-in-plugins/checkpoints/) covers every
+  setting and what the plugin never touches.
+- [`/undo` reference](/reference/slash-commands/undo/) covers the list, the report, and
+  the refusals.
+- [Sessions](/docs/concepts/sessions/) explains the session directory the restore
+  points live in.
+- [Worktrees](/docs/concepts/worktrees/) gives a session a checkout of its own, which
+  keeps two sessions' changes apart.
+- [Sandboxing](/docs/concepts/sandboxing/) explains what the model's commands may write.

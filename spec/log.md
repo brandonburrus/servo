@@ -2,6 +2,36 @@
 
 ## 2026-12-20
 
+- Implemented checkpoints and undo (`F52`: `S139`, `S140`, `S141`, and the new
+  `S475` and `S476`, [ADR-0033](adr/0033-checkpoints-plugin.md)): the
+  `servo-agent-plugin-checkpoints` crate (plugin id `checkpoints`, renamed from the
+  spec's earlier `checkpoint`) snapshots the session's git checkout into a shadow
+  repository the session owns, after each `bash` call and, on a turn's first call,
+  for changes made between calls, and registers `/undo`. `/undo` lists the restore
+  points newest first, restores the chosen one's before-state, names what it
+  changed back, re-created, and removed, records itself as a restore point so it can
+  be undone, and puts a short note in the next user message so the model's view
+  matches the disk. It runs only inside a git checkout, never writes the checkout's
+  refs, index, or config, and never captures or touches ignored files. The new
+  `checkpoints.max_history` setting (1 to 1000, default 50) bounds the restore
+  points, and a dropped point's content is pruned when the session ends.
+  `checkpoints.exclude` skips gitignore-style patterns on top of the checkout's own
+  ignores, and an undo never writes a file that `info/exclude`, the global ignore
+  file, or a pattern skips now, even where an older restore point holds it. Plugins now
+  get a per-session state directory, `<session>/plugins/<plugin id>/`
+  (`PLUGIN_STATE_DIR`, `SessionHandle::dir` and `plugin_dir`,
+  `SessionCtx::plugin_dir`; breaking for core, which builds `SessionSettings` with a
+  new `session_dir`), the `macos` executor write-protects it
+  (amending [ADR-0015](adr/0015-macos-containment-policy-and-egress.md)), and a fork
+  does not copy it. The crate is the fifteenth published one (amending
+  [ADR-0013](adr/0013-publish-the-secrets-plugin.md)), and `S476` stays open until
+  the next release publishes it. Corrected
+  [ADR-0028](adr/0028-worktree-plugin.md), which called the worktree crate the ninth
+  published crate published after `servo-agent-plugin-compaction`: it is the twelfth,
+  after `servo-agent-plugin-mcp`, and the architecture crate table now lists the
+  publish order the script uses. The M6 checkpoint-undo gate is met. Updated the
+  roadmap, requirements, plugin system, extensions, executors, sessions, config,
+  surfaces, and quality specs, the architecture, the ADR index, and the docs.
 - Recorded the owner's decisions on the review's open drift in
   [the code review](CODE_REVIEW.md). None is implemented yet.
 

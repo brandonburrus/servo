@@ -38,7 +38,7 @@ refactor, and needs an ADR in `spec/adr/`.
   `scripts/okf/LICENSE`), which stay unmodified. Plugins may depend only on the
   SDK (`task deps:rule` enforces this).
 - **Names are prefixed `servo-agent`.** `servo` is Mozilla's on crates.io, so the
-  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The fourteen
+  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The fifteen
   crates named in `spec/adr/0013-publish-the-secrets-plugin.md`,
   `spec/adr/0016-publish-the-sandbox-plugin.md`,
   `spec/adr/0020-publish-the-context-and-compaction-plugins.md`,
@@ -46,8 +46,9 @@ refactor, and needs an ADR in `spec/adr/`.
   `spec/adr/0024-publish-the-skills-plugin.md`,
   `spec/adr/0026-publish-the-mcp-plugin.md`,
   `spec/adr/0028-worktree-plugin.md`,
-  `spec/adr/0029-publish-the-budgeting-plugin.md`, and
-  `spec/adr/0032-btw-plugin-and-ephemeral-forks.md` set `publish = true`;
+  `spec/adr/0029-publish-the-budgeting-plugin.md`,
+  `spec/adr/0032-btw-plugin-and-ephemeral-forks.md`, and
+  `spec/adr/0033-checkpoints-plugin.md` set `publish = true`;
   everything else, including the test-only crates, stays `publish = false`.
 - **Releases use the `release` skill.** Cut every release with `/release`
   (`.claude/skills/release/SKILL.md`); never publish crates, push a release tag,
@@ -77,6 +78,7 @@ refactor, and needs an ADR in `spec/adr/`.
 | `plugins/compaction/` | `servo-agent-plugin-compaction` | `/compact`, the `compaction` policy, optional automatic compaction |
 | `plugins/context/` | `servo-agent-plugin-context` | `context` command, `core.edits` policy registration, usage and meter hooks |
 | `plugins/worktree/` | `servo-agent-plugin-worktree` | Git checkout detection, worktree creation and removal, `/worktree`, `/branch` |
+| `plugins/checkpoints/` | `servo-agent-plugin-checkpoints` | Snapshots the session's checkout into a session-owned shadow repository after each tool call; `/undo` |
 | `plugins/jobs/` | `servo-agent-plugin-jobs` | Placeholder for the planned background job commands (`F33`) |
 | `plugins/mcp/` | `servo-agent-plugin-mcp` | MCP client: `mcp-<server>` commands and the `/mcp` slash command |
 | `plugins/sandbox/` | `servo-agent-plugin-sandbox` | Host-process sandbox executors (macOS containment) |
@@ -147,6 +149,12 @@ gitignored.
   be hidden from agent help and refused for agent bash-tool calls (`SERVO_BASH`).
   Sensitive command output must be redacted before the model sees it.
   `SERVO_BASH` is an implicit guardrail, not the security boundary.
+- **Plugin session state.** A plugin keeps per-session files under
+  `SessionCtx::plugin_dir()` or `SessionHandle::plugin_dir(id)`
+  (`<session>/plugins/<id>/`), never at the session directory's top level. The
+  host creates nothing there, a fork does not copy it, and the `macos` executor
+  write-denies `plugins/` so a plugin can trust what it finds
+  ([ADR-0033](spec/adr/0033-checkpoints-plugin.md)).
 - **Command spellings.** A new CLI verb is declared first in `cli/src/verbs.rs`
   (name, aliases, help page); the parser and `servo help` resolve through that table.
   A verb that lists carries `ls` and `list`, one that removes a stored item carries

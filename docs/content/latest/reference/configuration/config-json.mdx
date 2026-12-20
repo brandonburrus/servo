@@ -67,7 +67,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
-`headless`, `secrets`, `context`, `compaction`, `worktree`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, and `budgeting`.
+`headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, and `budgeting`.
 
 ## `model`
 
@@ -615,6 +615,27 @@ Any other key is an error. With `worktree.disabled: true`, `servo run --worktree
 is refused naming the plugin and `worktree.auto` has no effect. A project
 `.servo.json` may set the entry only when the project root is trusted.
 
+### `checkpoints`
+
+The [checkpoints plugin](/reference/built-in-plugins/checkpoints/)'s entry: how many
+restore points `/undo` keeps and which files it skips.
+
+```jsonc
+{
+  "checkpoints": { "max_history": 100, "exclude": ["data/", "*.sqlite"] }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `max_history` | integer | `50` | The restore points kept for a session, from 1 to 1000. Past the cap the oldest are dropped, and the space only they used is reclaimed when the session ends. A value out of range, or one that is not a whole number, is an error naming `checkpoints.max_history`. |
+| `exclude` | array of strings | `[]` | Gitignore-style patterns, relative to the checkout, that a checkpoint skips on top of what git ignores, including tracked files. Each is one non-empty line not starting with `!` or `#`; anything else is an error naming `checkpoints.exclude`. A `!` rule in a `.gitignore` still wins. |
+
+Any other key is an error. The host-owned `checkpoints.hook_timeout_s` applies; the
+plugin's hooks have 30 seconds unless you set it. With `checkpoints.disabled: true`,
+`/undo` is an unknown command and nothing is recorded. A project `.servo.json` may
+set the entry only when the project root is trusted.
+
 ## `budgeting`
 
 Settings of the [`budgeting`](/reference/built-in-plugins/budgeting/) plugin. Every key
@@ -736,7 +757,7 @@ left out below except where shown for the host-owned keys they still accept.
     }
   },
 
-  // `compaction`, `context_files`, `mcp`, and `worktree` are the default-build
+  // `checkpoints`, `compaction`, `context_files`, `mcp`, and `worktree` are the default-build
   // plugins with settings of their own; see their own sections above. `skills`
   // also ships by default, but its `global_dirs`/`project_dirs` defaults are
   // computed from the environment (home directory, `SERVO_HOME`) rather than a
@@ -766,6 +787,10 @@ left out below except where shown for the host-owned keys they still accept.
     "root": "<SERVO_HOME>/worktrees",
     "auto": false,
     "default_prefix": "agents"
+  },
+  "checkpoints": {
+    "max_history": 50,
+    "exclude": []
   }
 }
 ```

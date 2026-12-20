@@ -10,7 +10,9 @@ finished. Pass a number to end it on that turn instead, counting from 1 in the
 order the turns ran: `/fork 2` keeps the first two turns.
 
 The copy keeps what changed after that turn and before the next message, such as
-a model or effort switch or a compaction, and leaves out the turns after it. The
+a model or effort switch or a compaction, and leaves out the turns after it. It
+starts with none of the source's [`/undo`](/reference/slash-commands/undo/) restore
+points, because those belong to the session they were made in. The
 session you forked is not changed. The line `/fork` prints names both sessions,
 and `/resume` with the original id switches back:
 
