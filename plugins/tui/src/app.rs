@@ -1038,7 +1038,7 @@ impl App {
             cwd: cwd(),
             branch: branch(),
             checkout: std::env::current_dir().ok(),
-            palette: Palette::detect(),
+            palette: Palette::default(),
             usage: None,
             status: Status::Idle,
             scroll: 0,
@@ -1370,6 +1370,17 @@ impl App {
             (true, true) => Status::Idle,
             (true, false) => Status::Thinking,
         };
+    }
+
+    /// Draw in `theme` from now on.
+    ///
+    /// Every block's lines were built with the old palette's styles, so all of
+    /// them are built again, and the frozen rows a reader scrolled back to are
+    /// dropped with them, since they are lines in the old styles too.
+    pub(crate) fn set_theme(&mut self, theme: servo_agent_sdk::palette::Theme) {
+        self.palette = Palette::for_terminal(theme);
+        self.mark(0);
+        self.refresh_frozen();
     }
 
     /// Say that the transcript changed from `from` on.
@@ -4286,6 +4297,62 @@ mod tests {
             app.reply.is_none(),
             "the next reply gets a block of its own"
         );
+        assert_eq!(app.dirty, 0, "every block is drawn again");
+    }
+
+    /// The rows a reader scrolled back to are frozen as they were drawn, so a new
+    /// theme drops them to be drawn again, without moving the reader or losing the
+    /// count of what arrived behind them.
+    #[test]
+    fn a_new_theme_redraws_the_frozen_rows_without_moving_the_reader() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut app = App::new(String::new(), History::at(None));
+        for at in 0..12 {
+            app.blocks.push(Block::User {
+                text: format!("line {at}"),
+                ran: true,
+                files: Vec::new(),
+                attachments: Vec::new(),
+            });
+        }
+        let mut terminal = Terminal::new(TestBackend::new(40, 12)).expect("terminal");
+        let mut draw = |app: &mut App| {
+            let mut settled = crate::view::Settled::default();
+            terminal
+                .draw(|frame| {
+                    settled = crate::view::draw(frame, &crate::view::View::from(&*app));
+                })
+                .expect("draw");
+            app.settle(settled);
+        };
+        draw(&mut app);
+        app.follow = false;
+        app.scroll = app.scroll.saturating_sub(3);
+        draw(&mut app);
+        assert!(app.frozen.is_some(), "scrolling back freezes the rows");
+        let (scroll, unseen) = (app.scroll, app.unseen);
+
+        app.set_theme(
+            servo_agent_sdk::palette::Theme::builtin("light-high-contrast").expect("a built-in"),
+        );
+        assert!(app.frozen.is_none(), "the old styles are not drawn again");
+        assert_eq!(app.frozen_high, 0);
+        assert_eq!((app.scroll, app.unseen), (scroll, unseen));
+    }
+
+    /// Every block's lines were built in the old palette's styles, so a new theme
+    /// builds all of them again, and the surface draws in the new one from then on.
+    #[test]
+    fn a_new_theme_redraws_every_block_in_it() {
+        let mut app = App::new(String::new(), History::at(None));
+        assert_eq!(app.palette.theme().name(), "dark");
+        app.dirty = app.blocks.len();
+        app.set_theme(
+            servo_agent_sdk::palette::Theme::builtin("light-high-contrast").expect("a built-in"),
+        );
+        assert_eq!(app.palette.theme().name(), "light-high-contrast");
         assert_eq!(app.dirty, 0, "every block is drawn again");
     }
 

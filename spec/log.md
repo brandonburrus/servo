@@ -3,7 +3,7 @@
 ## 2026-12-20
 
 - Implemented checkpoints and undo (`F52`: `S139`, `S140`, `S141`, and the new
-  `S475` and `S476`, [ADR-0033](adr/0033-checkpoints-plugin.md)): the
+  `S475` and `S476`, [ADR-0034](adr/0034-checkpoints-plugin.md)): the
   `servo-agent-plugin-checkpoints` crate (plugin id `checkpoints`, renamed from the
   spec's earlier `checkpoint`) snapshots the session's git checkout into a shadow
   repository the session owns, after each `bash` call and, on a turn's first call,
@@ -100,6 +100,39 @@
   `/usage` (`S74`, `S330`) stay planned.
 
 ## 2026-12-18
+
+- Delivered `F27`, themes (`S75`, `S353`, `S76`, [ADR-0033](adr/0033-themes.md)).
+  Servo's colours are selectable: five built-in themes (`dark`, the default;
+  `light`, what `SERVO_THEME=light` selected; `dark-high-contrast` and
+  `light-high-contrast`, holding 7:1 for text; and `ansi`, which asks the
+  terminal for its own 16 colours everywhere and never paints a page), a user-only
+  top-level `theme` key whose environment layer is `SERVO_THEME` (any theme name, so
+  `SERVO_THEME=light` keeps working) and which `-c theme=...` overrides, a TUI
+  `/theme [name]` that applies live and persists the key (with no name, a picker
+  that previews each theme as the cursor moves and puts the original back on Esc),
+  and user theme files at `$SERVO_HOME/themes/<name>.json` that extend a built-in
+  and override any role tone, code-group tone, or the page. A user theme is not
+  contrast-checked; the built-ins hold their floors in tests. Selection applies on
+  `restart`, and an unknown or unloadable name is a configuration error with a hint
+  listing the available names.
+  The page is now a thirteenth role (`Role::Page`) that a theme may paint, which
+  amends the Two Fill Rule: the turn band and the selected row are the two fills
+  over the page, and the page is the theme's and optional. It is painted only on a
+  24-bit terminal with colour on. Fenced code takes its fourteen group tones from the
+  active theme, and on a terminal without 24-bit colour code groups now fall back to
+  fixed 16-colour slots where exact tones were written before. `servo run` colours
+  its stream from the active theme, with no page. Breaking SDK change:
+  `Palette::detect` and `Palette::paper` are replaced by `Palette::for_terminal(theme)`
+  and the `Theme` type, the palette no longer reads `SERVO_THEME`, `FrontendStart`
+  gains `theme`, `FrontendServices` gains `theme`, `set_theme` and `pick_previewing`, and
+  `SessionManager` gains `themes` and `theme` (all with defaults). Rewrote the
+  DESIGN colour section and added its Themes subsection with the computed contrast,
+  documented the key, the file format, and the environment layer in the config spec,
+  `/theme` in the surfaces spec, the new contract methods in the plugin system spec,
+  and added the Themes reference page and the `/theme` page to the docs. Corrected
+  the DESIGN prose-on-band contrast (12.70, not 12.52) and the `FrontendStart`
+  listing in the plugin system spec, which named a `warnings` field the SDK does
+  not have.
 
 - Delivered the `/keybinds` screen (`F93`/`S412`), the other way to write
   `keybinds.json`. `/keybinds [filter]` opens a screen between the title and the status

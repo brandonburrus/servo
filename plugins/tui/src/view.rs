@@ -41,7 +41,7 @@ use servo_agent_sdk::StartupQuestion;
 use servo_agent_sdk::SubmitWhileRunning;
 use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::Usage;
-use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
 
 use crate::markdown;
 
@@ -311,6 +311,12 @@ impl Snapshot {
 
 pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let area = frame.area();
+    // The page goes down first, so everything after it draws over the theme's
+    // background instead of the terminal's. A theme with no page, a terminal
+    // with 16 colours and `NO_COLOR` all style it as nothing.
+    frame
+        .buffer_mut()
+        .set_style(area, view.palette.page_style());
     let worded = send(view).word.is_some();
     let asking = view.startup.is_some();
     // The completion list takes its rows before the field asks for any: it stands
@@ -1214,6 +1220,9 @@ struct Ink {
     warn: Style,
     /// Whether the frame has no colour, which a command's own colours answer to.
     plain: bool,
+    /// The page painted under the frame, which a command's own colours also
+    /// answer to.
+    page: Option<Rgb>,
 }
 
 impl Ink {
@@ -1229,6 +1238,10 @@ impl Ink {
             alert: palette.style(Role::Alert),
             warn: palette.style(Role::Warn),
             plain: palette.plain(),
+            page: match palette.paint(Role::Page) {
+                Paint::Background(Tone::Rgb(r, g, b)) => Some((r, g, b)),
+                _ => None,
+            },
         }
     }
 }
@@ -2995,7 +3008,7 @@ fn tool_lines(
     };
     // An expanded command is meant to be read in full: the transcript's own
     // viewport is what keeps it on screen, so nothing is dropped here.
-    let mut painter = ansi::Painter::new(output_ink, ink.plain);
+    let mut painter = ansi::Painter::new(output_ink, ink.plain).on_page(ink.page);
     if tool.expanded {
         let lines: Vec<&str> = tool.output.lines().collect();
         for line in lines {
@@ -3455,7 +3468,7 @@ mod tests {
 
     fn palette() -> &'static Palette {
         static ONCE: std::sync::OnceLock<Palette> = std::sync::OnceLock::new();
-        ONCE.get_or_init(|| Palette::new(true, false, false))
+        ONCE.get_or_init(|| Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false))
     }
 
     /// What the surface draws, as lines, without a terminal.
@@ -3474,6 +3487,29 @@ mod tests {
     impl Probe {
         fn row(&self, y: usize) -> &str {
             self.symbols.get(y).map(String::as_str).unwrap_or_default()
+        }
+
+        /// The cell `wanted` starts on, by the first row that says it.
+        fn find(&self, wanted: &str) -> (usize, usize) {
+            self.symbols
+                .iter()
+                .enumerate()
+                .find_map(|(y, row)| row.find(wanted).map(|at| (row[..at].chars().count(), y)))
+                .unwrap_or_else(|| {
+                    panic!(
+                        "`{wanted}` is not on the screen:\n{}",
+                        self.symbols.join("\n")
+                    )
+                })
+        }
+
+        /// The background a cell is given, which is the terminal's own (`Reset`)
+        /// unless something painted it.
+        fn ground(&self, x: usize, y: usize) -> Color {
+            self.styles
+                .get(y * self.width + x)
+                .and_then(|style| style.bg)
+                .unwrap_or(Color::Reset)
         }
 
         /// Only the hue: the frame's reset background is not the assertion.
@@ -5536,6 +5572,132 @@ mod tests {
         .collect()
     }
 
+    /// A view drawn in `theme` on a terminal with 24-bit colour.
+    fn themed<'a>(blocks: &'a [Block], status: &'a Status, palette: &'a Palette) -> View<'a> {
+        View {
+            palette,
+            ..queued_view(blocks, status, &[])
+        }
+    }
+
+    /// The page the theme names is behind every cell, the blank rows between
+    /// blocks and the margins included: a surface that painted only its words would
+    /// leave the terminal's own background showing through all of them.
+    #[test]
+    fn a_theme_that_paints_a_page_fills_every_cell_with_it() {
+        let blocks = vec![turn("hello"), Block::Tool(finished("ok\n"))];
+        let status = Status::Idle;
+        for (name, page) in [
+            ("dark", Color::Rgb(0x20, 0x1d, 0x26)),
+            ("light", Color::Rgb(0xfd, 0xf6, 0xe3)),
+            ("dark-high-contrast", Color::Rgb(0, 0, 0)),
+            ("light-high-contrast", Color::Rgb(0xff, 0xff, 0xff)),
+        ] {
+            let palette = Palette::new(
+                servo_agent_sdk::palette::Theme::builtin(name).expect("a built-in"),
+                true,
+                false,
+            );
+            let view = themed(&blocks, &status, &palette);
+            let probe = probe_at(&view, 40, 14);
+            let unpainted: Vec<(usize, usize)> = (0..14)
+                .flat_map(|y| (0..40).map(move |x| (x, y)))
+                .filter(|(x, y)| probe.ground(*x, *y) == Color::Reset)
+                .collect();
+            assert!(
+                unpainted.is_empty(),
+                "{name}: {unpainted:?} show the terminal"
+            );
+            assert_eq!(probe.ground(39, 13), page, "{name}: the corner is the page");
+        }
+    }
+
+    /// Text that names no colour of its own takes the theme's prose ink with the
+    /// page: the terminal's ink was chosen for the terminal's background, and on a
+    /// dark terminal it would be white on a white page.
+    #[test]
+    fn unstyled_text_takes_the_themes_ink_where_the_page_is_painted() {
+        let blocks = vec![
+            turn("hello there"),
+            Block::Reply {
+                reasoning: String::new(),
+                text: "the answer".to_owned(),
+                running: false,
+                thought: None,
+                thinking: false,
+            },
+        ];
+        let status = Status::Idle;
+        let theme =
+            servo_agent_sdk::palette::Theme::builtin("light-high-contrast").expect("a built-in");
+        let painted = Palette::new(theme.clone(), true, false);
+        let view = themed(&blocks, &status, &painted);
+        let probe = probe_at(&view, 60, 16);
+        for wanted in ["hello", "answer", "run the tests"] {
+            let (x, y) = probe.find(wanted);
+            assert_eq!(probe.hue(x, y), Color::Rgb(0, 0, 0), "{wanted} is in black");
+        }
+
+        let terminals = Palette::new(theme, false, false);
+        let view = themed(&blocks, &status, &terminals);
+        let probe = probe_at(&view, 60, 16);
+        let blank = (0..16)
+            .find(|y| probe.row(*y).trim().is_empty())
+            .expect("a blank row between blocks");
+        assert_eq!(
+            probe.hue(0, blank),
+            Color::Reset,
+            "with no page the terminal keeps its own ink"
+        );
+    }
+
+    /// Nothing is painted where there is no page to paint: a theme that never
+    /// paints one, a terminal with sixteen colours, and no colour at all.
+    #[test]
+    fn no_page_is_painted_where_there_is_none_to_paint() {
+        let blocks = vec![turn("hello")];
+        let status = Status::Idle;
+        let theme =
+            |name: &str| servo_agent_sdk::palette::Theme::builtin(name).expect("a built-in");
+        for (what, palette) in [
+            ("the ansi theme", Palette::new(theme("ansi"), true, false)),
+            ("sixteen colours", Palette::new(theme("dark"), false, false)),
+            ("no colour", Palette::new(theme("dark"), true, true)),
+        ] {
+            let view = themed(&blocks, &status, &palette);
+            let probe = probe_at(&view, 40, 14);
+            // A turn's band is the one fill the exact palettes still carry.
+            for y in 0..14 {
+                for x in 0..40 {
+                    let ground = probe.ground(x, y);
+                    assert!(
+                        ground == Color::Reset || ground == Color::Rgb(0x26, 0x22, 0x2d),
+                        "{what}: ({x}, {y}) is {ground:?}"
+                    );
+                }
+            }
+            assert_eq!(probe.ground(39, 13), Color::Reset, "{what}");
+        }
+    }
+
+    /// The box over the transcript clears what is behind it, and clearing puts the
+    /// terminal's background back: the page is laid down again under it, or the box
+    /// would be a hole in the theme.
+    #[test]
+    fn a_picker_over_a_painted_page_leaves_no_hole_in_it() {
+        let rows = sessions();
+        let open = Picker::new("Resume which session?", rows, 12);
+        let blocks = vec![turn("/resume")];
+        let status = Status::Idle;
+        let view = picking(&blocks, &status, &open);
+        let probe = probe_at(&view, 80, 24);
+        let holes: Vec<(usize, usize)> = (0..24)
+            .flat_map(|y| (0..80).map(move |x| (x, y)))
+            .filter(|(x, y)| probe.ground(*x, *y) == Color::Reset)
+            .collect();
+        assert!(holes.is_empty(), "{holes:?} show the terminal");
+    }
+
     /// A view with a command's box open over it.
     fn picking<'a>(blocks: &'a [Block], status: &'a Status, open: &'a Picker) -> View<'a> {
         View {
@@ -5671,6 +5833,27 @@ mod tests {
             text.push_str(&format!("- step {step}: the light is scattered again\n"));
         }
         text
+    }
+
+    /// The box clears what it floats over, and the page is laid down again under it,
+    /// or a theme that paints one would show the terminal through the box.
+    #[test]
+    fn an_aside_over_a_painted_page_leaves_no_hole_in_it() {
+        let blocks = conversation();
+        let status = Status::Idle;
+        let open = answered("btw", "Because blue light scatters the most.");
+        let view = floating(&blocks, &status, &open);
+        let probe = probe_at(&view, 80, 24);
+        let holes: Vec<(usize, usize)> = (0..24)
+            .flat_map(|y| (0..80).map(move |x| (x, y)))
+            .filter(|(x, y)| probe.ground(*x, *y) == Color::Reset)
+            .collect();
+        assert!(
+            holes.is_empty(),
+            "{} cells show the terminal, from {:?}",
+            holes.len(),
+            holes.first()
+        );
     }
 
     /// The reply has not landed: the box is the question and a spinner, floated over
@@ -6188,7 +6371,7 @@ mod tests {
             frame.row(hint)
         );
         assert_eq!(frame.hue(MARK - 2, error), hue(Role::Alert), "the `!`");
-        assert_eq!(frame.hue(0, error), Color::Reset, "the margin is bare");
+        assert_eq!(frame.hue(0, error), hue(Role::Prose), "the margin is bare");
         let body = frame.row(error).find("Error:").expect("the word is there");
         assert_eq!(frame.hue(body, error), hue(Role::Alert));
         assert_eq!(frame.hue(body, hint), hue(Role::Dim));
@@ -7372,12 +7555,12 @@ mod tests {
         let typed = at("r").expect("the words before it are drawn");
         assert_eq!(
             frame.hue(typed, 8),
-            Color::Reset,
+            hue(Role::Prose),
             "typed text keeps the prose ink"
         );
         assert_eq!(
             frame.hue(label + 17 + 1, 8),
-            Color::Reset,
+            hue(Role::Prose),
             "and so do the words after"
         );
     }
@@ -8585,6 +8768,30 @@ mod tests {
 
     fn screen(filter: &str, height: u16) -> crate::keybinds::Editor {
         crate::keybinds::Editor::open(std::sync::Arc::new(Keymap::default()), None, filter, height)
+    }
+
+    /// The screen clears the band it takes, and the page is laid down again under
+    /// it, or a theme that paints one would show the terminal through it.
+    #[test]
+    fn the_keybinds_screen_over_a_painted_page_leaves_no_hole_in_it() {
+        let blocks = vec![turn("/keybinds")];
+        let status = Status::Idle;
+        let editor = screen("", 24);
+        let view = View {
+            keybinds: Some(&editor),
+            ..view(&blocks, &status)
+        };
+        let probe = probe_at(&view, 80, 24);
+        let holes: Vec<(usize, usize)> = (0..24)
+            .flat_map(|y| (0..80).map(move |x| (x, y)))
+            .filter(|(x, y)| probe.ground(*x, *y) == Color::Reset)
+            .collect();
+        assert!(
+            holes.is_empty(),
+            "{} cells show the terminal, from {:?}",
+            holes.len(),
+            holes.first()
+        );
     }
 
     /// The `/keybinds` screen is the whole band between the title and the status

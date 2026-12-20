@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0033: Checkpoints are a published plugin over a session-owned shadow repository, with a per-plugin session state directory"
+title: "ADR-0034: Checkpoints are a published plugin over a session-owned shadow repository, with a per-plugin session state directory"
 description: Ship F52 as servo-agent-plugin-checkpoints, the fifteenth published crate, keeping one restore point per change in a git repository the session owns inside a new write-protected plugin state directory, restoring files and telling the model, and bounding history with max_history.
 tags: [spec, adr, plugins, sessions, sandbox]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-19T00:00:00Z" }
 ---
 
-# ADR-0033: Checkpoints are a published plugin over a session-owned shadow repository, with a per-plugin session state directory
+# ADR-0034: Checkpoints are a published plugin over a session-owned shadow repository, with a per-plugin session state directory
 
 **Status**: Proposed
 **Date**: 2026-12-19

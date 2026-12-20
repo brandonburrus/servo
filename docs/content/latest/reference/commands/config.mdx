@@ -27,6 +27,7 @@ Without a sub-command it lists the file, the same output as `servo config ls`.
 ```sh
 servo config set tui.bash_verbosity output
 servo config set bash.default_timeout_s 300
+servo config set theme dark-high-contrast
 servo config set bash.env_strip '["AWS_PROFILE","GH_TOKEN"]'
 servo config get tui.bash_verbosity
 servo config unset tui.bash_verbosity
@@ -206,7 +207,7 @@ says when a `servo` that is already running picks the change up:
 |---|---|
 | `after /reload` | `providers.*`, `sandbox.*`, `bash.*`, `budgets.*`, `permissions.*`, `model.summarizer`, `model.decision`, plugin settings and `<id>.hook_timeout_s`, and `<id>.disabled` for a plugin without a frontend |
 | `next session` | `model.default` (a running session keeps its model; `/model` switches it), `tui.bash_verbosity`, `tui.transcript_verbosity`, `tui.disabled`, `logging.*`, and `telemetry.otlp.include_content` |
-| `restart` | `telemetry.otlp.endpoint`, `telemetry.otlp.protocol`, `trust.*`, and `experimental` |
+| `restart` | `telemetry.otlp.endpoint`, `telemetry.otlp.protocol`, `theme`, `trust.*`, and `experimental` |
 
 ## One-run overrides with `-c`
 

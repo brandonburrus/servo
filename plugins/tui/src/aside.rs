@@ -309,6 +309,11 @@ pub(crate) fn draw(
         palette,
     ));
     frame.render_widget(Clear, plan.area);
+    // Clearing puts back the terminal's own background, which would leave a hole
+    // in a page the theme paints.
+    frame
+        .buffer_mut()
+        .set_style(plan.area, palette.page_style());
     frame.render_widget(Paragraph::new(drawn), plan.area);
 }
 
@@ -533,7 +538,7 @@ mod tests {
 
     fn palette() -> &'static Palette {
         static ONCE: std::sync::OnceLock<Palette> = std::sync::OnceLock::new();
-        ONCE.get_or_init(|| Palette::new(true, false, false))
+        ONCE.get_or_init(|| Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false))
     }
 
     /// A band with no room for a box has none drawn, and nothing fails for it: the

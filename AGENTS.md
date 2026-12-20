@@ -48,7 +48,7 @@ refactor, and needs an ADR in `spec/adr/`.
   `spec/adr/0028-worktree-plugin.md`,
   `spec/adr/0029-publish-the-budgeting-plugin.md`,
   `spec/adr/0032-btw-plugin-and-ephemeral-forks.md`, and
-  `spec/adr/0033-checkpoints-plugin.md` set `publish = true`;
+  `spec/adr/0034-checkpoints-plugin.md` set `publish = true`;
   everything else, including the test-only crates, stays `publish = false`.
 - **Releases use the `release` skill.** Cut every release with `/release`
   (`.claude/skills/release/SKILL.md`); never publish crates, push a release tag,
@@ -154,7 +154,7 @@ gitignored.
   (`<session>/plugins/<id>/`), never at the session directory's top level. The
   host creates nothing there, a fork does not copy it, and the `macos` executor
   write-denies `plugins/` so a plugin can trust what it finds
-  ([ADR-0033](spec/adr/0033-checkpoints-plugin.md)).
+  ([ADR-0034](spec/adr/0034-checkpoints-plugin.md)).
 - **Command spellings.** A new CLI verb is declared first in `cli/src/verbs.rs`
   (name, aliases, help page); the parser and `servo help` resolve through that table.
   A verb that lists carries `ls` and `list`, one that removes a stored item carries

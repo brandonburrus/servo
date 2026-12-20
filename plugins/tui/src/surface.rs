@@ -18,6 +18,7 @@ use futures::StreamExt;
 use futures::future::BoxFuture;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
+use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, Error, FrontendServices, PickItem, Result, SessionHandle,
     SessionManager, SlashCommand, StreamItem,
@@ -385,8 +386,55 @@ impl Shared {
         }
     }
 
+    /// Open the box on `start` and wait for a row to be taken.
+    ///
+    /// The box is the app's while it is up, so the frame the loop draws and the
+    /// keys this waits for are the same box: one draw path, one set of keys, and a
+    /// resize that reaches both. Nothing is printed first: what is offered is the
+    /// box, and the transcript keeps the turn that asked.
+    async fn choose(
+        &self,
+        title: &str,
+        items: Vec<PickItem>,
+        start: usize,
+        preview: Option<&(dyn Fn(usize) + Send + Sync)>,
+    ) -> Result<Option<usize>> {
+        if items.is_empty() {
+            return Ok(None);
+        }
+        let room = picker::room(self.height());
+        {
+            let mut app = self.app();
+            app.picker = Some(Picker::new(title, items, room).at(start));
+            app.input.clear();
+        }
+        let chosen = self.choosing(preview).await;
+        // The box comes down whatever ended it, and the frame that follows is the
+        // surface the person was looking at before they were asked.
+        self.app().picker = None;
+        self.draw()?;
+        chosen
+    }
+
+    /// Move the box's cursor one row, then show what the row it landed on would do.
+    ///
+    /// The preview runs with no lock held: it is the caller's, and it draws through
+    /// this surface's own services, which take the app's lock themselves.
+    fn moved(&self, down: bool, preview: Option<&(dyn Fn(usize) + Send + Sync)>) {
+        let row = self.app().picker.as_mut().map(|open| {
+            open.step(down);
+            open.picked()
+        });
+        if let (Some(Some(row)), Some(preview)) = (row, preview) {
+            preview(row);
+        }
+    }
+
     /// Move the box's cursor until a row is taken or the box is dismissed.
-    async fn choosing(&self) -> Result<Option<usize>> {
+    async fn choosing(
+        &self,
+        preview: Option<&(dyn Fn(usize) + Send + Sync)>,
+    ) -> Result<Option<usize>> {
         loop {
             self.draw()?;
             let event = match tokio::time::timeout(TICK, self.next_key()).await {
@@ -411,16 +459,8 @@ impl Shared {
                         Some(KeyAction::PickerChoose) => {
                             return Ok(self.app().picker.as_ref().and_then(Picker::picked));
                         }
-                        Some(KeyAction::PickerNext) => {
-                            if let Some(open) = self.app().picker.as_mut() {
-                                open.step(true);
-                            }
-                        }
-                        Some(KeyAction::PickerPrevious) => {
-                            if let Some(open) = self.app().picker.as_mut() {
-                                open.step(false);
-                            }
-                        }
+                        Some(KeyAction::PickerNext) => self.moved(true, preview),
+                        Some(KeyAction::PickerPrevious) => self.moved(false, preview),
                         _ => {}
                     }
                 }
@@ -613,27 +653,27 @@ impl FrontendServices for Shared {
 
     /// Choose one of the rows, with the keys a list takes rather than a number
     /// typed into the prompt.
-    ///
-    /// The box is the app's while it is up, so the frame the loop draws and the
-    /// keys this waits for are the same box: one draw path, one set of keys, and a
-    /// resize that reaches both. Nothing is printed first — what is offered is the
-    /// box, and the transcript keeps the turn that asked.
     async fn pick(&self, title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
-        if items.is_empty() {
-            return Ok(None);
-        }
-        let room = picker::room(self.height());
-        {
-            let mut app = self.app();
-            app.picker = Some(Picker::new(title, items, room));
-            app.input.clear();
-        }
-        let chosen = self.choosing().await;
-        // The box comes down whatever ended it, and the frame that follows is the
-        // surface the person was looking at before they were asked.
-        self.app().picker = None;
-        self.draw()?;
-        chosen
+        self.choose(title, items, 0, None).await
+    }
+
+    async fn pick_previewing(
+        &self,
+        title: &str,
+        items: Vec<PickItem>,
+        start: usize,
+        preview: &(dyn Fn(usize) + Send + Sync),
+    ) -> Result<Option<usize>> {
+        self.choose(title, items, start, Some(preview)).await
+    }
+
+    fn theme(&self) -> Theme {
+        self.app().palette.theme().clone()
+    }
+
+    fn set_theme(&self, theme: Theme) -> Result<()> {
+        self.app().set_theme(theme);
+        self.draw()
     }
 
     fn submit(&self, text: String) -> Result<()> {

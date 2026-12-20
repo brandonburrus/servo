@@ -111,7 +111,7 @@ How later features map onto the API (validation of "zero loop changes"):
   enough to read at a glance, and — because it is a variable the shell expands —
   already the argument that reads it back.
 - **`plugins/<plugin id>/` is a plugin's own state for this session**
-  ([ADR-0033](../adr/0033-checkpoints-plugin.md)). The host never creates it or reads
+  ([ADR-0034](../adr/0034-checkpoints-plugin.md)). The host never creates it or reads
   it: a plugin finds it through `SessionHandle::plugin_dir` or `SessionCtx::plugin_dir`
   (the path is `<session>/plugins/<plugin id>`, built from the SDK's `PLUGIN_STATE_DIR`)
   and makes it `0700` when it first writes. The `macos` executor write-denies the whole

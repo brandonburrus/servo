@@ -49,7 +49,7 @@ pub use tokio_util::sync::CancellationToken;
 pub use admin::{
     ConfigApply, ConfigChange, ConfigEntry, HookListing, PluginApply, PluginContributionsListing,
     PluginListing, PluginPromptListing, PluginRuntimeView, PluginToggle, SettingChange,
-    SettingEdit, SettingEditReport,
+    SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
 };
 pub use command::{Command, CommandIo, CommandSpec, Invocation};
 pub use context::{

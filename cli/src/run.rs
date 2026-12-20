@@ -188,6 +188,7 @@ pub(crate) async fn run(args: RunArgs, access: Access) -> Result<u8, Fail> {
         },
         !no_stream,
         prepared.hint_context(),
+        &prepared.config.tui.theme,
     ));
     let built = assemble::build(assemble::Request {
         store,

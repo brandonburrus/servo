@@ -72,6 +72,14 @@ impl Picker {
         }
     }
 
+    /// The same list with the cursor on `row`, or on its last row when there is
+    /// no such row.
+    pub(crate) fn at(mut self, row: usize) -> Self {
+        self.window.picked = row.min(self.rows.len().saturating_sub(1));
+        self.follow();
+        self
+    }
+
     /// The row `Enter` takes.
     pub(crate) fn picked(&self) -> Option<usize> {
         (self.window.picked < self.rows.len()).then_some(self.window.picked)
@@ -210,6 +218,9 @@ pub(crate) fn draw(
         return;
     }
     frame.render_widget(Clear, area);
+    // Clearing puts back the terminal's own background, which would leave a hole
+    // in a page the theme paints: the box sits on the page like everything else.
+    frame.buffer_mut().set_style(area, palette.page_style());
     let width = area.width as usize;
     // The box draws exactly the rows it was given room for, between its edges, so
     // the bottom edge is on the last row of the box rather than below it.
@@ -396,7 +407,28 @@ mod tests {
 
     fn palette() -> &'static Palette {
         static ONCE: std::sync::OnceLock<Palette> = std::sync::OnceLock::new();
-        ONCE.get_or_init(|| Palette::new(true, false, false))
+        ONCE.get_or_init(|| Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false))
+    }
+
+    /// A list opens with the cursor where it is told to, scrolled into view, and a
+    /// row past the end is the last row rather than nothing.
+    #[test]
+    fn a_list_opens_on_the_row_it_is_told_to() {
+        let at = |row| Picker::new("Pick", sessions(12), 5).at(row);
+        assert_eq!(at(0).picked(), Some(0));
+        let late = at(9);
+        assert_eq!(late.picked(), Some(9));
+        assert!(
+            (late.window.first..late.window.first + 5).contains(&9),
+            "row 9 is inside the five rows shown: first is {}",
+            late.window.first
+        );
+        assert_eq!(at(99).picked(), Some(11), "past the end is the last row");
+        assert_eq!(
+            Picker::new("Pick", Vec::new(), 5).at(3).picked(),
+            None,
+            "an empty list has no row to be on"
+        );
     }
 
     /// A list the shape `/resume` hands the box: a label, what the row is known by,

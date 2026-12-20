@@ -17,6 +17,7 @@ use servo_agent_core::{
     Shell, ShellSettings, Sources, TrustStore, load_prompt_config, load_tui_config, load_with,
     render, render_with, resolve_key, today,
 };
+use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     AuditSink, Error as SdkError, EventPayload, HostContext, NetworkDenial, PromptEnv, SecretStore,
     SecretValue, SessionId, TextRedactor,
@@ -426,6 +427,24 @@ fn submit_while_running(sources: &Sources) -> SubmitWhileRunning {
         |_| SubmitWhileRunning::default(),
         |tui| tui.submit_while_running,
     )
+}
+
+/// The theme a surface draws in, which the user config alone decides.
+///
+/// The workspace only picks which user config layers apply, as for
+/// [`submit_at_policy`], and a config that will not load leaves the surface on the
+/// default theme: the config's failure is reported where the config is loaded, not
+/// by a surface that cannot draw.
+pub(crate) fn theme_at_policy(cwd: Option<&Path>, policy: ProjectConfigPolicy) -> Theme {
+    Sources::from_process().map_or_else(
+        |_| Theme::default(),
+        |sources| theme_of(&with_cwd(sources, cwd).with_project_config(policy)),
+    )
+}
+
+/// The theme one set of layers names, or the default one when they will not load.
+fn theme_of(sources: &Sources) -> Theme {
+    load_tui_config(sources).map_or_else(|_| Theme::default(), |tui| tui.theme)
 }
 
 /// Render the prompt for a workspace from what the plugins contributed.
@@ -980,6 +999,35 @@ mod tests {
             SubmitWhileRunning::Steer,
             "a config that will not load is a display setting's failure, not a refusal to open"
         );
+    }
+
+    #[test]
+    fn the_theme_comes_from_the_user_config_and_a_bad_one_leaves_the_default() {
+        let chosen = tree(&[("home/config.json", r#"{"theme": "light-high-contrast"}"#)]);
+        let sources =
+            Sources::new(chosen.path()).with_user_config(chosen.path().join("home/config.json"));
+        assert_eq!(theme_of(&sources).name(), "light-high-contrast");
+
+        let quiet = tree(&[]);
+        assert_eq!(theme_of(&Sources::new(quiet.path())).name(), "dark");
+
+        let unknown = tree(&[("home/config.json", r#"{"theme": "solarized"}"#)]);
+        let sources =
+            Sources::new(unknown.path()).with_user_config(unknown.path().join("home/config.json"));
+        assert_eq!(
+            theme_of(&sources).name(),
+            "dark",
+            "a config that will not load is reported where it loads, not by drawing"
+        );
+    }
+
+    #[test]
+    fn the_environment_outranks_the_config_file_for_the_theme() {
+        let chosen = tree(&[("home/config.json", r#"{"theme": "light"}"#)]);
+        let sources = Sources::new(chosen.path())
+            .with_user_config(chosen.path().join("home/config.json"))
+            .with_env("SERVO_THEME", "ansi");
+        assert_eq!(theme_of(&sources).name(), "ansi");
     }
 
     /// A temp directory with the given files, each written at its own path.

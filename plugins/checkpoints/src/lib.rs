@@ -9,7 +9,7 @@
 //! shadow repository, [`shadow`] keeps the restore points in it, and [`hooks`] and
 //! [`undo`] are the plugin's two faces.
 //!
-//! See `spec/adr/0033-checkpoints-plugin.md`.
+//! See `spec/adr/0034-checkpoints-plugin.md`.
 
 mod git;
 mod hooks;
