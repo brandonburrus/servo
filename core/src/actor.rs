@@ -445,6 +445,11 @@ impl SessionHandle for Driven {
     // the mailbox: the session belongs to the turn that is running, and a copy is
     // owed to a person who asked while it ran.
     async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>> {
+        // A handle outlives a close, and what the session published outlives it
+        // too: without this a closed session could still be asked things.
+        if self.idle.ended() {
+            return Err(gone(&self.hosted.id()));
+        }
         self.aside.fork(&self.fanout.committed())
     }
 }
@@ -553,6 +558,10 @@ impl Idle {
 
     fn busy(&self) -> u32 {
         self.state().busy
+    }
+
+    fn ended(&self) -> bool {
+        self.state().ended
     }
 
     /// Nothing more will run, so a waiter is told rather than given the turn

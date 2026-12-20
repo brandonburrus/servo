@@ -260,9 +260,11 @@ about it is stored, resumed, or recovered.
   (`fork::settled`, which counts a `tool.vetoed` as an answer, matches calls to
   results by occurrence so a reused call id works, and leaves out the call still
   running and the reply that announced it). It works while a turn runs: an open
-  turn is closed in the fork's memory only. A cut with no `user.message` is refused
-  ("there is nothing to fork yet: send it as a message instead"), and nothing is
-  created.
+  turn is closed in the fork's memory only. A cut with no message, that is no
+  `user.message` and no finished command a person ran (`shell.finished`, which folds
+  to one), is refused ("there is nothing to fork yet: send it as a message
+  instead"), and nothing is created. A session that has closed refuses too ("is no
+  longer running"), though a frontend may still hold its handle.
 - **The session publishes what a fork needs.** While a turn runs the actor serves
   only calls that need nothing from the session, so the session writes its settings
   (without its store, hooks, dispatcher, or providers), prompt, provider, context
@@ -293,7 +295,8 @@ about it is stored, resumed, or recovered.
 - **Its events are the whole conversation.** The fork's fanout starts from the cut
   events, as a resumed session's does, so its snapshot is the conversation plus the
   side exchange. The fork keeps the session's `depth` and `parent_id` and has an id
-  nothing stores.
+  nothing stores, which its copy of `session.created` carries, so whatever reads the
+  fork back reads that id.
 - **It ends when the last handle drops.** That cancels an answer in flight, so a
   caller that holds the only handle inside a future abandons the question by
   dropping the future. `ask` returns the last assistant text of the turn, as on any

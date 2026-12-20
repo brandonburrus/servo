@@ -75,11 +75,14 @@ impl AsideSeed {
             .ok_or_else(|| Error::Invalid("this session cannot be forked".to_owned()))?;
         let kept = &committed[..settled(committed)];
         // A name is not a transcript: with no message in it the copy would ask the
-        // model a question with nothing behind it, which is what sending is for.
-        if !kept
-            .iter()
-            .any(|event| matches!(event.payload, EventPayload::UserMessage { .. }))
-        {
+        // model a question with nothing behind it, which is what sending is for. A
+        // command a person ran is a message too once it has finished.
+        if !kept.iter().any(|event| {
+            matches!(
+                event.payload,
+                EventPayload::UserMessage { .. } | EventPayload::ShellFinished { .. }
+            )
+        }) {
             return Err(Error::Invalid(
                 "there is nothing to fork yet: send it as a message instead".to_owned(),
             ));
@@ -95,6 +98,16 @@ impl AsideSeed {
         let mut settings = seed.settings;
         let id = new_session_id();
         settings.session_id = id.clone();
+        // The record the copy starts from names the session it was cut from, and
+        // whoever reads the copy back has to find the copy's own id there.
+        let mut kept = kept.to_vec();
+        if let Some(EventPayload::SessionCreated { session_id, .. }) = kept
+            .iter_mut()
+            .map(|event| &mut event.payload)
+            .find(|payload| matches!(payload, EventPayload::SessionCreated { .. }))
+        {
+            *session_id = id.clone();
+        }
         settings.blobs = original
             .as_ref()
             .map(|original| Arc::new(OverlayBlobs::over(original)) as Arc<dyn BlobStore>);
@@ -108,7 +121,7 @@ impl AsideSeed {
             Arc::new(DiscardEvents),
             Arc::new(DiscardEvents),
             FANOUT_CAPACITY,
-            kept.to_vec(),
+            kept.clone(),
         );
         let emitter = Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>);
         let shell = Shell::with_env(
@@ -122,7 +135,7 @@ impl AsideSeed {
             seed.provider,
             shell,
             emitter,
-            &StoredLog::from_slice(kept),
+            &StoredLog::from_slice(&kept),
             ResumeFindings::default(),
         );
         session.set_redaction(seed.redaction);
@@ -1315,6 +1328,89 @@ mod tests {
             Arc::strong_count(&open),
             1,
             "only this test still holds the directory, though a handle and a fork remain"
+        );
+    }
+
+    /// A frontend may keep a handle past the close, and that must not be a way to
+    /// go on asking the model on behalf of a session that is over.
+    #[tokio::test]
+    async fn a_closed_session_cannot_be_forked() {
+        let model = Model::new([Play::Say("hello")]);
+        let parent = parent(&model);
+        parent.say("first").await;
+        parent
+            .closer
+            .close(servo_agent_sdk::EndReason::Completed)
+            .await
+            .expect("the session closes");
+
+        let refused = parent
+            .handle
+            .ephemeral_fork()
+            .await
+            .map(|_| ())
+            .expect_err("a session that is over has no copy");
+
+        assert!(
+            refused.to_string().contains("no longer running"),
+            "{refused}"
+        );
+        assert_eq!(model.asked().len(), 1, "only the turn asked the model");
+    }
+
+    /// A command a person ran is a message the model reads, so a session that holds
+    /// nothing else still has something to ask about.
+    #[tokio::test]
+    async fn a_session_that_only_ran_a_command_for_a_person_can_be_forked() {
+        let model = Model::new([Play::Say("it printed the word")]);
+        let parent = parent(&model);
+        parent
+            .handle
+            .run_shell("echo marmalade")
+            .await
+            .expect("the command starts");
+        until("the command to finish", || {
+            parent
+                .fanout
+                .committed()
+                .iter()
+                .any(|event| matches!(event.payload, EventPayload::ShellFinished { .. }))
+        })
+        .await;
+
+        let fork = parent
+            .handle
+            .ephemeral_fork()
+            .await
+            .expect("the command's result is a conversation");
+        let answer = fork.ask("what did that print?").await.expect("answered");
+
+        assert_eq!(answer, "it printed the word");
+        let asked = model.asked();
+        assert!(
+            asked[0]
+                .messages
+                .iter()
+                .any(|message| message.text().contains("marmalade")),
+            "{:?}",
+            asked[0].messages
+        );
+    }
+
+    /// Whatever reads the fork back reads the fork's own id, not the one of the
+    /// session it was cut from.
+    #[tokio::test]
+    async fn the_record_of_a_fork_names_the_fork() {
+        let model = Model::new([Play::Say("hello")]);
+        let parent = parent(&model);
+        parent.say("first").await;
+        let fork = parent.handle.ephemeral_fork().await.expect("a fork");
+
+        let held = fork.snapshot().await.expect("the fork's record");
+
+        assert_eq!(
+            held.session.expect("a created session").session_id,
+            fork.id()
         );
     }
 
