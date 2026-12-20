@@ -1,0 +1,158 @@
+---
+title: Worktree
+description: "The worktree built-in plugin: a git worktree of its own for a session, /worktree, /branch, and the worktree settings."
+order: 27
+---
+
+`worktree` gives a session its own linked git worktree on its own branch, so two
+sessions in one repository stop editing the same files and sharing one branch.
+Servo creates and removes these worktrees itself rather than through the agent's
+`bash` tool, and a new checkout takes the trust decision of the checkout it came
+from. The default build links the plugin. Setting `worktree.disabled: true` in
+user config removes it.
+
+## Contributions
+
+- The [`/worktree`](/reference/slash-commands/worktree/) slash command: report the
+  session's checkout, create a worktree and switch to it, list the repository's
+  worktrees, and remove one Servo created.
+- The [`/branch`](/reference/slash-commands/branch/) slash command: report the
+  session's branch, or switch it in place.
+- The `worktree.root`, `worktree.auto`, and `worktree.default_prefix` settings,
+  read by [`servo run --worktree`](/reference/commands/run/#worktrees), by
+  `/worktree new`, and by automatic worktrees.
+
+## Where a worktree goes
+
+Every worktree Servo creates sits at `<worktree.root>/<repo>/<name>`, on a new
+branch `servo/<name>` branched from the HEAD of the directory it was created
+from. `worktree.root` defaults to `<SERVO_HOME>/worktrees`, which is
+`~/.servo/worktrees` when `SERVO_HOME` is unset.
+
+A name you choose must:
+
+- start with a lowercase letter or a digit, followed by up to 47 more lowercase
+  letters, digits, dots (`.`), underscores (`_`), or hyphens (`-`), so 48
+  characters at most;
+- make a branch name git accepts once `servo/` is in front of it, so a name
+  containing `..` or ending in `.lock` is refused;
+- not name a worktree directory or a `servo/<name>` branch that already exists.
+
+Without a name, Servo draws one from a word list: an adjective, a noun, and
+three lowercase hex characters, joined by hyphens (`mechanical-dragon-7d2`).
+`worktree.default_prefix` (default `"agents"`) gives a drawn name a leading path
+segment, so the worktree lands at `<worktree.root>/<repo>/agents/mechanical-dragon-7d2`
+on branch `servo/agents/mechanical-dragon-7d2`; set it to `""` to drop the
+segment. It applies only to a name Servo draws itself and follows the same
+character rules as a name you choose, so it must be a single path segment
+(no `/`).
+
+A session started in a worktree records the worktree as its working directory.
+Resuming it reopens it there, and a resume never creates a second worktree.
+
+## Automatic worktrees
+
+With `worktree.auto` set to `true`, every new top-level session gets a worktree of
+its own: the session bare `servo` opens, a session `/new` opens, and a
+`servo run` without `--resume`.
+
+```jsonc
+{
+  "worktree": { "auto": true }
+}
+```
+
+The worktree is created lazily, when the session's first prompt is sent rather
+than when the session opens, so a session opened and closed without a prompt
+leaves no checkout behind. In the terminal interface, the first prompt moves you
+to a new session in the new worktree: the surface switches to it, closes the
+unused session (which recorded nothing), sends the prompt there, and shows a note
+saying where the session now works. A command you run with `!` before the first
+prompt does the same, so it runs in the worktree and the model reads what it
+printed. `servo run` creates the worktree before it sends the task, and says so
+on stderr.
+
+The session stays where it is, with one note saying why, when its directory:
+
+- is not a git checkout;
+- is already a linked worktree;
+- has no commit to branch from.
+
+`worktree.auto` never moves:
+
+- a resumed session, which keeps the directory it was recorded in;
+- a child session a plugin starts;
+- a `servo run --no-worktree`;
+- a `servo run` started by the agent's `bash` tool (`SERVO_BASH`), which runs in
+  place.
+
+## Trust
+
+Trust is kept per project root, and a worktree is a root of its own (see
+[`servo trust`](/reference/commands/trust/)). When Servo creates a worktree, it
+gives the new root the same decision as the checkout it came from: a trusted
+source makes a trusted worktree, and any other source makes a worktree that is not
+trusted, replacing whatever an earlier worktree at the same path left in the trust
+store. A fresh worktree of a trusted project therefore loads its project config
+without the terminal interface asking again, and `servo run` in it is not refused
+for project config the source was trusted to set.
+
+Removing a worktree with `/worktree rm` revokes its root. A worktree you create
+yourself with `git worktree add` gets no decision from Servo; trust it with
+`servo trust grant` like any other project.
+
+## Seeing which checkout a session edits
+
+- The terminal interface's title row shows the working directory and the branch
+  it is on. It reads the branch again after every slash command and every turn,
+  so a `/branch` switch, or a `git switch` the agent ran, shows on the next frame.
+- [`servo session ls`](/reference/commands/session/) has a `BRANCH` column with the branch each session's directory is on now.
+- `/worktree` names the checkout, its branch and upstream, and any other live
+  session working in it.
+
+## Disabling the plugin
+
+With `worktree.disabled: true`:
+
+- `/worktree` and `/branch` are unknown commands.
+- `servo run --worktree` is refused with exit `2`, naming the plugin.
+- `worktree.auto` has no effect, so a disabled plugin never creates a checkout.
+
+Worktrees created earlier stay on disk. Remove them with `git worktree remove`, or
+enable the plugin again and use `/worktree rm`.
+
+## Settings
+
+```jsonc
+{
+  "worktree": { "root": "~/worktrees", "auto": false, "default_prefix": "agents" }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `root` | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<name>`. An absolute path, or one starting with `~/`. A relative path stops startup with an error naming `worktree.root`. |
+| `auto` | `false` | Give every new top-level session its own worktree on its first prompt. |
+| `default_prefix` | `"agents"` | The leading path segment a drawn name gets (`<prefix>/<adjective>-<noun>-<3 hex characters>`). Empty turns it off. Applies only to names Servo draws itself, never one you choose. |
+
+Any other key stops startup and names it. The host-owned `worktree.disabled`
+applies. A project `.servo.json` may set the entry only when the project root is
+trusted, like any plugin entry.
+
+## Known limitation
+
+With `worktree.auto` on, a plugin you turn on or off for the session before its
+first prompt does not carry over to the session that replaces it in the new
+worktree. Make the change after the first prompt, once the session works in its
+worktree.
+
+## Related
+
+- [Worktrees](/docs/concepts/worktrees/) explains the idea and why it exists.
+- [`/worktree`](/reference/slash-commands/worktree/)
+- [`/branch`](/reference/slash-commands/branch/)
+- [servo run](/reference/commands/run/#worktrees)
+- [servo session](/reference/commands/session/)
+- [servo trust](/reference/commands/trust/)
+- [Built-in plugins](/reference/built-in-plugins/)
+- [Configuration](/reference/configuration/config-json/#worktree)
