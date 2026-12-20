@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0028: Worktrees are a published plugin, placed by the session manager, inheriting the source's trust"
-description: Ship F101 as servo-agent-plugin-worktree, the ninth published crate, with worktree.* settings in place of the reserved session.worktree_root, one host-side creation path behind SessionManager, and a copied trust decision for every worktree Servo creates.
+description: Ship F101 as servo-agent-plugin-worktree, the twelfth published crate, with worktree.* settings in place of the reserved session.worktree_root, one host-side creation path behind SessionManager, and a copied trust decision for every worktree Servo creates.
 tags: [spec, adr, plugins, sessions, config]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-18T00:00:00Z" }
@@ -52,9 +52,9 @@ Like every plugin, it depends only on `servo-agent-sdk`.
 
 The CLI links the plugin in its composition root and calls the plugin's
 library for creation and for the `session ls` branch column. The crate
-therefore joins the published set as the ninth crate, under the `servo-agent`
+therefore joins the published set as the twelfth crate, under the `servo-agent`
 prefix and FSL-1.1-MIT with a `LICENSE.md`. `scripts/publish-crates.sh`
-publishes it after `servo-agent-plugin-compaction` and before `servo-agent`.
+publishes it after `servo-agent-plugin-mcp` and before `servo-agent`.
 The release skill checks it in the sparse index with the others.
 
 Disabling the plugin removes the slash commands. The CLI then refuses
@@ -134,7 +134,7 @@ because the person already made it for the source the worktree came from.
 - **Easier:** parallel sessions on one repository, each on its own branch,
   without a person running git by hand. A resumed worktree session reopens in its
   worktree.
-- **Harder:** nine crates move in step at each release. Adding `CreateOpts.worktree`
+- **Harder:** twelve crates move in step at each release. Adding `CreateOpts.worktree`
   breaks struct literals of `CreateOpts`, so the release that ships it is a 0.x
   minor bump. A lock probe that lands in the microsecond another process takes
   the lock makes that process's resume report the session locked. Only
