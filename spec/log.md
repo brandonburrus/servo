@@ -1,5 +1,10 @@
 # Log
 
+## 2026-12-20
+
+- Recorded the owner's decisions on the review's open drift in
+  [the code review](CODE_REVIEW.md). None is implemented yet.
+
 ## 2026-12-19
 
 - Removed every reference to the `Verification gate` CI job, which `ci.yml` no longer has,

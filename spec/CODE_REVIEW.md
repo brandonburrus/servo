@@ -9,7 +9,7 @@ generated: { by: "claude-code/fable-5-2", at: "2026-12-19T22:35:00Z" }
 
 # Servo deep code review
 
-**Snapshot:** the code at commit `7358c37` on 2026-12-19. The code findings below are open. The spec drift the review confirmed was fixed the same day, and section 9.1 lists what was fixed and what still needs an owner decision. Line numbers and file sizes describe that commit.
+**Snapshot:** the code at commit `7358c37` on 2026-12-19. The code findings below are open. The spec drift the review confirmed was fixed the same day, and section 9.1 lists what was fixed and what the owner decided for the rest. Line numbers and file sizes describe that commit.
 
 ## 1. Scope, method, and limits
 
@@ -314,7 +314,7 @@ All are "read from code", not measured. Write the benchmarks first (`quality.md`
 
 ## 8. Build, test, CI, and release
 
-- **BLD-1 [high] Three CI jobs do not block a merge (V17).** The `Verification gate` aggregate job was deleted in `01982a7`. The ruleset on `main` requires `Format`, `Lint`, `Test`, and `End-to-end`, so the dependency audit (with the plugin dependency rule), the macOS sandbox tests, and the docs build are advisory. Add them as required checks, or restore an aggregate job. References to the deleted job were removed afterwards (section 9.1).
+- **BLD-1 [high] Three CI jobs do not block a merge (V17).** The `Verification gate` aggregate job was deleted in `01982a7`. The ruleset on `main` requires `Format`, `Lint`, `Test`, and `End-to-end`, so the dependency audit (with the plugin dependency rule), the macOS sandbox tests, and the docs build are advisory. The owner decided on 2026-12-20 to leave them advisory. References to the deleted job were removed afterwards (section 9.1).
 - **BLD-2 [high] Inline tests are 51 to 75 percent of the largest files.** Crate-wide: core 60%, budgeting 75%, sandbox 64%, mcp 59%, cli 55%, tui 51%. No `tests.rs` child module exists. `session.rs` changed in 23 of the last 60 commits, so test-only edits touch the production file, rebuild the lib and every dependent, and land blame and merge conflicts on one file. Fix: `#[cfg(test)] mod tests;` with `session/tests.rs` and so on (mechanical; suits the code-refactorer agent).
 - **BLD-3 [high] The published set is hand-maintained and nothing pre-flights a publish.** `scripts/publish-crates.sh` hard-codes the list with no comparison to `publish = true`; one crate is named in 14 files; 8 of 31 ADRs are "publish plugin X" records; ordinal words ("thirteenth crate") appear in about 29 places; no PR job runs `cargo package`; nine releases in four days, each 13 immutable uploads. A packaging failure in crate 9 is found after 8 irreversible uploads. Fix: derive list and order from `cargo metadata` and fail on mismatch; run `cargo publish --workspace --dry-run` (verify on 1.94) or `cargo package --workspace --locked` before the first upload and on release PRs; replace the per-crate ADRs with one policy ADR ("the manifests are the published set") and drop counts from prose.
 - **BLD-4 [medium] Promised test kinds are absent.** No proptest, quickcheck, or fuzz dependency and no `fuzz/` directory; the only bench is an 18-line `black_box(0u64)`; `quality.md:22-29` named criterion benches for four targets and `hyperfine` for a fifth (now marked planned), with a 20% regression rule at line 121 (now noted as not yet applicable); `scripts/tui-bench.py` is wired to no task or workflow. Land S167 first (cut a log at any byte, recover, assert one result per call; encode determinism); add criterion benches for 1k-event resume and 1k-session listing; put fuzz targets (SSE parser, shell sentinel, JSONC writer, torn-tail repair, context-files parser) in a nightly non-PR workflow.
@@ -347,16 +347,19 @@ All are "read from code", not measured. Write the benchmarks first (`quality.md`
 - **Hook ordering.** `plugin-system.md` no longer says `Manifest::priority` orders hook chains; hooks order by `Hook::priority`, then plugin id, as its own ordering section and the code say.
 - **`plugins/mcp/AGENTS.md`** cites ADR-0025 and ADR-0026 instead of ADR-0019 and ADR-0020.
 
-**Open, because the right side to change is not clear** (each needs an owner decision):
+**Decided by the owner on 2026-12-20, not yet implemented.** Until each lands, the spec and code still disagree as described.
 
-- **`Headless` frontend (ARCH-22).** `surfaces.md:203-226` describes it as live, but only a test reaches it and `servo run` bypasses it. Either route `servo run` through it or delete it.
-- **Session ordering.** `sessions.md:51-53` says `ls` and `--resume` order sessions the same way; the code uses different projections (COR-12).
-- **Live fold.** `sessions.md` says one fold runs live and on resume; the live transcript is built by hand beside it (ARCH-15).
-- **`extra_body` (SEC-1).** The code matches `config.md:205`, whose user-only list omits `extra_body`. Adding it is a security decision, not a correction.
-- **Unwind guarantee (COR-2).** `agent-loop.md` states it without excluding child sessions, and the child driver lacks it. This is a code bug unless the spec is narrowed.
-- **`SERVO_BASH` help hiding (SEC-24).** `surfaces.md:106-112` is right and two help paths leak; this is a code bug.
-- **ADR status and crate ordinals (BLD-3, BLD-13).** All ADRs are `Proposed` or `Superseded` although the index treats accepted ones as immutable, and ordinal words such as "thirteenth crate" are repeated in about 29 places.
-- **Testkit use.** `AGENTS.md` says deterministic-provider tests use `servo-agent-testkit`, which holds only for the testkit's own tests; the e2e manifest lists it but no code there uses it (BLD-11).
+| Item | Decision | What it takes |
+|---|---|---|
+| Required checks on `main` (BLD-1) | Leave as is: `Dependency audit`, `macOS`, and `Docs` stay advisory. | Nothing. |
+| `extra_body` in project config (SEC-1). The user-only list at `config.md:205` omits it. | Only a trusted project may set it. | A trust check in `core/src/config`, the `config.md` rule, and an ADR-0011 amendment, since no provider key has this rule today. |
+| Child session unwind (COR-2). `agent-loop.md` promises it and the child driver lacks it. | Fix the code. | Give child sessions the panic handling `actor::drive` has. |
+| `SERVO_BASH` help leak (SEC-24). `surfaces.md:106-112` is right and two help paths leak. | Make the gate fail closed. | Every verb declares agent access, checked before argument parsing. |
+| `Headless` frontend (ARCH-22). `surfaces.md:203-226` describes it as live and only a test reaches it. | Route `servo run` through the session manager and keep one opening path. | A larger refactor, with its plan reviewed first. |
+| Session ordering (COR-12). `sessions.md:51-53` says `ls` and `--resume` order alike. | Fix the code. | One projection for both. |
+| Live fold (ARCH-15). `sessions.md` says one fold runs live and on resume. | Fix the code. | One incremental reducer used by both, with its plan reviewed first. |
+| Testkit claim (BLD-11). `AGENTS.md` says deterministic-provider tests use the testkit, which only its own tests do. | Fix the text and drop the unused e2e dependency. | `AGENTS.md` and `testing/e2e/Cargo.toml`. |
+| ADR status and crate ordinals (BLD-3, BLD-13). | Mark shipped ADRs `Accepted` and drop the ordinals, with one policy that the manifests define the published set. | Spec only. |
 
 ### 9.2 Structure
 
@@ -426,12 +429,12 @@ All are "read from code", not measured. Write the benchmarks first (`quality.md`
 
 ## 13. Suggested sequencing
 
-1. **Now, small and independent.** SEC-1 (`extra_body`), COR-19 (`session` locate arm), COR-6 (tool name check), BLD-1 (require the audit, macOS, and docs checks on `main`), SEC-8 (broker lookup), SEC-9 (`/dev/tty`), SEC-22 (MCP `http://`), SEC-17 (`--end-of-options`), COR-26 (suffix match), COR-22 (broken pipe).
+1. **Now, small and independent.** SEC-1 (`extra_body`), COR-19 (`session` locate arm), COR-6 (tool name check), SEC-8 (broker lookup), SEC-9 (`/dev/tty`), SEC-22 (MCP `http://`), SEC-17 (`--end-of-options`), COR-26 (suffix match), COR-22 (broken pipe).
 2. **Security batch.** SEC-2 (content-bound trust), SEC-5 and SEC-6 (read scope, environment, mach), SEC-7 (approval box), SEC-10, SEC-11, SEC-12, SEC-13, SEC-20, SEC-21, SEC-24, SEC-25. Each warrants an ADR amendment where it contradicts ADR-0011, 0015, 0018, 0025.
 3. **Resilience batch.** COR-1 (output caps), COR-2 (child unwind), COR-3 (hook fault policy), COR-4 (signals), COR-16 (timeouts), COR-10 and COR-11 (durability and schema gate), COR-32 to COR-35 (MCP lifecycle).
 4. **SDK contract pass, before M9 and M10.** ARCH-1 through ARCH-13, in this order: `non_exhaustive` and the unknown-event arm, owned and serde-able types, hook per point, split `SessionHandle` and `SessionManager`, `host` module, ARCH-11 message blocks, SDK `testing` feature. Add a schema derivation and a CI snapshot of the protocol types, and bump `API_VERSION` with a real compatibility check.
 5. **Benchmarks, then performance.** BLD-4 benches (1k-event resume, 1k-session listing, streaming TUI frame, 10k-row transcript); then PERF-1 (writer thread), PERF-7 and PERF-8 (`Arc<Message>` and one streaming pass), PERF-4 (record policy, not result), PERF-15 to PERF-18 (TUI caching, virtualization, idle skip).
 6. **Consolidation.** ARCH-14 and ARCH-15 (one reducer), ARCH-18 and ARCH-21 and ARCH-22 (one driver, one assembly, `servo run` through `SessionManager`), ARCH-23 (verb table with access column), ARCH-32 (config key table), ARCH-37 to ARCH-40 (SDK facilities for plugins), BLD-2 (test module split), BLD-3 (derived publish set and dry-run).
-7. **Roadmap and spec.** Rewrite `ROADMAP.md` to one line per slice with contract text in the tech specs, add a spec lint to CI, settle the open items in section 9.1, and add an explicit "SDK contract pass" deliverable ahead of M9.
+7. **Roadmap and spec.** Rewrite `ROADMAP.md` to one line per slice with contract text in the tech specs, add a spec lint to CI, apply the decisions in section 9.1, and add an explicit "SDK contract pass" deliverable ahead of M9.
 
 Items that change an AGENTS.md invariant and therefore need an ADR: splitting the SDK into several crates that plugins may depend on (ARCH-6 alternative), a `Registry::cli_verb` seam (ARCH-24), a new shared crate that plugins depend on (ARCH-14 variant), content-bound trust (amends ADR-0011 and ADR-0017), and the structured stop kind (amends ADR-0029). The `extra_body` fix, the config key table, and the hook fault policy amend ADR-0011 and the hook contract without breaking an invariant.
