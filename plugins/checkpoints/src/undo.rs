@@ -104,6 +104,19 @@ impl SlashCommand for Undo {
             services.print("This session is running a turn; interrupt it with Esc, then `/undo`");
             return Ok(());
         }
+        // The host switches a plugin's hooks off for the rest of a session when one
+        // of them fails. The note that tells the model what an undo moved rides on
+        // one of them, so an undo now would change files the model is never told
+        // about, and no new restore points are being recorded either.
+        if !session.hooks_active(ID) {
+            services.print(
+                "Checkpoints are switched off for this session because one of their hooks \
+                 failed (the plugin's error says why). Nothing was changed: the model could \
+                 not be told what an undo moved. `/resume` the session or start a new one to \
+                 turn them back on",
+            );
+            return Ok(());
+        }
         let Some(dir) = session.plugin_dir(ID) else {
             services.print("This session has no directory of its own, so it keeps no checkpoints");
             return Ok(());
@@ -423,6 +436,39 @@ mod tests {
             surface.offered.lock().unwrap().is_empty(),
             "no picker was shown"
         );
+    }
+
+    #[tokio::test]
+    async fn a_session_whose_checkpoint_hooks_are_off_refuses_the_undo_and_changes_nothing() {
+        let project = after_one_edit().await;
+        *project.handle.hooks_off.lock().unwrap() = Some(ID.to_owned());
+        let surface = Surface::choosing(Some(0));
+        run(&project, &surface, "").await;
+
+        let said = surface.text();
+        assert!(said.contains("switched off"), "{said}");
+        assert!(said.contains("Nothing was changed"), "{said}");
+        assert_eq!(project.read("README").as_deref(), Some("changed\n"));
+        assert_eq!(project.read("new.txt").as_deref(), Some("made\n"));
+        assert!(
+            surface.offered.lock().unwrap().is_empty(),
+            "no picker was shown"
+        );
+        assert_eq!(
+            Notes::shared().take(&project.plugin_dir()),
+            None,
+            "no note the model could not be given"
+        );
+    }
+
+    #[tokio::test]
+    async fn another_plugins_hooks_being_off_does_not_stop_the_undo() {
+        let project = after_one_edit().await;
+        *project.handle.hooks_off.lock().unwrap() = Some("jobs".to_owned());
+        let surface = Surface::choosing(Some(0));
+        run(&project, &surface, "").await;
+        assert!(surface.text().contains("Restored"), "{}", surface.text());
+        assert_eq!(project.read("README").as_deref(), Some("hello\n"));
     }
 
     #[tokio::test]

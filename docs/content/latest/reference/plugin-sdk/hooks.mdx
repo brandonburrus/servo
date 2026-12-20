@@ -45,7 +45,7 @@ window of the model the session asks now, absent when
 `ModelRef` of the provider id and model id the session asks now, which is what a
 `PriceTable` is keyed by; absent until the host says, and it follows a `/model`
 switch), `plugin()`,
-`plugin_dir()`, and
+`plugin_dir()`, `redact(text)`, and
 `with_state::<T, R>(|state| …)` for per-session plugin state keyed by plugin id
 and type. The closure is synchronous; do not await inside it.
 
@@ -61,6 +61,15 @@ files under it and never at the top level of the session directory, which holds 
 log and the host's own files. `SessionHandle::dir` and `plugin_dir` name the same
 paths for a [command or slash command](/reference/plugin-sdk/frontends/#session-manager-and-handles).
 `servo_agent_sdk::PLUGIN_STATE_DIR` is the directory's name, `"plugins"`.
+
+`redact(text)` returns `text` with what the session's redaction boundary removes
+taken out: the session's secrets, and anything its redactor recognises as one. A hook
+sees a call's arguments as they will run, credentials included, and the host scrubs
+only the copy it records, so a plugin that keeps any of that text itself, such as a
+label in its own store, passes it through `redact` first. It is synchronous. When the
+host installed no redactor, it returns the text unchanged, so calling it is never a
+reason to refuse to work. The host sets the redactor with
+`SessionState::set_redactor`, taking a `servo_agent_sdk::RedactFn`.
 
 An error, panic, or timeout in a hook disables all hooks owned by that plugin
 for the rest of the session, records `plugin.error`, and lets the turn continue

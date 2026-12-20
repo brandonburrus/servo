@@ -18,12 +18,17 @@ use crate::git::testing::repository;
 use crate::hooks::{self, Shared};
 use crate::settings::{ID, Settings};
 
+/// The credential the test host's redactor scrubs.
+pub(crate) const SECRET: &str = "sk-live-123";
+
 /// The session a command runs in, as far as `/undo` can tell: where it is and
 /// whether it is busy.
 pub(crate) struct Handle {
     dir: Option<PathBuf>,
     cwd: Mutex<PathBuf>,
     pub(crate) busy: AtomicBool,
+    /// The plugin whose hooks the session has turned off, if any.
+    pub(crate) hooks_off: Mutex<Option<String>>,
 }
 
 #[async_trait]
@@ -42,6 +47,10 @@ impl SessionHandle for Handle {
 
     fn dir(&self) -> Option<PathBuf> {
         self.dir.clone()
+    }
+
+    fn hooks_active(&self, plugin: &str) -> bool {
+        self.hooks_off.lock().unwrap().as_deref() != Some(plugin)
     }
 
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
@@ -195,6 +204,7 @@ impl Project {
             dir: shape.dir.then(|| session_dir.clone()),
             cwd: Mutex::new(root.clone()),
             busy: AtomicBool::new(false),
+            hooks_off: Mutex::new(None),
         });
         let state = SessionState::new();
         if shape.dir {
@@ -203,6 +213,10 @@ impl Project {
         if shape.handle {
             state.set_session_handle(Some(handle.clone()));
         }
+        // What the host's secrets plugin does to text it records: here, one key.
+        state.set_redactor(Some(Arc::new(|text: &str| {
+            text.replace(SECRET, "[redacted]")
+        })));
         let warnings = Arc::new(Mutex::new(Vec::new()));
         let heard = warnings.clone();
         state.set_warner(Arc::new(move |plugin: &str, message: &str| {

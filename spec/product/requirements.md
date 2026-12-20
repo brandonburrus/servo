@@ -145,7 +145,8 @@ These criteria describe intended behavior, not implementation status. Use the
   - At most `checkpoints.max_history` restore points are kept (default 50). Recording one past the cap drops the oldest, and a dropped point's content is reclaimed when the session ends. The oldest point kept still restores.
   - The checkout's git history is untouched: no ref, index, `HEAD`, stash, reflog, or config entry is written, so `git status` and `git log` read as they did before.
   - Outside a git checkout the plugin warns once per session that checkpoints are off, and records nothing, so `/undo` has nothing to restore.
-  - `/undo` is refused while a turn is running, and when there is nothing to undo yet.
+  - `/undo` is refused while a turn is running, when there is nothing to undo yet, and when the plugin's hooks have been switched off for the session by a failure, because the model could not be told what the undo moved.
+  - A restore point's label is the call's description with anything the session redacts removed, and never the command.
   - The next message the person sends carries a short note of what an undo restored, once, and not again after it.
   - A restore that cannot be completed leaves the checkout as it was before the attempt and says so, and a restore point whose content is gone is refused with nothing changed.
   - A resumed session lists the restore points it already had; a fork starts with none.

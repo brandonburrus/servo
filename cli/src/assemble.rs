@@ -957,6 +957,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         session.disable_tools();
     }
     session.set_session_handle(hosted_handle.clone());
+    session.share_faults(&hosting.faults());
     session.share_identity(&identity);
     session.set_auto_title(prepared.config.session.auto_title);
     session.set_context_policy(prepared.plugins.context_policy());

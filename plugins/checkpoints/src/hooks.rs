@@ -104,9 +104,12 @@ fn first_line(text: &str) -> Option<String> {
 ///
 /// Never the command. A hook sees the arguments as they will run, with any
 /// credential in them, and only the host's own copy is scrubbed afterwards; a
-/// label is kept in the restore point for as long as the session is.
-fn label_of(args: &BashArgs) -> String {
-    first_line(&args.description).unwrap_or_else(|| "bash call".to_owned())
+/// label is kept in the restore point for as long as the session is. The
+/// description is scrubbed the way the host scrubs it before it is kept, and
+/// before it is cut to a row, so a secret split by the cut is not left half
+/// showing.
+fn label_of(args: &BashArgs, ctx: &SessionCtx) -> String {
+    first_line(&ctx.redact(&args.description)).unwrap_or_else(|| "bash call".to_owned())
 }
 
 impl Shared {
@@ -281,7 +284,7 @@ impl Hook for Before {
         let HookEvent::ToolBefore { call } = event else {
             return Ok(HookOutcome::Continue);
         };
-        let label = label_of(&call.args);
+        let label = label_of(&call.args, ctx);
         let id = call.call_id.as_str().to_owned();
         ctx.with_state(|state: &mut State| state.calls.insert(id, label));
         if let Some(shadow) = self.0.shadow(ctx).await {
@@ -372,7 +375,7 @@ impl Hook for End {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{Project, Shape};
+    use crate::testing::{Project, SECRET, Shape};
 
     fn labels(project: &Project) -> Vec<String> {
         project.rows().into_iter().map(|row| row.label).collect()
@@ -511,6 +514,37 @@ mod tests {
             .call(&"d".repeat(200), "x", |p| p.write("a", "1"))
             .await;
         assert_eq!(project.rows()[0].label.chars().count(), 60);
+    }
+
+    #[tokio::test]
+    async fn a_credential_in_a_description_is_scrubbed_before_the_label_is_kept() {
+        let project = Project::new();
+        project.turn("go").await;
+        project
+            .call(
+                &format!("Read the account with {SECRET} as the key"),
+                "x",
+                |p| p.write("a", "1"),
+            )
+            .await;
+        assert_eq!(
+            labels(&project),
+            ["Read the account with [redacted] as the key"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_credential_the_cut_would_split_is_scrubbed_before_the_cut() {
+        let project = Project::new();
+        project.turn("go").await;
+        // The key starts at column 51 of 60: cut first, nine characters of it would
+        // be kept and a scrubber that looks for the whole key would miss them.
+        let described = format!("{} {SECRET} and more", "d".repeat(50));
+        project.call(&described, "x", |p| p.write("a", "1")).await;
+        let label = project.rows()[0].label.clone();
+        assert!(!label.contains("sk-"), "{label}");
+        assert!(label.starts_with(&"d".repeat(50)), "{label}");
+        assert_eq!(label.chars().count(), 60);
     }
 
     #[tokio::test]

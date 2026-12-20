@@ -26,6 +26,9 @@ configuration are never written. The default build links the plugin. Setting
 
 A restore point is one change, not one turn. A turn that makes several changing
 calls leaves several points, each labelled with what the call said it was for.
+A label is the call's description, cut to one line, with anything Servo redacts
+(a stored secret, for one) taken out first. It is never the command, so a command
+that carries a credential does not put it in the list.
 
 | Point | Made when |
 |---|---|

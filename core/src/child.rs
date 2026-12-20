@@ -502,6 +502,9 @@ pub struct Hosting {
     /// What confines this session's commands, filled in once the shell exists
     /// and replaced when a reload rebuilds the executor.
     posture: Option<Arc<Mutex<Option<servo_agent_sdk::SandboxPosture>>>>,
+    /// The plugins whose hooks the session has turned off, written by its hook
+    /// chain and read here to answer `hooks_active`.
+    faults: crate::HookFaults,
 }
 
 /// Where a handle sits: what it is, the host that builds its children, and the log
@@ -589,7 +592,22 @@ impl Hosting {
             identity: Identity::pending(),
             redaction: Arc::new(Mutex::new(RedactionBoundary::default())),
             posture: None,
+            faults: crate::HookFaults::default(),
         }
+    }
+
+    /// The same session, reading hook faults from `faults`, which the session is
+    /// given with `Session::share_faults` so both name one set.
+    #[must_use]
+    pub fn with_faults(mut self, faults: crate::HookFaults) -> Self {
+        self.faults = faults;
+        self
+    }
+
+    /// The faults this record reads, to hand to the session that writes them.
+    #[must_use]
+    pub fn faults(&self) -> crate::HookFaults {
+        self.faults.clone()
     }
 
     /// The same session, naming `dir` as its own directory in the store.
@@ -762,6 +780,10 @@ impl SessionHandle for CurrentSession {
         self.lineage.hosting.dir.clone()
     }
 
+    fn hooks_active(&self, plugin: &str) -> bool {
+        !self.lineage.hosting.faults.is_off(plugin)
+    }
+
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.lineage.hosting.posture()
     }
@@ -929,6 +951,10 @@ impl SessionHandle for ChildSession {
         self.lineage.hosting.dir.clone()
     }
 
+    fn hooks_active(&self, plugin: &str) -> bool {
+        !self.lineage.hosting.faults.is_off(plugin)
+    }
+
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.lineage.hosting.posture()
     }
@@ -1081,6 +1107,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     let model = session.shared_model();
     let reasoning = session.shared_reasoning();
     let identity = session.identity();
+    let faults = session.faults();
     // The child's handle commits to the child's log, so a grandchild is recorded
     // by the session that started it and not by this one.
     let emitter = session.emitter().clone();
@@ -1156,6 +1183,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
                     identity,
                     redaction: Arc::new(Mutex::new(lineage.hosting.redaction())),
                     posture: None,
+                    faults,
                 },
                 host,
                 emitter,
@@ -3183,6 +3211,30 @@ mod tests {
         assert_eq!(answer, 7);
 
         let _: Children = Children::default();
+    }
+
+    /// A handle reads the faults the session's hook chain writes: a plugin whose
+    /// hooks were turned off is not active, and no other plugin is touched by it.
+    #[tokio::test]
+    async fn a_handle_says_which_plugins_hooks_the_session_has_turned_off() {
+        let dir = tempdir("child-faults");
+        let faults = crate::HookFaults::default();
+        let mut with = lineage(&dir);
+        with.hosting = with.hosting.with_faults(faults.clone());
+        let handle = CurrentSession { lineage: with };
+        assert!(handle.hooks_active("checkpoints"), "nothing has faulted");
+
+        faults.turn_off("checkpoints");
+
+        assert!(!handle.hooks_active("checkpoints"));
+        assert!(handle.hooks_active("jobs"));
+        let unwired = CurrentSession {
+            lineage: lineage(&dir),
+        };
+        assert!(
+            unwired.hooks_active("checkpoints"),
+            "a handle over no chain has no faults to report"
+        );
     }
 
     /// A handle names the session's own directory only when the host gave it one,

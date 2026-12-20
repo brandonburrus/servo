@@ -214,6 +214,29 @@ the session it was made in. `SessionSettings` gains a required `session_dir`
 field, which breaks core's struct literals and is why the release that ships this
 is a 0.x minor bump.
 
+### Two more seams: scrubbing what a hook keeps, and whether hooks still run
+
+A hook sees a call's arguments as they will run, with any credential in them, and
+only the host's own copy is scrubbed. A label is kept in the restore point for as
+long as the session is, so the plugin labels a call by its `description` and never
+by its command, and it needs the description scrubbed as well: the model writes it,
+and can write a credential into it. `SessionCtx::redact(text)` returns the text with
+what the session's redaction boundary removes taken out, through a closure the host
+installs (`SessionState::set_redactor`, a `RedactFn`) when the session gets its
+boundary and again when a reload replaces it. With none installed it returns the
+text unchanged. The plugin scrubs the whole description before it cuts it to a
+picker row, so a credential the cut would split is not left half showing.
+
+The note that tells the model what an undo moved rides on a `UserMessage` hook, and
+a hook that faults turns off every hook of its plugin for the rest of the session.
+An undo then would change files under the model with no note, and no restore point
+would be recorded after it. `SessionHandle::hooks_active(plugin)` (default `true`)
+lets `/undo` ask first; the host answers from the set of faulted-off plugins the
+session keeps, shared with the frontend's, a command's, and a child's handle, so a
+fault after the handle was made is still seen. `/undo` then refuses and changes
+nothing, and says a `/resume` or a new session turns the plugin back on. Both are
+additive to the SDK.
+
 ### The sandbox protects the state directory
 
 The `macos` executor write-denies `<session>/plugins/`, with the rest of the
@@ -348,7 +371,7 @@ A plugin computes `<servo_home>/sessions/<id>/plugins/<id>` from the context.
   the person having committed first, and without checkpoints appearing in
   `git status`, `git log`, `git stash list`, or `git reflog`. A resumed session keeps
   its rows. Any plugin can now keep per-session files that a sandboxed command cannot
-  rewrite.
+  rewrite, and can scrub what a hook keeps and tell when its own hooks are off.
 - **Harder:** Fifteen crates move in step at each release. Adding
   `SessionSettings.session_dir` breaks struct literals of `SessionSettings`. Every
   changing call now costs a `git add -A` and a `write-tree` of the checkout.

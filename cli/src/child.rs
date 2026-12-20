@@ -16,9 +16,9 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_core::{
     BlobStore, ChildHost, ChildRequest, Children, CurrentSession, DiscardEvents, Dispatcher,
-    Emitter, Hosting, Identity, ModelSelector, NewSession, PluginSet, ProjectConfigPolicy,
-    ReasoningSelector, RetryPolicy, Session, SessionSettings, SessionStore, SharedContext,
-    commands_from, granted_from,
+    Emitter, HookFaults, Hosting, Identity, ModelSelector, NewSession, PluginSet,
+    ProjectConfigPolicy, ReasoningSelector, RetryPolicy, Session, SessionSettings, SessionStore,
+    SharedContext, commands_from, granted_from,
 };
 use servo_agent_sdk::{ApprovalPolicy, ApprovalReport};
 use servo_agent_sdk::{
@@ -270,6 +270,7 @@ impl ChildSessions {
         // child starts before its first turn ends writes its identity first.
         let identity = Identity::pending();
         let context = SharedContext::default();
+        let faults = HookFaults::default();
         let dispatcher = if commands.is_empty() {
             None
         } else {
@@ -278,6 +279,7 @@ impl ChildSessions {
             let handle: Arc<dyn SessionHandle> = CurrentSession::handle(
                 Hosting::new(id.clone(), request.depth, &dir)
                     .with_dir(open.dir())
+                    .with_faults(faults.clone())
                     .with_commands(hosted)
                     .with_model(selector.clone())
                     .with_reasoning(reasoning_selector.clone())
@@ -333,6 +335,7 @@ impl ChildSessions {
             session.disable_tools();
         }
         session.set_redaction(redaction);
+        session.share_faults(&faults);
         session.set_approvals(ApprovalReport {
             asks: false,
             headless: *self

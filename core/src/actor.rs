@@ -223,6 +223,10 @@ impl SessionHandle for Driven {
         self.hosted.dir()
     }
 
+    fn hooks_active(&self, plugin: &str) -> bool {
+        self.hosted.hooks_active(plugin)
+    }
+
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.hosted.sandbox()
     }
@@ -1881,6 +1885,43 @@ mod tests {
         ) -> Result<crate::session::Session> {
             Err(Error::Other("no child here".to_owned()))
         }
+    }
+
+    /// A frontend's handle answers for the hooks of the session it drives from what
+    /// the hosted handle reads.
+    #[tokio::test]
+    async fn a_frontend_handle_reports_the_hooks_the_session_turned_off() {
+        let faults = crate::HookFaults::default();
+        let (calls, _mailbox) = mpsc::unbounded_channel();
+        let driven = Driven {
+            hosted: crate::child::CurrentSession::handle(
+                crate::child::Hosting::new(
+                    SessionId::from("01J0000000000000000000000A"),
+                    0,
+                    "/work",
+                )
+                .with_faults(faults.clone()),
+                Arc::new(NoChildren),
+                crate::events::Emitter::new(Arc::new(DiscardEvents)),
+                crate::child::Children::new(),
+            ),
+            calls,
+            fanout: Fanout::new(
+                Arc::new(DiscardEvents),
+                Arc::new(DiscardEvents),
+                8,
+                Vec::new(),
+            ),
+            idle: Arc::new(Idle::default()),
+            approvals: Arc::default(),
+            aside: AsideSeed::default(),
+        };
+        assert!(driven.hooks_active("checkpoints"));
+
+        faults.turn_off("checkpoints");
+
+        assert!(!driven.hooks_active("checkpoints"));
+        assert!(driven.hooks_active("jobs"));
     }
 
     /// A frontend's handle names the directory the hosted session was given, so a

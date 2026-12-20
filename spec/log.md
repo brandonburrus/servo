@@ -23,7 +23,11 @@
   `SessionCtx::plugin_dir`; breaking for core, which builds `SessionSettings` with a
   new `session_dir`), the `macos` executor write-protects it
   (amending [ADR-0015](adr/0015-macos-containment-policy-and-egress.md)), and a fork
-  does not copy it. The crate is the fifteenth published one (amending
+  does not copy it. Two more additive SDK seams: `SessionCtx::redact` scrubs
+  text a hook keeps through the session's redaction boundary (restore point labels
+  use it), and `SessionHandle::hooks_active` tells a command whether its plugin's
+  hooks were switched off, so `/undo` refuses rather than change files the model is
+  never told about. The crate is the fifteenth published one (amending
   [ADR-0013](adr/0013-publish-the-secrets-plugin.md)), and `S476` stays open until
   the next release publishes it. Corrected
   [ADR-0028](adr/0028-worktree-plugin.md), which called the worktree crate the ninth

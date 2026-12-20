@@ -261,6 +261,18 @@ pub trait SessionHandle: Send + Sync {
             .map(|dir| dir.join(PLUGIN_STATE_DIR).join(plugin))
     }
 
+    /// Whether `plugin`'s hooks are still being called in this session.
+    ///
+    /// A hook that errors, panics, or runs past its timeout turns off every hook of
+    /// its plugin for the rest of the session, and the host reports it as a plugin
+    /// error. A slash command that works with its plugin's hooks, such as one that
+    /// leaves something for a hook to deliver, asks first and refuses when they are
+    /// off. A handle that cannot say answers `true`, as one with no hooks of its
+    /// own does.
+    fn hooks_active(&self, _plugin: &str) -> bool {
+        true
+    }
+
     /// What confines this session's commands, when the handle can say.
     ///
     /// A handle that only reproduces a stored log, or a test stub, answers with
@@ -683,8 +695,9 @@ impl fmt::Debug for dyn SessionHandle {
 mod tests {
     use super::*;
 
-    /// A handle that can only say what the caller built it with.
-    struct Rooted(Option<PathBuf>);
+    /// A handle that can only say what the caller built it with: where its
+    /// session is, and which plugin's hooks, if any, have been turned off.
+    struct Rooted(Option<PathBuf>, Option<&'static str>);
 
     #[async_trait]
     impl SessionHandle for Rooted {
@@ -696,6 +709,9 @@ mod tests {
         }
         fn dir(&self) -> Option<PathBuf> {
             self.0.clone()
+        }
+        fn hooks_active(&self, plugin: &str) -> bool {
+            self.1 != Some(plugin)
         }
         async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
             Err(crate::Error::Invalid("not here".to_owned()))
@@ -725,7 +741,7 @@ mod tests {
 
     #[test]
     fn a_plugins_directory_is_named_under_the_session_directory() {
-        let handle = Rooted(Some(PathBuf::from("/s/sessions/01J")));
+        let handle = Rooted(Some(PathBuf::from("/s/sessions/01J")), None);
         assert_eq!(
             handle.plugin_dir("checkpoints"),
             Some(PathBuf::from("/s/sessions/01J/plugins/checkpoints"))
@@ -739,8 +755,22 @@ mod tests {
 
     #[test]
     fn a_handle_that_cannot_name_its_directory_names_no_plugin_directory() {
-        assert_eq!(Rooted(None).dir(), None);
-        assert_eq!(Rooted(None).plugin_dir("checkpoints"), None);
+        assert_eq!(Rooted(None, None).dir(), None);
+        assert_eq!(Rooted(None, None).plugin_dir("checkpoints"), None);
+    }
+
+    #[test]
+    fn a_handle_that_does_not_say_has_its_plugins_hooks_running() {
+        let handle = Rooted(None, None);
+        assert!(handle.hooks_active("checkpoints"));
+        assert!(handle.hooks_active("anything"));
+    }
+
+    #[test]
+    fn a_handle_can_say_one_plugins_hooks_are_off_and_no_other() {
+        let handle = Rooted(None, Some("checkpoints"));
+        assert!(!handle.hooks_active("checkpoints"));
+        assert!(handle.hooks_active("jobs"));
     }
 
     #[test]
