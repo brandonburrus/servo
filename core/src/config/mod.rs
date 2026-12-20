@@ -24,6 +24,7 @@ mod keys;
 mod model;
 mod models_dev;
 mod schema;
+mod theme;
 mod write;
 
 pub(crate) use extract::PLUGIN_LAYERS_KEY;
@@ -35,6 +36,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use serde_json::{Map, Value};
+use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     CacheRates, CommandLevel, HostPort, NetworkMode, NetworkPolicy, PriceCatalog, PriceTable,
     Pricing, ReasoningEffort, SubmitWhileRunning, TranscriptVerbosity, redacted_url,
@@ -54,6 +56,7 @@ pub use models_dev::{
     URL_VARIABLE as MODELS_DEV_URL_VARIABLE, refresh as refresh_models_dev,
 };
 pub use schema::{KeyOwner, locate as locate_key};
+pub use theme::{list_themes, load_theme};
 
 /// The only encoder this build ships: the OpenAI-compatible Chat Completions
 /// wire format (`spec/adr/0004-chat-completions-only-core.md`).
@@ -459,6 +462,10 @@ pub struct TuiConfig {
     /// `steer` or `queue`. User-only: it decides what a typed line does to a turn
     /// that is running, which a repository has no business choosing.
     pub submit_while_running: SubmitWhileRunning,
+    /// The theme every terminal surface draws with: `-c theme`, else
+    /// `$SERVO_THEME`, else the `theme` key, else `dark`. User-only, because a
+    /// theme file is read from the user's own directory by name.
+    pub theme: Theme,
 }
 
 /// Timeouts and truncation for the `bash` tool.
@@ -1293,6 +1300,7 @@ const ENV_OVERRIDES: &[&str] = &[
     "SERVO_BASE_URL",
     "SERVO_API_KEY_ENV",
     "SERVO_LOG_LEVEL",
+    "SERVO_THEME",
 ];
 
 /// Validate `settings` as the whole user file at `source`, on its own.

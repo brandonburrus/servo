@@ -703,6 +703,16 @@ impl SessionManager for Sessions {
             .map_err(|error| failed(app::fail_from(error)))
     }
 
+    fn themes(&self) -> Result<servo_agent_sdk::ThemeList> {
+        let sources = self.config_sources().map_err(failed)?;
+        Ok(servo_agent_core::list_themes(&sources))
+    }
+
+    fn theme(&self, name: &str) -> Result<servo_agent_sdk::palette::Theme> {
+        let sources = self.config_sources().map_err(failed)?;
+        servo_agent_core::load_theme(&sources, name).map_err(|error| failed(error.into()))
+    }
+
     fn config_list(&self) -> Result<Vec<servo_agent_sdk::ConfigEntry>> {
         let sources = self.config_sources().map_err(failed)?;
         config::entries(&sources).map_err(failed)

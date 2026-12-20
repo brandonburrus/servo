@@ -61,7 +61,6 @@ pub(super) fn user_keybinds_path(env: &BTreeMap<String, String>) -> Option<PathB
 }
 
 /// The directory user theme files live in.
-#[allow(dead_code)]
 pub(super) fn user_themes_dir(env: &BTreeMap<String, String>) -> Option<PathBuf> {
     servo_home(env).map(|home| home.join("themes"))
 }
@@ -233,7 +232,9 @@ pub(super) fn strip_gated(layer: &mut ProjectLayer) {
     }
 }
 
-fn parse_file(path: &Path) -> Result<Option<Value>, ConfigError> {
+/// Read and parse one JSONC file whose top level is an object. A file that does
+/// not exist is `None`, and a comments-only file is an empty object.
+pub(super) fn parse_file(path: &Path) -> Result<Option<Value>, ConfigError> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),

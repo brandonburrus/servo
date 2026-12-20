@@ -63,9 +63,10 @@ pub use config::{
     ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningCapabilities,
     ReasoningProfile, ResolvedModel, RuntimeSelection, SandboxConfig, SandboxSetup, SessionConfig,
     Sources, StoredKey, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
-    default_sandbox_mode, edit_plugin_setting, in_repository, load, load_prompt_config,
-    load_prompt_config_report, load_sandbox_config, load_tui_config, load_with, load_with_report,
-    project_config_files, refresh_models_dev, set_plugin_disabled,
+    default_sandbox_mode, edit_plugin_setting, in_repository, list_themes, load,
+    load_prompt_config, load_prompt_config_report, load_sandbox_config, load_theme,
+    load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
+    set_plugin_disabled,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, Override as ConfigOverride, UserConfig, applies as config_applies,

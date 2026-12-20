@@ -169,6 +169,27 @@ impl Surface {
         }
     }
 
+    /// Read until the surface has written `escape`, or fail saying what it wrote
+    /// last. The place a colour is asserted, since the screen has only characters.
+    fn wait_for_paint(&mut self, escape: &str) {
+        let deadline = Instant::now() + PATIENCE;
+        while !self.raw.contains(escape) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !left.is_zero(),
+                "the surface never wrote `{escape}`; it showed:\n{}",
+                self.screen.text()
+            );
+            match self.seen.recv_timeout(left.min(Duration::from_millis(200))) {
+                Ok(chunk) => self.take(&chunk),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!("the surface exited before writing `{escape}`")
+                }
+            }
+        }
+    }
+
     /// Take in what the surface wrote.
     fn take(&mut self, chunk: &str) {
         self.raw.push_str(chunk);
@@ -4267,6 +4288,174 @@ fn a_session_with_the_btw_plugin_disabled_has_no_side_questions() {
     surface.wait_for("there is no `/btw`");
     assert_eq!(mock.received(), 1, "nothing was asked of the model");
 
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A surface in a terminal that takes 24-bit colour, with no models to ask.
+fn start_truecolor(home: &Path, mock: &Mock) -> Surface {
+    Surface::start_env("servo", home, home, &[], mock, |command| {
+        command.env("COLORTERM", "truecolor");
+    })
+}
+
+/// The whole journey of choosing a theme by name: the dark page is down when the
+/// surface opens, `/theme` with a name repaints it in the other theme's page, says
+/// what it did, and leaves the choice in the user config for the next start.
+#[test]
+fn a_theme_chosen_by_name_repaints_the_page_and_is_saved() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = start_truecolor(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.wait_for_paint("48;2;32;29;38");
+
+    surface.type_at("/theme light-high-contrast\r");
+    surface.wait_for("The theme is now light-high-contrast");
+    surface.wait_for_paint("48;2;255;255;255");
+
+    let saved = std::fs::read_to_string(scratch.path().join(".servo/config.json"))
+        .expect("the choice is written to the user config");
+    let saved: serde_json::Value = serde_json::from_str(&saved).expect("the config parses");
+    assert_eq!(saved["theme"], "light-high-contrast");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Where the terminal cannot take an exact tone no page is painted at all, and a
+/// theme chosen there is still saved and the surface still says so.
+#[test]
+fn a_terminal_without_24_bit_colour_is_never_given_a_page() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("/theme light\r");
+    surface.wait_for("The theme is now light");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    let printed = surface.raw.clone();
+    assert!(
+        !printed.contains("48;2;"),
+        "a terminal with no COLORTERM was sent an exact background"
+    );
+}
+
+/// A name that is not a theme changes nothing: the screen is not repainted, the
+/// words name the themes there are, and the config is not written.
+#[test]
+fn an_unknown_theme_name_is_refused_and_nothing_is_written() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = start_truecolor(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.wait_for_paint("48;2;32;29;38");
+    surface.raw.clear();
+
+    surface.type_at("/theme solarized\r");
+    surface.wait_for("No theme is named solarized");
+    surface.wait_for("light-high-contrast");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    surface.printed();
+    assert!(
+        !surface.raw.contains("48;2;253;246;227"),
+        "the light page was painted for a name that is not a theme"
+    );
+    assert!(
+        !scratch.path().join(".servo/config.json").exists(),
+        "a refused name wrote the config"
+    );
+}
+
+/// With no name the list previews each row as the cursor reaches it, and backing
+/// out puts the original theme back on the screen and writes nothing.
+#[test]
+fn the_theme_list_previews_a_row_and_backing_out_restores_the_page() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = start_truecolor(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("/theme\r");
+    surface.wait_for("Enter Choose");
+
+    surface.type_at("j");
+    surface.wait_for_paint("48;2;253;246;227");
+
+    surface.raw.clear();
+    surface.type_at("\u{3}");
+    surface.wait_for_paint("48;2;32;29;38");
+    surface.wait_until_gone("Enter Choose");
+    assert!(
+        !scratch.path().join(".servo/config.json").exists(),
+        "backing out wrote the config"
+    );
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Taking a row in the list saves it, and the next start opens in it.
+#[test]
+fn a_theme_taken_from_the_list_is_the_one_the_next_start_opens_in() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = start_truecolor(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("/theme\r");
+    surface.wait_for("Enter Choose");
+    surface.type_at("j\r");
+    surface.wait_for("The theme is now light");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    drop(surface);
+
+    let mut again = start_truecolor(scratch.path(), &mock);
+    again.wait_for(SETTLED);
+    again.wait_for_paint("48;2;253;246;227");
+    again.type_at("\u{3}");
+    assert_eq!(again.wait_for_exit(), 0);
+}
+
+/// A theme file in the user themes directory is a theme like any built-in: the
+/// config names it by its stem, the surface opens in it, and `/theme` lists it
+/// next to the others and switches to it without a restart.
+#[test]
+fn a_user_theme_file_is_selected_by_its_stem_and_listed_beside_the_built_ins() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let themes = scratch.path().join(".servo/themes");
+    std::fs::create_dir_all(&themes).expect("the themes directory");
+    std::fs::write(
+        themes.join("dusk.json"),
+        r##"{ // starts from the dark theme
+            "extends": "dark",
+            "page": "#102030",
+            "roles": { "accent": "#ff00ff" },
+        }"##,
+    )
+    .expect("a theme file");
+    std::fs::write(themes.join("broken.json"), r#"{ "roles": {} }"#).expect("a broken file");
+    std::fs::write(
+        scratch.path().join(".servo/config.json"),
+        r#"{ "theme": "dusk" }"#,
+    )
+    .expect("the user config");
+    let mock = Mock::start(Vec::new());
+
+    let mut surface = start_truecolor(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.wait_for_paint("48;2;16;32;48");
+
+    surface.type_at("/theme\r");
+    surface.wait_for("Enter Choose");
+    surface.wait_for("dusk");
+    surface.wait_for("broken");
+    surface.wait_for("Cannot be used");
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("Enter Choose");
+
+    surface.type_at("/theme broken\r");
+    surface.wait_for("The theme broken cannot be used");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }

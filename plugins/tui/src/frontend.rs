@@ -249,6 +249,7 @@ impl Interactive {
         let terminal = tty().map_err(terminal_error)?;
         let mut app = App::new(start.model.clone().unwrap_or_default(), History::load());
         app.keymap = Arc::clone(keymap);
+        app.set_theme(start.theme.clone());
         app.asking(question);
         let shared = Shared::new(app, screen, terminal, None, Vec::new(), manager);
         let accept = shared.startup().await?;
@@ -286,6 +287,7 @@ impl Interactive {
         let mut stream = session.subscribe(Some(0)).await?;
         let mut app = App::new(model, History::load());
         app.keymap = Arc::clone(&handoff.keymap);
+        app.set_theme(start.theme.clone());
         match &info {
             Some(info) => app.opened(&info.cwd),
             None => app.rooted(),
@@ -1121,6 +1123,9 @@ async fn switch(
     // and a fresh `History::load()` would drop it.
     let history = std::mem::replace(&mut shared.app().history, History::at(None)).carried();
     let mut app = App::new(model, history);
+    // The theme is the person's and the process's, not the workspace's: a `/theme`
+    // typed in this session is still in force in the one that replaces it.
+    app.palette = shared.app().palette.clone();
     // A session that has run no turn has no log to say where it works, and one
     // made in a new worktree does not work where the surface was started.
     let cwd = info
@@ -2389,6 +2394,29 @@ mod tests {
 
         assert_eq!(manager.asked(), 2);
         assert_eq!(next.sent(), ["two"]);
+    }
+
+    /// A theme chosen with `/theme` belongs to the process and not to the session
+    /// it was chosen in: the session a switch puts up is drawn in it, rather than
+    /// in the colours a new surface starts with.
+    #[tokio::test]
+    async fn a_switch_keeps_the_theme_in_force() {
+        let manager = Arc::new(Where::default());
+        let shared = surface(&manager, None);
+        shared.app().set_theme(
+            servo_agent_sdk::palette::Theme::builtin("light-high-contrast").expect("a built-in"),
+        );
+        let mut session: Arc<dyn SessionHandle> = Taking::named("original");
+        let _stream = switch(
+            &shared,
+            &mut session,
+            Taking::named("next"),
+            Vec::new(),
+            &*manager,
+        )
+        .await
+        .expect("the switch is made");
+        assert_eq!(shared.app().palette.theme().name(), "light-high-contrast");
     }
 
     /// A session kept in place with nothing to say adds nothing to the transcript.

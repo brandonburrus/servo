@@ -7,6 +7,7 @@ use servo_agent_sdk::ApprovalPolicy;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
+use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     CacheRates, CommandLevel, HostPort, NetworkMode, NetworkPolicy, Pricing, ReasoningEffort,
     SubmitWhileRunning, TranscriptVerbosity,
@@ -15,6 +16,7 @@ use servo_agent_sdk::{
 use super::error::ConfigError;
 use super::files::{KeyPath, LayerSource, Origins};
 use super::schema::CORE_ROOTS;
+use super::theme;
 use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, DEFAULT_API, Endpoint, KeySource,
     LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol,
@@ -49,7 +51,7 @@ pub(super) fn extract(
         sandbox: extract_sandbox(merged, origins)?,
         bash: extract_bash(merged, origins)?,
         budgets: extract_budgets(merged, origins)?,
-        tui: extract_tui(merged, origins)?,
+        tui: extract_tui(merged, origins, env)?,
         plugins: extract_plugins(merged, layers),
         telemetry: extract_telemetry(merged, origins)?,
         logging: extract_logging(merged, origins, env)?,
@@ -647,8 +649,15 @@ pub(super) fn extract_sandbox(
     Ok(SandboxConfig { mode, network })
 }
 
-fn extract_tui(merged: &Value, origins: &Origins) -> Result<TuiConfig, ConfigError> {
-    let mut tui = TuiConfig::default();
+fn extract_tui(
+    merged: &Value,
+    origins: &Origins,
+    env: &BTreeMap<String, String>,
+) -> Result<TuiConfig, ConfigError> {
+    let mut tui = TuiConfig {
+        theme: extract_theme(merged, origins, env)?,
+        ..TuiConfig::default()
+    };
     if let Some(block) = merged.get("tui")
         && let Some(level) =
             string_field(block, "bash_verbosity", origins, &key("tui.bash_verbosity"))?
@@ -720,6 +729,46 @@ fn extract_tui(merged: &Value, origins: &Origins) -> Result<TuiConfig, ConfigErr
         })?;
     }
     Ok(tui)
+}
+
+/// The theme to draw with: a `-c theme`, else `SERVO_THEME`, else the `theme` key.
+///
+/// An empty variable counts as unset, and a bad one is ignored while a `-c theme`
+/// names the theme, as every variable yields to its `-c`.
+fn extract_theme(
+    merged: &Value,
+    origins: &Origins,
+    env: &BTreeMap<String, String>,
+) -> Result<Theme, ConfigError> {
+    let path = key("theme");
+    let configured = string_field(merged, "theme", origins, &path)?;
+    let pinned = origins
+        .get(&path)
+        .is_some_and(|origin| origin.as_path() == std::path::Path::new(super::OVERRIDE_SOURCE));
+    let variable = env
+        .get("SERVO_THEME")
+        .map(String::as_str)
+        .filter(|value| !value.is_empty() && !pinned);
+    let Some(name) = variable.or(configured.as_deref()) else {
+        return Ok(Theme::default());
+    };
+    theme::find(env, name)?.ok_or_else(|| {
+        let hint = theme::choices(env);
+        if variable.is_some() {
+            ConfigError::env(
+                "SERVO_THEME",
+                format!("is `{name}`, which is not a theme"),
+                hint,
+            )
+        } else {
+            located(
+                origins,
+                &path,
+                format!("sets theme to `{name}`, which is not a theme"),
+                hint,
+            )
+        }
+    })
 }
 
 fn extract_bash(merged: &Value, origins: &Origins) -> Result<BashConfig, ConfigError> {
@@ -1070,7 +1119,7 @@ fn extract_plugins(merged: &Value, layers: &[LayerSource]) -> BTreeMap<String, M
         if CORE_ROOTS.contains(&id.as_str()) {
             continue;
         }
-        // The schema has already rejected legacy and planned roots; whatever
+        // The schema has already rejected legacy roots; whatever
         // remains is an opaque plugin entry, including external `command`/`args`.
         if let Some(settings) = value.as_object() {
             let mut settings = settings.clone();

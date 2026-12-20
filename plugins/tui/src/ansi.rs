@@ -13,6 +13,12 @@
 //! the reader is.
 
 use ratatui::style::{Color, Modifier, Style};
+use servo_agent_sdk::palette::Rgb;
+
+/// A colour closer to a painted page than this is all but invisible on it, such
+/// as black on a dark page. Anything that merely reads poorly is left as the
+/// program chose it: its colours carry meaning.
+const UNREADABLE: f64 = 1.5;
 
 /// What a command has said about how its output is drawn so far.
 ///
@@ -27,6 +33,8 @@ pub(crate) struct Painter {
     /// Set for a surface that is not colour, which has to read the sequences it
     /// cannot draw anyway: the words are the output there, and the colour is not.
     plain: bool,
+    /// The page the theme paints under the text, when it paints one.
+    page: Option<Rgb>,
 }
 
 impl Painter {
@@ -38,7 +46,32 @@ impl Painter {
             base,
             style: base,
             plain,
+            page: None,
         }
+    }
+
+    /// The same painter for text drawn over the page a theme paints.
+    pub(crate) fn on_page(mut self, page: Option<Rgb>) -> Self {
+        self.page = page;
+        self
+    }
+
+    /// The style the next character is drawn in: the one the program set, except
+    /// that a colour all but the same as the painted page, on text with no
+    /// background of its own, takes the surface's ink. The program chose it for
+    /// its terminal's background, and the page under it is the theme's.
+    fn shown(&self) -> Style {
+        let mut style = self.style;
+        if let Some(page) = self.page
+            && style.bg == self.base.bg
+            && style
+                .fg
+                .and_then(rgb)
+                .is_some_and(|ink| contrast(ink, page) < UNREADABLE)
+        {
+            style.fg = self.base.fg;
+        }
+        style
     }
 
     /// `line` as characters and the style each is drawn in, with every sequence
@@ -95,7 +128,7 @@ impl Painter {
                 },
                 '\r' | '\u{0}' => {}
                 c if c.is_control() && c != '\t' => {}
-                c => out.push((c, self.style)),
+                c => out.push((c, self.shown())),
             }
         }
         out
@@ -177,6 +210,65 @@ fn extended(params: &[u16]) -> (Option<Color>, usize) {
     }
 }
 
+/// The sRGB a colour is drawn as, for the colours whose value is known: exact
+/// ones, and the 256-colour table at xterm's defaults. A terminal may map its
+/// first sixteen elsewhere, so for those this is the usual value, not a promise.
+fn rgb(colour: Color) -> Option<Rgb> {
+    const SIXTEEN: [Rgb; 16] = [
+        (0, 0, 0),
+        (205, 0, 0),
+        (0, 205, 0),
+        (205, 205, 0),
+        (0, 0, 238),
+        (205, 0, 205),
+        (0, 205, 205),
+        (229, 229, 229),
+        (127, 127, 127),
+        (255, 0, 0),
+        (0, 255, 0),
+        (255, 255, 0),
+        (92, 92, 255),
+        (255, 0, 255),
+        (0, 255, 255),
+        (255, 255, 255),
+    ];
+    const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+    Some(match colour {
+        Color::Rgb(r, g, b) => (r, g, b),
+        Color::Indexed(n @ 0..=15) => SIXTEEN[usize::from(n)],
+        Color::Indexed(n @ 16..=231) => {
+            let cube = n - 16;
+            (
+                LEVELS[usize::from(cube / 36)],
+                LEVELS[usize::from(cube / 6 % 6)],
+                LEVELS[usize::from(cube % 6)],
+            )
+        }
+        Color::Indexed(n) => {
+            let grey = 8 + 10 * (n - 232);
+            (grey, grey, grey)
+        }
+        _ => return None,
+    })
+}
+
+/// The WCAG contrast ratio of two colours.
+fn contrast(one: Rgb, other: Rgb) -> f64 {
+    fn luminance((r, g, b): Rgb) -> f64 {
+        let channel = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.039_28 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+    }
+    let (a, b) = (luminance(one), luminance(other));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
 #[cfg(test)]
 mod tests {
     use super::Painter;
@@ -190,6 +282,59 @@ mod tests {
 
     fn text(painted: &[(char, Style)]) -> String {
         painted.iter().map(|(c, _)| *c).collect()
+    }
+
+    /// The foreground of the first character `line` paints over `page`.
+    fn first_ink(line: &str, page: Option<(u8, u8, u8)>) -> Option<Color> {
+        Painter::new(base(), false).on_page(page).paint(line)[0]
+            .1
+            .fg
+    }
+
+    const DARK_PAGE: (u8, u8, u8) = (0x20, 0x1d, 0x26);
+    const PAPER: (u8, u8, u8) = (0xfd, 0xf6, 0xe3);
+
+    /// A colour a program picked for its own background can be the page's: black
+    /// on a dark page, white on paper. That text takes the surface's ink, since a
+    /// row nobody can read says nothing.
+    #[test]
+    fn a_colour_that_would_vanish_into_the_page_takes_the_surfaces_ink() {
+        let ink = base().fg;
+        for (line, page) in [
+            ("\u{1b}[38;2;0;0;0mx", DARK_PAGE),
+            ("\u{1b}[30mx", DARK_PAGE),
+            ("\u{1b}[38;5;16mx", DARK_PAGE),
+            ("\u{1b}[38;5;234mx", DARK_PAGE),
+            ("\u{1b}[97mx", PAPER),
+            ("\u{1b}[38;2;255;255;255mx", PAPER),
+            ("\u{1b}[38;5;231mx", (0xff, 0xff, 0xff)),
+        ] {
+            assert_eq!(first_ink(line, Some(page)), ink, "{line:?} over {page:?}");
+        }
+    }
+
+    /// A colour that can be read is the program's to choose, and so is any colour
+    /// on a background it set itself, or where no page is painted at all.
+    #[test]
+    fn a_readable_colour_or_one_on_its_own_background_is_left_alone() {
+        assert_eq!(
+            first_ink("\u{1b}[32mx", Some(DARK_PAGE)),
+            Some(Color::Indexed(2))
+        );
+        assert_eq!(
+            first_ink("\u{1b}[38;2;255;80;80mx", Some(PAPER)),
+            Some(Color::Rgb(255, 80, 80))
+        );
+        assert_eq!(
+            first_ink("\u{1b}[30;47mx", Some(DARK_PAGE)),
+            Some(Color::Indexed(0)),
+            "black on the program's own white reads"
+        );
+        assert_eq!(
+            first_ink("\u{1b}[38;2;0;0;0mx", None),
+            Some(Color::Rgb(0, 0, 0)),
+            "with no page painted the terminal's background is what it was chosen for"
+        );
     }
 
     #[test]

@@ -51,8 +51,11 @@ enabled plugins contributed, aliases included; a surface that never routes
 `/name` lines can ignore it. `run` owns the process for the length of the call
 and returns the exit code written to the shell.
 
-`FrontendStart` carries `resume`, `model`, `task`, and the resolved `commands`
-verbosity (`CommandLevel::Command` by default).
+`FrontendStart` carries `resume`, `model`, `task`, the resolved `commands`
+verbosity (`CommandLevel::Command` by default), `transcript`, `submit_while_running`,
+and `theme`, the `Theme` the surface draws in. The theme is user-only and read once
+when the process starts, so it is the same in every workspace the surface opens
+(`Theme::dark()` by default).
 
 | `FrontendServices` method | Purpose |
 |---|---|
@@ -62,6 +65,9 @@ verbosity (`CommandLevel::Command` by default).
 | `aside` | Show what a `BoxFuture<Result<String>>` resolves to apart from the conversation, until the person closes it. A frontend that can float a box returns at once and owns the future, so the conversation keeps drawing and closing the box drops the future, which cancels the work behind it. The default waits for the answer and prints it under the title. Nothing is added to the transcript or the log. |
 | `ask` | Prompt for one line of input. |
 | `pick` | Choose one `PickItem` (with optional detail and trailing text). |
+| `pick_previewing` | `pick` for a choice whose effect can be seen before it is made: the list opens with the cursor on row `start`, and `preview` is called with the row under the cursor each time it moves. A `None` answer means the choice was backed out of, and what the preview changed is still changed, so undoing it is the command's job. The default never calls `preview` and falls back to `pick`. |
+| `theme` | The `Theme` the frontend is drawn in now, which a command that offers a choice of themes opens on and puts back. The default is the default theme, for a surface with no colours of its own. |
+| `set_theme` | Draw in a `Theme` from now on and redraw what is on screen. It writes nothing to config; that is the command's job. The default refuses with an `Invalid` error, for a surface with no colours to change. |
 | `manager` | The `SessionManager` to create, resume, list, or close sessions. |
 | `switch_to` | Move the frontend to another session. |
 | `slash_docs` | Build `CommandDoc` entries for the `/help` surface, with `CommandDoc::new` and its `with_*` methods: the struct is `#[non_exhaustive]`, so a field added later does not break a frontend. |
@@ -102,6 +108,8 @@ pub trait SessionManager: Send + Sync + 'static {
     fn slash_commands(
         &self, session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<dyn SlashCommand>>>;
+    fn themes(&self) -> Result<ThemeList>;
+    fn theme(&self, name: &str) -> Result<Theme>;
     async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed>;
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>>;
     async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved>;
@@ -124,6 +132,17 @@ with no store.
 `slash_commands` returns the commands of the plugins an open session loaded, which
 the terminal installs when it switches sessions. It defaults to `None`, which
 leaves the frontend's commands as they are.
+
+`themes` lists what a person can select: a `ThemeList` whose `entries` are the
+built-in themes in their own order, then the user theme files by name. Each
+`ThemeEntry` has the `name` it is selected by, the `path` of its file (`None` for a
+built-in), and an `error` saying why choosing it would fail, such as a file that
+does not load or one named like a built-in, which the built-in shadows.
+`ThemeList::overridden_by` names `SERVO_THEME` or `-c theme=...` when one of them,
+rather than the user config file, decides the theme a new `servo` starts on, so a
+frontend that saves a choice can say the saved value will not take effect. `theme` returns the
+resolved `Theme` for a name, and refuses a name nothing carries or a file that does
+not load instead of substituting a default. Both defaults know only the built-ins.
 
 The three worktree methods have defaults, so a manager that knows nothing of
 worktrees still compiles:

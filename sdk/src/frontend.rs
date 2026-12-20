@@ -13,6 +13,7 @@ use futures::future::BoxFuture;
 
 use crate::Result;
 use crate::manager::{ResumeTarget, SessionManager};
+use crate::palette::Theme;
 use crate::session::SessionHandle;
 
 /// What a frontend is asked to start on.
@@ -30,6 +31,9 @@ pub struct FrontendStart {
     pub transcript: TranscriptVerbosity,
     /// What a line sent while a turn runs does by default.
     pub submit_while_running: SubmitWhileRunning,
+    /// The colours a surface draws in. User-only, so it is the same in every
+    /// workspace and is read once, when the process starts.
+    pub theme: Theme,
 }
 
 /// What a line sent while a turn is running does: join that turn, or wait for the
@@ -391,6 +395,44 @@ pub trait FrontendServices: Send + Sync {
     /// and which select belong to the frontend rather than to the command.
     async fn pick(&self, title: &str, items: Vec<PickItem>) -> Result<Option<usize>>;
 
+    /// [`FrontendServices::pick`] for a choice whose effect can be seen before it
+    /// is made: the list opens with the cursor on `start`, and `preview` is called
+    /// with the row under the cursor each time it moves.
+    ///
+    /// The preview is the caller's to undo: a `None` answer means the choice was
+    /// backed out of, and whatever the preview changed is still changed. The default
+    /// never calls it, for a frontend that draws no list to move through.
+    async fn pick_previewing(
+        &self,
+        title: &str,
+        items: Vec<PickItem>,
+        start: usize,
+        preview: &(dyn Fn(usize) + Send + Sync),
+    ) -> Result<Option<usize>> {
+        let _ = (start, preview);
+        self.pick(title, items).await
+    }
+
+    /// The theme the surface is drawn in now, which a command that offers a
+    /// choice of themes needs to open on and to put back.
+    ///
+    /// The default is the default theme, for a surface with no colours of its own.
+    fn theme(&self) -> Theme {
+        Theme::default()
+    }
+
+    /// Draw in `theme` from now on.
+    ///
+    /// The surface's own palette changes and the transcript is drawn again; nothing
+    /// is written to config, which is the command's to do. The default refuses, for a
+    /// surface with no colours to change.
+    fn set_theme(&self, theme: Theme) -> Result<()> {
+        let _ = theme;
+        Err(crate::Error::Invalid(
+            "this surface cannot change its theme".to_owned(),
+        ))
+    }
+
     /// The manager, for opening, listing, and closing sessions.
     fn manager(&self) -> Arc<dyn SessionManager>;
 
@@ -648,6 +690,38 @@ mod tests {
             *surface.printed.lock().unwrap(),
             ["Warning: the config is odd"]
         );
+    }
+
+    /// A surface with no colours to change refuses a theme rather than saying it
+    /// applied one, and a surface with no list to move through still lets the
+    /// choice be made, without ever calling the preview.
+    #[tokio::test]
+    async fn a_surface_with_no_colours_refuses_a_theme_and_never_previews() {
+        let surface = Bare::default();
+        assert_eq!(
+            surface.theme(),
+            Theme::default(),
+            "it has no theme of its own"
+        );
+        let error = surface.set_theme(Theme::dark()).unwrap_err();
+        assert!(
+            matches!(&error, crate::Error::Invalid(message) if message.contains("cannot change its theme")),
+            "{error}"
+        );
+        let previewed = std::sync::atomic::AtomicUsize::new(0);
+        let chosen = surface
+            .pick_previewing("Theme", vec![PickItem::new("dark")], 0, &|_| {
+                previewed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            })
+            .await
+            .unwrap();
+        assert_eq!(chosen, None, "the plain pick answered");
+        assert_eq!(previewed.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_frontend_starts_on_the_dark_theme_unless_told_otherwise() {
+        assert_eq!(FrontendStart::default().theme.name(), "dark");
     }
 
     /// A surface with nowhere to float an answer waits for it and prints it under

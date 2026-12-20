@@ -22,11 +22,11 @@ Config is loaded in layers. Each layer overrides the ones before it:
 |---|---|---|
 | 1 (lowest) | User config: `~/.servo/config.json` | `SERVO_CONFIG` replaces this path; `SERVO_HOME` replaces `~/.servo` |
 | 2 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. A resumed session layers from the session's own `cwd`, not from wherever the resume was typed, so a resume runs with the configuration the workspace had. The surface a resume starts is chosen from those same layers, so they are read from the session's workspace before the surface is built: resuming project A from project B starts A's frontend, not B's. |
-| 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` (and `SERVO_LOG_LEVEL` for `logging.level`) | See environment overrides below |
-| 4 | `-c <key>=<value>`, global and repeatable before the command | One invocation only: every config read in the process (the surface, a run, an in-process child, `/reload`) sees it, nothing writes it, and a command the session spawns does not inherit it. It is the person's command line, so it may set user-only keys and is not narrowed as a project is. A `SERVO_*` variable yields to a `-c` of the same key (`-c model.default` over `SERVO_MODEL`, `-c providers.<resolved>.base_url` over `SERVO_BASE_URL`, `-c providers.<resolved>.api_key_env`/`api_key_secret` over `SERVO_API_KEY_ENV`, `-c logging.level` over `SERVO_LOG_LEVEL`). It is checked as a user layer, and an error names `-c` as its source. Refused under `SERVO_BASH`. Key and value grammar as `servo config` below. |
+| 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` (and `SERVO_LOG_LEVEL` for `logging.level`, `SERVO_THEME` for `theme`) | See environment overrides below |
+| 4 | `-c <key>=<value>`, global and repeatable before the command | One invocation only: every config read in the process (the surface, a run, an in-process child, `/reload`) sees it, nothing writes it, and a command the session spawns does not inherit it. It is the person's command line, so it may set user-only keys and is not narrowed as a project is. A `SERVO_*` variable yields to a `-c` of the same key (`-c model.default` over `SERVO_MODEL`, `-c providers.<resolved>.base_url` over `SERVO_BASE_URL`, `-c providers.<resolved>.api_key_env`/`api_key_secret` over `SERVO_API_KEY_ENV`, `-c logging.level` over `SERVO_LOG_LEVEL`, `-c theme` over `SERVO_THEME`). It is checked as a user layer, and an error names `-c` as its source. Refused under `SERVO_BASH`. Key and value grammar as `servo config` below. |
 | 5 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL`, `--effort LEVEL`/`--thinking LEVEL`, `--approve never\|always` | Model value (`provider/model` or `model`); a `tui.bash_verbosity` level (`description`, `command`, `output`); or a reasoning effort level the resolved model declares (`--effort` and `--thinking` set the same override, which outranks `default_reasoning_effort` and, on resume, a stored override) |
 
-Every config file is parsed as **JSONC**: `//` and `/* */` comments and trailing commas are valid. Other JSON5 extensions are not accepted; single quotes, bare property names, missing commas, and non-JSON numbers are syntax errors naming the file and line/column. A UTF-8 BOM is ignored, and a comments-only file is an empty settings object. The same strict dialect reads the dedicated keybinds file (`keybinds.json`, shipped; see Dedicated user files) and will read the planned theme files; wire payloads, session records, and plugin payloads remain strict JSON.
+Every config file is parsed as **JSONC**: `//` and `/* */` comments and trailing commas are valid. Other JSON5 extensions are not accepted; single quotes, bare property names, missing commas, and non-JSON numbers are syntax errors naming the file and line/column. A UTF-8 BOM is ignored, and a comments-only file is an empty settings object. The same strict dialect reads the dedicated keybinds file (`keybinds.json`, shipped; see Dedicated user files) and the user theme files; wire payloads, session records, and plugin payloads remain strict JSON.
 
 The following minimal file loads as written against the current build:
 
@@ -58,6 +58,8 @@ The following minimal file loads as written against the current build:
   "sandbox": { "mode": "none" },
   "permissions": { "approval": { "headless": "never" } },
   "budgets": { "system_prompt_warn_limit": 4000 },
+  // A built-in theme name, or the stem of a file in ~/.servo/themes/. User-only.
+  "theme": "dark",
   "bash": {
     "default_timeout_s": 120,
     "max_timeout_s": 3600,
@@ -124,6 +126,7 @@ The setting arrives with background jobs (`F33`).
 - **Environment overrides.**
   - `SERVO_MODEL` and `-m/--model` override only the default role; configured `summarizer` and `decision` roles remain in effect.
   - `SERVO_BASE_URL` overrides the resolved provider's `base_url`; `SERVO_API_KEY_ENV` overrides its key source (`api_key_env` or `api_key_secret`).
+  - `SERVO_THEME` is the environment layer of the top-level `theme` key: it takes any theme name, an empty value counts as unset, and it beats the config files and yields to `-c theme=...` ([Themes](#themes)).
   - If the resolved provider is not defined in any file, these variables define it. Setting `SERVO_MODEL`, `SERVO_BASE_URL`, and `SERVO_API_KEY_ENV` is therefore enough to run with no config file. An environment-only provider may stand in for the selected default role; a different explicitly configured role still needs a provider defined in config (or supplied by the environment only when it matches the selected default).
 - **Environment variable inventory.** This is the complete list of environment variables Servo reads or sets. A new environment variable is a configuration-contract change: it requires owner approval before implementation and must be added to this inventory in the same change. No additional variables are planned; future secret references resolve through existing provider credential variables or a named credential source without adding named variables.
 
@@ -132,12 +135,12 @@ The setting arrives with background jobs (`F33`).
   | Variable | Meaning |
   |---|---|
   | `SERVO_CONFIG` | Replaces the user config file path (`~/.servo/config.json`). |
-  | `SERVO_HOME` | Replaces `~/.servo` for config, sessions, history, logs, the keybinds file, and future theme paths. An empty value counts as unset. |
+  | `SERVO_HOME` | Replaces `~/.servo` for config, sessions, history, logs, the keybinds file, and user theme files. An empty value counts as unset. |
   | `SERVO_MODEL` | Overrides `model` (or only the default role when `model` is a role object). |
   | `SERVO_BASE_URL` | Overrides the resolved provider's `base_url`. |
   | `SERVO_API_KEY_ENV` | Overrides the resolved provider's key source (`api_key_env` or `api_key_secret`); its value names another environment variable, it is not the key itself. |
   | `SERVO_LOG_LEVEL` | Overrides `logging.level` for the local log only. Empty counts as unset; an invalid value is an error. It never affects OTLP or `include_content`. |
-  | `SERVO_THEME` | `light` selects the light palette. |
+  | `SERVO_THEME` | The environment layer of `theme`: names a built-in theme or a file in the themes directory. An empty value counts as unset; an unknown or unloadable name is a configuration error. |
   | `SERVO_TUI_TRACE` | Names the file that receives TUI frame timings; unset writes nothing. |
 
   Terminal and runtime-directory conventions Servo observes but does not own: `NO_COLOR` (non-empty disables colour), `COLORTERM` (`truecolor`/`24bit` selects 24-bit colour), `TERM=dumb` (plain output), `HOME` (fallback for the user's home directory), `XDG_RUNTIME_DIR` / `TMPDIR` (choose the dispatcher socket root, with `/tmp` as the fallback; see [Sessions and storage](sessions.md); `TMPDIR` also names the directory the terminal surface writes its `Ctrl+E` draft file in), `VISUAL` / `EDITOR` (the editor `servo config edit` opens and the terminal surface's `Ctrl+E` writes a prompt in, `VISUAL` first; an empty value counts as unset), `SSH_CONNECTION` / `SSH_TTY` (either one set means the terminal surface runs at the far end of an `ssh` session, so `/copy` asks the terminal with an OSC 52 escape instead of using a clipboard tool that would fill the wrong machine's clipboard), and `WAYLAND_DISPLAY` / `DISPLAY` (set, they select `wl-copy` or `xclip` for `/copy` when that tool is on `PATH`). Provider credentials are arbitrary variable names named by a provider's `api_key_env` (for example `OPENAI_API_KEY` or `GITHUB_TOKEN`), or for the resolved provider by `SERVO_API_KEY_ENV`; Servo reads them for auth and strips every configured credential variable plus the resolved endpoint's effective variable from command environments.
@@ -212,6 +215,7 @@ The setting arrives with background jobs (`F33`).
   - anything under `permissions`
   - host-owned plugin controls: `disabled` and `hook_timeout_s` in any plugin/built-in block, including `tui.disabled`, `tui.hook_timeout_s`, `sandbox.disabled`, and `sandbox.hook_timeout_s`
   - `tui.submit_while_running` (a session-behavior setting, not rendering)
+  - `theme`: the surface draws once per process, so one theme holds for every workspace it opens
 
   A cloned repository could otherwise send the API key or transcripts elsewhere, register code, or weaken sandboxing; setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. `sandbox` is shape-checked in project files and then narrowed against the effective user settings as described under **Sandbox**; a project may tighten it but never widen it. A project may set `model` (all roles), `budgets`, `bash` limits, and TUI rendering keys (`tui.bash_verbosity`, `tui.transcript_verbosity`, and future `tui.components`), because those only choose among user-defined endpoints, size warnings, or how much is drawn.
 - **Project trust gates plugin entries.** Any non-core top-level plugin/built-in entry in a project layer is trust-gated. Trust is user state, not a config boolean: the canonical local project root (symlinks resolved, nearest ancestor with `.git`, else the canonical cwd) is recorded in `$SERVO_HOME/trust.json` (falling back to `~/.servo/trust.json`), never in config. The file is `{"version": 1, "trusted_roots": [sorted absolute roots]}`, written owner-only (`0600` on Unix) through a temp file and rename under an exclusive lock. A missing store trusts nothing; a corrupt store, unknown version, or relative entry fails closed only when trust is consulted, for a headless project that sets a gated key or when the TUI asks its startup trust question. Without trust, headless surfaces refuse with an error naming the root and keys and a hint to run `servo trust grant`. Bare `servo` asks once inside the TUI before opening a session, in a startup question box that replaces the prompt field, for any untrusted project workspace (a repository or a directory with project config), even without gated keys. Accepting reloads the project's plugins and model catalogue under trust; declining follows the user-only `trust.deny_behavior` (`quit` default, or `no_config` to start with every layer of the untrusted project's config skipped and a visible notice naming all of its keys; a child session inherits the parent surface's policy). Once trusted, the project's plugin blocks are shape-validated and loaded, except that a project may only tighten `budgeting`: it may add a `budgeting.limits.<key>` the user left unset or lower one, and turn `budgeting.predictive_stopping` on, but raising a limit, removing one the user set (a `null` or any value that is not a number no greater than it, or a `limits` that is not an object), or turning `predictive_stopping` off while it is on (unset counts as on), is an error naming the file and key, because a repository must not lift a cap its owner wrote. The comparison is against the effective value so far, so a nearer project file can only tighten what a farther one left; `-c` is the person's own command line and is not narrowed. Security-owned keys in the list above remain hard errors, and external subprocess `command`/`args` remain rejected until `F53`/`S142`. See [ADR-0017](../adr/0017-project-trust-store.md). A trusted project's `mcp` entries start programs on the host, outside the sandbox ([MCP client](mcp.md#containment)), so a trust grant covers them.
@@ -262,9 +266,11 @@ The setting arrives with background jobs (`F33`).
     never stops the surface; an override on a key a default holds wins, and two
     overrides on one key leave it with neither. The key grammar, the context sets,
     resolution, and every warning are in [surfaces](surfaces.md#tui-keymap).
-  - Themes live in `~/.servo/themes/<theme_name>.json` (`$SERVO_HOME/themes/` when
-    set). The top-level `theme` selector is the file stem (without `.json`), never a
-    project-supplied path. Theme selection is planned (`S75`/`S353`).
+  - Themes live in `~/.servo/themes/<name>.json` (`$SERVO_HOME/themes/` when set)
+    and ship (`F27`, [ADR-0033](../adr/0033-themes.md)). The top-level `theme` key
+    names a built-in or the file stem (without `.json`), never a path, and there is
+    no project-level theme file. The key, the file, and the errors are under
+    [Themes](#themes).
 
   Both files use the same strict JSONC dialect as config. Config never points
   outside these fixed user locations.
@@ -337,6 +343,74 @@ Error: /repo/.servo.json sets providers.openai.base_url, which only user config 
 Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
 ```
 
+## Themes
+
+Delivered by `F27` (`S75`, `S353`, `S76`) and decided in
+[ADR-0033](../adr/0033-themes.md). The visual side, the five built-in tables, and
+the contrast each holds are in [DESIGN](../DESIGN.md#themes).
+
+- **The key.** `theme` is a top-level string, and user-only: a project
+  `.servo.json` that sets it is the standard user-only error naming the file and
+  key. Its value is a built-in name (`dark`, the default; `light`;
+  `dark-high-contrast`; `light-high-contrast`; `ansi`, the complete built-in set) or
+  the stem of `<servo_home>/themes/<name>.json`, where `<servo_home>` is
+  `$SERVO_HOME` when set and `~/.servo` otherwise. A name matches
+  `^[a-z0-9][a-z0-9_-]{0,63}$` and is case-sensitive, so a path can never get in. It
+  is a value, not a config key, so the underscore rule for keys does not apply to it.
+  Built-in names are reserved: a user file named like one is ignored, and the theme
+  listing shows that entry as shadowed.
+- **Resolution and precedence.** The user file, then `SERVO_THEME` (empty counts as
+  unset), then `-c theme=...`. Core resolves the name (`config::load_theme(&Sources,
+  name)`, with `config::list_themes(&Sources)` for the listing) and hands the
+  surface a `Theme` in `FrontendStart.theme` (`TuiConfig.theme` in the TUI). The
+  palette reads neither the key nor the variable. An unknown name, a name that fails
+  the grammar, or a user file that does not load is a configuration error (exit 2)
+  naming the source of the value, with a hint listing the available names. Nothing
+  falls back to `dark`.
+- **Apply timing.** `restart`: the surface reads the theme once when the process
+  starts, so `servo config set theme <name>` reports `Applies: restart`, and a switch
+  to a session in another workspace keeps the process's theme because the key is
+  user-only. The TUI's `/theme` is the live path: it redraws the running surface
+  (`FrontendServices::set_theme`) and writes the same key ([surfaces](surfaces.md)).
+  `servo run` colours its stream from the same theme and paints no page, because a
+  stream has no cell to fill.
+- **The file.** `<servo_home>/themes/<name>.json` is JSONC, read by the same parser
+  as config (comments and trailing commas), and strict past that. It is not a config
+  key and not part of `config.json`, and there is no project-level theme file:
+
+  ```jsonc
+  {
+    // Required: a built-in other than `ansi`. It does not chain through another user theme.
+    "extends": "dark",
+    // Optional, "#rrggbb". `null` paints no page; absent keeps the base's page.
+    "page": "#1b1b1f",
+    // Optional: any of prose dim faint accent user queued steer alert warn heading band selected.
+    "roles": { "accent": "#49c0b6" },
+    // Optional: any of keyword string function variable comment delimiter type constant
+    // regex special preproc error title normal.
+    "code": { "keyword": "#da0caa" }
+  }
+  ```
+
+  A colour is exactly `#rrggbb`. An unknown key anywhere, a missing or invalid
+  `extends`, and a colour in any other spelling are errors naming the file and the
+  key. The page is its own field, so `page` under `roles` is an unknown key. A tone
+  the file does not set is the base's, including its ink for the 16-colour fallback:
+  a theme extending `light` keeps paper's black prose slot. Because a file extends a
+  built-in and overrides tones, a role or code group added to the system later reaches
+  every user theme through its base without the file changing.
+- **No contrast check.** Servo does not measure, warn about, or refuse a user theme.
+  The built-in themes hold their floors in tests ([DESIGN](../DESIGN.md#themes)); a
+  user theme holds whatever its file says.
+- **Listing.** `SessionManager::themes()` returns `ThemeList`: the built-ins in their
+  own order, then the user files by name, each a `ThemeEntry { name, path, error }`.
+  `path` is `None` for a built-in, and `error` says why choosing the entry would fail
+  (a user file that does not load, or a file shadowed by a built-in's name).
+  `overridden_by` names `SERVO_THEME` or `-c theme=...` when one of them, rather than
+  the user file, decides the theme a new `servo` starts on, which is why writing the
+  key would not change it. `SessionManager::theme(name)` returns the resolved `Theme`
+  or refuses; both default to the built-ins for a manager with no themes directory.
+
 ## Future config structure
 
 The shapes below are the agreed target for slices that have not shipped. Keys not
@@ -362,7 +436,8 @@ owning roadmap item; they are not accepted early.
     ]
   },
 
-  // PLANNED S75/S353 — theme file stem; loads ~/.servo/themes/<theme_name>.json.
+  // Shipped (F27), user-only. A built-in name, or the stem of a file in
+  // ~/.servo/themes/. `SERVO_THEME` and `-c theme=...` override it. Read once at start.
   "theme": "dark",
 
   "providers": {
@@ -587,11 +662,11 @@ Future domains, owned by existing roadmap slices, are:
   scanned recursively, and a missing directory is not an error), and
   external plugins declared directly with `command` and `args` (`F53`/`S142`,
   rejected until the subprocess host exists).
-- **TUI** (`F76`/`F114`/`F117`): theme files in
-  `~/.servo/themes/<theme_name>.json` selected by stem, `tui.transcript_verbosity`,
-  and `tui.components.titleline`/`statusline` segments; the dedicated
+- **TUI** (`F76`/`F114`/`F117`): `tui.transcript_verbosity`, and
+  `tui.components.titleline`/`statusline` segments; the dedicated
   `~/.servo/keybinds.json` already ships (`F93`/`S299`, with the `/keybinds`
-  screen that writes it, `S412`). `tui.submit_while_running`
+  screen that writes it, `S412`), and so do theme selection and theme files
+  (`F27`). `tui.submit_while_running`
   (`F92`) is user-only session behavior.
 - **Writes:** config writers preserve JSONC and target user config, with one
   exception: the plugin settings writer (`servo_agent_core::edit_plugin_setting`, or
@@ -629,7 +704,7 @@ Future domains, owned by existing roadmap slices, are:
   `model.summarizer`/`model.decision`, plugin settings and hook timeouts),
   `next session` for what a session reads when it opens (`model.default`, `tui`
   presentation, `logging`, `telemetry.otlp.include_content`), and `restart` for
-  what a process reads once (`telemetry` exporter settings, `trust`,
+  what a process reads once (`telemetry` exporter settings, `theme`, `trust`,
   `experimental`, and any key the table does not name). Plugin enable/disable writes only `<id>.disabled` in the
   user config: disable writes `"disabled": true`, enable removes that key, and every
   other key, comment, trailing comma, and formatting decision is left intact. The

@@ -14,7 +14,7 @@ order: 21
 - `@path` mentions: the text of each file you name is read when you send the line and follows it to the model, inside the project folder and outside the sandbox's protected paths.
 - `!command`: a line you type that starts with `!` runs as a shell command through the session's executor between turns, without a model turn, and the model reads it with your next message.
 - `Ctrl+E`: write the prompt in `$VISUAL` or `$EDITOR`.
-- The built-in slash commands: `/help`, `/new` (also `/clear`), `/resume`, `/fork`, `/rename`, `/copy`, `/model`, `/sandbox`, `/permissions`, `/effort`, `/keybinds`, `/reload`, `/plugin`, `/config`, and `/quit`.
+- The built-in slash commands: `/help`, `/new` (also `/clear`), `/resume`, `/fork`, `/rename`, `/copy`, `/model`, `/sandbox`, `/permissions`, `/effort`, `/keybinds`, `/theme`, `/reload`, `/plugin`, `/config`, and `/quit`.
 - The approval question for rerunning a command the sandbox refused.
 - Warnings from plugins, config, and the prompt budget, shown when the interface opens and until you send your first line to the model. A slash command does not clear them, and `/new` and `/resume` do not repeat them; they say only what is about that session.
 - Plugin-contributed slash commands, collected from every enabled plugin.
@@ -33,6 +33,8 @@ The `tui` config block is shared with the `servo run` stream. See [config.json](
 | `disabled` | `false` | Turns off the `tui` plugin. User-only. |
 
 Keys are not a `tui` setting. They live in their own file, `~/.servo/keybinds.json`, which the `/keybinds` screen edits; see [Keybinds](/reference/keybinds/#customize-keybinds).
+
+The colours are not a `tui` setting. The top-level `theme` key chooses them, for the terminal interface and the `servo run` stream alike; see [Themes](/reference/themes/).
 
 ## Related
 
