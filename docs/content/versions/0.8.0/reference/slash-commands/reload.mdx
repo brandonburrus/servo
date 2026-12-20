@@ -1,0 +1,54 @@
+---
+title: /reload
+description: "Reload config, plugin registrations, the system prompt, and session wiring for later turns."
+order: 70
+---
+
+`/reload` rebuilds the session from the current configuration without starting a
+new session. It re-reads user and trusted project config (any `-c` overrides
+Servo was started with still apply), reloads the plugin set
+and re-renders the system prompt, then swaps in rebuilt hook chains, commands,
+provider, executor, context policy, slash commands, prompt, and redaction.
+Subsequent turns use the new wiring; the transcript and session ID stay the same.
+A reload never takes redaction away: if the reloaded plugin set has no redactor,
+as after disabling `secrets`, the session and the children it spawns afterwards
+keep the one it had until the session ends.
+The level set with [`/effort`](/reference/slash-commands/effort/) stays in force
+while the reloaded model still declares it. A level it no longer declares is
+cleared, so the model's configured default applies, and a reload whose provider
+cannot carry the resulting level is refused.
+Logging and telemetry settings are not re-applied: changes to them take effect at
+the next session start or resume.
+
+It takes no arguments and is idle-only. While a turn, a hosted plugin command, or a command you
+ran with `!` is running, `/reload` refuses rather than interrupting it. If any step fails, the
+session keeps its previous prompt, plugins, hooks, commands, provider, executor,
+and policy.
+
+On success `/reload` reports the new prompt hash, the enabled plugins, and the
+slash commands now routable by the surface. The prompt body and secrets are not
+printed.
+
+It also lists warnings, none of which stops the reload:
+
+- what a session start would warn about: plugin warnings, a system prompt over
+  its budget, a command that shadows one on your `PATH`, and an ignored
+  `extra_body.reasoning_effort`;
+- the reasoning effort you chose with `/effort` being cleared;
+- the provider's prompt cache being invalidated in full, because the system
+  prompt changed or the cache markers were turned on or off (never said when the
+  model's `caching.mode` is `none`);
+- the sandbox executor or network policy differing from what the session was
+  running, with the old and new values.
+
+The prompt hash changes only when the rendered prompt does: a reload that
+changes it starts a new cached prefix on the next request and says so, and one
+that does not leaves the prefix as it was and says nothing. A plugin that owns a frontend takes effect only in
+the next session; use `/plugin` to change enablement and see when each change
+applies.
+
+## See also
+
+- [Slash commands](/reference/slash-commands/)
+- [servo plugin](/reference/commands/plugin/)
+- [Servo Events](/reference/servo-events/)

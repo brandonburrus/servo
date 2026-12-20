@@ -7,6 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-20
+
+### Added
+
+- Ask a side question with `/btw <question>`. The model answers from the
+  conversation so far in a box over the terminal, without anything reaching the
+  transcript, the session log, or the store, and the line you typed is not echoed.
+  It works while a turn is running, and closing the box before the answer lands
+  cancels the question. The box scrolls with the arrow keys, `j`/`k`, `PageUp`,
+  and `PageDown`, and its keys can be moved in `keybinds.json`; `Esc` and `Ctrl+C`
+  always close it. A side question runs no tools and is not counted against a
+  session budget.
+- Take back what a session changed with `/undo`. After each tool call, and before
+  a turn's first one, Servo snapshots the session's git checkout into a repository
+  the session owns, so edits you made yourself and `!` commands are captured too.
+  `/undo` lists the restore points newest first, restores the one you pick, and
+  prints what was changed back, re-created, and removed. An undo is itself a
+  restore point, and the next message you send tells the model which files moved.
+  Your own git history, index, refs, and config are never written, and ignored
+  files are neither captured nor restored. It works only inside a git checkout and
+  is on by default. `checkpoints.max_history` (default 50, 1 to 1000) sets how many
+  restore points are kept, `checkpoints.exclude` lists extra gitignore-style
+  patterns to skip, and `checkpoints.disabled: true` removes the plugin.
+- Choose a theme. Five ship: `dark` (the default), `light`, `dark-high-contrast`,
+  `light-high-contrast`, and `ansi`, which uses only the terminal's own 16 colors
+  and never paints a background. Set one with the `theme` config key, the
+  `SERVO_THEME` environment variable, or `-c theme=<name>`; `/theme <name>`
+  switches live and saves the key, and `/theme` alone opens a picker that previews
+  each theme and restores the original on `Esc`.
+- Write your own theme. `~/.servo/themes/<name>.json` (`$SERVO_HOME/themes/<name>.json`)
+  extends a built-in and overrides the page color, the role colors, or the code
+  colors it names.
+
+### Changed
+
+- On a 24-bit color terminal the default `dark` theme now paints the whole screen
+  `#201d26` instead of showing the terminal's own background. Use the `ansi`
+  theme to keep the terminal's background. With 16 colors or `NO_COLOR` nothing is
+  painted.
+- `SERVO_THEME` is case-sensitive, and an unknown value is now a configuration
+  error (exit `2`) instead of being ignored. `SERVO_THEME=light` still selects the
+  `light` theme.
+- Colors in fenced code blocks come from the active theme and fall back to the
+  terminal's 16 colors when it cannot show 24-bit color, where they used to send
+  24-bit colors regardless.
+- A theme set with `servo config set theme` applies at the next start; use `/theme`
+  to switch the running session.
+
 ## [0.8.0] - 2026-12-19
 
 ### Added
@@ -489,7 +537,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/brandonburrus/servo/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/brandonburrus/servo/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/brandonburrus/servo/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/brandonburrus/servo/compare/v0.5.0...v0.6.0
