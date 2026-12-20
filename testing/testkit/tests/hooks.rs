@@ -179,6 +179,7 @@ fn settings(cwd: &Path, hooks: Vec<RegisteredHook>) -> SessionSettings {
         hooks,
         // Short enough that a hook which never returns is a fast test.
         hook_timeouts: BTreeMap::from([("guard".to_owned(), Duration::from_millis(20))]),
+        session_dir: None,
     }
 }
 

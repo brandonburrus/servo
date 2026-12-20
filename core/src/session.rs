@@ -272,6 +272,10 @@ pub struct SessionSettings {
     pub hooks: Vec<RegisteredHook>,
     /// Per-plugin hook timeouts, from `<id>.hook_timeout_s`.
     pub hook_timeouts: BTreeMap<String, Duration>,
+    /// This session's own directory in the store, from which each plugin's
+    /// per-session state directory is named. `None` for a session with no
+    /// directory of its own, such as a test's.
+    pub session_dir: Option<PathBuf>,
 }
 
 /// How a turn ended.
@@ -904,6 +908,15 @@ impl Session {
     #[must_use]
     pub fn cwd(&self) -> &str {
         &self.settings.cwd
+    }
+
+    /// The session's own directory in the store, when it has one.
+    ///
+    /// A plugin's child resolves it for the handle the plugin keeps, because the
+    /// handle is built from what the child came up with.
+    #[must_use]
+    pub fn session_dir(&self) -> Option<&std::path::Path> {
+        self.settings.session_dir.as_deref()
     }
 
     /// The emitter this session's events go through.
@@ -3417,6 +3430,7 @@ fn chain_for(settings: &SessionSettings, emitter: Emitter) -> HookChain {
     );
     chain.set_model(&settings.provider, &settings.model);
     chain.set_context_window(settings.reasoning.context_window);
+    chain.set_session_dir(settings.session_dir.clone());
     chain
 }
 
@@ -4112,6 +4126,7 @@ mod tests {
             dispatcher: None,
             hooks: Vec::new(),
             hook_timeouts: super::BTreeMap::new(),
+            session_dir: None,
             reasoning: crate::config::ReasoningProfile::default(),
             reasoning_effort: None,
         }
@@ -12497,6 +12512,67 @@ mod tests {
             .expect("turn");
 
         assert_eq!(*seen.lock().unwrap(), [Some(100), Some(300)]);
+    }
+
+    /// Reads the plugin directory a hook's context names and writes it down.
+    struct DirProbe(Arc<Mutex<Vec<Option<std::path::PathBuf>>>>);
+
+    #[async_trait]
+    impl servo_agent_sdk::Hook for DirProbe {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            servo_agent_sdk::HookPoint::UserMessage
+        }
+
+        async fn call(
+            &self,
+            _event: &mut servo_agent_sdk::HookEvent<'_>,
+            ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            self.0.lock().unwrap().push(ctx.plugin_dir());
+            Ok(servo_agent_sdk::HookOutcome::Continue)
+        }
+    }
+
+    /// A hook is told where its plugin keeps this session's state when the
+    /// session has a directory, and is told nothing when it has none.
+    #[tokio::test]
+    async fn a_hook_reads_where_its_plugin_keeps_the_sessions_state() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut set = settings(&cwd);
+        set.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+            "probe",
+            Arc::new(DirProbe(Arc::clone(&seen))),
+        )];
+        set.session_dir = Some(std::path::PathBuf::from("/s/sessions/sess_1"));
+        let provider = Plays::new([saying("one", FinishReason::STOP)]);
+        let mut session = session_with_settings(&cwd, &keeps, set, provider);
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("turn");
+
+        let keeps = Keeps::default();
+        let mut bare = settings(&cwd);
+        bare.hooks = vec![servo_agent_sdk::RegisteredHook::new(
+            "probe",
+            Arc::new(DirProbe(Arc::clone(&seen))),
+        )];
+        let provider = Plays::new([saying("one", FinishReason::STOP)]);
+        let mut session = session_with_settings(&cwd, &keeps, bare, provider);
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("turn");
+
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                Some(std::path::PathBuf::from("/s/sessions/sess_1/plugins/probe")),
+                None
+            ]
+        );
     }
 
     /// Reads the model a hook's context carries and writes it down.

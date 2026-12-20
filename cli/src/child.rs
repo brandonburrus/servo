@@ -325,6 +325,7 @@ impl ChildSessions {
             dispatcher,
             hooks: prepared.plugins.hooks().to_vec(),
             hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
+            session_dir: Some(open.dir().to_path_buf()),
         };
         let mut session = Session::start(settings, prompt, provider, shell, emitter);
         if spec.no_tools {

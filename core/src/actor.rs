@@ -219,6 +219,10 @@ impl SessionHandle for Driven {
         self.hosted.cwd()
     }
 
+    fn dir(&self) -> Option<std::path::PathBuf> {
+        self.hosted.dir()
+    }
+
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.hosted.sandbox()
     }
@@ -1681,6 +1685,7 @@ mod tests {
                 dispatcher: None,
                 hooks: Vec::new(),
                 hook_timeouts: std::collections::BTreeMap::new(),
+                session_dir: None,
                 reasoning: crate::config::ReasoningProfile::default(),
                 reasoning_effort: None,
             },
@@ -1876,6 +1881,45 @@ mod tests {
         ) -> Result<crate::session::Session> {
             Err(Error::Other("no child here".to_owned()))
         }
+    }
+
+    /// A frontend's handle names the directory the hosted session was given, so a
+    /// slash command can find where its plugin keeps the session's state.
+    #[tokio::test]
+    async fn a_frontend_handle_names_the_directory_of_the_session_it_drives() {
+        let (calls, _mailbox) = mpsc::unbounded_channel();
+        let driven = |hosting: crate::child::Hosting| Driven {
+            hosted: crate::child::CurrentSession::handle(
+                hosting,
+                Arc::new(NoChildren),
+                crate::events::Emitter::new(Arc::new(DiscardEvents)),
+                crate::child::Children::new(),
+            ),
+            calls: calls.clone(),
+            fanout: Fanout::new(
+                Arc::new(DiscardEvents),
+                Arc::new(DiscardEvents),
+                8,
+                Vec::new(),
+            ),
+            idle: Arc::new(Idle::default()),
+            approvals: Arc::default(),
+            aside: AsideSeed::default(),
+        };
+        let id = || SessionId::from("01J0000000000000000000000A");
+
+        let named = driven(crate::child::Hosting::new(id(), 0, "/work").with_dir("/s/sessions/A"));
+        assert_eq!(named.dir(), Some(std::path::PathBuf::from("/s/sessions/A")));
+        assert_eq!(
+            named.plugin_dir("checkpoints"),
+            Some(std::path::PathBuf::from(
+                "/s/sessions/A/plugins/checkpoints"
+            ))
+        );
+        assert_eq!(
+            driven(crate::child::Hosting::new(id(), 0, "/work")).dir(),
+            None
+        );
     }
 
     /// A frontend's handle reads and edits the context through the session's own
@@ -2505,6 +2549,7 @@ mod tests {
                 .chain(hooks)
                 .collect(),
                 hook_timeouts: std::collections::BTreeMap::new(),
+                session_dir: None,
                 reasoning,
                 reasoning_effort: None,
             }

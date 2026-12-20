@@ -477,6 +477,9 @@ pub struct Hosting {
     depth: u8,
     /// The directory this session runs in, which its children default to.
     cwd: PathBuf,
+    /// The session's own directory in the store, when it has one, which is where
+    /// a plugin's per-session state lives.
+    dir: Option<PathBuf>,
     /// The commands it hosts, which a child's filter narrows rather than replaces.
     /// Shared so a reload updates what later children inherit.
     commands: Arc<Mutex<Vec<String>>>,
@@ -578,6 +581,7 @@ impl Hosting {
             id,
             depth,
             cwd: cwd.into(),
+            dir: None,
             commands: Arc::new(Mutex::new(Vec::new())),
             model: ModelSelector::new(""),
             reasoning: ReasoningSelector::new(ReasoningInfo::default()),
@@ -586,6 +590,13 @@ impl Hosting {
             redaction: Arc::new(Mutex::new(RedactionBoundary::default())),
             posture: None,
         }
+    }
+
+    /// The same session, naming `dir` as its own directory in the store.
+    #[must_use]
+    pub fn with_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.dir = Some(dir.into());
+        self
     }
 
     /// The same session, reporting its posture from the slot its caller installs.
@@ -745,6 +756,10 @@ impl SessionHandle for CurrentSession {
 
     fn cwd(&self) -> Option<PathBuf> {
         Some(self.lineage.hosting.cwd.clone())
+    }
+
+    fn dir(&self) -> Option<PathBuf> {
+        self.lineage.hosting.dir.clone()
     }
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
@@ -910,6 +925,10 @@ impl SessionHandle for ChildSession {
         Some(self.lineage.hosting.cwd.clone())
     }
 
+    fn dir(&self) -> Option<PathBuf> {
+        self.lineage.hosting.dir.clone()
+    }
+
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.lineage.hosting.posture()
     }
@@ -1057,6 +1076,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // one rather than to this session's. Its commands and model are its own too:
     // a grandchild inherits what this child ended up with, not what it asked for.
     let cwd = PathBuf::from(session.cwd());
+    let dir = session.session_dir().map(std::path::Path::to_path_buf);
     let commands = session.commands().to_vec();
     let model = session.shared_model();
     let reasoning = session.shared_reasoning();
@@ -1124,6 +1144,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
                     id,
                     depth,
                     cwd,
+                    dir,
                     // What the child resolved for itself: its own model, and the
                     // commands its own filter left it, which its children inherit.
                     commands: Arc::new(Mutex::new(commands)),
@@ -1714,6 +1735,9 @@ mod tests {
                 dispatcher: None,
                 hooks,
                 hook_timeouts: std::collections::BTreeMap::new(),
+                // Every fake session has a directory of its own, so a test can
+                // tell whose a handle names.
+                session_dir: Some(cwd.join("session-dir")),
                 reasoning,
                 reasoning_effort: None,
             },
@@ -1815,6 +1839,25 @@ mod tests {
                 supported: vec!["low".to_owned(), "medium".to_owned(), "high".to_owned(),],
             },
             "the child starts on its own default and declares its own levels"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The handle a plugin keeps for its child names the child's own directory,
+    /// not its parent's: the child keeps its own plugin state.
+    #[tokio::test]
+    async fn a_spawned_childs_handle_names_the_childs_own_session_directory() {
+        let dir = tempdir("child-own-dir");
+        let (parent, _host) = handle(&dir, 0);
+        let spawned = parent
+            .spawn(servo_agent_sdk::ChildSpec::new("go"))
+            .await
+            .expect("the child starts");
+        let child_cwd = dir.join("1");
+        assert_eq!(spawned.session.dir(), Some(child_cwd.join("session-dir")));
+        assert_eq!(
+            spawned.session.plugin_dir("checkpoints"),
+            Some(child_cwd.join("session-dir/plugins/checkpoints"))
         );
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -3140,6 +3183,32 @@ mod tests {
         assert_eq!(answer, 7);
 
         let _: Children = Children::default();
+    }
+
+    /// A handle names the session's own directory only when the host gave it one,
+    /// and a plugin's directory is named under that one.
+    #[tokio::test]
+    async fn a_handle_names_the_session_directory_it_was_given_and_none_it_was_not() {
+        let dir = tempdir("child-dir");
+        let bare = CurrentSession {
+            lineage: lineage(&dir),
+        };
+        assert_eq!(bare.dir(), None);
+        assert_eq!(bare.plugin_dir("checkpoints"), None);
+
+        let mut named = lineage(&dir);
+        named.hosting = named.hosting.with_dir("/s/sessions/sess_parent");
+        let named = CurrentSession { lineage: named };
+        assert_eq!(
+            named.dir(),
+            Some(std::path::PathBuf::from("/s/sessions/sess_parent"))
+        );
+        assert_eq!(
+            named.plugin_dir("checkpoints"),
+            Some(std::path::PathBuf::from(
+                "/s/sessions/sess_parent/plugins/checkpoints"
+            ))
+        );
     }
 
     /// A handle inside a command names the session it runs in and cannot drive it:

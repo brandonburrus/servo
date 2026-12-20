@@ -20,7 +20,7 @@ use crate::protocol::{
 use async_trait::async_trait;
 
 use crate::Result;
-use crate::session::SessionHandle;
+use crate::session::{PLUGIN_STATE_DIR, SessionHandle};
 
 /// The provider and model a session is asking, as the config names them.
 ///
@@ -159,6 +159,15 @@ impl SessionState {
         *lock(&self.cells.session) = session;
     }
 
+    /// Record the session's own directory in the store, or that the host has none
+    /// to give.
+    ///
+    /// The host sets it once, when it builds the chain, so a hook reads where its
+    /// plugin keeps this session's state through [`SessionCtx::plugin_dir`].
+    pub fn set_session_dir(&self, dir: Option<PathBuf>) {
+        *lock(&self.cells.session_dir) = dir;
+    }
+
     /// Say where a plugin's warnings go: called with the plugin's id and the text.
     pub fn set_warner(&self, warner: WarnFn) {
         *lock(&self.cells.warner) = Some(Warner(warner));
@@ -227,6 +236,20 @@ impl SessionCtx {
     #[must_use]
     pub fn context_window(&self) -> Option<u64> {
         Some(self.state.context_window.load(Ordering::Relaxed)).filter(|tokens| *tokens > 0)
+    }
+
+    /// Where this plugin keeps this session's state: `<session>/plugins/<plugin>`.
+    ///
+    /// The directory is not created, so a plugin makes it before it writes. The
+    /// `macos` executor write-protects the parent, which is what lets a plugin
+    /// trust what it finds here: the commands the model runs cannot have edited
+    /// it. Absent when the host has no session directory to give, as in a test
+    /// that never set one.
+    #[must_use]
+    pub fn plugin_dir(&self) -> Option<PathBuf> {
+        lock(&self.state.session_dir)
+            .as_ref()
+            .map(|dir| dir.join(PLUGIN_STATE_DIR).join(&self.plugin))
     }
 
     /// The provider and model the session asks, when the host has said.
@@ -325,6 +348,8 @@ struct StateMap {
     model: Mutex<Option<ModelRef>>,
     /// The handle a hook may use on its own session, when the host gave one.
     session: Mutex<Option<Arc<dyn SessionHandle>>>,
+    /// The session's own directory, from which each plugin's is named.
+    session_dir: Mutex<Option<PathBuf>>,
     /// Where a plugin's warnings go.
     warner: Mutex<Option<Warner>>,
 }
@@ -564,6 +589,30 @@ mod tests {
 
     /// A hook has no handle on a session that did not give it one, and a warning
     /// has nowhere to go until the host says where.
+    /// A plugin's directory is named from the session's, and by the plugin the
+    /// context was minted for, so one plugin cannot be handed another's.
+    #[test]
+    fn a_plugins_directory_is_the_sessions_own_with_the_plugins_id() {
+        let state = SessionState::new();
+        let id = SessionId::from("sess_1");
+        let checkpoints = state.ctx(&id, "/work".as_ref(), "checkpoints");
+        assert_eq!(checkpoints.plugin_dir(), None, "until the host says");
+
+        state.set_session_dir(Some(PathBuf::from("/s/sessions/sess_1")));
+        assert_eq!(
+            checkpoints.plugin_dir(),
+            Some(PathBuf::from("/s/sessions/sess_1/plugins/checkpoints"))
+        );
+        let jobs = state.ctx(&id, "/work".as_ref(), "jobs");
+        assert_eq!(
+            jobs.plugin_dir(),
+            Some(PathBuf::from("/s/sessions/sess_1/plugins/jobs"))
+        );
+
+        state.set_session_dir(None);
+        assert_eq!(checkpoints.plugin_dir(), None, "a host that withdraws it");
+    }
+
     #[test]
     fn a_context_has_no_session_and_no_warning_channel_until_the_host_sets_them() {
         let state = SessionState::new();

@@ -176,6 +176,12 @@ impl HookChain {
         self.state.set_context_window(tokens);
     }
 
+    /// Tell every plugin's context where the session's own directory is, so each
+    /// can name the directory it keeps state in.
+    pub fn set_session_dir(&self, dir: Option<PathBuf>) {
+        self.state.set_session_dir(dir);
+    }
+
     /// Tell every plugin's context the provider and model the session asks now.
     pub fn set_model(&self, provider: &str, model: &str) {
         self.state.set_model(Some(servo_agent_sdk::ModelRef {
@@ -865,6 +871,17 @@ mod tests {
             );
         }
         assert_eq!(seen.load(Ordering::Relaxed), 2);
+        // The chain hands the directory it was told to every plugin's context,
+        // each named by its own id.
+        let ctx = chain
+            .state()
+            .ctx(&SessionId::from("sess_1"), "/work".as_ref(), "counter");
+        assert_eq!(ctx.plugin_dir(), None, "until the host says");
+        chain.set_session_dir(Some(PathBuf::from("/s/sessions/sess_1")));
+        assert_eq!(
+            ctx.plugin_dir(),
+            Some(PathBuf::from("/s/sessions/sess_1/plugins/counter"))
+        );
         // The chain keeps the state, so this is a context the host would mint for
         // the same plugin: a different one would read zero.
         let host = chain.state();
