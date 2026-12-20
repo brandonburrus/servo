@@ -1,7 +1,19 @@
 # Log
 
+## 2026-12-20
+
+- Recorded the owner's decisions on the review's open drift in
+  [the code review](CODE_REVIEW.md). None is implemented yet.
+
 ## 2026-12-19
 
+- Removed every reference to the `Verification gate` CI job, which `ci.yml` no longer has,
+  and recorded which checks the ruleset on `main` requires.
+- Resolved the spec drift that [the code review](CODE_REVIEW.md) confirmed. Four slice
+  IDs that were issued twice are unique again (`S469` to `S472`), `F48`, `F50`, `S467`,
+  and three `M4` exit-gate items are checked against their evidence, the benches,
+  testkit, `jobs`, hook-priority, and ADR-0022 lines now say what is built, and the
+  drift that needs an owner decision is listed in the review.
 - Delivered `F118`, automatic model pricing (`S447`, `S468`,
   [ADR-0031](adr/0031-price-from-config-then-catalog-and-price-the-cache.md)). A model
   with no explicit `pricing` is priced from the models.dev catalog the context-window
@@ -179,7 +191,7 @@
   attachment, becomes a note for one already in the history, and earns one `attachments`
   warning per turn, while an undeclared model is sent everything and a refused request
   earns a hint naming the key. Replay reads attachments back by hash and a fork copies
-  them. `servo run --attach` (`S465`) and a dim row per file in the TUI (`S466`) are the
+  them. `servo run --attach` (`S471`) and a dim row per file in the TUI (`S472`) are the
   surfaces; attaching from the TUI stays in `S229`. Redaction is a text pass and never
   reads a file.
 
@@ -206,7 +218,7 @@
   are its surfaces, through a new defaulted `SessionManager::fork`; a child session
   is refused so a fork can never run on a wider grant than its source.
 
-- Added `/rename <name>` and `servo session rename <id> <name>` (`S457`, under `F7`;
+- Added `/rename <name>` and `servo session rename <id> <name>` (`S470`, under `F7`;
   `S61` keeps archive and unarchive). A name is a committed `session.renamed`, a new
   event: the latest is the session's title, ahead of the first message, and a
   rebuilt `meta.json` reads it. `SessionHandle::rename` (defaulted, so a child
@@ -356,7 +368,7 @@
 - Renamed `F48` to "Context files" and specified the `context_files` plugin: the
   top-level config entry replaces `agent-files`, the default root files gain
   `CONTEXT.md`, `nested` becomes `read_nested`, `S442` moves under
-  `context_files.instruction_files`, and new `S456` adds Cursor-style `*.mdc`
+  `context_files.instruction_files`, and new `S469` adds Cursor-style `*.mdc`
   rule files under `context_files.rule_files` in four modes (always, glob,
   described, manual). Context files load even when project trust is declined.
 - Made config keys and plugin ids underscore-joined

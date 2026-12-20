@@ -51,7 +51,7 @@ sequenceDiagram
 3. **The enabled set.** `<id>.disabled: true` drops the plugin before it is asked to register for a session. The loads that administer a config (`servo plugin ls|disable`, `/plugin ls|disable`) ask a disabled one to register into a registry that is thrown away, only to learn whether it owns a frontend and so takes a new surface to change. Plugin entries in project config require a project trust grant (`F37`, [ADR-0017](../adr/0017-project-trust-store.md)); TUI presentation keys are the exception and extract to the core TUI config rather than the plugin. Host-owned `disabled` and `hook_timeout_s` remain user-only even for a trusted project. Every build marks a required set, and disabling one of those is an error rather than a silent no-op: `servo-agent-core` cannot start a session, and the headless surface is what `servo run` is.
 4. **Registration, in static list order.** An `Err` from `register` names the plugin and its settings key, and startup stops: a plugin that cannot configure itself is a plugin that would misbehave quietly.
 
-The enabled ids and versions, in load order, are recorded in `session.created` so a stored session names the build it ran on. `Manifest::priority` orders contributions against each other — prompt blocks at equal `order()`, the command index, hook chains — and never reorders the list.
+The enabled ids and versions, in load order, are recorded in `session.created` so a stored session names the build it ran on. `Manifest::priority` orders contributions against each other — prompt blocks at equal `order()` and the command index (hooks order by `Hook::priority`, then plugin id, not by the manifest's) — and never reorders the list.
 
 ## Core traits
 

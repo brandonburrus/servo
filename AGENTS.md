@@ -76,7 +76,7 @@ refactor, and needs an ADR in `spec/adr/`.
 | `plugins/compaction/` | `servo-agent-plugin-compaction` | `/compact`, the `compaction` policy, optional automatic compaction |
 | `plugins/context/` | `servo-agent-plugin-context` | `context` command, `core.edits` policy registration, usage and meter hooks |
 | `plugins/worktree/` | `servo-agent-plugin-worktree` | Git checkout detection, worktree creation and removal, `/worktree`, `/branch` |
-| `plugins/jobs/` | `servo-agent-plugin-jobs` | Background job commands |
+| `plugins/jobs/` | `servo-agent-plugin-jobs` | Placeholder for the planned background job commands (`F33`) |
 | `plugins/mcp/` | `servo-agent-plugin-mcp` | MCP client: `mcp-<server>` commands and the `/mcp` slash command |
 | `plugins/sandbox/` | `servo-agent-plugin-sandbox` | Host-process sandbox executors (macOS containment) |
 | `plugins/secrets/` | `servo-agent-plugin-secrets` | Keychain secret store and secret-redaction hooks |
@@ -116,8 +116,8 @@ the lockfile, `rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/`) or
 when reproducing a CI failure, and before a commit whose code you did not
 otherwise run. CI (`.github/workflows/ci.yml`) fans the gate out into parallel
 jobs on every PR (`Format`, `Lint`, `Dependency audit`, `Test`,
-`End-to-end`, `Docs`), and the `Verification gate` job that requires all of them
-is the check to put in branch protection. The coverage job is the test job: the suite
+`End-to-end`, `macOS`, `Docs`). The ruleset on `main` requires `Format`, `Lint`,
+`Test`, and `End-to-end`; the other three run but do not block a merge. The coverage job is the test job: the suite
 runs once, under instrumentation, and the floors are enforced from that one run.
 Coverage is a floor per crate rather than a workspace total (95% for
 `servo-agent-core`, 85% for the rest); `task coverage`
@@ -187,9 +187,8 @@ gitignored.
   reads like the change it lands.
 - Every job that runs as a PR check has a **10 minute hard cap and an 8 minute
   soft cap**. The hard cap is `timeout-minutes: 10` on every job in
-  `.github/workflows/ci.yml`, so the runner stops a runaway job. The
-  `Verification gate` job measures each job's duration from the Actions API and
-  warns in the PR past 8 minutes; crossing the soft cap means the job gets
+  `.github/workflows/ci.yml`, so the runner stops a runaway job. Nothing
+  measures the soft cap, so read job durations in the Actions run; crossing the soft cap means the job gets
   optimized, parallelized, or sharded until it fits again — not a longer
   timeout. The cap applies to the check, not the workflow: four 9 minute jobs
   that run in parallel are fine.

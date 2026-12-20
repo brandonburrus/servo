@@ -2,7 +2,7 @@
 
 The `mcp` plugin (`servo-agent-plugin-mcp`): an MCP client. Each configured server
 becomes one hosted command, `mcp-<server>`, with the server's tools as subcommands.
-The contract is `spec/tech/mcp.md`; the decisions are ADR-0019 and ADR-0020.
+The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
 
 ## How it fits
 
