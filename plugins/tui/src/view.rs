@@ -696,6 +696,20 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             verb,
         })
     };
+    // The box's own top edge teaches the scroll keys once there is something to
+    // scroll, so the row has only the one thing that is true of every box to say.
+    // With no key that closes it the row teaches nothing: the field's keys are not
+    // what the next press does while the box is up.
+    if view.aside.is_some() {
+        return keys
+            .closing()
+            .map(|key| Hint {
+                keys: key.caps(),
+                verb: "Close",
+            })
+            .into_iter()
+            .collect();
+    }
     if view.startup.is_some() {
         let (previous, next, choose, leave, refuse) = if view.approving {
             (
@@ -724,20 +738,6 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .into_iter()
         .flatten()
         .collect();
-    }
-    // The box's own top edge teaches the scroll keys once there is something to
-    // scroll, so the row has only the one thing that is true of every box to say.
-    // With no key that closes it the row teaches nothing: the field's keys are not
-    // what the next press does while the box is up.
-    if view.aside.is_some() {
-        return keys
-            .closing()
-            .map(|key| Hint {
-                keys: key.caps(),
-                verb: "Close",
-            })
-            .into_iter()
-            .collect();
     }
     if view.picker.is_some() {
         return [
@@ -5980,6 +5980,30 @@ mod tests {
                 .collect();
         }
         Keymap::from_keys(keys)
+    }
+
+    /// An approval that arrives behind the box waits for it: the box takes the next
+    /// press, so the row teaches the box's key and not the question's.
+    #[test]
+    fn the_status_row_names_the_box_over_an_approval_that_is_waiting_behind_it() {
+        let blocks = conversation();
+        let status = Status::Idle;
+        let open = Aside::pending("btw");
+        let question = StartupQuestion::new(
+            "refused",
+            "Run the whole command again?",
+            vec!["Deny".to_owned(), "Allow once".to_owned()],
+        );
+        let mut view = floating(&blocks, &status, &open);
+        view.startup = Some(&question);
+        view.approving = true;
+
+        let drawn = drawn_at(&view, 80, 24);
+        let row = drawn.lines().last().unwrap_or_default();
+
+        assert!(row.ends_with("Esc Close"), "{row}");
+        assert!(!row.contains("Choose"), "{row}");
+        assert!(!row.contains("Deny"), "{row}");
     }
 
     /// The row names the key that closes the box from the keymap, so a key a person
