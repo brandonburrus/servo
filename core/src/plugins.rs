@@ -976,25 +976,46 @@ fn check_slash_commands(contributions: &Contributions) -> std::result::Result<()
 /// backend values. A store that has not resolved a value contributes nothing,
 /// so the boundary degrades to whatever the [`Redactor`] can recognize alone.
 /// With no redactor, every operation is a no-op.
+#[derive(Default)]
+struct RedactionFamily {
+    redactor: RwLock<Option<Arc<dyn Redactor>>>,
+    stores: RwLock<Vec<Arc<dyn SecretStore>>>,
+    seeds: RwLock<Vec<String>>,
+    /// The variables commands must not see, because a key was read from each.
+    withheld: RwLock<BTreeSet<String>>,
+}
+
 #[derive(Clone, Default)]
 pub struct RedactionBoundary {
-    /// Shared between clones, so a redactor inherited from an earlier boundary
-    /// reaches the executor and child handles already built over this one.
-    redactor: Arc<RwLock<Option<Arc<dyn Redactor>>>>,
-    store: Option<Arc<dyn SecretStore>>,
-    seeds: Arc<RwLock<Vec<String>>>,
-    /// The variables commands must not see, because a key was read from each.
-    withheld: Arc<RwLock<BTreeSet<String>>>,
+    /// Shared between clones, and repointed when a reload or child boundary
+    /// joins an existing family, so every handle already built over this
+    /// boundary follows the live configuration.
+    family: Arc<RwLock<Arc<RedactionFamily>>>,
 }
 
 impl fmt::Debug for RedactionBoundary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let family = self.family();
         f.debug_struct("RedactionBoundary")
             .field(
                 "redactor",
-                &self.redactor().as_ref().map(|redactor| redactor.id()),
+                &family
+                    .redactor
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .map(|redactor| redactor.id()),
             )
-            .field("store", &self.store.as_ref().map(|store| store.id()))
+            .field(
+                "stores",
+                &family
+                    .stores
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .iter()
+                    .map(|store| store.id())
+                    .collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -1004,12 +1025,22 @@ impl RedactionBoundary {
     /// are matched exactly alongside its own patterns.
     #[must_use]
     pub fn new(redactor: Option<Arc<dyn Redactor>>, store: Option<Arc<dyn SecretStore>>) -> Self {
-        Self {
-            redactor: Arc::new(RwLock::new(redactor)),
-            store,
-            seeds: Arc::new(RwLock::new(Vec::new())),
-            withheld: Arc::default(),
+        let family = RedactionFamily::default();
+        *family.redactor.write().unwrap_or_else(|e| e.into_inner()) = redactor;
+        if let Some(store) = store {
+            family
+                .stores
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(store);
         }
+        Self {
+            family: Arc::new(RwLock::new(Arc::new(family))),
+        }
+    }
+
+    fn family(&self) -> Arc<RedactionFamily> {
+        Arc::clone(&self.family.read().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// Add configured values that must never cross a boundary, such as endpoint
@@ -1031,15 +1062,7 @@ impl RedactionBoundary {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        let mut guard = self.seeds.write().unwrap_or_else(|e| e.into_inner());
-        guard.extend(
-            seeds
-                .into_iter()
-                .map(|value| value.as_ref().to_owned())
-                .filter(|value| !value.is_empty()),
-        );
-        guard.sort();
-        guard.dedup();
+        self.family().add_seeds(seeds);
     }
 
     /// Add the values another boundary has already seeded or resolved.
@@ -1057,7 +1080,8 @@ impl RedactionBoundary {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        self.withheld
+        self.family()
+            .withheld
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .extend(names.into_iter().map(Into::into));
@@ -1066,7 +1090,8 @@ impl RedactionBoundary {
     /// The variables this boundary's session keeps out of its commands, sorted.
     #[must_use]
     pub fn withheld(&self) -> Vec<String> {
-        self.withheld
+        self.family()
+            .withheld
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
@@ -1074,27 +1099,44 @@ impl RedactionBoundary {
             .collect()
     }
 
-    /// Carry `earlier`'s protection into this boundary: every value it knew,
-    /// every variable it withheld, and its redactor when this one has none.
+    /// Join this boundary to `earlier`'s family and carry its protection over:
+    /// every value it knew, every variable it withheld, and its redactor when
+    /// this one has none.
     ///
-    /// A reload or a child session may be built from a plugin set without a
-    /// redactor, while what the earlier boundary redacted is still in the
-    /// transcript and the environment. Known values alone would protect nothing:
-    /// without a redactor every operation is a no-op.
+    /// Existing clones of either boundary follow the joined family, so a reload
+    /// or a child session reaches the telemetry, log, executor, and child
+    /// handles already built over the startup boundary. This boundary's own
+    /// redactor wins when it has one, and both secret stores stay available for
+    /// values resolved later.
     pub fn inherit_from(&self, earlier: &Self) {
-        self.add_known_values_from(earlier);
-        // The environment the old keys are in is the process's, and no new
-        // config takes them out of it.
-        self.withhold(earlier.withheld());
-        let inherited = earlier.redactor();
-        let mut own = self.redactor.write().unwrap_or_else(|e| e.into_inner());
-        if own.is_none() {
-            *own = inherited;
+        let own = self.family();
+        let own_redactor = own.redactor();
+        let own_stores = own.stores();
+        let own_seeds = own.known_values_without_store();
+        let own_withheld = own.withheld();
+        let target = earlier.family();
+        if !Arc::ptr_eq(&own, &target) {
+            let mut redactor = target.redactor.write().unwrap_or_else(|e| e.into_inner());
+            if own_redactor.is_some() {
+                *redactor = own_redactor;
+            }
+            drop(redactor);
+            let mut stores = target.stores.write().unwrap_or_else(|e| e.into_inner());
+            for store in own_stores {
+                if !stores.iter().any(|existing| existing.id() == store.id()) {
+                    stores.push(store);
+                }
+            }
+            drop(stores);
+            target.add_seeds(own_seeds);
+            target.withhold(own_withheld);
         }
+        *self.family.write().unwrap_or_else(|e| e.into_inner()) = target;
     }
 
     fn redactor(&self) -> Option<Arc<dyn Redactor>> {
-        self.redactor
+        self.family()
+            .redactor
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
@@ -1149,8 +1191,9 @@ impl RedactionBoundary {
     }
 
     pub(crate) fn known_values(&self) -> Vec<String> {
-        let mut values: Vec<String> = self.seeds.read().unwrap_or_else(|e| e.into_inner()).clone();
-        if let Some(store) = &self.store {
+        let family = self.family();
+        let mut values = family.known_values_without_store();
+        for store in family.stores() {
             values.extend(store.known_values());
         }
         values.sort();
@@ -1190,6 +1233,65 @@ impl RedactionBoundary {
             Error::Other(message) => Error::Other(redact(message)),
             other => other,
         }
+    }
+}
+
+impl RedactionFamily {
+    fn redactor(&self) -> Option<Arc<dyn Redactor>> {
+        self.redactor
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn stores(&self) -> Vec<Arc<dyn SecretStore>> {
+        self.stores
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn known_values_without_store(&self) -> Vec<String> {
+        let mut values = self.seeds.read().unwrap_or_else(|e| e.into_inner()).clone();
+        values.sort();
+        values.dedup();
+        values
+    }
+
+    fn withheld(&self) -> Vec<String> {
+        self.withheld
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    fn add_seeds<I, S>(&self, seeds: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut guard = self.seeds.write().unwrap_or_else(|e| e.into_inner());
+        guard.extend(
+            seeds
+                .into_iter()
+                .map(|value| value.as_ref().to_owned())
+                .filter(|value| !value.is_empty()),
+        );
+        guard.sort();
+        guard.dedup();
+    }
+
+    fn withhold<I, S>(&self, names: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.withheld
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend(names.into_iter().map(Into::into));
     }
 }
 
@@ -3079,6 +3181,47 @@ mod tests {
             child.redact_text("stored-secret and seed-secret"),
             "[redacted] and [redacted]\n[redacted 2 secret(s)]"
         );
+    }
+
+    #[test]
+    fn joining_a_family_updates_handles_built_before_reload_or_child_start() {
+        let parent = RedactionBoundary::new(
+            Some(Arc::new(TestRedactor)),
+            Some(Arc::new(TestStore) as Arc<dyn SecretStore>),
+        )
+        .with_seeds(["parent-seed"]);
+        parent.withhold(["PARENT_KEY"]);
+        let telemetry = parent.clone();
+        let log = parent.clone();
+
+        let reloaded = RedactionBoundary::new(
+            Some(Arc::new(TestRedactor)),
+            Some(Arc::new(TestStore) as Arc<dyn SecretStore>),
+        )
+        .with_seeds(["reload-seed"]);
+        reloaded.withhold(["RELOAD_KEY"]);
+        let executor = reloaded.clone();
+        reloaded.inherit_from(&parent);
+
+        reloaded.add_seeds(["resolved-after-join"]);
+
+        assert_eq!(
+            telemetry.redact_text("parent-seed reload-seed resolved-after-join"),
+            "[redacted] [redacted] [redacted]\n[redacted 3 secret(s)]"
+        );
+        assert_eq!(
+            log.redact_text("reload-seed"),
+            "[redacted]\n[redacted 1 secret(s)]"
+        );
+        assert_eq!(
+            executor.redact_text("parent-seed"),
+            "[redacted]\n[redacted 1 secret(s)]"
+        );
+        let both = vec!["PARENT_KEY".to_owned(), "RELOAD_KEY".to_owned()];
+        assert_eq!(parent.withheld(), both);
+        assert_eq!(reloaded.withheld(), both);
+        assert_eq!(telemetry.withheld(), both);
+        assert_eq!(executor.withheld(), both);
     }
 
     #[test]

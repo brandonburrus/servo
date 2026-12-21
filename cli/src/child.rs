@@ -193,9 +193,6 @@ impl ChildSessions {
         let providers = prepared.providers();
         let redaction = providers.redaction();
         redaction.inherit_from(request.parent_redaction);
-        // Keep the parent's handle in step with what this child resolved, so a
-        // grandchild started through that handle still inherits the values.
-        request.parent_redaction.add_known_values_from(&redaction);
         let (telemetry, telemetry_warning) = self.telemetry.resolve_with_boundary(
             &prepared.config.telemetry,
             &sensitive,

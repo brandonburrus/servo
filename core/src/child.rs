@@ -1219,6 +1219,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     }
 
     let background = session.background();
+    let child_redaction = session.redaction();
     // The opening turn runs inside the driver task, so that every turn of the
     // child is serialized by the task that owns it. Its outcome comes back
     // through its own channel: `spawn` reports it, no `ask` does.
@@ -1266,7 +1267,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
                     // context through this handle, so nothing publishes here.
                     context: SharedContext::default(),
                     identity,
-                    redaction: Arc::new(Mutex::new(lineage.hosting.redaction())),
+                    redaction: Arc::new(Mutex::new(child_redaction)),
                     posture: None,
                     faults,
                     background: BackgroundSlot::from_option(
