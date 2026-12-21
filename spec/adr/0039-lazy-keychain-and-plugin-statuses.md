@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0039: Credentials load lazily, and plugins contribute live statuses instead of surfaces special-casing the keychain"
-description: "Starting a session never reads a secret, the keychain wait state is process-wide, and a generic StatusContribution contract lets any plugin report what it is waiting on; the TUI renders the first non-empty plugin status ahead of owner questions."
+description: "Starting a session never reads a keychain secret or requires a credential, the keychain wait state is process-wide, and a generic StatusContribution contract lets any plugin report what it is waiting on; the TUI renders the first non-empty plugin status ahead of owner questions."
 tags: [spec, adr, plugin, secrets, tui, frontends]
 status: draft
 generated: { by: "copilot-cli/1.0.126", at: "2026-12-21T00:00:00Z" }
@@ -35,11 +35,22 @@ other plugin could say it was waiting on anything.
 ### Lazy credentials and a process-wide wait signal
 
 Provider credentials and MCP credentials are resolved only when a model request
-or MCP connection needs them. Plugin assembly, startup validation, and session
-preparation read no secret. `SecretStore::waiting_for_user()` remains a cheap
-in-process signal that never touches a backend, and the macOS keychain store's
-wait state is process-wide so every store instance, including one built by a
-reload, reports the same blocked operations.
+or MCP connection needs them. Plugin assembly and startup config validation read
+no keychain secret and require no configured credential environment variable: a
+present environment credential value only seeds redaction and withheld names,
+and an unset or empty variable fails on first use. A model switch validates the
+config, dialect factory, and reasoning effort without resolving credentials. The
+first request awaits `Provider::prepare` cancellably on a blocking task before
+the turn records its user message or redaction snapshots and before the title
+generator encodes; successful resolution is cached, failures stay retryable and
+become a redacted `model.error` in the first round with no request sent.
+Redaction boundaries share a linked family across reloads and child sessions,
+so a credential resolved or withheld after a reload or child handle was created
+is still scrubbed by diagnostics, telemetry, logging, and descendants.
+`SecretStore::waiting_for_user()` remains a cheap in-process signal that never
+touches a backend, and the macOS keychain store's wait state is process-wide so
+every store instance, including one built by a reload, reports the same blocked
+operations.
 
 ### Generic live status contributions
 
@@ -156,6 +167,9 @@ The TUI depends only on the SDK and has no secrets-specific indicator.
 | An eager secret read creeps back into startup | L | H | Startup tests and lazy-construction tests; the rule is recorded here and in the plugin spec. |
 
 ## Revisit When
+
+- A credential source can be checked for validity without reading its value, so
+  startup can reject an unusable credential without touching the store.
 
 - A plugin needs a status with interactive controls or more than one line.
 - Status polling on a frontend's draw path causes visible latency with several

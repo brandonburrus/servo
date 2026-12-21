@@ -734,10 +734,11 @@ Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
 
 
 The startup checks run before the first request: required `model.default`, every
-explicit role's provider, `base_url`, key source, and a usable key (non-empty
-credential variable or keychain secret), plus every configured reasoning effort
-list and default. `servo run --effort` validates the requested level against the
-resolved model before the session is built.
+explicit role's provider, `base_url`, and key source, plus every configured
+reasoning effort list and default. Credential values — environment variables or
+keychain secrets — are resolved only on first use, so an unset variable or
+locked keychain does not block startup. `servo run --effort` validates the
+requested level against the resolved model before the session is built.
 `servo session inspect --system-prompt` and `servo plugin ls` load
 config with the model and key checks relaxed, so they can report what the build
 would assemble without a configured provider.
