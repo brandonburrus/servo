@@ -1879,7 +1879,8 @@ fn group_summary_text(
 }
 
 /// The one line a folded work group leaves behind: what was thought, what was run,
-/// what was asked, and what was loaded, naming only the parts there were.
+/// which background jobs were started, what was asked, and what was loaded,
+/// naming only the parts there were.
 ///
 /// Two parts are joined with `and` and three run on as a list, so a group that
 /// thought, ran commands, and loaded skills reads `Thought for 10s, ran 4
@@ -1898,6 +1899,10 @@ fn summary_text(summary: Summary, hide_timers: bool) -> String {
     let has_thought = thought.is_some();
     parts.extend(thought);
     parts.extend(count(summary.commands, "command", "commands").map(|said| format!("ran {said}")));
+    parts.extend(
+        count(summary.background_jobs, "background job", "background jobs")
+            .map(|said| format!("started {said}")),
+    );
     parts.extend(
         count(summary.questions, "question", "questions").map(|said| format!("asked {said}")),
     );
@@ -4357,6 +4362,7 @@ mod tests {
             started: None,
             person: false,
             questions: 0,
+            background_jobs: 0,
         }
     }
 
@@ -7767,6 +7773,7 @@ mod tests {
             started: None,
             person: false,
             questions: 0,
+            background_jobs: 0,
         })];
         let executing = Status::Executing;
         let drawn = drawn_at(&view(&blocks, &executing), 60, 14);
@@ -9223,6 +9230,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_folded_group_counts_the_background_jobs_it_started() {
+        let mut call = finished("job-1\njob-2\n");
+        call.background_jobs = 2;
+        let blocks = vec![
+            pure_thought(1_200, "Run both suites in the background."),
+            Block::Tool(call),
+        ];
+        let status = Status::Idle;
+        let mut screen = view(&blocks, &status);
+        screen.transcript = TranscriptVerbosity::Condensed;
+        let drawn = drawn_at(&screen, 80, 16);
+        assert!(
+            drawn.contains("Thought for 1.2s and started 2 background jobs"),
+            "{drawn}"
+        );
+        assert!(!drawn.contains("ran 1 command"), "{drawn}");
+        assert!(!drawn.contains("cargo test"), "{drawn}");
+    }
+
     /// A group in the turn still in flight keeps its newest action drawn
     /// normally, and folds only the action before it; when the turn ends the
     /// whole group settles into the one line.
@@ -9335,6 +9362,7 @@ mod tests {
                     commands,
                     questions,
                     skills,
+                    background_jobs: 0,
                 },
                 false,
             )
@@ -9365,6 +9393,33 @@ mod tests {
             "Thought for 6.6s, ran 6 commands, asked 2 questions"
         );
         assert_eq!(said(None, 0, 0, 0), "");
+
+        let said_jobs = |thought: Option<u64>, commands, background_jobs, questions, skills| {
+            summary_text(
+                Summary {
+                    thought: thought.map(Duration::from_millis),
+                    commands,
+                    questions,
+                    background_jobs,
+                    skills,
+                },
+                false,
+            )
+        };
+        assert_eq!(said_jobs(None, 0, 1, 0, 0), "Started 1 background job");
+        assert_eq!(said_jobs(None, 0, 2, 0, 0), "Started 2 background jobs");
+        assert_eq!(
+            said_jobs(Some(1_200), 0, 1, 0, 0),
+            "Thought for 1.2s and started 1 background job"
+        );
+        assert_eq!(
+            said_jobs(None, 4, 2, 1, 0),
+            "Ran 4 commands, started 2 background jobs, asked 1 question"
+        );
+        assert_eq!(
+            said_jobs(Some(10_000), 4, 2, 1, 3),
+            "Thought for 10.0s, ran 4 commands, started 2 background jobs, asked 1 question, loaded 3 skills"
+        );
     }
 
     /// A skill is one dim row saying which, drawn the way a finished thought is,

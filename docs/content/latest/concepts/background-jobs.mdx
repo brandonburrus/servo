@@ -65,6 +65,10 @@ on an idle session with running jobs asks `Stop background jobs?`; `Enter`
 force-stops every running job, and `Esc`, `Ctrl+C`, or any other key closes the
 question without stopping them.
 
+In a condensed transcript, a successful `job start` appears in the folded work
+summary as `started N background jobs` instead of adding to the command count.
+A failed or unclosed start is not counted as a started job.
+
 `job` is reached through the model's `bash` tool. Bad arguments print its usage
 to standard error with exit code 2; an unknown id or refused action is an
 ordinary error.

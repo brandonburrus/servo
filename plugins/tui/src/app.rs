@@ -11,14 +11,14 @@ use crossterm::event::{
 use servo_agent_sdk::without_escapes;
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, CallId, ContentPart, Escalation, Event, EventPayload,
-    NetworkGrant, QuestionId, QuestionReply, ReapOutcome, StartupQuestion, ToolCallDelta, TurnId,
-    TurnReason, Usage,
+    InvocationId, NetworkGrant, QuestionId, QuestionReply, ReapOutcome, StartupQuestion,
+    ToolCallDelta, TurnId, TurnReason, Usage,
 };
 use servo_agent_sdk::{
     CommandLevel, Delivery, StreamItem, SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
 };
 use std::borrow::Cow;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -237,6 +237,11 @@ pub(crate) struct Tool {
     /// call that asks more than once counts each one and the summary can keep
     /// questions apart from ordinary commands.
     pub(crate) questions: usize,
+    /// How many background jobs this call started cleanly.
+    ///
+    /// Counted when the nested `job start` invocation records a zero exit, so a
+    /// failed or unclosed start is not rolled up as a job.
+    pub(crate) background_jobs: usize,
 }
 
 /// How a command ended.
@@ -520,10 +525,12 @@ pub(crate) struct Summary {
     /// How long the model thought.
     pub(crate) thought: Option<Duration>,
     /// How many commands finished cleanly, not counting the ones that loaded a
-    /// skill or asked the owner a question.
+    /// skill, asked the owner a question, or started background jobs.
     pub(crate) commands: usize,
     /// How many questions the model asked the owner through finished calls.
     pub(crate) questions: usize,
+    /// How many background jobs were started cleanly.
+    pub(crate) background_jobs: usize,
     /// How many skills were loaded, by the person or by the model.
     pub(crate) skills: usize,
 }
@@ -531,7 +538,11 @@ pub(crate) struct Summary {
 impl Summary {
     /// Whether there is anything to say.
     fn says_something(&self) -> bool {
-        self.thought.is_some() || self.commands > 0 || self.questions > 0 || self.skills > 0
+        self.thought.is_some()
+            || self.commands > 0
+            || self.questions > 0
+            || self.background_jobs > 0
+            || self.skills > 0
     }
 }
 
@@ -557,7 +568,8 @@ pub(crate) fn group_summary_stats(
 }
 
 /// What a folded stretch of blocks adds up to: how long was thought, how many
-/// commands finished cleanly, and how many skills were loaded.
+/// commands finished cleanly, how many background jobs were started, how many
+/// questions were asked, and how many skills were loaded.
 pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
     let mut thought = Duration::ZERO;
     let mut summary = Summary::default();
@@ -572,6 +584,8 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                     summary.skills += 1;
                 } else if tool.questions > 0 {
                     summary.questions += tool.questions;
+                } else if tool.background_jobs > 0 {
+                    summary.background_jobs += tool.background_jobs;
                 } else {
                     summary.commands += 1;
                 }
@@ -1109,6 +1123,8 @@ pub(crate) struct App {
     pub(crate) background_jobs: usize,
     /// Whether the pop-up asking to force-stop them is open.
     pub(crate) force_stop: bool,
+    /// Nested `job start` invocations waiting for their completion, by call.
+    job_starts: HashMap<InvocationId, CallId>,
 }
 
 impl App {
@@ -1182,6 +1198,7 @@ impl App {
             turn_ms: None,
             background_jobs: 0,
             force_stop: false,
+            job_starts: HashMap::new(),
         }
     }
 
@@ -1989,6 +2006,7 @@ impl App {
                     started: Some(Instant::now()),
                     person,
                     questions: 0,
+                    background_jobs: 0,
                 };
                 match self.started_call(&tool.call_id) {
                     Some(at) => {
@@ -2133,6 +2151,25 @@ impl App {
             // and the next surface to open it either stopped it or could not say
             // it did. Both are worth a line: the second one may still be changing
             // the workspace, and nothing else in this transcript says so.
+            EventPayload::CommandInvoked {
+                call_id: Some(call_id),
+                invocation_id,
+                name,
+                argv,
+            } if name == "job" && argv.first().is_some_and(|arg| arg == "start") => {
+                self.job_starts.insert(invocation_id, call_id);
+                false
+            }
+            EventPayload::CommandFinished {
+                invocation_id,
+                exit_code,
+                ..
+            } => {
+                let Some(call_id) = self.job_starts.remove(&invocation_id) else {
+                    return false;
+                };
+                exit_code == 0 && self.count_background_job(&call_id)
+            }
             EventPayload::CommandReaped {
                 pid,
                 outcome,
@@ -2365,6 +2402,27 @@ impl App {
         self.questions.clear();
     }
 
+    /// Count a nested `job start` invocation against the call that hosted it.
+    ///
+    /// The invocation can close just after its bash call has finished, so both a
+    /// running and a succeeded call are still eligible.
+    fn count_background_job(&mut self, call_id: &CallId) -> bool {
+        let Some(at) = self.blocks.iter().rposition(|block| {
+            matches!(block, Block::Tool(tool)
+                if &tool.call_id == call_id
+                    && matches!(tool.state, ToolState::Running | ToolState::Ok))
+        }) else {
+            return false;
+        };
+        let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
+            return false;
+        };
+        tool.background_jobs += 1;
+        let from = group_start_at(&self.blocks, self.transcript, at);
+        self.mark(from);
+        true
+    }
+
     /// The thought being written, started if the model has begun a reply.
     ///
     /// A thought and a reply body are one block, because they are one turn: the
@@ -2504,6 +2562,7 @@ impl App {
                     started: None,
                     person: false,
                     questions: 0,
+                    background_jobs: 0,
                 }));
                 self.mark(self.blocks.len());
                 true
@@ -8284,6 +8343,7 @@ last line\n",
             started: None,
             person: false,
             questions: 0,
+            background_jobs: 0,
         };
         let mut app = app();
         app.blocks = vec![
@@ -8391,6 +8451,7 @@ last line\n",
             started: None,
             person: false,
             questions: 0,
+            background_jobs: 0,
         };
         let mut app = app();
         app.blocks = vec![Block::Tool(tool("old")), Block::Tool(tool("new"))];
@@ -8434,6 +8495,7 @@ last line\n",
             started: None,
             person: false,
             questions: 0,
+            background_jobs: 0,
         };
         let finish = || {
             event(EventPayload::TurnFinished {
@@ -8510,6 +8572,7 @@ last line\n",
             started: None,
             person: false,
             questions: 0,
+            background_jobs: 0,
         };
         let mut app = app();
         app.blocks = vec![
@@ -8835,6 +8898,7 @@ last line\n",
                 thought: Some(Duration::from_millis(6_576)),
                 commands: 5,
                 questions: 0,
+                background_jobs: 0,
                 skills: 0,
             })
         );
@@ -8878,10 +8942,97 @@ last line\n",
                 thought: Some(Duration::from_millis(6_600)),
                 commands: 6,
                 questions: 2,
+                background_jobs: 0,
                 skills: 0,
             }),
             "questions have their own count and the asking call is not a command"
         );
+    }
+
+    fn command_started(host: Option<&str>, invocation: &str, argv: &[&str]) -> StreamItem {
+        event(EventPayload::CommandInvoked {
+            call_id: host.map(call),
+            invocation_id: InvocationId::from(invocation),
+            name: "job".to_owned(),
+            argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),
+        })
+    }
+
+    fn command_finished(invocation: &str, exit_code: i32) -> StreamItem {
+        event(EventPayload::CommandFinished {
+            invocation_id: InvocationId::from(invocation),
+            exit_code,
+            duration_ms: 1,
+        })
+    }
+
+    #[test]
+    fn a_group_counts_only_successful_background_job_starts() {
+        let mut app = app();
+        app.apply(turn_started("t1"));
+        app.apply(started("c1"));
+        app.apply(command_started(Some("c1"), "j1", &["start", "tests"]));
+        app.apply(command_finished("j1", 0));
+        app.apply(finished("c1", Some(0), "job-1\n"));
+
+        app.apply(started("c2"));
+        app.apply(command_started(Some("c2"), "j2", &["start", "missing"]));
+        app.apply(command_finished("j2", 1));
+        app.apply(finished("c2", Some(1), "no such command\n"));
+
+        app.apply(started("c3"));
+        app.apply(command_started(Some("c3"), "j3", &["list"]));
+        app.apply(command_finished("j3", 0));
+        app.apply(finished("c3", Some(0), "job-1 running\n"));
+
+        app.apply(started("c4"));
+        app.apply(command_started(Some("c4"), "j4", &["start", "lost"]));
+        app.apply(finished("c4", Some(0), "job-4\n"));
+
+        app.apply(started("c5"));
+        app.apply(command_started(Some("c5"), "j5", &["start", "one"]));
+        app.apply(command_started(Some("c5"), "j6", &["start", "two"]));
+        app.apply(command_finished("j5", 0));
+        app.apply(command_finished("j6", 0));
+        app.apply(finished("c5", Some(0), "job-5\njob-6\n"));
+
+        app.apply(command_started(None, "j7", &["start", "standalone"]));
+        app.apply(command_finished("j7", 0));
+        app.apply(started("c6"));
+        app.apply(finished("c6", Some(0), "ok\n"));
+        app.apply(turn_finished("t1"));
+
+        let summary = summary_stats(&app.blocks).expect("something to say");
+        assert_eq!(summary.background_jobs, 3);
+        assert_eq!(
+            summary.commands, 3,
+            "list, the unclosed start, and the unaffected call stay commands"
+        );
+        assert_eq!(summary.questions, 0);
+        assert_eq!(summary.skills, 0);
+    }
+
+    #[test]
+    fn a_job_start_counts_when_its_invocation_closes_after_the_call() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(command_started(Some("c1"), "j1", &["start", "late"]));
+        app.apply(finished("c1", Some(0), "job-1\n"));
+        app.apply(command_finished("j1", 0));
+
+        let summary = summary_stats(&app.blocks).expect("something to say");
+        assert_eq!(summary.background_jobs, 1);
+        assert_eq!(summary.commands, 0);
+    }
+
+    #[test]
+    fn a_successful_invocation_inside_a_failed_call_is_not_a_job_start() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(command_started(Some("c1"), "j1", &["start", "tests"]));
+        app.apply(command_finished("j1", 0));
+        app.apply(finished("c1", Some(1), "trailing failure\n"));
+        assert_eq!(summary_stats(&app.blocks), None);
     }
 
     #[test]
@@ -8903,6 +9054,7 @@ last line\n",
                 thought: None,
                 commands: 0,
                 questions: 1,
+                background_jobs: 0,
                 skills: 0,
             })
         );

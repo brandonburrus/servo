@@ -1108,17 +1108,21 @@ the turn's ordinary status.
 - **Transcript Rollup:** a folded group draws its summary row as the Transcript
   Rollup at the group's head in the thought heading's `DIM` italic style behind
   `◌`, with no clock, naming only the Transcript Rollup components there are:
-  `Thought for <total>`, `ran <N> commands`, `asked <N> questions`, and `loaded
-  <N> skills`, each component singular at one. Two components join with `and`
-  (`Thought for 1.5s and ran 2 commands`) and more run on as a list (`Thought for
-  10.0s, ran 4 commands, asked 2 questions, loaded 2 skills`); the first word is a
-  capital when thinking is not the first component. The thought component's total
-  is the sum of recorded thought windows at or above the thought floor, commands
-  counts settled successes that did not load a skill or ask a question, questions
-  counts the `question.requested` events attached to those successes, and skills
-  counts the ones loaded, by slash command or by the model's `skill load`; when no
-  component is drawable no row is drawn. Grouping never crosses a visible block,
-  so the transcript keeps its ordering.
+  `Thought for <total>`, `ran <N> commands`, `started <N> background jobs`,
+  `asked <N> questions`, and `loaded <N> skills`, each component singular at one.
+  Two components join with `and` (`Thought for 1.5s and ran 2 commands`) and more
+  run on as a list (`Thought for 10.0s, ran 4 commands, started 2 background
+  jobs, asked 2 questions, loaded 2 skills`); the first word is a capital when
+  thinking is not the first component. The thought component's total is the sum
+  of recorded thought windows at or above the thought floor, commands counts
+  settled successes that did not load a skill, ask a question, or start a
+  background job, background jobs counts successful `job start` invocations
+  attached to those successes, questions counts the `question.requested` events
+  attached to those successes, and skills counts the ones loaded, by slash
+  command or by the model's `skill load`; when no component is drawable no row
+  is drawn. A failed or unclosed `job start` is not counted as a job, and a call
+  that only started jobs is not also counted as a command. Grouping never
+  crosses a visible block, so the transcript keeps its ordering.
 - **Expanding a group:** `Ctrl+O` opens one group at a time to its Transcript
   Rollup followed by every member in normal layout; the members are not individually
   expandable while open, and `Esc` closes the group. A lone running command is

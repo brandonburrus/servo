@@ -84,8 +84,8 @@ pub use plugin::{
     BuildInfo, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin, PluginConfig,
     PluginWarning, RegisteredCommand, RegisteredContextPolicy, RegisteredExecutor,
     RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt, RegisteredPromptAdornment,
-    RegisteredProvider,
-    RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand, Registry, SettingsLayer,
+    RegisteredProvider, RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand,
+    Registry, SettingsLayer,
 };
 pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
 #[cfg(unix)]
