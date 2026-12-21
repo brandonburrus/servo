@@ -13,7 +13,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead as _, IsTerminal as _, Read as _, Write as _};
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
@@ -34,10 +34,14 @@ pub(crate) const UNREACHABLE: u8 = 69;
 /// is the harness itself.
 ///
 /// A shim runs only inside a session with `SERVO_SOCKET` set, under a name that
-/// resolves to an executable in the first directory on `PATH`: the session's
-/// `bin/`, which a session prepends to its `PATH`. A renamed or symlinked
-/// install elsewhere is the harness and must not be mistaken for a shim just
-/// because its file name differs from the program's own.
+/// is an executable in the first directory on `PATH`: the session's `bin/`,
+/// which a session prepends to its `PATH`. A renamed or symlinked install
+/// elsewhere is the harness and must not be mistaken for a shim just because
+/// its file name differs from the program's own.
+///
+/// Directory identity is compared by file identity rather than canonical paths:
+/// resolving a path component by component would read the metadata of the
+/// protected `sessions/` directory above the session's own bin.
 #[must_use]
 pub(crate) fn invoked_as(argv0: &OsStr, program: &str) -> Option<String> {
     let socket = std::env::var_os("SERVO_SOCKET");
@@ -66,9 +70,9 @@ fn invoked_as_in(
     } else {
         bin.join(name)
     };
-    let bin = std::fs::canonicalize(bin).ok()?;
-    let parent = std::fs::canonicalize(candidate.parent()?).ok()?;
-    if parent != bin {
+    let bin = std::fs::metadata(bin).ok()?;
+    let parent = std::fs::metadata(candidate.parent()?).ok()?;
+    if (bin.dev(), bin.ino()) != (parent.dev(), parent.ino()) {
         return None;
     }
     let metadata = std::fs::metadata(&candidate).ok()?;
@@ -817,7 +821,9 @@ mod tests {
         std::os::unix::fs::symlink(&sv, &servo_nightly).expect("symlinked install");
         let not_executable = bin.join("not-executable");
         std::fs::write(&not_executable, b"").expect("file");
-        let path = std::env::join_paths([&bin, Path::new("/usr/bin")]).expect("joined PATH");
+        let alias = dir.path().join("bin-alias");
+        std::os::unix::fs::symlink(&bin, &alias).expect("bin alias");
+        let path = std::env::join_paths([&alias, Path::new("/usr/bin")]).expect("joined PATH");
         let socket = Some(OsStr::new("/run/servo-501/session.sock"));
 
         assert_eq!(
@@ -829,6 +835,16 @@ mod tests {
             invoked_as_in(hello.as_os_str(), "servo", socket, Some(&path)),
             Some("hello".to_owned()),
             "an absolute path to the session command is the shim too"
+        );
+        assert_eq!(
+            invoked_as_in(
+                alias.join("hello").as_os_str(),
+                "servo",
+                socket,
+                Some(&path)
+            ),
+            Some("hello".to_owned()),
+            "the session bin directory may be reached through an alias"
         );
         assert_eq!(
             invoked_as_in(sv.as_os_str(), "servo", socket, Some(&path)),
