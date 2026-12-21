@@ -9,12 +9,13 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
-    BashArgs, BashCall, BashOutput, CallId, ChildSpec, CommandDoc, EndReason, Error, EventStream,
-    FrontendServices, HookPoint, ModelInfo, PickItem, RegisteredHook, Result, SessionCtx,
-    SessionEndHook, SessionEndInput, SessionHandle, SessionId, SessionInfo, SessionManager,
-    SessionSnapshot, Sha256Hex, Spawned, ToolAfterAnswer, ToolAfterHook,
-    ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnId, TurnOutcome,
-    TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput,
+    BashArgs, BashCall, BashOutput, CallId, ChildSpec, CommandDoc, ConfigAdmin, EndReason, Error,
+    EventStream, FrontendServices, HookPoint, ModelInfo, PickItem, PluginAdmin, RegisteredHook,
+    Result, SessionCtx, SessionDriver, SessionEndHook, SessionEndInput, SessionHandle, SessionId,
+    SessionInfo, SessionManager, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces,
+    Sessions, Sha256Hex, Spawned, ThemeAdmin, ToolAfterAnswer, ToolAfterHook, ToolAfterInput,
+    ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnId, TurnOutcome, TurnStartHook,
+    TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, WorktreeAdmin,
 };
 
 use crate::git::testing::repository;
@@ -35,7 +36,7 @@ pub(crate) struct Handle {
 }
 
 #[async_trait]
-impl SessionHandle for Handle {
+impl SessionRef for Handle {
     fn id(&self) -> SessionId {
         SessionId::from("sess_1")
     }
@@ -55,7 +56,10 @@ impl SessionHandle for Handle {
     fn hooks_active(&self, plugin: &str) -> bool {
         self.hooks_off.lock().unwrap().as_deref() != Some(plugin)
     }
+}
 
+#[async_trait]
+impl SessionOps for Handle {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Invalid("not here".to_owned()))
     }
@@ -67,7 +71,10 @@ impl SessionHandle for Handle {
     async fn send(&self, _input: &str) -> Result<TurnId> {
         Err(Error::Invalid("not here".to_owned()))
     }
+}
 
+#[async_trait]
+impl SessionDriver for Handle {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(Error::Invalid("not here".to_owned()))
     }

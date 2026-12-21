@@ -22,9 +22,10 @@ use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, EventStream, Frontend, FrontendServices, FrontendStart, Opened,
-    Placed, PromptAdornment, Result, ResumeOpts, SessionHandle, SessionManager, SlashCommandEntry,
-    StartupQuestion, StreamItem, TurnOutcome,
+    ConfigAdmin, CreateOpts, EndReason, Error, EventStream, Frontend, FrontendServices,
+    FrontendStart, Opened, Placed, PluginAdmin, PromptAdornment, Result, ResumeOpts, SessionDriver,
+    SessionHandle, SessionManager, SessionOps, SessionRef, SessionSurfaces, Sessions,
+    SlashCommandEntry, StartupQuestion, StreamItem, ThemeAdmin, TurnOutcome, WorktreeAdmin,
 };
 use servo_agent_sdk::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
 

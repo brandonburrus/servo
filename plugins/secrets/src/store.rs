@@ -350,7 +350,10 @@ impl KeychainStore {
     fn get_inner(&self, logical: &str) -> Result<Option<SecretValue>> {
         let account = account_for(logical);
         self.with_index_lock(|| {
-            let value = self.backend()?.get(&account).map_err(|error| Error::from(map_keyring_error(error)))?;
+            let value = self
+                .backend()?
+                .get(&account)
+                .map_err(|error| Error::from(map_keyring_error(error)))?;
             match value {
                 Some(value) => {
                     self.remember_value(logical, &value);
@@ -425,7 +428,10 @@ fn restore_value(
 fn rollback_error(index_error: Error, rollback: Error) -> Error {
     match SecretError::try_from(index_error) {
         Ok(secret) => SecretError {
-            problem: format!("{}; the keychain change could not be rolled back", secret.problem),
+            problem: format!(
+                "{}; the keychain change could not be rolled back",
+                secret.problem
+            ),
             hint: format!(
                 "remove the stored secret and try again, or check the keychain access ({rollback})"
             ),
@@ -453,7 +459,9 @@ impl SecretStore for KeychainStore {
             let mut index = self.read_index()?;
             let backend = self.backend()?;
             let account = account_for(&logical);
-            let previous = backend.get(&account).map_err(|error| Error::from(map_keyring_error(error)))?;
+            let previous = backend
+                .get(&account)
+                .map_err(|error| Error::from(map_keyring_error(error)))?;
             backend
                 .set(&account, value.expose_secret())
                 .map_err(|error| Error::from(map_keyring_error(error)))?;
@@ -506,7 +514,9 @@ impl SecretStore for KeychainStore {
                 self.forget_value(&logical);
                 return Ok(existed);
             }
-            let existed = backend.remove(&account).map_err(|error| Error::from(map_keyring_error(error)))?;
+            let existed = backend
+                .remove(&account)
+                .map_err(|error| Error::from(map_keyring_error(error)))?;
             if index.remove(&logical).is_some()
                 && let Err(error) = self.write_index(&index)
             {

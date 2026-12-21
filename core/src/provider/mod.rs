@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretError, SecretStore, SecretValue,
+    Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretError, SecretStore,
+    SecretValue,
 };
 
 use crate::config::{Config, Endpoint, KeySource};
@@ -150,14 +151,16 @@ pub fn resolve_key(
             .get(name)
             .filter(|value| !value.is_empty())
             .map(SecretValue::new)
-            .ok_or_else(|| Error::from(SecretError {
-                problem: format!(
-                    "the environment variable `{name}` is not set, so the provider has no key"
-                ),
-                hint: format!(
-                    "export {name} with your key, or configure providers.<name>.api_key_secret"
-                ),
-            })),
+            .ok_or_else(|| {
+                Error::from(SecretError {
+                    problem: format!(
+                        "the environment variable `{name}` is not set, so the provider has no key"
+                    ),
+                    hint: format!(
+                        "export {name} with your key, or configure providers.<name>.api_key_secret"
+                    ),
+                })
+            }),
         KeySource::Secret(name) => {
             let Some(store) = store else {
                 return Err(Error::from(SecretError {
@@ -168,10 +171,12 @@ pub fn resolve_key(
                         .to_owned(),
                 }));
             };
-            store.get(name)?.ok_or_else(|| Error::from(SecretError {
-                problem: format!("the secret `{name}` is not in the keychain"),
-                hint: format!("store it with `servo secret set {name}`"),
-            }))
+            store.get(name)?.ok_or_else(|| {
+                Error::from(SecretError {
+                    problem: format!("the secret `{name}` is not in the keychain"),
+                    hint: format!("store it with `servo secret set {name}`"),
+                })
+            })
         }
     }
 }

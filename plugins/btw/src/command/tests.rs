@@ -1,11 +1,14 @@
+use async_trait::async_trait;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use futures::future::BoxFuture;
 use servo_agent_sdk::{
-    ChildSpec, CommandDoc, Error, EventStream, ModelInfo, PickItem, SessionId, SessionManager,
-    SessionSnapshot, Spawned, TurnId, TurnOutcome,
+    ChildSpec, CommandDoc, ConfigAdmin, Error, EventStream, ModelInfo, PickItem, PluginAdmin,
+    SessionId, SessionManager, SessionSnapshot, SessionSurfaces, Sessions, Spawned, ThemeAdmin,
+    TurnId, TurnOutcome, WorktreeAdmin,
 };
+use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 
 use super::*;
 
@@ -60,7 +63,7 @@ impl Drop for Fake {
 }
 
 #[async_trait]
-impl SessionHandle for Fake {
+impl SessionRef for Fake {
     fn id(&self) -> SessionId {
         SessionId::new("test")
     }
@@ -68,7 +71,10 @@ impl SessionHandle for Fake {
     fn depth(&self) -> u8 {
         0
     }
+}
 
+#[async_trait]
+impl SessionOps for Fake {
     async fn spawn(&self, _: ChildSpec) -> Result<Spawned> {
         Err(Error::Other("no children".to_owned()))
     }
@@ -82,6 +88,17 @@ impl SessionHandle for Fake {
         Err(Error::Other("no sending".to_owned()))
     }
 
+    async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>> {
+        self.log.forks_requested.fetch_add(1, Ordering::SeqCst);
+        match self.fork.lock().unwrap().take() {
+            Some(fork) => Ok(fork),
+            None => Err(Error::Invalid("nothing committed to fork".to_owned())),
+        }
+    }
+}
+
+#[async_trait]
+impl SessionDriver for Fake {
     async fn subscribe(&self, _: Option<u64>) -> Result<EventStream> {
         Err(Error::Other("no events".to_owned()))
     }
@@ -100,14 +117,6 @@ impl SessionHandle for Fake {
 
     async fn set_model(&self, _: &str) -> Result<ModelInfo> {
         Err(Error::Other("no model".to_owned()))
-    }
-
-    async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>> {
-        self.log.forks_requested.fetch_add(1, Ordering::SeqCst);
-        match self.fork.lock().unwrap().take() {
-            Some(fork) => Ok(fork),
-            None => Err(Error::Invalid("nothing committed to fork".to_owned())),
-        }
     }
 }
 

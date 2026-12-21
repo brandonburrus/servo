@@ -21,12 +21,11 @@ use futures::future::BoxFuture;
 use servo_agent_sdk::{
     EventPayload, FaultPolicy, HookPoint, ModelRequestAnswer, ModelRequestInput,
     ModelResponseAnswer, ModelResponseInput, RegisteredHook, SessionCtx, SessionEndAnswer,
-    SessionEndInput, SessionId, SessionStartAnswer, SessionStartInput,
-    ToolAfterAnswer, ToolAfterInput, ToolBeforeAnswer, ToolBeforeInput, TurnStartAnswer,
-    TurnStartInput, UserMessageAnswer, UserMessageInput,
+    SessionEndInput, SessionId, SessionStartAnswer, SessionStartInput, ToolAfterAnswer,
+    ToolAfterInput, ToolBeforeAnswer, ToolBeforeInput, TurnStartAnswer, TurnStartInput,
+    UserMessageAnswer, UserMessageInput,
 };
 use tokio_util::sync::CancellationToken;
-
 
 use crate::events::Emitter;
 

@@ -1,3 +1,4 @@
+use async_trait::async_trait;
 use servo_agent_core::{EventSink, PluginSettings, SCHEMA_VERSION};
 use servo_agent_sdk::{BlobRef, SessionId, Sha256Hex};
 use servo_agent_sdk::{

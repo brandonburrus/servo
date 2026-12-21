@@ -1,11 +1,14 @@
+use async_trait::async_trait;
 use std::fs;
 use std::sync::Mutex;
 
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
-    ChildSpec, CommandDoc, EventStream, ModelInfo, PickItem, SessionManager, SessionSnapshot,
-    Spawned, TurnId, TurnOutcome,
+    ChildSpec, CommandDoc, ConfigAdmin, EventStream, ModelInfo, PickItem, PluginAdmin,
+    SessionManager, SessionSnapshot, SessionSurfaces, Sessions, Spawned, ThemeAdmin, TurnId,
+    TurnOutcome, WorktreeAdmin,
 };
+use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 
 use super::*;
 use crate::catalog::Scope;
@@ -56,7 +59,7 @@ impl FrontendServices for Surface {
 struct Session;
 
 #[async_trait]
-impl SessionHandle for Session {
+impl SessionRef for Session {
     fn id(&self) -> servo_agent_sdk::SessionId {
         servo_agent_sdk::SessionId::new("test")
     }
@@ -64,7 +67,10 @@ impl SessionHandle for Session {
     fn depth(&self) -> u8 {
         0
     }
+}
 
+#[async_trait]
+impl SessionOps for Session {
     async fn spawn(&self, _: ChildSpec) -> Result<Spawned> {
         Err(Error::Other("no children".to_owned()))
     }
@@ -76,7 +82,10 @@ impl SessionHandle for Session {
     async fn send(&self, _: &str) -> Result<TurnId> {
         Err(Error::Other("a skill sends through the surface".to_owned()))
     }
+}
 
+#[async_trait]
+impl SessionDriver for Session {
     async fn subscribe(&self, _: Option<u64>) -> Result<EventStream> {
         let stream: BoxStream<'static, _> = Box::pin(futures::stream::empty());
         Ok(stream)

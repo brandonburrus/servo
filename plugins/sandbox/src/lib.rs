@@ -486,7 +486,10 @@ impl ExecutorFactory for MacosExecutorFactory {
     fn create(&self, context: &ExecutorContext) -> Result<Arc<dyn Executor>> {
         validate_policy(&context.policy)?;
         self.availability().map_err(|reason| {
-            Error::Invalid(format!("the macos executor is unavailable: {}", reason.message()))
+            Error::Invalid(format!(
+                "the macos executor is unavailable: {}",
+                reason.message()
+            ))
         })?;
         #[cfg(not(unix))]
         return Err(Error::Invalid(
@@ -536,7 +539,10 @@ impl ExecutorFactory for MacosExecutorFactory {
     fn posture(&self, context: &ExecutorContext) -> Result<SandboxPosture> {
         validate_policy(&context.policy)?;
         self.availability().map_err(|reason| {
-            Error::Invalid(format!("the macos executor is unavailable: {}", reason.message()))
+            Error::Invalid(format!(
+                "the macos executor is unavailable: {}",
+                reason.message()
+            ))
         })?;
         let layout = Layout::from_context(context);
         Ok(SandboxPosture::new(

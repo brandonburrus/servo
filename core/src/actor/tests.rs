@@ -4,7 +4,9 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Error;
-use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
+use servo_agent_sdk::{
+    SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, TurnId, TurnReason,
+};
 
 use servo_agent_sdk::{
     ChildSpec, EventStream, ModelInfo, Result, SessionHandle, Spawned, TurnOutcome,
@@ -463,7 +465,7 @@ impl servo_agent_sdk::Provider for NoProvider {
 struct Hosted(SessionId);
 
 #[async_trait]
-impl SessionHandle for Hosted {
+impl SessionRef for Hosted {
     fn id(&self) -> SessionId {
         self.0.clone()
     }
@@ -471,7 +473,10 @@ impl SessionHandle for Hosted {
     fn depth(&self) -> u8 {
         0
     }
+}
 
+#[async_trait]
+impl SessionOps for Hosted {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Other("nothing to spawn".to_owned()))
     }
@@ -483,7 +488,10 @@ impl SessionHandle for Hosted {
     async fn send(&self, _input: &str) -> Result<TurnId> {
         Err(Error::Other("nothing to send".to_owned()))
     }
+}
 
+#[async_trait]
+impl SessionDriver for Hosted {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(Error::Other("nothing to read".to_owned()))
     }
@@ -1008,10 +1016,12 @@ mod through_a_driver {
     use futures::stream::BoxStream;
     use servo_agent_sdk::{
         BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundWake,
-        BackgroundWakeEvent, ContentPart, Event, EventPayload, FinishReason, Message,
-        ModelDelta, ModelRequest, PromptEnv, TurnReason, Usage, WireRequest,
+        BackgroundWakeEvent, ContentPart, Event, EventPayload, FinishReason, Message, ModelDelta,
+        ModelRequest, PromptEnv, TurnReason, Usage, WireRequest,
     };
-    use servo_agent_sdk::{Provider, SessionHandle, StreamItem};
+    use servo_agent_sdk::{
+        Provider, SessionDriver, SessionHandle, SessionOps, SessionRef, StreamItem,
+    };
     use tokio::sync::Notify;
     use tokio_util::sync::CancellationToken;
 
@@ -1467,7 +1477,7 @@ mod through_a_driver {
     struct Unused(String, crate::child::ReasoningSelector);
 
     #[async_trait]
-    impl SessionHandle for Unused {
+    impl SessionRef for Unused {
         fn id(&self) -> servo_agent_sdk::SessionId {
             servo_agent_sdk::SessionId::from(&*self.0)
         }
@@ -1479,7 +1489,10 @@ mod through_a_driver {
         fn depth(&self) -> u8 {
             0
         }
+    }
 
+    #[async_trait]
+    impl SessionOps for Unused {
         async fn spawn(
             &self,
             _spec: servo_agent_sdk::ChildSpec,
@@ -1494,7 +1507,10 @@ mod through_a_driver {
         async fn send(&self, _input: &str) -> servo_agent_sdk::Result<servo_agent_sdk::TurnId> {
             Err(servo_agent_sdk::Error::Other("nothing to send".to_owned()))
         }
+    }
 
+    #[async_trait]
+    impl SessionDriver for Unused {
         async fn subscribe(
             &self,
             _since: Option<u64>,

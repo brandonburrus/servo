@@ -337,7 +337,10 @@ fn a_plugin_is_listed_with_the_hooks_it_registered() {
         .expect("the list loads");
     let rows = rows(&set);
     let hooked = row(&rows, "hooked");
-    assert_eq!(hooked.hooks, [("tool_before".to_owned(), "early".to_owned())]);
+    assert_eq!(
+        hooked.hooks,
+        [("tool_before".to_owned(), "early".to_owned())]
+    );
     assert!(
         row(&rows, "core").hooks.is_empty(),
         "a hook belongs to the plugin that registered it"

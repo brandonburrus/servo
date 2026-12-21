@@ -1,4 +1,3 @@
-use servo_agent_sdk::host::SecretsSlot;
 use super::*;
 use crate::error::Kind;
 use crate::testing::store::MemoryStore;
@@ -6,6 +5,7 @@ use crate::testing::{Fake, Step, entry, entry_with_env, eventually, resolved, sh
 use rmcp::model::{ContentBlock, CreateTaskResult};
 use serde_json::{Value, json};
 use servo_agent_sdk::ConfigScope;
+use servo_agent_sdk::host::SecretsSlot;
 use tokio::time::Instant;
 
 const CWD: &str = "/work";

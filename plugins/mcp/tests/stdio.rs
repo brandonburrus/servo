@@ -18,8 +18,7 @@ use servo_agent_plugin_mcp::{Kind, Row, RowStatus, overview, plugin, resolve, to
 use servo_agent_sdk::{
     Command, ConfigScope, Contributions, EndReason, HostContext, Invocation, PluginConfig,
     ProjectApproval, Registry, SecretsHandle, SessionEndAnswer, SessionEndInput, SessionId,
-    SessionInfo, SessionStartAnswer, SessionStartInput,
-    SettingsLayer, Sha256Hex,
+    SessionInfo, SessionStartAnswer, SessionStartInput, SettingsLayer, Sha256Hex,
 };
 
 #[path = "fixture/capture.rs"]

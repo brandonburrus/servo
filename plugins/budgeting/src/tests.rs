@@ -1,12 +1,12 @@
 use std::path::Path;
 
-use servo_agent_sdk::protocol::{FinishReason, ModelReply, ModelRequest, SessionId, TurnId, Usage};
-use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::SessionView;
+use servo_agent_sdk::host::SessionState;
+use servo_agent_sdk::protocol::{FinishReason, ModelReply, ModelRequest, SessionId, TurnId, Usage};
 use servo_agent_sdk::{
     Contributions, HookPoint, HostContext, ModelRef, ModelRequestAnswer, ModelRequestHook,
     ModelRequestInput, ModelResponseHook, ModelResponseInput, PriceTable, Pricing, SessionCtx,
- TurnStartAnswer, TurnStartHook, TurnStartInput,
+    TurnStartAnswer, TurnStartHook, TurnStartInput,
 };
 
 use super::*;

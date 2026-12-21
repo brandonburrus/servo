@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use serde_json::json;
 use servo_agent_core::{ProjectContent, TrustStore};
 use servo_agent_plugin_mcp::{AddRequest, RowStatus};
-use servo_agent_sdk::{host::SecretsSlot, ConfigScope, SecretStore, SecretValue};
+use servo_agent_sdk::{ConfigScope, SecretStore, SecretValue, host::SecretsSlot};
 
 use super::*;
 

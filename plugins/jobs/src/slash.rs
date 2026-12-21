@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{FrontendServices, Result, SessionHandle, SlashCommand};
+use servo_agent_sdk::{
+    FrontendServices, Result, SessionDriver, SessionHandle, SessionOps, SessionRef, SlashCommand,
+};
 
 use crate::command::{SlashRequest, parse_slash};
 use crate::manager::{self, Host};

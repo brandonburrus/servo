@@ -10,7 +10,8 @@ use servo_agent_core::{
     SessionSettings, SessionStore, Shell, ShellSettings, StoredLog, fold, render,
 };
 use servo_agent_sdk::{
-    CallId, Delivery, EndReason, Event, EventPayload, Message, PromptEnv, TurnReason,
+    CallId, Delivery, EndReason, Event, EventPayload, Message, PromptEnv, SessionDriver,
+    SessionOps, SessionRef, TurnReason,
 };
 use servo_agent_testkit::{
     FakeSession, RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply,

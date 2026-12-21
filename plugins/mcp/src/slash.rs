@@ -9,8 +9,8 @@ use async_trait::async_trait;
 use rmcp::model::Tool;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    ConfigScope, Error, FrontendServices, Result, SecretsHandle, SessionHandle, SettingEdit,
-    SlashCommand,
+    ConfigScope, Error, FrontendServices, Result, SecretsHandle, SessionDriver, SessionHandle,
+    SessionOps, SessionRef, SettingEdit, SlashCommand,
 };
 
 use crate::admin::{self, Row, RowStatus, ToolInfo};

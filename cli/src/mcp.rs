@@ -18,8 +18,8 @@ use servo_agent_plugin_mcp::{
     self as mcp_plugin, Kind, McpError, Resolved, Row, RowStatus, ToolInfo, add_edit, escape_json,
     forget_removed_login, login_report, remove_edit, resolve, status_text, tool_listing,
 };
-use servo_agent_sdk::{ConfigScope, SecretsHandle};
 use servo_agent_sdk::host::SecretsSlot;
+use servo_agent_sdk::{ConfigScope, SecretsHandle};
 
 use crate::app;
 use crate::args::{Fail, McpArgs};

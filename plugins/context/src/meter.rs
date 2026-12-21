@@ -67,10 +67,7 @@ impl ToolAfterHook for MeterLine {
             ctx.with_state(|reading: &mut Reading| *reading = Reading::default());
             return Ok(ToolAfterAnswer::unchanged());
         };
-        let used = info
-            .last_usage
-            .map(|usage| usage.input_tokens)
-            .unwrap_or(0);
+        let used = info.last_usage.map(|usage| usage.input_tokens).unwrap_or(0);
         let percent = used.saturating_mul(100) / window;
         if used == 0 {
             return Ok(ToolAfterAnswer::unchanged());

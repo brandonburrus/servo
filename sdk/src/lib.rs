@@ -26,8 +26,8 @@ mod background;
 mod command;
 mod context;
 mod error;
-mod extensions;
 mod executor;
+mod extensions;
 mod frontend;
 mod hooks;
 #[cfg(feature = "host")]
@@ -44,9 +44,9 @@ mod provider;
 pub mod redaction;
 mod sandbox;
 mod secrets;
-mod tokens;
 mod session;
 pub mod signals;
+mod tokens;
 
 pub mod palette;
 pub mod protocol;
@@ -89,8 +89,9 @@ pub use hooks::{
     TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch, WarnFn,
 };
 pub use manager::{
-    CreateOpts, ForkOpts, Forked, ListFilter, Listing, Opened, Placed, Presentation, ResumeOpts,
-    ResumeTarget, SessionManager, StartupAnswer, StartupQuestion, WorktreeChoice, WorktreeRemoved,
+    ConfigAdmin, CreateOpts, ForkOpts, Forked, ListFilter, Listing, Opened, Placed, PluginAdmin,
+    Presentation, ResumeOpts, ResumeTarget, SessionManager, SessionSurfaces, Sessions,
+    StartupAnswer, StartupQuestion, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
 pub use manifest::{
     API_VERSION, ApiVersionError, MIN_API_VERSION, Manifest, NarrowCheck, NarrowRule,
@@ -106,10 +107,10 @@ pub use paths::{
 };
 pub use plugin::{
     BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin,
-    PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredCommand, RegisteredContextPolicy, RegisteredExecutor,
-    RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt, RegisteredPromptAdornment,
-    RegisteredProvider, RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand,
-    Registry, SettingsLayer,
+    PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredCommand,
+    RegisteredContextPolicy, RegisteredExecutor, RegisteredExternalCommand, RegisteredFrontend,
+    RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider, RegisteredRedactor,
+    RegisteredSecretStore, RegisteredSlashCommand, Registry, SettingsLayer,
 };
 pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
 #[cfg(unix)]
@@ -121,15 +122,15 @@ pub use sandbox::{
     AuditSink, DEFAULT_ENV_ALLOW, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial,
     NetworkMode, NetworkPolicy, SandboxPosture, TextRedactor, default_env_allow, env_allowed,
 };
-pub use tokens::estimate_tokens;
+#[cfg(feature = "host")]
+pub use secrets::SecretsSlot;
 pub use secrets::{
     Redaction, RedactionStream, Redactor, SecretEntry, SecretStore, SecretValue, SecretsHandle,
     StreamRedaction,
 };
-#[cfg(feature = "host")]
-pub use secrets::SecretsSlot;
 pub use session::{
     ApprovalReport, ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, Delivery, EventStream, ModelInfo,
-    ModelRole, ReasoningInfo, ReloadReport, ReplyEnd, SessionHandle, Spawned, StreamItem,
-    TurnOutcome,
+    ModelRole, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle, SessionOps,
+    SessionRef, Spawned, StreamItem, TurnOutcome,
 };
+pub use tokens::estimate_tokens;

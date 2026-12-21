@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use servo_agent_sdk::{
-    ChildSpec, CommandFilter, ContextEdit, ContextEntry, ModelRole, MsgId, ReplyEnd, SessionHandle,
-    Summary, pinned_ids, removed_ids, summaries,
+    ChildSpec, CommandFilter, ContextEdit, ContextEntry, ModelRole, MsgId, ReplyEnd, SessionDriver,
+    SessionHandle, SessionOps, SessionRef, Summary, pinned_ids, removed_ids, summaries,
 };
 
 /// What the summarizer child is told it is.
@@ -60,7 +60,8 @@ impl Outcome {
             } => {
                 // Four bytes a token is the usual rough rule, and it is only a rough
                 // one: the real number is the next reply's `input_tokens`.
-                let saved = servo_agent_sdk::estimate_tokens(removed_bytes.saturating_sub(*summary_bytes));
+                let saved =
+                    servo_agent_sdk::estimate_tokens(removed_bytes.saturating_sub(*summary_bytes));
                 let folded = match merged {
                     0 => String::new(),
                     1 => " (and the earlier summary)".to_owned(),
@@ -222,7 +223,8 @@ pub(crate) mod fake {
     use async_trait::async_trait;
     use servo_agent_sdk::{
         ChildSpec, ContextEdit, ContextEntry, ContextInfo, Error, EventStream, ModelInfo, MsgId,
-        Result, SessionHandle, SessionId, SessionSnapshot, Spawned, TurnId, TurnOutcome,
+        Result, SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot,
+        Spawned, TurnId, TurnOutcome,
     };
 
     /// What the summarizer does when it is started.
@@ -286,7 +288,7 @@ pub(crate) mod fake {
     }
 
     #[async_trait]
-    impl SessionHandle for Fake {
+    impl SessionRef for Fake {
         fn id(&self) -> SessionId {
             SessionId::from("sess_1")
         }
@@ -294,7 +296,10 @@ pub(crate) mod fake {
         fn depth(&self) -> u8 {
             0
         }
+    }
 
+    #[async_trait]
+    impl SessionOps for Fake {
         async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
             self.specs.lock().unwrap().push(spec);
             let behaviour = {
@@ -345,26 +350,6 @@ pub(crate) mod fake {
             Err(Error::Other("no sending".to_owned()))
         }
 
-        async fn subscribe(&self, _: Option<u64>) -> Result<EventStream> {
-            Err(Error::Other("no events".to_owned()))
-        }
-
-        async fn snapshot(&self) -> Result<SessionSnapshot> {
-            Err(Error::Other("no snapshot".to_owned()))
-        }
-
-        async fn interrupt(&self) -> Result<()> {
-            Ok(())
-        }
-
-        async fn wait_idle(&self) -> Result<TurnOutcome> {
-            Err(Error::Other("no turn".to_owned()))
-        }
-
-        async fn set_model(&self, _: &str) -> Result<ModelInfo> {
-            Err(Error::Other("no switching".to_owned()))
-        }
-
         async fn context(&self) -> Result<ContextInfo> {
             let mut info = self.info.lock().unwrap().clone();
             info.edits.extend(self.edits.lock().unwrap().clone());
@@ -384,6 +369,29 @@ pub(crate) mod fake {
                 .iter()
                 .map(|id| format!("[{id}] text of {id}\n"))
                 .collect())
+        }
+    }
+
+    #[async_trait]
+    impl SessionDriver for Fake {
+        async fn subscribe(&self, _: Option<u64>) -> Result<EventStream> {
+            Err(Error::Other("no events".to_owned()))
+        }
+
+        async fn snapshot(&self) -> Result<SessionSnapshot> {
+            Err(Error::Other("no snapshot".to_owned()))
+        }
+
+        async fn interrupt(&self) -> Result<()> {
+            Ok(())
+        }
+
+        async fn wait_idle(&self) -> Result<TurnOutcome> {
+            Err(Error::Other("no turn".to_owned()))
+        }
+
+        async fn set_model(&self, _: &str) -> Result<ModelInfo> {
+            Err(Error::Other("no switching".to_owned()))
         }
     }
 }

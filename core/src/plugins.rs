@@ -384,9 +384,9 @@ impl PluginSet {
             })
             .collect();
         let root = candidates.iter().copied().find(|registered| {
-            !candidates.iter().any(|outer| {
-                outer.item().wraps() == Some(registered.item().id())
-            })
+            !candidates
+                .iter()
+                .any(|outer| outer.item().wraps() == Some(registered.item().id()))
         });
         root.map_or_else(
             || Arc::new(servo_agent_sdk::IdentityContextPolicy) as Arc<_>,
@@ -663,7 +663,10 @@ fn check_context_policies(contributions: &Contributions) -> std::result::Result<
         };
         if id == servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID {
             return Err(PluginError::new(
-                format!("the `{}` plugin registered a wrapping identity context policy", registered.plugin()),
+                format!(
+                    "the `{}` plugin registered a wrapping identity context policy",
+                    registered.plugin()
+                ),
                 "identity is the empty view; register a named policy instead",
             ));
         }
@@ -762,7 +765,8 @@ fn check_external_commands(
                 format!(
                     "the `{}` plugin registers an external command named `{}`, which is not a \
                      valid command name",
-                    registered.plugin(), spec.name
+                    registered.plugin(),
+                    spec.name
                 ),
                 "a command name is lower case letters, digits, and hyphens, between 2 and 32 \
                  characters, and starts with a letter",
@@ -786,7 +790,8 @@ fn check_external_commands(
                 format!(
                     "the `{}` plugin registers an external command named `{}`, which the \
                      harness answers to itself",
-                    registered.plugin(), spec.name
+                    registered.plugin(),
+                    spec.name
                 ),
                 format!("{why}; rename it"),
             ));
@@ -795,7 +800,8 @@ fn check_external_commands(
             return Err(PluginError::new(
                 format!(
                     "the `{}` plugin's external command `{}` collides with the harness binary",
-                    registered.plugin(), spec.name
+                    registered.plugin(),
+                    spec.name
                 ),
                 format!(
                     "the harness binary is named `{program}`, so a shim with that name would start \

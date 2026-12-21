@@ -23,7 +23,7 @@ use servo_agent_core::{
 use servo_agent_sdk::ApprovalReport;
 use servo_agent_sdk::{
     ChildSpec, CommandFilter, Error, ReasoningInfo, RegisteredCommand, Result as PluginResult,
-    SessionHandle,
+    SessionDriver, SessionHandle, SessionOps, SessionRef,
 };
 use servo_agent_sdk::{Event, EventPayload, SessionId, SessionMeta};
 

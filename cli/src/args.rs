@@ -616,7 +616,10 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                 })?;
                 let effort = ReasoningEffort::parse(&value).map_err(|error| {
                     Fail::new(
-                        format!("`--effort {value}` is not a reasoning level: {}", error.message()),
+                        format!(
+                            "`--effort {value}` is not a reasoning level: {}",
+                            error.message()
+                        ),
                         "pass a single level name, such as `low`, `medium`, or `high`",
                     )
                 })?;

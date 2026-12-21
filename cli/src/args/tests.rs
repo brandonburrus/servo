@@ -282,9 +282,7 @@ fn an_agent_bash_call_cannot_read_or_change_config() {
     assert!(fail.to_string().contains("SERVO_BASE_URL"), "{fail}");
     assert!(
         Access::AgentBash
-            .denies_env_overrides_with(&run, |name| {
-                (name == "SERVO_MODEL").then(|| "".into())
-            })
+            .denies_env_overrides_with(&run, |name| { (name == "SERVO_MODEL").then(|| "".into()) })
             .is_none()
     );
     assert!(

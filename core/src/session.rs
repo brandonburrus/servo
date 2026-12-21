@@ -18,8 +18,8 @@ use servo_agent_sdk::{
     ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy, EndReason,
     Error, IdentityContextPolicy, ModelRequestInput, ModelResponseInput, NetworkPolicy,
     PromptAdornment, Provider, Reaped, RegisteredCommand, RegisteredHook, ReloadReport, Result,
-    SandboxPosture, SessionEndInput, SessionStartInput, ToolAfterInput,
-    ToolBeforeInput, TurnStartInput, UserMessageInput,
+    SandboxPosture, SessionEndInput, SessionStartInput, ToolAfterInput, ToolBeforeInput,
+    TurnStartInput, UserMessageInput,
 };
 use servo_agent_sdk::{
     BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint,

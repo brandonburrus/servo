@@ -75,9 +75,7 @@ impl Plugin for Skills {
             if CommandSpec::is_valid_spelling(&skill.name) {
                 registry.slash_command_with(
                     Arc::new(SkillSlash::new(skill.clone())),
-                    SlashCommandOptions::default()
-                        .yielding()
-                        .with_kind("Skill"),
+                    SlashCommandOptions::default().yielding().with_kind("Skill"),
                 );
             } else {
                 untypeable.push(skill);

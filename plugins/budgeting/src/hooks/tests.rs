@@ -4,12 +4,12 @@ use std::sync::Mutex;
 use servo_agent_sdk::protocol::{FinishReason, ModelReply, ModelRequest, SessionId, Usage};
 use std::collections::BTreeMap;
 
-use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::SessionView;
+use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     HookPoint, ModelRef, ModelRequestAnswer, ModelRequestHook, ModelRequestInput,
-    ModelResponseAnswer, ModelResponseHook, ModelResponseInput, PriceCatalog, Pricing, Rates,
- Tier, TurnStartAnswer, TurnStartHook, TurnStartInput,
+    ModelResponseAnswer, ModelResponseHook, ModelResponseInput, PriceCatalog, Pricing, Rates, Tier,
+    TurnStartAnswer, TurnStartHook, TurnStartInput,
 };
 
 use super::*;

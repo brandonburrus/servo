@@ -17,13 +17,14 @@ use async_trait::async_trait;
 use futures::stream::{self, BoxStream, StreamExt};
 use servo_agent_sdk::{
     BlobRef, ContentPart, Event, EventPayload, FinishReason, MsgId, PluginRef, QuestionId,
-    QuestionReply, ReqId, SessionId, SessionMeta, SessionSnapshot, SessionStatus, Sha256Hex,
-    TurnId, TurnReason, Usage,
+    QuestionReply, ReqId, SessionDriver, SessionId, SessionMeta, SessionOps, SessionRef,
+    SessionSnapshot, SessionStatus, Sha256Hex, TurnId, TurnReason, Usage,
 };
 use servo_agent_sdk::{
-    ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, Listing, ModelInfo, Opened,
-    Result, ResumeOpts, ResumeTarget, SessionHandle, SessionManager, Spawned, StreamItem,
-    TurnOutcome,
+    ChildSpec, ConfigAdmin, CreateOpts, EndReason, Error, EventStream, ListFilter, Listing,
+    ModelInfo, Opened, PluginAdmin, Result, ResumeOpts, ResumeTarget, SessionHandle,
+    SessionManager, SessionSurfaces, Sessions, Spawned, StreamItem, ThemeAdmin, TurnOutcome,
+    WorktreeAdmin,
 };
 use tokio::sync::{Notify, broadcast};
 
@@ -553,7 +554,7 @@ impl Default for FakeSession {
 }
 
 #[async_trait]
-impl SessionHandle for FakeSession {
+impl SessionRef for FakeSession {
     fn id(&self) -> SessionId {
         self.id.clone()
     }
@@ -569,7 +570,10 @@ impl SessionHandle for FakeSession {
         let info = self.model_info();
         format!("{}/{}", info.provider, info.model)
     }
+}
 
+#[async_trait]
+impl SessionOps for FakeSession {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Invalid(
             "a fake session starts no children".to_owned(),
@@ -662,7 +666,10 @@ impl SessionHandle for FakeSession {
         drop(closing);
         Ok(turn_id)
     }
+}
 
+#[async_trait]
+impl SessionDriver for FakeSession {
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
         // The last place this reader did not see, taken together with the live
         // receiver: a broadcast between the two would take a place this reader's
@@ -948,7 +955,7 @@ impl FakeManager {
 }
 
 #[async_trait]
-impl SessionManager for FakeManager {
+impl Sessions for FakeManager {
     async fn create(&self, opts: CreateOpts) -> Result<Opened> {
         let script = self
             .scripts
@@ -1068,6 +1075,17 @@ impl SessionManager for FakeManager {
         Ok(())
     }
 }
+
+impl SessionSurfaces for FakeManager {}
+
+impl PluginAdmin for FakeManager {}
+
+impl ConfigAdmin for FakeManager {}
+
+impl ThemeAdmin for FakeManager {}
+
+#[async_trait]
+impl WorktreeAdmin for FakeManager {}
 
 /// The sequence number an item carries, if it is a committed event.
 fn sequence(item: &StreamItem) -> Option<u64> {

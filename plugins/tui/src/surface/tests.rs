@@ -1,3 +1,4 @@
+use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyEvent};
 
 use super::*;
@@ -256,7 +257,7 @@ fn was(dropped: &Arc<std::sync::atomic::AtomicBool>) -> bool {
 struct NoSessions;
 
 #[async_trait]
-impl SessionManager for NoSessions {
+impl Sessions for NoSessions {
     async fn create(&self, _opts: servo_agent_sdk::CreateOpts) -> Result<servo_agent_sdk::Opened> {
         Err(Error::Other("this manager opens nothing".into()))
     }
@@ -281,6 +282,17 @@ impl SessionManager for NoSessions {
         Ok(())
     }
 }
+
+impl SessionSurfaces for NoSessions {}
+
+impl PluginAdmin for NoSessions {}
+
+impl ConfigAdmin for NoSessions {}
+
+impl ThemeAdmin for NoSessions {}
+
+#[async_trait]
+impl WorktreeAdmin for NoSessions {}
 
 fn surface() -> Shared {
     let app = App::new("a/model".to_owned(), History::at(None));

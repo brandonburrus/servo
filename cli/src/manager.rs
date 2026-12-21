@@ -16,10 +16,11 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, Placed,
-    PluginRuntimeView, Presentation, PromptAdornment, Reaped, ReasoningInfo, Result, ResumeOpts,
-    ResumeTarget, SessionHandle, SessionManager, SlashCommandEntry, StartupAnswer, StartupQuestion,
-    WorktreeChoice, WorktreeRemoved,
+    ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened,
+    Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment, Reaped, ReasoningInfo,
+    Result, ResumeOpts, ResumeTarget, SessionDriver, SessionHandle, SessionManager, SessionOps,
+    SessionRef, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupQuestion,
+    ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
 
 use crate::app;
@@ -49,7 +50,7 @@ pub(crate) const NO_SESSION: &str = "no session to resume";
 ///
 /// Two sessions open at once are two sessions, not two harnesses, so a frontend
 /// shares this rather than building one per surface.
-pub(crate) struct Sessions {
+pub(crate) struct Manager {
     /// What closing each session this manager opened and has not closed takes.
     ///
     /// A `SessionHandle` cannot be ended from the outside — that is the point of
@@ -166,7 +167,7 @@ struct Settled {
     deferred: Option<Deferred>,
 }
 
-impl Sessions {
+impl Manager {
     /// The manager, with the model catalogue read from this directory's config.
     ///
     /// A config that will not load leaves the catalogue empty rather than failing
@@ -342,7 +343,7 @@ fn named(path: Option<&Path>) -> Result<Option<String>> {
 /// Settle the commands a killed servo left running, for a resume that may never
 /// get as far as opening the session it names.
 ///
-/// [`Sessions::resume`] runs the same pass, and it is there the verdicts are
+/// [`Manager::resume`] runs the same pass, and it is there the verdicts are
 /// committed. This one is for the failure in between: a config or a plugin set
 /// that will not load ends the command, and the processes a killed run left behind
 /// must not still be writing to the workspace when it does, which includes the ones
@@ -395,7 +396,7 @@ fn workspace(path: &Path) -> Result<String> {
     })
 }
 
-impl Sessions {
+impl Manager {
     fn toggle_plugin(
         &self,
         session: Option<&Arc<dyn SessionHandle>>,
@@ -405,7 +406,7 @@ impl Sessions {
         self.toggle(session, name, enabled).map_err(failed)
     }
 
-    /// [`Sessions::toggle_plugin`], keeping the hint apart for a caller that
+    /// [`Manager::toggle_plugin`], keeping the hint apart for a caller that
     /// reports it on its own.
     fn toggle(
         &self,
@@ -518,7 +519,7 @@ impl Sessions {
 }
 
 #[async_trait]
-impl SessionManager for Sessions {
+impl Sessions for Manager {
     async fn create(&self, opts: CreateOpts) -> Result<Opened> {
         // A frontend's session is the top of its tree: nothing spawned above it
         // to inherit a model from, and no stored log to resume.
@@ -663,14 +664,6 @@ impl SessionManager for Sessions {
         .map_err(|error| failed(sessions::fail(error)))
     }
 
-    fn presentation(&self, cwd: &Path) -> Presentation {
-        Presentation {
-            commands: app::commands_at_policy(Some(cwd), self.policy()),
-            transcript: app::transcript_at_policy(Some(cwd), self.policy()),
-            submit_while_running: app::submit_at_policy(Some(cwd), self.policy()),
-        }
-    }
-
     fn models(&self) -> Vec<String> {
         let mut catalogue = self
             .catalogue
@@ -687,120 +680,6 @@ impl SessionManager for Sessions {
                     .unwrap_or_default()
             })
             .clone()
-    }
-
-    fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
-        let set = app::load_plugins_to_list(self.cwd.as_deref(), self.policy()).map_err(failed)?;
-        Ok(servo_agent_core::admin::listing(&set, plugins::REQUIRED))
-    }
-
-    fn set_plugin_enabled(
-        &self,
-        name: &str,
-        enabled: bool,
-    ) -> Result<servo_agent_sdk::PluginToggle> {
-        self.toggle_plugin(None, name, enabled)
-    }
-
-    fn set_plugin_enabled_for_session(
-        &self,
-        session: &Arc<dyn SessionHandle>,
-        name: &str,
-        enabled: bool,
-    ) -> Result<servo_agent_sdk::PluginToggle> {
-        self.toggle_plugin(Some(session), name, enabled)
-    }
-
-    fn edit_plugin_setting(
-        &self,
-        edit: &servo_agent_sdk::SettingEdit,
-    ) -> Result<servo_agent_sdk::SettingEditReport> {
-        let sources = app::sources_at(self.cwd.as_deref(), self.policy()).map_err(failed)?;
-        servo_agent_core::edit_plugin_setting(&sources, edit)
-            .map_err(|error| failed(app::fail_from(error)))
-    }
-
-    fn themes(&self) -> Result<servo_agent_sdk::ThemeList> {
-        let sources = self.config_sources().map_err(failed)?;
-        Ok(servo_agent_core::list_themes(&sources))
-    }
-
-    fn theme(&self, name: &str) -> Result<servo_agent_sdk::palette::Theme> {
-        let sources = self.config_sources().map_err(failed)?;
-        servo_agent_core::load_theme(&sources, name).map_err(|error| failed(error.into()))
-    }
-
-    fn config_list(&self) -> Result<Vec<servo_agent_sdk::ConfigEntry>> {
-        let sources = self.config_sources().map_err(failed)?;
-        config::entries(&sources).map_err(failed)
-    }
-
-    fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>> {
-        let sources = self.config_sources().map_err(failed)?;
-        config::get(&sources, key).map_err(failed)
-    }
-
-    fn config_set(&self, key: &str, value: &str) -> Result<servo_agent_sdk::ConfigChange> {
-        self.write_config(None, |sources, toggle| {
-            config::set(sources, key, value, toggle)
-        })
-    }
-
-    fn config_unset(&self, key: &str) -> Result<servo_agent_sdk::ConfigChange> {
-        self.write_config(None, |sources, toggle| config::unset(sources, key, toggle))
-    }
-
-    fn config_set_for_session(
-        &self,
-        session: &Arc<dyn SessionHandle>,
-        key: &str,
-        value: &str,
-    ) -> Result<servo_agent_sdk::ConfigChange> {
-        self.write_config(Some(session), |sources, toggle| {
-            config::set(sources, key, value, toggle)
-        })
-    }
-
-    fn config_unset_for_session(
-        &self,
-        session: &Arc<dyn SessionHandle>,
-        key: &str,
-    ) -> Result<servo_agent_sdk::ConfigChange> {
-        self.write_config(Some(session), |sources, toggle| {
-            config::unset(sources, key, toggle)
-        })
-    }
-
-    fn slash_commands(
-        &self,
-        session: &Arc<dyn SessionHandle>,
-    ) -> Option<Vec<Arc<SlashCommandEntry>>> {
-        let installed = self
-            .registry()
-            .ok()?
-            .get(&session.id())
-            .filter(|registered| registered.holds(session))
-            .map(|registered| Arc::clone(&registered.installed))?;
-        let installed = installed
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        Some(installed.slash_commands.clone())
-    }
-
-    fn prompt_adornments(
-        &self,
-        session: &Arc<dyn SessionHandle>,
-    ) -> Option<Vec<Arc<dyn PromptAdornment>>> {
-        let installed = self
-            .registry()
-            .ok()?
-            .get(&session.id())
-            .filter(|registered| registered.holds(session))
-            .map(|registered| Arc::clone(&registered.installed))?;
-        let installed = installed
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        Some(installed.prompt_adornments.clone())
     }
 
     fn startup_question(&self) -> Option<StartupQuestion> {
@@ -930,7 +809,140 @@ impl SessionManager for Sessions {
             .holder(id)
             .map_err(|error| failed(sessions::fail(error)))
     }
+}
 
+impl SessionSurfaces for Manager {
+    fn presentation(&self, cwd: &Path) -> Presentation {
+        Presentation {
+            commands: app::commands_at_policy(Some(cwd), self.policy()),
+            transcript: app::transcript_at_policy(Some(cwd), self.policy()),
+            submit_while_running: app::submit_at_policy(Some(cwd), self.policy()),
+        }
+    }
+
+    fn slash_commands(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<SlashCommandEntry>>> {
+        let installed = self
+            .registry()
+            .ok()?
+            .get(&session.id())
+            .filter(|registered| registered.holds(session))
+            .map(|registered| Arc::clone(&registered.installed))?;
+        let installed = installed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        Some(installed.slash_commands.clone())
+    }
+
+    fn prompt_adornments(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn PromptAdornment>>> {
+        let installed = self
+            .registry()
+            .ok()?
+            .get(&session.id())
+            .filter(|registered| registered.holds(session))
+            .map(|registered| Arc::clone(&registered.installed))?;
+        let installed = installed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        Some(installed.prompt_adornments.clone())
+    }
+}
+
+impl PluginAdmin for Manager {
+    fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
+        let set = app::load_plugins_to_list(self.cwd.as_deref(), self.policy()).map_err(failed)?;
+        Ok(servo_agent_core::admin::listing(&set, plugins::REQUIRED))
+    }
+
+    fn set_plugin_enabled(
+        &self,
+        name: &str,
+        enabled: bool,
+    ) -> Result<servo_agent_sdk::PluginToggle> {
+        self.toggle_plugin(None, name, enabled)
+    }
+
+    fn set_plugin_enabled_for_session(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        name: &str,
+        enabled: bool,
+    ) -> Result<servo_agent_sdk::PluginToggle> {
+        self.toggle_plugin(Some(session), name, enabled)
+    }
+
+    fn edit_plugin_setting(
+        &self,
+        edit: &servo_agent_sdk::SettingEdit,
+    ) -> Result<servo_agent_sdk::SettingEditReport> {
+        let sources = app::sources_at(self.cwd.as_deref(), self.policy()).map_err(failed)?;
+        servo_agent_core::edit_plugin_setting(&sources, edit)
+            .map_err(|error| failed(app::fail_from(error)))
+    }
+}
+
+impl ConfigAdmin for Manager {
+    fn config_list(&self) -> Result<Vec<servo_agent_sdk::ConfigEntry>> {
+        let sources = self.config_sources().map_err(failed)?;
+        config::entries(&sources).map_err(failed)
+    }
+
+    fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>> {
+        let sources = self.config_sources().map_err(failed)?;
+        config::get(&sources, key).map_err(failed)
+    }
+
+    fn config_set(&self, key: &str, value: &str) -> Result<servo_agent_sdk::ConfigChange> {
+        self.write_config(None, |sources, toggle| {
+            config::set(sources, key, value, toggle)
+        })
+    }
+
+    fn config_unset(&self, key: &str) -> Result<servo_agent_sdk::ConfigChange> {
+        self.write_config(None, |sources, toggle| config::unset(sources, key, toggle))
+    }
+
+    fn config_set_for_session(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        key: &str,
+        value: &str,
+    ) -> Result<servo_agent_sdk::ConfigChange> {
+        self.write_config(Some(session), |sources, toggle| {
+            config::set(sources, key, value, toggle)
+        })
+    }
+
+    fn config_unset_for_session(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        key: &str,
+    ) -> Result<servo_agent_sdk::ConfigChange> {
+        self.write_config(Some(session), |sources, toggle| {
+            config::unset(sources, key, toggle)
+        })
+    }
+}
+
+impl ThemeAdmin for Manager {
+    fn themes(&self) -> Result<servo_agent_sdk::ThemeList> {
+        let sources = self.config_sources().map_err(failed)?;
+        Ok(servo_agent_core::list_themes(&sources))
+    }
+
+    fn theme(&self, name: &str) -> Result<servo_agent_sdk::palette::Theme> {
+        let sources = self.config_sources().map_err(failed)?;
+        servo_agent_core::load_theme(&sources, name).map_err(|error| failed(error.into()))
+    }
+}
+
+#[async_trait]
+impl WorktreeAdmin for Manager {
     async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved> {
         // Read from the worktree being removed, not from the surface's own
         // starting directory: a session a `/resume` switched to may be a
@@ -951,7 +963,7 @@ impl SessionManager for Sessions {
     }
 }
 
-impl Sessions {
+impl Manager {
     /// The worktree settings of `dir`'s project, read without resolving a
     /// provider key: removing a checkout needs no model.
     fn worktrees(&self, dir: &Path) -> std::result::Result<Worktrees, Fail> {

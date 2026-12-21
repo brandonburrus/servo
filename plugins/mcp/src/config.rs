@@ -722,7 +722,11 @@ pub struct Resolved {
 /// in as one user layer.
 pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
     let stand_in;
-    let layers = if config.extension::<Vec<SettingsLayer>>().is_none_or(Vec::is_empty) && !config.settings().is_empty() {
+    let layers = if config
+        .extension::<Vec<SettingsLayer>>()
+        .is_none_or(Vec::is_empty)
+        && !config.settings().is_empty()
+    {
         stand_in = [servo_agent_sdk::SettingsLayer {
             scope: ConfigScope::User,
             file: PathBuf::new(),

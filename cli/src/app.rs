@@ -572,17 +572,13 @@ impl Prepared {
             extra_body: self.config.endpoint.extra_body.clone(),
             headers: self.config.endpoint.headers.clone(),
         };
-        servo_agent_core::create_provider(
-            registered.item(),
-            &endpoint,
-            &self.config.model.id,
-        )
-        .map_err(|error| {
-            Fail::new(
-                format!("the provider could not be set up: {error}"),
-                "check the provider's endpoint configuration",
-            )
-        })
+        servo_agent_core::create_provider(registered.item(), &endpoint, &self.config.model.id)
+            .map_err(|error| {
+                Fail::new(
+                    format!("the provider could not be set up: {error}"),
+                    "check the provider's endpoint configuration",
+                )
+            })
     }
 
     /// Values that must not reach a trace or a diagnostic: configured

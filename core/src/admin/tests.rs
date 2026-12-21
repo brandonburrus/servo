@@ -4,11 +4,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 use servo_agent_sdk::{
-    Command, CommandIo, CommandSpec, ContextPolicy, Error, ExecChild, Executor, ExecutorContext,
-    ExecutorFactory, ExecutorInfo, Frontend, FrontendStart, Invocation, Manifest, Plugin,
-    PluginConfig, Provider, ProviderEndpoint, ProviderFactory, Redaction, Redactor, Registry,
-    Result, SecretEntry, SecretStore, SecretValue, SessionCtx, SessionHandle, SessionManager,
-    SessionSnapshot, SlashCommand, SpawnSpec, Stdin,
+    Command, CommandIo, CommandSpec, ConfigAdmin, ContextPolicy, Error, ExecChild, Executor,
+    ExecutorContext, ExecutorFactory, ExecutorInfo, Frontend, FrontendStart, Invocation, Manifest,
+    Plugin, PluginAdmin, PluginConfig, Provider, ProviderEndpoint, ProviderFactory, Redaction,
+    Redactor, Registry, Result, SecretEntry, SecretStore, SecretValue, SessionCtx, SessionDriver,
+    SessionHandle, SessionManager, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces,
+    Sessions, SlashCommand, SpawnSpec, Stdin, ThemeAdmin, WorktreeAdmin,
 };
 use servo_agent_sdk::{ModelDelta, ModelRequest, WireRequest};
 

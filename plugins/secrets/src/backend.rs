@@ -110,7 +110,9 @@ impl OsBackend {
         #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         let store: KeyringResult<Arc<CredentialStore>> = Err(KeyringError::NoDefaultStore);
 
-        store.map(|store| Self { store }).map_err(|error| map_keyring_error(error).into())
+        store
+            .map(|store| Self { store })
+            .map_err(|error| map_keyring_error(error).into())
     }
 
     fn entry(&self, account: &str) -> KeyringResult<Entry> {

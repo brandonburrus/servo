@@ -11,10 +11,12 @@ use async_trait::async_trait;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, BuildInfo, CommandDoc,
-    ConfigApply, ConfigChange, ConfigEntry, CreateOpts, Error, ForkOpts, FrontendServices,
-    ListFilter, NetworkGrant, PickItem, PluginApply, PluginContributionsListing, PluginListing,
-    PluginToggle, ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionHandle,
-    SessionManager, SessionMeta, SlashCommand, SlashCommandEntry, ThemeList, TurnReason,
+    ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, CreateOpts, Error, ForkOpts,
+    FrontendServices, ListFilter, NetworkGrant, PickItem, PluginAdmin, PluginApply,
+    PluginContributionsListing, PluginListing, PluginToggle, ReasoningInfo, ReloadReport, Result,
+    ResumeOpts, ResumeTarget, SessionDriver, SessionHandle, SessionManager, SessionMeta,
+    SessionOps, SessionRef, SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry, ThemeAdmin,
+    ThemeList, TurnReason, WorktreeAdmin,
 };
 
 use crate::clipboard::{self, Copied};

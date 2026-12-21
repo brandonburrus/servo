@@ -13,8 +13,9 @@ use async_trait::async_trait;
 use servo_agent_sdk::TurnReason;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, Frontend, FrontendStart, Opened, Placed, Result, ResumeOpts,
-    ResumeTarget, SessionHandle, SessionManager,
+    ConfigAdmin, CreateOpts, EndReason, Error, Frontend, FrontendStart, Opened, Placed,
+    PluginAdmin, Result, ResumeOpts, ResumeTarget, SessionDriver, SessionHandle, SessionManager,
+    SessionOps, SessionRef, SessionSurfaces, Sessions, ThemeAdmin, WorktreeAdmin,
 };
 use tokio::task::JoinHandle;
 

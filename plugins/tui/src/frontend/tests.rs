@@ -1,5 +1,7 @@
 use super::*;
+use async_trait::async_trait;
 use servo_agent_sdk::SlashCommand;
+use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 
 /// A command that panics is a line in the transcript, not an unwind through
 /// the loop that closes the session: the surface is still there to say so.
@@ -239,7 +241,7 @@ impl Finished {
 }
 
 #[async_trait]
-impl SessionHandle for Finished {
+impl SessionRef for Finished {
     fn id(&self) -> SessionId {
         SessionId::new("finished")
     }
@@ -248,6 +250,13 @@ impl SessionHandle for Finished {
         0
     }
 
+    fn model(&self) -> String {
+        self.model.to_owned()
+    }
+}
+
+#[async_trait]
+impl SessionOps for Finished {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Other("this session starts no children".into()))
     }
@@ -259,13 +268,12 @@ impl SessionHandle for Finished {
     async fn send(&self, _input: &str) -> Result<TurnId> {
         Err(Error::Other("this session takes no input".into()))
     }
+}
 
+#[async_trait]
+impl SessionDriver for Finished {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(Error::Other("this session streams nothing".into()))
-    }
-
-    fn model(&self) -> String {
-        self.model.to_owned()
     }
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {
@@ -641,7 +649,7 @@ impl Where {
 }
 
 #[async_trait]
-impl SessionManager for Where {
+impl Sessions for Where {
     async fn create(&self, opts: CreateOpts) -> Result<Opened> {
         self.created
             .lock()
@@ -671,13 +679,6 @@ impl SessionManager for Where {
         })
     }
 
-    fn presentation(&self, _cwd: &Path) -> servo_agent_sdk::Presentation {
-        self.presentation
-            .lock()
-            .expect("the record is not poisoned")
-            .unwrap_or_default()
-    }
-
     fn models(&self) -> Vec<String> {
         Vec::new()
     }
@@ -690,16 +691,6 @@ impl SessionManager for Where {
         Ok(())
     }
 
-    fn prompt_adornments(
-        &self,
-        _session: &Arc<dyn SessionHandle>,
-    ) -> Option<Vec<Arc<dyn PromptAdornment>>> {
-        self.adornments
-            .lock()
-            .expect("the record is not poisoned")
-            .clone()
-    }
-
     async fn before_first_send(&self, _session: &Arc<dyn SessionHandle>) -> Result<Placed> {
         *self.asked.lock().expect("the record is not poisoned") += 1;
         self.placements
@@ -709,6 +700,34 @@ impl SessionManager for Where {
             .unwrap_or(Ok(Placed::Kept { note: None }))
     }
 }
+
+impl SessionSurfaces for Where {
+    fn presentation(&self, _cwd: &Path) -> servo_agent_sdk::Presentation {
+        self.presentation
+            .lock()
+            .expect("the record is not poisoned")
+            .unwrap_or_default()
+    }
+
+    fn prompt_adornments(
+        &self,
+        _session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn PromptAdornment>>> {
+        self.adornments
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+}
+
+impl PluginAdmin for Where {}
+
+impl ConfigAdmin for Where {}
+
+impl ThemeAdmin for Where {}
+
+#[async_trait]
+impl WorktreeAdmin for Where {}
 
 /// The manager's answer that the session was rebuilt as `session`, in a new
 /// worktree, with `note` to show and `warnings` to say.
@@ -1152,7 +1171,7 @@ impl Taking {
 }
 
 #[async_trait]
-impl SessionHandle for Taking {
+impl SessionRef for Taking {
     fn id(&self) -> SessionId {
         SessionId::new(self.id)
     }
@@ -1164,7 +1183,10 @@ impl SessionHandle for Taking {
     fn cwd(&self) -> Option<PathBuf> {
         self.dir.clone()
     }
+}
 
+#[async_trait]
+impl SessionOps for Taking {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Other("this session starts no children".into()))
     }
@@ -1180,7 +1202,10 @@ impl SessionHandle for Taking {
             .push(input.to_owned());
         Ok(TurnId::new("turn"))
     }
+}
 
+#[async_trait]
+impl SessionDriver for Taking {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Ok(Box::pin(futures::stream::pending()))
     }
@@ -1588,7 +1613,9 @@ fn floating(
     reply: futures::future::BoxFuture<'static, Result<String>>,
 ) -> (Shared, Arc<dyn SessionHandle>) {
     let shared = surface(&Arc::new(Where::default()), None);
-    shared.replace_slash_commands(vec![Arc::new(SlashCommandEntry::ordinary(Floats::with(reply)))]);
+    shared.replace_slash_commands(vec![Arc::new(SlashCommandEntry::ordinary(Floats::with(
+        reply,
+    )))]);
     (shared, Taking::named("s"))
 }
 
@@ -1779,7 +1806,9 @@ async fn a_second_box_takes_over_from_the_first_reply() {
     slash(&shared, &session, "/float").await;
     waiting.follow(&shared);
 
-    shared.replace_slash_commands(vec![Arc::new(SlashCommandEntry::ordinary(Floats::with(Box::pin(std::future::pending()))))]);
+    shared.replace_slash_commands(vec![Arc::new(SlashCommandEntry::ordinary(Floats::with(
+        Box::pin(std::future::pending()),
+    )))]);
     slash(&shared, &session, "/float").await;
     waiting.follow(&shared);
 

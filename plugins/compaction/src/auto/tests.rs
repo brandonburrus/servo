@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
-    ContextEdit, FaultPolicy, HookPhase, HookPoint, ModelRef, RegisteredHook, SessionHandle,
-    SessionId, SessionView, TurnId, TurnStartAnswer, Usage,
+    ContextEdit, FaultPolicy, HookPhase, HookPoint, ModelRef, RegisteredHook, SessionDriver,
+    SessionHandle, SessionId, SessionOps, SessionRef, SessionView, TurnId, TurnStartAnswer, Usage,
 };
 
 use super::*;
@@ -157,7 +157,9 @@ async fn a_failed_compaction_keeps_the_reading() {
     turn_starts(&rig, 80).await;
 
     assert_eq!(
-        view_of(&rig.state).last_usage.map(|usage| usage.input_tokens),
+        view_of(&rig.state)
+            .last_usage
+            .map(|usage| usage.input_tokens),
         Some(7900)
     );
     assert!(
@@ -326,24 +328,34 @@ async fn a_later_success_clears_the_failure_and_compacts() {
     let reading = rig
         .ctx
         .with_state(|reading: &mut Reading| (reading.compacted_input, reading.failure.is_some()));
-    assert_eq!(reading, (Some(7900), false), "success records the usage and clears the failure");
+    assert_eq!(
+        reading,
+        (Some(7900), false),
+        "success records the usage and clears the failure"
+    );
 }
 
 #[tokio::test]
 async fn changing_the_model_or_window_retries_without_waiting_out_backoff() {
     let rig = rig(Some(8000), Summarizer::Fails("no route".to_owned()));
     replied(&rig.state, 7900);
-    set_model(&rig.state, Some(ModelRef {
-        provider: "alpha".to_owned(),
-        model: "one".to_owned(),
-    }));
+    set_model(
+        &rig.state,
+        Some(ModelRef {
+            provider: "alpha".to_owned(),
+            model: "one".to_owned(),
+        }),
+    );
 
     turn_starts(&rig, 80).await;
     assert_eq!(rig.fake.specs.lock().unwrap().len(), 1);
-    set_model(&rig.state, Some(ModelRef {
-        provider: "beta".to_owned(),
-        model: "two".to_owned(),
-    }));
+    set_model(
+        &rig.state,
+        Some(ModelRef {
+            provider: "beta".to_owned(),
+            model: "two".to_owned(),
+        }),
+    );
     turn_starts(&rig, 80).await;
     assert_eq!(rig.fake.specs.lock().unwrap().len(), 2, "model changed");
 

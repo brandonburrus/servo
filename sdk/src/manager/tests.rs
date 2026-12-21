@@ -1,6 +1,7 @@
 use super::*;
 use crate::admin::SettingChange;
 use crate::plugin::ConfigScope;
+use async_trait::async_trait;
 
 #[test]
 fn a_resume_target_reads_the_argument_it_was_given() {
@@ -17,7 +18,7 @@ fn a_resume_target_reads_the_argument_it_was_given() {
 struct Bare;
 
 #[async_trait]
-impl SessionManager for Bare {
+impl Sessions for Bare {
     async fn create(&self, _opts: CreateOpts) -> Result<Opened> {
         Err(Error::Invalid("bare".to_owned()))
     }
@@ -38,6 +39,17 @@ impl SessionManager for Bare {
         Ok(())
     }
 }
+
+impl SessionSurfaces for Bare {}
+
+impl PluginAdmin for Bare {}
+
+impl ConfigAdmin for Bare {}
+
+impl ThemeAdmin for Bare {}
+
+#[async_trait]
+impl WorktreeAdmin for Bare {}
 
 fn edit(scope: ConfigScope, change: SettingChange) -> SettingEdit {
     SettingEdit {

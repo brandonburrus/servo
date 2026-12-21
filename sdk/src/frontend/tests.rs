@@ -1,4 +1,5 @@
 use super::*;
+use async_trait::async_trait;
 
 #[test]
 fn a_line_sent_while_a_turn_runs_steers_unless_told_otherwise() {

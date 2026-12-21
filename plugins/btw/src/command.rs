@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{FrontendServices, Result, SessionHandle, SlashCommand};
+use servo_agent_sdk::{
+    FrontendServices, Result, SessionDriver, SessionHandle, SessionOps, SessionRef, SlashCommand,
+};
 
 /// What the fork is told ahead of the question. A constant, so the request is the
 /// same every time and what the fork shares with the session stays the cached

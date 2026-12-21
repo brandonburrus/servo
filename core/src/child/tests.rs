@@ -14,8 +14,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     ChildHost, ChildRequest, ChildSession, Children, CurrentSession, EXECUTING, Hosting, Lineage,
-    ModelSelector, SessionHandle, answer_since, answered, commands_from, end_reason, granted_from,
-    spec_json, turn,
+    ModelSelector, SessionDriver, SessionHandle, SessionOps, SessionRef, answer_since, answered,
+    commands_from, end_reason, granted_from, spec_json, turn,
 };
 use crate::plugins::RedactionBoundary;
 use crate::{

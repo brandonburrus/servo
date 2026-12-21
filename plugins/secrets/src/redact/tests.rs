@@ -1,5 +1,5 @@
-use servo_agent_sdk::host::SessionState;
 use super::*;
+use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     BashOutput, CallId, ContentPart, Message, ModelRequest, SecretStore, SessionId, Sha256Hex,
     ToolCall,

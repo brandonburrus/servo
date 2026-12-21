@@ -493,7 +493,9 @@ impl Events {
                 }
                 Err(error) => {
                     self.done = true;
-                    self.fail(ProviderError::Stream(format!("reading the reply stream: {error}")));
+                    self.fail(ProviderError::Stream(format!(
+                        "reading the reply stream: {error}"
+                    )));
                 }
             }
         }

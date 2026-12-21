@@ -15,7 +15,11 @@ fn registered(settings: serde_json::Value) -> Result<Contributions> {
 fn the_manifest_asks_for_a_long_hook_timeout_and_the_policy_declares_what_it_wraps() {
     let manifest = plugin().manifest();
     assert_eq!(manifest.id, "compaction");
-    assert_eq!(manifest.priority.get(), 0, "composition is explicit, not priority");
+    assert_eq!(
+        manifest.priority.get(),
+        0,
+        "composition is explicit, not priority"
+    );
     assert_eq!(manifest.hook_timeout_s, Some(120));
     assert!(Manifest::is_valid_id(manifest.id));
 }

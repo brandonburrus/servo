@@ -72,7 +72,11 @@ impl Clone for Extensions {
 
 impl fmt::Debug for Extensions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let names: Vec<&'static str> = self.values.values().map(|value| value.type_name()).collect();
+        let names: Vec<&'static str> = self
+            .values
+            .values()
+            .map(|value| value.type_name())
+            .collect();
         f.debug_tuple("Extensions").field(&names).finish()
     }
 }

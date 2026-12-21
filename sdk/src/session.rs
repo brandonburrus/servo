@@ -203,16 +203,15 @@ impl ChildSpec {
 /// A handle is a name for a session rather than a way of reaching it, so the
 /// refusal follows the session: the same session reached through another handle is
 /// refused too.
+/// Read-only facts about a session.
 #[async_trait]
-pub trait SessionHandle: Send + Sync {
+pub trait SessionRef: Send + Sync {
     /// The id of the session this handle drives. It is also the name of its
     /// directory in the store.
     fn id(&self) -> SessionId;
-
     /// How far below the session that was started by hand this one sits. The
     /// session the owner started is 0, its child is 1, and so on.
     fn depth(&self) -> u8;
-
     /// The model the next turn asks, as `provider/model`.
     ///
     /// It is the session's own answer rather than the log's. A session that has
@@ -226,7 +225,6 @@ pub trait SessionHandle: Send + Sync {
     fn model(&self) -> String {
         String::new()
     }
-
     /// The directory the session works in, when the handle can say.
     ///
     /// Like [`model`](Self::model) it is the session's own answer: a session that
@@ -236,7 +234,6 @@ pub trait SessionHandle: Send + Sync {
     fn cwd(&self) -> Option<std::path::PathBuf> {
         None
     }
-
     /// The session's own directory in the store, when the handle can say.
     ///
     /// It holds the log and the host's files, so a plugin never writes at its top
@@ -246,7 +243,6 @@ pub trait SessionHandle: Send + Sync {
     fn dir(&self) -> Option<PathBuf> {
         None
     }
-
     /// The session's background process service, when the host has one.
     ///
     /// A handle that only reproduces a stored log or a test's stub answers
@@ -254,7 +250,6 @@ pub trait SessionHandle: Send + Sync {
     fn background(&self) -> Option<Arc<dyn crate::BackgroundProcesses>> {
         None
     }
-
     /// `text` with what the host would scrub from it removed.
     ///
     /// A plugin reading its own files, such as a job log, passes what it read
@@ -263,7 +258,6 @@ pub trait SessionHandle: Send + Sync {
     fn redact_text(&self, text: &str) -> String {
         text.to_owned()
     }
-
     /// Where `plugin` keeps this session's state: `<session>/plugins/<plugin>`.
     ///
     /// The directory is not created. The host write-protects the parent from the
@@ -276,7 +270,6 @@ pub trait SessionHandle: Send + Sync {
         self.dir()
             .map(|dir| dir.join(PLUGIN_STATE_DIR).join(plugin))
     }
-
     /// Whether all of `plugin`'s hooks are still being called in this session.
     ///
     /// A fail-open hook that errors, panics, runs past its timeout, or gives an
@@ -291,7 +284,6 @@ pub trait SessionHandle: Send + Sync {
     fn hooks_active(&self, _plugin: &str) -> bool {
         true
     }
-
     /// What confines this session's commands, when the handle can say.
     ///
     /// A handle that only reproduces a stored log, or a test stub, answers with
@@ -299,39 +291,24 @@ pub trait SessionHandle: Send + Sync {
     fn sandbox(&self) -> Option<crate::SandboxPosture> {
         None
     }
-
     /// How this session answers approval requests, when the handle can say.
     fn approval_report(&self) -> Option<ApprovalReport> {
         None
     }
-
-    /// Answer the pending request named `approval_id`. A request that is not
-    /// pending is refused, so a late or repeated answer grants nothing.
-    async fn resolve_approval(
-        &self,
-        approval_id: &ApprovalId,
-        _decision: ApprovalDecision,
-    ) -> Result<()> {
-        Err(crate::Error::Invalid(format!(
-            "this session handle cannot resolve approval {approval_id}"
-        )))
-    }
-
-    /// Answer the pending owner question named `question_id`.
+    /// The reasoning effort the next turn will ask for, and the levels this
+    /// model supports.
     ///
-    /// A question that is not pending, already resolved, or was never asked on
-    /// an owner-capable surface is refused. The reply is information for the
-    /// waiting command, never an approval.
-    async fn resolve_question(
-        &self,
-        question_id: &QuestionId,
-        _reply: QuestionReply,
-    ) -> Result<()> {
-        Err(crate::Error::Invalid(format!(
-            "this session handle cannot resolve question {question_id}"
-        )))
+    /// A handle that cannot say — one that only reproduces a stored log, or a
+    /// test's stub — answers with the default (no effort, no supported levels)
+    /// rather than guessing.
+    fn reasoning(&self) -> ReasoningInfo {
+        ReasoningInfo::default()
     }
+}
 
+/// Operations a command or hook runs on a session.
+#[async_trait]
+pub trait SessionOps: SessionRef {
     /// Start a child, run its task, and hand back the handle that drives it.
     ///
     /// The child gets its own log directory, its own command socket, and a prompt
@@ -343,7 +320,6 @@ pub trait SessionHandle: Send + Sync {
     /// Dropping the returned future interrupts the child turn it started, so a
     /// plugin that is stopped does not leave the child working for nobody.
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
-
     /// Send one turn and return the text of the child's last reply.
     ///
     /// Fails with [`Error::Reentrant`](crate::Error::Reentrant) when this handle
@@ -359,7 +335,6 @@ pub trait SessionHandle: Send + Sync {
     /// whether or not anyone is still waiting, so dropping the future discards the
     /// answer and leaves the turn running; stopping it is [`interrupt`](SessionHandle::interrupt).
     async fn ask(&self, task: &str) -> Result<String>;
-
     /// Send one turn and return as soon as it has started.
     ///
     /// A send that opens the next turn returns once its `turn.started` is in the
@@ -370,7 +345,6 @@ pub trait SessionHandle: Send + Sync {
     /// as events; [`wait_idle`](SessionHandle::wait_idle) is how a caller that wants it as
     /// one string waits for it.
     async fn send(&self, input: &str) -> Result<TurnId>;
-
     /// Deliver input to the turn that is running, or queue it when none can take it.
     ///
     /// A steered input joins the running turn: it is committed as a
@@ -385,57 +359,6 @@ pub trait SessionHandle: Send + Sync {
     async fn steer(&self, input: &str) -> Result<Delivery> {
         self.send(input).await.map(Delivery::Queued)
     }
-
-    /// Watch the session's events.
-    ///
-    /// With a `since`, every committed event after that sequence number is
-    /// replayed before the live ones, which is what lets a frontend that was
-    /// detached catch up without having to re-read the log itself. Without one,
-    /// the stream is live only. Transient events are delivered to whoever is
-    /// reading at the time: they are not in the log, so a subscriber that was away
-    /// during one never sees it.
-    async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
-
-    /// The folded log as it stands: the transcript, the turns, and the warnings.
-    async fn snapshot(&self) -> Result<SessionSnapshot>;
-
-    /// Stop the turn that is running, if one is.
-    ///
-    /// Interrupting an idle session is not an error: a frontend's cancel button and
-    /// a signal both land here without knowing what the session was doing.
-    async fn interrupt(&self) -> Result<()>;
-
-    /// Wait for the session to be idle and report the turn that last ended.
-    async fn wait_idle(&self) -> Result<TurnOutcome>;
-
-    /// The reasoning effort the next turn will ask for, and the levels this
-    /// model supports.
-    ///
-    /// A handle that cannot say — one that only reproduces a stored log, or a
-    /// test's stub — answers with the default (no effort, no supported levels)
-    /// rather than guessing.
-    fn reasoning(&self) -> ReasoningInfo {
-        ReasoningInfo::default()
-    }
-
-    /// Set the effort the next turns ask for, or clear the override so the
-    /// model's own default applies again.
-    ///
-    /// A level the model does not support is refused and leaves the session
-    /// unchanged. `None` clears the override.
-    async fn set_reasoning(&self, _effort: Option<&str>) -> Result<ReasoningInfo> {
-        Err(crate::Error::Invalid(
-            "this session handle cannot change reasoning effort".to_owned(),
-        ))
-    }
-
-    /// Ask the next turns of another model, and report what the session is on now.
-    ///
-    /// The name is the `provider/model` form config uses, resolved against the
-    /// config the session started with. A name that does not resolve leaves the
-    /// session on the model it was using.
-    async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
-
     /// Name the session, replacing what a listing shows for it.
     ///
     /// The name is trimmed and cut to the length a title is shown at; an empty
@@ -448,7 +371,6 @@ pub trait SessionHandle: Send + Sync {
             "this session handle cannot be renamed".to_owned(),
         ))
     }
-
     /// What the session's context holds: the messages an edit can name, how many
     /// tokens the last request used, the model's limit, and the edits so far.
     ///
@@ -460,7 +382,6 @@ pub trait SessionHandle: Send + Sync {
             "this session handle cannot report its context".to_owned(),
         ))
     }
-
     /// Change what the model is shown of the transcript, by committing a
     /// `context.edit`. The log keeps every message.
     ///
@@ -472,7 +393,6 @@ pub trait SessionHandle: Send + Sync {
             "this session handle cannot edit its context".to_owned(),
         ))
     }
-
     /// The messages `ids` name, as text a model can read: each with its id and
     /// role, and for an assistant message the calls it made and their results.
     ///
@@ -484,7 +404,89 @@ pub trait SessionHandle: Send + Sync {
             "this session handle cannot read its context".to_owned(),
         ))
     }
+    /// A copy of this session as it has committed, kept in memory only.
+    ///
+    /// It is cut at the last point a new message can follow: a call still running,
+    /// and the reply that made it, are left out. It is offered the same prompt, tool
+    /// schema, model and effort as this session, so the request it sends is this
+    /// session's next request with one more message and shares its cached prefix,
+    /// and it refuses every call the model makes in answer, so nothing runs. Nothing
+    /// it does reaches this session's log, the store, or what observes either, and
+    /// it ends when the last handle on it drops.
+    ///
+    /// It works while a turn is running, answering from what the session has
+    /// committed so far. Refused for a session with nothing committed, because
+    /// there is nothing to fork. A handle that cannot fork, such as a child's,
+    /// answers with an error.
+    async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot be forked".to_owned(),
+        ))
+    }
+}
 
+/// Operations a frontend driving a session runs.
+#[async_trait]
+pub trait SessionDriver: SessionOps {
+    /// Answer the pending request named `approval_id`. A request that is not
+    /// pending is refused, so a late or repeated answer grants nothing.
+    async fn resolve_approval(
+        &self,
+        approval_id: &ApprovalId,
+        _decision: ApprovalDecision,
+    ) -> Result<()> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot resolve approval {approval_id}"
+        )))
+    }
+    /// Answer the pending owner question named `question_id`.
+    ///
+    /// A question that is not pending, already resolved, or was never asked on
+    /// an owner-capable surface is refused. The reply is information for the
+    /// waiting command, never an approval.
+    async fn resolve_question(
+        &self,
+        question_id: &QuestionId,
+        _reply: QuestionReply,
+    ) -> Result<()> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot resolve question {question_id}"
+        )))
+    }
+    /// Watch the session's events.
+    ///
+    /// With a `since`, every committed event after that sequence number is
+    /// replayed before the live ones, which is what lets a frontend that was
+    /// detached catch up without having to re-read the log itself. Without one,
+    /// the stream is live only. Transient events are delivered to whoever is
+    /// reading at the time: they are not in the log, so a subscriber that was away
+    /// during one never sees it.
+    async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
+    /// The folded log as it stands: the transcript, the turns, and the warnings.
+    async fn snapshot(&self) -> Result<SessionSnapshot>;
+    /// Stop the turn that is running, if one is.
+    ///
+    /// Interrupting an idle session is not an error: a frontend's cancel button and
+    /// a signal both land here without knowing what the session was doing.
+    async fn interrupt(&self) -> Result<()>;
+    /// Wait for the session to be idle and report the turn that last ended.
+    async fn wait_idle(&self) -> Result<TurnOutcome>;
+    /// Set the effort the next turns ask for, or clear the override so the
+    /// model's own default applies again.
+    ///
+    /// A level the model does not support is refused and leaves the session
+    /// unchanged. `None` clears the override.
+    async fn set_reasoning(&self, _effort: Option<&str>) -> Result<ReasoningInfo> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot change reasoning effort".to_owned(),
+        ))
+    }
+    /// Ask the next turns of another model, and report what the session is on now.
+    ///
+    /// The name is the `provider/model` form config uses, resolved against the
+    /// config the session started with. A name that does not resolve leaves the
+    /// session on the model it was using.
+    async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
     /// Explicitly reload config, plugins, the prompt, and session wiring for
     /// later turns.
     ///
@@ -495,7 +497,6 @@ pub trait SessionHandle: Send + Sync {
             "this session cannot be reloaded from this handle".to_owned(),
         ))
     }
-
     /// Run `command` for the person driving this session, outside any turn, and
     /// return its id as soon as it has started.
     ///
@@ -521,27 +522,13 @@ pub trait SessionHandle: Send + Sync {
             "this session handle cannot run a shell command for a person".to_owned(),
         ))
     }
-
-    /// A copy of this session as it has committed, kept in memory only.
-    ///
-    /// It is cut at the last point a new message can follow: a call still running,
-    /// and the reply that made it, are left out. It is offered the same prompt, tool
-    /// schema, model and effort as this session, so the request it sends is this
-    /// session's next request with one more message and shares its cached prefix,
-    /// and it refuses every call the model makes in answer, so nothing runs. Nothing
-    /// it does reaches this session's log, the store, or what observes either, and
-    /// it ends when the last handle on it drops.
-    ///
-    /// It works while a turn is running, answering from what the session has
-    /// committed so far. Refused for a session with nothing committed, because
-    /// there is nothing to fork. A handle that cannot fork, such as a child's,
-    /// answers with an error.
-    async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>> {
-        Err(crate::Error::Invalid(
-            "this session handle cannot be forked".to_owned(),
-        ))
-    }
 }
+
+/// Facade for callers that hold a session without caring which role it serves.
+#[async_trait]
+pub trait SessionHandle: SessionDriver {}
+
+impl<T: SessionDriver + ?Sized> SessionHandle for T {}
 
 /// What an explicit session reload refreshed.
 pub struct ReloadReport {

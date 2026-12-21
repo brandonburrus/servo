@@ -1,3 +1,4 @@
+use async_trait::async_trait;
 use std::path::PathBuf;
 
 use super::*;
@@ -16,11 +17,13 @@ fn tempdir() -> PathBuf {
 /// decided on is the allocation, so the rest of the trait is not reached.
 struct Named(SessionId);
 
-use servo_agent_sdk::{ChildSpec, EventStream, ModelInfo, Spawned, TurnOutcome};
+use servo_agent_sdk::{
+    ChildSpec, EventStream, ModelInfo, SessionDriver, SessionOps, SessionRef, Spawned, TurnOutcome,
+};
 use servo_agent_sdk::{SessionSnapshot, TurnId};
 
 #[async_trait]
-impl SessionHandle for Named {
+impl SessionRef for Named {
     fn id(&self) -> SessionId {
         self.0.clone()
     }
@@ -28,7 +31,10 @@ impl SessionHandle for Named {
     fn depth(&self) -> u8 {
         0
     }
+}
 
+#[async_trait]
+impl SessionOps for Named {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Invalid(
             "a named session starts no children".to_owned(),
@@ -42,7 +48,10 @@ impl SessionHandle for Named {
     async fn send(&self, _input: &str) -> Result<TurnId> {
         Err(Error::Invalid("a named session takes no turns".to_owned()))
     }
+}
 
+#[async_trait]
+impl SessionDriver for Named {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(Error::Invalid("a named session has no events".to_owned()))
     }
@@ -235,7 +244,7 @@ fn a_file_is_not_a_directory_this_process_can_use() {
 /// poisoned; the manager says so rather than handing a broken lock out.
 #[test]
 fn a_registry_a_panic_left_behind_is_reported_rather_than_used() {
-    let sessions = Sessions {
+    let sessions = Manager {
         open: Mutex::new(BTreeMap::new()),
         catalogue: Mutex::new(None),
         telemetry: crate::telemetry::TelemetryCell::new(),
@@ -273,7 +282,7 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
     let store = SessionStore::new(dir.path().join("store"));
     let open = Arc::new(store.create(new_session("/work")).expect("a session"));
     let id = open.meta().id.clone();
-    let sessions = Sessions {
+    let sessions = Manager {
         open: Mutex::new(BTreeMap::new()),
         catalogue: Mutex::new(None),
         telemetry: crate::telemetry::TelemetryCell::new(),
@@ -350,7 +359,7 @@ async fn a_process_wide_warning_is_said_once_and_a_new_one_when_it_appears() {
         r#""model": {"#,
         r#""budgets": {"system_prompt_warn_limit": 1}, "model": {"#,
     );
-    let sessions = Sessions::with_policy(ProjectConfigPolicy::RequireTrust);
+    let sessions = Manager::with_policy(ProjectConfigPolicy::RequireTrust);
     let mut opened = Vec::new();
     for (config, owed) in [
         (&ignored, "left one behind"),
@@ -424,7 +433,7 @@ async fn a_listing_is_the_sessions_stored_for_the_directory_asked_about() {
     // config this directory has, and a machine without one legitimately has
     // none, so a count would assert the developer's setup rather than the
     // listing this test is about.
-    let sessions = Sessions::with_policy(ProjectConfigPolicy::RequireTrust);
+    let sessions = Manager::with_policy(ProjectConfigPolicy::RequireTrust);
     let listed = sessions
         .list(ListFilter {
             cwd: Some(tempdir()),
@@ -439,7 +448,7 @@ async fn a_listing_is_the_sessions_stored_for_the_directory_asked_about() {
 /// the store's, carried with the hint a person acts on.
 #[tokio::test]
 async fn a_fork_of_a_session_that_is_not_stored_is_refused() {
-    let sessions = Sessions::with_policy(ProjectConfigPolicy::RequireTrust);
+    let sessions = Manager::with_policy(ProjectConfigPolicy::RequireTrust);
     let error = sessions
         .fork(ForkOpts::new("01NOSUCHSESSIONFORKZZZZZZZ").at(1))
         .await
@@ -694,8 +703,8 @@ fn the_models_default_is_not_carried_as_an_override() {
 }
 
 /// A manager with nothing open, on no directory of its own.
-fn manager() -> Sessions {
-    Sessions {
+fn manager() -> Manager {
+    Manager {
         open: Mutex::new(BTreeMap::new()),
         catalogue: Mutex::new(None),
         telemetry: crate::telemetry::TelemetryCell::new(),
@@ -710,7 +719,7 @@ fn manager() -> Sessions {
 
 /// A session `sessions` opened in `dir`, with its first prompt deferred as
 /// given; the store lives under `dir` too.
-async fn open_in(sessions: &Sessions, dir: &Path, deferred: Option<Deferred>) -> Opened {
+async fn open_in(sessions: &Manager, dir: &Path, deferred: Option<Deferred>) -> Opened {
     use crate::assemble::tests::{new_session, prepared};
 
     let workspace = dir.to_string_lossy().into_owned();
@@ -731,7 +740,7 @@ async fn open_in(sessions: &Sessions, dir: &Path, deferred: Option<Deferred>) ->
         .expect("a session")
 }
 
-/// The record `Sessions::create` keeps for a session created with
+/// The record `Manager::create` keeps for a session created with
 /// `WorktreeChoice::Auto` in `source`, with worktrees under `root`.
 fn deferred(source: &Path, root: &Path, auto: bool) -> Deferred {
     let entry = serde_json::json!({ "auto": auto, "root": root.to_string_lossy() });

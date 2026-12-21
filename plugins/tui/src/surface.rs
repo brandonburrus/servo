@@ -22,8 +22,9 @@ use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    CommandDoc, CommandLevel, Error, FrontendServices, PickItem, PromptAdornment, Result,
-    SessionHandle, SessionManager, SlashCommandEntry, StreamItem,
+    CommandDoc, CommandLevel, ConfigAdmin, Error, FrontendServices, PickItem, PluginAdmin,
+    PromptAdornment, Result, SessionDriver, SessionHandle, SessionManager, SessionOps, SessionRef,
+    SessionSurfaces, Sessions, SlashCommandEntry, StreamItem, ThemeAdmin, WorktreeAdmin,
 };
 
 use crate::app::{App, Block};

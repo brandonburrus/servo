@@ -1,9 +1,9 @@
-use servo_agent_sdk::host::SessionState;
-use servo_agent_sdk::host::SecretsSlot;
 use super::*;
 use crate::testing::store::MemoryStore;
 use crate::testing::{Fake, Step, capture, eventually};
 use serde_json::{Map, Value, json};
+use servo_agent_sdk::host::SecretsSlot;
+use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     API_VERSION, Command, ConfigScope, Contributions, EndReason, Invocation, SecretsHandle,
     SessionEndAnswer, SessionEndHook, SessionEndInput, SessionId, SessionInfo, SessionStartAnswer,

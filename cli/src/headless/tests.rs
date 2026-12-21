@@ -1,3 +1,4 @@
+use async_trait::async_trait;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
@@ -6,6 +7,7 @@ use servo_agent_sdk::{
     ChildSpec, EventStream, ListFilter, Listing, ModelInfo, SessionId, SessionSnapshot, Spawned,
     StoppedBy, TurnId, TurnOutcome,
 };
+use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 use tokio::sync::Notify;
 
 use super::*;
@@ -105,7 +107,7 @@ impl LocalSession {
 }
 
 #[async_trait]
-impl SessionHandle for LocalSession {
+impl SessionRef for LocalSession {
     fn id(&self) -> SessionId {
         self.id.clone()
     }
@@ -113,7 +115,10 @@ impl SessionHandle for LocalSession {
     fn depth(&self) -> u8 {
         0
     }
+}
 
+#[async_trait]
+impl SessionOps for LocalSession {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Invalid(
             "a local session starts no children".to_owned(),
@@ -150,7 +155,10 @@ impl SessionHandle for LocalSession {
         state.busy = true;
         Ok(TurnId::from("turn-1"))
     }
+}
 
+#[async_trait]
+impl SessionDriver for LocalSession {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(Error::Invalid("a local session has no stream".to_owned()))
     }
@@ -243,7 +251,7 @@ impl LocalManager {
 }
 
 #[async_trait]
-impl SessionManager for LocalManager {
+impl Sessions for LocalManager {
     async fn create(&self, _opts: CreateOpts) -> Result<Opened> {
         let plan = self.script.lock().unwrap().pop_front();
         let local = Arc::new(LocalSession::new(
@@ -310,6 +318,17 @@ impl SessionManager for LocalManager {
         Ok(())
     }
 }
+
+impl SessionSurfaces for LocalManager {}
+
+impl PluginAdmin for LocalManager {}
+
+impl ConfigAdmin for LocalManager {}
+
+impl ThemeAdmin for LocalManager {}
+
+#[async_trait]
+impl WorktreeAdmin for LocalManager {}
 
 /// A start with a task to run and nothing else asked for.
 fn start(task: &str) -> FrontendStart {

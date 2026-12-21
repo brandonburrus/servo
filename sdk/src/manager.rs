@@ -404,10 +404,9 @@ pub struct Forked {
 /// One per process, shared by every frontend the frontend asks for: two sessions
 /// open at once are two sessions, not two harnesses.
 #[async_trait]
-pub trait SessionManager: Send + Sync + 'static {
+pub trait Sessions: Send + Sync + 'static {
     /// Start a new session and return the handle that drives it.
     async fn create(&self, opts: CreateOpts) -> Result<Opened>;
-
     /// Bring back a stored session, in the options' `cwd` unless the target names
     /// one.
     ///
@@ -424,17 +423,14 @@ pub trait SessionManager: Send + Sync + 'static {
     /// session whose provider was removed or lost its key opens on the model the
     /// frontend named instead of failing.
     async fn resume(&self, opts: ResumeOpts) -> Result<Opened>;
-
     /// The stored sessions that match, newest first.
     ///
     /// A session whose log cannot be read is named in [`Listing::warnings`] and
     /// left out of the entries, because one unreadable session is not a reason to
     /// withhold the others or to fail the listing.
     async fn list(&self, filter: ListFilter) -> Result<Listing>;
-
     /// The model names a session can be switched to, as `provider/model`.
     fn models(&self) -> Vec<String>;
-
     /// Copy a stored session up to a finished turn into a new one.
     ///
     /// The new session is stored, not opened: a frontend that wants to show it
@@ -450,7 +446,43 @@ pub trait SessionManager: Send + Sync + 'static {
             "this manager cannot fork sessions".to_owned(),
         ))
     }
+    /// The question the frontend must ask before opening a session, if any.
+    fn startup_question(&self) -> Option<StartupQuestion> {
+        None
+    }
+    /// Record the answer to [`SessionManager::startup_question`] and reload
+    /// whatever the decision changes.
+    async fn answer_startup(&self, _accept: bool) -> Result<StartupAnswer> {
+        Ok(StartupAnswer::proceed())
+    }
+    /// End a session and stop driving it.
+    ///
+    /// The handle stays valid for reading, but it sends nothing more. A frontend
+    /// calls this for the session it is replacing, after the replacement is open.
+    async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+    /// Where a session this manager created belongs, asked before its first
+    /// prompt is sent.
+    ///
+    /// A session created with [`WorktreeChoice::Auto`] may be rebuilt in a new
+    /// worktree here rather than when it was created, so a session opened and
+    /// closed without a prompt leaves no checkout behind. Only the first call for
+    /// a session can move it. The default keeps every session where it is.
+    async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed> {
+        let _ = session;
+        Ok(Placed::Kept { note: None })
+    }
+    /// The process that holds a stored session open, if any.
+    ///
+    /// The answer is a probe of the session's lock that never waits, so it is
+    /// true of the moment it was asked and no longer. A holder that has not yet
+    /// written its process id is reported as `0`. The default knows of no holder.
+    async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {
+        let _ = id;
+        Ok(None)
+    }
+}
 
+pub trait SessionSurfaces: Send + Sync + 'static {
     /// The presentation settings of the workspace at `cwd`.
     ///
     /// A frontend calls this when it switches to a session in another workspace so
@@ -460,7 +492,6 @@ pub trait SessionManager: Send + Sync + 'static {
         let _ = cwd;
         Presentation::default()
     }
-
     /// The slash commands of the plugins an open session loaded.
     ///
     /// A frontend that switches sessions routes to these, because the plugin
@@ -474,7 +505,6 @@ pub trait SessionManager: Send + Sync + 'static {
         let _ = session;
         None
     }
-
     /// The prompt adornments of the plugins an open session loaded.
     ///
     /// A frontend that switches sessions draws these, because the plugin
@@ -487,18 +517,9 @@ pub trait SessionManager: Send + Sync + 'static {
         let _ = session;
         None
     }
+}
 
-    /// The question the frontend must ask before opening a session, if any.
-    fn startup_question(&self) -> Option<StartupQuestion> {
-        None
-    }
-
-    /// Record the answer to [`SessionManager::startup_question`] and reload
-    /// whatever the decision changes.
-    async fn answer_startup(&self, _accept: bool) -> Result<StartupAnswer> {
-        Ok(StartupAnswer::proceed())
-    }
-
+pub trait PluginAdmin: Send + Sync + 'static {
     /// Every plugin this build links, with its state and contributions.
     ///
     /// A frontend lists plugins through its manager rather than loading config
@@ -509,7 +530,6 @@ pub trait SessionManager: Send + Sync + 'static {
             "this manager cannot list plugins".to_owned(),
         ))
     }
-
     /// Enable or disable one installed plugin for the user config and report the
     /// rebuilt contributions.
     ///
@@ -522,7 +542,6 @@ pub trait SessionManager: Send + Sync + 'static {
             "this manager cannot change plugins".to_owned(),
         ))
     }
-
     /// Enable or disable one plugin for a specific session, using that
     /// session's selected provider, executor, and context policy for runtime
     /// refusals.
@@ -535,7 +554,6 @@ pub trait SessionManager: Send + Sync + 'static {
         let _ = session;
         self.set_plugin_enabled(name, enabled)
     }
-
     /// Change one plugin's settings in the user's config, or in the trusted project's.
     ///
     /// The file is edited in place with its comments and formatting kept. A project
@@ -548,7 +566,9 @@ pub trait SessionManager: Send + Sync + 'static {
             "this manager cannot change plugin settings".to_owned(),
         ))
     }
+}
 
+pub trait ConfigAdmin: Send + Sync + 'static {
     /// Every leaf the user config file holds, sorted by key.
     ///
     /// The user file only: project files, the environment, and `-c` are not
@@ -556,14 +576,12 @@ pub trait SessionManager: Send + Sync + 'static {
     fn config_list(&self) -> Result<Vec<ConfigEntry>> {
         Err(Error::Invalid("this manager cannot read config".to_owned()))
     }
-
     /// The value the user config file holds at `key`, or `None` when it sets
     /// nothing there. A key this build does not read is refused.
     fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>> {
         let _ = key;
         Err(Error::Invalid("this manager cannot read config".to_owned()))
     }
-
     /// Set `key` in the user config to `value`: JSON when it parses as JSON,
     /// otherwise the text itself as a string. The candidate file is validated
     /// before it is written, and a refusal leaves the file untouched.
@@ -573,7 +591,6 @@ pub trait SessionManager: Send + Sync + 'static {
             "this manager cannot change config".to_owned(),
         ))
     }
-
     /// Remove `key` from the user config, validated like
     /// [`SessionManager::config_set`].
     fn config_unset(&self, key: &str) -> Result<ConfigChange> {
@@ -582,7 +599,6 @@ pub trait SessionManager: Send + Sync + 'static {
             "this manager cannot change config".to_owned(),
         ))
     }
-
     /// [`SessionManager::config_set`] for a running session, so that turning a
     /// plugin off through `<id>.disabled` is refused for what this session is
     /// using, as [`SessionManager::set_plugin_enabled_for_session`] refuses it.
@@ -596,7 +612,6 @@ pub trait SessionManager: Send + Sync + 'static {
         let _ = session;
         self.config_set(key, value)
     }
-
     /// [`SessionManager::config_unset`] for a running session; see
     /// [`SessionManager::config_set_for_session`].
     fn config_unset_for_session(
@@ -607,7 +622,9 @@ pub trait SessionManager: Send + Sync + 'static {
         let _ = session;
         self.config_unset(key)
     }
+}
 
+pub trait ThemeAdmin: Send + Sync + 'static {
     /// The themes a person can select: the built-ins, and the files in the user
     /// themes directory.
     ///
@@ -626,7 +643,6 @@ pub trait SessionManager: Send + Sync + 'static {
             overridden_by: None,
         })
     }
-
     /// The theme called `name`, read from its file when it is a user theme.
     ///
     /// A name that no built-in or file carries is refused rather than replaced by
@@ -635,35 +651,10 @@ pub trait SessionManager: Send + Sync + 'static {
     fn theme(&self, name: &str) -> Result<Theme> {
         Theme::builtin(name).ok_or_else(|| Error::Invalid(format!("no theme is named `{name}`")))
     }
+}
 
-    /// End a session and stop driving it.
-    ///
-    /// The handle stays valid for reading, but it sends nothing more. A frontend
-    /// calls this for the session it is replacing, after the replacement is open.
-    async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
-
-    /// Where a session this manager created belongs, asked before its first
-    /// prompt is sent.
-    ///
-    /// A session created with [`WorktreeChoice::Auto`] may be rebuilt in a new
-    /// worktree here rather than when it was created, so a session opened and
-    /// closed without a prompt leaves no checkout behind. Only the first call for
-    /// a session can move it. The default keeps every session where it is.
-    async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed> {
-        let _ = session;
-        Ok(Placed::Kept { note: None })
-    }
-
-    /// The process that holds a stored session open, if any.
-    ///
-    /// The answer is a probe of the session's lock that never waits, so it is
-    /// true of the moment it was asked and no longer. A holder that has not yet
-    /// written its process id is reported as `0`. The default knows of no holder.
-    async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {
-        let _ = id;
-        Ok(None)
-    }
-
+#[async_trait]
+pub trait WorktreeAdmin: Send + Sync + 'static {
     /// Remove a worktree this manager created, without forcing it.
     ///
     /// A worktree a live session holds, one with uncommitted changes, and one
@@ -675,6 +666,19 @@ pub trait SessionManager: Send + Sync + 'static {
             "this manager cannot remove worktrees".to_owned(),
         ))
     }
+}
+
+/// Facade for frontends: lifecycle plus every optional capability.
+#[async_trait]
+pub trait SessionManager:
+    Sessions + SessionSurfaces + PluginAdmin + ConfigAdmin + ThemeAdmin + WorktreeAdmin
+{
+}
+
+impl<
+    T: Sessions + SessionSurfaces + PluginAdmin + ConfigAdmin + ThemeAdmin + WorktreeAdmin + ?Sized,
+> SessionManager for T
+{
 }
 
 #[cfg(test)]

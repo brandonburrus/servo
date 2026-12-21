@@ -1,10 +1,10 @@
-use servo_agent_sdk::host::SessionState;
 use super::*;
 use crate::Settings;
+use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::protocol::{BashArgs, ModelRequest, SessionId};
 use servo_agent_sdk::{
-    BashCall, BashOutput, ModelRequestAnswer, ModelRequestInput, ToolAfterAnswer,
-    ToolAfterHook, ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput,
+    BashCall, BashOutput, ModelRequestAnswer, ModelRequestInput, ToolAfterAnswer, ToolAfterHook,
+    ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput,
 };
 use std::fs;
 

@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     BackgroundProcesses, BackgroundState, BackgroundStatus, ChildSpec, Error, EventStream,
-    ModelInfo, Result, SessionHandle, SessionId, SessionSnapshot, Spawned, TurnId,
-    TurnOutcome,
+    ModelInfo, Result, SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef,
+    SessionSnapshot, Spawned, TurnId, TurnOutcome,
 };
 
 use super::*;
@@ -19,7 +19,7 @@ struct StubSession {
 }
 
 #[async_trait]
-impl SessionHandle for StubSession {
+impl SessionRef for StubSession {
     fn id(&self) -> SessionId {
         SessionId::from("sess_1")
     }
@@ -35,7 +35,10 @@ impl SessionHandle for StubSession {
     fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
         Some(Arc::clone(&self.background))
     }
+}
 
+#[async_trait]
+impl SessionOps for StubSession {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Invalid("not here".to_owned()))
     }
@@ -47,7 +50,10 @@ impl SessionHandle for StubSession {
     async fn send(&self, _input: &str) -> Result<TurnId> {
         Err(Error::Invalid("not here".to_owned()))
     }
+}
 
+#[async_trait]
+impl SessionDriver for StubSession {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(Error::Invalid("not here".to_owned()))
     }

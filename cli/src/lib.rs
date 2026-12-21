@@ -39,7 +39,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use servo_agent_core::ProjectConfigPolicy;
-use servo_agent_sdk::{FrontendStart, Plugin, ResumeTarget, SessionManager};
+use servo_agent_sdk::{
+    ConfigAdmin, FrontendStart, Plugin, PluginAdmin, ResumeTarget, SessionManager, SessionSurfaces,
+    Sessions, ThemeAdmin, WorktreeAdmin,
+};
 
 use args::{Command, Fail, InspectArgs, McpArgs, PluginArgs, SandboxArgs, SessionArgs};
 
@@ -361,7 +364,7 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     chosen
         .frontend
         .install_prompt_adornments(chosen.prompt_adornments);
-    let manager: Arc<dyn SessionManager> = Arc::new(manager::Sessions::with_startup(
+    let manager: Arc<dyn SessionManager> = Arc::new(manager::Manager::with_startup(
         at.as_ref().map(std::path::PathBuf::from),
         policy,
         question,

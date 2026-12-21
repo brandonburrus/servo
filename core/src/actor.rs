@@ -17,9 +17,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use servo_agent_sdk::{
     BackgroundProcesses, BackgroundWakeEvent, CallId, ChildSpec, Delivery, EndReason, Error,
-    EventStream, ModelInfo, QuestionId, QuestionReply, ReasoningInfo, Result, SessionError,
-    SessionHandle,
-    Spawned, TurnOutcome, WakeTrigger,
+    EventStream, ModelInfo, QuestionId, QuestionReply, ReasoningInfo, Result, SessionDriver,
+    SessionError, SessionHandle, SessionOps, SessionRef, Spawned, TurnOutcome, WakeTrigger,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -233,7 +232,7 @@ impl fmt::Debug for Driven {
 }
 
 #[async_trait]
-impl SessionHandle for Driven {
+impl SessionRef for Driven {
     fn id(&self) -> SessionId {
         self.hosted.id()
     }
@@ -280,19 +279,10 @@ impl SessionHandle for Driven {
     fn approval_report(&self) -> Option<ApprovalReport> {
         Some(self.approvals.report())
     }
+}
 
-    async fn resolve_approval(
-        &self,
-        approval_id: &ApprovalId,
-        decision: ApprovalDecision,
-    ) -> Result<()> {
-        self.approvals.resolve_approval(approval_id, decision)
-    }
-
-    async fn resolve_question(&self, question_id: &QuestionId, reply: QuestionReply) -> Result<()> {
-        self.approvals.resolve_question(question_id, reply)
-    }
-
+#[async_trait]
+impl SessionOps for Driven {
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
         self.hosted.spawn(spec).await
     }
@@ -379,15 +369,6 @@ impl SessionHandle for Driven {
             }
         }
     }
-
-    async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
-        Ok(self.fanout.subscribe(since))
-    }
-
-    // Through the hosted handle, not the mailbox: the session's task owns the
-    // transcript while a turn runs, and the context a command reads is what the
-    // session published for exactly that reason. A frontend asking while idle
-    // reads the same cell, and an edit is a record in the log either way.
     async fn context(&self) -> Result<servo_agent_sdk::ContextInfo> {
         self.hosted.context().await
     }
@@ -405,6 +386,38 @@ impl SessionHandle for Driven {
     async fn context_text(&self, ids: &[servo_agent_sdk::MsgId]) -> Result<String> {
         self.hosted.context_text(ids).await
     }
+    async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>> {
+        // A handle outlives a close, and what the session published outlives it
+        // too: without this a closed session could still be asked things.
+        if self.idle.ended() {
+            return Err(gone(&self.hosted.id()));
+        }
+        self.aside.fork(&self.fanout.committed())
+    }
+}
+
+#[async_trait]
+impl SessionDriver for Driven {
+    async fn resolve_approval(
+        &self,
+        approval_id: &ApprovalId,
+        decision: ApprovalDecision,
+    ) -> Result<()> {
+        self.approvals.resolve_approval(approval_id, decision)
+    }
+
+    async fn resolve_question(&self, question_id: &QuestionId, reply: QuestionReply) -> Result<()> {
+        self.approvals.resolve_question(question_id, reply)
+    }
+
+    async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
+        Ok(self.fanout.subscribe(since))
+    }
+
+    // Through the hosted handle, not the mailbox: the session's task owns the
+    // transcript while a turn runs, and the context a command reads is what the
+    // session published for exactly that reason. A frontend asking while idle
+    // reads the same cell, and an edit is a record in the log either way.
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {
         // From the events already written rather than from the session itself,
@@ -498,14 +511,6 @@ impl SessionHandle for Driven {
     // From the events already committed and what the session published, not from
     // the mailbox: the session belongs to the turn that is running, and a copy is
     // owed to a person who asked while it ran.
-    async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>> {
-        // A handle outlives a close, and what the session published outlives it
-        // too: without this a closed session could still be asked things.
-        if self.idle.ended() {
-            return Err(gone(&self.hosted.id()));
-        }
-        self.aside.fork(&self.fanout.committed())
-    }
 }
 
 /// Refuse a call that would wait for the turn the caller is running.

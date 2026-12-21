@@ -1,10 +1,12 @@
+use async_trait::async_trait;
 use std::sync::Mutex;
 
 use futures::StreamExt as _;
 use servo_agent_sdk::{
-    ChildSpec, EndReason, EventStream, ModelInfo, SessionManager, SlashCommandEntry, Spawned,
-    TurnOutcome,
+    ChildSpec, ConfigAdmin, EndReason, EventStream, ModelInfo, PluginAdmin, SessionManager,
+    SessionSurfaces, Sessions, SlashCommandEntry, Spawned, ThemeAdmin, TurnOutcome, WorktreeAdmin,
 };
+use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
 
 use super::*;
@@ -185,7 +187,7 @@ impl Fake {
 }
 
 #[async_trait]
-impl SessionHandle for Fake {
+impl SessionRef for Fake {
     fn id(&self) -> SessionId {
         SessionId::new("fake")
     }
@@ -194,38 +196,12 @@ impl SessionHandle for Fake {
         0
     }
 
-    async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
-        Err(Error::Other("this session starts no children".into()))
-    }
-
-    async fn ask(&self, _task: &str) -> Result<String> {
-        Err(Error::Other("this session takes no tasks".into()))
-    }
-
-    async fn send(&self, _input: &str) -> Result<TurnId> {
-        Err(Error::Other("this session takes no input".into()))
-    }
-
-    async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
-        Ok(futures::stream::empty().boxed())
-    }
-
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.posture.clone()
     }
 
     // A session that will not take a model is one whose log will not take a
     // record, so it refuses a name for the same reason.
-    async fn rename(&self, title: &str) -> Result<()> {
-        if self.refuse {
-            return Err(Error::Other("the session log could not be written".into()));
-        }
-        self.renames
-            .lock()
-            .expect("the record is not poisoned")
-            .push(title.to_owned());
-        Ok(())
-    }
 
     fn model(&self) -> String {
         self.current
@@ -238,6 +214,45 @@ impl SessionHandle for Fake {
     // A session that has been opened and has not sent a turn, which is the
     // state every surface opens in: it has committed no `session.created`
     // yet, so the log names no model. What it would ask is still a fact.
+
+    fn reasoning(&self) -> ReasoningInfo {
+        self.reasoning
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+}
+
+#[async_trait]
+impl SessionOps for Fake {
+    async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
+        Err(Error::Other("this session starts no children".into()))
+    }
+
+    async fn ask(&self, _task: &str) -> Result<String> {
+        Err(Error::Other("this session takes no tasks".into()))
+    }
+
+    async fn send(&self, _input: &str) -> Result<TurnId> {
+        Err(Error::Other("this session takes no input".into()))
+    }
+    async fn rename(&self, title: &str) -> Result<()> {
+        if self.refuse {
+            return Err(Error::Other("the session log could not be written".into()));
+        }
+        self.renames
+            .lock()
+            .expect("the record is not poisoned")
+            .push(title.to_owned());
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl SessionDriver for Fake {
+    async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+        Ok(futures::stream::empty().boxed())
+    }
     async fn snapshot(&self) -> Result<SessionSnapshot> {
         let mut snapshot = SessionSnapshot::default();
         if self.finished {
@@ -262,13 +277,6 @@ impl SessionHandle for Fake {
             TurnReason::Completed,
             "",
         ))
-    }
-
-    fn reasoning(&self) -> ReasoningInfo {
-        self.reasoning
-            .lock()
-            .expect("the record is not poisoned")
-            .clone()
     }
 
     async fn set_reasoning(&self, effort: Option<&str>) -> Result<ReasoningInfo> {
@@ -331,7 +339,7 @@ impl SessionHandle for Fake {
 struct NoManager;
 
 #[async_trait]
-impl SessionManager for NoManager {
+impl Sessions for NoManager {
     async fn create(&self, _opts: CreateOpts) -> Result<servo_agent_sdk::Opened> {
         Err(Error::Other("this manager opens nothing".into()))
     }
@@ -352,6 +360,17 @@ impl SessionManager for NoManager {
         Ok(())
     }
 }
+
+impl SessionSurfaces for NoManager {}
+
+impl PluginAdmin for NoManager {}
+
+impl ConfigAdmin for NoManager {}
+
+impl ThemeAdmin for NoManager {}
+
+#[async_trait]
+impl WorktreeAdmin for NoManager {}
 
 /// A manager that hands back what a test told it to, and remembers what it
 /// was asked for: which directory a session was started in, and which one was
@@ -462,7 +481,7 @@ impl Manager {
 }
 
 #[async_trait]
-impl SessionManager for Manager {
+impl Sessions for Manager {
     async fn create(&self, opts: CreateOpts) -> Result<servo_agent_sdk::Opened> {
         self.created
             .lock()
@@ -518,6 +537,17 @@ impl SessionManager for Manager {
         Ok(())
     }
 }
+
+impl SessionSurfaces for Manager {}
+
+impl PluginAdmin for Manager {}
+
+impl ConfigAdmin for Manager {}
+
+impl ThemeAdmin for Manager {}
+
+#[async_trait]
+impl WorktreeAdmin for Manager {}
 
 /// One stored session, as the list sees it.
 fn meta(id: &str, title: Option<&str>) -> SessionMeta {
@@ -2300,7 +2330,7 @@ struct PluginManager {
 }
 
 #[async_trait]
-impl SessionManager for PluginManager {
+impl Sessions for PluginManager {
     async fn create(&self, _: CreateOpts) -> Result<servo_agent_sdk::Opened> {
         Err(Error::Other("this manager opens nothing".into()))
     }
@@ -2320,7 +2350,11 @@ impl SessionManager for PluginManager {
     async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         Ok(())
     }
+}
 
+impl SessionSurfaces for PluginManager {}
+
+impl PluginAdmin for PluginManager {
     fn plugins(&self) -> Result<Vec<PluginListing>> {
         Ok(self.rows.clone())
     }
@@ -2341,6 +2375,13 @@ impl SessionManager for PluginManager {
         })
     }
 }
+
+impl ConfigAdmin for PluginManager {}
+
+impl ThemeAdmin for PluginManager {}
+
+#[async_trait]
+impl WorktreeAdmin for PluginManager {}
 
 fn plugin_row(id: &str, enabled: bool, contributions: PluginContributionsListing) -> PluginListing {
     PluginListing {
@@ -2567,7 +2608,7 @@ impl ConfigManager {
 }
 
 #[async_trait]
-impl SessionManager for ConfigManager {
+impl Sessions for ConfigManager {
     async fn create(&self, _: CreateOpts) -> Result<servo_agent_sdk::Opened> {
         Err(Error::Other("this manager opens nothing".into()))
     }
@@ -2587,7 +2628,13 @@ impl SessionManager for ConfigManager {
     async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         Ok(())
     }
+}
 
+impl SessionSurfaces for ConfigManager {}
+
+impl PluginAdmin for ConfigManager {}
+
+impl ConfigAdmin for ConfigManager {
     fn config_list(&self) -> Result<Vec<ConfigEntry>> {
         self.record(ConfigCall::List)?;
         Ok(self.entries.clone())
@@ -2627,6 +2674,11 @@ impl SessionManager for ConfigManager {
         Ok(self.changed(key))
     }
 }
+
+impl ThemeAdmin for ConfigManager {}
+
+#[async_trait]
+impl WorktreeAdmin for ConfigManager {}
 
 /// A write that changed the user config at its usual path.
 fn written(apply: ConfigApply) -> ConfigChange {
@@ -3367,7 +3419,7 @@ impl ThemeManager {
 }
 
 #[async_trait]
-impl SessionManager for ThemeManager {
+impl Sessions for ThemeManager {
     async fn create(&self, _: CreateOpts) -> Result<servo_agent_sdk::Opened> {
         Err(Error::Other("this manager opens nothing".into()))
     }
@@ -3387,21 +3439,13 @@ impl SessionManager for ThemeManager {
     async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         Ok(())
     }
+}
 
-    fn themes(&self) -> Result<ThemeList> {
-        Ok(self.list.clone())
-    }
+impl SessionSurfaces for ThemeManager {}
 
-    fn theme(&self, name: &str) -> Result<Theme> {
-        match Theme::builtin(name) {
-            Some(theme) => Ok(theme),
-            None if self.list.entries.iter().any(|entry| entry.name == name) => Ok(Theme::dark()
-                .named(name)
-                .with_role(servo_agent_sdk::palette::Role::Accent, (1, 2, 3))),
-            None => Err(Error::Invalid(format!("no theme is named `{name}`"))),
-        }
-    }
+impl PluginAdmin for ThemeManager {}
 
+impl ConfigAdmin for ThemeManager {
     fn config_set_for_session(
         &self,
         _: &Arc<dyn SessionHandle>,
@@ -3418,6 +3462,25 @@ impl SessionManager for ThemeManager {
         }
     }
 }
+
+impl ThemeAdmin for ThemeManager {
+    fn themes(&self) -> Result<ThemeList> {
+        Ok(self.list.clone())
+    }
+
+    fn theme(&self, name: &str) -> Result<Theme> {
+        match Theme::builtin(name) {
+            Some(theme) => Ok(theme),
+            None if self.list.entries.iter().any(|entry| entry.name == name) => Ok(Theme::dark()
+                .named(name)
+                .with_role(servo_agent_sdk::palette::Role::Accent, (1, 2, 3))),
+            None => Err(Error::Invalid(format!("no theme is named `{name}`"))),
+        }
+    }
+}
+
+#[async_trait]
+impl WorktreeAdmin for ThemeManager {}
 
 /// A surface that draws in a theme: it remembers the name of every theme it
 /// was handed, in order, and when asked to choose it moves the cursor over the

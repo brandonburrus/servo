@@ -2,9 +2,10 @@ use async_trait::async_trait;
 use serde_json::json;
 use servo_agent_sdk::PromptEnv;
 use servo_agent_sdk::{
-    API_VERSION, Command, CommandIo, CommandSpec, Error, Frontend, FrontendServices, FrontendStart,
-    Invocation, MIN_API_VERSION, PromptContribution, Redaction, Redactor, SecretEntry, SecretStore,
-    SecretValue, SessionHandle, SessionManager, SlashCommand,
+    API_VERSION, Command, CommandIo, CommandSpec, ConfigAdmin, Error, Frontend, FrontendServices,
+    FrontendStart, Invocation, MIN_API_VERSION, PluginAdmin, PromptContribution, Redaction,
+    Redactor, SecretEntry, SecretStore, SecretValue, SessionDriver, SessionHandle, SessionManager,
+    SessionOps, SessionRef, SessionSurfaces, Sessions, SlashCommand, ThemeAdmin, WorktreeAdmin,
 };
 
 use super::*;
@@ -154,10 +155,7 @@ impl Plugin for TestPlugin {
         }
         for name in &self.yielding {
             registry.slash_command_with(
-                Arc::new(Typed {
-                    name,
-                    aliases: &[],
-                }),
+                Arc::new(Typed { name, aliases: &[] }),
                 servo_agent_sdk::SlashCommandOptions::default().yielding(),
             );
         }
@@ -918,9 +916,7 @@ fn the_core_plugin_registers_the_base_prompt() {
         .register(&mut registry, &PluginConfig::new(Map::new()))
         .unwrap();
     assert_eq!(
-        registry.into_contributions().prompts()[0]
-            .item()
-            .id(),
+        registry.into_contributions().prompts()[0].item().id(),
         "base"
     );
 }
@@ -2152,8 +2148,10 @@ fn context_policies_compose_by_explicit_wrapping_not_priority() {
     assert_eq!(wrapped.context_policy().id(), "compact");
 
     let builtin_wrap = PluginSet::load(
-        &arced(vec![TestPlugin::new("compact")
-            .with_policy_wrapping("compact", servo_agent_sdk::EDIT_CONTEXT_POLICY_ID)]),
+        &arced(vec![TestPlugin::new("compact").with_policy_wrapping(
+            "compact",
+            servo_agent_sdk::EDIT_CONTEXT_POLICY_ID,
+        )]),
         &settings("{}"),
         &[],
         "servo",
@@ -2203,13 +2201,18 @@ fn context_policies_compose_by_explicit_wrapping_not_priority() {
     );
 
     let unknown = PluginSet::load(
-        &arced(vec![TestPlugin::new("first").with_policy_wrapping("outer", "missing")]),
+        &arced(vec![
+            TestPlugin::new("first").with_policy_wrapping("outer", "missing"),
+        ]),
         &settings("{}"),
         &[],
         "servo",
     )
     .unwrap_err();
-    assert!(unknown.problem().contains("unknown policy `missing`"), "{unknown}");
+    assert!(
+        unknown.problem().contains("unknown policy `missing`"),
+        "{unknown}"
+    );
 
     let cycle = PluginSet::load(
         &arced(vec![
@@ -2224,13 +2227,18 @@ fn context_policies_compose_by_explicit_wrapping_not_priority() {
     assert!(cycle.problem().contains("wrapping cycle"), "{cycle}");
 
     let self_wrap = PluginSet::load(
-        &arced(vec![TestPlugin::new("first").with_policy_wrapping("a", "a")]),
+        &arced(vec![
+            TestPlugin::new("first").with_policy_wrapping("a", "a"),
+        ]),
         &settings("{}"),
         &[],
         "servo",
     )
     .unwrap_err();
-    assert!(self_wrap.problem().contains("wrapping itself"), "{self_wrap}");
+    assert!(
+        self_wrap.problem().contains("wrapping itself"),
+        "{self_wrap}"
+    );
 
     let duplicate = PluginSet::load(
         &arced(vec![

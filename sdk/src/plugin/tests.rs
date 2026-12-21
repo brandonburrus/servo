@@ -1,6 +1,6 @@
 use super::*;
-use crate::secrets::SecretsSlot;
 use crate::protocol::PromptEnv;
+use crate::secrets::SecretsSlot;
 use crate::{PriceTable, Pricing, SlashCommand};
 use serde::Deserialize;
 
@@ -132,7 +132,11 @@ fn a_config_the_host_gave_no_layers_has_none_but_keeps_its_settings() {
     let config = PluginConfig::new(object(serde_json::json!({ "root": "/repo" })));
     assert!(config.extension::<Vec<SettingsLayer>>().is_none());
     assert_eq!(config.settings().len(), 1);
-    assert!(PluginConfig::default().extension::<Vec<SettingsLayer>>().is_none());
+    assert!(
+        PluginConfig::default()
+            .extension::<Vec<SettingsLayer>>()
+            .is_none()
+    );
 }
 
 #[test]
@@ -143,7 +147,10 @@ fn attaching_layers_again_replaces_the_earlier_ones() {
         .with_extension(vec![first])
         .with_extension(vec![second.clone()]);
 
-    assert_eq!(config.extension::<Vec<SettingsLayer>>(), Some(&vec![second]));
+    assert_eq!(
+        config.extension::<Vec<SettingsLayer>>(),
+        Some(&vec![second])
+    );
     let cleared = config.with_extension(Vec::<SettingsLayer>::new());
     assert_eq!(cleared.extension::<Vec<SettingsLayer>>(), Some(&Vec::new()));
 }

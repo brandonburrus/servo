@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CreateOpts, Error, FrontendServices, HostContext, ListFilter, PickItem, Result, SessionHandle,
-    SessionManager, SlashCommand,
+    ConfigAdmin, CreateOpts, Error, FrontendServices, HostContext, ListFilter, PickItem,
+    PluginAdmin, Result, SessionDriver, SessionHandle, SessionManager, SessionOps, SessionRef,
+    SessionSurfaces, Sessions, SlashCommand, ThemeAdmin, WorktreeAdmin,
 };
 
 use crate::git::{self, Checkout, Head, Refusal};

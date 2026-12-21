@@ -1,8 +1,10 @@
+use async_trait::async_trait;
 use servo_agent_sdk::host::SecretsSlot;
 use std::collections::BTreeMap;
 
 use super::*;
 use crate::config::{OAuthConfig, Transport, ValueSource};
+use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 
 fn words(line: &str) -> Vec<String> {
     split_words(line).expect("the line splits")
@@ -458,9 +460,10 @@ fn no_tools_list_as_nothing() {
 use std::path::PathBuf;
 
 use servo_agent_sdk::{
-    ChildSpec, CommandDoc, CreateOpts, EndReason, EventStream, ListFilter, Listing, ModelInfo,
-    Opened, PickItem, ResumeOpts, SessionId, SessionManager, SessionSnapshot, SettingChange,
-    SettingEdit, SettingEditReport, Spawned, TurnId, TurnOutcome,
+    ChildSpec, CommandDoc, ConfigAdmin, CreateOpts, EndReason, EventStream, ListFilter, Listing,
+    ModelInfo, Opened, PickItem, PluginAdmin, ResumeOpts, SessionId, SessionManager,
+    SessionSnapshot, SessionSurfaces, Sessions, SettingChange, SettingEdit, SettingEditReport,
+    Spawned, ThemeAdmin, TurnId, TurnOutcome, WorktreeAdmin,
 };
 
 use crate::testing::{self, Fake, Step};
@@ -480,7 +483,7 @@ impl Edits {
 }
 
 #[async_trait]
-impl SessionManager for Edits {
+impl Sessions for Edits {
     async fn create(&self, _: CreateOpts) -> Result<Opened> {
         Err(Error::Other("this manager opens nothing".into()))
     }
@@ -500,7 +503,11 @@ impl SessionManager for Edits {
     async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         Ok(())
     }
+}
 
+impl SessionSurfaces for Edits {}
+
+impl PluginAdmin for Edits {
     fn edit_plugin_setting(&self, edit: &SettingEdit) -> Result<SettingEditReport> {
         if let Some(refusal) = self.refusal {
             return Err(Error::Invalid(refusal.to_owned()));
@@ -520,6 +527,13 @@ impl SessionManager for Edits {
         })
     }
 }
+
+impl ConfigAdmin for Edits {}
+
+impl ThemeAdmin for Edits {}
+
+#[async_trait]
+impl WorktreeAdmin for Edits {}
 
 /// The surface a command prints into, with the manager it reaches.
 struct Said {
@@ -580,7 +594,7 @@ impl FrontendServices for Said {
 struct Idle;
 
 #[async_trait]
-impl SessionHandle for Idle {
+impl SessionRef for Idle {
     fn id(&self) -> SessionId {
         SessionId::new("idle")
     }
@@ -588,7 +602,10 @@ impl SessionHandle for Idle {
     fn depth(&self) -> u8 {
         0
     }
+}
 
+#[async_trait]
+impl SessionOps for Idle {
     async fn spawn(&self, _: ChildSpec) -> Result<Spawned> {
         Err(Error::Other("this session starts no children".into()))
     }
@@ -600,7 +617,10 @@ impl SessionHandle for Idle {
     async fn send(&self, _: &str) -> Result<TurnId> {
         Err(Error::Other("this session takes no input".into()))
     }
+}
 
+#[async_trait]
+impl SessionDriver for Idle {
     async fn subscribe(&self, _: Option<u64>) -> Result<EventStream> {
         Err(Error::Other("this session streams nothing".into()))
     }

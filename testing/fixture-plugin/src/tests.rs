@@ -1,3 +1,5 @@
+use async_trait::async_trait;
+use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 use std::io;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -5,8 +7,9 @@ use std::sync::{Arc as Shared, Mutex};
 use std::task::{Context, Poll};
 
 use servo_agent_sdk::{
-    API_VERSION, CommandDoc, Contributions, CreateOpts, EndReason, Error, EventStream, ListFilter,
-    ModelInfo, PickItem, ResumeOpts, SessionManager, Spawned, TurnOutcome,
+    API_VERSION, CommandDoc, ConfigAdmin, Contributions, CreateOpts, EndReason, Error, EventStream,
+    ListFilter, ModelInfo, PickItem, PluginAdmin, ResumeOpts, SessionManager, SessionSurfaces,
+    Sessions, Spawned, ThemeAdmin, TurnOutcome, WorktreeAdmin,
 };
 
 use super::*;
@@ -139,7 +142,7 @@ impl Stub {
 }
 
 #[async_trait]
-impl SessionHandle for Stub {
+impl SessionRef for Stub {
     fn id(&self) -> servo_agent_sdk::SessionId {
         "sess_stub".into()
     }
@@ -147,7 +150,10 @@ impl SessionHandle for Stub {
     fn depth(&self) -> u8 {
         0
     }
+}
 
+#[async_trait]
+impl SessionOps for Stub {
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
         let reply = format!("the child looked at {}", spec.task);
         if let Ok(mut asked) = self.0.lock() {
@@ -169,7 +175,10 @@ impl SessionHandle for Stub {
     async fn send(&self, _input: &str) -> Result<servo_agent_sdk::TurnId> {
         Err(self.not_a_surface())
     }
+}
 
+#[async_trait]
+impl SessionDriver for Stub {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(self.not_a_surface())
     }
@@ -238,7 +247,7 @@ async fn delegate_with_no_task_says_how_to_use_it() {
 struct NoManager;
 
 #[async_trait]
-impl SessionManager for NoManager {
+impl Sessions for NoManager {
     async fn create(&self, _opts: CreateOpts) -> Result<servo_agent_sdk::Opened> {
         Err(Error::Other("this manager opens nothing".to_owned()))
     }
@@ -259,6 +268,17 @@ impl SessionManager for NoManager {
         Ok(())
     }
 }
+
+impl SessionSurfaces for NoManager {}
+
+impl PluginAdmin for NoManager {}
+
+impl ConfigAdmin for NoManager {}
+
+impl ThemeAdmin for NoManager {}
+
+#[async_trait]
+impl WorktreeAdmin for NoManager {}
 
 /// A surface that only records what it was told, so the marker a slash
 /// command prints can be read back.

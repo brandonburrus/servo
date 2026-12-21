@@ -539,7 +539,11 @@ impl Registry {
         self.contributions.commands.push(Registered::new(
             self.plugin.clone(),
             self.priority.get(),
-            Arc::new(CommandEntry { spec, requires_owner, command }),
+            Arc::new(CommandEntry {
+                spec,
+                requires_owner,
+                command,
+            }),
         ));
     }
 
@@ -643,9 +647,11 @@ impl Registry {
     /// Adornments are ordered by [`PromptAdornmentSlot`], then by
     /// [`PromptAdornment::order`], with ties kept in registration order.
     pub fn prompt_adornment(&mut self, adornment: Arc<dyn PromptAdornment>) {
-        self.contributions
-            .prompt_adornments
-            .push(Registered::new(self.plugin.clone(), self.priority.get(), adornment));
+        self.contributions.prompt_adornments.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            adornment,
+        ));
     }
 
     /// Install a secret store.
@@ -653,9 +659,11 @@ impl Registry {
     /// At most one enabled plugin may contribute one; a second is a startup
     /// error naming both plugins, like two frontends claiming an id.
     pub fn secret_store(&mut self, store: Arc<dyn SecretStore>) {
-        self.contributions
-            .secret_stores
-            .push(Registered::new(self.plugin.clone(), self.priority.get(), store));
+        self.contributions.secret_stores.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            store,
+        ));
     }
 
     /// Install a redactor.
@@ -685,13 +693,11 @@ impl Registry {
     /// without a shell. `program` must be an absolute path to an executable file;
     /// the host validates it when the set is frozen.
     pub fn external_command(&mut self, spec: CommandSpec, program: PathBuf) {
-        self.contributions
-            .external_commands
-            .push(Registered::new(
-                self.plugin.clone(),
-                self.priority.get(),
-                Arc::new(ExternalCommand { spec, program }),
-            ));
+        self.contributions.external_commands.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            Arc::new(ExternalCommand { spec, program }),
+        ));
     }
 
     /// Install a provider factory selected by `providers.*.api`.

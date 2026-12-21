@@ -1,6 +1,7 @@
+use async_trait::async_trait;
 use std::sync::atomic::AtomicUsize;
 
-use servo_agent_sdk::{Event, SessionId};
+use servo_agent_sdk::{Event, SessionDriver, SessionId, SessionOps, SessionRef};
 use servo_agent_sdk::{Invocation, Registry, Result, Spawned};
 use tokio::io::AsyncReadExt as _;
 use tokio::sync::Notify;
@@ -168,7 +169,8 @@ impl Command for Probe {
 struct Scoped(SessionId);
 
 #[async_trait::async_trait]
-impl SessionHandle for Scoped {
+#[async_trait]
+impl SessionRef for Scoped {
     fn id(&self) -> SessionId {
         self.0.clone()
     }
@@ -176,7 +178,10 @@ impl SessionHandle for Scoped {
     fn depth(&self) -> u8 {
         0
     }
+}
 
+#[async_trait]
+impl SessionOps for Scoped {
     async fn spawn(&self, _spec: servo_agent_sdk::ChildSpec) -> Result<Spawned> {
         Err(servo_agent_sdk::Error::Other(
             "this test only asks".to_owned(),
@@ -191,7 +196,10 @@ impl SessionHandle for Scoped {
     async fn send(&self, _input: &str) -> Result<servo_agent_sdk::TurnId> {
         Err(self.undrivable())
     }
+}
 
+#[async_trait]
+impl SessionDriver for Scoped {
     async fn subscribe(&self, _since: Option<u64>) -> Result<servo_agent_sdk::EventStream> {
         Err(self.undrivable())
     }

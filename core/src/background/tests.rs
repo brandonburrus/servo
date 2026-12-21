@@ -1,3 +1,4 @@
+use async_trait::async_trait;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;

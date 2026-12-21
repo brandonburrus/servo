@@ -324,7 +324,13 @@ impl servo_agent_sdk::Plugin for PriceSpy {
     }
 
     fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> PluginResult<()> {
-        self.0.lock().unwrap().push(config.host().extension::<PriceTable>().cloned().unwrap_or_default());
+        self.0.lock().unwrap().push(
+            config
+                .host()
+                .extension::<PriceTable>()
+                .cloned()
+                .unwrap_or_default(),
+        );
         Ok(())
     }
 }

@@ -1,3 +1,5 @@
+use async_trait::async_trait;
+use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::sync::Mutex;
@@ -29,7 +31,7 @@ impl Session {
 }
 
 #[async_trait]
-impl SessionHandle for Session {
+impl SessionRef for Session {
     fn id(&self) -> SessionId {
         self.id.clone()
     }
@@ -39,6 +41,10 @@ impl SessionHandle for Session {
     fn cwd(&self) -> Option<PathBuf> {
         self.cwd.clone()
     }
+}
+
+#[async_trait]
+impl SessionOps for Session {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Invalid("not here".to_owned()))
     }
@@ -48,6 +54,10 @@ impl SessionHandle for Session {
     async fn send(&self, _input: &str) -> Result<TurnId> {
         Err(Error::Invalid("not here".to_owned()))
     }
+}
+
+#[async_trait]
+impl SessionDriver for Session {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(Error::Invalid("not here".to_owned()))
     }
@@ -115,7 +125,7 @@ fn meta(id: &str, cwd: &Path) -> SessionMeta {
 }
 
 #[async_trait]
-impl SessionManager for Manager {
+impl Sessions for Manager {
     async fn create(&self, opts: CreateOpts) -> Result<Opened> {
         self.created.lock().unwrap().push(opts.clone());
         let cwd = opts.cwd.clone().expect("a directory");
@@ -155,6 +165,18 @@ impl SessionManager for Manager {
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {
         Ok(self.held.get(id.as_str()).copied())
     }
+}
+
+impl SessionSurfaces for Manager {}
+
+impl PluginAdmin for Manager {}
+
+impl ConfigAdmin for Manager {}
+
+impl ThemeAdmin for Manager {}
+
+#[async_trait]
+impl WorktreeAdmin for Manager {
     async fn remove_worktree(&self, path: &Path) -> Result<WorktreeRemoved> {
         self.removed.lock().unwrap().push(path.to_path_buf());
         let checkout = Checkout::detect(path).expect("a worktree");

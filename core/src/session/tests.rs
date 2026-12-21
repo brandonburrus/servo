@@ -3356,10 +3356,10 @@ struct Hooked<F> {
     act: F,
 }
 
-impl<F> Hooked<F>
-where
-    F: Fn(&mut TestEvent<'_>) -> servo_agent_sdk::Result<TestOutcome> + Send + Sync + 'static,
-{}
+impl<F> Hooked<F> where
+    F: Fn(&mut TestEvent<'_>) -> servo_agent_sdk::Result<TestOutcome> + Send + Sync + 'static
+{
+}
 
 #[async_trait]
 impl<F> servo_agent_sdk::SessionStartHook for Hooked<F>

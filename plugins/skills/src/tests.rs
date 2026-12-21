@@ -81,10 +81,7 @@ fn a_trusted_project_contributes_the_command_the_index_and_a_slash_command_per_s
     assert_eq!(slash, ["from-home", "from-project"]);
 
     let env = PromptEnv::new("macos", "aarch64", "/repo", "2026-12-17");
-    let block = contributions.prompts()[0]
-        .item()
-        .render(&env)
-        .unwrap();
+    let block = contributions.prompts()[0].item().render(&env).unwrap();
     assert!(
         block.contains("- from-home: The from-home skill."),
         "{block}"
@@ -199,10 +196,7 @@ fn a_skill_whose_name_cannot_be_typed_is_loadable_but_has_no_slash_command() {
         "{said}"
     );
     let env = PromptEnv::new("macos", "aarch64", "/repo", "2026-12-17");
-    let block = contributions.prompts()[0]
-        .item()
-        .render(&env)
-        .unwrap();
+    let block = contributions.prompts()[0].item().render(&env).unwrap();
     assert!(
         block.contains("- 3d-model:"),
         "the model still sees it: {block}"

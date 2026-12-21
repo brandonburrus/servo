@@ -1,3 +1,4 @@
+use async_trait::async_trait;
 use std::io;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -6,7 +7,8 @@ use std::task::{Context, Poll};
 
 use servo_agent_sdk::{
     ChildSpec, ContextEdit, ContextEntry, ContextInfo, Error, EventStream, ModelInfo,
-    SessionHandle, SessionId, SessionSnapshot, Spawned, TurnId, TurnOutcome,
+    SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned,
+    TurnId, TurnOutcome,
 };
 use tokio::io::AsyncWrite;
 
@@ -70,7 +72,7 @@ impl Holds {
 }
 
 #[async_trait]
-impl SessionHandle for Holds {
+impl SessionRef for Holds {
     fn id(&self) -> SessionId {
         SessionId::from("sess_1")
     }
@@ -78,7 +80,10 @@ impl SessionHandle for Holds {
     fn depth(&self) -> u8 {
         0
     }
+}
 
+#[async_trait]
+impl SessionOps for Holds {
     async fn spawn(&self, _: ChildSpec) -> Result<Spawned> {
         Err(Error::Other("no children".to_owned()))
     }
@@ -91,6 +96,23 @@ impl SessionHandle for Holds {
         Err(Error::Other("no sending".to_owned()))
     }
 
+    async fn context(&self) -> Result<ContextInfo> {
+        let mut info = self.info.clone();
+        info.edits.extend(self.made());
+        Ok(info)
+    }
+
+    async fn edit_context(&self, edit: ContextEdit) -> Result<()> {
+        if let Some(message) = &self.refuses {
+            return Err(Error::Invalid(message.clone()));
+        }
+        self.made.lock().unwrap().push(edit);
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl SessionDriver for Holds {
     async fn subscribe(&self, _: Option<u64>) -> Result<EventStream> {
         Err(Error::Other("no events".to_owned()))
     }
@@ -109,20 +131,6 @@ impl SessionHandle for Holds {
 
     async fn set_model(&self, _: &str) -> Result<ModelInfo> {
         Err(Error::Other("no switching".to_owned()))
-    }
-
-    async fn context(&self) -> Result<ContextInfo> {
-        let mut info = self.info.clone();
-        info.edits.extend(self.made());
-        Ok(info)
-    }
-
-    async fn edit_context(&self, edit: ContextEdit) -> Result<()> {
-        if let Some(message) = &self.refuses {
-            return Err(Error::Invalid(message.clone()));
-        }
-        self.made.lock().unwrap().push(edit);
-        Ok(())
     }
 }
 

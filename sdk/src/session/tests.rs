@@ -1,11 +1,12 @@
 use super::*;
+use async_trait::async_trait;
 
 /// A handle that can only say what the caller built it with: where its
 /// session is, and which plugin's hooks, if any, have been turned off.
 struct Rooted(Option<PathBuf>, Option<&'static str>);
 
 #[async_trait]
-impl SessionHandle for Rooted {
+impl SessionRef for Rooted {
     fn id(&self) -> SessionId {
         SessionId::from("sess_1")
     }
@@ -18,6 +19,10 @@ impl SessionHandle for Rooted {
     fn hooks_active(&self, plugin: &str) -> bool {
         self.1 != Some(plugin)
     }
+}
+
+#[async_trait]
+impl SessionOps for Rooted {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(crate::Error::Invalid("not here".to_owned()))
     }
@@ -27,6 +32,10 @@ impl SessionHandle for Rooted {
     async fn send(&self, _input: &str) -> Result<TurnId> {
         Err(crate::Error::Invalid("not here".to_owned()))
     }
+}
+
+#[async_trait]
+impl SessionDriver for Rooted {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(crate::Error::Invalid("not here".to_owned()))
     }
@@ -140,13 +149,17 @@ fn a_child_spec_offers_tools_until_told_not_to() {
 struct Bare;
 
 #[async_trait]
-impl SessionHandle for Bare {
+impl SessionRef for Bare {
     fn id(&self) -> SessionId {
         SessionId::from("bare")
     }
     fn depth(&self) -> u8 {
         0
     }
+}
+
+#[async_trait]
+impl SessionOps for Bare {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(crate::Error::Other("no children".to_owned()))
     }
@@ -156,6 +169,10 @@ impl SessionHandle for Bare {
     async fn send(&self, _input: &str) -> Result<TurnId> {
         Err(crate::Error::Other("no sending".to_owned()))
     }
+}
+
+#[async_trait]
+impl SessionDriver for Bare {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(crate::Error::Other("no events".to_owned()))
     }

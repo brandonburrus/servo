@@ -16,7 +16,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{
     BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
-    Error, Result, SessionCtx, SessionHandle, without_escapes,
+    Error, Result, SessionCtx, SessionDriver, SessionHandle, SessionOps, SessionRef,
+    without_escapes,
 };
 use tokio::sync::Mutex;
 

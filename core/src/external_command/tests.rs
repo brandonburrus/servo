@@ -1,3 +1,4 @@
+use async_trait::async_trait;
 use std::io;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;

@@ -37,7 +37,7 @@ impl FakeSecretStore {
 
     fn handle(self: &Arc<Self>) -> SecretsHandle {
         let slot = SecretsSlot::new();
-    let handle = slot.handle();
+        let handle = slot.handle();
         slot.provide(Some(Arc::clone(self) as Arc<dyn SecretStore>));
         handle
     }

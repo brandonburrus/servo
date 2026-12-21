@@ -18,8 +18,8 @@ use async_trait::async_trait;
 use futures::FutureExt;
 use servo_agent_sdk::{
     BackgroundProcesses, ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo,
-    ReasoningInfo, ReplyEnd, Result, SessionError, SessionHandle, Spawned, TurnOutcome,
-    WakeTrigger,
+    ReasoningInfo, ReplyEnd, Result, SessionDriver, SessionError, SessionHandle, SessionOps,
+    SessionRef, Spawned, TurnOutcome, WakeTrigger,
 };
 use servo_agent_sdk::{
     ChildKind, ChildSpawnSpec, ContextEdit, ContextInfo, EventPayload, Message, MsgId, SessionId,
@@ -826,7 +826,7 @@ impl fmt::Debug for CurrentSession {
 }
 
 #[async_trait]
-impl SessionHandle for CurrentSession {
+impl SessionRef for CurrentSession {
     fn id(&self) -> SessionId {
         self.lineage.hosting.id.clone()
     }
@@ -866,7 +866,10 @@ impl SessionHandle for CurrentSession {
     fn reasoning(&self) -> ReasoningInfo {
         self.lineage.hosting.reasoning().get()
     }
+}
 
+#[async_trait]
+impl SessionOps for CurrentSession {
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
         spawn_child(&self.lineage, spec).await
     }
@@ -954,7 +957,10 @@ impl SessionHandle for CurrentSession {
     async fn send(&self, _input: &str) -> Result<TurnId> {
         Err(self.cannot_drive())
     }
+}
 
+#[async_trait]
+impl SessionDriver for CurrentSession {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(self.cannot_drive())
     }
@@ -1019,7 +1025,7 @@ impl fmt::Debug for ChildSession {
 }
 
 #[async_trait]
-impl SessionHandle for ChildSession {
+impl SessionRef for ChildSession {
     fn id(&self) -> SessionId {
         self.lineage.hosting.id.clone()
     }
@@ -1059,7 +1065,10 @@ impl SessionHandle for ChildSession {
     fn reasoning(&self) -> ReasoningInfo {
         self.lineage.hosting.reasoning().get()
     }
+}
 
+#[async_trait]
+impl SessionOps for ChildSession {
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
         spawn_child(&self.lineage, spec).await
     }
@@ -1096,7 +1105,10 @@ impl SessionHandle for ChildSession {
     async fn send(&self, _input: &str) -> Result<TurnId> {
         Err(self.not_a_surface())
     }
+}
 
+#[async_trait]
+impl SessionDriver for ChildSession {
     async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
         Err(self.not_a_surface())
     }
