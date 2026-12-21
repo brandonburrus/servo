@@ -15,7 +15,7 @@ use std::borrow::Cow;
 
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalId, CallId, Event, EventPayload, InvocationId, MsgId,
-    Reaped, SessionId, TurnId, TurnReason,
+    QuestionId, QuestionOutcome, Reaped, SessionId, TurnId, TurnReason,
 };
 
 /// The log as a store found it on disk, which is what a resume is built from.
@@ -159,6 +159,10 @@ const UNANSWERED_APPROVAL_NOTE: &str = "The sandbox refused part of this command
     before the request to rerun it was answered, so it was not rerun. What it did \
     before the refusal happened.";
 
+/// What a call reads when servo ended while its question was still pending.
+const UNANSWERED_QUESTION_NOTE: &str = "servo ended before the question was answered, so no \
+    answer was given. What it did before asking happened.";
+
 /// The note for a command the log says started, when opening the session found no
 /// verdict about it at all: no record survived, or the record could not be
 /// reconciled. Silence would read as "nothing happened" and invite a second run.
@@ -216,7 +220,43 @@ pub fn recovery_with(
 ) -> Recovery {
     let mut recovery = turn_recovery(events, leftover, descendants);
     close_shells(events, leftover, descendants, &mut recovery);
+    close_unanswered_questions(events, &mut recovery);
     recovery
+}
+
+/// Resolve every question the log leaves open as cancelled.
+///
+/// The last turn's own questions are closed by [`turn_recovery`], and a person's
+/// command's by [`close_shells`]; this catches any request an earlier turn left
+/// behind, or a log with no turn at all, so a resumed session never resurrects a
+/// question nobody can answer.
+fn close_unanswered_questions(events: &[Event], recovery: &mut Recovery) {
+    let mut pending: Vec<&QuestionId> = Vec::new();
+    for event in events {
+        match &event.payload {
+            EventPayload::QuestionRequested { question_id, .. } => {
+                pending.push(question_id);
+            }
+            EventPayload::QuestionResolved { question_id, .. } => {
+                pending.retain(|id| *id != question_id);
+            }
+            _ => {}
+        }
+    }
+    for question_id in pending {
+        let settled = recovery.repair.iter().any(|payload| {
+            matches!(
+                payload,
+                EventPayload::QuestionResolved { question_id: done, .. } if done == question_id
+            )
+        });
+        if !settled {
+            recovery.repair.push(EventPayload::QuestionResolved {
+                question_id: question_id.clone(),
+                outcome: QuestionOutcome::Cancelled,
+            });
+        }
+    }
 }
 
 fn turn_recovery(
@@ -283,6 +323,32 @@ fn turn_recovery(
             invocation_id,
             exit_code: 1,
             duration_ms: 0,
+        });
+    }
+
+    // A question the model asked and nobody answered closed as cancelled, never
+    // as an answer, before the call it was about is closed. This runs even when
+    // the turn finished: a dangling request is never actionable on resume.
+    let mut pending_questions: Vec<(&QuestionId, &CallId)> = Vec::new();
+    for event in &in_flight {
+        match &event.payload {
+            EventPayload::QuestionRequested {
+                question_id,
+                call_id,
+                ..
+            } => {
+                pending_questions.push((question_id, call_id));
+            }
+            EventPayload::QuestionResolved { question_id, .. } => {
+                pending_questions.retain(|(id, _)| *id != question_id);
+            }
+            _ => {}
+        }
+    }
+    for (question_id, _) in &pending_questions {
+        recovery.repair.push(EventPayload::QuestionResolved {
+            question_id: (*question_id).clone(),
+            outcome: QuestionOutcome::Cancelled,
         });
     }
 
@@ -362,6 +428,8 @@ fn turn_recovery(
         // Waiting on an answer, the command had already exited.
         if pending.iter().any(|(_, call)| *call == running) {
             Cow::Borrowed(UNANSWERED_APPROVAL_NOTE)
+        } else if pending_questions.iter().any(|(_, call)| *call == running) {
+            Cow::Borrowed(UNANSWERED_QUESTION_NOTE)
         } else if hosting.contains(running) {
             running_note(leftover, descendants)
         } else {
@@ -433,6 +501,12 @@ impl Settled<'_> {
             matches!(payload, EventPayload::ApprovalResolved { approval_id, .. } if approval_id == id)
         })
     }
+
+    fn question(&self, id: &QuestionId) -> bool {
+        self.payloads.iter().any(|payload| {
+            matches!(payload, EventPayload::QuestionResolved { question_id, .. } if question_id == id)
+        })
+    }
 }
 
 /// Close every command a person ran that the log started and never finished.
@@ -464,7 +538,7 @@ fn close_shells(
         .collect();
 
     for (index, (shell_id, command)) in open.iter().enumerate() {
-        let (closing, waiting, hosting) = {
+        let (closing, waiting, asking, hosting) = {
             // What the log itself says is open names who was hosting, and what the
             // turn's repair has closed since only says what is left to close: a
             // command the turn's repair settled was still hosting when the process
@@ -477,6 +551,7 @@ fn close_shells(
             };
             let mut closing = Vec::new();
             let mut waiting = false;
+            let mut asking = false;
             let mut hosting = false;
             for payload in payloads(events) {
                 match payload {
@@ -506,10 +581,21 @@ fn close_shells(
                             by: ApprovalBy::Policy,
                         });
                     }
+                    EventPayload::QuestionRequested {
+                        question_id,
+                        call_id,
+                        ..
+                    } if call_id == *shell_id && !settled.question(question_id) => {
+                        asking = true;
+                        closing.push(EventPayload::QuestionResolved {
+                            question_id: question_id.clone(),
+                            outcome: QuestionOutcome::Cancelled,
+                        });
+                    }
                     _ => {}
                 }
             }
-            (closing, waiting, hosting)
+            (closing, waiting, asking, hosting)
         };
         recovery.repair.extend(closing);
 
@@ -520,6 +606,8 @@ fn close_shells(
         // was hosting a plugin command, the same rule a model's call follows.
         let note: Cow<'static, str> = if waiting {
             Cow::Borrowed(UNANSWERED_APPROVAL_NOTE)
+        } else if asking {
+            Cow::Borrowed(UNANSWERED_QUESTION_NOTE)
         } else if index + 1 == open.len() && hosting {
             running_note(leftover, descendants)
         } else if index + 1 == open.len() {
@@ -661,6 +749,7 @@ fn counter_of(event: &Event) -> u64 {
         | EventPayload::ModelRetry { req_id, .. }
         | EventPayload::ModelDelta { req_id, .. } => req_id.as_str(),
         EventPayload::ApprovalRequested { approval_id, .. } => approval_id.as_str(),
+        EventPayload::QuestionRequested { question_id, .. } => question_id.as_str(),
         EventPayload::ShellStarted { shell_id, .. } => shell_id.as_str(),
         _ => return 0,
     };
@@ -780,6 +869,109 @@ mod tests {
             reasoning_effort: None,
             forked_from: None,
         }
+    }
+
+    fn question_requested(question_id: &str, call_id: &str) -> EventPayload {
+        EventPayload::QuestionRequested {
+            question_id: QuestionId::from(question_id),
+            call_id: CallId::from(call_id),
+            question: "which environment?".to_owned(),
+            title: None,
+            choices: Vec::new(),
+            multiple: false,
+        }
+    }
+
+    #[test]
+    fn a_question_left_open_in_a_finished_turn_is_closed_as_cancelled() {
+        let events: Vec<Event> = [
+            created(),
+            started("turn_1"),
+            user("msg_2"),
+            reply("req_3", "msg_4", &["call_1"]),
+            question_requested("q_5", "call_1"),
+            finished("turn_1", TurnReason::Completed),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(seq, payload)| committed(seq as u64 + 1, payload))
+        .collect();
+
+        let repair = recovery(&events).repair;
+
+        assert_eq!(
+            repair,
+            [EventPayload::QuestionResolved {
+                question_id: QuestionId::from("q_5"),
+                outcome: QuestionOutcome::Cancelled,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_pending_question_closes_its_call_with_the_unanswered_note() {
+        let events: Vec<Event> = [
+            created(),
+            started("turn_1"),
+            user("msg_2"),
+            reply("req_3", "msg_4", &["call_1"]),
+            tool_started("call_1"),
+            question_requested("q_5", "call_1"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(seq, payload)| committed(seq as u64 + 1, payload))
+        .collect();
+
+        let repair = recovery(&events).repair;
+
+        assert_eq!(
+            repair[0],
+            EventPayload::QuestionResolved {
+                question_id: QuestionId::from("q_5"),
+                outcome: QuestionOutcome::Cancelled,
+            }
+        );
+        let EventPayload::ToolFinished {
+            output_inline,
+            interrupted,
+            ..
+        } = &repair[1]
+        else {
+            panic!("the call is closed after its question: {repair:?}");
+        };
+        assert_eq!(output_inline, UNANSWERED_QUESTION_NOTE);
+        assert!(*interrupted);
+    }
+
+    #[test]
+    fn an_answered_question_is_not_closed_again_on_recovery() {
+        let events: Vec<Event> = [
+            created(),
+            started("turn_1"),
+            user("msg_2"),
+            reply("req_3", "msg_4", &["call_1"]),
+            tool_started("call_1"),
+            question_requested("q_5", "call_1"),
+            EventPayload::QuestionResolved {
+                question_id: QuestionId::from("q_5"),
+                outcome: QuestionOutcome::Answered,
+            },
+            finished("turn_1", TurnReason::Completed),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(seq, payload)| committed(seq as u64 + 1, payload))
+        .collect();
+
+        let repair = recovery(&events).repair;
+
+        assert!(
+            !repair
+                .iter()
+                .any(|payload| matches!(payload, EventPayload::QuestionResolved { .. })),
+            "{repair:?}"
+        );
     }
 
     #[test]

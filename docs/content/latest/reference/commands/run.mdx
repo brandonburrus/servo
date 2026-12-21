@@ -74,6 +74,10 @@ narrow grant when one exists, and never unsandboxed. The log records
 refused inside a `bash` tool call. See
 [Sandboxing](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command).
 
+A headless run has no owner, so it never asks a model question: the core
+`ask-user` command and any command requiring an owner are absent from its prompt,
+shims, and dispatcher catalog. `--approve always` never answers a question.
+
 ## Worktrees
 
 `--worktree` builds the session in a new git worktree at

@@ -42,7 +42,7 @@ impl SlashCommand for WorktreeCommand {
     }
 
     fn usage(&self) -> &str {
-        "[new [name] | ls | rm [name]]"
+        "[command]"
     }
 
     fn details(&self) -> &str {
@@ -72,8 +72,8 @@ impl SlashCommand for WorktreeCommand {
             "rm" | "remove" | "delete" => self.remove(services, &session, rest).await,
             _ => {
                 services.print(&format!(
-                    "`/worktree {args}` is not something it does; it takes `{}`",
-                    self.usage()
+                    "`/worktree {args}` is not something it does; it takes \
+                     `[new [name] | ls | rm [name]]`"
                 ));
                 Ok(())
             }

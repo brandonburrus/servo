@@ -300,6 +300,7 @@ async fn render_prompt_from(
         &sources.cwd.to_string_lossy(),
         setup.budgets.system_prompt_warn_limit,
         &plugins,
+        true,
     );
     let redaction = plugins.redaction().with_seeds(setup.sensitive_values);
     let prompt = redaction.redact_prompt(&prompt);
@@ -452,11 +453,16 @@ fn theme_of(sources: &Sources) -> Theme {
 /// The plugin set is an argument rather than something this reads itself, so
 /// `inspect` — which never builds a `Prepared` — renders the same prompt a
 /// session would, from the same contributions.
-fn render_for(cwd: &str, system_prompt_warn_limit: u64, plugins: &PluginSet) -> Prompt {
+fn render_for(
+    cwd: &str,
+    system_prompt_warn_limit: u64,
+    plugins: &PluginSet,
+    owner: bool,
+) -> Prompt {
     render(
         &env_for(cwd),
         plugins.contributions(),
-        &plugins.index(),
+        &plugins.index_for(owner),
         system_prompt_warn_limit,
     )
 }
@@ -472,11 +478,12 @@ impl Prepared {
     ///
     /// A resumed session keeps the directory it was started in, so the prompt it
     /// gets back describes that directory and not wherever the resume was typed.
-    pub(crate) fn prompt_for(&self, cwd: &str) -> Prompt {
+    pub(crate) fn prompt_for(&self, cwd: &str, owner: bool) -> Prompt {
         render_for(
             cwd,
             self.config.budgets.system_prompt_warn_limit,
             &self.plugins,
+            owner,
         )
     }
 
@@ -492,7 +499,7 @@ impl Prepared {
         // an invitation to a failure the child cannot see coming.
         let index: Vec<IndexEntry> = self
             .plugins
-            .index()
+            .index_for(false)
             .into_iter()
             .filter(|entry| hosted.contains(&entry.name))
             .collect();
@@ -647,10 +654,11 @@ impl Prepared {
 
     /// Every command name this plugin set offers the model: contributed commands
     /// and plugin-registered external executables, in registration order.
-    pub(crate) fn command_names(&self) -> Vec<String> {
+    pub(crate) fn command_names(&self, owner: bool) -> Vec<String> {
         self.plugins
             .commands()
             .iter()
+            .filter(|registered| owner || !registered.requires_owner())
             .map(|registered| registered.spec().name.clone())
             .chain(
                 self.plugins
@@ -667,9 +675,15 @@ impl Prepared {
         &self,
         executor: std::sync::Arc<dyn servo_agent_sdk::Executor>,
         guard_dir: Option<&Path>,
+        owner: bool,
     ) -> Vec<servo_agent_sdk::RegisteredCommand> {
-        let mut commands: Vec<servo_agent_sdk::RegisteredCommand> =
-            self.plugins.commands().to_vec();
+        let mut commands: Vec<servo_agent_sdk::RegisteredCommand> = self
+            .plugins
+            .commands()
+            .iter()
+            .filter(|registered| owner || !registered.requires_owner())
+            .cloned()
+            .collect();
         for registered in self.plugins.external_commands() {
             let spec = registered.command.spec.clone();
             let command = servo_agent_core::ExternalCommand::new(
@@ -1507,8 +1521,8 @@ mod tests {
 
     /// The same `Prepared`, with a plugin that hosts two commands.
     ///
-    /// The build's own plugins register no model-facing command, and a prompt with
-    /// an empty index cannot show what a child's filter left out.
+    /// A prompt with only core's owner-only command has no child-visible command,
+    /// so the filter has nothing to keep or drop without this plugin.
     fn with_commands(mut prepared: Prepared) -> Prepared {
         let mut builtins = plugins::builtins();
         builtins.push(Arc::new(Hosts));
@@ -1685,8 +1699,8 @@ mod tests {
     #[test]
     fn a_prompt_describes_the_directory_it_is_rendered_for() {
         let (_dir, prepared) = configured(&[]);
-        let here = prepared.prompt_for("/work/here");
-        let there = prepared.prompt_for("/work/there");
+        let here = prepared.prompt_for("/work/here", true);
+        let there = prepared.prompt_for("/work/there", true);
         assert!(here.text().contains("/work/here"), "{}", here.text());
         assert!(
             !here.text().contains("/work/there") && !there.text().contains("/work/here"),
@@ -1702,7 +1716,7 @@ mod tests {
     fn a_childs_prompt_lists_only_the_commands_it_was_given() {
         let (_dir, prepared) = configured(&[]);
         let prepared = with_commands(prepared);
-        let index = prepared.plugins.index();
+        let index = prepared.plugins.index_for(false);
         let (given, withheld) = (&index[0].name, &index[1].name);
 
         let narrowed = prepared.child_prompt("/work", std::slice::from_ref(given), None);
@@ -1715,6 +1729,13 @@ mod tests {
             !narrowed.text().contains(&format!("- {withheld}:")),
             "a command the child was not given is still advertised: {}",
             narrowed.text()
+        );
+        assert!(
+            !prepared
+                .child_prompt("/work", &["ask-user".to_owned()], None)
+                .text()
+                .contains("- ask-user:"),
+            "an owner-only command is advertised to a child"
         );
 
         let nothing = prepared.child_prompt("/work", &[], None);
@@ -1873,7 +1894,8 @@ mod tests {
             ".servo.json",
             r#"{"budgets": {"system_prompt_warn_limit": 4}}"#,
         )]);
-        let warning = budget_warning(&prepared.prompt_for("/work")).expect("the prompt is over 4");
+        let warning =
+            budget_warning(&prepared.prompt_for("/work", true)).expect("the prompt is over 4");
         assert!(
             warning.contains("over budgets.system_prompt_warn_limit of 4"),
             "{warning}"
@@ -1884,7 +1906,7 @@ mod tests {
             r#"{"budgets": {"system_prompt_warn_limit": 100000}}"#,
         )]);
         assert_eq!(
-            budget_warning(&prepared.prompt_for("/work")),
+            budget_warning(&prepared.prompt_for("/work", true)),
             None,
             "a prompt that fits its budget warned anyway"
         );
@@ -1899,7 +1921,7 @@ mod tests {
             r#"{"budgets": {"system_prompt_warn_limit": 100000}}"#,
         )]);
         let long = format!("/work/{}", "checkout-name/".repeat(20));
-        let prompt = prepared.prompt_for(&long);
+        let prompt = prepared.prompt_for(&long, true);
         assert!(prompt.text().contains("- cwd: …"), "{}", prompt.text());
         assert_eq!(
             budget_warning(&prompt),
@@ -2176,5 +2198,55 @@ mod tests {
         assert_eq!(code, "sandbox.audit");
         assert!(!message.contains("sk-prompt-secret"), "{message}");
         assert!(message.contains("[redacted]"), "{message}");
+    }
+
+    #[test]
+    fn ask_user_is_visible_only_when_the_surface_can_ask_the_owner() {
+        let (_dir, prepared) = configured(&[]);
+        let executor: Arc<dyn servo_agent_sdk::Executor> =
+            Arc::new(servo_agent_core::LocalExecutor::new());
+
+        assert!(
+            prepared
+                .command_names(true)
+                .iter()
+                .any(|name| name == "ask-user")
+        );
+        assert!(
+            !prepared
+                .command_names(false)
+                .iter()
+                .any(|name| name == "ask-user")
+        );
+        let owned = prepared.prompt_for("/work", true);
+        assert!(owned.text().contains("ask-user"), "{}", owned.text());
+        let headless = prepared.prompt_for("/work", false);
+        assert!(!headless.text().contains("ask-user"), "{}", headless.text());
+
+        let hosted = prepared.hosted_commands(Arc::clone(&executor), None, true);
+        let ask_user = hosted
+            .iter()
+            .find(|registered| registered.spec().name == "ask-user")
+            .expect("an owner-capable surface hosts ask-user");
+        assert!(ask_user.requires_owner());
+        let unowned = prepared.hosted_commands(Arc::clone(&executor), None, false);
+        assert!(
+            !unowned
+                .iter()
+                .any(|registered| registered.spec().name == "ask-user"),
+            "a headless surface never hosts ask-user"
+        );
+        let child = prepared.child_prompt(
+            "/work",
+            &unowned
+                .iter()
+                .map(|registered| registered.spec().name.clone())
+                .collect::<Vec<_>>(),
+            None,
+        );
+        assert!(
+            !child.text().contains("ask-user"),
+            "a child session never lists ask-user"
+        );
     }
 }

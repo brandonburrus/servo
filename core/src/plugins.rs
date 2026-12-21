@@ -515,10 +515,20 @@ impl PluginSet {
     /// same priority are a common case and the order still has to be stable.
     #[must_use]
     pub fn index(&self) -> Vec<IndexEntry> {
+        self.index_for(true)
+    }
+
+    /// The command index a surface with the given owner capability may see.
+    ///
+    /// An owner-only command is absent when no person is attached to answer its
+    /// questions: a surface without an owner can neither run it nor wait on it.
+    #[must_use]
+    pub fn index_for(&self, owner: bool) -> Vec<IndexEntry> {
         let mut entries: Vec<(i32, IndexEntry)> = self
             .contributions
             .commands()
             .iter()
+            .filter(|registered| owner || !registered.requires_owner())
             .map(|registered| {
                 let spec = registered.spec();
                 let summary = spec.one_line_summary();
@@ -1817,6 +1827,7 @@ impl Plugin for CorePlugin {
         registry.provider(std::sync::Arc::new(crate::provider::ChatCompletionsFactory));
         registry.context_policy(std::sync::Arc::new(servo_agent_sdk::IdentityContextPolicy));
         registry.prompt(base());
+        registry.command(std::sync::Arc::new(crate::ask_user::AskUser));
         Ok(())
     }
 }

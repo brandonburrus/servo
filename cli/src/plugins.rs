@@ -781,7 +781,7 @@ mod tests {
         assert!(core.required);
         assert_eq!(core.state(), "on (required)");
         assert_eq!(core.prompts, [("base".to_owned(), 0)]);
-        assert!(core.commands.is_empty(), "core installs no command");
+        assert_eq!(core.commands, ["ask-user"]);
 
         let headless = row(&rows, "headless");
         assert!(
@@ -895,7 +895,7 @@ mod tests {
         assert_eq!(value["id"], "core");
         assert_eq!(value["enabled"], true);
         assert_eq!(value["required"], true);
-        assert_eq!(value["commands"], serde_json::json!([]));
+        assert_eq!(value["commands"], serde_json::json!(["ask-user"]));
         assert_eq!(
             value["prompts"],
             serde_json::json!([{ "id": "base", "order": 0 }])

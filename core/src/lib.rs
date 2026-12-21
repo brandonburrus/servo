@@ -13,6 +13,7 @@
 mod actor;
 pub mod admin;
 mod aside;
+mod ask_user;
 mod attachment;
 mod child;
 mod clock;

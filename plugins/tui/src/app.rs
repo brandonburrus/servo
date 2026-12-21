@@ -11,12 +11,14 @@ use crossterm::event::{
 use servo_agent_sdk::without_escapes;
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, CallId, ContentPart, Escalation, Event, EventPayload,
-    NetworkGrant, ReapOutcome, StartupQuestion, ToolCallDelta, TurnId, TurnReason, Usage,
+    NetworkGrant, QuestionId, QuestionReply, ReapOutcome, StartupQuestion, ToolCallDelta, TurnId,
+    TurnReason, Usage,
 };
 use servo_agent_sdk::{
     CommandLevel, Delivery, StreamItem, SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
 };
 use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -229,6 +231,12 @@ pub(crate) struct Tool {
     /// what the person asked for, and it is never folded into a summary of the
     /// model's work.
     pub(crate) person: bool,
+    /// How many owner questions this call asked.
+    ///
+    /// Counted from the `question.requested` events that name the call, so a
+    /// call that asks more than once counts each one and the summary can keep
+    /// questions apart from ordinary commands.
+    pub(crate) questions: usize,
 }
 
 /// How a command ended.
@@ -512,8 +520,10 @@ pub(crate) struct Summary {
     /// How long the model thought.
     pub(crate) thought: Option<Duration>,
     /// How many commands finished cleanly, not counting the ones that loaded a
-    /// skill.
+    /// skill or asked the owner a question.
     pub(crate) commands: usize,
+    /// How many questions the model asked the owner through finished calls.
+    pub(crate) questions: usize,
     /// How many skills were loaded, by the person or by the model.
     pub(crate) skills: usize,
 }
@@ -521,7 +531,7 @@ pub(crate) struct Summary {
 impl Summary {
     /// Whether there is anything to say.
     fn says_something(&self) -> bool {
-        self.thought.is_some() || self.commands > 0 || self.skills > 0
+        self.thought.is_some() || self.commands > 0 || self.questions > 0 || self.skills > 0
     }
 }
 
@@ -557,10 +567,15 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                 thought: Some(wait),
                 ..
             } if *wait >= crate::view::THOUGHT_FLOOR => thought += *wait,
-            Block::Tool(tool) if tool.state == ToolState::Ok => match tool.skill_load() {
-                Some(_) => summary.skills += 1,
-                None => summary.commands += 1,
-            },
+            Block::Tool(tool) if tool.state == ToolState::Ok => {
+                if tool.skill_load().is_some() {
+                    summary.skills += 1;
+                } else if tool.questions > 0 {
+                    summary.questions += tool.questions;
+                } else {
+                    summary.commands += 1;
+                }
+            }
             Block::Skill { .. } => summary.skills += 1,
             _ => {}
         }
@@ -683,6 +698,8 @@ pub(crate) enum Action {
     Quit,
     /// Answer the approval request on screen.
     Resolve(ApprovalId, ApprovalDecision),
+    /// Answer or decline the owner question on screen.
+    ResolveQuestion(QuestionId, QuestionReply),
 }
 
 /// The refusals an approval box names, at most.
@@ -822,6 +839,61 @@ impl Approval {
             shown: std::cell::Cell::new(1),
         }
     }
+}
+
+/// One owner question waiting for an answer.
+pub(crate) struct Question {
+    pub(crate) id: QuestionId,
+    pub(crate) text: String,
+    pub(crate) title: Option<String>,
+    pub(crate) choices: Vec<String>,
+    pub(crate) multiple: bool,
+    pub(crate) answer: Input,
+    pub(crate) context: Input,
+    /// Whether a choice question's optional context field has the keyboard.
+    pub(crate) context_focused: bool,
+    pub(crate) pick: usize,
+    pub(crate) selected: Vec<bool>,
+    /// Whether the person just tried to submit without an answer.
+    pub(crate) blank: bool,
+}
+
+impl Question {
+    pub(crate) fn new(
+        id: QuestionId,
+        text: String,
+        title: Option<String>,
+        choices: Vec<String>,
+        multiple: bool,
+    ) -> Self {
+        let selected = vec![false; choices.len()];
+        Self {
+            id,
+            text,
+            title,
+            choices,
+            multiple,
+            answer: Input::default(),
+            context: Input::default(),
+            context_focused: false,
+            pick: 0,
+            selected,
+            blank: false,
+        }
+    }
+
+    pub(crate) fn is_choice(&self) -> bool {
+        !self.choices.is_empty()
+    }
+}
+
+/// A live question that is waiting for the one on screen to close.
+struct WaitingQuestion {
+    id: QuestionId,
+    text: String,
+    title: Option<String>,
+    choices: Vec<String>,
+    multiple: bool,
 }
 
 /// A surface's state for one session.
@@ -973,6 +1045,13 @@ pub(crate) struct App {
     pub(crate) startup: Option<StartupQuestion>,
     /// The approval request on screen, if one is waiting.
     pub(crate) approval: Option<Approval>,
+    /// The owner question on screen, if one is waiting for an answer.
+    pub(crate) question: Option<Question>,
+    /// Owner questions that arrived behind the one on screen, oldest first.
+    questions: VecDeque<WaitingQuestion>,
+    /// Whether a resumed log is being replayed, which must not reopen a question
+    /// the live session already resolved or cancelled.
+    replaying: bool,
     /// Which startup choice the reader is on.
     pub(crate) startup_pick: usize,
     /// Where the warnings the session opened with sit in the transcript.
@@ -1078,6 +1157,9 @@ impl App {
             aside: None,
             startup: None,
             approval: None,
+            question: None,
+            questions: VecDeque::new(),
+            replaying: false,
             startup_pick: 0,
             startup_warnings: 0..0,
             turn: None,
@@ -1518,9 +1600,12 @@ impl App {
         items: impl IntoIterator<Item = StreamItem>,
         warnings: &[String],
     ) {
+        let replaying = self.replaying;
+        self.replaying = true;
         for item in items {
             self.apply(item);
         }
+        self.replaying = replaying;
         let first = self.blocks.len();
         for warning in warnings {
             self.push_block(Block::Note {
@@ -1882,6 +1967,7 @@ impl App {
                     phase: 0,
                     started: Some(Instant::now()),
                     person,
+                    questions: 0,
                 };
                 match self.started_call(&tool.call_id) {
                     Some(at) => {
@@ -2093,6 +2179,7 @@ impl App {
                 stopped_by,
             } => {
                 self.approval = None;
+                self.clear_questions();
                 // What the turn did not read, the session runs next as turns of
                 // their own, ahead of what was queued behind it. The dock says the
                 // same: those lines are queued now, in the order they were typed.
@@ -2154,12 +2241,107 @@ impl App {
                 self.approval = Some(Approval::new(approval_id, &detail, command.as_deref()));
                 true
             }
-            EventPayload::ApprovalResolved { approval_id, .. } => self
-                .approval
-                .take_if(|approval| approval.id == approval_id)
-                .is_some(),
+            EventPayload::ApprovalResolved { approval_id, .. } => {
+                let resolved = self
+                    .approval
+                    .take_if(|approval| approval.id == approval_id)
+                    .is_some();
+                if resolved {
+                    self.show_next_question();
+                }
+                resolved
+            }
+            EventPayload::QuestionRequested {
+                question_id,
+                call_id,
+                question,
+                title,
+                choices,
+                multiple,
+            } => {
+                let counted = self.count_question(&call_id);
+                if self.replaying {
+                    return counted;
+                }
+                if self.question.is_none() && self.approval.is_none() {
+                    self.question = Some(Question::new(
+                        question_id,
+                        question,
+                        title,
+                        choices,
+                        multiple,
+                    ));
+                } else {
+                    self.questions.push_back(WaitingQuestion {
+                        id: question_id,
+                        text: question,
+                        title,
+                        choices,
+                        multiple,
+                    });
+                }
+                true
+            }
+            EventPayload::QuestionResolved { question_id, .. } => {
+                if self.replaying {
+                    return false;
+                }
+                let mut changed = false;
+                if self
+                    .question
+                    .as_ref()
+                    .is_some_and(|question| question.id == question_id)
+                {
+                    self.question = None;
+                    changed = true;
+                }
+                let queued = self.questions.len();
+                self.questions.retain(|question| question.id != question_id);
+                changed |= self.questions.len() != queued;
+                if changed {
+                    self.show_next_question();
+                }
+                changed
+            }
             _ => false,
         }
+    }
+
+    /// Count one question against the call running it, when that call has a row.
+    fn count_question(&mut self, call_id: &CallId) -> bool {
+        let Some(at) = self.tool(call_id) else {
+            return false;
+        };
+        let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
+            return false;
+        };
+        tool.questions += 1;
+        let from = group_start_at(&self.blocks, self.transcript, at);
+        self.mark(from);
+        true
+    }
+
+    /// Put the next queued owner question on screen once nothing more urgent is
+    /// there, keeping its draft (if one was already started) untouched.
+    fn show_next_question(&mut self) {
+        if self.question.is_some() || self.approval.is_some() {
+            return;
+        }
+        if let Some(next) = self.questions.pop_front() {
+            self.question = Some(Question::new(
+                next.id,
+                next.text,
+                next.title,
+                next.choices,
+                next.multiple,
+            ));
+        }
+    }
+
+    /// Drop every open and queued question, including the draft being typed.
+    fn clear_questions(&mut self) {
+        self.question = None;
+        self.questions.clear();
     }
 
     /// The thought being written, started if the model has begun a reply.
@@ -2300,6 +2482,7 @@ impl App {
                     phase: 0,
                     started: None,
                     person: false,
+                    questions: 0,
                 }));
                 self.mark(self.blocks.len());
                 true
@@ -2537,10 +2720,23 @@ impl App {
     ///
     /// While the approval box is up it takes the field's place and its keys, and a
     /// paste is not an answer to it: it is dropped as the typing it stands for is,
-    /// rather than landing in a field nobody can see. A floated answer is modal in
-    /// the same way, and a paste is no more a key it answers to than a letter is.
+    /// rather than landing in a field nobody can see. An owner question takes the
+    /// paste as its answer's draft; a floated answer alone is modal in the same way
+    /// as approval, and a paste is no more a key it answers to than a letter is.
     pub(crate) fn paste(&mut self, text: &str) {
-        if self.approval.is_none() && self.aside.is_none() {
+        if self.approval.is_some() {
+            return;
+        }
+        if let Some(question) = &mut self.question {
+            if question.is_choice() {
+                if question.context_focused {
+                    question.context.paste(text);
+                }
+            } else {
+                question.answer.paste(text);
+                question.blank = false;
+            }
+        } else if self.aside.is_none() {
             self.input.paste(text);
         }
     }
@@ -2846,6 +3042,7 @@ impl App {
         self.mark(from);
         // A request nobody will answer, its resolution never having reached us.
         self.approval = None;
+        self.clear_questions();
         // A turn nothing is going to start is not owed any more, and keeping it
         // would leave the dock above the field promising turns the session has
         // given up on.
@@ -2909,15 +3106,9 @@ impl App {
         }
         // A handle of its own, so the map can be read while the app is changed.
         let keymap = Arc::clone(&self.keymap);
-        // The box is modal, so it answers before anything else does: what it does
-        // not take is dropped rather than passed to the field behind it, and Ctrl+C
-        // does not reach the turn it is floating over.
-        if let Some(open) = &mut self.aside {
-            if open.key(&keymap, &key) {
-                self.aside = None;
-            }
-            return Action::None;
-        }
+        // Approval takes precedence over a question, and a question over a floated
+        // answer: whichever modal is on top is the one that answers, and what it
+        // does not take is dropped rather than passed to the view behind it.
         if self.approval.is_some() {
             if let Some(action) = keymap.approval(&key) {
                 return self.answer(action);
@@ -2930,7 +3121,234 @@ impl App {
                 _ => Action::None,
             };
         }
+        if self.question.is_some() {
+            return self.question_key(&keymap, &key);
+        }
+        if let Some(open) = &mut self.aside {
+            if open.key(&keymap, &key) {
+                self.aside = None;
+            }
+            return Action::None;
+        }
         self.route(&keymap, &key)
+    }
+
+    /// A key while an owner question is on screen. The answer is its own field,
+    /// so none of the prompt's commands, mentions, or history are reached from it.
+    fn question_key(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
+        let choice = self.question.as_ref().is_some_and(Question::is_choice);
+        let context = self
+            .question
+            .as_ref()
+            .is_some_and(|question| question.is_choice() && question.context_focused);
+        if choice
+            && matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            if let Some(question) = &mut self.question {
+                question.context_focused = !question.context_focused;
+            }
+            return Action::None;
+        }
+        if choice
+            && !context
+            && key.modifiers.is_empty()
+            && let KeyCode::Char(pick @ ('j' | 'k')) = key.code
+        {
+            self.move_question_pick(pick == 'j');
+            return Action::None;
+        }
+        let editing = !choice || context;
+        match keymap.question(key) {
+            Some(KeyAction::QuestionNewline | KeyAction::Newline) => {
+                if editing {
+                    self.edit_question(|answer| answer.insert("\n"));
+                }
+                Action::None
+            }
+            Some(KeyAction::QuestionSubmit | KeyAction::SubmitAlternate) => self.submit_question(),
+            Some(KeyAction::QuestionDecline | KeyAction::Cancel) => self.decline_question(),
+            Some(KeyAction::Interrupt) => {
+                if self.status.busy() {
+                    self.status = Status::Stopping;
+                    Action::Interrupt
+                } else {
+                    Action::None
+                }
+            }
+            Some(KeyAction::CursorUp) => {
+                if choice && !context {
+                    self.move_question_pick(false);
+                } else if editing {
+                    self.edit_question(|answer| {
+                        answer.up_line();
+                    });
+                }
+                Action::None
+            }
+            Some(KeyAction::CursorDown) => {
+                if choice && !context {
+                    self.move_question_pick(true);
+                } else if editing {
+                    self.edit_question(|answer| {
+                        answer.down_line();
+                    });
+                }
+                Action::None
+            }
+            Some(KeyAction::CursorLeft) if editing => {
+                self.edit_question(|answer| {
+                    answer.left();
+                });
+                Action::None
+            }
+            Some(KeyAction::CursorRight) if editing => {
+                self.edit_question(|answer| {
+                    answer.right();
+                });
+                Action::None
+            }
+            Some(KeyAction::LineStart) if editing => {
+                self.edit_question(|answer| {
+                    answer.line_start();
+                });
+                Action::None
+            }
+            Some(KeyAction::LineEnd) if editing => {
+                self.edit_question(|answer| {
+                    answer.line_end();
+                });
+                Action::None
+            }
+            Some(KeyAction::DeleteBackward) if editing => {
+                self.edit_question(|answer| {
+                    answer.backspace();
+                });
+                Action::None
+            }
+            Some(KeyAction::DeleteForward) if editing => {
+                self.edit_question(|answer| {
+                    answer.delete();
+                });
+                Action::None
+            }
+            Some(KeyAction::DeleteWord) if editing => {
+                self.edit_question(|answer| {
+                    answer.delete_word();
+                });
+                Action::None
+            }
+            Some(_) => Action::None,
+            None => match key.code {
+                KeyCode::Char(' ') if choice && !context => {
+                    self.toggle_question_choice();
+                    Action::None
+                }
+                KeyCode::Char(ch) if editing && !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    let text = ch.to_string();
+                    self.edit_question(|answer| answer.insert(&text));
+                    Action::None
+                }
+                _ => Action::None,
+            },
+        }
+    }
+
+    fn move_question_pick(&mut self, down: bool) {
+        let Some(question) = &mut self.question else {
+            return;
+        };
+        let count = question.choices.len();
+        if count == 0 {
+            return;
+        }
+        question.pick = if down {
+            (question.pick + 1) % count
+        } else {
+            (question.pick + count - 1) % count
+        };
+    }
+
+    fn toggle_question_choice(&mut self) {
+        let Some(question) = &mut self.question else {
+            return;
+        };
+        if !question.multiple {
+            return;
+        }
+        if let Some(selected) = question.selected.get_mut(question.pick) {
+            *selected = !*selected;
+            question.blank = false;
+        }
+    }
+
+    fn edit_question(&mut self, edit: impl FnOnce(&mut Input)) {
+        let Some(question) = &mut self.question else {
+            return;
+        };
+        if question.is_choice() {
+            if question.context_focused {
+                edit(&mut question.context);
+            }
+        } else {
+            edit(&mut question.answer);
+            question.blank = false;
+        }
+    }
+
+    fn submit_question(&mut self) -> Action {
+        let Some(question) = &self.question else {
+            return Action::None;
+        };
+        if !question.is_choice() {
+            if question.answer.text().trim().is_empty() {
+                if let Some(question) = &mut self.question {
+                    question.blank = true;
+                }
+                return Action::None;
+            }
+            let answer = question.answer.draft().text;
+            return self.resolve_question(QuestionReply::Answered(answer));
+        }
+        let choices: Vec<String> = if question.multiple {
+            let selected: Vec<String> = question
+                .choices
+                .iter()
+                .zip(&question.selected)
+                .filter(|(_, picked)| **picked)
+                .map(|(choice, _)| choice.clone())
+                .collect();
+            if selected.is_empty() {
+                if let Some(question) = &mut self.question {
+                    question.blank = true;
+                }
+                return Action::None;
+            }
+            selected
+        } else {
+            let Some(choice) = question.choices.get(question.pick) else {
+                return Action::None;
+            };
+            vec![choice.clone()]
+        };
+        let draft = question.context.draft().text;
+        let context = (!draft.trim().is_empty()).then_some(draft);
+        self.resolve_question(QuestionReply::AnsweredChoices { choices, context })
+    }
+
+    fn decline_question(&mut self) -> Action {
+        self.resolve_question(QuestionReply::Declined)
+    }
+
+    /// Resolve the question on screen locally and bring the next one forward.
+    fn resolve_question(&mut self, reply: QuestionReply) -> Action {
+        let Some(question) = self.question.take() else {
+            return Action::None;
+        };
+        self.show_next_question();
+        Action::ResolveQuestion(question.id, reply)
     }
 
     /// The keys of the approval box, which takes the place of the field.
@@ -2959,6 +3377,7 @@ impl App {
         };
         let id = approval.id.clone();
         self.approval = None;
+        self.show_next_question();
         Action::Resolve(id, decision)
     }
 
@@ -3184,7 +3603,10 @@ impl App {
             | KeyAction::AsidePageUp
             | KeyAction::AsidePageDown
             | KeyAction::AsideTop
-            | KeyAction::AsideBottom => {}
+            | KeyAction::AsideBottom
+            | KeyAction::QuestionSubmit
+            | KeyAction::QuestionNewline
+            | KeyAction::QuestionDecline => {}
         }
         Action::None
     }
@@ -7829,6 +8251,7 @@ last line\n",
             phase: 0,
             started: None,
             person: false,
+            questions: 0,
         };
         let mut app = app();
         app.blocks = vec![
@@ -7935,6 +8358,7 @@ last line\n",
             phase: 0,
             started: None,
             person: false,
+            questions: 0,
         };
         let mut app = app();
         app.blocks = vec![Block::Tool(tool("old")), Block::Tool(tool("new"))];
@@ -7977,6 +8401,7 @@ last line\n",
             phase: 0,
             started: None,
             person: false,
+            questions: 0,
         };
         let finish = || {
             event(EventPayload::TurnFinished {
@@ -8052,6 +8477,7 @@ last line\n",
             phase: 0,
             started: None,
             person: false,
+            questions: 0,
         };
         let mut app = app();
         app.blocks = vec![
@@ -8376,6 +8802,7 @@ last line\n",
             Some(Summary {
                 thought: Some(Duration::from_millis(6_576)),
                 commands: 5,
+                questions: 0,
                 skills: 0,
             })
         );
@@ -8387,6 +8814,66 @@ last line\n",
                 ..
             }) if *thought == Duration::from_millis(576)
         ));
+    }
+
+    #[test]
+    fn questions_are_counted_apart_from_the_commands_that_asked_them() {
+        let mut app = condensed();
+        app.apply(turn_started("t1"));
+        app.apply(reply_event(Some("weigh it"), "", Some(6_600)));
+        for index in 0..6 {
+            let id = format!("c{index}");
+            app.apply(started(&id));
+            app.apply(finished(&id, Some(0), "ok\n"));
+        }
+        app.apply(started("call_q"));
+        app.apply(owner_question("q1", "First?"));
+        app.apply(question_resolved(
+            "q1",
+            servo_agent_sdk::QuestionOutcome::Answered,
+        ));
+        app.apply(owner_question("q2", "Second?"));
+        app.apply(question_resolved(
+            "q2",
+            servo_agent_sdk::QuestionOutcome::Answered,
+        ));
+        app.apply(finished("call_q", Some(0), "both answers\n"));
+        app.apply(turn_finished("t1"));
+        let unit = *units(&app.blocks, app.transcript).last().expect("a unit");
+        assert_eq!(
+            group_summary_stats(&app.blocks, app.status.busy(), app.turn_start, unit),
+            Some(Summary {
+                thought: Some(Duration::from_millis(6_600)),
+                commands: 6,
+                questions: 2,
+                skills: 0,
+            }),
+            "questions have their own count and the asking call is not a command"
+        );
+    }
+
+    #[test]
+    fn replay_keeps_the_questions_a_settled_call_asked() {
+        let mut app = app();
+        app.replay(
+            [
+                started("call_q"),
+                owner_question("q1", "Which target?"),
+                question_resolved("q1", servo_agent_sdk::QuestionOutcome::Answered),
+                finished("call_q", Some(0), "Staging\n"),
+            ],
+            &[],
+        );
+        assert!(app.question.is_none());
+        assert_eq!(
+            summary_stats(&app.blocks),
+            Some(Summary {
+                thought: None,
+                commands: 0,
+                questions: 1,
+                skills: 0,
+            })
+        );
     }
 
     #[test]
@@ -8911,5 +9398,453 @@ last line\n",
                 "{event:?} does not reach the field"
             );
         }
+    }
+
+    fn owner_question(id: &str, text: &str) -> StreamItem {
+        owner_question_with(id, text, None, &[], false)
+    }
+
+    fn owner_question_with(
+        id: &str,
+        text: &str,
+        title: Option<&str>,
+        choices: &[&str],
+        multiple: bool,
+    ) -> StreamItem {
+        event(EventPayload::QuestionRequested {
+            question_id: QuestionId::from(id.to_owned()),
+            call_id: "call_q".into(),
+            question: text.to_owned(),
+            title: title.map(str::to_owned),
+            choices: choices.iter().map(|choice| (*choice).to_owned()).collect(),
+            multiple,
+        })
+    }
+
+    fn question_resolved(id: &str, outcome: servo_agent_sdk::QuestionOutcome) -> StreamItem {
+        event(EventPayload::QuestionResolved {
+            question_id: QuestionId::from(id.to_owned()),
+            outcome,
+        })
+    }
+
+    fn question_answer(app: &App) -> &str {
+        app.question.as_ref().expect("a question").answer.text()
+    }
+
+    /// Enter submits, Shift+Enter writes a new line, a remapped prompt newline
+    /// does the same, and the explicit alternate submit still answers.
+    #[test]
+    fn a_question_submits_on_enter_and_takes_newlines_from_shift_enter() {
+        let mut app = keyed(r#"{ "prompt": { "newline": "alt+j" } }"#);
+        app.apply(owner_question_with(
+            "q1",
+            "What should the title be?",
+            Some("Title"),
+            &[],
+            false,
+        ));
+        let open = app.question.as_ref().expect("open");
+        assert_eq!(open.text, "What should the title be?");
+        assert_eq!(open.title.as_deref(), Some("Title"));
+
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::None
+        );
+        assert!(app.question.as_ref().expect("open").blank);
+
+        app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert!(!app.question.as_ref().expect("open").blank);
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT)),
+            Action::None
+        );
+        assert_eq!(question_answer(&app), "a\n");
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::ALT)),
+            Action::None
+        );
+        assert_eq!(question_answer(&app), "a\n\n");
+        app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE));
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(
+            action,
+            Action::ResolveQuestion(id, QuestionReply::Answered(answer))
+                if id == QuestionId::from("q1".to_owned()) && answer == "a\n\nb"
+        ));
+        assert!(app.question.is_none());
+
+        app.apply(owner_question("q2", "Second?"));
+        app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+        assert!(matches!(
+            action,
+            Action::ResolveQuestion(id, QuestionReply::Answered(answer))
+                if id == QuestionId::from("q2".to_owned()) && answer == "x"
+        ));
+        assert!(app.question.is_none());
+    }
+
+    /// A single-select question moves its pointer, ignores editing keys and
+    /// submits exactly the offered choice.
+    #[test]
+    fn a_single_choice_question_submits_the_picked_offered_choice() {
+        let mut app = app();
+        app.apply(owner_question_with(
+            "q1",
+            "Which checks?",
+            None,
+            &["Lint", "Tests"],
+            false,
+        ));
+        app.paste("ignored");
+        app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+        assert_eq!(question_answer(&app), "");
+        assert_eq!(app.question.as_ref().expect("open").pick, 0);
+
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.question.as_ref().expect("open").pick, 1);
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.question.as_ref().expect("open").pick, 0);
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.question.as_ref().expect("open").pick, 1);
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(
+            action,
+            Action::ResolveQuestion(id, QuestionReply::AnsweredChoices { choices, context })
+                if id == QuestionId::from("q1".to_owned())
+                    && choices == ["Tests".to_owned()]
+                    && context.is_none()
+        ));
+        assert!(app.question.is_none());
+    }
+
+    /// A multi-select question needs at least one checked choice and answers
+    /// in choice order regardless of the order they were checked.
+    #[test]
+    fn a_multi_select_question_requires_and_orders_its_selected_choices() {
+        let mut app = app();
+        app.apply(owner_question_with(
+            "q1",
+            "Which checks?",
+            None,
+            &["Lint", "Tests", "Docs"],
+            true,
+        ));
+        assert_eq!(
+            app.question.as_ref().expect("open").selected,
+            [false, false, false]
+        );
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::None
+        );
+        assert!(app.question.as_ref().expect("open").blank);
+
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert!(!app.question.as_ref().expect("open").blank);
+        assert_eq!(
+            app.question.as_ref().expect("open").selected,
+            [false, false, true]
+        );
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert_eq!(
+            app.question.as_ref().expect("open").selected,
+            [true, true, true]
+        );
+        app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert_eq!(
+            app.question.as_ref().expect("open").selected,
+            [true, false, true]
+        );
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(
+            action,
+            Action::ResolveQuestion(id, QuestionReply::AnsweredChoices { choices, context })
+                if id == QuestionId::from("q1".to_owned())
+                    && choices == ["Lint".to_owned(), "Docs".to_owned()]
+                    && context.is_none()
+        ));
+        assert!(app.question.is_none());
+    }
+
+    /// Choice questions move with j and k, and Tab moves focus to an optional
+    /// context field where typing, pasting, and Shift+Enter edit a note that
+    /// travels with the selected choice.
+    #[test]
+    fn a_choice_question_moves_with_j_k_and_submits_optional_context() {
+        let mut app = app();
+        app.apply(owner_question_with(
+            "q1",
+            "Which checks?",
+            None,
+            &["Lint", "Tests"],
+            false,
+        ));
+        app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert_eq!(app.question.as_ref().expect("open").pick, 1);
+        app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+        assert_eq!(app.question.as_ref().expect("open").pick, 0);
+        app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert!(app.question.as_ref().expect("open").context_focused);
+        app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+        assert_eq!(app.question.as_ref().expect("open").pick, 1);
+        assert_eq!(app.question.as_ref().expect("open").context.text(), "jk");
+        app.paste("\r\nnote");
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+        app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(
+            action,
+            Action::ResolveQuestion(id, QuestionReply::AnsweredChoices { choices, context })
+                if id == QuestionId::from("q1".to_owned())
+                    && choices == ["Tests".to_owned()]
+                    && context.as_deref() == Some("jk\nnote\nx")
+        ));
+        assert!(app.question.is_none());
+    }
+
+    /// Moving focus to the context field and typing there never clears the
+    /// missing-selection alert, whitespace-only context is omitted, and BackTab
+    /// returns to the choices.
+    #[test]
+    fn a_multi_select_question_keeps_its_alert_while_editing_context() {
+        let mut app = app();
+        app.apply(owner_question_with(
+            "q1",
+            "Which checks?",
+            None,
+            &["Lint", "Tests"],
+            true,
+        ));
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::None
+        );
+        assert!(app.question.as_ref().expect("open").blank);
+        app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.paste("   ");
+        assert!(app.question.as_ref().expect("open").blank);
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::None
+        );
+        assert!(app.question.as_ref().expect("open").blank);
+        app.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::NONE));
+        assert!(!app.question.as_ref().expect("open").context_focused);
+        app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert!(!app.question.as_ref().expect("open").blank);
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(
+            action,
+            Action::ResolveQuestion(id, QuestionReply::AnsweredChoices { choices, context })
+                if id == QuestionId::from("q1".to_owned())
+                    && choices == ["Lint".to_owned()]
+                    && context.is_none()
+        ));
+    }
+
+    /// A queued question keeps its title, choices, and multiplicity when it
+    /// comes forward.
+    #[test]
+    fn a_queued_choice_question_restores_its_metadata() {
+        let mut app = app();
+        app.apply(owner_question_with(
+            "q1",
+            "First?",
+            Some("First"),
+            &["Yes", "No"],
+            false,
+        ));
+        app.apply(owner_question_with(
+            "q2",
+            "Second?",
+            Some("Second"),
+            &["Lint", "Tests"],
+            true,
+        ));
+        assert!(matches!(
+            app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+            Action::ResolveQuestion(id, QuestionReply::Declined)
+                if id == QuestionId::from("q1".to_owned())
+        ));
+        let second = app.question.as_ref().expect("second");
+        assert_eq!(second.id, QuestionId::from("q2".to_owned()));
+        assert_eq!(second.title.as_deref(), Some("Second"));
+        assert_eq!(second.choices, ["Lint".to_owned(), "Tests".to_owned()]);
+        assert!(second.multiple);
+        assert_eq!(second.pick, 0);
+        assert_eq!(second.selected, [false, false]);
+    }
+
+    /// Whitespace alone is not an answer: the modal stays up and says so until
+    /// editing clears the hint, and the prompt draft is never touched.
+    #[test]
+    fn a_blank_question_submit_is_refused_and_keeps_the_prompt_draft() {
+        let mut app = app();
+        app.input.insert("prompt draft");
+        app.apply(owner_question("q1", "Name?"));
+        for ch in [' ', '\t'] {
+            app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+            Action::None
+        );
+        assert!(app.question.as_ref().expect("open").blank);
+        assert_eq!(app.input.text(), "prompt draft");
+        app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        assert!(!app.question.as_ref().expect("open").blank);
+        assert_eq!(question_answer(&app), " \tx");
+    }
+
+    /// Esc declines the front question and the next queued one takes its place
+    /// with a fresh draft, in arrival order.
+    #[test]
+    fn declining_a_question_advances_the_queue_in_order() {
+        let mut app = app();
+        app.apply(owner_question("q1", "First?"));
+        app.apply(owner_question("q2", "Second?"));
+        app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert!(matches!(
+            app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+            Action::ResolveQuestion(id, QuestionReply::Declined)
+                if id == QuestionId::from("q1".to_owned())
+        ));
+        let second = app.question.as_ref().expect("second");
+        assert_eq!(second.id, QuestionId::from("q2".to_owned()));
+        assert_eq!(second.answer.text(), "");
+    }
+
+    /// A resolution from outside closes the modal it names and promotes what is
+    /// waiting; an unknown id changes nothing.
+    #[test]
+    fn an_external_question_resolution_advances_the_queue() {
+        let mut app = app();
+        app.apply(owner_question("q1", "First?"));
+        app.apply(owner_question("q2", "Second?"));
+        assert!(!app.apply(question_resolved(
+            "other",
+            servo_agent_sdk::QuestionOutcome::Cancelled
+        )));
+        assert_eq!(
+            app.question.as_ref().expect("open").id,
+            QuestionId::from("q1".to_owned())
+        );
+        assert!(app.apply(question_resolved(
+            "q1",
+            servo_agent_sdk::QuestionOutcome::Cancelled
+        )));
+        assert_eq!(
+            app.question.as_ref().expect("next").id,
+            QuestionId::from("q2".to_owned())
+        );
+    }
+
+    /// An approval is more urgent than a pending question: it hides the question
+    /// without losing its draft, takes its own keys, and gives the draft back
+    /// once resolved.
+    #[test]
+    fn an_approval_stands_in_front_of_a_question_and_restores_its_draft() {
+        let mut app = app();
+        app.apply(owner_question("q1", "Name?"));
+        for ch in "draft".chars() {
+            app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        app.apply(asked(narrow()));
+        read(&mut app);
+        assert!(app.approval.is_some());
+        let shown = crate::view::View::from(&app);
+        assert!(shown.question.is_none(), "approval hides the question");
+        assert!(!shown.hide_timers, "approval shows the timers again");
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
+        assert_eq!(question_answer(&app), "draft");
+        let answer = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(answer, Action::Resolve(_, _)));
+        assert!(app.approval.is_none());
+        assert_eq!(question_answer(&app), "draft");
+        let shown = crate::view::View::from(&app);
+        assert!(shown.question.is_some());
+        assert!(shown.hide_timers);
+    }
+
+    /// A startup question also stands in front of an owner question, so neither
+    /// the question nor its timer suppression is shown until startup resolves.
+    #[test]
+    fn a_startup_question_stands_in_front_of_a_question_and_its_timers() {
+        let mut app = app();
+        app.apply(owner_question("q1", "Name?"));
+        app.asking(StartupQuestion::new(
+            "Project `/tmp/x` is not trusted.",
+            "Trust this project?",
+            vec!["Trust".to_owned(), "Decline".to_owned()],
+        ));
+        let shown = crate::view::View::from(&app);
+        assert!(shown.startup.is_some());
+        assert!(shown.question.is_none());
+        assert!(!shown.hide_timers);
+    }
+
+    /// Replaying a log never pops up an old question, while its resolution also
+    /// stays inert rather than changing live state.
+    #[test]
+    fn replaying_never_opens_a_question_modal() {
+        let mut app = app();
+        app.replay(
+            [
+                owner_question("q1", "Old?"),
+                question_resolved("q1", servo_agent_sdk::QuestionOutcome::Cancelled),
+            ],
+            &[],
+        );
+        assert!(app.question.is_none());
+        assert!(app.questions.is_empty());
+    }
+
+    /// Pasting into the question fills its answer and pasted controls are
+    /// sanitized; the cursor and backspace edit the multiline draft.
+    #[test]
+    fn a_question_accepts_sanitized_multiline_paste_and_editing() {
+        let mut app = app();
+        app.apply(owner_question("q1", "Details?"));
+        app.input.insert("prompt");
+        app.paste("line one\r\nline two");
+        let pasted = question_answer(&app).to_owned();
+        assert_eq!(pasted, "line one\nline two");
+        assert!(!pasted.contains('\r'));
+        assert_eq!(app.input.text(), "prompt");
+        app.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(question_answer(&app).len(), pasted.len() - 1);
+    }
+
+    /// Ctrl+C interrupts a running turn without answering or closing the
+    /// question; an idle surface ignores it rather than declining.
+    #[test]
+    fn ctrl_c_interrupts_a_busy_turn_without_answering_the_question() {
+        let mut app = app();
+        app.apply(owner_question("q1", "Still there?"));
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            Action::None
+        );
+        assert!(app.question.is_some());
+        app.status = Status::Working;
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            Action::Interrupt
+        );
+        assert!(app.question.is_some());
     }
 }

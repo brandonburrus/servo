@@ -28,8 +28,8 @@ use ratatui::widgets::Paragraph;
 
 use crate::ansi;
 use crate::app::{
-    App, Attachment, AttachmentKind, Block, NoteKind, Status, Summary, Tool, ToolState, Unit,
-    carried_thought, group_normal_start, group_summary_stats, plain, unit_expandable, units,
+    App, Attachment, AttachmentKind, Block, NoteKind, Question, Status, Summary, Tool, ToolState,
+    Unit, carried_thought, group_normal_start, group_summary_stats, plain, unit_expandable, units,
 };
 use crate::aside::Aside;
 use crate::keymap::{KeyAction, Keymap};
@@ -134,6 +134,11 @@ pub(crate) struct View<'a> {
     pub(crate) startup: Option<&'a StartupQuestion>,
     /// Whether that question is an approval request, where `Esc` denies.
     pub(crate) approving: bool,
+    /// The owner question from the model, while one is waiting for an answer.
+    /// Approval and startup take precedence and hide it without discarding its draft.
+    pub(crate) question: Option<&'a Question>,
+    /// Whether live turn and duration clocks are withheld for the visible question.
+    pub(crate) hide_timers: bool,
     /// Where an approval request is told how many of its choices were drawn.
     pub(crate) shown: Option<&'a std::cell::Cell<usize>>,
     /// Which startup choice the reader is on.
@@ -202,6 +207,11 @@ impl<'a> From<&'a App> for View<'a> {
                 .as_ref()
                 .map_or(app.startup_pick, |approval| approval.pick),
             approving: app.approval.is_some(),
+            question: app
+                .question
+                .as_ref()
+                .filter(|_| app.approval.is_none() && app.startup.is_none()),
+            hide_timers: app.question.is_some() && app.approval.is_none() && app.startup.is_none(),
             shown: app.approval.as_ref().map(|approval| &approval.shown),
             ticks: app.ticks,
             palette: &app.palette,
@@ -319,18 +329,20 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         .set_style(area, view.palette.page_style());
     let worded = send(view).word.is_some();
     let asking = view.startup.is_some();
+    let questioning = !asking && view.question.is_some();
+    let modal = asking || questioning;
     // The completion list takes its rows before the field asks for any: it stands
     // over the transcript, never over the field the reader is typing into.
-    let menu = if asking {
+    let menu = if modal {
         0
     } else {
         view.menu.as_ref().map_or(0, |menu| menu.height() + 1)
     };
     let dock = dock_rows(&view.steering, view.queued) as usize;
-    // A startup question is the only thing to answer, so it may take the room
-    // the transcript would keep: a short terminal still has to show the
-    // question and its choices.
-    let most = match asking {
+    // A startup or owner question is the only thing to answer, so it may take the
+    // room the transcript would keep: a short terminal still has to show the
+    // question and its choices or the answer being typed.
+    let most = match modal {
         true => (area.height as usize).saturating_sub(6 + dock),
         false => (area.height as usize).saturating_sub(chrome(menu, dock)),
     };
@@ -339,6 +351,8 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     // field cannot take it scrolls, so the caret's row is always drawn.
     let rows = if asking {
         startup_rows(view, area.width as usize, most)
+    } else if questioning {
+        question_rows(view, area.width as usize, most)
     } else {
         prompt_rows(view.prompt, area.width as usize, worded, most)
     };
@@ -347,7 +361,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     // keys do, and an idle screen has nothing to show but its own last rows.
     let layout = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Min(if asking { 0 } else { TRANSCRIPT_FLOOR as u16 }),
+        Constraint::Min(if modal { 0 } else { TRANSCRIPT_FLOOR as u16 }),
         Constraint::Length(dock_rows(&view.steering, view.queued)),
         Constraint::Length(1),
         Constraint::Length(menu as u16),
@@ -366,6 +380,8 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     }
     if asking {
         draw_startup(frame, layout[5], view, rows);
+    } else if questioning {
+        draw_question(frame, layout[5], view, rows, view.keybinds.is_none());
     } else {
         draw_prompt(
             frame,
@@ -654,7 +670,7 @@ struct Hint {
     verb: &'static str,
 }
 
-/// The keys worth teaching right now, at most three, chosen by what has the
+/// The keys worth teaching right now, at most four, chosen by what has the
 /// keyboard.
 ///
 /// The row teaches what the next keypress can do, so it answers to the focus: a
@@ -702,20 +718,6 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             verb,
         })
     };
-    // The box's own top edge teaches the scroll keys once there is something to
-    // scroll, so the row has only the one thing that is true of every box to say.
-    // With no key that closes it the row teaches nothing: the field's keys are not
-    // what the next press does while the box is up.
-    if view.aside.is_some() {
-        return keys
-            .closing()
-            .map(|key| Hint {
-                keys: key.caps(),
-                verb: "Close",
-            })
-            .into_iter()
-            .collect();
-    }
     if view.startup.is_some() {
         let (previous, next, choose, leave, refuse) = if view.approving {
             (
@@ -744,6 +746,82 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .into_iter()
         .flatten()
         .collect();
+    }
+    if let Some(question) = view.question
+        && view.startup.is_none()
+    {
+        if question.is_choice() {
+            let decline = hint(KeyAction::QuestionDecline, "Decline");
+            if question.context_focused {
+                return [
+                    hint(KeyAction::QuestionNewline, "Newline"),
+                    Some(Hint {
+                        keys: vec!["Tab".to_owned()],
+                        verb: "Choices",
+                    }),
+                    hint(KeyAction::QuestionSubmit, "Submit"),
+                    decline,
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+            }
+            let move_hint = Some(Hint {
+                keys: vec!["j".to_owned(), "k".to_owned()],
+                verb: "Move",
+            });
+            let context = Some(Hint {
+                keys: vec!["Tab".to_owned()],
+                verb: "Context",
+            });
+            if question.multiple {
+                let toggle = Hint {
+                    keys: vec!["Space".to_owned()],
+                    verb: "Toggle",
+                };
+                return [
+                    move_hint,
+                    Some(toggle),
+                    context,
+                    hint(KeyAction::QuestionSubmit, "Submit"),
+                    decline,
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+            }
+            return [
+                move_hint,
+                context,
+                hint(KeyAction::QuestionSubmit, "Choose"),
+                decline,
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+        }
+        return [
+            hint(KeyAction::QuestionSubmit, "Submit"),
+            hint(KeyAction::QuestionNewline, "Newline"),
+            hint(KeyAction::QuestionDecline, "Decline"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    // The box's own top edge teaches the scroll keys once there is something to
+    // scroll, so the row has only the one thing that is true of every box to say.
+    // With no key that closes it the row teaches nothing: the field's keys are not
+    // what the next press does while the box is up.
+    if view.aside.is_some() {
+        return keys
+            .closing()
+            .map(|key| Hint {
+                keys: key.caps(),
+                verb: "Close",
+            })
+            .into_iter()
+            .collect();
     }
     if view.picker.is_some() {
         return [
@@ -901,6 +979,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         view.expanded_group,
         busy,
         view.turn_start,
+        view.hide_timers,
     );
     let live_total: usize = live_blocks.iter().map(Vec::len).sum::<usize>() + 1;
     let bottom_of = |total: usize| match (total > height, height > 1) {
@@ -1126,14 +1205,24 @@ fn draw_unseen(frame: &mut Frame<'_>, area: Rect, unseen: usize, palette: &Palet
 /// on — how long this has been going on — and the per-command and per-thought
 /// clocks over the transcript are the ones that say what the time went to.
 fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let Some(word) = view.status.activity() else {
-        return;
+    let waiting = view.question.is_some();
+    let word = if waiting {
+        "Waiting for user input...".to_owned()
+    } else {
+        match view.status.activity() {
+            Some(word) => word,
+            None => return,
+        }
     };
     let palette = view.palette;
-    let tone = match view.status {
-        Status::Retrying(_) => Role::Warn,
-        Status::Stopping => Role::Dim,
-        _ => Role::Dim,
+    let tone = if waiting {
+        Role::Dim
+    } else {
+        match view.status {
+            Status::Retrying(_) => Role::Warn,
+            Status::Stopping => Role::Dim,
+            _ => Role::Dim,
+        }
     };
     // One cell in, the column the block marks hang in, so the row reads as part of
     // the transcript rather than as a second status line under it.
@@ -1147,7 +1236,9 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         Span::styled(word, palette.style(tone)),
     ];
     let mut clock = Vec::new();
-    if let Some(turn) = view.turn_ms {
+    if let Some(turn) = view.turn_ms
+        && !view.hide_timers
+    {
         clock.push(vec![Span::styled(elapsed(turn), palette.style(Role::Dim))]);
     }
     draw_row(frame, area, GAP, vec![lead], clock);
@@ -1170,6 +1261,8 @@ pub(crate) struct Rendered {
     expanded_group: Option<usize>,
     busy: bool,
     turn_start: usize,
+    /// Whether turn and duration clocks were withheld for the visible question.
+    hide_timers: bool,
     /// The units the cached rows were built for, in order.
     layout: Vec<Unit>,
     blocks: Vec<Vec<Line<'static>>>,
@@ -1274,6 +1367,7 @@ impl Rendered {
             None,
             false,
             0,
+            false,
         )
         .0
     }
@@ -1294,13 +1388,15 @@ impl Rendered {
         expanded_group: Option<usize>,
         busy: bool,
         turn_start: usize,
+        hide_timers: bool,
     ) -> (&[Vec<Line<'static>>], usize) {
         let reset = self.width != width
             || self.ink != Some(ink)
             || self.commands != commands
             || self.live != live
             || self.expanded != expanded
-            || self.transcript != transcript;
+            || self.transcript != transcript
+            || self.hide_timers != hide_timers;
         let mut from = 0;
         if reset {
             self.blocks.clear();
@@ -1315,6 +1411,7 @@ impl Rendered {
             self.live = live;
             self.expanded = expanded;
             self.transcript = transcript;
+            self.hide_timers = hide_timers;
         } else {
             // A grouped layout that gained, lost, or moved a member invalidates
             // from the first unit that differs. A layout whose units are all in
@@ -1346,7 +1443,7 @@ impl Rendered {
                 if let Some(previous) = dirty_unit.checked_sub(1)
                     && let Some(&unit @ Unit::Group { .. }) = layout.get(previous)
                 {
-                    let next = group_summary_text(blocks, busy, turn_start, unit);
+                    let next = group_summary_text(blocks, busy, turn_start, unit, hide_timers);
                     if self.summaries.get(previous) != Some(&next) {
                         from = from.min(previous);
                     }
@@ -1399,7 +1496,7 @@ impl Rendered {
                 Unit::Group { start, .. } => {
                     let normal = group_normal_start(blocks, busy, turn_start, unit);
                     (normal > start)
-                        .then(|| group_summary_text(blocks, busy, turn_start, unit))
+                        .then(|| group_summary_text(blocks, busy, turn_start, unit, hide_timers))
                         .flatten()
                 }
                 Unit::Block(_) => None,
@@ -1428,6 +1525,7 @@ impl Rendered {
                         live,
                         expanded == Some(at),
                         suppress_thought,
+                        hide_timers,
                         &mut self.streams[at],
                     )
                     .0;
@@ -1464,6 +1562,7 @@ impl Rendered {
                                         live,
                                         false,
                                         false,
+                                        hide_timers,
                                         &mut self.streams[at],
                                     );
                                     self.folded[at] = Some(rows);
@@ -1489,6 +1588,7 @@ impl Rendered {
                                 live,
                                 false,
                                 false,
+                                hide_timers,
                                 &mut self.streams[at],
                             )
                             .0;
@@ -1509,6 +1609,9 @@ impl Rendered {
         // A clock moving is not a reason to rebuild its unit. The heading is one
         // row the view already has, so the number on it is patched in place.
         for (unit_index, &unit) in layout.iter().enumerate() {
+            if hide_timers {
+                continue;
+            }
             let running: Vec<(usize, Duration)> = (unit.start()..unit.end())
                 .filter_map(|at| match blocks.get(at) {
                     Some(Block::Reply {
@@ -1563,29 +1666,35 @@ fn group_summary_text(
     busy: bool,
     turn_start: usize,
     unit: Unit,
+    hide_timers: bool,
 ) -> Option<String> {
-    group_summary_stats(blocks, busy, turn_start, unit).map(summary_text)
+    group_summary_stats(blocks, busy, turn_start, unit)
+        .map(|summary| summary_text(summary, hide_timers))
 }
 
 /// The one line a folded work group leaves behind: what was thought, what was run,
-/// and what was loaded, naming only the parts there were.
+/// what was asked, and what was loaded, naming only the parts there were.
 ///
 /// Two parts are joined with `and` and three run on as a list, so a group that
 /// thought, ran commands, and loaded skills reads `Thought for 10s, ran 4
 /// commands, loaded 2 skills`.
-fn summary_text(summary: Summary) -> String {
+fn summary_text(summary: Summary, hide_timers: bool) -> String {
     let count = |count: usize, one: &str, many: &str| match count {
         0 => None,
         1 => Some(format!("1 {one}")),
         count => Some(format!("{count} {many}")),
     };
     let mut parts: Vec<String> = Vec::new();
-    let thought = summary
-        .thought
-        .map(|wait| format!("Thought for {}", elapsed(wait.as_millis() as u64)));
+    let thought = summary.thought.map(|wait| match hide_timers {
+        true => "Thought".to_owned(),
+        false => format!("Thought for {}", elapsed(wait.as_millis() as u64)),
+    });
     let has_thought = thought.is_some();
     parts.extend(thought);
     parts.extend(count(summary.commands, "command", "commands").map(|said| format!("ran {said}")));
+    parts.extend(
+        count(summary.questions, "question", "questions").map(|said| format!("asked {said}")),
+    );
     parts.extend(count(summary.skills, "skill", "skills").map(|said| format!("loaded {said}")));
     // A sentence starts with a capital, and the thought already has one.
     if !has_thought && let Some(first) = parts.first_mut() {
@@ -1809,6 +1918,368 @@ fn draw_startup(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize)
     }
     drawn.push(field_edge('╰', '╯', width, border));
     frame.render_widget(Paragraph::new(drawn), area);
+}
+
+/// The label on the owner-question box: `Question`, unless the model named it.
+fn question_label(question: &Question) -> String {
+    question
+        .title
+        .as_deref()
+        .map(|title| one_line(&servo_agent_sdk::without_escapes(title), usize::MAX))
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| "Question".to_owned())
+}
+
+/// The room inside the owner-question box for its text.
+fn question_inner(width: usize) -> usize {
+    width.saturating_sub(FIELD_INSET + 1).max(1)
+}
+
+/// The question's text, wrapped after stripping terminal instructions.
+fn question_lines(view: &View<'_>, inner: usize) -> Vec<String> {
+    let Some(question) = view.question else {
+        return vec![String::new()];
+    };
+    let text = servo_agent_sdk::without_escapes(&question.text);
+    prompt_lines(&text, inner)
+}
+
+/// One question input as it is drawn: terminal controls stripped, with the caret
+/// mapped into the stripped text and the paste marks kept when the bytes did not
+/// move.
+struct QuestionInput {
+    empty: bool,
+    lines: Vec<String>,
+    offsets: Vec<usize>,
+    cursor_row: usize,
+    cursor_col: usize,
+    held: Vec<Range<usize>>,
+}
+
+fn question_input(input: &crate::input::Input, inner: usize) -> QuestionInput {
+    let raw = input.text();
+    let safe = servo_agent_sdk::without_escapes(raw);
+    let stripped = matches!(&safe, Cow::Owned(_));
+    let text = safe.into_owned();
+    let cursor = if stripped {
+        let at = input.cursor().min(raw.len());
+        servo_agent_sdk::without_escapes(&raw[..at]).len()
+    } else {
+        input.cursor()
+    };
+    let held = if stripped { Vec::new() } else { input.held() };
+    let lines = prompt_lines(&text, inner);
+    let offsets = prompt_offsets(&text, inner);
+    let (cursor_row, cursor_col) = prompt_cursor(&text, cursor, inner);
+    QuestionInput {
+        empty: raw.trim().is_empty(),
+        lines,
+        offsets,
+        cursor_row,
+        cursor_col,
+        held,
+    }
+}
+
+/// One choice as drawn, with the pointer on the row the arrows are on and, for a
+/// multi-select question, a checkbox that says whether it is picked.
+fn question_choice(view: &View<'_>, index: usize, inner: usize) -> (String, Role) {
+    let Some(question) = view.question else {
+        return (String::new(), Role::Prose);
+    };
+    let picked = index == question.pick;
+    let choice = question
+        .choices
+        .get(index)
+        .map(|choice| servo_agent_sdk::without_escapes(choice))
+        .unwrap_or_default();
+    let pointer = if picked { "\u{203a} " } else { "  " };
+    if question.multiple {
+        let checked = question.selected.get(index).copied().unwrap_or(false);
+        let box_ = if checked { "[x] " } else { "[ ] " };
+        let prefix = format!("{pointer}{box_}");
+        let room = inner.saturating_sub(cells(&prefix)).max(1);
+        let role = if picked || checked {
+            Role::Accent
+        } else {
+            Role::Prose
+        };
+        (format!("{prefix}{}", clamp(&choice, room)), role)
+    } else {
+        let room = inner.saturating_sub(cells(pointer)).max(1);
+        let role = if picked { Role::Accent } else { Role::Prose };
+        (format!("{pointer}{}", clamp(&choice, room)), role)
+    }
+}
+
+/// How many inner rows the owner-question box needs, within what the layout lends
+/// it. The choices or draft keep at least one row so they are always visible.
+fn question_rows(view: &View<'_>, width: usize, most: usize) -> usize {
+    let Some(question) = view.question else {
+        return 1;
+    };
+    let inner = question_inner(width);
+    let q_rows = question_lines(view, inner).len();
+    let body = if question.is_choice() {
+        let context = question_input(&question.context, inner).lines.len().max(1);
+        question.choices.len() + usize::from(question.blank) + 1 + context
+    } else {
+        question_input(&question.answer, inner).lines.len().max(1)
+    };
+    let desired = q_rows.max(1) + 1 + body;
+    desired.min(most.max(1)).max(1)
+}
+
+/// A line of the question, marked with an ellipsis when later lines fell outside
+/// the box's rows.
+fn question_drawn_line(lines: &[String], index: usize, shown: usize, inner: usize) -> String {
+    let line = lines.get(index).cloned().unwrap_or_default();
+    if index + 1 == shown && shown < lines.len() {
+        if inner > 1 {
+            let mut cut = clamp(&line, inner - 1);
+            cut.push('…');
+            return cut;
+        }
+        return clamp(&line, inner);
+    }
+    line
+}
+
+/// The top edge of the owner-question box, carrying its title when there is room.
+fn question_edge(width: usize, label: &str, border: Style, accent: Style) -> Line<'static> {
+    let room = width.saturating_sub(5);
+    let label = one_line(label, room);
+    if !label.is_empty() && cells(&label) + 5 <= width {
+        let fill = width - cells(&label) - 5;
+        Line::from(vec![
+            Span::styled("╭─ ", border),
+            Span::styled(label, accent),
+            Span::styled(format!(" {}{}", "─".repeat(fill), "╮"), border),
+        ])
+    } else {
+        field_edge('╭', '╮', width, border)
+    }
+}
+
+/// Draw the owner question in the field slot: a distinct box carrying the
+/// sanitized question and either choice rows with an optional context field or the
+/// free-form multiline editor. The box shows as many rows as fit and scrolls
+/// choices, context, or the draft around the current position when the terminal
+/// cannot hold all of it.
+fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, cursor: bool) {
+    let Some(question) = view.question else {
+        return;
+    };
+    let width = area.width as usize;
+    let inner = question_inner(width);
+    let palette = view.palette;
+    let border = palette.style(Role::Dim);
+    let label = question_label(question);
+    let q_lines = question_lines(view, inner);
+    let choice = question.is_choice();
+    let choice_lines: Vec<(String, Role)> = (0..question.choices.len())
+        .map(|index| question_choice(view, index, inner))
+        .collect();
+    let answer = question_input(&question.answer, inner);
+    let context_input = choice.then(|| question_input(&question.context, inner));
+    let mut cursor_col = answer.cursor_col;
+    let placeholder = (!choice && answer.empty).then_some(match question.blank {
+        true => ("Type a non-blank answer.", Role::Alert),
+        false => ("Type an answer.", Role::Dim),
+    });
+    if placeholder.is_some() {
+        cursor_col = 0;
+    }
+    let choice_alert = choice && question.blank;
+    let context_focus = choice && question.context_focused;
+
+    let rows = rows.max(1);
+    let context_gap = usize::from(choice);
+    let context_total = context_input
+        .as_ref()
+        .map_or(0, |input| input.lines.len().max(1));
+    let body_total = if choice {
+        choice_lines.len() + usize::from(choice_alert) + context_gap + context_total
+    } else {
+        answer.lines.len().max(1)
+    };
+    let gap = usize::from(rows >= 3 && !q_lines.is_empty() && body_total > 0);
+    let available = rows.saturating_sub(gap);
+    let mut body_rows = body_total.min((available / 2).max(1)).min(available);
+    let mut q_rows = q_lines.len().min(available.saturating_sub(body_rows));
+    let mut left = available.saturating_sub(q_rows + body_rows);
+    let add = left.min(body_total.saturating_sub(body_rows));
+    body_rows += add;
+    left -= add;
+    let add = left.min(q_lines.len().saturating_sub(q_rows));
+    q_rows += add;
+    let gap = if gap == 1 && q_rows > 0 && body_rows > 0 {
+        1
+    } else {
+        0
+    };
+
+    let alert_rows = usize::from(choice_alert && body_rows >= 2);
+    let show_context = choice
+        && context_input.is_some()
+        && body_rows > choice_lines.len() + alert_rows + context_gap;
+    let context_gap_rows = if show_context { context_gap } else { 0 };
+    let context_rows = if show_context {
+        body_rows
+            .saturating_sub(choice_lines.len() + alert_rows + context_gap_rows)
+            .min(context_total)
+    } else {
+        0
+    };
+    let choice_rows = body_rows
+        .saturating_sub(alert_rows + context_gap_rows + context_rows)
+        .min(choice_lines.len());
+    let first_choice = if choice_rows == 0 {
+        0
+    } else {
+        question
+            .pick
+            .saturating_sub(choice_rows.saturating_sub(1))
+            .min(question.choices.len().saturating_sub(choice_rows))
+    };
+    let first_answer = if body_rows == 0 {
+        0
+    } else {
+        answer
+            .cursor_row
+            .saturating_sub(body_rows.saturating_sub(1))
+            .min(answer.lines.len().saturating_sub(body_rows))
+    };
+    let first_context = if context_rows == 0 {
+        0
+    } else {
+        context_input
+            .as_ref()
+            .map(|input| {
+                input
+                    .cursor_row
+                    .saturating_sub(context_rows.saturating_sub(1))
+                    .min(input.lines.len().saturating_sub(context_rows))
+            })
+            .unwrap_or(0)
+    };
+    let body_start = q_rows + gap;
+
+    let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
+    drawn.push(question_edge(
+        width,
+        &label,
+        border,
+        palette.style(Role::Accent),
+    ));
+    for y in 0..rows {
+        let mut spans = vec![Span::styled("│", border), Span::raw(" ")];
+        let mut text_width = 0usize;
+        if y < q_rows {
+            let line = question_drawn_line(&q_lines, y, q_rows, inner);
+            text_width = cells(&line);
+            spans.push(Span::styled(line, palette.style(Role::Prose)));
+        } else if y >= body_start && y < body_start + body_rows {
+            let at = y - body_start;
+            if choice {
+                if at < choice_rows {
+                    let index = first_choice + at;
+                    if index < choice_lines.len() {
+                        let (line, role) = &choice_lines[index];
+                        let text = clamp(line, inner);
+                        text_width = cells(&text);
+                        spans.push(Span::styled(text, palette.style(*role)));
+                    }
+                } else if alert_rows == 1 && at == choice_rows {
+                    let line = clamp("Select at least one choice.", inner);
+                    text_width = cells(&line);
+                    spans.push(Span::styled(line, palette.style(Role::Alert)));
+                } else if show_context && at >= choice_rows + alert_rows + context_gap_rows {
+                    let context_at = at - choice_rows - alert_rows - context_gap_rows;
+                    if let Some(context) = &context_input {
+                        if context_at == 0 && context.empty {
+                            let hint = if context_focus {
+                                "Type additional context."
+                            } else {
+                                "Tab to add additional context."
+                            };
+                            let line = clamp(hint, inner);
+                            text_width = cells(&line);
+                            spans.push(Span::styled(line, palette.style(Role::Dim)));
+                        } else {
+                            let index = first_context + context_at;
+                            let line = context.lines.get(index).cloned().unwrap_or_default();
+                            let text = clamp(&line, inner);
+                            text_width = cells(&text);
+                            match context.offsets.get(index) {
+                                Some(&offset) if text == line && !context.held.is_empty() => {
+                                    spans.extend(marked(
+                                        &text,
+                                        offset,
+                                        &context.held,
+                                        palette.style(Role::Dim),
+                                    ));
+                                }
+                                _ => spans.push(Span::raw(text)),
+                            }
+                        }
+                    }
+                }
+            } else if let Some((hint, role)) = placeholder
+                && at == 0
+            {
+                let line = clamp(hint, inner);
+                text_width = cells(&line);
+                spans.push(Span::styled(line, palette.style(role)));
+            } else {
+                let index = first_answer + at;
+                let line = answer.lines.get(index).cloned().unwrap_or_default();
+                let text = clamp(&line, inner);
+                text_width = cells(&text);
+                match answer.offsets.get(index) {
+                    Some(&offset) if text == line && !answer.held.is_empty() => {
+                        spans.extend(marked(
+                            &text,
+                            offset,
+                            &answer.held,
+                            palette.style(Role::Dim),
+                        ));
+                    }
+                    _ => spans.push(Span::raw(text)),
+                }
+            }
+        }
+        let pad = width.saturating_sub(FIELD_INSET + text_width + 1);
+        spans.push(Span::raw(" ".repeat(pad)));
+        spans.push(Span::styled("│", border));
+        drawn.push(Line::from(spans));
+    }
+    drawn.push(field_edge('╰', '╯', width, border));
+    frame.render_widget(Paragraph::new(drawn), area);
+
+    if !cursor {
+        return;
+    }
+    if !choice {
+        let y = area.y + 1 + (body_start + answer.cursor_row.saturating_sub(first_answer)) as u16;
+        let x = area.x + FIELD_INSET as u16 + cursor_col as u16;
+        frame.set_cursor_position((
+            x.min(area.right().saturating_sub(2)),
+            y.min(area.bottom().saturating_sub(2)),
+        ));
+    } else if context_focus
+        && show_context
+        && let Some(context) = &context_input
+    {
+        let input_at = context.cursor_row.saturating_sub(first_context);
+        let row = body_start + choice_rows + alert_rows + context_gap_rows + input_at;
+        let y = area.y + 1 + row as u16;
+        let x = area.x + FIELD_INSET as u16 + context.cursor_col as u16;
+        frame.set_cursor_position((
+            x.min(area.right().saturating_sub(2)),
+            y.min(area.bottom().saturating_sub(2)),
+        ));
+    }
 }
 
 fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, cursor: bool) {
@@ -2430,6 +2901,7 @@ fn spaced(
     live: usize,
     expanded: bool,
     suppress_thought: bool,
+    hide_timers: bool,
     stream: &mut ThoughtStream,
 ) -> (usize, usize) {
     // The block is drawn where it is going to be kept, so the gap can be decided
@@ -2446,6 +2918,7 @@ fn spaced(
         live,
         expanded,
         suppress_thought,
+        hide_timers,
         stream,
     );
     if lines.is_empty() {
@@ -2504,6 +2977,7 @@ fn block_lines(
         live,
         expanded,
         false,
+        false,
         &mut ThoughtStream::default(),
     )
 }
@@ -2519,6 +2993,7 @@ fn block_lines_stream(
     live: usize,
     expanded: bool,
     suppress_thought: bool,
+    hide_timers: bool,
     stream: &mut ThoughtStream,
 ) -> usize {
     let before = out.len();
@@ -2606,18 +3081,17 @@ fn block_lines_stream(
             let aside = match thinking {
                 true => Some(heading(
                     "Thinking…",
-                    Some(elapsed(thought.unwrap_or_default().as_millis() as u64)),
+                    (!hide_timers).then(|| elapsed(thought.unwrap_or_default().as_millis() as u64)),
                     width,
                     ink,
                 )),
                 false if suppress_thought && !expanded => None,
                 false => thought.filter(|wait| *wait >= THOUGHT_FLOOR).map(|wait| {
-                    heading(
-                        &format!("Thought for {}", elapsed(wait.as_millis() as u64)),
-                        None,
-                        width,
-                        ink,
-                    )
+                    let label = match hide_timers {
+                        true => "Thought".to_owned(),
+                        false => format!("Thought for {}", elapsed(wait.as_millis() as u64)),
+                    };
+                    heading(&label, None, width, ink)
                 }),
             };
             if let Some(row) = &aside {
@@ -2769,7 +3243,7 @@ fn block_lines_stream(
                 out.push(skill_row(said, name, width, ink));
                 return out.len() - before;
             }
-            tool_lines(out, tool, width, ink, commands, live);
+            tool_lines(out, tool, width, ink, commands, live, hide_timers);
             let drawn = out.len() - before;
             return drawn.max(tool_arrived(tool, width, commands));
         }
@@ -2859,6 +3333,7 @@ pub(crate) fn spinner(phase: u8) -> char {
 /// The two marks sit in the transcript's mark column, and every row of the block
 /// starts its words in the body's — the same insets the turn and the reply use, so
 /// the block belongs to the turn above it rather than to the margin.
+#[allow(clippy::too_many_arguments)]
 fn tool_lines(
     out: &mut Vec<Line<'static>>,
     tool: &Tool,
@@ -2866,8 +3341,9 @@ fn tool_lines(
     ink: Ink,
     commands: CommandLevel,
     live: usize,
+    hide_timers: bool,
 ) {
-    let (mark, word) = outcome(tool, ink);
+    let (mark, word) = outcome(tool, ink, hide_timers);
     let status_width = mark.width() + cells(&word);
     let description_style = if tool.description_placeholder {
         ink.dim.add_modifier(Modifier::ITALIC)
@@ -3139,7 +3615,7 @@ fn with_more(input: &[(char, Style)], room: usize, more: usize, ink: Ink) -> Vec
 /// code it failed with; a running one is the spinner and the word for it. The
 /// word is metadata and stays dim — the mark is the signal, and it is the only
 /// thing on the row that is coloured.
-fn outcome(tool: &Tool, ink: Ink) -> (Span<'static>, String) {
+fn outcome(tool: &Tool, ink: Ink, hide_timers: bool) -> (Span<'static>, String) {
     let (mark, style) = match tool.state {
         // A call being written and a call that is out are both the model at work,
         // and the row is the reader's answer to a silence either way. It turns: a
@@ -3159,6 +3635,7 @@ fn outcome(tool: &Tool, ink: Ink) -> (Span<'static>, String) {
         // while the call does, and settles into what the call cost when it stops.
         // It is the same clock a settled call shows, so a command's row reads one
         // number before and after it ends.
+        ToolState::Running if hide_timers => String::new(),
         ToolState::Running => tool
             .duration_ms
             .map(|run| format!(" {}", elapsed(run)))
@@ -3168,7 +3645,11 @@ fn outcome(tool: &Tool, ink: Ink) -> (Span<'static>, String) {
         // twice in the same frame.
         ToolState::Composing => String::new(),
         _ => {
-            let summary = tool.summary();
+            let summary = if hide_timers {
+                tool.summary_without_duration()
+            } else {
+                tool.summary()
+            };
             if summary.is_empty() {
                 String::new()
             } else {
@@ -3405,6 +3886,15 @@ fn clamp(line: &str, width: usize) -> String {
 
 /// The summary a block shows beside its mark.
 impl Tool {
+    /// What a command failed with, without the time it took: used while a
+    /// question is up and the duration clocks are withheld.
+    fn summary_without_duration(&self) -> String {
+        match self.exit {
+            Some(exit) if exit != 0 => format!("(exit {exit})"),
+            _ => String::new(),
+        }
+    }
+
     pub(crate) fn summary(&self) -> String {
         let mut parts = Vec::new();
         // `✓` already says the command succeeded, so the only exit code worth a
@@ -3618,6 +4108,8 @@ mod tests {
             picker: None,
             aside: None,
             startup: None,
+            question: None,
+            hide_timers: false,
             approving: false,
             shown: None,
             startup_pick: 0,
@@ -3654,6 +4146,7 @@ mod tests {
             phase: 0,
             started: None,
             person: false,
+            questions: 0,
         }
     }
 
@@ -6168,7 +6661,7 @@ mod tests {
     /// An approval that arrives behind the box waits for it: the box takes the next
     /// press, so the row teaches the box's key and not the question's.
     #[test]
-    fn the_status_row_names_the_box_over_an_approval_that_is_waiting_behind_it() {
+    fn the_status_row_names_the_approval_over_the_box_and_answer_waiting_behind_it() {
         let blocks = conversation();
         let status = Status::Idle;
         let open = Aside::pending("btw");
@@ -6184,9 +6677,9 @@ mod tests {
         let drawn = drawn_at(&view, 80, 24);
         let row = drawn.lines().last().unwrap_or_default();
 
-        assert!(row.ends_with("Esc Close"), "{row}");
-        assert!(!row.contains("Choose"), "{row}");
-        assert!(!row.contains("Deny"), "{row}");
+        assert!(row.contains("Choose"), "{row}");
+        assert!(row.ends_with("Esc Deny"), "{row}");
+        assert!(!row.contains("Close"), "{row}");
     }
 
     /// The row names the key that closes the box from the keymap, so a key a person
@@ -6980,6 +7473,7 @@ mod tests {
             20,
             false,
             false,
+            false,
             &mut stream,
         );
         rows.clear();
@@ -6992,6 +7486,7 @@ mod tests {
             20,
             false,
             false,
+            false,
             &mut stream,
         );
         rows.clear();
@@ -7002,6 +7497,7 @@ mod tests {
             ink(),
             level(),
             20,
+            false,
             false,
             false,
             &mut stream,
@@ -7060,6 +7556,7 @@ mod tests {
             phase: 0,
             started: None,
             person: false,
+            questions: 0,
         })];
         let executing = Status::Executing;
         let drawn = drawn_at(&view(&blocks, &executing), 60, 14);
@@ -8216,32 +8713,43 @@ mod tests {
     /// with the number of commands.
     #[test]
     fn a_summary_names_only_the_halves_it_has() {
-        let said = |thought: Option<u64>, commands, skills| {
-            summary_text(Summary {
-                thought: thought.map(Duration::from_millis),
-                commands,
-                skills,
-            })
+        let said = |thought: Option<u64>, commands, questions, skills| {
+            summary_text(
+                Summary {
+                    thought: thought.map(Duration::from_millis),
+                    commands,
+                    questions,
+                    skills,
+                },
+                false,
+            )
         };
-        assert_eq!(said(Some(1_200), 0, 0), "Thought for 1.2s");
-        assert_eq!(said(None, 1, 0), "Ran 1 command");
-        assert_eq!(said(None, 3, 0), "Ran 3 commands");
+        assert_eq!(said(Some(1_200), 0, 0, 0), "Thought for 1.2s");
+        assert_eq!(said(None, 1, 0, 0), "Ran 1 command");
+        assert_eq!(said(None, 3, 0, 0), "Ran 3 commands");
         assert_eq!(
-            said(Some(1_200), 2, 0),
+            said(Some(1_200), 2, 0, 0),
             "Thought for 1.2s and ran 2 commands"
         );
-        assert_eq!(said(None, 0, 1), "Loaded 1 skill");
-        assert_eq!(said(None, 0, 2), "Loaded 2 skills");
-        assert_eq!(said(None, 4, 2), "Ran 4 commands and loaded 2 skills");
+        assert_eq!(said(None, 0, 0, 1), "Loaded 1 skill");
+        assert_eq!(said(None, 0, 0, 2), "Loaded 2 skills");
+        assert_eq!(said(None, 0, 1, 0), "Asked 1 question");
+        assert_eq!(said(None, 0, 2, 0), "Asked 2 questions");
+        assert_eq!(said(None, 4, 2, 0), "Ran 4 commands and asked 2 questions");
+        assert_eq!(said(None, 4, 0, 2), "Ran 4 commands and loaded 2 skills");
         assert_eq!(
-            said(Some(1_200), 0, 1),
+            said(Some(1_200), 0, 0, 1),
             "Thought for 1.2s and loaded 1 skill"
         );
         assert_eq!(
-            said(Some(10_000), 4, 2),
-            "Thought for 10.0s, ran 4 commands, loaded 2 skills"
+            said(Some(10_000), 4, 2, 2),
+            "Thought for 10.0s, ran 4 commands, asked 2 questions, loaded 2 skills"
         );
-        assert_eq!(said(None, 0, 0), "");
+        assert_eq!(
+            said(Some(6_600), 6, 2, 0),
+            "Thought for 6.6s, ran 6 commands, asked 2 questions"
+        );
+        assert_eq!(said(None, 0, 0, 0), "");
     }
 
     /// A skill is one dim row saying which, drawn the way a finished thought is,
@@ -9044,5 +9552,342 @@ mod tests {
         assert!(row.starts_with('│') && row.ends_with('│'), "{row}");
         assert!(row.contains('…') && row.contains("long"), "{row}");
         assert_eq!(crate::list::cells(row), 40, "{row}");
+    }
+    fn owner_question(
+        text: &str,
+        title: Option<&str>,
+        choices: &[&str],
+        multiple: bool,
+    ) -> Question {
+        Question::new(
+            servo_agent_sdk::QuestionId::from("q1".to_owned()),
+            text.to_owned(),
+            title.map(str::to_owned),
+            choices.iter().map(|choice| (*choice).to_owned()).collect(),
+            multiple,
+        )
+    }
+
+    /// The owner question is titled `Question` unless the model named it, strips
+    /// terminal controls from that name, and never shows the old question mark
+    /// or the disclaimer that said an answer was not permission.
+    #[test]
+    fn a_question_box_titles_itself_and_drops_the_disclaimer() {
+        let blocks = Vec::new();
+        let status = Status::Idle;
+        let q = owner_question("Which environment should deploy", None, &[], false);
+        let mut screen = view(&blocks, &status);
+        screen.question = Some(&q);
+        screen.hide_timers = true;
+        let frame = probe_at(&screen, 80, 24);
+        let top = (0..24).find(|y| frame.row(*y).contains("╭─ Question ─"));
+        assert!(top.is_some(), "{}", frame.row(10));
+        let drawn = drawn_at(&screen, 80, 24);
+        assert!(!drawn.contains('?'), "{drawn}");
+        assert!(drawn.contains("Which environment should deploy"), "{drawn}");
+        assert!(drawn.contains("Type an answer."), "{drawn}");
+        assert!(!drawn.contains("Question from model"), "{drawn}");
+        assert!(!drawn.contains("information"), "{drawn}");
+        assert!(!drawn.contains("approval"), "{drawn}");
+        let hints = frame.row(23);
+        assert!(hints.contains("Enter Submit"), "{hints}");
+        assert!(hints.contains("Shift+Enter Newline"), "{hints}");
+        assert!(hints.contains("Esc Decline"), "{hints}");
+
+        let named = owner_question(
+            "Which environment should deploy",
+            Some("Deploy\x1b[31m target"),
+            &[],
+            false,
+        );
+        let mut screen = view(&blocks, &status);
+        screen.question = Some(&named);
+        screen.hide_timers = true;
+        let frame = probe_at(&screen, 80, 24);
+        let named_title = (0..24).find(|y| frame.row(*y).contains("╭─ Deploy target ─"));
+        assert!(named_title.is_some(), "{}", frame.row(10));
+        assert!(
+            !(0..24).any(|y| frame.row(y).contains("Question")),
+            "the model title replaces the default"
+        );
+
+        let bare = probe_at(&screen, 12, 24);
+        let bare_row = (0..24)
+            .find(|y| bare.row(*y).contains("╭"))
+            .expect("a box edge in the frame");
+        assert!(
+            !bare.row(bare_row).contains("Deploy"),
+            "{}",
+            bare.row(bare_row)
+        );
+        assert!(
+            !(0..24).any(|y| bare.row(y).contains("Question")),
+            "the default title is dropped when it cannot fit"
+        );
+    }
+
+    /// An owner question replaces the activity word with a waiting message
+    /// directly above the field, whatever the turn was doing before it paused.
+    #[test]
+    fn an_owner_question_says_it_is_waiting_for_input_above_the_field() {
+        for status in [Status::Idle, Status::Executing] {
+            let blocks = vec![turn("run the tests")];
+            let q = owner_question("Which target", None, &["Staging"], false);
+            let mut screen = view(&blocks, &status);
+            screen.question = Some(&q);
+            screen.hide_timers = true;
+            let frame = probe_at(&screen, 80, 24);
+            let prompt = (0..24)
+                .find(|&y| frame.row(y).contains('╭'))
+                .expect("the field has a top border");
+            let readout = frame.row(prompt - 1);
+            assert!(
+                readout.contains("Waiting for user input...") && readout.contains('◜'),
+                "the waiting message sits above the field: {readout:?}"
+            );
+            assert!(!readout.contains("Executing"), "{readout:?}");
+            assert!(
+                !(0..24)
+                    .any(|y| frame.row(y).contains("Waiting for user input...") && y != prompt - 1),
+                "the transcript does not carry the waiting row"
+            );
+        }
+    }
+
+    /// A single-choice question highlights only the picked row, has no checkbox,
+    /// and teaches moving, choosing, and declining rather than typing a newline.
+    #[test]
+    fn a_single_choice_question_draws_its_pick_and_teaches_choose() {
+        let blocks = Vec::new();
+        let status = Status::Idle;
+        let mut q = owner_question("Which target", None, &["Staging", "Production"], false);
+        q.pick = 1;
+        let mut screen = view(&blocks, &status);
+        screen.question = Some(&q);
+        screen.hide_timers = true;
+        let frame = probe_at(&screen, 80, 24);
+        let drawn = drawn_at(&screen, 80, 24);
+        assert!(drawn.contains("› Production"), "{drawn}");
+        assert!(drawn.contains("Staging"), "{drawn}");
+        assert!(
+            !drawn.contains('['),
+            "a single choice has no checkbox: {drawn}"
+        );
+        let (x, y) = frame.find("› Production");
+        assert_eq!(frame.hue(x, y), hue(Role::Accent));
+        let (x, y) = frame.find("Staging");
+        assert_eq!(frame.hue(x, y), hue(Role::Prose));
+        let hints = frame.row(23);
+        assert!(hints.contains("j+k Move"), "{hints}");
+        assert!(hints.contains("Tab Context"), "{hints}");
+        assert!(hints.contains("Enter Choose"), "{hints}");
+        assert!(hints.contains("Esc Decline"), "{hints}");
+        assert!(!hints.contains("Newline"), "{hints}");
+        assert!(!hints.contains("Toggle"), "{hints}");
+    }
+
+    /// A multi-select question numbers its checkboxes, marks the pointer apart
+    /// from a check, requires a selection, and teaches Space and Submit.
+    #[test]
+    fn a_multi_select_question_draws_checks_and_its_empty_alert() {
+        let blocks = Vec::new();
+        let status = Status::Idle;
+        let mut q = owner_question("Which checks", None, &["Lint", "Docs", "Format"], true);
+        q.selected = vec![true, false, true];
+        q.blank = true;
+        let mut screen = view(&blocks, &status);
+        screen.question = Some(&q);
+        screen.hide_timers = true;
+        let frame = probe_at(&screen, 80, 24);
+        let drawn = drawn_at(&screen, 80, 24);
+        assert!(drawn.contains("› [x] Lint"), "{drawn}");
+        assert!(drawn.contains("  [ ] Docs"), "{drawn}");
+        assert!(drawn.contains("  [x] Format"), "{drawn}");
+        assert!(drawn.contains("Select at least one choice."), "{drawn}");
+        let (x, y) = frame.find("[x] Lint");
+        assert_eq!(frame.hue(x, y), hue(Role::Accent));
+        let (x, y) = frame.find("[ ] Docs");
+        assert_eq!(frame.hue(x, y), hue(Role::Prose));
+        let (x, y) = frame.find("[x] Format");
+        assert_eq!(frame.hue(x, y), hue(Role::Accent));
+        let alert_row = (0..24)
+            .find(|y| frame.row(*y).contains("Select at least one choice."))
+            .expect("the empty alert is drawn");
+        let alert_x = frame.row(alert_row).find("Select").unwrap_or_default();
+        assert_eq!(frame.hue(alert_x, alert_row), hue(Role::Alert));
+        let hints = frame.row(23);
+        assert!(hints.contains("j+k Move"), "{hints}");
+        assert!(hints.contains("Space Toggle"), "{hints}");
+        assert!(hints.contains("Tab Context"), "{hints}");
+        assert!(hints.contains("Enter Submit"), "{hints}");
+        assert!(hints.contains("Esc Decline"), "{hints}");
+        assert!(!hints.contains("Newline"), "{hints}");
+    }
+
+    /// Choice questions include an optional context field. It starts unfocused
+    /// with a dim placeholder, and Tab moves the caret and hints into it while
+    /// keeping the choices visible.
+    #[test]
+    fn a_choice_question_offers_optional_context_and_focus_hints() {
+        let blocks = Vec::new();
+        let status = Status::Idle;
+        let mut q = owner_question("Which target", None, &["Staging", "Production"], false);
+        q.pick = 1;
+        let mut screen = view(&blocks, &status);
+        screen.question = Some(&q);
+        screen.hide_timers = true;
+
+        let frame = probe_at(&screen, 80, 24);
+        let drawn = drawn_at(&screen, 80, 24);
+        assert!(drawn.contains("Tab to add additional context."), "{drawn}");
+        assert!(!drawn.contains("Additional context"), "{drawn}");
+        let (x, y) = frame.find("Tab to add additional context.");
+        assert_eq!(frame.hue(x, y), hue(Role::Dim));
+        let (_, last_choice) = frame.find("› Production");
+        assert_eq!(
+            y,
+            last_choice + 2,
+            "a blank row separates the choices from the context hint:\n{drawn}"
+        );
+        let spacer = frame.row(y - 1);
+        assert!(
+            spacer
+                .trim_matches(|cell| cell == '│' || cell == ' ')
+                .is_empty(),
+            "the row above the context hint is blank: {spacer:?}"
+        );
+        let hints = frame.row(23);
+        assert!(hints.contains("j+k Move"), "{hints}");
+        assert!(hints.contains("Tab Context"), "{hints}");
+        assert!(hints.contains("Enter Choose"), "{hints}");
+        assert!(hints.contains("Esc Decline"), "{hints}");
+
+        let mut focused = owner_question("Which target", None, &["Staging", "Production"], false);
+        focused.pick = 1;
+        focused.context_focused = true;
+        focused.context.insert("before release\nneeds sign-off");
+        let mut screen = view(&blocks, &status);
+        screen.question = Some(&focused);
+        screen.hide_timers = true;
+        let frame = probe_at(&screen, 80, 24);
+        let drawn = drawn_at(&screen, 80, 24);
+        assert!(drawn.contains("› Production"), "{drawn}");
+        assert!(drawn.contains("before release"), "{drawn}");
+        assert!(drawn.contains("needs sign-off"), "{drawn}");
+        assert!(!drawn.contains("Tab to add additional context."), "{drawn}");
+        assert!(!drawn.contains("Additional context"), "{drawn}");
+        let hints = frame.row(23);
+        assert!(hints.contains("Shift+Enter Newline"), "{hints}");
+        assert!(hints.contains("Tab Choices"), "{hints}");
+        assert!(hints.contains("Enter Submit"), "{hints}");
+        assert!(hints.contains("Esc Decline"), "{hints}");
+        assert!(!hints.contains("j+k Move"), "{hints}");
+    }
+
+    /// The empty-selection alert needs room for itself beside a choice; a tiny
+    /// terminal hides the alert rather than the choice the person chooses from.
+    #[test]
+    fn a_tiny_question_box_keeps_the_choice_before_the_alert() {
+        let blocks = Vec::new();
+        let status = Status::Idle;
+        let mut q = owner_question("Pick", None, &["Staging"], true);
+        q.blank = true;
+        let mut screen = view(&blocks, &status);
+        screen.question = Some(&q);
+        screen.hide_timers = true;
+
+        let roomy = drawn_at(&screen, 40, 10);
+        assert!(roomy.contains("Staging"), "{roomy}");
+        assert!(roomy.contains("Select at least one choice."), "{roomy}");
+
+        let tiny = drawn_at(&screen, 40, 8);
+        assert!(tiny.contains("Staging"), "{tiny}");
+        assert!(
+            !tiny.contains("Select at least one choice."),
+            "the alert gives way before the only choice: {tiny}"
+        );
+    }
+
+    /// An empty free-form question explains itself, and a blank submit says the
+    /// answer cannot be empty in the alert tone instead.
+    #[test]
+    fn a_free_form_question_shows_its_placeholder_and_blank_alert() {
+        let blocks = Vec::new();
+        let status = Status::Idle;
+        let q = owner_question("What changed", None, &[], false);
+        {
+            let mut screen = view(&blocks, &status);
+            screen.question = Some(&q);
+            screen.hide_timers = true;
+            assert!(drawn_at(&screen, 80, 24).contains("Type an answer."));
+        }
+
+        let mut answered = q;
+        answered.blank = true;
+        let mut screen = view(&blocks, &status);
+        screen.question = Some(&answered);
+        screen.hide_timers = true;
+        let frame = probe_at(&screen, 80, 24);
+        let drawn = drawn_at(&screen, 80, 24);
+        assert!(drawn.contains("Type a non-blank answer."), "{drawn}");
+        let (x, y) = frame.find("Type a non-blank answer.");
+        assert_eq!(frame.hue(x, y), hue(Role::Alert));
+    }
+
+    /// Every elapsed readout is withheld while an owner question is visible, and
+    /// the cached transcript brings them back once the question is resolved.
+    #[test]
+    fn a_question_withholds_timers_and_resolving_it_restores_them() {
+        let mut failed = finished("bad\n");
+        failed.state = ToolState::Failed;
+        failed.exit = Some(101);
+        let mut running = running_tool();
+        running.duration_ms = Some(2_000);
+        let blocks = vec![
+            pure_thought(1_200, "the quiet reasoning"),
+            Block::Tool(failed),
+            Block::Reply {
+                reasoning: "more working".to_owned(),
+                text: "working on it".to_owned(),
+                running: true,
+                thought: Some(Duration::from_millis(1_200)),
+                thinking: false,
+            },
+            Block::Tool(running),
+        ];
+        let status = Status::Working;
+        let cache = RefCell::new(Rendered::default());
+        let mut screen = view(&blocks, &status);
+        screen.turn_ms = Some(65_000);
+        screen.cache = Some(&cache);
+        screen.dirty = 0;
+
+        let before = drawn_at(&screen, 100, 30);
+        assert!(before.contains("1m 05s"), "{before}");
+        assert!(before.contains("Thought for 1.2s"), "{before}");
+        assert!(before.contains("(exit 101) 1.4s"), "{before}");
+        assert!(before.contains("2.0s"), "{before}");
+
+        let q = owner_question("Which target", None, &["Staging"], false);
+        screen.question = Some(&q);
+        screen.hide_timers = true;
+        let hidden = drawn_at(&screen, 100, 30);
+        assert!(hidden.contains("Question"), "{hidden}");
+        assert!(!hidden.contains("1m 05s"), "{hidden}");
+        assert!(!hidden.contains("1.2s"), "{hidden}");
+        assert!(!hidden.contains("1.4s"), "{hidden}");
+        assert!(!hidden.contains("2.0s"), "{hidden}");
+        assert!(hidden.contains("Thought"), "{hidden}");
+        assert!(!hidden.contains("Thought for"), "{hidden}");
+        assert!(hidden.contains("(exit 101)"), "{hidden}");
+        assert!(hidden.contains("working on it"), "{hidden}");
+
+        screen.question = None;
+        screen.hide_timers = false;
+        let restored = drawn_at(&screen, 100, 30);
+        assert!(restored.contains("1m 05s"), "{restored}");
+        assert!(restored.contains("Thought for 1.2s"), "{restored}");
+        assert!(restored.contains("(exit 101) 1.4s"), "{restored}");
+        assert!(restored.contains("2.0s"), "{restored}");
     }
 }

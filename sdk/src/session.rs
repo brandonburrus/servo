@@ -19,8 +19,8 @@ use std::time::Instant;
 
 use crate::context::ContextInfo;
 use crate::protocol::{
-    ApprovalDecision, ApprovalId, ApprovalPolicy, ContextEdit, Event, SessionId, SessionSnapshot,
-    StoppedBy, TurnId, TurnReason,
+    ApprovalDecision, ApprovalId, ApprovalPolicy, ContextEdit, Event, QuestionId, QuestionReply,
+    SessionId, SessionSnapshot, StoppedBy, TurnId, TurnReason,
 };
 use async_trait::async_trait;
 use futures::stream::BoxStream;
@@ -295,6 +295,21 @@ pub trait SessionHandle: Send + Sync {
     ) -> Result<()> {
         Err(crate::Error::Invalid(format!(
             "this session handle cannot resolve approval {approval_id}"
+        )))
+    }
+
+    /// Answer the pending owner question named `question_id`.
+    ///
+    /// A question that is not pending, already resolved, or was never asked on
+    /// an owner-capable surface is refused. The reply is information for the
+    /// waiting command, never an approval.
+    async fn resolve_question(
+        &self,
+        question_id: &QuestionId,
+        _reply: QuestionReply,
+    ) -> Result<()> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot resolve question {question_id}"
         )))
     }
 
@@ -771,6 +786,15 @@ mod tests {
         let handle = Rooted(None, Some("checkpoints"));
         assert!(!handle.hooks_active("checkpoints"));
         assert!(handle.hooks_active("jobs"));
+    }
+
+    #[tokio::test]
+    async fn a_handle_has_no_pending_question_to_resolve() {
+        let error = Rooted(None, None)
+            .resolve_question(&QuestionId::from("q_1"), QuestionReply::Declined)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("cannot resolve question q_1"));
     }
 
     #[test]

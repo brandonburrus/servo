@@ -12,6 +12,9 @@ A session hosts the plugin commands it exposes. Each is a symlink in
 `<session>/bin/` pointing at the `servo` binary, and the directory is prepended
 to `PATH` in session shells. `argv[0]`'s basename names the command. The shim
 connects to the host session over a Unix domain socket at `SERVO_SOCKET`.
+A session without an owner, such as headless and child sessions, omits
+owner-only commands (`Command::requires_owner`) from its shims and dispatcher
+catalog, so a direct invocation of one is an unknown command (`-32002`).
 
 ```text
 $XDG_RUNTIME_DIR/servo-<uid>/<ulid>.sock   (falls back to $TMPDIR or /tmp)

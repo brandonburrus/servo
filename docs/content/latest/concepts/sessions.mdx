@@ -80,8 +80,9 @@ servo session fork <id> --at 2     # Up to the end of the second turn
 ```
 
 Turns are counted from 1 in the order they ran. The fork keeps the earlier
-conversation, the model and reasoning effort it was on, and any context edits,
-and leaves out the turns after the one you named. It does not copy the source's
+conversation, the model and reasoning effort it was on, any context edits, and
+the question history; a question still pending in the copy is marked cancelled,
+and the original is untouched. It leaves out the turns after the one you named. It does not copy the source's
 [checkpoints](/docs/concepts/checkpoints/), which belong to the session they were
 made in. It is listed in the same
 directory with `(forked)` after its title, and resumes like any other session. The original session is not changed, and can keep running while
@@ -142,7 +143,8 @@ unfinished turn `interrupted` and keeps the completed steps.
 
 On resume, Servo checks commands that were running when the previous process
 stopped. If a command is still alive, Servo records its outcome. Otherwise
-Servo records that the outcome is unknown. 
+Servo records that the outcome is unknown. A question that was still waiting for
+an answer is marked cancelled, and the model is told no answer was given.
 
 If the session was waiting on a child session when the process stopped, the
 resume settles the child as well, and every session below it. Servo stops what

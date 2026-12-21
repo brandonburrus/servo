@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CallId, ChildSpec, Delivery, EndReason, Error, EventStream, ModelInfo, ReasoningInfo, Result,
-    SessionHandle, Spawned, TurnOutcome,
+    CallId, ChildSpec, Delivery, EndReason, Error, EventStream, ModelInfo, QuestionId,
+    QuestionReply, ReasoningInfo, Result, SessionHandle, Spawned, TurnOutcome,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -244,7 +244,11 @@ impl SessionHandle for Driven {
         approval_id: &ApprovalId,
         decision: ApprovalDecision,
     ) -> Result<()> {
-        self.approvals.resolve(approval_id, decision)
+        self.approvals.resolve_approval(approval_id, decision)
+    }
+
+    async fn resolve_question(&self, question_id: &QuestionId, reply: QuestionReply) -> Result<()> {
+        self.approvals.resolve_question(question_id, reply)
     }
 
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {

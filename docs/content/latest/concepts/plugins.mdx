@@ -18,7 +18,7 @@ A plugin registers one or more contributions into a single registry:
 
 | Contribution | What it does | Example |
 |---|---|---|
-| Command | Adds a command the model invokes through `bash`. The command documents itself with `--help`. | Built-in `bash` |
+| Command | Adds a command the model invokes through `bash`. The command documents itself with `--help` and can require an owner-capable surface. | Built-in `bash`, owner-only `ask-user` |
 | Hook | Runs at a fixed point in a session, model turn, or tool call. It can observe or change work and stop or deny an action. | A policy that refuses a command |
 | Prompt contribution | Adds a named block to the system prompt with an ordering weight. | Core instructions |
 | Slash command | Adds a command a person types in the terminal interface. | `/help`, `/model` |
@@ -59,7 +59,7 @@ The default build links fourteen plugins:
 
 | Plugin | Required | Contributes |
 |---|---|---|
-| [`core`](/reference/built-in-plugins/core/) | Yes | `bash`, base system prompt blocks, the command index, the `chat_completions` provider factory, the `none` executor factory, the `identity` context policy, and core settings |
+| [`core`](/reference/built-in-plugins/core/) | Yes | `bash`, the owner-only `ask-user` command, base system prompt blocks, the command index, the `chat_completions` provider factory, the `none` executor factory, the `identity` context policy, and core settings |
 | [`headless`](/reference/built-in-plugins/headless/) | Yes | The non-interactive frontend a build has when it links no terminal frontend |
 | [`secrets`](/reference/built-in-plugins/secrets/) | No, enabled by default | Keychain-backed secret storage, provider key resolution, and redaction |
 | [`context`](/reference/built-in-plugins/context/) | No, enabled by default | The `context` command, the `core.edits` context policy, and the tool-result meter |

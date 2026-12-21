@@ -368,10 +368,12 @@ impl Registry {
         // are what the index, the validation passes, and `--help` all describe, so
         // they have to be the same answer every time they are asked for.
         let spec = command.spec();
+        let requires_owner = command.requires_owner();
         self.contributions.commands.push(RegisteredCommand {
             plugin: self.plugin.clone(),
             priority: self.priority,
             spec,
+            requires_owner,
             command,
         });
     }
@@ -751,6 +753,7 @@ pub struct RegisteredCommand {
     plugin: String,
     priority: i32,
     spec: CommandSpec,
+    requires_owner: bool,
     command: Arc<dyn Command>,
 }
 
@@ -765,10 +768,12 @@ impl RegisteredCommand {
         spec: CommandSpec,
         command: Arc<dyn Command>,
     ) -> Self {
+        let requires_owner = command.requires_owner();
         Self {
             plugin: plugin.into(),
             priority,
             spec,
+            requires_owner,
             command,
         }
     }
@@ -783,6 +788,13 @@ impl RegisteredCommand {
     #[must_use]
     pub fn priority(&self) -> i32 {
         self.priority
+    }
+
+    /// Whether this command is only visible where a person can answer for the
+    /// session.
+    #[must_use]
+    pub fn requires_owner(&self) -> bool {
+        self.requires_owner
     }
 
     /// The command itself.
@@ -806,6 +818,7 @@ impl fmt::Debug for RegisteredCommand {
             .field("plugin", &self.plugin)
             .field("priority", &self.priority)
             .field("name", &self.spec.name)
+            .field("requires_owner", &self.requires_owner)
             .finish_non_exhaustive()
     }
 }
