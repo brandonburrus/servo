@@ -253,14 +253,17 @@ pub trait SessionHandle: Send + Sync {
             .map(|dir| dir.join(PLUGIN_STATE_DIR).join(plugin))
     }
 
-    /// Whether `plugin`'s hooks are still being called in this session.
+    /// Whether all of `plugin`'s hooks are still being called in this session.
     ///
-    /// A hook that errors, panics, or runs past its timeout turns off every hook of
-    /// its plugin for the rest of the session, and the host reports it as a plugin
-    /// error. A slash command that works with its plugin's hooks, such as one that
-    /// leaves something for a hook to deliver, asks first and refuses when they are
-    /// off. A handle that cannot say answers `true`, as one with no hooks of its
-    /// own does.
+    /// A fail-open hook that errors, panics, runs past its timeout, or gives an
+    /// answer its point cannot honour is turned off for the rest of the session
+    /// by itself, while the plugin's other hooks keep running. This answers
+    /// `false` when the whole plugin is off or any fail-open hook of it is off,
+    /// and `true` when every hook it registered is still active. A slash command
+    /// that works through its plugin's hooks, such as one that leaves something
+    /// for a hook to deliver, asks first and refuses when this is `false`. A
+    /// handle that cannot say answers `true`, as one with no hooks of its own
+    /// does.
     fn hooks_active(&self, _plugin: &str) -> bool {
         true
     }

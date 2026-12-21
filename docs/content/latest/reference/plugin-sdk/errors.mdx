@@ -22,8 +22,13 @@ The enum is `#[non_exhaustive]`. Helpers: `retry_after()`, `status()`, and
 `is_retryable()` (true for `Connect`, `Timeout`, `Stream`, and statuses `408`,
 `409`, `429`, and `5xx`). Construct the variant you mean, for example
 `Error::Invalid(...)` for bad arguments and `Error::Other(...)` for an unexpected
-plugin failure. Errors returned from a command become `-32003` and exit `1` at
-the shim; hook errors disable all hooks owned by that plugin for the session and emit `plugin.error`.
+plugin failure. Errors returned from a command become `-32003` and exit `1` at the shim.
+In a hook, an error, panic, timeout, or invalid answer discards the hook's
+changes to a scratch copy and follows its fault policy. Gating points fail
+closed: the hook stays active and the call returns `Stop` or `Deny` with reason
+`the hook faulted: <message>`. Observer and bookkeeping points fail open: only
+that hook is turned off for the session. The first fault from a plugin in a
+session emits `plugin.error`.
 
 ## Related
 

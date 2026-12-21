@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{BashArgs, Hook, HookEvent, HookOutcome, HookPoint, Result, SessionCtx};
+use servo_agent_sdk::{
+    BashArgs, FaultPolicy, Hook, HookEvent, HookOutcome, HookPoint, Result, SessionCtx,
+};
 
 use crate::git::Refusal;
 use crate::settings::Settings;
@@ -211,6 +213,10 @@ impl Hook for Reset {
         HookPoint::TurnStart
     }
 
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailOpen
+    }
+
     async fn call(&self, _event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
         ctx.with_state(|state: &mut State| {
             state.prompt = None;
@@ -234,6 +240,10 @@ impl Hook for Prompt {
 
     fn priority(&self) -> i32 {
         1000
+    }
+
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailOpen
     }
 
     async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
@@ -278,6 +288,10 @@ impl Hook for Before {
     // that runs.
     fn priority(&self) -> i32 {
         1000
+    }
+
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailOpen
     }
 
     async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
@@ -738,6 +752,14 @@ mod tests {
         ];
         expected.sort_by_key(|point| point.as_str());
         assert_eq!(points, expected);
+        for hook in all(&shared) {
+            assert_eq!(
+                hook.fault_policy(),
+                FaultPolicy::FailOpen,
+                "{:?}",
+                hook.point()
+            );
+        }
     }
 
     #[test]

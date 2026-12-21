@@ -508,18 +508,17 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                     ink.paint_inline(Role::Warn, &format!("warning: {message}"))
                 );
             }
-            // A hook that faults is off for the rest of the session and the turn goes
-            // on, which for a plugin that enforces something (a budget) is a run that
-            // continues unguarded and still exits 0. Nothing else says so on a
-            // surface with no transcript, so it is said here, for any plugin.
+            // A fault is worth saying on a surface with no transcript, for any
+            // plugin: a fail-closed hook stops or denies the action and stays
+            // active, while a fail-open hook is turned off for the session and the
+            // action goes on without it.
             EventPayload::PluginError {
                 plugin,
                 point,
                 message,
             } => {
                 let line = format!(
-                    "warning: plugin {plugin} failed at {} and is off for the rest of this \
-                     session: {message}",
+                    "warning: plugin {plugin} failed at {}: {message}",
                     point.as_str()
                 );
                 let _ = writeln!(out, "{}", ink.paint_inline(Role::Warn, &line));
@@ -1497,10 +1496,9 @@ mod tests {
         )
     }
 
-    /// A hook that faults is turned off for the rest of the session and the turn
-    /// goes on, so without a line here a run that lost its budget cap exits 0 with
-    /// nothing said. It is any plugin's, since the loop's answer to a fault is the
-    /// same for all of them.
+    /// A hook that faults is reported on the surface, so a fail-closed action or
+    /// a turned-off fail-open hook is never silent. It is any plugin's, since the
+    /// message names the plugin and point a person needs to look at.
     #[test]
     fn a_plugin_that_faulted_is_said_as_a_warning() {
         let mut out = writer(Mode::Human {
@@ -1511,10 +1509,8 @@ mod tests {
         out.event(&faulted("curfew", "the hook did not answer within 5s"));
         assert_eq!(
             String::from_utf8(out.out).expect("the note is text"),
-            "warning: plugin budgeting failed at model_request and is off for the rest of \
-             this session: the hook panicked: boom\n\
-             warning: plugin curfew failed at model_request and is off for the rest of \
-             this session: the hook did not answer within 5s\n"
+            "warning: plugin budgeting failed at model_request: the hook panicked: boom\n\
+             warning: plugin curfew failed at model_request: the hook did not answer within 5s\n"
         );
     }
 
@@ -1544,8 +1540,7 @@ mod tests {
         assert!(matches!(parsed.payload, EventPayload::PluginError { .. }));
         assert_eq!(
             said(&log),
-            "warning: plugin budgeting failed at model_request and is off for the rest of \
-             this session: the hook panicked: boom\n"
+            "warning: plugin budgeting failed at model_request: the hook panicked: boom\n"
         );
     }
 

@@ -7694,7 +7694,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_faulted_plugin_stays_off_across_reloads() {
+    async fn a_faulted_hook_stays_off_across_reloads() {
         let cwd = tempfile::tempdir().expect("temp dir");
         let (mut session, heard) = hooked_session(cwd.path(), &["bad"], &[&["bad"], &[], &["bad"]]);
         session.announce_start().await;
@@ -7704,7 +7704,11 @@ mod tests {
             session.reload().await.expect("the reload succeeds");
         }
         session.end(EndReason::Completed).await.expect("ends");
-        assert!(said(&heard).is_empty());
+        assert_eq!(
+            said(&heard),
+            ["bad session_end 2"],
+            "the failing session_start hook stayed off, while the plugin's other hooks ran"
+        );
     }
 
     fn session_watched(
@@ -13174,7 +13178,7 @@ mod tests {
     /// A hook that faults is recorded where the session was told to share its
     /// faults, which is what lets a handle built before the session answer for it.
     #[tokio::test]
-    async fn a_plugin_whose_hook_faults_is_off_in_the_faults_the_session_shares() {
+    async fn a_guard_that_faults_is_not_off_in_the_faults_the_session_shares() {
         struct Fails;
 
         #[async_trait]
@@ -13209,9 +13213,9 @@ mod tests {
             .await
             .expect("turn");
 
-        assert!(shared.is_off("shaky"));
+        assert!(!shared.is_off("shaky"));
         assert!(
-            session.faults().is_off("shaky"),
+            !session.faults().is_off("shaky"),
             "the session reads what it wrote"
         );
     }

@@ -38,11 +38,18 @@ first hook of a session reads the session's log in one blocking call that never
 yields, so no timeout can interrupt it, and it holds the runtime until the read is
 done: about half a second for a 150 MB log in a release build, once per session and
 again after each `/reload`.
-A hook that fails or times out is switched off for the rest of the session and
-recorded as `plugin.error`, after which nothing is capped. `servo run` prints
-`warning: plugin budgeting failed at <point> and is off for the rest of this session: <message>`
-on stderr, and the terminal interface warns in the transcript. The headless
-frontend does not print it, so a build with no terminal frontend says nothing.
+
+The budgeting hooks at `TurnStart` and `ModelRequest` are gating hooks and fail
+closed: if one fails or times out, the hook stays active, the session records
+`plugin.error`, and the turn stops with `the hook faulted: <message>` rather than
+running unbounded. `RecordReply` at `ModelResponse` is an observer and fails open:
+a fault there turns off only that hook for the rest of the session, so
+`tokens`/`cost` totals can stop being recorded while `turns` and `requests` remain
+enforced. `servo run` prints
+`warning: plugin budgeting failed at <point>: <message>` on stderr, and the
+terminal interface warns in the transcript; the headless frontend prints the same
+warning. A fail-closed stop ends a headless run with exit `4`; the terminal
+interface shows the stop and stays open.
 
 ## Settings
 

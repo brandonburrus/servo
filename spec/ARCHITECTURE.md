@@ -130,7 +130,8 @@ Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
 - Hook points are `session_start`, `session_end`, `turn_start`, `user_message`, `model_request`, `model_response`, `tool_before`, and `tool_after`.
   - Hooks run in ascending priority, then plugin id.
   - Hooks return `Continue`, `Stop` (turn-level points), or `Deny` (`tool_before`). The first `Stop`/`Deny` wins.
-  - A hook that errors, panics, times out, or answers something its point does not allow disables that plugin's hooks **for the session** and emits one `plugin.error{plugin, point, message}`. A hook timeout defaults to 5s (`<id>.hook_timeout_s`).
+  - Each hook runs on a scratch copy of the event; only a valid `Continue`, `Stop`, or `Deny` commits its changes. An error, panic, timeout, invalid answer, or cancellation discards them.
+  - A fault follows the hook's `fault_policy`: gating points default to fail closed (the hook stays active and returns `Stop`/`Deny` with reason `the hook faulted: <message>`), while observers and bookkeeping default to fail open (that one hook is turned off for the session and the chain continues). The first fault per plugin emits one `plugin.error{plugin, point, message}`. A hook timeout defaults to 5s (`<id>.hook_timeout_s`).
 - **Required capabilities** are checked at startup, with errors that name the candidate plugins:
   - a `Provider` implementation matching the resolved provider's `api`
   - exactly one executor matching `sandbox.mode`

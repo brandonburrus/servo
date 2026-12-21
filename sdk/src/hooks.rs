@@ -497,12 +497,34 @@ impl EndReason {
     }
 }
 
+/// What the host does when a hook faults.
+///
+/// A fault is an `Err`, a panic, a timeout, or an answer the point cannot honour.
+/// A cancellation is not a fault: it discards the scratch copy and returns
+/// `Continue`, leaving the caller's cancellation check to decide the turn.
+/// Either way the hook's changes to the event are discarded: a hook writes to a
+/// scratch copy, and only a valid `Continue`, `Stop`, or `Deny` is committed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FaultPolicy {
+    /// Keep enforcement: end the action at points that can end it (`Stop` at a
+    /// turn point, `Deny` at `ToolBefore`), and at every other point leave the
+    /// hook active and discard its change. The hook is not turned off.
+    FailClosed,
+    /// Turn this hook off for the rest of the session and carry on, so an
+    /// observer or bookkeeping hook cannot take a turn down.
+    #[default]
+    FailOpen,
+}
+
 /// One plugin's answer at one point.
 ///
 /// Called in the turn's task, in ascending [`priority`](Hook::priority) order,
-/// then by plugin id. A hook that fails — an `Err`, a panic, or more than its
-/// timeout — is turned off for the rest of the session by the host, and the loop
-/// carries on as if it had said [`HookOutcome::Continue`].
+/// then by plugin id. A hook writes to a scratch copy of the event; the host
+/// commits its changes only when it returns an honourable answer (`Continue`,
+/// `Stop` where allowed, or `Deny` at `ToolBefore`). An error, panic, timeout,
+/// invalid answer, or cancellation discards the copy and follows
+/// [`fault_policy`](Hook::fault_policy): enforcement fails closed, while an
+/// observer fails open and is turned off for the rest of the session.
 #[async_trait]
 pub trait Hook: Send + Sync + 'static {
     /// Which point this hook is for.
@@ -514,6 +536,22 @@ pub trait Hook: Send + Sync + 'static {
     /// both rewrites a call and checks it can say which happens first.
     fn priority(&self) -> i32 {
         0
+    }
+
+    /// What a fault in this hook means to the loop.
+    ///
+    /// The default treats a hook on a point that can end the action as
+    /// enforcement and fails closed; observers at read-only points fail open. A
+    /// hook on a gating point that only observes or records state overrides this
+    /// to [`FaultPolicy::FailOpen`].
+    fn fault_policy(&self) -> FaultPolicy {
+        match self.point() {
+            HookPoint::TurnStart
+            | HookPoint::UserMessage
+            | HookPoint::ModelRequest
+            | HookPoint::ToolBefore => FaultPolicy::FailClosed,
+            _ => FaultPolicy::FailOpen,
+        }
     }
 
     /// Answer the point, and change what the point allows changing.

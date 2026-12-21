@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    ContentPart, Hook, HookEvent, HookOutcome, HookPoint, Message, Redactor, Result, SecretStore,
-    SessionCtx,
+    ContentPart, FaultPolicy, Hook, HookEvent, HookOutcome, HookPoint, Message, Redactor, Result,
+    SecretStore, SessionCtx,
 };
 
 use crate::store::KeychainStore;
@@ -39,6 +39,13 @@ impl Hook for RedactionHook {
 
     fn priority(&self) -> i32 {
         100
+    }
+
+    // A redaction fault must never turn this hook off: at points that can end the
+    // action it stops or denies, and at the others it stays active so the next
+    // message, request, or output is still scrubbed.
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailClosed
     }
 
     async fn call(&self, event: &mut HookEvent<'_>, _ctx: &SessionCtx) -> Result<HookOutcome> {
@@ -1282,5 +1289,26 @@ mod tests {
         assert!(emitted.len() < 10_000, "output was {} bytes", emitted.len());
         assert!(!emitted.contains("秘秘"));
         assert!(emitted.starts_with("before "));
+    }
+
+    #[test]
+    fn every_redaction_point_fails_closed() {
+        let (_dir, store) = test_store();
+        for point in [
+            HookPoint::SessionStart,
+            HookPoint::SessionEnd,
+            HookPoint::TurnStart,
+            HookPoint::UserMessage,
+            HookPoint::ModelRequest,
+            HookPoint::ModelResponse,
+            HookPoint::ToolBefore,
+            HookPoint::ToolAfter,
+        ] {
+            assert_eq!(
+                RedactionHook::new(Arc::clone(&store), point).fault_policy(),
+                FaultPolicy::FailClosed,
+                "{point:?}"
+            );
+        }
     }
 }

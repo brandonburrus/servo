@@ -271,11 +271,14 @@ handle names the child's own directory, never its parent's. The `macos` executor
 write-denies `plugins/`, so a command the model runs cannot change what a plugin
 kept there, and a fork does not copy it.
 
-`hooks_active(plugin)` says whether `plugin`'s hooks are still being called in this
-session. A hook that errors, panics, or runs past its timeout turns off every hook of
-its plugin for the rest of the session, and the host records a `plugin.error`. A slash
+`hooks_active(plugin)` says whether every hook `plugin` registered is still
+active in this session. A fail-open hook that errors, panics, runs past its
+timeout, or gives an invalid answer turns off only itself for the rest of the
+session, and the host records the plugin's first fault as `plugin.error`; the
+plugin's other hooks and its fail-closed hooks stay active. If the whole plugin
+is off, or any hook of it is off, `hooks_active` answers `false`. A slash
 command that depends on its plugin's hooks, such as one that leaves something for a
-hook to deliver, asks first and refuses when they are off. A handle that cannot say
+hook to deliver, asks first and refuses when any hook is off. A handle that cannot say
 answers `true`, as one with no hooks of its own does.
 
 `ask` sends one turn and returns the reply text; `send` starts a turn and

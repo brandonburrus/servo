@@ -2309,16 +2309,17 @@ impl App {
                 self.finish_reply();
                 true
             }
-            // A hook that faults is turned off and the point goes on, so the turn
-            // it was watching can still succeed. A failure block here would draw a
-            // fatal-looking red over a turn that finished, and take the turn's own
-            // green with it: the fault is a thing to look twice at, no more.
+            // A fault is reported as a warning rather than a failure block: a
+            // fail-open hook is turned off while the turn goes on, and a
+            // fail-closed one stops or denies an action without failing the turn's
+            // log entry. A failure block would draw a fatal-looking red over what
+            // the loop handled.
             EventPayload::PluginError {
-                plugin, message, ..
+                plugin,
+                point,
+                message,
             } => {
-                self.warning(format!(
-                    "{plugin} was turned off for this session: {message}"
-                ));
+                self.warning(format!("{plugin} failed at {}: {message}", point.as_str()));
                 true
             }
             EventPayload::ChildSpawned { child_id, .. } => {
@@ -5095,9 +5096,9 @@ mod tests {
         assert_eq!(output, vec!["first", "second"]);
     }
 
-    /// A hook that faults is turned off and the point goes on, so the turn it was
-    /// watching can finish: drawing that as a failure would paint a red block and
-    /// take the turn's own mark over a turn that succeeded.
+    /// A hook fault is reported as a warning, whether it stopped or denied an
+    /// action or turned a fail-open hook off, without painting the turn as a
+    /// failed one.
     #[test]
     fn a_plugin_that_faulted_is_a_warning_and_the_turn_still_succeeds() {
         let mut app = app();
@@ -5118,7 +5119,9 @@ mod tests {
                 Block::Note {
                     kind: NoteKind::Warning,
                     text
-                } if text.contains("guard") && text.contains("turned off")
+                } if text.contains("guard")
+                    && text.contains("failed at turn_start")
+                    && text.contains("the hook panicked")
             )),
             "the fault is not on screen as a warning: {:?}",
             notes(&app)

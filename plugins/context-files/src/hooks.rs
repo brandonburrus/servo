@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::{CallId, HookPoint, Message};
-use servo_agent_sdk::{Hook, HookEvent, HookOutcome, Result, SessionCtx};
+use servo_agent_sdk::{FaultPolicy, Hook, HookEvent, HookOutcome, Result, SessionCtx};
 
 use crate::Config;
 use crate::files::{self, Excerpt};
@@ -58,6 +58,10 @@ pub(crate) struct Resync;
 impl Hook for Resync {
     fn point(&self) -> HookPoint {
         HookPoint::ModelRequest
+    }
+
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailOpen
     }
 
     async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
@@ -117,6 +121,10 @@ impl Hook for Track {
 
     fn priority(&self) -> i32 {
         TRACK_PRIORITY
+    }
+
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailOpen
     }
 
     async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
@@ -724,5 +732,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result.text, "x");
+    }
+
+    #[test]
+    fn bookkeeping_hooks_fail_open() {
+        assert_eq!(Resync.fault_policy(), FaultPolicy::FailOpen);
+        assert_eq!(Track.fault_policy(), FaultPolicy::FailOpen);
     }
 }

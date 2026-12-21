@@ -60,7 +60,7 @@ Wiring the base budget into `task verify` is separate work.
 | A verdict that cannot be stored | `reaped` cannot be written | The pass stops where it is, the records not yet reached are left on disk, one warning says so, and the interrupted outcome is reported as unknown | Free space and resume again |
 | Concurrent open of a session | `flock` fails | `SessionLocked{pid}` error, exit 2 | User closes the other process or resumes another session |
 | Disk full on append | `ENOSPC` | Session stops before the next model request. The failure is reported on stderr, not in a log that cannot be written. | User frees space and retries the turn |
-| Plugin hook error/panic/timeout | Result, `catch_unwind`, timer | That plugin's hooks are disabled for the session, with one `plugin.error` | Fix the plugin. Other plugins are unaffected. |
+| Plugin hook error/panic/timeout | Result, `catch_unwind`, timer | Stage changes on a scratch copy and commit only a valid answer. A fail-closed gating hook stays active and returns `Stop`/`Deny`; a fail-open hook is turned off for the session without affecting its plugin's other hooks, and the action or turn continues. One `plugin.error` per plugin per session | Fix the plugin |
 | Plugin startup failure | `register` returns Err | Servo refuses to start and names the plugin | Disable it in config |
 | Duplicate command name | Registry insert | Startup error naming both plugins | Disable or rename one |
 | Command named `servo` | Registry validation | Startup error naming the plugin, because the shim would shadow the harness | Rename the command |

@@ -71,15 +71,31 @@ host installed no redactor, it returns the text unchanged, so calling it is neve
 reason to refuse to work. The host sets the redactor with
 `SessionState::set_redactor`, taking a `servo_agent_sdk::RedactFn`.
 
-An error, panic, or timeout in a hook disables all hooks owned by that plugin
-for the rest of the session, records `plugin.error`, and lets the turn continue
-as `Continue`. The timeout is `<plugin-id>.hook_timeout_s`, default 5 seconds, or the plugin's own
+Every hook receives a scratch copy of the event. Its changes are committed only
+when it returns a valid answer: `Continue`, `Stop` where the point allows it, or
+`Deny` at `ToolBefore`. An error, panic, timeout, invalid answer, or cancellation
+discards the copy.
+
+A fault follows the hook's `fault_policy()`: gating points (`TurnStart`,
+`UserMessage`, `ModelRequest`, `ToolBefore`) default to `FailClosed`, keeping the
+hook active and turning the fault into `Stop` or `Deny` with reason
+`the hook faulted: <message>`; observer and bookkeeping points default to
+`FailOpen`, turning off only that hook for the rest of the session. A hook on a
+gating point that only observes or records state can override `FailOpen`, while
+`RedactionHook` overrides every point to `FailClosed`; at a point with no stop or
+deny verdict a fail-closed hook still stays active, drops its change, and lets
+the action continue. The first fault per plugin emits `plugin.error{plugin,
+point, message}`; later faults from it do not repeat the event. Cancellation is
+not a fault: the copy is dropped, no event is emitted, and the hook returns
+`Continue` while the caller's cancellation check decides the turn's outcome. The
+timeout is `<plugin-id>.hook_timeout_s`, default 5 seconds, or the plugin's own
 `Manifest::with_hook_timeout_s(seconds)` when its hooks need longer (the compaction
 plugin declares 120, and the checkpoints plugin 30); the config key overrides it.
 
-A `/reload` keeps both: plugin state and disabled hooks belong to the session,
-not to the reloaded plugin set, and a plugin removed and added back finds the
-state it left. In a session that has started, a plugin the reload adds gets
+A `/reload` keeps what the session built up: plugin state, hooks turned off by
+fail-open faults, and plugins that already reported a fault belong to the
+session, not to the reloaded plugin set, so a plugin removed and added back finds
+the state it left. In a session that has started, a plugin the reload adds gets
 `session_start`, and one it removes gets `session_end` with reason `completed`,
 so each plugin sees a matching pair.
 

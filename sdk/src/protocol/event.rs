@@ -560,9 +560,11 @@ pub enum EventPayload {
         output_lines: u64,
         binary: bool,
     },
-    /// A plugin's hook raised, panicked, or ran past its timeout, so how it
-    /// answered cannot be trusted. Its hooks are off for the rest of the session;
-    /// the loop went on as if it had said `continue`.
+    /// A plugin's hook raised, panicked, ran past its timeout, or answered
+    /// something its point cannot honour, so how it answered cannot be trusted.
+    /// A fail-closed hook stays active and stops or denies where its point can;
+    /// a fail-open hook is off for the rest of the session and the point goes
+    /// on. One fault names one plugin once, and its changes are discarded.
     #[serde(rename = "plugin.error")]
     PluginError {
         plugin: String,

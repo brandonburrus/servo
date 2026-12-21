@@ -722,14 +722,11 @@ async fn a_tool_after_hook_rewrites_the_output_the_model_reads() {
 }
 
 #[tokio::test]
-async fn a_hook_that_panics_is_off_for_the_rest_of_the_session() {
+async fn a_panicking_user_message_hook_stops_the_turn_and_stays_active() {
     let dir = tempdir();
     let sink = RecordingSink::new();
     let calls = Arc::new(Mutex::new(0));
-    let provider = ScriptedProvider::new([
-        Script::Deltas(text_reply("first")),
-        Script::Deltas(text_reply("second")),
-    ]);
+    let provider = ScriptedProvider::new([]);
     let mut session = open(
         &dir,
         vec![hook(
@@ -738,7 +735,7 @@ async fn a_hook_that_panics_is_off_for_the_rest_of_the_session() {
             Behaviour::Panic,
             &calls,
         )],
-        provider,
+        provider.clone(),
         &sink,
     );
 
@@ -747,32 +744,43 @@ async fn a_hook_that_panics_is_off_for_the_rest_of_the_session() {
             .send("say something", &CancellationToken::new())
             .await
             .expect("a turn");
-        assert_eq!(turn.reason, TurnReason::Completed);
+        assert_eq!(turn.reason, TurnReason::Stopped);
+        let stopped_by = sink
+            .payloads()
+            .into_iter()
+            .rev()
+            .find_map(|payload| match payload {
+                EventPayload::TurnFinished { stopped_by, .. } => stopped_by,
+                _ => None,
+            })
+            .expect("the turn records who stopped it");
+        assert_eq!(stopped_by.plugin, "guard");
+        assert_eq!(
+            stopped_by.reason,
+            "the hook faulted: the hook panicked: the fixture hook failed"
+        );
     }
 
-    // The loop carried on as if the hook had said nothing, and the plugin was
-    // switched off after the first fault: one call, one error, not one per turn.
-    assert_eq!(*calls.lock().unwrap(), 1);
+    // A gating hook fails closed without turning itself off: it is asked again
+    // and the plugin names only its first fault.
+    assert_eq!(*calls.lock().unwrap(), 2);
+    assert!(provider.requests().is_empty());
     let errors = plugin_errors(&sink);
     assert_eq!(
-        errors.len(),
-        1,
-        "one fault names one plugin once: {errors:?}"
+        errors,
+        vec![(
+            "guard".to_owned(),
+            "user_message: the hook panicked: the fixture hook failed".to_owned()
+        )]
     );
-    assert_eq!(errors[0].0, "guard");
-    assert!(errors[0].1.starts_with("user_message"), "{errors:?}");
-    assert!(errors[0].1.contains("panicked"), "{errors:?}");
 }
 
 #[tokio::test]
-async fn a_hook_that_never_returns_times_out_and_is_off_too() {
+async fn a_hanging_user_message_hook_times_out_and_stops_each_turn() {
     let dir = tempdir();
     let sink = RecordingSink::new();
     let calls = Arc::new(Mutex::new(0));
-    let provider = ScriptedProvider::new([
-        Script::Deltas(text_reply("first")),
-        Script::Deltas(text_reply("second")),
-    ]);
+    let provider = ScriptedProvider::new([]);
     let mut session = open(
         &dir,
         vec![hook(
@@ -786,16 +794,72 @@ async fn a_hook_that_never_returns_times_out_and_is_off_too() {
     );
 
     for _ in 0..2 {
-        session
+        let turn = session
             .send("say something", &CancellationToken::new())
             .await
             .expect("a turn");
+        assert_eq!(turn.reason, TurnReason::Stopped);
     }
 
-    assert_eq!(*calls.lock().unwrap(), 1);
+    assert_eq!(*calls.lock().unwrap(), 2);
     let errors = plugin_errors(&sink);
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(errors[0].1.contains("did not answer within"), "{errors:?}");
+    assert!(
+        errors[0]
+            .1
+            .starts_with("user_message: the hook did not answer within"),
+        "{errors:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_panicking_observer_hook_is_off_while_another_of_its_plugin_stays_on() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let broken_calls = Arc::new(Mutex::new(0));
+    let healthy_calls = Arc::new(Mutex::new(0));
+    let provider = ScriptedProvider::new([
+        Script::Deltas(text_reply("first")),
+        Script::Deltas(text_reply("second")),
+    ]);
+    let mut session = open(
+        &dir,
+        vec![
+            hook(
+                "observer",
+                HookPoint::ModelResponse,
+                Behaviour::Panic,
+                &broken_calls,
+            ),
+            hook(
+                "observer",
+                HookPoint::ModelResponse,
+                Behaviour::Continue,
+                &healthy_calls,
+            ),
+        ],
+        provider,
+        &sink,
+    );
+
+    for _ in 0..2 {
+        let turn = session
+            .send("say something", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        assert_eq!(turn.reason, TurnReason::Completed);
+    }
+
+    assert_eq!(*broken_calls.lock().unwrap(), 1);
+    assert_eq!(*healthy_calls.lock().unwrap(), 2);
+    let errors = plugin_errors(&sink);
+    assert_eq!(
+        errors,
+        vec![(
+            "observer".to_owned(),
+            "model_response: the hook panicked: the fixture hook failed".to_owned()
+        )]
+    );
 }
 
 #[tokio::test]
@@ -866,14 +930,14 @@ impl Hook for PanicsWhileBuilding {
 }
 
 #[tokio::test]
-async fn a_hook_that_panics_before_it_answers_is_turned_off() {
+async fn a_hook_that_panics_before_it_answers_stops_the_turn() {
     let dir = tempdir();
     let sink = RecordingSink::new();
-    let provider = ScriptedProvider::new([Script::Deltas(text_reply("hi"))]);
+    let provider = ScriptedProvider::new([]);
     let mut session = open(
         &dir,
         vec![RegisteredHook::new("guard", Arc::new(PanicsWhileBuilding))],
-        provider,
+        provider.clone(),
         &sink,
     );
 
@@ -881,7 +945,12 @@ async fn a_hook_that_panics_before_it_answers_is_turned_off() {
         .send("say hi", &CancellationToken::new())
         .await
         .expect("a turn");
-    assert_eq!(turn.reason, TurnReason::Completed);
+    assert_eq!(turn.reason, TurnReason::Stopped);
+    assert_eq!(
+        turn.stopped_by.expect("stopped by the hook").reason,
+        "the hook faulted: the hook panicked: built before it answered"
+    );
+    assert!(provider.requests().is_empty());
     assert_eq!(
         plugin_errors(&sink),
         vec![(

@@ -99,12 +99,12 @@ undo. The same applies to the changes Servo saved first.
 `/undo` does nothing, and says why, when:
 
 - a turn is running. Press `Esc` to interrupt it, then run `/undo`;
-- the plugin's hooks were switched off for the session because one of them failed
-  (the `plugin.error` event says why). The note that tells the model what an undo
-  moved is delivered by a hook, so an undo now would change files the model is never
-  told about, and no new restore points are being recorded either. Nothing is
-  changed. Resume the session with `/resume`, or start a new one, to turn the plugin
-  back on;
+- one or more checkpoint hooks were switched off for the session because a hook
+  failed (the `plugin.error` event says why). The note that tells the model what
+  an undo moved is delivered by a hook, so `/undo` refuses while any checkpoint
+  hook is off, even though other hooks and plugins stay active. Nothing is changed.
+  Resume the session with `/resume`, or start a new one, to switch every hook back
+  on;
 - the session has no restore points yet, because no tool call has changed a file in
   it, or because it is not in a git checkout, where checkpoints are off;
 - a restore point's content is gone (for example, your repository's `git gc`

@@ -377,14 +377,19 @@ against one that is working around it. These are the places it does not hold:
   else Servo is doing, the terminal interface's drawing included, and that no
   timeout can interrupt. It takes about half a second for a 150 MB log in a release
   build, and it grows with the log.
-- A budgeting hook that fails or runs out of time is switched off for the rest of
-  the session, as any plugin's hooks are, and the failure is recorded as a
-  `plugin.error` event. The session then runs unbounded, and exits `0` if it
-  finishes. `servo run` says so on stderr, `-q` or not, and the terminal interface
-  shows a warning in the transcript:
+- A budgeting hook at `TurnStart` or `ModelRequest` is a gating hook and fails
+  closed: if it fails or runs out of time, it stays active, the failure is
+  recorded as a `plugin.error` event, and the turn stops with
+  `the hook faulted: <message>` instead of running unbounded. The `ModelResponse`
+  observer hook fails open, so a fault there disables only that hook and can leave
+  `tokens` and `cost` undercounted while `turns` and `requests` stay enforced.
+  `servo run` and the headless frontend say so on stderr, `-q` or not, and the
+  terminal interface shows a warning in the transcript. A fail-closed stop ends a
+  headless run with exit `4`, like a reached cap; the terminal interface shows
+  the stop and stays open:
 
   ```text
-  warning: plugin budgeting failed at model_request and is off for the rest of this session: the hook panicked: boom
+  warning: plugin budgeting failed at model_request: the hook panicked: boom
   ```
 - Exit `4` belongs to headless runs. The terminal interface shows the stop and
   stays open, and when you quit it exits `0`.

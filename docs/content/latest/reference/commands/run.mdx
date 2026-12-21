@@ -147,10 +147,13 @@ model with no known price, the same prefix names the model and the hint says to
 price it or remove `budgeting.limits.cost`, failing closed before any request. A
 turn another plugin stopped is not a failure and exits `0`.
 
-A plugin whose hook fails is turned off for the rest of the session and the turn
-goes on, so `servo run` prints one `warning: plugin <name> failed at <point> and is
-off for the rest of this session: <message>` line on stderr for each, which `-q`
-keeps and `--json` keeps off stdout.
+A plugin hook that fails follows its fault policy. Gating hooks fail closed: they
+stay active and the call ends the turn or denies the tool with reason
+`the hook faulted: <message>`. Observer and bookkeeping hooks fail open: only
+that hook is turned off for the rest of the session and the action continues.
+Either way the plugin's first fault is recorded as `plugin.error`, and `servo run`
+prints one `warning: plugin <name> failed at <point>: <message>` line on stderr,
+which `-q` keeps and `--json` keeps off stdout.
 
 | Exit | Meaning |
 |---|---|

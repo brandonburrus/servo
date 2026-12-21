@@ -67,7 +67,7 @@ pub use frontend::{
     SubmitWhileRunning, TranscriptVerbosity,
 };
 pub use hooks::{
-    BashCall, BashOutput, EndReason, Hook, HookEvent, HookOutcome, ModelRef, RedactFn,
+    BashCall, BashOutput, EndReason, FaultPolicy, Hook, HookEvent, HookOutcome, ModelRef, RedactFn,
     RegisteredHook, SessionCtx, SessionState, WarnFn,
 };
 pub use manager::{

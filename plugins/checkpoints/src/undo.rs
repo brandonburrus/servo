@@ -104,16 +104,16 @@ impl SlashCommand for Undo {
             services.print("This session is running a turn; interrupt it with Esc, then `/undo`");
             return Ok(());
         }
-        // The host switches a plugin's hooks off for the rest of a session when one
-        // of them fails. The note that tells the model what an undo moved rides on
-        // one of them, so an undo now would change files the model is never told
-        // about, and no new restore points are being recorded either.
+        // A fail-open checkpoint hook switched off on its own can leave the note
+        // that tells the model what an undo moved or the recording of new restore
+        // points unavailable. An undo now could change files the model is never
+        // told about, so refuse it while any checkpoint hook is off.
         if !session.hooks_active(ID) {
             services.print(
-                "Checkpoints are switched off for this session because one of their hooks \
-                 failed (the plugin's error says why). Nothing was changed: the model could \
-                 not be told what an undo moved. `/resume` the session or start a new one to \
-                 turn them back on",
+                "One or more checkpoint hooks are switched off for this session because a \
+                 hook failed (the plugin's error says why). Nothing was changed: the model \
+                 may not be told what an undo moved. `/resume` the session or start a new \
+                 one to turn them back on",
             );
             return Ok(());
         }
@@ -446,7 +446,10 @@ mod tests {
         run(&project, &surface, "").await;
 
         let said = surface.text();
-        assert!(said.contains("switched off"), "{said}");
+        assert!(
+            said.contains("One or more checkpoint hooks are switched off"),
+            "{said}"
+        );
         assert!(said.contains("Nothing was changed"), "{said}");
         assert_eq!(project.read("README").as_deref(), Some("changed\n"));
         assert_eq!(project.read("new.txt").as_deref(), Some("made\n"));

@@ -136,11 +136,15 @@ sentence, so its stated intent stays visible next to the command.
 | Turn | `HookPoint::TurnStart` / `SessionStart` / `SessionEnd` | Observe and optionally stop a turn |
 | Surface | `Frontend` and `SlashCommand` | Drive sessions and add typed commands |
 
-Hooks at one point run in ascending priority, then by plugin id. A hook that
-returns `Err`, panics, or exceeds its timeout disables every hook owned by that
-plugin for the rest of the session, and the loop continues as if the hook
-returned `Continue`. `Deny` is valid at
-`ToolBefore`; `Stop` is valid at points inside a turn. A model's reply is
+Hooks at one point run in ascending priority, then by plugin id. Each hook gets a
+scratch copy of the event; its changes are committed only on a valid `Continue`,
+`Stop` where allowed, or `Deny` at `ToolBefore`, and dropped on an error, panic,
+timeout, invalid answer, or cancellation. Gating points (`TurnStart`,
+`UserMessage`, `ModelRequest`, `ToolBefore`) fail closed: the hook stays active and
+returns `Stop` or `Deny` with reason `the hook faulted: <message>`. Observer and
+bookkeeping points fail open: only that hook is turned off for the session and the
+loop continues. The first fault from a plugin records `plugin.error`. `Deny` is
+valid at `ToolBefore`; `Stop` is valid at points inside a turn. A model's reply is
 read-only to hooks, because rewriting it would put words in the model's mouth in
 the transcript.
 

@@ -108,7 +108,7 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 | `context.edit` | yes | `op` (`drop`\|`summarize`\|`pin`\|`unpin`), `msg_ids` [msg_id], `text?` (the summary, for `summarize` only). A change to the model's view of the transcript, committed by the `context` command or any plugin holding the session's handle ([ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)). Every id names a logged message; a tool result has none and is edited with the message that made its call. |
 | `approval.requested` | yes | `approval_id`, `call_id`, `kind` (`sandbox.escalation`), `detail` {`exit_code?`, `denials` [{`operation`, `target`}], `grant?` {`write?`, `network?`}} |
 | `approval.resolved` | yes | `approval_id`, `decision` (`allow_once`\|`allow_unsandboxed`\|`deny`), `by` (`user`\|`policy`) |
-| `plugin.error` | yes | `plugin`, `point`, `message` |
+| `plugin.error` | yes | `plugin`, `point`, `message`. Emitted once per plugin per session for the first fault, naming the hook point where it happened and the error, panic, timeout, or invalid answer. |
 | `plugin.event` | yes | `plugin`, `kind`, `data` (opaque; namespaced by plugin) |
 | `warning` | yes | `code`, `message`. A plugin's `SessionCtx::warn` commits one with the plugin's id as `code`. A resume commits one with code `prompt_cache` when the provider's prompt cache starts cold: the prompt is not the one the last request sent, or the encoder version moved (never when `caching.mode` is `none`, and never when the log holds no `model.request`). |
 

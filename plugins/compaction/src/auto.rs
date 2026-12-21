@@ -2,7 +2,7 @@
 //! compact when the last request came within the threshold of the window.
 
 use async_trait::async_trait;
-use servo_agent_sdk::{Hook, HookEvent, HookOutcome, HookPoint, Result, SessionCtx};
+use servo_agent_sdk::{FaultPolicy, Hook, HookEvent, HookOutcome, HookPoint, Result, SessionCtx};
 
 use crate::compact::{Outcome, compact};
 
@@ -52,6 +52,10 @@ pub(crate) struct AutoCompact {
 impl Hook for AutoCompact {
     fn point(&self) -> HookPoint {
         HookPoint::TurnStart
+    }
+
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailOpen
     }
 
     async fn call(&self, _event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
@@ -347,6 +351,18 @@ mod tests {
             }
             .point(),
             HookPoint::TurnStart
+        );
+    }
+
+    #[test]
+    fn bookkeeping_hooks_fail_open() {
+        assert_eq!(RecordUsage.fault_policy(), FaultPolicy::FailOpen);
+        assert_eq!(
+            AutoCompact {
+                threshold_percent: 80
+            }
+            .fault_policy(),
+            FaultPolicy::FailOpen
         );
     }
 }
