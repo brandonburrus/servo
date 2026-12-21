@@ -852,6 +852,10 @@ impl EventSink for Fanout {
             queued,
             event: event.clone(),
         });
+        // The record is complete before the frontend is called: a sink that
+        // reads the committed events from inside its own write must not wait on
+        // this writer's hold of the record.
+        drop(record);
         // Last, and after the record: a frontend that refuses this event, or
         // unwinds on it, is a surface that missed a drawing. The log has the
         // event, and both the snapshot and a replay still hand it back.
@@ -1240,6 +1244,48 @@ mod tests {
         let emitter = Emitter::resume_from(recorder.clone(), 41);
         emitter.commit(payload());
         assert_eq!(recorder.events()[0].seq, Some(42));
+    }
+
+    /// A frontend that reads the committed events during its own write.
+    #[derive(Default)]
+    struct ReadsRecordDuringWrite {
+        fanout: Mutex<Option<std::sync::Weak<Fanout>>>,
+        record_was_free: AtomicBool,
+    }
+
+    impl EventSink for ReadsRecordDuringWrite {
+        fn write(&self, _event: Event) -> io::Result<()> {
+            let fanout = self
+                .fanout
+                .lock()
+                .expect("no test poisons the lock")
+                .as_ref()
+                .and_then(std::sync::Weak::upgrade);
+            if let Some(fanout) = fanout {
+                self.record_was_free
+                    .store(fanout.record.try_lock().is_ok(), Ordering::SeqCst);
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_frontend_can_read_the_record_while_it_is_handed_the_event() {
+        let frontend = Arc::new(ReadsRecordDuringWrite::default());
+        let fanout = Fanout::new(
+            recorder(),
+            Arc::clone(&frontend) as Arc<dyn EventSink>,
+            8,
+            Vec::new(),
+        );
+        *frontend.fanout.lock().expect("no test poisons the lock") = Some(Arc::downgrade(&fanout));
+        fanout
+            .write(Event::transient(payload()))
+            .expect("the write succeeds");
+        assert!(
+            frontend.record_was_free.load(Ordering::SeqCst),
+            "the record stayed locked across the frontend's write"
+        );
     }
 
     /// A frontend that unwinds, standing in for a surface bug mid-draw.
