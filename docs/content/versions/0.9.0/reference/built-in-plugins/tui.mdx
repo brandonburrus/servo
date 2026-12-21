@@ -1,0 +1,44 @@
+---
+title: TUI
+description: "The terminal built-in plugin: interactive sessions, slash commands, keybinds, and display settings."
+order: 21
+---
+
+`tui` is the interactive terminal frontend. It is the surface you get when you run `servo` without a subcommand. The default build enables it; a build compiled without the `tui` feature has no interactive frontend, and a linked `tui` plugin can be turned off with `tui.disabled`.
+
+## Contributions
+
+- The interactive terminal frontend with a transcript, streaming replies, tool output, and a prompt. A turn that carried files shows one dim row per file under its words, naming the kind and the file name (`Image · shot.png`, `PDF · spec.pdf`); a name too long for the terminal is cut with `…`.
+- Paste handling: a large paste is held behind one `[Pasted N lines]` placeholder and sent whole, and pasted text is never a command, a shell line, or a mention.
+- One completion list for slash commands and skills (after a leading `/`) and for workspace files (after a typed `@`), with its sources named on its top edge.
+- `@path` mentions: the text of each file you name is read when you send the line and follows it to the model, inside the project folder and outside the sandbox's protected paths.
+- `!command`: a line you type that starts with `!` runs as a shell command through the session's executor between turns, without a model turn, and the model reads it with your next message.
+- `Ctrl+E`: write the prompt in `$VISUAL` or `$EDITOR`.
+- The built-in slash commands: `/help`, `/new` (also `/clear`), `/resume`, `/fork`, `/rename`, `/copy`, `/model`, `/sandbox`, `/permissions`, `/effort`, `/keybinds`, `/theme`, `/reload`, `/plugin`, `/config`, and `/quit`.
+- The approval question for rerunning a command the sandbox refused.
+- Warnings from plugins, config, and the prompt budget, shown when the interface opens and until you send your first line to the model. A slash command does not clear them, and `/new` and `/resume` do not repeat them; they say only what is about that session.
+- Plugin-contributed slash commands, collected from every enabled plugin.
+- Keybinding overrides in `~/.servo/keybinds.json`, read at startup and written by the `/keybinds` screen, which applies a change at once. See [Customize keybinds](/reference/keybinds/#customize-keybinds).
+
+## Settings
+
+The `tui` config block is shared with the `servo run` stream. See [config.json](/reference/configuration/config-json/#tui) for full types and validation rules.
+
+| Key | Default | Behavior |
+|---|---|---|
+| `bash_verbosity` | `"command"` | How much of a command block appears by default: `description`, `command`, or `output`. Failed commands always show output. `servo run --bash-verbosity LEVEL` overrides this for one run. |
+| `transcript_verbosity` | `"condensed"` | How interactive turns group work: `full` or `condensed`. Condensed folds contiguous pure thoughts, working or succeeded commands, and loaded skills into one summary row (`Thought for 10.0s, ran 4 commands, loaded 2 skills`), keeping the current action visible until the next arrives; prose, notes, failures, and user turns stay visible. `Ctrl+O` expands one group and `Esc` closes it. |
+| `submit_while_running` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, `queue` holds it for the next one. `Ctrl+Enter` (or `Alt+Enter`) does the other. User-only. |
+| `hook_timeout_s` | `5` | Seconds a hook may run before it is disabled for the session. User-only and requires the `tui` plugin. |
+| `disabled` | `false` | Turns off the `tui` plugin. User-only. |
+
+Keys are not a `tui` setting. They live in their own file, `~/.servo/keybinds.json`, which the `/keybinds` screen edits; see [Keybinds](/reference/keybinds/#customize-keybinds).
+
+The colours are not a `tui` setting. The top-level `theme` key chooses them, for the terminal interface and the `servo run` stream alike; see [Themes](/reference/themes/).
+
+## Related
+
+- [Built-in Plugins](/reference/built-in-plugins/)
+- [Slash commands](/reference/slash-commands/)
+- [Keybinds](/reference/keybinds/)
+- [Interactive Sessions](/docs/interactive-sessions/)

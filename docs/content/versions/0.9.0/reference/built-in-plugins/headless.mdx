@@ -1,0 +1,30 @@
+---
+title: Headless
+description: "The headless built-in plugin: the non-interactive frontend a build has when it links no terminal frontend."
+order: 20
+---
+
+`headless` is the non-interactive frontend: the one a build has when it links no
+terminal frontend. It is required and cannot be disabled, so every build has a
+frontend that can drive a session. [`servo run`](/reference/commands/run/) is a
+command of its own and not this plugin: it has its own flags and event stream, and
+it works whether or not a terminal frontend is linked.
+
+## Behavior
+
+- Creates or resumes a session, sends the one task it was started with, waits for the
+  turn to finish, prints the answer, and exits.
+- Closes with the reason the turn ended and the same exit codes as `servo run`, so a
+  build without a terminal frontend is scriptable the same way. A turn the budget
+  stopped exits `4` and says why on stderr first.
+- Reads the same configuration layers as the terminal surface.
+
+## Configuration
+
+`headless` accepts no plugin settings. Setting `headless.disabled` is an error. Display-related settings such as `tui.bash_verbosity` are still read by the shared presentation layer for `servo run`.
+
+## Related
+
+- [Built-in Plugins](/reference/built-in-plugins/)
+- [Core](/reference/built-in-plugins/core/)
+- [servo run](/reference/commands/run/)

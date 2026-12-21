@@ -7,6 +7,91 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-21
+
+### Added
+
+- Answer questions from the model with `ask-user`. The model runs
+  `ask-user [-t <title>] [-c <choice>]... [-m] [--] <question>...`, and a
+  question box replaces the prompt. A free-form question takes a multiline
+  answer (`Enter` submits, `Shift+Enter` inserts a newline); a choice question
+  offers one-line single-select or `-m` multi-select options plus an optional
+  context field that `Tab` focuses (`Space` toggles multi-select options). `Esc`
+  declines, and `Ctrl+C` interrupts the turn. An approval or startup question
+  takes precedence and hides the box without discarding your draft, choices, or
+  context. The answer returns to the model as ordinary command output and is
+  never permission; question events omit the answer and context. Headless and
+  child sessions have no owner, so `ask-user` is absent there and never waits for
+  an answer; a question pending at resume is cancelled and the model is told no
+  answer was given.
+- Run long commands as session-owned background jobs. The model starts, lists,
+  reads, wakes on, and stops jobs with `job start [--name NAME] -- <command...>`,
+  `job list`, `job logs <id> [--tail LINES | --from BYTE]`,
+  `job wake [all | any | <job-id>]`, and `job kill <id>`; you use
+  `/jobs [list | logs <id> [--tail N | --from BYTE] | kill <id>]`. Jobs execute
+  the exact argv under the session's executor and sandbox, outlive the command
+  that started them, and are stopped when the session ends. A fork does not
+  inherit them, and resume stops a process group it can confirm and reports the
+  rest as unverified rather than guessing. `job wake` arms a non-blocking watch
+  and wakes the session with the jobs' final statuses; the terminal shows
+  `Background Job(s): N` above the prompt while jobs run, and pressing `Esc` on
+  an idle session with running jobs asks `Stop background jobs?` before
+  force-stopping them. Each log keeps up to `jobs.max_log_bytes` (default
+  52428800; output past the cap is discarded and the job marked `truncated`),
+  and displayed logs strip control sequences and redact secrets.
+  `jobs.disabled: true` removes the command, `/jobs`, and the plugin's hooks and
+  metadata while the host still supervises jobs.
+- Diagnose your installation with `servo doctor [--json | -d | --diagnostic]`.
+  It checks the executable, config layers, plugins, credential sources, project
+  trust, terminal capability, Git, and the diagnostic log in a fixed order,
+  reporting `pass`, `warn`, `fail`, or `skip` and exiting `1` when any check
+  fails. `--json` prints one object with `schema_version` `1`, and `-d` or
+  `--diagnostic` prints a plain-text bundle capped at 32 KiB for bug reports,
+  with home paths normalized. It is read-only: it changes no files, starts no
+  session or executor, makes no network request, and never reads keychain
+  entries or secret values; a keychain-backed credential is reported as
+  unverified rather than checked.
+- Show the release notes for the running build with `/changelog`. The notes are
+  embedded at build time, so it works offline without reading the repository or
+  docs site, takes no arguments, prints nothing to the model, and leaves the
+  transcript unchanged. A build without an embedded snapshot prints a warning
+  naming the running version.
+- See what a plugin is waiting on with live statuses. The activity line above
+  the prompt shows the first non-empty plugin status, such as
+  `Waiting for OS Keychain...` while an unlock prompt blocks a request, ahead of
+  `Waiting for user input...` and the turn's own activity; the timers hide while
+  it is shown, and its spinner keeps turning while idle. `servo plugin ls` lists
+  statuses as `id@priority` in its `STATUSES` column and prompt adornments as
+  `id@slot:order` in its `ADORNMENTS` column, and `--json` adds `statuses` and
+  `prompt_adornments`.
+
+### Changed
+
+- MCP servers connect on first use instead of at session start. The first
+  `mcp-<server>` command starts its server in the background and waits for the
+  connection; a server whose credentials are missing fails when needed.
+- The terminal interface adds `question` and `force_stop` contexts to
+  `/keybinds`, and pasting is dropped while the force-stop question is up.
+- In a condensed transcript, questions asked through `ask-user` and successful
+  `job start` calls fold into the summary row instead of adding to the command
+  count.
+- Credential redaction follows reloads and child sessions: a secret resolved or
+  withheld after a reload or in a child session is still scrubbed from logs,
+  telemetry, and command output.
+
+### Fixed
+
+- Starting a session no longer reads or unlocks the OS keychain, or requires
+  provider credentials to be present. A provider's key is resolved the first
+  time it is used, and a missing environment variable, missing keychain entry,
+  or disabled `secrets` plugin fails that request and names what is missing.
+  Startup validates credential sources without reading their values, and a
+  configured environment variable that happens to be set only seeds redaction.
+  If the keychain asks you to unlock it, `Waiting for OS Keychain...` appears
+  above the prompt until it responds.
+- The keychain wait indicator now reflects the store handling the operation after
+  `/reload` or a session switch instead of reading a stale counter.
+
 ## [0.9.0] - 2026-12-20
 
 ### Added
@@ -537,7 +622,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/brandonburrus/servo/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/brandonburrus/servo/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/brandonburrus/servo/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/brandonburrus/servo/compare/v0.6.0...v0.7.0
