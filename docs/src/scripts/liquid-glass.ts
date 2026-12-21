@@ -353,7 +353,8 @@ void main() {
     sdRoundBox(p + vec2(0.5, 0.0), halfSize, r) - sdRoundBox(p - vec2(0.5, 0.0), halfSize, r),
     sdRoundBox(p + vec2(0.0, 0.5), halfSize, r) - sdRoundBox(p - vec2(0.0, 0.5), halfSize, r)
   );
-  vec2 n = normalize(grad + vec2(1e-6));
+  float gradLen = length(grad);
+  vec2 n = gradLen > 1e-4 ? grad / gradLen : vec2(0.0);
   float lens = 1.0 - smoothstep(0.0, u_lens, d);
   float lens2 = lens * lens;
 
