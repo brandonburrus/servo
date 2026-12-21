@@ -887,9 +887,16 @@ async fn run(
     // typed, and it is counted before this turn's own count is released so that a
     // waiter is never told the session is idle between the two.
     for input in steering.close().into_iter().rev() {
+        let turn_id = TurnId::from(ids.next("turn"));
+        session
+            .emitter()
+            .transient(servo_agent_sdk::EventPayload::SteeringRequeued {
+                from_turn: turn.clone(),
+                turn_id: turn_id.clone(),
+            });
         idle.begin();
         queue.push_front(Pending {
-            turn: TurnId::from(ids.next("turn")),
+            turn: turn_id,
             input,
             answer: None,
         });

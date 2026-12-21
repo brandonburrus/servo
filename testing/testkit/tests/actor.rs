@@ -652,6 +652,20 @@ async fn input_steered_into_a_turn_that_is_interrupted_runs_as_the_next_turn() {
         [("start".to_owned(), false), ("redo it".to_owned(), false)],
         "committed when it ran as a turn, not before"
     );
+    let notices: Vec<_> = driven
+        .sink
+        .events()
+        .into_iter()
+        .filter_map(|event| match event.payload {
+            EventPayload::SteeringRequeued { from_turn, turn_id } => Some((from_turn, turn_id)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        notices,
+        [(first, outcome.turn_id.clone())],
+        "a watcher is told where the unread steering went before the next turn starts"
+    );
     driven.close().await;
 }
 

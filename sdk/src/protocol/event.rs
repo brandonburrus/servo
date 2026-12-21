@@ -366,6 +366,13 @@ pub enum EventPayload {
     },
     #[serde(rename = "turn.started")]
     TurnStarted { turn_id: TurnId },
+    /// Broadcast only: input steered into `from_turn` was not read by it and now
+    /// opens `turn_id` as the next turn. No committed event is needed because the
+    /// input's own `user.message` in that turn is the durable record of where it
+    /// went; a watcher gets this one as soon as the move is decided rather than
+    /// waiting to recognise its text in the next turn's opening message.
+    #[serde(rename = "steering.requeued")]
+    SteeringRequeued { from_turn: TurnId, turn_id: TurnId },
     #[serde(rename = "model.request")]
     ModelRequest {
         turn_id: TurnId,

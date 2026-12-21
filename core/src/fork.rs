@@ -244,6 +244,7 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::ReasoningChanged { .. }
         | EventPayload::SessionRenamed { .. }
         | EventPayload::TurnStarted { .. }
+        | EventPayload::SteeringRequeued { .. }
         | EventPayload::ModelDelta { .. }
         | EventPayload::ModelRetry { .. }
         | EventPayload::ModelError { .. }

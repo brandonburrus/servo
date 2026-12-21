@@ -599,6 +599,13 @@ impl LocalLogHandle {
                 "turn.started",
                 fields().string("turn_id", turn_id.as_str()),
             ),
+            EventPayload::SteeringRequeued { from_turn, turn_id } => (
+                LogLevel::Info,
+                "steering.requeued",
+                fields()
+                    .string("from_turn", from_turn.as_str())
+                    .string("turn_id", turn_id.as_str()),
+            ),
             EventPayload::TurnFinished {
                 turn_id,
                 reason,

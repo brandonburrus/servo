@@ -40,7 +40,7 @@ flowchart TB
 - Each session is a tokio task owning its state; the session actor (`core/src/actor.rs`). All mutation goes through its mailbox (`send`, `ask`, `interrupt`, `set_model`, `end`). The task owns the `Session` for as long as any handle on it exists, which is what lets a handle be `Send + Sync` without a mutex over a session the running turn is inside of.
   - A `send` while a turn runs queues and returns, so a person can type ahead; the queue drains one turn at a time.
   - A `steer` while a turn runs delivers the input to that turn instead of queueing it, and answers `Delivery::Steered` with the turn's id. The turn owns an inbox that is open from the moment the task picks it up until it decides its last reply; the task offers the input to it, and an inbox that is shut hands the input back, so the same call answers `Delivery::Queued` with a turn of its own. A `steer` on an idle session is that second case. The two answers are one atomic decision rather than a check followed by a send, so there is no moment at which an accepted input is never read.
-  - Input accepted by a turn that ends before reading it, because it was interrupted, failed, or stopped, is not lost: the task takes what is left in the inbox and queues it as turns of its own, in the order it arrived and ahead of the turns queued behind the one that ended. They are counted before the ending turn's count is released, so a `wait_idle` is never told the session is idle between the two. A close drops them with the rest of the queue.
+  - Input accepted by a turn that ends before reading it, because it was interrupted, failed, or stopped, is not lost: the task takes what is left in the inbox and queues it as turns of its own, in the order it arrived and ahead of the turns queued behind the one that ended. Each move broadcasts a transient `steering.requeued { from_turn, turn_id }` when the new turn is decided, so a watcher that was told `Delivery::Steered(old)` learns its turn changed without matching text in a later message. They are counted before the ending turn's count is released, so a `wait_idle` is never told the session is idle between the two. A close drops them with the rest of the queue.
   - `set_model` waits for the turn to end, because switching mid-turn would change the model under a request already sent.
   - A command for the person (`run_shell`) runs in the same task, beside the turns, when the session is idle and nothing is queued, and counts as busy while it runs: the task keeps answering the mailbox, so an `interrupt` stops it, a `send` queues behind it, a `set_model` waits for it, and a `reload` or a second command is refused. It is not a turn: no `turn.started`, no model request, no hook around it, and it ends with a `shell.finished` that folds to a user message ([executors](executors.md#person-run-commands)).
   - An `ask` is answered by the turn it starts: its answer when the turn finished, its error when it did not. A turn that failed after the model had already said something is a failed turn, so the text it stopped at is not handed back as an answer the asker could take for one.
@@ -72,7 +72,9 @@ on user input:
   hooks.turn_start(messages)      -> Continue | Stop(reason)
   hooks.user_message(&mut input)  -> Continue | Stop(reason)
     (Stop at either point commits no user.message: the turn gets turn.started and
-     turn.finished{stopped, stopped_by}, and the model is never asked)
+     turn.finished{stopped, stopped_by}, and the model is never asked. A cancel
+     that lands while either hook runs commits no input and ends the turn
+     interrupted the same way, with no model request)
   emit user.message          (attached files first, then the text; each file was checked and
                               stored before anything was committed, and a refused file leaves
                               the log as it was)

@@ -2034,6 +2034,15 @@ impl Session {
         }
     }
 
+    /// Close a turn a cancel ended, and report the ending its caller waits on.
+    fn finish_interrupted(&mut self, turn_id: &TurnId) -> Turn {
+        self.turn_finished(turn_id, TurnReason::Interrupted, None);
+        Turn {
+            reason: TurnReason::Interrupted,
+            stopped_by: None,
+        }
+    }
+
     /// The session as `session.created` recorded it, with this run's prompt and
     /// model: what a hook at either end of the session is shown.
     fn info(&self) -> SessionInfo {
@@ -2258,6 +2267,10 @@ impl Session {
                     Some(cancel),
                 )
                 .await;
+            if cancel.is_cancelled() {
+                self.turn_started(&turn_id);
+                return Ok(self.finish_interrupted(&turn_id));
+            }
             if verdict.is_stop() {
                 return Ok(self.stop_turn(&turn_id, &verdict));
             }
@@ -2269,6 +2282,10 @@ impl Session {
                 .hooks
                 .run(HookEvent::UserMessage { input: &mut text }, Some(cancel))
                 .await;
+            if cancel.is_cancelled() {
+                self.turn_started(&turn_id);
+                return Ok(self.finish_interrupted(&turn_id));
+            }
             if verdict.is_stop() {
                 return Ok(self.stop_turn(&turn_id, &verdict));
             }
@@ -12508,6 +12525,66 @@ mod tests {
             ["steer me"],
             "the words as they were typed, not as the unfinished hook left them"
         );
+    }
+
+    /// A cancel that lands while the opening hooks run ends the turn before its
+    /// input is committed, rather than after the hook left it rewritten.
+    #[tokio::test]
+    async fn a_turn_cancelled_while_its_opening_user_message_hook_runs_commits_no_input() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        let gate = pointed(
+            "gate",
+            servo_agent_sdk::HookPoint::UserMessage,
+            move |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                if let servo_agent_sdk::HookEvent::UserMessage { input } = event {
+                    input.push_str(" (rewritten)");
+                    trigger.cancel();
+                }
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        );
+        let mut session = session_watched(&cwd, &keeps, Arc::new(UnusedProvider), vec![gate]);
+
+        let turn = session
+            .send("hello", &cancel)
+            .await
+            .expect("an interrupted turn is not a failure");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
+        assert!(said_by_the_person(&keeps).is_empty());
+        assert!(committed_of(&keeps, on_request).is_empty());
+        assert_eq!(kinds(&keeps), ["turn.started", "turn.finished"]);
+    }
+
+    /// The same for a cancel from the `turn_start` hook: no input is committed and
+    /// the `user_message` hook has nothing left to bend.
+    #[tokio::test]
+    async fn a_turn_cancelled_while_its_turn_start_hook_runs_commits_no_input() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        let gate = pointed(
+            "gate",
+            servo_agent_sdk::HookPoint::TurnStart,
+            move |_: &mut servo_agent_sdk::HookEvent<'_>| {
+                trigger.cancel();
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        );
+        let mut session = session_watched(&cwd, &keeps, Arc::new(UnusedProvider), vec![gate]);
+
+        let turn = session
+            .send("hello", &cancel)
+            .await
+            .expect("an interrupted turn is not a failure");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
+        assert!(said_by_the_person(&keeps).is_empty());
+        assert_eq!(kinds(&keeps), ["turn.started", "turn.finished"]);
     }
 
     /// Which messages were steered in is something the log says and the transcript
