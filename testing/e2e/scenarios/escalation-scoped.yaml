@@ -1,0 +1,28 @@
+# `--approve always` reruns only within the configured roots. A write outside
+# them is still refused and never reaches the sandbox a second time.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "f=/Users/Shared/servo-e2e-scoped-$$; echo ok > $f && rm -f $f && echo escalated"
+          description: "Write outside the configured roots"
+  - assert:
+      last_tool_result: "(?s)^exit=1.*sandbox denied: file-write.*Not rerun: refused by policy"
+    text: "still refused"
+actions:
+  - run: ["run", "--json", "--approve", "always", "write outside"]
+    wait_ms: 30000
+    write:
+      .servo/config.json: |
+        { "permissions": { "approval": { "roots": ["/tmp/servo-e2e-other-root"] } } }
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+  events:
+    - type: approval.requested
+    - type: approval.resolved
+      decision: deny
+    - type: tool.finished
+    - type: turn.finished
+      reason: completed

@@ -143,9 +143,9 @@ The setting arrives with background jobs (`F33`).
   | `SERVO_THEME` | The environment layer of `theme`: names a built-in theme or a file in the themes directory. An empty value counts as unset; an unknown or unloadable name is a configuration error. |
   | `SERVO_TUI_TRACE` | Names the file that receives TUI frame timings; unset writes nothing. |
 
-  Terminal and runtime-directory conventions Servo observes but does not own: `NO_COLOR` (non-empty disables colour), `COLORTERM` (`truecolor`/`24bit` selects 24-bit colour), `TERM=dumb` (plain output), `HOME` (fallback for the user's home directory), `XDG_RUNTIME_DIR` / `TMPDIR` (choose the dispatcher socket root, with `/tmp` as the fallback; see [Sessions and storage](sessions.md); `TMPDIR` also names the directory the terminal surface writes its `Ctrl+E` draft file in), `VISUAL` / `EDITOR` (the editor `servo config edit` opens and the terminal surface's `Ctrl+E` writes a prompt in, `VISUAL` first; an empty value counts as unset), `SSH_CONNECTION` / `SSH_TTY` (either one set means the terminal surface runs at the far end of an `ssh` session, so `/copy` asks the terminal with an OSC 52 escape instead of using a clipboard tool that would fill the wrong machine's clipboard), and `WAYLAND_DISPLAY` / `DISPLAY` (set, they select `wl-copy` or `xclip` for `/copy` when that tool is on `PATH`). Provider credentials are arbitrary variable names named by a provider's `api_key_env` (for example `OPENAI_API_KEY` or `GITHUB_TOKEN`), or for the resolved provider by `SERVO_API_KEY_ENV`; Servo reads them for auth and strips every configured credential variable plus the resolved endpoint's effective variable from command environments.
+  Terminal and runtime-directory conventions Servo observes but does not own: `NO_COLOR` (non-empty disables colour), `COLORTERM` (`truecolor`/`24bit` selects 24-bit colour), `TERM=dumb` (plain output), `HOME` (fallback for the user's home directory), `TMPDIR` (names the directory the terminal surface writes its `Ctrl+E` draft file in; see [Sessions and storage](sessions.md)), `VISUAL` / `EDITOR` (the editor `servo config edit` opens and the terminal surface's `Ctrl+E` writes a prompt in, `VISUAL` first; an empty value counts as unset), `SSH_CONNECTION` / `SSH_TTY` (either one set means the terminal surface runs at the far end of an `ssh` session, so `/copy` asks the terminal with an OSC 52 escape instead of using a clipboard tool that would fill the wrong machine's clipboard), and `WAYLAND_DISPLAY` / `DISPLAY` (set, they select `wl-copy` or `xclip` for `/copy` when that tool is on `PATH`). Provider credentials are arbitrary variable names named by a provider's `api_key_env` (for example `OPENAI_API_KEY` or `GITHUB_TOKEN`), or for the resolved provider by `SERVO_API_KEY_ENV`; Servo reads them for auth and strips every configured credential variable plus the resolved endpoint's effective variable from command environments.
 
-  Servo sets these in the environment of every session command and command shim, overriding any inherited value: `SESSION` (the session directory), `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_BASH=1` (commands spawned by the bash tool, after `bash.env_strip` so config cannot remove it), `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`, and prepends the session `bin/` directory to `PATH`. In `sandbox.network.mode = "allowlist"` under the `macos` executor it also sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lower-case forms to the per-command broker URL `http://servo:<token>@127.0.0.1:<port>` (replacing inherited values) and removes every case variant of `no_proxy`/`NO_PROXY`; it never sets `NO_PROXY`, because a proxy bypass would escape the allowlist. Other modes leave inherited proxy variables untouched. These are session wiring, not user configuration.
+  Servo sets these in the environment of every session command and command shim, overriding any inherited value: `SESSION` (the session directory), `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `TMPDIR` (the session's private `tmp/` directory), `SERVO_BASH=1` (commands spawned by the bash tool, after `bash.env_strip` so config cannot remove it), `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`, and prepends the session `bin/` directory to `PATH`. In `sandbox.network.mode = "allowlist"` under the `macos` executor it also sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lower-case forms to the per-command broker URL `http://servo:<token>@127.0.0.1:<port>` (replacing inherited values) and removes every case variant of `no_proxy`/`NO_PROXY`; it never sets `NO_PROXY`, because a proxy bypass would escape the allowlist. Other modes leave inherited proxy variables untouched. These are session wiring, not user configuration.
 
   Build and evaluation harness only, never runtime configuration: `SERVO_TARGET` is set by Cargo for Servo's build script and compiled into `--version`, `SERVO_BIN` selects the binary in the benchmark Taskfile, and `SERVO_SECRETS_TEST_BACKEND` is read only by the test-only `servo-fixture` binary to choose the fixture secret backend's path (defaulting to `secrets-backend.json` in the working directory); the production `servo` binary never reads it.
 - **Merge and provenance:** objects merge key by key; scalars and arrays replace. The nearest file wins per leaf, and a replacing scalar or array drops the old subtree's origins. Errors and config writes name the file that supplied the offending value, not merely the merged object; a source is never labelled twice. Merging is by key, so a plugin whose entries must win whole (`mcp.servers.<name>`) is also handed each file's own block, carried under the host-reserved key `$layers` and stripped before the plugin reads its settings ([plugin system](plugin-system.md#core-traits)); the plugin then lets the nearest file's definition win whole, as `mcp` does.
@@ -164,18 +164,61 @@ The setting arrives with background jobs (`F33`).
   `sandbox.network.mode` (`off < allowlist < open`), may only keep allow rules
   that a user allow rule covers, and may append deny rules subject to that
   rejection. Choosing a confined executor where the user allowed `none` is
-  narrower; widening the network is user-only. Plugin and built-in blocks are
-  narrowed by rules each manifest declares (see **Manifest-declared narrowing**
-  below and [plugin system](plugin-system.md#what-the-host-enforces-at-startup)).
+  narrower; widening the network is user-only.
+
+  `sandbox.read_deny` is an array of paths the confined executor denies reads
+  to. Each entry is `~`, `~/...`, or an absolute path, non-empty, with no control
+  character or `..` component. Setting it replaces the defaults, which are
+  `~/.aws`, `~/.azure`, `~/.boto`, `~/.cargo/credentials`,
+  `~/.cargo/credentials.toml`, `~/.config/doctl`, `~/.config/gcloud`,
+  `~/.config/gh`, `~/.config/heroku`, `~/.config/hub`, `~/.config/op`,
+  `~/.config/pip/pip.conf`, `~/.docker/config.json`, `~/.git-credentials`,
+  `~/.kube`, `~/.my.cnf`, `~/.netrc`, `~/.npmrc`, `~/.pgpass`, `~/.pypirc`,
+  `~/.s3cfg`, `~/.bash_history`, `~/.zsh_history`, `~/.sh_history`, and
+  `~/.local/share/fish/fish_history`. Host-protected paths (`~/.ssh`, `~/.gnupg`,
+  `~/Library/Keychains`, the user config file, and host state under
+  `SERVO_HOME`) are always read-denied regardless of this list. A project layer
+  may only append read-deny entries to the effective base list; it cannot remove
+  one or replace the list.
+
+  `sandbox.env_allow` is an array of environment variable names that every bash
+  command may inherit. Each pattern is either an exact variable name or a prefix
+  ending in `*`; the bare name must be non-empty ASCII letters, digits, or `_`,
+  and `*` is valid only as the trailing wildcard. Setting it replaces the
+  defaults: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TERM`,
+  `COLORTERM`, `TZ`, `TMPDIR`, `TEMP`, `TMP`, `PWD`, `OLDPWD`, `SHLVL`, `CI`,
+  `NO_COLOR`, `FORCE_COLOR`, `CLICOLOR`, `CLICOLOR_FORCE`, `CARGO_HOME`,
+  `RUSTUP_HOME`, `RUSTUP_TOOLCHAIN`, `GOPATH`, `GOROOT`, `GOMODCACHE`,
+  `GOCACHE`, `GOTOOLCHAIN`, `NVM_DIR`, `NODE_PATH`, `PNPM_HOME`,
+  `NPM_CONFIG_PREFIX`, `YARN_CACHE_FOLDER`, `VIRTUAL_ENV`, `PYENV_ROOT`,
+  `CONDA_PREFIX`, `CONDA_DEFAULT_ENV`, `JAVA_HOME`, `GRADLE_USER_HOME`,
+  `MAVEN_HOME`, `CC`, `CXX`, `AR`, `CFLAGS`, `CXXFLAGS`, `LDFLAGS`,
+  `PKG_CONFIG_PATH`, `SDKROOT`, `MACOSX_DEPLOYMENT_TARGET`, `XDG_CACHE_HOME`,
+  `XDG_CONFIG_HOME`, and `XDG_DATA_HOME`. Credentials and provider keys are not
+  inherited unless the person adds them. A project layer may list only patterns
+  covered by the effective user allowlist; a project list replaces with a subset
+  and cannot add a variable. Variables Servo sets itself, including the
+  session-private `TMPDIR`, `SESSION`, `SERVO_*`, and the pager/terminal values,
+  are added after this filter.
+
+  Plugin and built-in blocks are narrowed by rules each manifest declares (see
+  **Manifest-declared narrowing** below and
+  [plugin system](plugin-system.md#what-the-host-enforces-at-startup)).
   The executor contract and denial audit are in
   [executors](executors.md#macos-containment). An absent `telemetry.otlp`
   disables tracing and exports nothing.
 - **Permissions.** `permissions.approval.headless` is `never` (default) or
   `always`: how a request to rerun a command the sandbox refused is answered when
-  there is nobody to ask, child sessions included. `always` grants only the narrow
-  option. `servo run --approve` overrides it for one run. It is user-only, any
-  other key under `permissions` is refused, and `permissions.rules` is refused
-  with a hint naming `F38`/`S107`. See
+  there is nobody to ask, child sessions included. A narrow grant under `always`
+  is answered only when every write it offers is inside one of
+  `permissions.approval.roots` (absolute folder paths without `..`) and every
+  host it offers is covered by `permissions.approval.hosts` (host rules in the
+  same form as `sandbox.network`); an empty list covers nothing, and an open
+  network grant is never auto-allowed. `servo run --approve` overrides the
+  policy for one run and still uses the configured roots and hosts. Both lists
+  default to empty. Under `permissions`, `permissions.rules` is refused with a
+  hint naming `F38`/`S107`; any other unknown key is refused. Everything under
+  `permissions` is user-only. See
   [executors](executors.md#escalation-on-denial).
 - **OTLP tracing.** `telemetry.otlp` holds:
   - `endpoint` (required, absolute `http://` or `https://` URL): the collector.
@@ -208,7 +251,7 @@ The setting arrives with background jobs (`F33`).
 - **Required, no defaults:** `model.default` (after `SERVO_MODEL`/`-m` precedence), plus the resolved provider's `base_url` and a usable key for every explicitly configured role. With `api_key_env`, the named variable must be set and non-empty. Without `api_key_env`, the provider reads `api_key_secret` when set or the default logical secret `provider/<name>` from the `secrets` plugin; the key is resolved at startup, so a missing secret or disabled/missing plugin fails before the first request with an error that names the secret and the plugin. Logical names are 1-200 characters from letters, digits, `.`, `_`, `/`, and `-`; the keychain account adds the `servo-agent/` prefix (`servo-agent/provider/openai`), and `servo secret` hides that prefix. Keychain values are stored per user and never written to config, a session log, or diagnostics. Every check runs at startup, so a missing key never fails on the first request. The prompt-inspection and TUI-config loaders validate every other domain without requiring a model or API key; when they load a config, they agree with the session loader.
 - **User-only keys:** a project `.servo.json` may not set, whether or not the project is trusted:
   - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api_key_secret`, `providers.*.api`, `providers.*.headers`, `providers.*.capabilities` (including `capabilities.reasoning.efforts`), `providers.*.pricing`, `providers.*.caching` (the mode and the cache rates), or a provider model's `capabilities` / `default_reasoning_effort` / `context_window` / `pricing` / `caching`
-  - anything under `sandbox`
+  - `sandbox` keys other than the narrowing rules described under **Sandbox** (which a project may only tighten)
   - `bash.env_strip`
   - anything under `telemetry`
   - anything under `logging`
@@ -244,7 +287,7 @@ The setting arrives with background jobs (`F33`).
   stripped before the TUI plugin reads its settings; presentation-only `tui` config
   is not passed to plugin settings, so a build without the TUI plugin linked still
   accepts `tui.bash_verbosity`, `tui.transcript_verbosity`, and
-  `tui.submit_while_running`, while those host-owned keys require the TUI plugin. Likewise, the `sandbox` block is shared: the host owns `mode` and `network` (narrowable by a project), while the `sandbox` plugin reads only `disabled` and `hook_timeout_s`, and unknown keys are shape errors.
+  `tui.submit_while_running`, while those host-owned keys require the TUI plugin. Likewise, the `sandbox` block is shared: the host owns `mode`, `network`, `read_deny`, and `env_allow` (each narrowable by a project as described under **Sandbox**), while the `sandbox` plugin reads only `disabled` and `hook_timeout_s`, and unknown keys are shape errors.
 - **Dedicated user files.** Two surfaces do not live in `config.json`:
   - Keybinds live in `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json` when
     `SERVO_HOME` is set), delivered under `F93`/`S299` and `S412`. There is no

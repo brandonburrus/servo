@@ -77,9 +77,13 @@ How later features map onto the API (validation of "zero loop changes"):
 ```text
 ~/.servo/                         # SERVO_HOME overrides
   config.json
+  keybinds.json                   # TUI keymap overrides
+  trust.json                      # project trust grants
   history                         # TUI input history
   logs/servo.log                  # local diagnostic log (F104): daily rotation,
   logs/servo.log.YYYY-MM-DD       # active file plus up to six dated archives kept
+  run/servo-<uid>/<ulid>.sock     # a dispatcher socket, one per session that hosts
+                                  # commands; dir 0700, socket 0600
   sessions/<ulid>/
     meta.json                     # id, cwd, title, created_at, updated_at, model, provider, api,
                                   # parent_id, depth, forked_from, status, servo_version
@@ -101,9 +105,16 @@ How later features map onto the API (validation of "zero loop changes"):
                                   # by the plugin when it first writes; the checkpoints
                                   # plugin keeps its shadow repository here
     bin/                          # command shims, rebuilt at each process start
-<runtime_dir>/servo-<uid>/<ulid>.sock # a dispatcher socket, one per session that hosts
-                                      # commands; dir 0700, socket 0600
+    tmp/                          # private per-session scratch, mode 0700, exported
+                                  # to commands as TMPDIR
 ```
+
+A dispatcher socket lives under `$SERVO_HOME/run/servo-<uid>/`. When that path
+would exceed 100 bytes, is not UTF-8, or there is no servo home, it falls back
+to `/tmp/servo-<uid>/`; the fallback is shared temporary space and is never a
+writable root or a narrow grant. The socket directory is `0700`, the socket is
+`0600`, and the `macos` executor cannot write the socket path or, for a shared
+temporary fallback, its parent directory.
 
 - `$SESSION` is that directory, and every command the session runs gets it. The
   path is long enough that naming it costs a truncated result most of its width,
@@ -127,7 +138,7 @@ How later features map onto the API (validation of "zero loop changes"):
   the session that started a child, at any level above it, settles it: it stops what
   the child left running, closes its open turn, and records its groups, so a child a
   crash left is no longer `active` once its ancestor is resumed ([ADR-0027](../adr/0027-settle-descendants-on-resume.md)).
-- `runtime_dir` is `$XDG_RUNTIME_DIR` when set, otherwise `$TMPDIR`. It falls back to `/tmp` if the socket path would exceed 100 bytes, which is the macOS `sun_path` limit.
+- **`tmp/` is the session's private scratch directory.** It is created mode `0700` when a session is opened, and `$TMPDIR` is set to it in every command the session runs after the sandbox environment allowlist is applied. Shared system temporary directories are not writable inside the sandbox; a command that ignores `TMPDIR` fails closed instead of writing to `/tmp`.
 - `meta.json` is a cache rewritten atomically (write temp, rename) on `session.created`, title, status, or model change. It appears when the session gets its identity: a directory whose log holds no `session.created` is not a session, is left out of `session ls`, and is refused by a resume. `open` rebuilds the cache from `events.jsonl` whenever the two differ; a listing reads the cache and never writes it, because it holds no lock. A rebuilt cache reads a last turn that started and never finished as `Active`, so the cache a crash lost says what the cache the log would have produced says. A directory whose log cannot be read at all is left out of the listing with one diagnostic naming it instead of failing the walk, and `servo session ls` prints that diagnostic as a warning on stderr and still exits 0: one corrupt session does not cost the person the others. A log whose size cannot even be read joins that list rather than failing the walk, because a listing that stops at one unreadable directory is a listing the person cannot use to find the others.
 - **A session is dated by its log**, not by the cache: `--resume` alone picks the latest session a person started in the directory (a child is never chosen) by the `ts` of the last event in `events.jsonl`, read from the tail of the file, and falls back to the cache's `updated_at` only when the log holds no record it can read. The cache is written on a title or model change as well as on an event, so ordering by it would let a change that happened during an older session outrank the answer that session never gave.
 - **A working directory is the session's key**, so it has to be a string: a cwd that is not valid UTF-8 is refused with a message naming the path, because a key that cannot be printed is a session the person could not be shown, and two directories that differ only in bytes no terminal renders would list as one. It also has to be a directory: `canonicalize` succeeds for a regular file, and a session recorded under one is a session no turn can run in. Two spellings of the same directory are one key, because a session started through a symlink is a session in the directory the caller is standing in: `ls` and `resume` compare the strings first and then the resolved paths, so a removed directory still matches the name it was recorded under.

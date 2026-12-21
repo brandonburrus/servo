@@ -20,7 +20,7 @@ use servo_agent_core::{
     ProjectConfigPolicy, ReasoningSelector, RetryPolicy, Session, SessionSettings, SessionStore,
     SharedContext, commands_from, granted_from,
 };
-use servo_agent_sdk::{ApprovalPolicy, ApprovalReport};
+use servo_agent_sdk::ApprovalReport;
 use servo_agent_sdk::{
     ChildSpec, CommandFilter, Error, ReasoningInfo, RegisteredCommand, Result as PluginResult,
     SessionHandle,
@@ -65,9 +65,9 @@ pub(crate) struct ChildSessions {
     headless: HeadlessPolicy,
 }
 
-/// The headless policy of the run, shared with whatever reloads its config so
-/// that children started afterwards follow it.
-pub(crate) type HeadlessPolicy = Arc<Mutex<ApprovalPolicy>>;
+/// The approval policy and scope of the run, shared with whatever reloads its
+/// config so that children started afterwards follow it.
+pub(crate) type HeadlessPolicy = Arc<Mutex<ApprovalReport>>;
 
 impl ChildSessions {
     /// The factory every session in this process builds its children with.
@@ -336,13 +336,13 @@ impl ChildSessions {
         }
         session.set_redaction(redaction);
         session.share_faults(&faults);
-        session.set_approvals(ApprovalReport {
-            asks: false,
-            headless: *self
-                .headless
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        });
+        let mut approval = self
+            .headless
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        approval.asks = false;
+        session.set_approvals(approval);
         session.share_model(&selector);
         session.share_reasoning(&reasoning_selector);
         session.share_context(&context);

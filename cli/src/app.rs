@@ -639,6 +639,7 @@ impl Prepared {
         // `$SESSION` is the directory those two live in: a result names a spilled
         // file through it, so the model reads `$SESSION/outputs/bash-1.txt`.
         settings.session_dir = session.map(|open| open.dir().to_path_buf());
+        settings.temp_dir = session.map(servo_agent_core::OpenSession::temp_dir);
         // What a plugin command needs to be reachable from inside a `bash` call:
         // the shim directory's place on `PATH`, the socket, and its token.
         settings.extra_env.extend(extra_env.iter().cloned());
@@ -766,14 +767,21 @@ impl Prepared {
                 redactor: std::sync::Arc::clone(&redactor),
             }) as std::sync::Arc<dyn AuditSink>
         });
+        let home = user_home(&self.env);
         servo_agent_sdk::ExecutorContext {
             workspace: workspace.to_path_buf(),
             session_dir,
             session_id,
-            home: user_home(&self.env),
+            read_deny: servo_agent_sdk::resolve_read_deny(
+                home.as_deref(),
+                &self.config.sandbox.read_deny,
+            ),
+            home,
             servo_home: self.home.clone(),
             user_config: self.user_config.clone(),
-            temp_dir: std::env::temp_dir(),
+            temp_dir: session
+                .map(servo_agent_core::OpenSession::temp_dir)
+                .unwrap_or_else(std::env::temp_dir),
             policy: self.config.sandbox.network.clone(),
             audit_path,
             audit,

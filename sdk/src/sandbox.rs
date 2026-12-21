@@ -368,6 +368,87 @@ pub trait TextRedactor: Send + Sync {
     fn redact(&self, text: &str) -> String;
 }
 
+/// Environment variables a sandboxed command may inherit by default.
+///
+/// Values are exact names, except a trailing `*` matches a prefix (for example
+/// `LC_*`). The shell adds its own trusted session, dispatcher, and pager
+/// variables after this allowlist, so nothing here can remove them.
+pub const DEFAULT_ENV_ALLOW: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "LANG",
+    "LC_*",
+    "TERM",
+    "COLORTERM",
+    "TZ",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "PWD",
+    "OLDPWD",
+    "SHLVL",
+    "CI",
+    "NO_COLOR",
+    "FORCE_COLOR",
+    "CLICOLOR",
+    "CLICOLOR_FORCE",
+    "CARGO_HOME",
+    "RUSTUP_HOME",
+    "RUSTUP_TOOLCHAIN",
+    "GOPATH",
+    "GOROOT",
+    "GOMODCACHE",
+    "GOCACHE",
+    "GOTOOLCHAIN",
+    "NVM_DIR",
+    "NODE_PATH",
+    "PNPM_HOME",
+    "NPM_CONFIG_PREFIX",
+    "YARN_CACHE_FOLDER",
+    "VIRTUAL_ENV",
+    "PYENV_ROOT",
+    "CONDA_PREFIX",
+    "CONDA_DEFAULT_ENV",
+    "JAVA_HOME",
+    "GRADLE_USER_HOME",
+    "MAVEN_HOME",
+    "CC",
+    "CXX",
+    "AR",
+    "CFLAGS",
+    "CXXFLAGS",
+    "LDFLAGS",
+    "PKG_CONFIG_PATH",
+    "SDKROOT",
+    "MACOSX_DEPLOYMENT_TARGET",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+];
+
+/// The default `sandbox.env_allow` list, as configuration strings.
+#[must_use]
+pub fn default_env_allow() -> Vec<String> {
+    DEFAULT_ENV_ALLOW
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect()
+}
+
+/// Whether `name` is covered by the allowlist `patterns`.
+#[must_use]
+pub fn env_allowed(name: &str, patterns: &[String]) -> bool {
+    patterns
+        .iter()
+        .any(|pattern| match pattern.strip_suffix('*') {
+            Some(prefix) => name.starts_with(prefix),
+            None => name == pattern,
+        })
+}
+
 /// Per-session context an executor factory builds an executor for.
 #[derive(Clone)]
 pub struct ExecutorContext {
@@ -385,6 +466,8 @@ pub struct ExecutorContext {
     pub user_config: Option<PathBuf>,
     /// The temporary directory commands may write to.
     pub temp_dir: PathBuf,
+    /// Paths refused to sandboxed reads, in addition to core protections.
+    pub read_deny: Vec<PathBuf>,
     /// The effective network policy.
     pub policy: NetworkPolicy,
     /// Where denied connections are recorded, when auditing is wired.
@@ -406,6 +489,7 @@ impl fmt::Debug for ExecutorContext {
             .field("servo_home", &self.servo_home)
             .field("user_config", &self.user_config)
             .field("temp_dir", &self.temp_dir)
+            .field("read_deny", &self.read_deny)
             .field("policy", &self.policy)
             .field("audit_path", &self.audit_path)
             .field("audit", &self.audit.as_ref().map(|_| "<sink>"))
@@ -427,6 +511,8 @@ impl ExecutorContext {
             .filter(|config| !config.is_empty())
             .map(PathBuf::from)
             .or_else(|| servo_home.as_ref().map(|home| home.join("config.json")));
+        let read_deny =
+            crate::paths::resolve_read_deny(home.as_deref(), &crate::paths::default_read_deny());
         Self {
             workspace: workspace.into(),
             session_dir: None,
@@ -435,6 +521,7 @@ impl ExecutorContext {
             servo_home,
             user_config,
             temp_dir: std::env::temp_dir(),
+            read_deny,
             policy: NetworkPolicy::default(),
             audit_path: None,
             audit: None,

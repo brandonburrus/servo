@@ -41,7 +41,7 @@ servo run --attach spec.pdf --attach diagram.png "does the diagram match the spe
 | `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session a person started in this directory, never one a plugin spawned. |
 | `--worktree[=<name>]` | Run in a new git worktree on its own `servo/<name>` branch. See [Worktrees](#worktrees). |
 | `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
-| `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. |
+| `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. |
 
 ## Attach files
 
@@ -68,8 +68,12 @@ A headless run never waits for approval. When a command fails and the sandbox
 refused something, stderr shows `warning: sandbox denied: …` and then whether the
 command is rerun; `-q` keeps the warning and drops the second line, and `--json`
 reports both as events instead. With
-`never`, the command is not rerun. With `always`, it is rerun once with the
-narrow grant when one exists, and never unsandboxed. The log records
+`never`, the command is not rerun. With `always`, it is rerun once only when a
+narrow grant exists and every folder it would write lies within
+`permissions.approval.roots` and every host it would use lies within
+`permissions.approval.hosts`; empty lists cover nothing, and it never opens the
+network or runs unsandboxed. `--approve always` uses those configured bounds
+too. The log records
 `approval.requested` and `approval.resolved` either way. `--approve always` is
 refused inside a `bash` tool call. See
 [Sandboxing](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command).

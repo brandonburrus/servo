@@ -309,6 +309,8 @@ model:
 | `network.mode` | `"off"` \| `"allowlist"` \| `"open"` | `"off"` | How much outbound network commands may use. `"deny"` is an accepted alias for `"off"`. `"open"` cannot be combined with a non-empty `network.deny`. |
 | `network.allow` | array of rules | `[]` | Destinations reachable in `allowlist` mode. Each rule is `host`, `host:port`, or `[ipv6]:port`; a leading `*.` matches strict subdomains. Port `0` is rejected. |
 | `network.deny` | array of rules | `[]` | Destinations always denied. Deny wins over allow. Non-empty rules require a mode that can enforce them; `open` is a configuration error. |
+| `read_deny` | array of paths | credential and history paths (below) | Paths the confined executor denies reads to. Each entry is `~`, `~/...`, or an absolute path, non-empty and without control characters or `..`. Setting it replaces the defaults. Protected paths (`~/.ssh`, `~/.gnupg`, keychains, the user config file, and Servo state) stay protected whatever this list holds. |
+| `env_allow` | array of names or prefixes | standard shell/toolchain list (below) | Environment variables a `bash` command may inherit. Each entry is a variable name or a prefix ending in `*`; the name is non-empty ASCII letters, digits, or `_`. Setting it replaces the defaults. Servo's own variables are set after this filter and cannot be removed by it. |
 
 ```jsonc
 {
@@ -325,6 +327,29 @@ model:
 
 The executor owns sandboxing; the tool never implements it. A different sandbox
 is a different `Executor`, and plugins register executor factories by id.
+
+The default `read_deny` list is `~/.aws`, `~/.azure`, `~/.boto`,
+`~/.cargo/credentials`, `~/.cargo/credentials.toml`, `~/.config/doctl`,
+`~/.config/gcloud`, `~/.config/gh`, `~/.config/heroku`, `~/.config/hub`,
+`~/.config/op`, `~/.config/pip/pip.conf`, `~/.docker/config.json`,
+`~/.git-credentials`, `~/.kube`, `~/.my.cnf`, `~/.netrc`, `~/.npmrc`,
+`~/.pgpass`, `~/.pypirc`, `~/.s3cfg`, `~/.bash_history`, `~/.zsh_history`,
+`~/.sh_history`, and `~/.local/share/fish/fish_history`.
+
+The default `env_allow` list is `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`,
+`LANG`, `LC_*`, `TERM`, `COLORTERM`, `TZ`, `TMPDIR`, `TEMP`, `TMP`, `PWD`,
+`OLDPWD`, `SHLVL`, `CI`, `NO_COLOR`, `FORCE_COLOR`, `CLICOLOR`,
+`CLICOLOR_FORCE`, `CARGO_HOME`, `RUSTUP_HOME`, `RUSTUP_TOOLCHAIN`, `GOPATH`,
+`GOROOT`, `GOMODCACHE`, `GOCACHE`, `GOTOOLCHAIN`, `NVM_DIR`, `NODE_PATH`,
+`PNPM_HOME`, `NPM_CONFIG_PREFIX`, `YARN_CACHE_FOLDER`, `VIRTUAL_ENV`,
+`PYENV_ROOT`, `CONDA_PREFIX`, `CONDA_DEFAULT_ENV`, `JAVA_HOME`,
+`GRADLE_USER_HOME`, `MAVEN_HOME`, `CC`, `CXX`, `AR`, `CFLAGS`, `CXXFLAGS`,
+`LDFLAGS`, `PKG_CONFIG_PATH`, `SDKROOT`, `MACOSX_DEPLOYMENT_TARGET`,
+`XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, and `XDG_DATA_HOME`. In every sandbox mode
+a command receives only inherited names matching this list, then `bash.env_strip`
+removes named variables, and then Servo sets its own `SESSION`, `SERVO_*`,
+`TMPDIR` (the session's private `tmp/`), pager, and terminal values. Provider
+credentials named by `api_key_env` are always stripped.
 
 ### Network policy
 
@@ -362,9 +387,14 @@ user file and environment. It can replace `mode: "none"` with a confined
 executor, cannot weaken a confined mode to `none` or swap it for another,
 cannot raise `network.mode` (`off` < `allowlist` < `open`), cannot allow a
 destination outside the user's allowlist, and cannot remove a user deny rule.
-Project denials are appended; appending one while the user mode is `open` is a
-configuration error because open mode cannot enforce deny rules. A widening
-attempt is a configuration error naming the file and key.
+Project network deny entries and `sandbox.read_deny` entries are appended to the
+user's list; a project cannot remove a read deny or replace the base list. A
+project `sandbox.env_allow` may list only names or prefixes covered by the user
+allowlist (with a `PREFIX*` prefix needing a covering user wildcard), and its
+list replaces the base with that narrower subset. Appending a network deny while
+the user mode is `open` is a configuration error because open mode cannot
+enforce deny rules. A widening attempt is a configuration error naming the file
+and key.
 
 Run [`servo sandbox status`](/reference/commands/sandbox/) or `/sandbox` in a
 session to see the resolved policy, writable and protected paths (including the
@@ -379,16 +409,27 @@ with the workspace and no hosted boundary outside containment.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `approval.headless` | `never` \| `always` | `"never"` | How a request to [rerun a command the sandbox refused](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command) is answered when there is nobody to ask: `servo run` and child sessions. `always` reruns once with the narrow grant when one exists and never unsandboxed. `servo run --approve` overrides it for one run. |
+| `approval.headless` | `never` \| `always` | `"never"` | How a request to [rerun a command the sandbox refused](/docs/concepts/sandboxing/#approve-a-rerun-of-a-refused-command) is answered when there is nobody to ask: `servo run` and child sessions. `always` reruns once with a narrow grant only when it lies within `approval.roots` and `approval.hosts`; it never opens the network or runs unsandboxed. `servo run --approve` overrides the policy for one run and still uses these bounds. |
+| `approval.roots` | array of absolute folder paths | `[]` | Folders a headless `always` narrow write grant must stay within. Empty covers nothing. Each entry is absolute and contains no `..`. |
+| `approval.hosts` | array of host rules | `[]` | Destinations a headless `always` narrow network grant must be covered by. Empty covers nothing. Rules take the same `host`, `host:port`, and `[ipv6]:port` form as `sandbox.network`; `*.` patterns are not offered host grants. An open network is never granted. |
 
 ```jsonc title="~/.servo/config.json"
 {
-  "permissions": { "approval": { "headless": "never" } }
+  "permissions": {
+    "approval": {
+      "headless": "always",
+      "roots": ["/Users/you/projects/todo-api"],
+      "hosts": ["api.github.com:443"]
+    }
+  }
 }
 ```
 
-`permissions.rules` is not accepted, and neither is any other key under
-`permissions`.
+With these bounds, `permissions.approval.headless: "always"` and
+`servo run --approve always` automatically answer only narrow grants for those
+folders and hosts; any other refusal is denied. Widening the configured bounds is
+a user decision. `permissions.rules` is not accepted, and neither is any other
+key under `permissions`.
 
 ## `bash`
 

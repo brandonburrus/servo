@@ -156,6 +156,10 @@ fn status_context(setup: &SandboxSetup, paths: &StatusPaths) -> servo_agent_sdk:
         servo_home: paths.servo_home.clone(),
         user_config: paths.user_config.clone(),
         temp_dir: std::env::temp_dir(),
+        read_deny: servo_agent_sdk::resolve_read_deny(
+            paths.user_home.as_deref(),
+            &setup.sandbox.read_deny,
+        ),
         policy: setup.sandbox.network.clone(),
         audit_path,
         audit: None,

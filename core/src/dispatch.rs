@@ -407,7 +407,7 @@ impl Dispatcher {
                     "the runtime directory {} could not be made: {error}",
                     dir.display()
                 ),
-                "a session needs a place for its socket; check `$XDG_RUNTIME_DIR`",
+                "a session needs a place for its socket; check `$SERVO_HOME`",
             )
         })?;
         // The fallback root is `/tmp`, where any user can pre-create a directory
@@ -420,7 +420,7 @@ impl Dispatcher {
                     "the runtime directory {} is not private to this user: {error}",
                     dir.display()
                 ),
-                "remove it, or point `$XDG_RUNTIME_DIR` at a directory only you own",
+                "remove it, or point `$SERVO_HOME` at a directory only you own",
             )
         })?;
         // A socket file at this path is one a dead servo left: the name is minted
@@ -1684,8 +1684,8 @@ fn mint_token() -> Result<String, DispatchError> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// Where the socket goes: a per-user directory under the runtime directory, or
-/// under `/tmp` when the runtime directory's path is too long for a socket.
+/// Where the socket goes: a per-user directory under the host-owned servo home,
+/// or under `/tmp` when that path is too long for a socket.
 fn socket_path() -> PathBuf {
     let name = format!("{}.sock", id::new_id_string());
     let primary = socket_dir().join(&name);
@@ -1693,8 +1693,7 @@ fn socket_path() -> PathBuf {
         return primary;
     }
     // `sun_path` is 104 bytes and every socket path here ends in a 26-character
-    // id, so a long `$TMPDIR` (macOS's is) has to be shortened rather than
-    // guessed at.
+    // id, so a deep servo home has to be shortened rather than guessed at.
     Path::new("/tmp")
         .join(format!("servo-{}", uid()))
         .join(name)
@@ -1702,17 +1701,36 @@ fn socket_path() -> PathBuf {
 
 /// The directory the per-user socket lives in.
 ///
-/// The path reaches a shim as `SERVO_SOCKET`, which is a string, so a runtime
-/// directory whose bytes are not UTF-8 cannot name its own socket: the shim would
+/// It sits under the host-owned servo home, outside every sandbox-writable
+/// directory. The path reaches a shim as `SERVO_SOCKET`, which is a string, so a
+/// home whose bytes are not UTF-8 cannot name its own socket: the shim would
 /// connect somewhere that does not exist. Such a root is skipped rather than
 /// spelled lossily, and `/tmp` answers instead.
 fn socket_dir() -> PathBuf {
-    let root = ["XDG_RUNTIME_DIR", "TMPDIR"]
-        .iter()
-        .filter_map(std::env::var_os)
-        .find(|value| !value.is_empty() && value.as_os_str().to_str().is_some())
-        .map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
-    root.join(format!("servo-{}", uid()))
+    socket_dir_from(
+        std::env::var_os("SERVO_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
+}
+
+fn socket_dir_from(
+    servo_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+) -> PathBuf {
+    let root = servo_home
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            home.filter(|value| !value.is_empty())
+                .map(|home| PathBuf::from(home).join(servo_agent_sdk::SERVO_HOME_DIR))
+        })
+        .filter(|path| path.as_os_str().to_str().is_some());
+    match root {
+        Some(root) => root
+            .join(servo_agent_sdk::RUN_DIR)
+            .join(format!("servo-{}", uid())),
+        None => PathBuf::from("/tmp").join(format!("servo-{}", uid())),
+    }
 }
 
 fn uid() -> u32 {
@@ -3865,6 +3883,28 @@ pub(crate) mod tests {
         // And a caller that did say gets the directory it asked for.
         let frames = call(&dispatcher, "here", &[], dispatcher.token()).await;
         assert_eq!(outputs(&frames)[0].1, "/tmp");
+    }
+
+    #[test]
+    fn a_socket_directory_without_a_usable_home_falls_back_to_tmp() {
+        use std::os::unix::ffi::OsStringExt as _;
+
+        let uid = uid();
+        let fallback = PathBuf::from("/tmp").join(format!("servo-{uid}"));
+        assert_eq!(socket_dir_from(None, None), fallback);
+        let non_utf8 = std::ffi::OsString::from_vec(vec![0xff]);
+        assert_eq!(socket_dir_from(Some(&non_utf8), None), fallback);
+        assert_eq!(socket_dir_from(None, Some(&non_utf8)), fallback);
+        let home = std::ffi::OsStr::new("/home/me");
+        assert_eq!(
+            socket_dir_from(None, Some(home)),
+            PathBuf::from("/home/me/.servo/run").join(format!("servo-{uid}"))
+        );
+        let servo_home = std::ffi::OsStr::new("/var/servo");
+        assert_eq!(
+            socket_dir_from(Some(servo_home), Some(home)),
+            PathBuf::from("/var/servo/run").join(format!("servo-{uid}"))
+        );
     }
 
     /// A runtime directory anyone else can write to is one whose socket could be

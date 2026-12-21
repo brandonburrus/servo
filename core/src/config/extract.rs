@@ -5,6 +5,7 @@
 
 use servo_agent_sdk::ApprovalPolicy;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path as FsPath, PathBuf};
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
@@ -646,7 +647,80 @@ pub(super) fn extract_sandbox(
             "use `allowlist` mode to enforce deny rules, or remove sandbox.network.deny",
         ));
     }
-    Ok(SandboxConfig { mode, network })
+    let read_deny = match sandbox.and_then(|value| value.get("read_deny")) {
+        None => servo_agent_sdk::default_read_deny(),
+        Some(values) => extract_strings(values, origins, &key("sandbox.read_deny"))?,
+    };
+    for entry in &read_deny {
+        let path = std::path::Path::new(entry);
+        let valid = entry == "~" || entry.starts_with("~/") || path.is_absolute();
+        if entry.trim().is_empty()
+            || entry.chars().any(char::is_control)
+            || !valid
+            || path
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
+        {
+            return Err(located(
+                origins,
+                &key("sandbox.read_deny"),
+                format!("`{entry}` is not a path under the user's home or an absolute path"),
+                "write `~/...` or an absolute path, one entry per path",
+            ));
+        }
+    }
+    let env_allow = match sandbox.and_then(|value| value.get("env_allow")) {
+        None => servo_agent_sdk::default_env_allow(),
+        Some(values) => extract_strings(values, origins, &key("sandbox.env_allow"))?,
+    };
+    for pattern in &env_allow {
+        let bare = pattern.strip_suffix('*').unwrap_or(pattern);
+        if bare.is_empty()
+            || pattern.contains('*') && !pattern.ends_with('*')
+            || !bare.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Err(located(
+                origins,
+                &key("sandbox.env_allow"),
+                format!("`{pattern}` is not an environment variable name or name prefix"),
+                "write names such as `PATH`, or a prefix such as `LC_*`",
+            ));
+        }
+    }
+    Ok(SandboxConfig {
+        mode,
+        network,
+        read_deny,
+        env_allow,
+    })
+}
+
+fn extract_strings(
+    values: &Value,
+    origins: &Origins,
+    path: &KeyPath,
+) -> Result<Vec<String>, ConfigError> {
+    let Some(values) = values.as_array() else {
+        return Err(located(
+            origins,
+            path,
+            format!("{} is not an array", path.join(".")),
+            "write each entry as a string",
+        ));
+    };
+    let mut strings = Vec::with_capacity(values.len());
+    for value in values {
+        let Some(text) = value.as_str() else {
+            return Err(located(
+                origins,
+                path,
+                format!("{} contains a non-string entry", path.join(".")),
+                "write each entry as a string",
+            ));
+        };
+        strings.push(text.to_owned());
+    }
+    Ok(strings)
 }
 
 fn extract_tui(
@@ -1172,7 +1246,54 @@ fn extract_permissions(
             )
         })?,
     };
-    Ok(PermissionsConfig { headless })
+    let roots_path = key("permissions.approval.roots");
+    let roots = match block.get("roots") {
+        None => Vec::new(),
+        Some(values) => extract_strings(values, origins, &roots_path)?,
+    };
+    let mut allowed_roots = Vec::with_capacity(roots.len());
+    for root in roots {
+        let parsed = FsPath::new(&root);
+        if root.is_empty()
+            || root.chars().any(char::is_control)
+            || !parsed.is_absolute()
+            || parsed
+                .components()
+                .any(|part| matches!(part, Component::ParentDir))
+        {
+            return Err(located(
+                origins,
+                &roots_path,
+                format!(
+                    "permissions.approval.roots contains `{root}`, which is not an absolute folder"
+                ),
+                "write roots as absolute paths without `..`",
+            ));
+        }
+        allowed_roots.push(PathBuf::from(root));
+    }
+    let hosts_path = key("permissions.approval.hosts");
+    let hosts = match block.get("hosts") {
+        None => Vec::new(),
+        Some(values) => extract_strings(values, origins, &hosts_path)?,
+    };
+    let mut allowed_hosts = Vec::with_capacity(hosts.len());
+    for host in hosts {
+        let parsed = HostPort::parse(&host).ok_or_else(|| {
+            located(
+                origins,
+                &hosts_path,
+                format!("permissions.approval.hosts contains `{host}`, which is not a host"),
+                "write hosts as `host`, `host:port`, or `[ipv6]:port`",
+            )
+        })?;
+        allowed_hosts.push(parsed.to_string());
+    }
+    Ok(PermissionsConfig {
+        headless,
+        roots: allowed_roots,
+        hosts: allowed_hosts,
+    })
 }
 
 fn key(path: &str) -> KeyPath {

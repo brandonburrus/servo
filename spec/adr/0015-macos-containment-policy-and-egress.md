@@ -46,26 +46,46 @@ the core registers `LocalExecutorFactory` for `none`, and a plugin may register
 another. Duplicate executor ids are rejected at plugin load.
 
 The Seatbelt profile denies by default, allows process operations, signals
-targeted at the same sandbox, `sysctl-read`, `mach-lookup`, and file reads, and
-denies reads and writes under protected paths split by root: the OS user home
-(`HOME`, falling back to the account home when unset or empty) contributes
-`.ssh`, `.gnupg`, and `Library/Keychains`; the Servo home (`SERVO_HOME`,
-defaulting to `~/.servo`) contributes `config.json`, `secrets.json`,
-`credentials.json`, `sessions`, `history`, and `logs`; the resolved user config
-file (`SERVO_CONFIG`, otherwise `<servo_home>/config.json`) is protected wherever
-it points. Protected and write-denied paths are canonicalized through their
-longest existing prefix and then appended lexically, so a path that does not
-exist yet is still denied. Writable allows cover the workspace, the session's own
-directory, the session temp directory, `/private/tmp`, and only `/dev/null` among devices (`/dev/tty` is not writable, so a sandboxed command cannot reach the frontend terminal)
-(`/dev/random` and `/dev/urandom` are readable). Profile order emits broad
-writable allows (excluding the own session), protected read/write denies, an
-own-session read/write allow, write-only subpath denies, literal entry denies,
-and regex denies. Subpath write-deny covers the own session's host-owned state
-(`blobs`, `outputs`, `bin`, `run`, `meta.json`, `meta.json.tmp`, `events.jsonl`,
-`lock`, `dropped`, `dropped.tmp`, `reaped`, `reaped.tmp`) and git metadata
-(`config`, `config.worktree`, `hooks`, `commondir`) under the workspace's `.git`
-entries, nested repositories and submodules, and a worktree's resolved `gitdir`
-and `commondir` targets.
+targeted at the same sandbox, `sysctl-read`, a fixed `mach-lookup` allowlist, and
+file reads. The Mach allowlist contains only the system services ordinary tools
+need (logger, notifications, preferences, directory help and Open Directory
+lookups); there is no broad `mach-lookup` allow, so pasteboard and keychain
+services are refused there as well. Protected paths are split by root: the OS
+user home (`HOME`, falling back to the account home when unset or empty)
+contributes `.ssh`, `.gnupg`, and `Library/Keychains`; the Servo home
+(`SERVO_HOME`, defaulting to `~/.servo`) contributes `config.json`,
+`keybinds.json`, `secrets.json`, `credentials.json`, `trust.json`, `sessions`,
+`history`, `logs`, and `run`; the resolved user config file (`SERVO_CONFIG`,
+otherwise `<servo_home>/config.json`) is protected wherever it points. The
+shared names live in the SDK. Protected and write-denied paths are canonicalized
+through their longest existing prefix and then appended lexically, so a path
+that does not exist yet is still denied. `sandbox.read_deny` adds read-only
+denies for credentials and shell history (a broad default list, replaceable by
+the user; project layers may only append), and cannot remove a protected path.
+The inherited command environment is filtered by `sandbox.env_allow` (exact
+names or trailing-`*` prefixes) before Servo injects its own variables, and
+`TMPDIR` points at the session's private `tmp/`.
+
+Writable allows cover the workspace, linked-worktree git history where
+permitted, the session's private `tmp/` scratch directory, a non-shared fallback
+temp directory only when it overlaps nothing protected or writable, and only
+`/dev/null` among devices (`/dev/tty` is not writable, so a sandboxed command
+cannot reach the frontend terminal; `/dev/random` and `/dev/urandom` are
+readable). Shared temporary directories such as `/private/tmp` are never
+writable. The whole Servo home is write-denied except the session's `tmp/`
+carve-out, and the session's other entries stay write-denied and are never
+grantable. Profile order emits broad writable allows, grant writes, `/dev/null`,
+protected read/write denies, an own-session read allow, write-only subpath
+denies, literal entry denies, scratch write allows, regex denies, read denies,
+and dispatcher socket denies. Subpath write-deny covers the own session's
+host-owned state (`blobs`, `outputs`, `bin`, `run`, `plugins`, `meta.json`,
+`meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `lock`, `dropped`,
+`dropped.tmp`, `reaped`, `reaped.tmp`) and git metadata (`config`,
+`config.worktree`, `hooks`, `commondir`) under the workspace's `.git` entries,
+nested repositories and submodules, and a worktree's resolved `gitdir` and
+`commondir` targets. The dispatcher socket is write-denied as a literal while an
+outbound Unix socket connection to it is allowed; when it falls back to
+`/tmp/servo-<uid>/`, that parent is write-denied too so it cannot be replaced.
 
 A workspace that is a linked worktree keeps its git data outside itself, so its
 writable allows also cover what a commit writes there: its own `gitdir`, and the
@@ -79,15 +99,19 @@ directory's contents choose what becomes writable. Regex denies cover every
 worktree's `config`, `config.worktree`, `hooks`, `commondir`, and `gitdir`, in a
 main checkout as well, and the `worktrees` directory and its entries cannot be
 created, renamed, or removed: rewriting one would choose the hooks git runs
-there, outside the sandbox. Literal entry denies include protected paths,
-own-session state entries, and their writable ancestors, so protected roots and
-ancestors cannot be renamed, removed, or replaced even when they sit inside a
-writable path. Regex denies cover nested and submodule `.git` entries and their
-metadata. Host-side session and audit file opens use `O_NOFOLLOW` so these paths
-cannot be swapped through a symlink planted in a writable location. Network is
-allowed only as the selected network policy permits, plus outbound connections
-to the session's dispatcher Unix socket (`SERVO_SOCKET`) when it is set in every
-mode, including `open`; those connections are not external network access.
+there, outside the sandbox. `.servo.json` is write-denied from the project root
+to the workspace and anywhere beneath the workspace, and every granted root gets
+the same `.git` and `.servo.json` denies. Literal entry denies include protected
+paths, write-denied paths, own-session state entries, project config paths,
+linked-worktree history, the workspace's parent, and their ancestors, so roots
+and ancestors cannot be renamed, removed, or replaced even when they sit inside
+a writable path. Regex denies cover nested and submodule `.git` entries and
+their metadata. Host-side session and audit file opens use `O_NOFOLLOW` so these
+paths cannot be swapped through a symlink planted in a writable location.
+Network is allowed only as the selected network policy permits, plus outbound
+connections to the session's dispatcher Unix socket (`SERVO_SOCKET`) when it is
+set in every mode, including `open`; those connections are not external network
+access.
 
 ### Network policy
 
@@ -148,6 +172,8 @@ when the user mode is `open` is also a config error because open mode cannot
 enforce deny rules. Opening the network, or setting a project sandbox block that
 would weaken the user's setting, is a config error naming the file and the fix.
 The sandbox block is shape-checked in project files like any other block.
+Projects may append `sandbox.read_deny` entries (user entries apply first) and
+may set `sandbox.env_allow` only to a subset narrower than the user's allowlist.
 
 ### Denial audit and status
 
@@ -176,8 +202,8 @@ binding a listener or minting credentials; a running executor reports the actual
 with empty rules. The report includes the selected executor,
 availability, sandboxed flag and summary, effective network policy (including
 `effective_allow`), writable and protected paths, egress broker,
-`hosted_boundary_outside_containment`, and `escalation_grants` (zero until
-`F36`). Status surfaces are read-only and cannot widen the policy. Hosted plugin
+`hosted_boundary_outside_containment`, and `escalation_grants`. Status surfaces
+are read-only and cannot widen the policy. Hosted plugin
 commands run in the session process and therefore outside containment; the
 status surfaces state that boundary explicitly.
 
@@ -213,9 +239,9 @@ status surfaces state that boundary explicitly.
   raw TCP and DNS through the broker fail closed, and hostname deny rules cannot
   be enforced through `CONNECT`, which is refused when any are configured. Seatbelt
   remains deprecated by Apple and may break in a future macOS.
-- **Follow-ups**: escalation handling, denial-driven escalation, and `--approve`
-  are `F36`; Linux containment is `F39`; a container executor is `F40`. `F35`
-  ships posture and denial metadata, not grants.
+- **Follow-ups**: escalation handling and `--approve` shipped in `F36` and are
+  specified by [ADR-0018](0018-sandbox-escalation-in-the-tool-path.md); Linux
+  containment is `F39`; a container executor is `F40`.
 
 ## Revisit When
 

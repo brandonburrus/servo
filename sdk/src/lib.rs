@@ -30,6 +30,7 @@ mod frontend;
 mod hooks;
 mod manager;
 mod manifest;
+pub mod paths;
 mod plugin;
 mod pricing;
 #[cfg(unix)]
@@ -74,6 +75,13 @@ pub use manager::{
 };
 pub use manifest::{API_VERSION, Manifest, NarrowCheck, NarrowRule};
 pub use palette::{Paint, Palette, Role, Tone};
+pub use paths::{
+    BIN_DIR, BLOBS_DIR, CACHE_DIR, CONFIG_FILE, CREDENTIALS_FILE, DEFAULT_READ_DENY, DROPPED_FILE,
+    EVENTS_FILE, HISTORY_DIR, KEYBINDS_FILE, LOCK_FILE, LOGS_DIR, META_FILE, OUTPUTS_DIR,
+    PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SERVO_HOME_DIR,
+    SERVO_HOME_PROTECTED, SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES,
+    SESSION_TMP_DIR, SESSIONS_DIR, THEMES_DIR, TRUST_FILE, default_read_deny, resolve_read_deny,
+};
 pub use plugin::{
     ConfigScope, Contributions, ExternalCommand, HostContext, Plugin, PluginConfig, PluginWarning,
     RegisteredCommand, RegisteredContextPolicy, RegisteredExecutor, RegisteredExternalCommand,
@@ -87,14 +95,14 @@ pub use prompt::PromptContribution;
 pub use protocol::*;
 pub use provider::{Provider, ProviderEndpoint, ProviderFactory, redacted_url};
 pub use sandbox::{
-    AuditSink, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial, NetworkMode,
-    NetworkPolicy, SandboxPosture, TextRedactor,
+    AuditSink, DEFAULT_ENV_ALLOW, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial,
+    NetworkMode, NetworkPolicy, SandboxPosture, TextRedactor, default_env_allow, env_allowed,
 };
 pub use secrets::{
     Redaction, Redactor, SecretEntry, SecretStore, SecretValue, SecretsHandle, StreamRedaction,
 };
 pub use session::{
     ApprovalReport, ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, Delivery, EventStream, ModelInfo,
-    ModelRole, PLUGIN_STATE_DIR, ReasoningInfo, ReloadReport, ReplyEnd, SessionHandle, Spawned,
-    StreamItem, TurnOutcome,
+    ModelRole, ReasoningInfo, ReloadReport, ReplyEnd, SessionHandle, Spawned, StreamItem,
+    TurnOutcome,
 };

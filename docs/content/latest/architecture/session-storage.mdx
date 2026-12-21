@@ -27,6 +27,7 @@ see the [Servo Events](/reference/servo-events/) and [Session Files](/reference/
 | `dropped` | Byte count and offset of a torn log tail until a resume records it. |
 | `reaped` | Stop verdicts reached by resume until `command.reaped` records them. A child session has its own. |
 | `bin/` | Command shims rebuilt at each process start. |
+| `tmp/` | Private scratch directory exported as `TMPDIR` to `bash` commands; mode `0700`. |
 
 The session ID is a 26-character Crockford base32 ULID. ULIDs sort by creation
 time, so directory order roughly follows session age. Directories are mode
@@ -198,10 +199,14 @@ complete record stops open rather than silently discarding the rest of the
 history. A torn tail is the one case Servo repairs, because an incomplete final
 line is exactly what a crash during append leaves behind.
 
-The dispatcher socket for plugin commands lives in `$XDG_RUNTIME_DIR` when set,
-falling back to `$TMPDIR`, and further to `/tmp` when the path would exceed the
-macOS Unix socket limit of 100 bytes. The runtime directory is `0700` and the
-socket is `0600`.
+The dispatcher socket for plugin commands lives in
+`$SERVO_HOME/run/servo-<uid>/<ulid>.sock`. When that path would exceed the macOS
+Unix socket limit of 100 bytes, the servo home has no usable UTF-8 path, or there
+is no home, it falls back to `/tmp/servo-<uid>/<ulid>.sock`. The runtime
+directory is `0700`, the socket is `0600`, and a sandboxed command cannot write
+the socket path; in the shared `/tmp` fallback it cannot write the per-user
+directory either. The `run` directory is host-owned state and is not a sandbox
+writable root.
 
 ## Common assumptions
 

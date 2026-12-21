@@ -694,9 +694,6 @@ const PATH_CELLS: usize = 72;
 /// The most paths and hosts one choice names, so a choice stays a few rows tall.
 const GRANT_ITEMS: usize = 3;
 
-/// The most characters of the command the box shows.
-const COMMAND_CELLS: usize = 100;
-
 /// How old what was read of the workspace may be before a mention that opens reads
 /// it again. A file made a moment ago is offered by the next mention after this.
 const FILES_FRESH: Duration = Duration::from_secs(5);
@@ -743,6 +740,14 @@ pub(crate) struct Approval {
     /// How many choices the last draw showed. Until one has, only the first,
     /// which refuses: a choice nobody could read is not one to take.
     pub(crate) shown: std::cell::Cell<usize>,
+    /// The whole command, with nothing in it a terminal would act on.
+    command: Option<String>,
+    scroll: std::cell::Cell<usize>,
+    viewport: std::cell::Cell<usize>,
+    max_scroll: std::cell::Cell<usize>,
+    /// Whether the reader has reached the end of the command. With no command
+    /// there is nothing to read, and every choice is available at once.
+    viewed: std::cell::Cell<bool>,
 }
 
 impl Approval {
@@ -752,6 +757,12 @@ impl Approval {
     /// never as instructions to the terminal, and only the first few refusals
     /// are named so that the choices stay on screen.
     fn new(id: ApprovalId, detail: &Escalation, command: Option<&str>) -> Self {
+        let command = command.map(|command| {
+            without_escapes(command)
+                .replace('\t', "    ")
+                .trim_end_matches('\n')
+                .to_owned()
+        });
         let mut denied: Vec<String> = detail
             .denials
             .iter()
@@ -799,20 +810,7 @@ impl Approval {
         Self {
             id,
             question: StartupQuestion::new(
-                format!(
-                    "{}The sandbox refused: {}",
-                    command.map_or_else(String::new, |command| {
-                        let first = command.lines().next().unwrap_or_default();
-                        let more = command.lines().count().saturating_sub(1);
-                        let rest = if more > 0 {
-                            format!(" (and {more} more lines)")
-                        } else {
-                            String::new()
-                        };
-                        format!("Command: {}{rest}. ", elided(first, COMMAND_CELLS))
-                    }),
-                    denied.join(", ")
-                ),
+                format!("The sandbox refused: {}", denied.join(", ")),
                 "Run the whole command again? What it already did will happen twice.",
                 choices,
             ),
@@ -820,6 +818,48 @@ impl Approval {
             pick: 0,
             opened: Instant::now(),
             shown: std::cell::Cell::new(1),
+            viewed: std::cell::Cell::new(command.is_none()),
+            command,
+            scroll: std::cell::Cell::new(0),
+            viewport: std::cell::Cell::new(0),
+            max_scroll: std::cell::Cell::new(0),
+        }
+    }
+
+    pub(crate) fn command(&self) -> Option<&str> {
+        self.command.as_deref()
+    }
+
+    pub(crate) fn scroll(&self) -> usize {
+        self.scroll.get()
+    }
+
+    pub(crate) fn max_scroll(&self) -> usize {
+        self.max_scroll.get()
+    }
+
+    pub(crate) fn viewport(&self) -> usize {
+        self.viewport.get()
+    }
+
+    pub(crate) fn viewed(&self) -> bool {
+        self.viewed.get()
+    }
+
+    pub(crate) fn scroll_by(&self, delta: isize) {
+        let next = (self.scroll.get() as isize)
+            .saturating_add(delta)
+            .clamp(0, self.max_scroll.get() as isize);
+        self.scroll.set(next as usize);
+    }
+
+    /// Take the geometry and progress the last draw measured.
+    pub(crate) fn record(&self, scroll: usize, viewport: usize, max_scroll: usize, viewed: bool) {
+        self.scroll.set(scroll);
+        self.viewport.set(viewport);
+        self.max_scroll.set(max_scroll);
+        if viewed {
+            self.viewed.set(true);
         }
     }
 }
@@ -2918,8 +2958,14 @@ impl App {
             }
             return Action::None;
         }
-        if self.approval.is_some() {
-            if let Some(action) = keymap.approval(&key) {
+        if let Some(approval) = &self.approval {
+            let scrolls_box = match keymap.approval(&key) {
+                Some(KeyAction::ApprovalPageUp | KeyAction::ApprovalPageDown) => {
+                    approval.max_scroll() > 0
+                }
+                _ => true,
+            };
+            if scrolls_box && let Some(action) = keymap.approval(&key) {
                 return self.answer(action);
             }
             // What is not an answer is the field's or the transcript's, and only
@@ -2940,7 +2986,16 @@ impl App {
         };
         // Only the choices that were drawn can be moved to or taken.
         let count = approval.decisions.len().min(approval.shown.get()).max(1);
+        let step = approval.viewport().saturating_sub(1).max(1) as isize;
         let decision = match action {
+            KeyAction::ApprovalPageUp => {
+                approval.scroll_by(-step);
+                return Action::None;
+            }
+            KeyAction::ApprovalPageDown => {
+                approval.scroll_by(step);
+                return Action::None;
+            }
             // Letters and space are what a line is typed with, so no binding can
             // give one to the box (`keybinds.json` refuses it).
             KeyAction::ApprovalNext => {
@@ -3175,6 +3230,8 @@ impl App {
             | KeyAction::PickerCancel
             | KeyAction::ApprovalPrevious
             | KeyAction::ApprovalNext
+            | KeyAction::ApprovalPageUp
+            | KeyAction::ApprovalPageDown
             | KeyAction::ApprovalChoose
             | KeyAction::ApprovalDeny
             | KeyAction::AsideCancel
@@ -3687,18 +3744,147 @@ mod tests {
             },
         }));
 
-        let question = &app.approval.as_ref().expect("a box").question;
-        assert!(
-            question.detail.starts_with("Command: ls. "),
-            "{}",
-            question.detail
+        let approval = app.approval.as_ref().expect("a box");
+        assert_eq!(
+            approval.command(),
+            Some("ls"),
+            "the command is kept whole, separate from the refusal"
         );
+        let question = &approval.question;
         assert!(
             question.detail.contains("too long to show"),
             "{}",
             question.detail
         );
         assert_eq!(question.choices, ["Deny", "Run once without the sandbox"]);
+    }
+
+    fn started_with(command: &str) -> StreamItem {
+        event(EventPayload::ToolStarted {
+            call_id: call("call_1"),
+            description: "running".to_owned(),
+            command: command.to_owned(),
+            timeout_s: 60,
+            shell: None,
+        })
+    }
+
+    fn drawn(app: &mut App, width: u16, height: u16) -> String {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+        let mut settled = crate::view::Settled::default();
+        terminal
+            .draw(|frame| {
+                settled = crate::view::draw(frame, &crate::view::View::from(&*app));
+            })
+            .expect("draw");
+        app.settle(settled);
+        let buffer = terminal.backend().buffer();
+        let mut rows = Vec::new();
+        for y in 0..buffer.area.height {
+            let mut row = String::new();
+            for x in 0..buffer.area.width {
+                row.push_str(buffer[(x, y)].symbol());
+            }
+            rows.push(row);
+        }
+        rows.join("\n")
+    }
+
+    #[test]
+    fn a_long_command_must_be_read_before_the_unsandboxed_choice_is_offered() {
+        let command = (0..24)
+            .map(|line| format!("echo line {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut app = app();
+        app.apply(started_with(&command));
+        app.apply(asked(narrow()));
+
+        let first = drawn(&mut app, 80, 24);
+        assert!(first.contains("Command: echo line 0"), "{first}");
+        assert!(!first.contains("Run once without the sandbox"), "{first}");
+        assert!(first.contains("Allow once: write"), "{first}");
+        assert!(first.contains("Read the whole command"), "{first}");
+        assert!(first.contains("of 24"), "{first}");
+        let approval = app.approval.as_ref().expect("a box");
+        assert!(!approval.viewed());
+        assert_eq!(approval.shown.get(), 2, "only Deny and Allow once count");
+
+        pressed(&mut app, KeyCode::Down);
+        pressed(&mut app, KeyCode::Down);
+        assert_eq!(
+            app.approval.as_ref().expect("a box").pick,
+            0,
+            "the withheld choice cannot be selected"
+        );
+
+        for _ in 0..10 {
+            if app.approval.as_ref().expect("a box").viewed() {
+                break;
+            }
+            pressed(&mut app, KeyCode::PageDown);
+            drawn(&mut app, 80, 24);
+        }
+        assert!(
+            app.approval.as_ref().expect("a box").viewed(),
+            "reaching the end counts as reading it"
+        );
+        let last = drawn(&mut app, 80, 24);
+        assert!(last.contains("echo line 23"), "{last}");
+        assert!(
+            last.contains("Run once without the sandbox"),
+            "the choice is offered once the whole command is in view: {last}"
+        );
+
+        pressed(&mut app, KeyCode::PageUp);
+        assert!(
+            app.approval.as_ref().expect("a box").scroll()
+                < app.approval.as_ref().expect("a box").max_scroll(),
+            "PageUp moves back through the command"
+        );
+        let earlier = drawn(&mut app, 80, 24);
+        assert!(
+            earlier.contains("Run once without the sandbox"),
+            "{earlier}"
+        );
+        assert!(earlier.contains("echo line"), "{earlier}");
+        assert!(
+            !earlier.contains("echo line 23"),
+            "the end of the command is below the viewport again: {earlier}"
+        );
+    }
+
+    #[test]
+    fn a_short_command_offers_every_choice_at_once() {
+        let mut app = app();
+        app.apply(started_with("echo ok"));
+        app.apply(asked(narrow()));
+        let screen = drawn(&mut app, 80, 24);
+        assert!(screen.contains("Command: echo ok"), "{screen}");
+        assert!(screen.contains("Run once without the sandbox"), "{screen}");
+        assert_eq!(app.approval.as_ref().expect("a box").shown.get(), 3);
+        assert!(app.approval.as_ref().expect("a box").viewed());
+    }
+
+    #[test]
+    fn an_approval_command_is_drawn_whole_and_without_escapes() {
+        let mut app = app();
+        app.apply(started_with("\u{1b}[31mecho ok\u{1b}[0m\nline two\ttail"));
+        app.apply(asked(narrow()));
+        let screen = drawn(&mut app, 80, 24);
+        assert!(screen.contains("Command: echo ok"), "{screen}");
+        assert!(screen.contains("line two    tail"), "{screen}");
+        assert!(!screen.contains("\u{1b}"), "no sequence reaches the screen");
+        let opening = screen.find('╭').expect("the box opens");
+        let closing = screen.find('╰').expect("the box closes");
+        let approval_box = &screen[opening..closing];
+        assert!(
+            approval_box.contains("Command: echo ok") && !approval_box.contains("[31m"),
+            "the box draws the command as text:\n{approval_box}"
+        );
     }
 
     #[test]

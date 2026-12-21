@@ -17,9 +17,9 @@ use serde_json::{Map, Value};
 use servo_agent_core::{
     BlobStore, ChildHost, Children, Config, CurrentSession, Descendant, DiscardEvents, Dispatcher,
     Emitter, Endpoint, FANOUT_CAPACITY, Fanout, Hosting, Identity, KeySource, LockedDir,
-    ModelSelector, OpenSession, ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningSelector,
-    ResumeFindings, Session, SessionRefresh, SessionRefresher, SessionSettings, SessionStore,
-    SharedContext, StoreError, StoredKey, turn_left_open,
+    ModelSelector, OpenSession, PermissionsConfig, ProviderConfig, REASONING_CAPABILITIES_HINT,
+    ReasoningSelector, ResumeFindings, Session, SessionRefresh, SessionRefresher, SessionSettings,
+    SessionStore, SharedContext, StoreError, StoredKey, turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
 use servo_agent_sdk::{
@@ -705,8 +705,8 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         approve,
         policy,
     } = request;
-    let approval = effective_approval(asks, approve, prepared.config.permissions.headless);
-    let headless: HeadlessPolicy = Arc::new(Mutex::new(approval.headless));
+    let approval = effective_approval(asks, approve, &prepared.config.permissions);
+    let headless: HeadlessPolicy = Arc::new(Mutex::new(approval.clone()));
     let mut warnings = Vec::new();
     let sensitive = prepared.sensitive_values();
     let (telemetry, telemetry_warning) =
@@ -1036,11 +1036,13 @@ struct CliRefresher {
 fn effective_approval(
     asks: bool,
     approve: Option<ApprovalPolicy>,
-    configured: ApprovalPolicy,
+    configured: &PermissionsConfig,
 ) -> ApprovalReport {
     ApprovalReport {
         asks,
-        headless: approve.unwrap_or(configured),
+        headless: approve.unwrap_or(configured.headless),
+        roots: configured.roots.clone(),
+        hosts: configured.hosts.clone(),
     }
 }
 
@@ -1124,12 +1126,9 @@ impl SessionRefresher for CliRefresher {
             &extra_env,
         );
         let refreshed_posture = shell.posture();
-        let approval = effective_approval(
-            self.asks,
-            self.approve,
-            prepared.config.permissions.headless,
-        );
+        let approval = effective_approval(self.asks, self.approve, &prepared.config.permissions);
         let headless = Arc::clone(&self.headless);
+        let shared_approval = approval.clone();
         let refresh_redaction = redaction.clone();
         let hosting = self.hosting.clone();
         let installed = Arc::clone(&self.installed);
@@ -1143,7 +1142,7 @@ impl SessionRefresher for CliRefresher {
             hosting.set_posture(refreshed_posture);
             *headless
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = approval.headless;
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = shared_approval;
         });
         Ok(SessionRefresh {
             prompt,
@@ -1481,6 +1480,7 @@ pub(crate) mod tests {
     #[test]
     fn the_flag_outranks_config_and_a_person_outranks_both() {
         use super::effective_approval;
+        use servo_agent_core::PermissionsConfig;
         use servo_agent_sdk::ApprovalPolicy::{Always, Never};
         for (asks, flag, configured, expected) in [
             (false, None, Never, Never),
@@ -1489,9 +1489,16 @@ pub(crate) mod tests {
             (false, Some(Always), Never, Always),
             (true, None, Always, Always),
         ] {
-            let report = effective_approval(asks, flag, configured);
+            let permissions = PermissionsConfig {
+                headless: configured,
+                roots: vec![PathBuf::from("/opt/out")],
+                hosts: vec!["example.test".to_owned()],
+            };
+            let report = effective_approval(asks, flag, &permissions);
             assert_eq!(report.headless, expected, "{flag:?} {configured:?}");
             assert_eq!(report.asks, asks);
+            assert_eq!(report.roots, permissions.roots);
+            assert_eq!(report.hosts, permissions.hosts);
         }
     }
 

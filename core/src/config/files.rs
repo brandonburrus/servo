@@ -16,7 +16,7 @@ use super::schema;
 
 /// The file name a project uses, at the repository root and in any directory
 /// between it and the working directory.
-pub(super) const PROJECT_FILE: &str = ".servo.json";
+pub(super) use servo_agent_sdk::PROJECT_FILE;
 
 /// The path segments of a value, keyed by JSON property names rather than dotted
 /// strings so an id containing a dot is still one segment.

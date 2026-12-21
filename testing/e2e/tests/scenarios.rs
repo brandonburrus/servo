@@ -387,6 +387,18 @@ fn an_approved_rerun_gets_past_the_sandbox() {
     servo_agent_e2e::common::run("escalation-approved");
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn an_approved_rerun_is_limited_to_the_configured_roots() {
+    servo_agent_e2e::common::run("escalation-scoped");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_command_cannot_reach_the_pasteboard_or_the_keychain() {
+    servo_agent_e2e::common::run("sandbox-mach-services");
+}
+
 #[test]
 fn neither_an_agent_nor_a_project_can_widen_approval() {
     servo_agent_e2e::common::run("escalation-guards");

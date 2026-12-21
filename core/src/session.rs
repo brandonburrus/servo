@@ -10697,17 +10697,22 @@ mod tests {
         let always = servo_agent_sdk::ApprovalReport {
             asks: false,
             headless: servo_agent_sdk::ApprovalPolicy::Always,
+            roots: Vec::new(),
+            hosts: Vec::new(),
         };
-        session.set_approvals(always);
+        session.set_approvals(always.clone());
         let handle = session.approvals();
         let path = cwd.path().to_path_buf();
         let never = servo_agent_sdk::ApprovalReport {
+            asks: always.asks,
             headless: servo_agent_sdk::ApprovalPolicy::Never,
-            ..always
+            roots: always.roots.clone(),
+            hosts: always.hosts.clone(),
         };
+        let refreshed_approval = never.clone();
         session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
             let mut fresh = refresh(&path, reload_prompt("after"));
-            fresh.approval = Some(never);
+            fresh.approval = Some(refreshed_approval.clone());
             Ok(fresh)
         })));
 

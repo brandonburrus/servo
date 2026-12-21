@@ -32,15 +32,7 @@ use crate::Result;
 /// process into a tree.
 pub const DEFAULT_MAX_DEPTH: u8 = 2;
 
-/// The name, inside a session's own directory, of the directory that holds each
-/// plugin's per-session state: `<session>/plugins/<plugin id>/`.
-///
-/// The name is a constant because three parties have to agree on it: the host that
-/// owns the session directory, the plugins that keep state under it, and the
-/// executor that decides whether a sandboxed command may write there. The `macos`
-/// executor write-protects it, so what a plugin keeps here cannot be rewritten by
-/// the commands the model runs.
-pub const PLUGIN_STATE_DIR: &str = "plugins";
+pub(crate) use crate::paths::PLUGIN_STATE_DIR;
 
 /// Which of the session's commands a child may see.
 ///
@@ -630,12 +622,18 @@ pub struct ReasoningInfo {
 }
 
 /// Who answers a session's approval requests.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApprovalReport {
     /// Whether a person is asked. When not, `headless` answers.
     pub asks: bool,
     /// The policy for runs with nobody to ask, child sessions included.
     pub headless: ApprovalPolicy,
+    /// Absolute folders a headless `always` may grant writes under. Empty
+    /// means no write is auto-granted.
+    pub roots: Vec<PathBuf>,
+    /// Hosts a headless `always` may grant network access to. Empty means no
+    /// host is auto-granted.
+    pub hosts: Vec<String>,
 }
 
 /// The model a session is asking now.

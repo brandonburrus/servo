@@ -142,6 +142,8 @@ static SANDBOX: Node = Node::Object(&[
     ("disabled", Node::Bool),
     ("hook_timeout_s", Node::Integer),
     ("mode", Node::String),
+    ("read_deny", Node::Strings),
+    ("env_allow", Node::Strings),
     (
         "network",
         Node::Object(&[
@@ -174,8 +176,14 @@ static LOGGING: Node = Node::Object(&[("level", Node::String), ("include_content
 static SESSION: Node = Node::Object(&[("auto_title", Node::Bool)]);
 
 static TRUST: Node = Node::Object(&[("deny_behavior", Node::String)]);
-static PERMISSIONS: Node =
-    Node::Object(&[("approval", Node::Object(&[("headless", Node::String)]))]);
+static PERMISSIONS: Node = Node::Object(&[(
+    "approval",
+    Node::Object(&[
+        ("headless", Node::String),
+        ("roots", Node::Strings),
+        ("hosts", Node::Strings),
+    ]),
+)]);
 
 /// The name of the theme to draw with; what it names is checked where it is read.
 static THEME: Node = Node::String;
@@ -830,7 +838,8 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         ),
         "permissions.rules" => Some(
             "ordered command rules are planned for F38 / S107: \
-             `rules: [{ command, decision }]`; only `permissions.approval.headless` is read",
+             `rules: [{ command, decision }]`; only `permissions.approval.headless`, \
+             `permissions.approval.roots`, and `permissions.approval.hosts` are read",
         ),
         "session" => Some(
             "`session.auto_title` is the only session setting this build reads; \
@@ -914,12 +923,16 @@ mod tests {
             r#"providers.openai.models."gpt-4.1".context_window"#,
             "providers.openai.capabilities.reasoning.efforts",
             "sandbox.network.allow",
+            "sandbox.read_deny",
+            "sandbox.env_allow",
             "tui.bash_verbosity",
             "telemetry.otlp.endpoint",
             "logging.level",
             "session.auto_title",
             "trust.deny_behavior",
             "permissions.approval.headless",
+            "permissions.approval.roots",
+            "permissions.approval.hosts",
             "budgets.system_prompt_warn_limit",
             "bash.env_strip",
             "experimental.whatever.below",

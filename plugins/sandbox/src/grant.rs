@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::{Capabilities, Denial, HostPort, NetworkGrant, NetworkMode, NetworkPolicy};
+use servo_agent_sdk::{Capabilities, Denial, HostPort, NetworkGrant, NetworkPolicy, PROJECT_FILE};
 
 /// The operation of a refusal the egress broker made, whose target is
 /// `host:port`. The kernel has no such operation.
@@ -53,8 +53,9 @@ pub(crate) fn narrow_grant(rules: &Rules<'_>, denials: &[Denial]) -> Option<Capa
                 grant.write.push(path);
             }
         } else if operation.starts_with("network-") {
-            open_network(rules.policy, &denial.target)?;
-            grant.network = Some(NetworkGrant::Open);
+            // An open network is never auto-granted: the kernel cannot narrow
+            // it to the configured hosts, so a refusal stays a refusal.
+            return None;
         } else {
             // Reads are refused only on protected paths.
             return None;
@@ -68,6 +69,11 @@ pub(crate) fn narrow_grant(rules: &Rules<'_>, denials: &[Denial]) -> Option<Capa
 }
 
 fn writable_folder(rules: &Rules<'_>, path: &Path) -> Option<String> {
+    // Shared temporary directories are never a writable root, and the fallback
+    // dispatcher socket directory lives in one: no grant is offered there.
+    if super::is_shared_temp(path) {
+        return None;
+    }
     let roots = || {
         rules
             .writable
@@ -89,7 +95,11 @@ fn writable_folder(rules: &Rules<'_>, path: &Path) -> Option<String> {
             .to_str()
             .is_some_and(|name| name == ".git" || name.ends_with(".git"))
     });
+    let project_file = path
+        .components()
+        .any(|part| part.as_os_str() == PROJECT_FILE);
     let guarded = git_internal
+        || project_file
         || !path.is_absolute()
         || roots().any(|root| path.starts_with(root))
         || rules.write_denied_entries.iter().any(|entry| entry == path)
@@ -98,9 +108,18 @@ fn writable_folder(rules: &Rules<'_>, path: &Path) -> Option<String> {
         return None;
     }
     // The folder, so that the lock and temporary files written beside a path are
-    // covered too, unless it holds something.
+    // covered too, unless it holds something. A folder holding `.git` or the
+    // project file is never granted whole: the rerun may only write the exact
+    // path that was refused.
     let folder = path.parent().filter(|folder| !holds(folder));
+    let folder = folder.filter(|folder| !holds_git_or_project(folder));
     folder.unwrap_or(path).to_str().map(str::to_owned)
+}
+
+fn holds_git_or_project(folder: &Path) -> bool {
+    [".git", PROJECT_FILE]
+        .iter()
+        .any(|name| std::fs::symlink_metadata(folder.join(name)).is_ok())
 }
 
 fn host(policy: &NetworkPolicy, target: &str) -> Option<String> {
@@ -116,15 +135,10 @@ fn host(policy: &NetworkPolicy, target: &str) -> Option<String> {
     (!refused_anyway).then(|| rule.to_string())
 }
 
-fn open_network(policy: &NetworkPolicy, target: &str) -> Option<()> {
-    let unix_socket = target.starts_with('/') && target != DNS_SOCKET;
-    (policy.mode == NetworkMode::Off && policy.deny.is_empty() && !unix_socket).then_some(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use servo_agent_sdk::HostPort;
+    use servo_agent_sdk::{HostPort, NetworkMode};
 
     struct Fixture {
         writable: Vec<PathBuf>,
@@ -248,6 +262,27 @@ mod tests {
     }
 
     #[test]
+    fn shared_temp_is_never_offered_as_a_grant() {
+        let fixture = Fixture::new(NetworkMode::Off);
+        let system = std::env::temp_dir();
+        for path in [
+            "/tmp/servo-501/dispatcher.sock".to_owned(),
+            "/private/tmp/servo-501/dispatcher.sock".to_owned(),
+            "/tmp".to_owned(),
+            system
+                .join("servo-501/dispatcher.sock")
+                .to_string_lossy()
+                .into_owned(),
+        ] {
+            assert_eq!(
+                fixture.grant(&[("file-write-create", &path)]),
+                None,
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
     fn a_destination_the_broker_would_refuse_anyway_is_never_offered() {
         let fixture = Fixture::new(NetworkMode::Allowlist);
 
@@ -301,28 +336,24 @@ mod tests {
     }
 
     #[test]
-    fn with_the_network_off_an_ip_refusal_opens_the_network() {
-        let mut fixture = Fixture::new(NetworkMode::Off);
-        let open = Some(Capabilities {
-            write: Vec::new(),
-            network: Some(NetworkGrant::Open),
-        });
+    fn a_network_off_refusal_never_offers_an_open_network() {
+        let fixture = Fixture::new(NetworkMode::Off);
 
         for (operation, target) in [
             ("network-outbound", "/private/var/run/mDNSResponder"),
             ("network-outbound", "remote:*:443"),
             ("network-bind", "local:*:8080"),
+            ("network-outbound", "/private/var/run/docker.sock"),
         ] {
-            assert_eq!(fixture.grant(&[(operation, target)]), open, "{target}");
+            assert_eq!(fixture.grant(&[(operation, target)]), None, "{target}");
         }
-        // Another program's socket stays closed with the network open.
         assert_eq!(
-            fixture.grant(&[("network-outbound", "/private/var/run/docker.sock")]),
+            fixture.grant(&[
+                ("network-outbound", "remote:*:443"),
+                ("file-write-create", "/opt/out/a"),
+            ]),
             None
         );
-        // Opening the network would drop a deny rule.
-        fixture.policy.deny = vec![HostPort::parse("evil.test").expect("rule")];
-        assert_eq!(fixture.grant(&[("network-outbound", "remote:*:443")]), None);
     }
 
     #[test]
@@ -359,6 +390,81 @@ mod tests {
             fixture.grant(&[(PROXY_REFUSAL, "crates.io:443")]),
             None,
             "a tunnel stays refused while a hostname deny rule exists"
+        );
+    }
+    #[test]
+    fn a_folder_holding_git_or_the_project_file_grants_only_the_path() {
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-tmp");
+        std::fs::create_dir_all(&parent).expect("fixture parent");
+        let parent = std::fs::canonicalize(parent).expect("fixture parent canonical");
+        let base = parent.join(format!(
+            "servo-grant-project-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let git_repo = base.join("git-repo");
+        let project_repo = base.join("project-repo");
+        let plain = base.join("plain");
+        for folder in [&git_repo, &project_repo, &plain] {
+            std::fs::create_dir_all(folder).expect("fixture folder");
+        }
+        std::fs::create_dir_all(git_repo.join(".git")).expect("git marker");
+        std::fs::write(project_repo.join(PROJECT_FILE), "{}").expect("project marker");
+        let fixture = Fixture::new(NetworkMode::Off);
+
+        for folder in [&git_repo, &project_repo] {
+            let target = folder.join("out.txt");
+            let target = target.to_str().expect("utf-8 path");
+            assert_eq!(
+                fixture.grant(&[("file-write-create", target)]),
+                write(&[target]),
+                "{target}"
+            );
+        }
+        let target = plain.join("out.txt");
+        let target = target.to_str().expect("utf-8 path");
+        let folder = plain.to_str().expect("utf-8 path");
+        assert_eq!(
+            fixture.grant(&[("file-write-create", target)]),
+            write(&[folder])
+        );
+        assert_eq!(
+            fixture.grant(&[(
+                "file-write-create",
+                git_repo.join(".git/config").to_str().expect("path")
+            )]),
+            None
+        );
+        assert_eq!(
+            fixture.grant(&[(
+                "file-write-create",
+                project_repo.join(PROJECT_FILE).to_str().expect("path")
+            )]),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_write_under_the_servo_home_is_never_offered() {
+        let denials: Vec<Denial> = vec![
+            Denial::new("file-write-create", "/home/me/.servo/trust.json"),
+            Denial::new("file-write-create", "/home/me/.servo/plugins/x/state"),
+        ];
+        assert_eq!(
+            narrow_grant(
+                &Rules {
+                    writable: &[PathBuf::from("/work")],
+                    protected: &[],
+                    write_denied: &[PathBuf::from("/home/me/.servo")],
+                    write_denied_entries: &[PathBuf::from("/home/me/.servo")],
+                    home: Some(Path::new("/home/me")),
+                    policy: &NetworkPolicy::default(),
+                },
+                &denials,
+            ),
+            None
         );
     }
 }

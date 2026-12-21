@@ -28,8 +28,8 @@ use ratatui::widgets::Paragraph;
 
 use crate::ansi;
 use crate::app::{
-    App, Attachment, AttachmentKind, Block, NoteKind, Status, Summary, Tool, ToolState, Unit,
-    carried_thought, group_normal_start, group_summary_stats, plain, unit_expandable, units,
+    App, Approval, Attachment, AttachmentKind, Block, NoteKind, Status, Summary, Tool, ToolState,
+    Unit, carried_thought, group_normal_start, group_summary_stats, plain, unit_expandable, units,
 };
 use crate::aside::Aside;
 use crate::keymap::{KeyAction, Keymap};
@@ -136,6 +136,9 @@ pub(crate) struct View<'a> {
     pub(crate) approving: bool,
     /// Where an approval request is told how many of its choices were drawn.
     pub(crate) shown: Option<&'a std::cell::Cell<usize>>,
+    /// The approval request, when the startup question is one: its whole command
+    /// is drawn and scrolls before every choice is offered.
+    pub(crate) approval: Option<&'a Approval>,
     /// Which startup choice the reader is on.
     pub(crate) startup_pick: usize,
     /// How many ticks the surface has counted, which is where the wide spinner's
@@ -203,6 +206,7 @@ impl<'a> From<&'a App> for View<'a> {
                 .map_or(app.startup_pick, |approval| approval.pick),
             approving: app.approval.is_some(),
             shown: app.approval.as_ref().map(|approval| &approval.shown),
+            approval: app.approval.as_ref(),
             ticks: app.ticks,
             palette: &app.palette,
             cache: Some(&app.rendered),
@@ -1737,12 +1741,142 @@ fn dock_section<S: AsRef<str>>(
 /// How much the field's frame takes from each side: a border cell and a space.
 const FIELD_INSET: usize = 2;
 
-/// The lines of the startup question, wrapped to the box's inside width.
-fn startup_content(view: &View<'_>, width: usize, rows: usize) -> (Vec<(String, Role)>, usize) {
-    let Some(question) = view.startup else {
-        return (Vec::new(), 0);
+/// One startup box layout: the rows it draws and how many choices are visible.
+struct StartupLayout {
+    content: Vec<(String, Role)>,
+    visible: usize,
+    approval: Option<ApprovalGeometry>,
+}
+
+/// What drawing an approval box decided about its command and progress.
+struct ApprovalGeometry {
+    scroll: usize,
+    viewport: usize,
+    max_scroll: usize,
+    viewed: bool,
+}
+
+/// The rows below the command in an approval box.
+struct ApprovalFooter {
+    lines: Vec<(String, Role)>,
+    detail_start: usize,
+    detail_len: usize,
+    ends: Vec<usize>,
+}
+
+impl ApprovalFooter {
+    /// Give up detail rows before anything else, as the plain startup box does.
+    fn fit(mut self, rows: usize, reserve: usize) -> Self {
+        let target = rows.saturating_sub(reserve);
+        let over = self.lines.len().saturating_sub(target).min(self.detail_len);
+        if over > 0 {
+            self.lines
+                .drain(self.detail_start..self.detail_start + over);
+            for end in &mut self.ends {
+                *end = end.saturating_sub(over);
+            }
+            self.detail_len -= over;
+        }
+        self
+    }
+}
+
+/// The command as drawn rows: the whole thing, wrapped inside the box and
+/// aligned under the first line. Nothing in it can reach the terminal.
+fn command_rows(command: Option<&str>, inner: usize) -> Vec<String> {
+    let Some(command) = command else {
+        return Vec::new();
     };
-    let inner = width.saturating_sub(FIELD_INSET + 1).max(1);
+    let label = "Command: ";
+    let indent = " ".repeat(label.len());
+    let parts: Vec<&str> = match command.is_empty() {
+        true => vec![""],
+        false => command.lines().collect(),
+    };
+    let mut rows = Vec::new();
+    for (index, part) in parts.into_iter().enumerate() {
+        let prefix = match index {
+            0 => label,
+            _ => &indent,
+        };
+        let prefix_width = Span::raw(prefix).width();
+        if prefix_width < inner {
+            for row in wrap(part, inner - prefix_width) {
+                rows.push(format!("{prefix}{row}"));
+            }
+        } else {
+            for row in wrap(&format!("{prefix}{part}"), inner) {
+                rows.push(row);
+            }
+        }
+    }
+    rows
+}
+
+/// The choices, detail and question below an approval's command.
+///
+/// The unsandboxed choice is held back until the whole command has been reached:
+/// until then its rows are a hint that does not count as a choice.
+fn approval_footer(
+    view: &View<'_>,
+    question: &StartupQuestion,
+    inner: usize,
+    show_unsandboxed: bool,
+    status: Option<&str>,
+) -> ApprovalFooter {
+    let mut lines = Vec::new();
+    if let Some(status) = status {
+        lines.push((clip(status, inner), Role::Dim));
+    }
+    let detail_start = lines.len();
+    for part in wrap(&question.detail, inner) {
+        lines.push((part, Role::Dim));
+    }
+    let detail_len = lines.len() - detail_start;
+    for part in wrap(&question.question, inner) {
+        lines.push((part, Role::Prose));
+    }
+    lines.push((String::new(), Role::Dim));
+    let mut ends = Vec::with_capacity(question.choices.len());
+    let hidden = question.choices.len().saturating_sub(1);
+    for (index, choice) in question.choices.iter().enumerate() {
+        if !show_unsandboxed && index == hidden {
+            let wrapped = wrap(&format!("  {choice}"), inner);
+            let hint = clip(
+                "Read the whole command to see every choice",
+                inner.saturating_sub(2).max(1),
+            );
+            for row in 0..wrapped.len() {
+                let line = match row {
+                    0 => format!("  {hint}"),
+                    _ => String::new(),
+                };
+                lines.push((line, Role::Dim));
+            }
+            continue;
+        }
+        let selected = index == view.startup_pick;
+        let text = format!("{} {choice}", if selected { "›" } else { " " });
+        for part in wrap(&text, inner) {
+            lines.push((part, if selected { Role::Accent } else { Role::Prose }));
+        }
+        ends.push(lines.len());
+    }
+    ApprovalFooter {
+        lines,
+        detail_start,
+        detail_len,
+        ends,
+    }
+}
+
+/// The lines of a plain startup question, wrapped to the box's inside width.
+fn plain_startup(
+    view: &View<'_>,
+    question: &StartupQuestion,
+    inner: usize,
+    rows: usize,
+) -> StartupLayout {
     let mut lines = Vec::new();
     for part in wrap(&question.detail, inner) {
         lines.push((part, Role::Dim));
@@ -1768,15 +1902,115 @@ fn startup_content(view: &View<'_>, width: usize, rows: usize) -> (Vec<(String, 
     lines.drain(detail - over..detail);
     // Choices whose rows are all in view, counted from the first.
     let visible = ends.iter().take_while(|end| **end - over <= rows).count();
-    (lines, visible)
+    StartupLayout {
+        content: lines,
+        visible,
+        approval: None,
+    }
+}
+
+/// Lay out an approval box: the whole command scrolls in its own viewport above a
+/// footer that keeps the refusal and choices readable.
+fn approval_startup(
+    view: &View<'_>,
+    approval: &Approval,
+    question: &StartupQuestion,
+    inner: usize,
+    rows: usize,
+) -> StartupLayout {
+    let command = command_rows(approval.command(), inner);
+    let total = command.len();
+    // Leave the command a useful share of the box even when the footer is long,
+    // but never more than it has.
+    let reserve = match total {
+        0 => 0,
+        _ => total.min((rows / 2).max(1)),
+    };
+    let base = approval_footer(view, question, inner, approval.viewed(), None).fit(rows, reserve);
+    let overflow = total > rows.saturating_sub(base.lines.len());
+    let mut footer = match overflow {
+        true => {
+            approval_footer(view, question, inner, approval.viewed(), Some("")).fit(rows, reserve)
+        }
+        false => base,
+    };
+    let viewport = match total {
+        0 => 0,
+        _ => rows.saturating_sub(footer.lines.len()),
+    };
+    let max_scroll = total.saturating_sub(viewport);
+    let scroll = approval.scroll().min(max_scroll);
+    let status = overflow.then(|| {
+        let (first, last) = match viewport {
+            0 => (0, 0),
+            _ => (scroll + 1, scroll.saturating_add(viewport).min(total)),
+        };
+        let page = |action| view.keys.first(action).map(|key| key.caps().join("+"));
+        let paging = match (
+            page(KeyAction::ApprovalPageUp),
+            page(KeyAction::ApprovalPageDown),
+        ) {
+            (Some(up), Some(down)) => format!(" · {up}/{down} scroll"),
+            _ => String::new(),
+        };
+        format!("Lines {first}-{last} of {total}{paging}")
+    });
+    if let (true, Some(line)) = (overflow, status.as_deref())
+        && let Some(first) = footer.lines.first_mut()
+    {
+        first.0 = clip(line, inner);
+    }
+    let at_end = total == 0 || (viewport > 0 && scroll.saturating_add(viewport) >= total);
+    let viewed = approval.viewed() || at_end;
+    if viewed && !approval.viewed() {
+        footer = approval_footer(view, question, inner, true, status.as_deref()).fit(rows, reserve);
+    }
+    let shown = command.iter().skip(scroll).take(viewport);
+    let mut content = Vec::with_capacity(shown.len() + footer.lines.len());
+    for line in shown {
+        content.push((line.clone(), Role::Prose));
+    }
+    let prefix = content.len();
+    content.extend(footer.lines);
+    let visible = footer
+        .ends
+        .iter()
+        .take_while(|end| prefix + **end <= rows)
+        .count();
+    StartupLayout {
+        content,
+        visible,
+        approval: Some(ApprovalGeometry {
+            scroll,
+            viewport,
+            max_scroll,
+            viewed,
+        }),
+    }
+}
+
+fn startup_layout(view: &View<'_>, width: usize, rows: usize) -> StartupLayout {
+    let Some(question) = view.startup else {
+        return StartupLayout {
+            content: Vec::new(),
+            visible: 0,
+            approval: None,
+        };
+    };
+    let inner = width.saturating_sub(FIELD_INSET + 1).max(1);
+    match view.approval {
+        Some(approval) => approval_startup(view, approval, question, inner, rows),
+        None => plain_startup(view, question, inner, rows),
+    }
 }
 
 /// How many rows the startup box needs, within what the layout lends it.
 fn startup_rows(view: &View<'_>, width: usize, most: usize) -> usize {
-    startup_content(view, width, most.max(1))
-        .0
+    let most = most.max(1);
+    startup_layout(view, width, most)
+        .content
         .len()
-        .min(most.max(1))
+        .min(most)
         .max(1)
 }
 
@@ -1785,15 +2019,24 @@ fn startup_rows(view: &View<'_>, width: usize, most: usize) -> usize {
 fn draw_startup(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize) {
     let width = area.width as usize;
     let border = view.palette.style(Role::Dim);
-    let (content, visible) = startup_content(view, width, rows);
+    let layout = startup_layout(view, width, rows);
+    if let (Some(approval), Some(geometry)) = (view.approval, &layout.approval) {
+        approval.record(
+            geometry.scroll,
+            geometry.viewport,
+            geometry.max_scroll,
+            geometry.viewed,
+        );
+    }
     // Said back to the box, which takes only the choices that can be read.
     if let Some(shown) = view.shown {
-        shown.set(visible);
+        shown.set(layout.visible);
     }
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
     drawn.push(field_edge('╭', '╮', width, border));
     for index in 0..rows {
-        let (text, role) = content
+        let (text, role) = layout
+            .content
             .get(index)
             .cloned()
             .unwrap_or_else(|| (String::new(), Role::Dim));
@@ -3620,6 +3863,7 @@ mod tests {
             startup: None,
             approving: false,
             shown: None,
+            approval: None,
             startup_pick: 0,
             ticks: 0,
             palette: palette(),

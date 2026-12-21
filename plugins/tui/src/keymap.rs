@@ -174,6 +174,8 @@ actions! {
     PickerCancel, Picker, "cancel", "Cancel", ["esc", "ctrl+c"], true;
     ApprovalPrevious, Approval, "previous", "Previous choice", ["up"], false;
     ApprovalNext, Approval, "next", "Next choice", ["down"], false;
+    ApprovalPageUp, Approval, "page_up", "Page up", ["pageup"], false;
+    ApprovalPageDown, Approval, "page_down", "Page down", ["pagedown"], false;
     ApprovalChoose, Approval, "choose", "Choose", ["enter"], true;
     ApprovalDeny, Approval, "deny", "Deny", ["esc"], true;
     AsideCancel, Aside, "cancel", "Close", ["esc", "ctrl+c"], true;
@@ -947,6 +949,15 @@ mod tests {
             Some(KeyAction::ApprovalDeny),
             "refusing needs no care"
         );
+        for (code, action) in [
+            (KeyCode::PageUp, KeyAction::ApprovalPageUp),
+            (KeyCode::PageDown, KeyAction::ApprovalPageDown),
+        ] {
+            assert_eq!(
+                keys.approval(&press(code, KeyModifiers::NONE)),
+                Some(action)
+            );
+        }
     }
 
     /// The floated answer is a place of its own: its keys are looked up in it and

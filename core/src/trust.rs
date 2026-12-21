@@ -21,7 +21,7 @@ use servo_agent_sdk::Sha256Hex;
 use sha2::{Digest as _, Sha256};
 
 /// The trust store filename under Servo's home directory.
-pub const TRUST_FILE: &str = "trust.json";
+pub use servo_agent_sdk::TRUST_FILE;
 
 /// The trust store format this build writes.
 pub const TRUST_VERSION: u64 = 2;

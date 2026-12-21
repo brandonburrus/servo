@@ -25,7 +25,8 @@ use servo_agent_sdk::ProcessExecutor;
 use servo_agent_sdk::{
     AuditSink, Capabilities, Denial, Error, ExecChild, Executor, ExecutorContext, ExecutorFactory,
     ExecutorInfo, ExitStatus, Grant, HostPort, Manifest, NetworkDenial, NetworkGrant, NetworkMode,
-    NetworkPolicy, PLUGIN_STATE_DIR, Plugin, PluginConfig, Registry, Result, SandboxPosture,
+    NetworkPolicy, PROJECT_FILE, Plugin, PluginConfig, Registry, Result, SERVO_HOME_PROTECTED,
+    SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, SandboxPosture,
     SessionId, Signal, SpawnSpec, TextRedactor,
 };
 
@@ -38,7 +39,7 @@ pub const PLUGIN_ID: &str = "sandbox";
 /// The `sandbox.mode` value this plugin implements.
 pub const EXECUTOR_ID: &str = "macos";
 
-const SUMMARY: &str = "macOS seatbelt: workspace, session, and temp writes only";
+const SUMMARY: &str = "macOS seatbelt: workspace, scratch, and linked history writes only";
 
 #[cfg(target_os = "macos")]
 const O_NOFOLLOW: i32 = 0x0100;
@@ -75,7 +76,9 @@ impl Plugin for Sandbox {
 #[derive(Debug)]
 struct Layout {
     writable: Vec<PathBuf>,
+    scratch: Vec<PathBuf>,
     protected: Vec<PathBuf>,
+    read_deny: Vec<PathBuf>,
     own_session: Option<PathBuf>,
     write_denied: Vec<PathBuf>,
     write_denied_entries: Vec<PathBuf>,
@@ -104,6 +107,19 @@ fn normalized(path: &Path) -> PathBuf {
         resolved.push(part);
     }
     resolved
+}
+
+/// Whether `path` is a shared system temporary directory or below one, which
+/// sandboxed commands must never be allowed to write in.
+pub(crate) fn is_shared_temp(path: &Path) -> bool {
+    let path = normalized(path);
+    let system = normalized(&std::env::temp_dir());
+    path.starts_with("/tmp") || path.starts_with("/private/tmp") || path.starts_with(&system)
+}
+
+/// Whether two paths name the same place or one contains the other.
+fn overlaps(a: &Path, b: &Path) -> bool {
+    a == b || a.starts_with(b) || b.starts_with(a)
 }
 
 fn git_write_roots(workspace: &Path) -> Vec<PathBuf> {
@@ -205,9 +221,6 @@ fn git_write_denied(workspace: &Path) -> Vec<PathBuf> {
     }
     denied
 }
-
-/// The file a project keeps its Servo configuration in.
-const PROJECT_FILE: &str = ".servo.json";
 
 /// The project file in each directory Servo reads one from for a session in
 /// `workspace`: every directory from the nearest repository root down to
@@ -322,14 +335,7 @@ impl Layout {
             }
         }
         if let Some(servo_home) = &servo_home {
-            for relative in [
-                "config.json",
-                "secrets.json",
-                "credentials.json",
-                "sessions",
-                "history",
-                "logs",
-            ] {
+            for relative in SERVO_HOME_PROTECTED {
                 protected.push(normalized(&servo_home.join(relative)));
             }
         }
@@ -337,40 +343,27 @@ impl Layout {
             protected.push(normalized(config));
         }
         protected.dedup();
+        let mut read_deny: Vec<PathBuf> = context
+            .read_deny
+            .iter()
+            .map(|path| normalized(path))
+            .collect();
+        read_deny.retain(|path| !protected.contains(path));
+        read_deny.sort();
+        read_deny.dedup();
         let workspace = normalized(&context.workspace);
-        let mut writable = vec![
-            workspace.clone(),
-            normalized(&context.temp_dir),
-            PathBuf::from("/private/tmp"),
-        ];
         let own_session = context.session_dir.as_ref().map(|path| normalized(path));
-        if let Some(session) = &own_session {
-            writable.push(session.clone());
-        }
         let history = linked_worktree_writes(&workspace);
-        writable.extend(history.iter().cloned());
-        writable.dedup();
         let mut write_denied = Vec::new();
         let mut write_denied_entries = Vec::new();
         if let Some(session) = &own_session {
             push_entry_with_ancestors(&mut write_denied_entries, session);
-            // `PLUGIN_STATE_DIR` is where plugins keep per-session state they later
-            // trust, such as the checkpoint repository `/undo` restores from.
-            for name in ["blobs", "outputs", "run", "bin", PLUGIN_STATE_DIR] {
+            for name in SESSION_STATE_DIRS {
                 let path = session.join(name);
                 write_denied.push(path.clone());
                 push_entry_with_ancestors(&mut write_denied_entries, &path);
             }
-            for name in [
-                "meta.json",
-                "meta.json.tmp",
-                "events.jsonl",
-                "lock",
-                "dropped",
-                "dropped.tmp",
-                "reaped",
-                "reaped.tmp",
-            ] {
+            for name in SESSION_STATE_FILES {
                 let path = session.join(name);
                 write_denied.push(path.clone());
                 push_entry_with_ancestors(&mut write_denied_entries, &path);
@@ -379,14 +372,13 @@ impl Layout {
         for path in &protected {
             push_entry_with_ancestors(&mut write_denied_entries, path);
         }
-        // The models.dev prices a spend cap is computed from. A command may read them
-        // (`servo usage` does) but not rewrite them: a servo home inside the workspace
-        // would otherwise let one set every price to zero. The host's own refresh is
-        // not a sandboxed command, so it still writes here.
+        // The whole servo home holds host-owned state, including trust, keybinds,
+        // session logs, and the runtime socket directory. Only the session's own
+        // scratch directory is writable, and nothing under it is ever granted.
         if let Some(servo_home) = &servo_home {
-            let cache = normalized(&servo_home.join("cache"));
-            write_denied.push(cache.clone());
-            push_entry_with_ancestors(&mut write_denied_entries, &cache);
+            let servo_home = normalized(servo_home);
+            write_denied.push(servo_home.clone());
+            push_entry_with_ancestors(&mut write_denied_entries, &servo_home);
         }
         for path in git_write_denied(&workspace) {
             if !write_denied.contains(&path) {
@@ -411,11 +403,52 @@ impl Layout {
         write_denied.dedup();
         write_denied_entries.sort();
         write_denied_entries.dedup();
+        let mut scratch = Vec::new();
+        let sessions_root = servo_home
+            .as_ref()
+            .map(|home| normalized(&home.join(SESSIONS_DIR)));
+        if let Some(session) = &own_session {
+            let candidate = normalized(&session.join(SESSION_TMP_DIR));
+            let expected = session.join(SESSION_TMP_DIR);
+            let state_conflict = SESSION_STATE_DIRS
+                .iter()
+                .chain(SESSION_STATE_FILES)
+                .map(|name| normalized(&session.join(name)))
+                .any(|path| overlaps(&candidate, &path));
+            // The only protected ancestor the scratch may sit under is the
+            // sessions directory in the servo home; a symlink elsewhere still
+            // cannot open another protected directory.
+            let protected_conflict = protected
+                .iter()
+                .any(|path| overlaps(&candidate, path) && Some(path) != sessions_root.as_ref());
+            if candidate == expected && !state_conflict && !protected_conflict {
+                scratch.push(candidate);
+            }
+        }
+        // The fallback temp directory is writable only if it is not shared
+        // system temp and cannot overlap anything the profile protects.
+        let temp = normalized(&context.temp_dir);
+        if !is_shared_temp(&temp)
+            && !overlaps(&temp, &workspace)
+            && !history.iter().any(|path| overlaps(&temp, path))
+            && !protected.iter().any(|path| overlaps(&temp, path))
+            && !write_denied.iter().any(|path| overlaps(&temp, path))
+        {
+            scratch.push(temp);
+        }
+        scratch.sort();
+        scratch.dedup();
+        let mut writable = vec![workspace.clone()];
+        writable.extend(scratch.iter().cloned());
+        writable.extend(history.iter().cloned());
+        writable.dedup();
         let mut write_denied_patterns = git_write_patterns(&workspace);
         write_denied_patterns.extend(project_file_pattern(&workspace));
         Self {
             writable,
+            scratch,
             protected,
+            read_deny,
             own_session,
             write_denied,
             write_denied_entries,
@@ -470,7 +503,9 @@ impl ExecutorFactory for MacosExecutorFactory {
             let profile = Profile {
                 writable: layout.writable,
                 protected: layout.protected,
+                read_deny: layout.read_deny,
                 own_session: layout.own_session,
+                scratch: layout.scratch,
                 write_denied: layout.write_denied,
                 write_denied_entries: layout.write_denied_entries,
                 write_denied_patterns: layout.write_denied_patterns,
@@ -812,7 +847,9 @@ impl Executor for MacosExecutor {
 #[derive(Debug)]
 struct Profile {
     writable: Vec<PathBuf>,
+    scratch: Vec<PathBuf>,
     protected: Vec<PathBuf>,
+    read_deny: Vec<PathBuf>,
     own_session: Option<PathBuf>,
     write_denied: Vec<PathBuf>,
     write_denied_entries: Vec<PathBuf>,
@@ -820,6 +857,19 @@ struct Profile {
     policy: NetworkPolicy,
     broker_port: Option<u16>,
 }
+
+/// The launchd services ordinary commands and toolchains look up: logging,
+/// notifications, preferences, and user lookup. The pasteboard and keychain
+/// services stay out so a command cannot read or change them.
+const MACH_SERVICES: &[&str] = &[
+    "com.apple.system.logger",
+    "com.apple.system.notification_center",
+    "com.apple.cfprefsd.agent",
+    "com.apple.distributed_notifications@1v3",
+    "com.apple.bsd.dirhelper",
+    "com.apple.system.opendirectoryd.libinfo",
+    "com.apple.system.opendirectoryd.membership",
+];
 
 fn quote(value: &str) -> String {
     let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
@@ -844,14 +894,14 @@ impl Profile {
              (deny default {tagged})\n\
              (allow process*)\n\
              (allow signal (target same-sandbox))\n\
-             (allow sysctl-read)\n\
-             (allow mach-lookup)\n\
-             (allow file-read*)\n"
+             (allow sysctl-read)\n"
         );
+        out.push_str("(allow mach-lookup\n");
+        for service in MACH_SERVICES {
+            out.push_str(&format!("  (global-name {})\n", quote(service)));
+        }
+        out.push_str(")\n(allow file-read*)\n");
         for path in &self.writable {
-            if Some(path) == self.own_session.as_ref() {
-                continue;
-            }
             if let Some(text) = path.to_str() {
                 out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(text)));
             }
@@ -860,6 +910,8 @@ impl Profile {
         for path in grant.iter().flat_map(|grant| &grant.write) {
             out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(path)));
         }
+        out.push_str("(allow file-write* (literal \"/dev/null\"))\n");
+        out.push_str("(allow file-read* (literal \"/dev/random\") (literal \"/dev/urandom\"))\n");
         for path in &self.protected {
             if let Some(text) = path.to_str() {
                 out.push_str(&format!(
@@ -872,11 +924,12 @@ impl Profile {
                 ));
             }
         }
+        // The session's own directory stays readable (its notes and logs are the
+        // session's work), though not writable outside its private scratch.
         if let Some(path) = &self.own_session
             && let Some(text) = path.to_str()
         {
             out.push_str(&format!("(allow file-read* (subpath {}))\n", quote(text)));
-            out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(text)));
         }
         for path in &self.write_denied {
             if let Some(text) = path.to_str() {
@@ -894,16 +947,61 @@ impl Profile {
                 ));
             }
         }
+        // The session's private scratch is carved out of the whole-home and
+        // coarse parent protections.
+        for path in &self.scratch {
+            if let Some(text) = path.to_str() {
+                out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(text)));
+            }
+        }
         for pattern in &self.write_denied_patterns {
             out.push_str(&format!(
                 "(deny file-write* (regex {}) {tagged})\n",
                 quote(pattern)
             ));
         }
-        out.push_str("(allow file-write* (literal \"/dev/null\"))\n");
-        out.push_str("(allow file-read* (literal \"/dev/random\") (literal \"/dev/urandom\"))\n");
+        // Every granted root gets the same git and project-file protections as the
+        // workspace: a grant is for ordinary files, never host-run configuration.
+        for path in grant.iter().flat_map(|grant| &grant.write) {
+            let root = Path::new(path);
+            for pattern in git_write_patterns(root)
+                .into_iter()
+                .chain(project_file_pattern(root))
+            {
+                out.push_str(&format!(
+                    "(deny file-write* (regex {}) {tagged})\n",
+                    quote(&pattern)
+                ));
+            }
+        }
+        for path in &self.read_deny {
+            if let Some(text) = path.to_str() {
+                out.push_str(&format!(
+                    "(deny file-read* (subpath {}) {tagged})\n",
+                    quote(text)
+                ));
+            }
+        }
         if let Some(socket) = socket {
             let path = socket.trim();
+            out.push_str(&format!(
+                "(deny file-write* (literal {}) {tagged})\n",
+                quote(path)
+            ));
+            if let Some(parent) = Path::new(path).parent()
+                && parent != Path::new("/")
+                && is_shared_temp(parent)
+                && let Some(parent) = parent.to_str()
+            {
+                out.push_str(&format!(
+                    "(deny file-write* (subpath {}) {tagged})\n",
+                    quote(parent)
+                ));
+                out.push_str(&format!(
+                    "(deny file-write* (literal {}) {tagged})\n",
+                    quote(parent)
+                ));
+            }
             out.push_str(&format!(
                 "(allow network-outbound (remote unix-socket (path {})))\n",
                 quote(path)
@@ -2119,7 +2217,9 @@ mod tests {
         Profile {
             writable: vec![PathBuf::from("/work")],
             protected: vec![PathBuf::from("/home/me/.ssh")],
-            own_session: Some(PathBuf::from("/home/me/.servo/sessions/s")),
+            read_deny: Vec::new(),
+            own_session: None,
+            scratch: Vec::new(),
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
             write_denied_patterns: Vec::new(),
@@ -2159,8 +2259,27 @@ mod tests {
         assert!(rendered.contains(
             "(deny file-read* (subpath \"/home/me/.ssh\") (with message \"servo-t-0\"))"
         ));
-        assert!(rendered.contains("(allow file-read* (subpath \"/home/me/.servo/sessions/s\"))"));
         assert!(rendered.starts_with("(version 1)"));
+    }
+
+    #[test]
+    fn profile_allows_only_the_services_commands_need_and_not_the_pasteboard_or_keychain() {
+        let rendered = profile(policy(NetworkMode::Off, &[], &[]), None);
+        assert!(rendered.contains("(allow mach-lookup\n"), "{rendered}");
+        assert!(!rendered.contains("(allow mach-lookup)\n"), "{rendered}");
+        for service in super::MACH_SERVICES {
+            assert!(
+                rendered.contains(&format!("(global-name \"{service}\")")),
+                "{service} missing from profile:\n{rendered}"
+            );
+        }
+        for forbidden in [
+            "com.apple.pasteboard.1",
+            "com.apple.securityd",
+            "com.apple.SecurityServer",
+        ] {
+            assert!(!rendered.contains(forbidden), "{rendered}");
+        }
     }
 
     #[test]
@@ -2172,7 +2291,9 @@ mod tests {
         let layout = Profile {
             writable: vec![PathBuf::from("/work")],
             protected: vec![PathBuf::from("/home/me/.ssh")],
+            read_deny: Vec::new(),
             own_session: None,
+            scratch: Vec::new(),
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
             write_denied_patterns: Vec::new(),
@@ -2221,7 +2342,9 @@ mod tests {
         let rendered = Profile {
             writable: vec![PathBuf::from("/tmp/a \"b\" \\ c")],
             protected: Vec::new(),
+            read_deny: Vec::new(),
             own_session: None,
+            scratch: Vec::new(),
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
             write_denied_patterns: Vec::new(),
@@ -2532,13 +2655,15 @@ mod tests {
                 EXECUTOR_ID,
                 ExecutorInfo::new(
                     true,
-                    "macOS seatbelt: workspace, session, and temp writes only",
+                    "macOS seatbelt: workspace, scratch, and linked history writes only",
                 ),
             ),
             profile: Profile {
                 writable: vec![PathBuf::from("/work")],
                 protected: Vec::new(),
+                read_deny: Vec::new(),
                 own_session: None,
+                scratch: Vec::new(),
                 write_denied: Vec::new(),
                 write_denied_entries: Vec::new(),
                 write_denied_patterns: Vec::new(),
@@ -2866,6 +2991,7 @@ mod tests {
                 servo_home: Some(home.join(".servo")),
                 user_config: None,
                 temp_dir: workspace.clone(),
+                read_deny: Vec::new(),
                 policy: NetworkPolicy::default(),
                 audit_path: None,
                 audit: None,
@@ -2948,6 +3074,7 @@ mod tests {
                 servo_home: Some(servo_home.clone()),
                 user_config: None,
                 temp_dir: workspace.clone(),
+                read_deny: Vec::new(),
                 policy: NetworkPolicy::default(),
                 audit_path: None,
                 audit: None,
@@ -3041,6 +3168,7 @@ mod tests {
                 servo_home: Some(root.join("home/.servo")),
                 user_config: None,
                 temp_dir: std::env::temp_dir(),
+                read_deny: Vec::new(),
                 policy: NetworkPolicy::default(),
                 audit_path: None,
                 audit: None,
@@ -3197,8 +3325,8 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[tokio::test]
-    async fn an_open_network_can_reach_the_dns_socket() {
-        let root = scratch("open-dns");
+    async fn a_network_off_lookup_is_never_offered_a_grant() {
+        let root = scratch("closed-dns");
         let executor = MacosExecutorFactory
             .create(&ExecutorContext {
                 workspace: root.clone(),
@@ -3208,6 +3336,7 @@ mod tests {
                 servo_home: None,
                 user_config: None,
                 temp_dir: std::env::temp_dir(),
+                read_deny: Vec::new(),
                 policy: NetworkPolicy::default(),
                 audit_path: None,
                 audit: None,
@@ -3220,12 +3349,10 @@ mod tests {
 
         let (status, denials) = run_granted(&executor, &root, lookup, None).await;
         assert_eq!(status.code, Some(7));
-        let offered = executor.grant_for(&denials).expect("a narrow grant");
-        assert_eq!(offered.network, Some(NetworkGrant::Open));
-
-        let grant = Some(Grant::Capabilities(offered));
-        let (status, _) = run_granted(&executor, &root, lookup, grant).await;
-        assert_ne!(status.code, Some(7));
+        assert!(
+            executor.grant_for(&denials).is_none(),
+            "opening the network is never offered as a narrow grant"
+        );
         std::fs::remove_dir_all(&root).expect("cleanup");
     }
 
@@ -3250,6 +3377,7 @@ mod tests {
                 servo_home: Some(servo_home.clone()),
                 user_config: None,
                 temp_dir: std::env::temp_dir(),
+                read_deny: Vec::new(),
                 policy: NetworkPolicy::default(),
                 audit_path: None,
                 audit: None,
@@ -3323,7 +3451,13 @@ mod tests {
         let session = sessions.join("mine");
         let other_session = sessions.join("other");
         let ssh = home.join(".ssh");
-        for dir in [&workspace, &session, &other_session, &ssh] {
+        for dir in [
+            &workspace,
+            &session,
+            &session.join("tmp"),
+            &other_session,
+            &ssh,
+        ] {
             std::fs::create_dir_all(dir).expect("dir");
         }
         std::fs::write(session.join("note.txt"), "session note").expect("session file");
@@ -3339,6 +3473,7 @@ mod tests {
                 servo_home: Some(home.join(".servo")),
                 user_config: None,
                 temp_dir: std::env::temp_dir(),
+                read_deny: Vec::new(),
                 policy: NetworkPolicy::default(),
                 audit_path: None,
                 audit: None,
@@ -3495,6 +3630,7 @@ mod tests {
             session.join("outputs"),
             session.join("bin"),
             session.join("plugins/checkpoints"),
+            session.join("tmp"),
             logs.clone(),
         ] {
             std::fs::create_dir_all(&dir).expect("dir");
@@ -3525,6 +3661,7 @@ mod tests {
                 servo_home: Some(servo_home.clone()),
                 user_config: None,
                 temp_dir: root.join("temp"),
+                read_deny: Vec::new(),
                 policy: NetworkPolicy::default(),
                 audit_path: None,
                 audit: None,
@@ -3633,7 +3770,7 @@ mod tests {
                 "-c",
                 "echo scratch > \"$1\" && cat \"$1\"",
                 "sh",
-                &session.join("scratch.txt").to_string_lossy(),
+                &session.join("tmp/scratch.txt").to_string_lossy(),
             ],
             Vec::new(),
         )
@@ -3662,6 +3799,7 @@ mod tests {
             common.join("hooks"),
             common.join("modules/sub/hooks"),
             session.clone(),
+            session.join("tmp"),
         ] {
             std::fs::create_dir_all(&dir).expect("dir");
         }
@@ -3682,6 +3820,7 @@ mod tests {
                 servo_home: Some(servo_home.clone()),
                 user_config: None,
                 temp_dir: root.join("temp"),
+                read_deny: Vec::new(),
                 policy: NetworkPolicy::default(),
                 audit_path: None,
                 audit: None,
@@ -3743,7 +3882,7 @@ mod tests {
                 "-c",
                 "echo workspace > out.txt && echo scratch > \"$1\" && cat out.txt",
                 "sh",
-                &session.join("scratch.txt").to_string_lossy(),
+                &session.join("tmp/scratch.txt").to_string_lossy(),
             ],
             Vec::new(),
         )
@@ -3754,7 +3893,7 @@ mod tests {
         );
         assert_eq!(output, "workspace\n");
         assert!(workspace.join("out.txt").exists());
-        assert!(session.join("scratch.txt").exists());
+        assert!(session.join("tmp/scratch.txt").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -3773,6 +3912,7 @@ mod tests {
                 servo_home: None,
                 user_config: None,
                 temp_dir: root.clone(),
+                read_deny: Vec::new(),
                 policy: NetworkPolicy::default(),
                 audit_path: None,
                 audit: None,
@@ -3840,6 +3980,7 @@ mod tests {
                 servo_home: None,
                 user_config: None,
                 temp_dir: root.clone(),
+                read_deny: Vec::new(),
                 policy: NetworkPolicy::default(),
                 audit_path: None,
                 audit: None,
@@ -3937,6 +4078,7 @@ mod tests {
                 servo_home: None,
                 user_config: None,
                 temp_dir: std::env::temp_dir(),
+                read_deny: Vec::new(),
                 policy,
                 audit_path: Some(audit_path.clone()),
                 audit: None,
@@ -4069,6 +4211,7 @@ mod tests {
             &workspace,
             &temp,
             &session,
+            &session.join("tmp"),
             &home.join(".ssh"),
             &home.join(".gnupg"),
             &home.join("Library/Keychains"),
@@ -4087,6 +4230,7 @@ mod tests {
             servo_home: Some(servo_home.clone()),
             user_config: None,
             temp_dir: temp.clone(),
+            read_deny: Vec::new(),
             policy: NetworkPolicy::default(),
             audit_path: None,
             audit: None,
@@ -4116,9 +4260,15 @@ mod tests {
             );
         }
         assert!(!layout.protected.contains(&home.join(".servo/config.json")));
-        for path in [&workspace, &temp, &session] {
+        for path in [&workspace, &temp, &session.join("tmp")] {
             assert!(layout.writable.contains(&canonical(path)));
         }
+        assert!(!layout.writable.contains(&canonical(&session)));
+        assert!(
+            layout.write_denied.contains(&canonical(&servo_home)),
+            "the whole servo home is write-denied: {:?}",
+            layout.write_denied
+        );
         assert!(
             layout
                 .protected
@@ -4168,6 +4318,107 @@ mod tests {
     }
 
     #[test]
+    fn layout_never_makes_shared_or_overlapping_paths_a_scratch_root() {
+        let root = scratch("layout-temp-guard");
+        let home = root.join("home");
+        let servo_home = root.join("state");
+        let workspace = root.join("workspace");
+        let session = servo_home.join("sessions/mine");
+        let session_tmp = session.join("tmp");
+        for dir in [&home, &servo_home, &workspace, &session, &session_tmp] {
+            std::fs::create_dir_all(dir).expect("dir");
+        }
+        let context = |temp: PathBuf| ExecutorContext {
+            workspace: workspace.clone(),
+            session_dir: Some(session.clone()),
+            session_id: None,
+            home: Some(home.clone()),
+            servo_home: Some(servo_home.clone()),
+            user_config: None,
+            temp_dir: temp,
+            read_deny: Vec::new(),
+            policy: NetworkPolicy::default(),
+            audit_path: None,
+            audit: None,
+            redactor: None,
+        };
+        let expected_scratch = normalized(&session_tmp);
+        for temp in [
+            std::env::temp_dir(),
+            std::env::temp_dir().join("servo-501"),
+            home.clone(),
+            servo_home.clone(),
+            workspace.clone(),
+            root.clone(),
+        ] {
+            let layout = Layout::from_context(&context(temp.clone()));
+            let candidates: Vec<PathBuf> = [temp.clone(), std::env::temp_dir().join("servo-501")]
+                .into_iter()
+                .map(|path| normalized(&path))
+                .collect();
+            for candidate in candidates {
+                if candidate == expected_scratch {
+                    continue;
+                }
+                assert!(
+                    !layout.scratch.contains(&candidate),
+                    "{} must not be a scratch root: {:?}",
+                    candidate.display(),
+                    layout.scratch
+                );
+            }
+        }
+        assert_eq!(
+            Layout::from_context(&context(root.join("private-temp"))).scratch,
+            vec![root.join("private-temp"), session_tmp]
+                .into_iter()
+                .map(|path| normalized(&path))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn layout_rejects_a_session_scratch_that_escapes_through_a_symlink() {
+        let root = scratch("layout-tmp-symlink");
+        let home = root.join("home");
+        let servo_home = root.join("state");
+        let workspace = root.join("workspace");
+        let session = servo_home.join("sessions/mine");
+        let target = servo_home.join("logs");
+        for dir in [&home, &servo_home, &workspace, &session, &target] {
+            std::fs::create_dir_all(dir).expect("dir");
+        }
+        std::os::unix::fs::symlink(&target, session.join("tmp")).expect("symlink");
+        let layout = Layout::from_context(&ExecutorContext {
+            workspace: workspace.clone(),
+            session_dir: Some(session.clone()),
+            session_id: None,
+            home: Some(home),
+            servo_home: Some(servo_home),
+            user_config: None,
+            temp_dir: root.join("temp"),
+            read_deny: Vec::new(),
+            policy: NetworkPolicy::default(),
+            audit_path: None,
+            audit: None,
+            redactor: None,
+        });
+        assert!(!layout.scratch.is_empty(), "fallback temp is valid");
+        assert!(
+            !layout.scratch.contains(&normalized(&session.join("tmp"))),
+            "symlinked scratch must not be writable: {:?}",
+            layout.scratch
+        );
+        assert!(layout.scratch.contains(&normalized(&root.join("temp"))));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn layout_falls_back_to_servo_state_under_user_home() {
         let root = scratch("layout-fallback");
         let home = root.join("home");
@@ -4186,6 +4437,7 @@ mod tests {
             servo_home: None,
             user_config: None,
             temp_dir: temp.clone(),
+            read_deny: Vec::new(),
             policy: NetworkPolicy::default(),
             audit_path: None,
             audit: None,
@@ -4236,6 +4488,7 @@ mod tests {
             servo_home,
             user_config: None,
             temp_dir: temp.clone(),
+            read_deny: Vec::new(),
             policy: NetworkPolicy::default(),
             audit_path: None,
             audit: None,
@@ -4247,18 +4500,16 @@ mod tests {
         let canonical_home = std::fs::canonicalize(&servo_home).expect("canonical home");
         let cache = canonical_home.join("cache");
         assert!(
-            layout.write_denied.contains(&cache),
-            "the absent cache is still write-denied: {:?}",
+            layout.write_denied.contains(&canonical_home),
+            "the whole servo home is write-denied: {:?}",
             layout.write_denied
         );
-        for entry in [&cache, &canonical_home] {
-            assert!(
-                layout.write_denied_entries.contains(entry),
-                "{} must not be renamed or replaced: {:?}",
-                entry.display(),
-                layout.write_denied_entries
-            );
-        }
+        assert!(
+            layout.write_denied_entries.contains(&canonical_home),
+            "{} must not be renamed or replaced: {:?}",
+            canonical_home.display(),
+            layout.write_denied_entries
+        );
         assert!(
             !layout.protected.contains(&cache),
             "reads stay allowed: {:?}",
@@ -4284,7 +4535,7 @@ mod tests {
         let temp = root.join("temp");
         let session = servo_home.join("sessions/mine");
         let custom_config = root.join("custom/config.toml");
-        for dir in [&home, &workspace, &temp, &session] {
+        for dir in [&home, &workspace, &temp, &session, &session.join("tmp")] {
             std::fs::create_dir_all(dir).expect("dir");
         }
         std::fs::create_dir_all(workspace.join(".git/hooks")).expect("git dir");
@@ -4323,6 +4574,7 @@ mod tests {
             servo_home: Some(servo_home.clone()),
             user_config: Some(custom_config.clone()),
             temp_dir: temp.clone(),
+            read_deny: Vec::new(),
             policy: NetworkPolicy::default(),
             audit_path: None,
             audit: None,
@@ -4411,6 +4663,7 @@ mod tests {
             servo_home: Some(servo_home.clone()),
             user_config: None,
             temp_dir: temp.clone(),
+            read_deny: Vec::new(),
             policy: NetworkPolicy::default(),
             audit_path: None,
             audit: None,
@@ -4442,13 +4695,15 @@ mod tests {
         let events = own_session.join("events.jsonl");
         let pattern = "^/work/(.*/)?[^/]*\\.git$";
         let rendered = Profile {
-            writable: vec![home.clone(), PathBuf::from("/work"), own_session.clone()],
+            writable: vec![home.clone(), PathBuf::from("/work")],
             protected: vec![
                 home.join(".ssh"),
                 home.join(".servo/sessions"),
                 logs.clone(),
             ],
+            read_deny: Vec::new(),
             own_session: Some(own_session.clone()),
+            scratch: vec![own_session.join("tmp")],
             write_denied: vec![own_session.join("run"), events.clone()],
             write_denied_entries: vec![own_session.clone(), events.clone()],
             write_denied_patterns: vec![pattern.to_owned()],
@@ -4481,17 +4736,16 @@ mod tests {
             &home.join(".servo/sessions"),
             "deny file-write*",
         ));
-        let allowed = |verb: &str| {
-            index(&format!(
-                "({verb} (subpath {}))",
-                quote(own_session.to_str().expect("session"))
-            ))
-        };
-        let own_read_allow = allowed("allow file-read*");
-        let own_write_allow = allowed("allow file-write*");
+        let own_read_allow = index(&format!(
+            "(allow file-read* (subpath {}))",
+            quote(own_session.to_str().expect("session"))
+        ));
+        let scratch_write = index(&format!(
+            "(allow file-write* (subpath {}))",
+            quote(own_session.join("tmp").to_str().expect("scratch"))
+        ));
         let guard_deny = index(&mandatory(&own_session.join("run"), "deny file-write*"));
         let logs_read_deny = index(&mandatory(&logs, "deny file-read*"));
-        let logs_write_deny = index(&mandatory(&logs, "deny file-write*"));
         let entry_deny = index(&format!(
             "(deny file-write* (literal {}) (with message \"servo-t-0\"))",
             quote(own_session.to_str().expect("session"))
@@ -4512,24 +4766,84 @@ mod tests {
         assert!(ssh_read_deny < own_read_allow, "{rendered}");
         assert!(sessions_read_deny < own_read_allow, "{rendered}");
         assert!(logs_read_deny < own_read_allow, "{rendered}");
-        assert!(sessions_write_deny < own_write_allow, "{rendered}");
-        assert!(own_read_allow < own_write_allow, "{rendered}");
-        assert!(ssh_write_deny < own_write_allow, "{rendered}");
-        assert!(own_write_allow < guard_deny, "{rendered}");
-        assert!(logs_write_deny < own_read_allow, "{rendered}");
+        assert!(ssh_write_deny < scratch_write, "{rendered}");
+        assert!(sessions_write_deny < scratch_write, "{rendered}");
         assert!(guard_deny < entry_deny, "{rendered}");
         assert!(entry_deny < events_deny, "{rendered}");
-        assert!(events_deny < pattern_deny, "{rendered}");
+        assert!(events_deny < scratch_write, "{rendered}");
+        assert!(scratch_write < pattern_deny, "{rendered}");
         assert_eq!(
             lines
                 .iter()
                 .filter(|line| {
                     line.starts_with("(allow file-write*")
-                        && line.contains(&quote(own_session.to_str().expect("session")))
+                        && line.contains(&format!(
+                            "(subpath {})",
+                            quote(own_session.to_str().expect("session"))
+                        ))
                 })
                 .count(),
-            1,
-            "own session writable rule should not be duplicated\n{rendered}"
+            0,
+            "the own session itself must not be writable outside its scratch\n{rendered}"
+        );
+    }
+
+    #[test]
+    fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_directory() {
+        let rendered = |socket: &str| {
+            Profile {
+                writable: Vec::new(),
+                protected: Vec::new(),
+                read_deny: Vec::new(),
+                own_session: None,
+                scratch: Vec::new(),
+                write_denied: Vec::new(),
+                write_denied_entries: Vec::new(),
+                write_denied_patterns: Vec::new(),
+                policy: policy(NetworkMode::Off, &[], &[]),
+                broker_port: None,
+            }
+            .render(Some(socket), "servo-t-0", None)
+        };
+        let socket = "/private/tmp/servo-501/dispatcher.sock";
+        let parent = "/private/tmp/servo-501";
+        let text = rendered(socket);
+        let literal_socket = format!(
+            "(deny file-write* (literal {}) (with message \"servo-t-0\"))",
+            quote(socket)
+        );
+        let subpath_parent = format!(
+            "(deny file-write* (subpath {}) (with message \"servo-t-0\"))",
+            quote(parent)
+        );
+        let literal_parent = format!(
+            "(deny file-write* (literal {}) (with message \"servo-t-0\"))",
+            quote(parent)
+        );
+        let connect = format!(
+            "(allow network-outbound (remote unix-socket (path {})))",
+            quote(socket)
+        );
+        let lines: Vec<&str> = text.lines().collect();
+        for rule in [&subpath_parent, &literal_parent, &literal_socket, &connect] {
+            assert!(lines.contains(&rule.as_str()), "missing {rule}\n{text}");
+        }
+        assert!(
+            lines.iter().position(|line| *line == subpath_parent)
+                < lines.iter().position(|line| *line == connect),
+            "{text}"
+        );
+        let primary = rendered("/Users/me/.servo/run/servo-501/dispatcher.sock");
+        assert!(primary.contains(&format!(
+            "(deny file-write* (literal {}) (with message \"servo-t-0\"))",
+            quote("/Users/me/.servo/run/servo-501/dispatcher.sock")
+        )));
+        assert!(
+            !primary.contains(&format!(
+                "(deny file-write* (subpath {}) (with message \"servo-t-0\"))",
+                quote("/Users/me/.servo/run/servo-501")
+            )),
+            "only a shared-temp socket parent is write-denied as a subtree: {primary}"
         );
     }
 
@@ -4573,7 +4887,13 @@ mod tests {
         let home = root.join("home");
         let servo_home = root.join("state");
         let session = servo_home.join("sessions/mine");
-        for dir in [&workspace, &home.join(".ssh"), &servo_home, &session] {
+        for dir in [
+            &workspace,
+            &home.join(".ssh"),
+            &servo_home,
+            &session,
+            &session.join("tmp"),
+        ] {
             std::fs::create_dir_all(dir).expect("dir");
         }
         std::fs::write(servo_home.join("config.json"), "{}").expect("file");
@@ -4586,6 +4906,7 @@ mod tests {
             servo_home: Some(servo_home.clone()),
             user_config: None,
             temp_dir: std::env::temp_dir(),
+            read_deny: Vec::new(),
             policy: policy(NetworkMode::Allowlist, &["example.com"], &[]),
             audit_path: Some(audit_path.clone()),
             audit: None,
@@ -4606,7 +4927,12 @@ mod tests {
         assert_eq!(posture.escalation_grants, 0);
         let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
         assert!(posture.writable_paths.contains(&canonical(&workspace)));
-        assert!(posture.writable_paths.contains(&canonical(&session)));
+        assert!(
+            posture
+                .writable_paths
+                .contains(&canonical(&session.join("tmp")))
+        );
+        assert!(!posture.writable_paths.contains(&canonical(&session)));
         assert!(
             posture
                 .protected_paths
@@ -5695,6 +6021,7 @@ mod tests {
             servo_home: None,
             user_config: None,
             temp_dir: std::env::temp_dir(),
+            read_deny: Vec::new(),
             policy: NetworkPolicy::default(),
             audit_path: None,
             audit: None,
@@ -5706,7 +6033,9 @@ mod tests {
         Profile {
             writable: layout.writable,
             protected: layout.protected,
+            read_deny: layout.read_deny,
             own_session: layout.own_session,
+            scratch: layout.scratch,
             write_denied: layout.write_denied,
             write_denied_entries: layout.write_denied_entries,
             write_denied_patterns: layout.write_denied_patterns,
@@ -5819,14 +6148,7 @@ mod tests {
         let (_dir, workspace) = canonical_scratch();
         std::fs::create_dir(workspace.join(".git")).expect("git dir");
         let layout = layout_for(&workspace);
-        assert_eq!(
-            layout.writable,
-            vec![
-                workspace.clone(),
-                std::fs::canonicalize(std::env::temp_dir()).expect("temp"),
-                PathBuf::from("/private/tmp"),
-            ]
-        );
+        assert_eq!(layout.writable, vec![workspace.clone()]);
         let expected_allows: Vec<String> = layout
             .writable
             .iter()

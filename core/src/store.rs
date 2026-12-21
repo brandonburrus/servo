@@ -42,35 +42,12 @@ use crate::hash::sha256_hex;
 use crate::recover::StoredLog;
 use crate::title::{NameRefusal, chosen_title, shorten};
 
-/// The index file, rewritten atomically as a session's title or status changes.
-pub const META_FILE: &str = "meta.json";
-/// The append-only log: one committed event per line.
-pub const EVENTS_FILE: &str = "events.jsonl";
-/// The file holding the writer's pid, and the `flock` that makes it exclusive.
-pub const LOCK_FILE: &str = "lock";
-/// How many bytes the log has lost to torn tails and no `session.resumed` has
-/// recorded yet, together with the offset of the tail that count already
-/// accounts for. Exists so the fact survives the process that made it.
-pub const DROPPED_FILE: &str = "dropped";
-/// What a resume found running in `run/` and has not recorded in the log yet.
-/// Exists for the same reason as [`DROPPED_FILE`]: the executor deletes the
-/// record it settled, so a process that dies between reconciling and committing
-/// would otherwise lose the fact for good. Reached through
-/// [`OpenSession::pending_reaped`] and its siblings, so it needs no export.
-pub(crate) const REAPED_FILE: &str = "reaped";
-/// Content-addressed payloads, one file per sha256.
-pub const BLOBS_DIR: &str = "blobs";
-/// Full command output, one file per call.
-pub const OUTPUTS_DIR: &str = "outputs";
-/// One record per running command, so a resumed session can stop a command that
-/// outlived the servo which started it. Empty except while a command runs, and
-/// after a servo is killed.
-pub const RUN_DIR: &str = "run";
-/// The `PATH` entry a session hands its shell: one symlink per hosted command,
-/// named after the command and pointing at the `servo` binary. A symlink that
-/// outlives the session it was made for still finds a `servo`, which answers
-/// that the session is not reachable rather than running something else.
-pub const BIN_DIR: &str = "bin";
+pub(crate) use servo_agent_sdk::REAPED_FILE;
+pub use servo_agent_sdk::RUN_DIR;
+pub(crate) use servo_agent_sdk::SESSION_TMP_DIR;
+pub use servo_agent_sdk::{
+    BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, META_FILE, OUTPUTS_DIR,
+};
 
 /// How much of a log's end a selection reads to date a session.
 ///
@@ -907,6 +884,7 @@ impl SessionStore {
             dir.join(OUTPUTS_DIR),
             dir.join(RUN_DIR),
             dir.join(BIN_DIR),
+            dir.join(SESSION_TMP_DIR),
         ] {
             create_dir_private(&sub).map_err(|error| StoreError::io(&sub, error))?;
         }
@@ -1251,6 +1229,12 @@ impl OpenSession {
         self.dir.join(BIN_DIR)
     }
 
+    /// A private, host-owned temporary directory for this session.
+    #[must_use]
+    pub fn temp_dir(&self) -> PathBuf {
+        self.dir.join(SESSION_TMP_DIR)
+    }
+
     /// Rewrite the index, for fields a caller owns rather than the log.
     pub fn update_meta(&self, change: impl FnOnce(&mut SessionMeta)) -> Result<(), StoreError> {
         let mut guard = self.meta.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1478,6 +1462,7 @@ fn scan(id: &SessionId, dir: PathBuf, lock: Flock<File>) -> Result<OpenSession, 
     if !is_initialized(&read.events) {
         return Err(StoreError::NotInitialized(id.clone()));
     }
+    ensure_session_tmp(&dir).map_err(|error| StoreError::io(&dir.join(SESSION_TMP_DIR), error))?;
     // The count outlives this process: a resume that died before it could
     // record the loss leaves the number here for the next one to report.
     let previous = read_dropped(&dir);
@@ -2095,6 +2080,50 @@ fn last_activity(dir: &Path) -> Option<String> {
         }
     }
     None
+}
+
+/// Ensure a session's private scratch directory is a real, owner-only directory.
+fn ensure_session_tmp(dir: &Path) -> io::Result<()> {
+    let path = dir.join(SESSION_TMP_DIR);
+    ensure_private_dir(&path)?;
+    Ok(())
+}
+
+/// Check an existing directory is not a symlink, is owned by this process's
+/// user, and is mode 0700; create it privately when it does not exist.
+fn ensure_private_dir(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => verify_private_dir(path, &meta),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            create_dir_private(path)?;
+            let meta = fs::symlink_metadata(path)?;
+            verify_private_dir(path, &meta)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn verify_private_dir(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
+    if !meta.file_type().is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "not a directory",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        if meta.uid() != nix::unistd::Uid::effective().as_raw() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "directory is not owned by the current user",
+            ));
+        }
+        if meta.mode() & 0o777 != 0o700 {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    Ok(())
 }
 
 /// Create a directory and any missing parents, owner-only on Unix.

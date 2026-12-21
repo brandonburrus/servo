@@ -1924,7 +1924,8 @@ Options:
                         random)
       --no-worktree     Work in this directory even when worktree.auto is set
       --approve POLICY  When the sandbox refuses a command: `never` rerun it, or
-                        `always` rerun it once with the narrow grant (default:
+                        `always` rerun it once with the narrow grant when it is
+                        within permissions.approval.roots and .hosts (default:
                         permissions.approval.headless, else never)
 
 The answer goes on stdout and progress on stderr. Exits 0 when the turn

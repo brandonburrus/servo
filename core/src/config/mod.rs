@@ -437,6 +437,10 @@ pub struct SandboxConfig {
     pub mode: String,
     /// The network policy the selected executor enforces.
     pub network: NetworkPolicy,
+    /// Paths under the user's home denied to sandboxed reads.
+    pub read_deny: Vec<String>,
+    /// Environment variable names a sandboxed command may inherit.
+    pub env_allow: Vec<String>,
 }
 
 impl Default for SandboxConfig {
@@ -444,6 +448,8 @@ impl Default for SandboxConfig {
         Self {
             mode: default_sandbox_mode().to_owned(),
             network: NetworkPolicy::default(),
+            read_deny: servo_agent_sdk::default_read_deny(),
+            env_allow: servo_agent_sdk::default_env_allow(),
         }
     }
 }
@@ -699,11 +705,17 @@ pub struct TrustConfig {
 }
 
 /// User-only approval preferences.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PermissionsConfig {
     /// `permissions.approval.headless`: how a request is answered when there is
     /// nobody to ask.
     pub headless: ApprovalPolicy,
+    /// `permissions.approval.roots`: folders a headless `always` may grant
+    /// writes under. Empty disables automatic writes.
+    pub roots: Vec<PathBuf>,
+    /// `permissions.approval.hosts`: hosts a headless `always` may grant
+    /// network access to. Empty disables automatic network access.
+    pub hosts: Vec<String>,
 }
 
 /// How a load treats trust-gated project config for an untrusted root.
@@ -2273,6 +2285,42 @@ fn narrow_project_sandbox(
         }
     }
 
+    if let Some(values) = sandbox_map.get("read_deny") {
+        let mut combined = base.read_deny.clone();
+        for value in parse_project_strings(values, source, "sandbox.read_deny")? {
+            if !combined.contains(&value) {
+                combined.push(value);
+            }
+        }
+        sandbox_map.insert(
+            "read_deny".to_owned(),
+            Value::Array(combined.into_iter().map(Value::String).collect()),
+        );
+    }
+
+    if let Some(values) = sandbox_map.get("env_allow") {
+        for pattern in parse_project_strings(values, source, "sandbox.env_allow")? {
+            let covered = if let Some(prefix) = pattern.strip_suffix('*') {
+                base.env_allow.iter().any(|allowed| {
+                    allowed
+                        .strip_suffix('*')
+                        .is_some_and(|allowed| prefix.starts_with(allowed))
+                })
+            } else {
+                servo_agent_sdk::env_allowed(&pattern, &base.env_allow)
+            };
+            if !covered {
+                return Err(ConfigError::file(
+                    source,
+                    format!(
+                        "sets sandbox.env_allow to `{pattern}`, which is not inside the user allowlist"
+                    ),
+                    "remove it, or add it to sandbox.env_allow in ~/.servo/config.json",
+                ));
+            }
+        }
+    }
+
     let Some(network) = sandbox_map
         .get_mut("network")
         .and_then(Value::as_object_mut)
@@ -2347,6 +2395,32 @@ fn narrow_project_sandbox(
         network.insert("deny".to_owned(), Value::Array(combined));
     }
     Ok(())
+}
+
+fn parse_project_strings(
+    values: &Value,
+    source: &Path,
+    path: &str,
+) -> Result<Vec<String>, ConfigError> {
+    let Some(values) = values.as_array() else {
+        return Err(ConfigError::file(
+            source,
+            format!("{path} is not an array"),
+            "write each entry as a string",
+        ));
+    };
+    let mut strings = Vec::with_capacity(values.len());
+    for value in values {
+        let Some(text) = value.as_str() else {
+            return Err(ConfigError::file(
+                source,
+                format!("{path} contains a non-string entry"),
+                "write each entry as a string",
+            ));
+        };
+        strings.push(text.to_owned());
+    }
+    Ok(strings)
 }
 
 fn parse_project_rules(
@@ -4029,6 +4103,7 @@ mod tests {
         let settings = crate::shell::ShellSettings::from_config(&config, dir.path());
         let env = crate::shell::command_env(
             [("OPENAI_API_KEY".to_owned(), "sk-test".to_owned())],
+            &settings.env_allow,
             &settings.strip,
             &[],
         );
@@ -6106,6 +6181,67 @@ mod tests {
         ]);
         let error = error(&project_sources(&dir), None);
         assert!(error.problem().contains("permissions"), "{error}");
+        assert!(error.problem().contains("only user config"), "{error}");
+    }
+
+    #[test]
+    fn the_headless_approval_scope_is_read_from_user_config() {
+        let dir = tree(&[("home/config.json", user_config_with_model())]);
+        let config = load(&project_sources(&dir), None).expect("default permissions");
+        assert!(config.permissions.roots.is_empty());
+        assert!(config.permissions.hosts.is_empty());
+
+        let user = r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}, "permissions": {"approval": {"headless": "always", "roots": ["/opt/out", "/tmp/work"], "hosts": ["API.Example.Test:443", "*.files.example.test", "[::1]:8443"]}}}"#;
+        let dir = tree(&[("home/config.json", user)]);
+        let config = load(&project_sources(&dir), None).expect("user scope");
+        assert_eq!(
+            config.permissions.roots,
+            vec![PathBuf::from("/opt/out"), PathBuf::from("/tmp/work")]
+        );
+        assert_eq!(
+            config.permissions.hosts,
+            vec![
+                "api.example.test:443".to_owned(),
+                "*.files.example.test".to_owned(),
+                "[::1]:8443".to_owned()
+            ]
+        );
+
+        for (scope, expected) in [
+            (
+                r#"{"roots": ["relative/path"]}"#,
+                "permissions.approval.roots",
+            ),
+            (
+                r#"{"roots": ["/opt/../etc"]}"#,
+                "permissions.approval.roots",
+            ),
+            (r#"{"roots": [""]}"#, "permissions.approval.roots"),
+            (r#"{"hosts": ["not a host"]}"#, "permissions.approval.hosts"),
+            (
+                r#"{"hosts": ["example.test:0"]}"#,
+                "permissions.approval.hosts",
+            ),
+            (r#"{"hosts": [1]}"#, "permissions.approval.hosts"),
+        ] {
+            let user = format!(
+                r#"{{"model": {{"default": "openai/gpt-5"}}, "providers": {{"openai": {{"base_url": "u", "api_key_env": "K"}}}}, "permissions": {{"approval": {scope}}}}}"#
+            );
+            let dir = tree(&[("home/config.json", user.as_str())]);
+            let error = error(&project_sources(&dir), None);
+            assert!(error.problem().contains(expected), "{}", error.problem());
+        }
+
+        let user = r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}, "permissions": {"approval": {"roots": ["/opt/out"], "hosts": ["example.test"]}}}"#;
+        let dir = tree(&[
+            ("home/config.json", user),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"permissions": {"approval": {"roots": ["/elsewhere"], "hosts": ["other.test"]}}}"#,
+            ),
+        ]);
+        let error = error(&project_sources(&dir), None);
         assert!(error.problem().contains("only user config"), "{error}");
     }
 

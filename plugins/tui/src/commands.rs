@@ -659,6 +659,28 @@ fn permissions_markdown(report: ApprovalReport, approvals: &[ApprovalRecord]) ->
     };
     let _ = writeln!(text, "| A refused command asks | {asked} |");
     let _ = writeln!(text, "| Headless policy | `{}` |", report.headless.as_str());
+    let roots = if report.roots.is_empty() {
+        "none".to_owned()
+    } else {
+        report
+            .roots
+            .iter()
+            .map(|root| format!("`{}`", root.display()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let _ = writeln!(text, "| Headless write roots | {roots} |");
+    let hosts = if report.hosts.is_empty() {
+        "none".to_owned()
+    } else {
+        report
+            .hosts
+            .iter()
+            .map(|host| format!("`{host}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let _ = writeln!(text, "| Headless hosts | {hosts} |");
     let mut granted = 0;
     for record in approvals {
         let by = match record.resolution {
@@ -2974,9 +2996,13 @@ mod tests {
 
     #[test]
     fn permissions_lists_each_grant_with_its_extent_and_no_refusals() {
+        use std::path::PathBuf;
+
         let report = ApprovalReport {
             asks: true,
             headless: ApprovalPolicy::Never,
+            roots: vec![PathBuf::from("/opt/out")],
+            hosts: vec!["example.test".to_owned()],
         };
         let grant = Some(Capabilities {
             write: vec!["/opt/out".to_owned()],
@@ -2995,6 +3021,14 @@ mod tests {
         assert!(said.contains("| A refused command asks | you |"), "{said}");
         assert!(said.contains("| Headless policy | `never` |"), "{said}");
         assert!(
+            said.contains("| Headless write roots | `/opt/out` |"),
+            "{said}"
+        );
+        assert!(
+            said.contains("| Headless hosts | `example.test` |"),
+            "{said}"
+        );
+        assert!(
             said.contains("| Granted by you, one run | write `/opt/out`, network access |"),
             "{said}"
         );
@@ -3010,11 +3044,15 @@ mod tests {
         let report = ApprovalReport {
             asks: false,
             headless: ApprovalPolicy::Always,
+            roots: Vec::new(),
+            hosts: Vec::new(),
         };
 
         let said = permissions_markdown(report, &[]);
 
         assert!(said.contains("the headless policy"), "{said}");
+        assert!(said.contains("| Headless write roots | none |"), "{said}");
+        assert!(said.contains("| Headless hosts | none |"), "{said}");
         assert!(
             said.contains("| Granted this session | nothing |"),
             "{said}"

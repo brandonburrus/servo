@@ -1,11 +1,14 @@
 //! Asking to run a command again after the sandbox refused it.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, Capabilities,
-    Denial, ESCALATION_KIND, Error, Escalation, EventPayload, Grant, NetworkGrant, Result,
+    Denial, ESCALATION_KIND, Error, Escalation, EventPayload, Grant, HostPort, NetworkGrant,
+    Result,
 };
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -36,6 +39,8 @@ impl Default for Approvals {
         Self::new(ApprovalReport {
             asks: false,
             headless: ApprovalPolicy::Never,
+            roots: Vec::new(),
+            hosts: Vec::new(),
         })
     }
 }
@@ -50,7 +55,10 @@ impl Approvals {
 
     /// Who answers.
     pub(crate) fn report(&self) -> ApprovalReport {
-        *self.report.lock().unwrap_or_else(PoisonError::into_inner)
+        self.report
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Change who answers, for the requests that come after.
@@ -89,6 +97,98 @@ impl Approvals {
         }
         Ok(())
     }
+}
+
+/// Whether the headless `always` policy covers everything `offer` asks for.
+///
+/// Writes must stay inside the user's configured roots and hosts must be named
+/// by the configured host rules. An empty scope covers nothing, and an open
+/// network is never auto-granted.
+fn headless_allows(report: &ApprovalReport, offer: &Capabilities) -> bool {
+    if report.headless != ApprovalPolicy::Always || offer.is_empty() {
+        return false;
+    }
+    if !offer
+        .write
+        .iter()
+        .all(|path| write_within_roots(path, &report.roots))
+    {
+        return false;
+    }
+    match &offer.network {
+        None => true,
+        Some(NetworkGrant::Open) => false,
+        Some(NetworkGrant::Hosts(hosts)) => {
+            !hosts.is_empty()
+                && hosts
+                    .iter()
+                    .all(|host| host_within_scope(host, &report.hosts))
+        }
+    }
+}
+
+fn write_within_roots(path: &str, roots: &[PathBuf]) -> bool {
+    let Some(target) = resolve_for_scope(Path::new(path)) else {
+        return false;
+    };
+    roots
+        .iter()
+        .any(|root| resolve_for_scope(root).is_some_and(|root| target.starts_with(root)))
+}
+
+fn resolve_for_scope(path: &Path) -> Option<PathBuf> {
+    let path = normalize_absolute(path)?;
+    let mut probe = path.clone();
+    let mut tail: Vec<OsString> = Vec::new();
+    loop {
+        if let Ok(base) = std::fs::canonicalize(&probe) {
+            let mut resolved = base;
+            for part in tail.into_iter().rev() {
+                resolved.push(part);
+            }
+            return Some(resolved);
+        }
+        let name = probe.file_name()?.to_os_string();
+        tail.push(name);
+        if !probe.pop() {
+            return None;
+        }
+    }
+}
+
+fn normalize_absolute(path: &Path) -> Option<PathBuf> {
+    if !path.is_absolute() {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::RootDir => out.push(Path::new("/")),
+            Component::Normal(name) => out.push(name),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if out == Path::new("/") || !out.pop() {
+                    return None;
+                }
+            }
+            Component::Prefix(_) => return None,
+        }
+    }
+    Some(out)
+}
+
+fn host_within_scope(offered: &str, configured: &[String]) -> bool {
+    let Some(offered) = HostPort::parse(offered) else {
+        return false;
+    };
+    if offered.host.starts_with("*.") {
+        return false;
+    }
+    let port = offered.port.unwrap_or(0);
+    configured
+        .iter()
+        .filter_map(|rule| HostPort::parse(rule))
+        .any(|rule| rule.matches(&offered.host, port))
 }
 
 /// What became of a refused command.
@@ -141,7 +241,9 @@ impl Session {
                 (decision.unwrap_or(ApprovalDecision::Deny), ApprovalBy::User)
             }
             None => {
-                let allowed = report.headless == ApprovalPolicy::Always && offer.is_some();
+                let allowed = offer
+                    .as_ref()
+                    .is_some_and(|offer| headless_allows(&report, offer));
                 let decision = if allowed {
                     ApprovalDecision::AllowOnce
                 } else {
@@ -245,7 +347,7 @@ fn described(grant: &Grant) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -255,7 +357,8 @@ mod tests {
     use servo_agent_sdk::{
         ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, Capabilities,
         Denial, Event, EventPayload, ExecChild, Executor, ExecutorInfo, ExitStatus, FinishReason,
-        Grant, ModelDelta, ModelRequest, PromptEnv, Signal, SpawnSpec, Usage, WireRequest,
+        Grant, ModelDelta, ModelRequest, NetworkGrant, PromptEnv, Signal, SpawnSpec, Usage,
+        WireRequest,
     };
     use servo_agent_sdk::{CallId, Provider, TurnReason};
     use tokio_util::sync::CancellationToken;
@@ -523,7 +626,12 @@ mod tests {
             ),
             Emitter::new(Arc::new(keeps.clone())),
         );
-        session.set_approvals(ApprovalReport { asks, headless });
+        session.set_approvals(ApprovalReport {
+            asks,
+            headless,
+            roots: vec![PathBuf::from("/opt/out")],
+            hosts: Vec::new(),
+        });
         session
     }
 
@@ -888,15 +996,132 @@ mod tests {
         approvals.set_report(ApprovalReport {
             asks: true,
             headless: ApprovalPolicy::Always,
+            roots: vec![PathBuf::from("/opt/out")],
+            hosts: vec!["example.test".to_owned()],
         });
 
         assert_eq!(
             approvals.report(),
             ApprovalReport {
                 asks: true,
-                headless: ApprovalPolicy::Always
+                headless: ApprovalPolicy::Always,
+                roots: vec![PathBuf::from("/opt/out")],
+                hosts: vec!["example.test".to_owned()],
             }
         );
+    }
+
+    fn report(headless: ApprovalPolicy, roots: &[&str], hosts: &[&str]) -> ApprovalReport {
+        ApprovalReport {
+            asks: false,
+            headless,
+            roots: roots.iter().map(PathBuf::from).collect(),
+            hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn the_headless_always_policy_is_limited_to_the_configured_scope() {
+        use super::headless_allows;
+        let inside = Capabilities {
+            write: vec!["/opt/out/sub/file".to_owned()],
+            network: None,
+        };
+        let outside = Capabilities {
+            write: vec!["/opt/elsewhere/file".to_owned()],
+            network: None,
+        };
+        let configured = report(ApprovalPolicy::Always, &["/opt/out"], &[]);
+        assert!(headless_allows(&configured, &inside));
+        assert!(!headless_allows(&configured, &outside));
+        assert!(
+            !headless_allows(&report(ApprovalPolicy::Always, &[], &[]), &inside),
+            "an empty scope grants nothing"
+        );
+        assert!(!headless_allows(
+            &report(ApprovalPolicy::Never, &["/opt/out"], &[]),
+            &inside
+        ));
+        assert!(!headless_allows(&configured, &Capabilities::default()));
+    }
+
+    #[test]
+    fn the_headless_scope_resolves_symlinks_and_parent_traversal() {
+        use super::headless_allows;
+        let root = std::env::temp_dir().join(format!("servo-scope-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let allowed = root.join("allowed");
+        std::fs::create_dir_all(&allowed).expect("root");
+        let elsewhere = root.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).expect("elsewhere");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&elsewhere, allowed.join("escape")).expect("symlink");
+        let configured = report(
+            ApprovalPolicy::Always,
+            &[allowed.to_str().expect("root")],
+            &[],
+        );
+        let through_parent = Capabilities {
+            write: vec![format!("{}/../elsewhere/file", allowed.display())],
+            network: None,
+        };
+        assert!(!headless_allows(&configured, &through_parent));
+        #[cfg(unix)]
+        {
+            let through_link = Capabilities {
+                write: vec![format!("{}/escape/file", allowed.display())],
+                network: None,
+            };
+            assert!(!headless_allows(&configured, &through_link));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_headless_scope_limits_hosts_and_never_opens_the_network() {
+        use super::headless_allows;
+        let configured = report(
+            ApprovalPolicy::Always,
+            &[],
+            &["api.example.test:443", "*.files.example.test"],
+        );
+        assert!(headless_allows(
+            &configured,
+            &Capabilities {
+                network: Some(NetworkGrant::Hosts(vec!["api.example.test:443".to_owned()])),
+                ..Capabilities::default()
+            }
+        ));
+        assert!(headless_allows(
+            &configured,
+            &Capabilities {
+                network: Some(NetworkGrant::Hosts(vec![
+                    "cdn.files.example.test:443".to_owned()
+                ])),
+                ..Capabilities::default()
+            }
+        ));
+        assert!(!headless_allows(
+            &configured,
+            &Capabilities {
+                network: Some(NetworkGrant::Hosts(vec!["other.test:443".to_owned()])),
+                ..Capabilities::default()
+            }
+        ));
+        assert!(!headless_allows(
+            &configured,
+            &Capabilities {
+                network: Some(NetworkGrant::Hosts(vec!["*.files.example.test".to_owned()])),
+                ..Capabilities::default()
+            }
+        ));
+        assert!(!headless_allows(
+            &configured,
+            &Capabilities {
+                network: Some(NetworkGrant::Open),
+                ..Capabilities::default()
+            }
+        ));
     }
 
     #[test]

@@ -98,6 +98,11 @@ pub struct ShellSettings {
     /// `None` means nothing is saved, so a result can only name what it left
     /// out. A session sets this to its own `outputs/` directory.
     pub outputs_dir: Option<PathBuf>,
+    /// The session's private temporary directory, exported as `TMPDIR`.
+    ///
+    /// `None` leaves the inherited value in place for tests and callers with no
+    /// session.
+    pub temp_dir: Option<PathBuf>,
     /// The session's own directory, exported as `$SESSION`.
     ///
     /// `None` means this shell belongs to no session — a test, or the reconcile
@@ -112,6 +117,9 @@ pub struct ShellSettings {
     pub guard_dir: Option<PathBuf>,
     /// Variables removed from every command's environment.
     pub strip: Vec<String>,
+    /// Variables inherited from the caller's environment; everything else is
+    /// withheld unless it is added by servo itself.
+    pub env_allow: Vec<String>,
     /// Variables added on top of the caller's environment.
     pub extra_env: Vec<(String, String)>,
     /// How long a stopped command gets between SIGINT and SIGKILL.
@@ -130,9 +138,11 @@ impl ShellSettings {
             inline_output_bytes: bash.inline_output_bytes,
             inline_output_lines: bash.inline_output_lines,
             outputs_dir: None,
+            temp_dir: None,
             session_dir: None,
             guard_dir: None,
             strip: bash.env_strip,
+            env_allow: servo_agent_sdk::default_env_allow(),
             extra_env: Vec::new(),
             grace: DEFAULT_GRACE,
         }
@@ -149,6 +159,7 @@ impl ShellSettings {
         settings.strip.extend(config.secret_env_names());
         settings.strip.sort();
         settings.strip.dedup();
+        settings.env_allow = config.sandbox.env_allow.clone();
         settings
     }
 }
@@ -375,8 +386,11 @@ impl Shell {
         if let Some(dir) = &settings.session_dir {
             extra.push((SESSION_ENV.to_owned(), dir.display().to_string()));
         }
+        if let Some(dir) = &settings.temp_dir {
+            extra.push(("TMPDIR".to_owned(), dir.display().to_string()));
+        }
         extra.push((BASH_ENV.to_owned(), "1".to_owned()));
-        let env = command_env(base, &settings.strip, &extra);
+        let env = command_env(base, &settings.env_allow, &settings.strip, &extra);
         Self {
             executor,
             settings,
@@ -993,15 +1007,20 @@ fn applied_timeout(requested: Option<u64>, default_s: u64, max_s: u64) -> u64 {
 
 /// The environment one command sees.
 ///
-/// The caller's environment, minus every variable the harness withholds, plus the
-/// pager and terminal variables that keep a command non-interactive, plus the
-/// session's own. Sorted, so a spawn does not depend on hash order.
+/// The caller's environment, restricted to `allow`, minus every variable the
+/// harness withholds, plus the pager and terminal variables that keep a command
+/// non-interactive, plus the session's own. Sorted, so a spawn does not depend
+/// on hash order.
 pub fn command_env(
     base: impl IntoIterator<Item = (String, String)>,
+    allow: &[String],
     strip: &[String],
     extra: &[(String, String)],
 ) -> Vec<(String, String)> {
-    let mut env: BTreeMap<String, String> = base.into_iter().collect();
+    let mut env: BTreeMap<String, String> = base
+        .into_iter()
+        .filter(|(name, _)| servo_agent_sdk::env_allowed(name, allow))
+        .collect();
     for name in strip {
         env.remove(name);
     }
@@ -1413,6 +1432,7 @@ mod tests {
                 ("SERVO_TOKEN".to_owned(), "secret".to_owned()),
                 ("TERM".to_owned(), "xterm".to_owned()),
             ],
+            &servo_agent_sdk::default_env_allow(),
             &["HOME".to_owned()],
             &[("SERVO_SESSION_ID".to_owned(), "abc".to_owned())],
         );
@@ -1421,7 +1441,10 @@ mod tests {
             !env.contains_key("HOME"),
             "a stripped variable never reaches the command"
         );
-        assert_eq!(env.get("SERVO_TOKEN").map(String::as_str), Some("secret"));
+        assert!(
+            !env.contains_key("SERVO_TOKEN"),
+            "a variable outside the allowlist never reaches the command"
+        );
         assert_eq!(env.get("TERM").map(String::as_str), Some("dumb"));
         assert_eq!(env.get("PAGER").map(String::as_str), Some("cat"));
         assert_eq!(env.get("GIT_PAGER").map(String::as_str), Some("cat"));
