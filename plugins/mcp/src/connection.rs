@@ -11,11 +11,12 @@ use rmcp::RoleClient;
 use rmcp::model::{CallToolRequestParams, CallToolResult, Tool};
 use rmcp::service::{Peer, ServiceError};
 use servo_agent_sdk::{ConfigScope, SecretsHandle};
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, watch};
+use tokio::time::Instant;
 
 use crate::client::{Client, StartError};
 use crate::config::{Entry, Resolved, ServerDef, Transport, ValueSource};
-use crate::error::McpError;
+use crate::error::{Kind, McpError};
 use crate::remote::{self, RemoteRequest};
 use crate::stdio::{self, StderrTail};
 
@@ -28,6 +29,13 @@ const RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
 ];
+
+/// How long one whole connection attempt, retries included, may take.
+const CONNECT_BUDGET: Duration = Duration::from_secs(75);
+
+/// How long a failed connection attempt is remembered, so queued callers do not
+/// each pay for the same retry cycle.
+const FAILURE_CACHE: Duration = Duration::from_secs(5);
 
 /// How long listing a server's tools may take before it is reported as stuck.
 const LIST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -235,6 +243,20 @@ struct State {
     live: Option<Live>,
     tools: Option<Arc<Vec<Tool>>>,
     next_generation: u64,
+    failure: Option<CachedFailure>,
+}
+
+/// A failed connection attempt, with whether remembering it can spare queued
+/// callers the same retry cycle.
+struct ConnectFailure {
+    error: McpError,
+    remember: bool,
+}
+
+/// A recent connection failure and when another attempt is worth making.
+struct CachedFailure {
+    error: McpError,
+    until: Instant,
 }
 
 /// One configured server and its connection.
@@ -245,7 +267,13 @@ pub(crate) struct Server {
     project_root: Option<PathBuf>,
     lock_dir: Option<PathBuf>,
     delays: Vec<Duration>,
+    failure_cache: Duration,
     state: AsyncMutex<State>,
+    /// Serializes connection attempts without the state lock, so waiters share
+    /// one attempt and a cancelled attempt releases the next caller.
+    connecting: AsyncMutex<()>,
+    /// Bumped by shutdown to cancel attempts that started before it.
+    shutdown: watch::Sender<u64>,
 }
 
 impl Server {
@@ -257,7 +285,10 @@ impl Server {
             project_root: None,
             lock_dir: None,
             delays: RETRY_DELAYS.to_vec(),
+            failure_cache: FAILURE_CACHE,
             state: AsyncMutex::new(State::default()),
+            connecting: AsyncMutex::new(()),
+            shutdown: watch::channel(0).0,
         }
     }
 
@@ -277,6 +308,12 @@ impl Server {
         self
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_failure_cache(mut self, failure_cache: Duration) -> Self {
+        self.failure_cache = failure_cache;
+        self
+    }
+
     /// The configured entry and where it came from.
     pub(crate) fn entry(&self) -> &Entry {
         &self.entry
@@ -287,37 +324,112 @@ impl Server {
     }
 
     /// A live peer and its generation, connecting first when there is none.
-    async fn ready(
-        &self,
-        state: &mut State,
-        cwd: &Path,
-    ) -> Result<(Peer<RoleClient>, u64), McpError> {
-        // `is_closed` stays false after the transport ends (the server exited while
-        // idle), so the transport is asked as well.
-        if let Some(live) = &state.live
-            && !live.client.is_closed()
-            && !live.client.peer().is_transport_closed()
-        {
-            return Ok((live.client.peer().clone(), live.generation));
+    ///
+    /// The state lock is only held while inspecting or installing the connection;
+    /// one caller performs the attempt and the others wait to share its result.
+    async fn ready(&self, cwd: &Path) -> Result<(Peer<RoleClient>, u64), McpError> {
+        let mut shutdown = self.shutdown.subscribe();
+        let epoch = *shutdown.borrow();
+        let mut state = self.state.lock().await;
+        if let Some(ready) = live_peer(&state) {
+            return Ok(ready);
         }
         // A closed connection is dropped before the next is made, so a program
         // that died is not left running half-way.
-        state.live = None;
-        state.tools = None;
-        state.next_generation = state.next_generation.wrapping_add(1).max(1);
-        let generation = state.next_generation;
-        let mut live = self.connect(cwd).await?;
-        live.generation = generation;
-        let peer = live.client.peer().clone();
-        state.live = Some(live);
-        Ok((peer, generation))
+        if state.live.take().is_some() {
+            state.tools = None;
+        }
+        if let Some(error) = cached_failure(&state) {
+            return Err(error);
+        }
+        drop(state);
+
+        let _connecting = tokio::select! {
+            connecting = self.connecting.lock() => connecting,
+            _ = cancel_shutdown(&mut shutdown, epoch) => return Err(self.cancelled()),
+        };
+        if *shutdown.borrow() != epoch {
+            return Err(self.cancelled());
+        }
+        let generation = {
+            let mut state = self.state.lock().await;
+            if let Some(ready) = live_peer(&state) {
+                return Ok(ready);
+            }
+            if state.live.take().is_some() {
+                state.tools = None;
+            }
+            if let Some(error) = cached_failure(&state) {
+                return Err(error);
+            }
+            state.failure = None;
+            state.next_generation = state.next_generation.wrapping_add(1).max(1);
+            state.next_generation
+        };
+
+        let attempt = tokio::select! {
+            result = tokio::time::timeout(CONNECT_BUDGET, self.connect(cwd)) => match result {
+                Ok(result) => result,
+                Err(_) => Err(ConnectFailure {
+                    error: McpError::connect(
+                        self.name(),
+                        format!(
+                            "the connection attempt took longer than {} seconds",
+                            CONNECT_BUDGET.as_secs()
+                        ),
+                    ),
+                    remember: true,
+                }),
+            },
+            _ = cancel_shutdown(&mut shutdown, epoch) => return Err(self.cancelled()),
+        };
+
+        let mut state = self.state.lock().await;
+        if *shutdown.borrow() != epoch {
+            drop(state);
+            if let Ok(mut live) = attempt {
+                let _ = tokio::time::timeout(CLOSE_WAIT, live.client.close()).await;
+            }
+            return Err(self.cancelled());
+        }
+        match attempt {
+            Ok(mut live) => {
+                live.generation = generation;
+                let peer = live.client.peer().clone();
+                state.live = Some(live);
+                state.failure = None;
+                Ok((peer, generation))
+            }
+            Err(failure) => {
+                if failure.remember && failure.error.kind() == Kind::Connect {
+                    state.failure = Some(CachedFailure {
+                        error: failure.error.clone(),
+                        until: Instant::now() + self.failure_cache,
+                    });
+                }
+                Err(failure.error)
+            }
+        }
     }
 
-    async fn connect(&self, cwd: &Path) -> Result<Live, McpError> {
+    fn cancelled(&self) -> McpError {
+        McpError::connect(
+            self.name(),
+            "the connection attempt was cancelled by shutdown",
+        )
+    }
+
+    async fn connect(&self, cwd: &Path) -> Result<Live, ConnectFailure> {
         if !self.entry.approved {
-            return Err(McpError::needs_approval(self.name()));
+            return Err(ConnectFailure {
+                error: McpError::needs_approval(self.name()),
+                remember: false,
+            });
         }
-        let cwd = stdio_cwd(&self.entry, cwd)?;
+        let cwd = stdio_cwd(&self.entry, cwd).map_err(|error| ConnectFailure {
+            error,
+            remember: false,
+        })?;
         let mut attempt = 0;
         loop {
             let stale = Arc::new(AtomicBool::new(false));
@@ -352,15 +464,20 @@ impl Server {
                     tokio::time::sleep(self.delays[attempt]).await;
                     attempt += 1;
                 }
-                Err(failure) => return Err(failure.error),
+                Err(failure) => {
+                    return Err(ConnectFailure {
+                        error: failure.error,
+                        remember: failure.retry,
+                    });
+                }
             }
         }
     }
 
     /// The server's tools, fetched on first use and again after it says they changed.
     pub(crate) async fn tools(&self, cwd: &Path) -> Result<Arc<Vec<Tool>>, McpError> {
+        let (peer, generation) = self.ready(cwd).await?;
         let mut state = self.state.lock().await;
-        let (peer, generation) = self.ready(&mut state, cwd).await?;
         let changed = state
             .live
             .as_ref()
@@ -392,10 +509,7 @@ impl Server {
         tool: &str,
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> Result<CallToolResult, McpError> {
-        let (peer, generation) = {
-            let mut state = self.state.lock().await;
-            self.ready(&mut state, cwd).await?
-        };
+        let (peer, generation) = self.ready(cwd).await?;
         let params = CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments);
         match peer.call_tool(params).await {
             Ok(result) => Ok(result),
@@ -458,12 +572,13 @@ impl Server {
     /// Close the connection, stopping a stdio server's whole process group.
     pub(crate) async fn shutdown(&self) {
         let live = {
-            // A connection attempt in progress holds the lock; do not wait it out.
             let Ok(mut state) =
                 tokio::time::timeout(Duration::from_secs(1), self.state.lock()).await
             else {
                 return;
             };
+            self.shutdown
+                .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
             state.tools = None;
             state.live.take()
         };
@@ -474,6 +589,26 @@ impl Server {
             let _ = tokio::time::timeout(CLOSE_WAIT, live.client.close()).await;
         }
     }
+}
+
+/// A usable peer and its generation.
+fn live_peer(state: &State) -> Option<(Peer<RoleClient>, u64)> {
+    // `is_closed` stays false after the transport ends (the server exited while
+    // idle), so the transport is asked as well.
+    let live = state.live.as_ref()?;
+    if live.client.is_closed() || live.client.peer().is_transport_closed() {
+        return None;
+    }
+    Some((live.client.peer().clone(), live.generation))
+}
+
+fn cached_failure(state: &State) -> Option<McpError> {
+    let failure = state.failure.as_ref()?;
+    (Instant::now() < failure.until).then(|| failure.error.clone())
+}
+
+async fn cancel_shutdown(shutdown: &mut watch::Receiver<u64>, epoch: u64) {
+    let _ = shutdown.wait_for(|value| *value != epoch).await;
 }
 
 fn stdio_cwd(entry: &Entry, cwd: &Path) -> Result<PathBuf, McpError> {
@@ -607,6 +742,7 @@ mod tests {
             fake.clone(),
         )
         .with_delays(vec![Duration::from_millis(1); 3])
+        .with_failure_cache(Duration::ZERO)
     }
 
     fn arguments(value: Value) -> serde_json::Map<String, Value> {
@@ -879,6 +1015,127 @@ mod tests {
 
         assert_eq!(fake.attempts(), 4, "one start and three retries");
         assert_eq!(error.kind(), Kind::Connect);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn concurrent_callers_share_one_attempt_and_a_cached_failure() {
+        let fake = Arc::new(Fake::scripted([Step::Refuse { retry: true }; 4]));
+        let server = server(&fake).with_failure_cache(FAILURE_CACHE);
+
+        let (first, second, third) = tokio::join!(
+            server.tools(cwd()),
+            server.tools(cwd()),
+            server.tools(cwd())
+        );
+        for result in [first, second, third] {
+            let error = result.expect_err("the server is blackholed");
+            assert_eq!(error.kind(), Kind::Connect);
+        }
+        assert_eq!(
+            fake.attempts(),
+            4,
+            "the three callers shared one retry cycle"
+        );
+
+        let cached = server
+            .tools(cwd())
+            .await
+            .expect_err("a failure is remembered briefly");
+        assert_eq!(cached.kind(), Kind::Connect);
+        assert_eq!(fake.attempts(), 4, "the cached failure was not retried");
+
+        tokio::time::advance(FAILURE_CACHE).await;
+        let tools = server
+            .tools(cwd())
+            .await
+            .expect("the cache expires and the next attempt starts a server");
+        assert!(!tools.is_empty());
+        assert_eq!(fake.attempts(), 5);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cancelled_connection_attempt_releases_the_next_caller() {
+        let fake = Arc::new(Fake::scripted([Step::Hang, Step::Serve]));
+        let server = Arc::new(server(&fake));
+        let first = tokio::spawn({
+            let server = Arc::clone(&server);
+            async move { server.tools(cwd()).await }
+        });
+        eventually("the hanging attempt has begun", || async {
+            fake.attempts() == 1
+        })
+        .await;
+
+        first.abort();
+        let _ = first.await;
+        let tools = server
+            .tools(cwd())
+            .await
+            .expect("the next caller takes over after cancellation");
+
+        assert!(!tools.is_empty());
+        assert_eq!(fake.attempts(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_attempt_is_bounded() {
+        let fake = Arc::new(Fake::scripted([Step::Hang]));
+        let server = server(&fake);
+        let started = Instant::now();
+
+        let error = server
+            .tools(cwd())
+            .await
+            .expect_err("a hanging start eventually fails");
+
+        assert_eq!(error.kind(), Kind::Connect);
+        assert!(
+            error.problem().contains("took longer than 75 seconds"),
+            "{}",
+            error.problem()
+        );
+        assert!(
+            started.elapsed() >= CONNECT_BUDGET,
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(started.elapsed() < CONNECT_BUDGET + Duration::from_secs(1));
+        assert_eq!(fake.attempts(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_cancels_an_attempt_in_progress_without_waiting_for_the_lock() {
+        let fake = Arc::new(Fake::scripted([Step::Hang, Step::Serve]));
+        let server = Arc::new(server(&fake));
+        let connecting = tokio::spawn({
+            let server = Arc::clone(&server);
+            async move { server.tools(cwd()).await }
+        });
+        eventually("the hanging attempt has begun", || async {
+            fake.attempts() == 1
+        })
+        .await;
+        let started = Instant::now();
+
+        server.shutdown().await;
+        let error = connecting
+            .await
+            .expect("the attempting task did not panic")
+            .expect_err("shutdown cancels the attempt");
+
+        assert_eq!(error.kind(), Kind::Connect);
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "shutdown waited {:?} for an attempt that it cancels",
+            started.elapsed()
+        );
+        assert_eq!(fake.attempts(), 1, "the cancelled attempt never came back");
+        let tools = server
+            .tools(cwd())
+            .await
+            .expect("a request after shutdown connects afresh");
+        assert!(!tools.is_empty());
+        assert_eq!(fake.attempts(), 2);
     }
 
     #[tokio::test]
