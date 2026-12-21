@@ -142,7 +142,7 @@ impl Fake {
         lock(&self.script).pop_front().unwrap_or(Step::Serve)
     }
 
-    async fn serve(
+    pub(crate) async fn serve(
         &self,
         name: &str,
         stale: Arc<AtomicBool>,

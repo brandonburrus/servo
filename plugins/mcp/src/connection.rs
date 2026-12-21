@@ -45,6 +45,8 @@ const CLOSE_WAIT: Duration = Duration::from_secs(4);
 
 /// What a server connection is made of once it is up.
 struct Live {
+    /// Identifies this connection so a late failure cannot tear down a newer one.
+    generation: u64,
     client: Client,
     /// Set by the handler when the server says its tool list changed.
     stale: Arc<AtomicBool>,
@@ -232,6 +234,7 @@ pub(crate) enum Status {
 struct State {
     live: Option<Live>,
     tools: Option<Arc<Vec<Tool>>>,
+    next_generation: u64,
 }
 
 /// One configured server and its connection.
@@ -283,15 +286,19 @@ impl Server {
         &self.entry.def.name
     }
 
-    /// A live peer, connecting first when there is none.
-    async fn ready(&self, state: &mut State, cwd: &Path) -> Result<Peer<RoleClient>, McpError> {
+    /// A live peer and its generation, connecting first when there is none.
+    async fn ready(
+        &self,
+        state: &mut State,
+        cwd: &Path,
+    ) -> Result<(Peer<RoleClient>, u64), McpError> {
         // `is_closed` stays false after the transport ends (the server exited while
         // idle), so the transport is asked as well.
         if let Some(live) = &state.live
             && !live.client.is_closed()
             && !live.client.peer().is_transport_closed()
         {
-            return Ok(live.client.peer().clone());
+            return Ok((live.client.peer().clone(), live.generation));
         }
         // A closed connection is dropped before the next is made, so a program
         // that died is not left running half-way.
@@ -316,17 +323,19 @@ impl Server {
             let stale = Arc::new(AtomicBool::new(false));
             match self
                 .starter
-                .start(
-                    &self.entry.def,
-                    &cwd,
-                    self.project_root.as_deref(),
-                    &self.secrets,
-                    Arc::clone(&stale),
-                )
+                .start(StartContext {
+                    def: &self.entry.def,
+                    cwd: &cwd,
+                    project_root: self.project_root.as_deref(),
+                    lock_dir: self.lock_dir.as_deref(),
+                    secrets: &self.secrets,
+                    stale: Arc::clone(&stale),
+                })
                 .await
             {
                 Ok((client, stderr)) => {
                     return Ok(Live {
+                        generation: 0,
                         client,
                         stale,
                         stderr,
@@ -351,7 +360,7 @@ impl Server {
     /// The server's tools, fetched on first use and again after it says they changed.
     pub(crate) async fn tools(&self, cwd: &Path) -> Result<Arc<Vec<Tool>>, McpError> {
         let mut state = self.state.lock().await;
-        let peer = self.ready(&mut state, cwd).await?;
+        let (peer, generation) = self.ready(&mut state, cwd).await?;
         let changed = state
             .live
             .as_ref()
@@ -371,7 +380,7 @@ impl Server {
                 state.tools = Some(Arc::clone(&tools));
                 Ok(tools)
             }
-            Err(error) => Err(self.broken(&mut state, error)),
+            Err(error) => Err(self.broken(&mut state, generation, error)),
         }
     }
 
@@ -383,7 +392,7 @@ impl Server {
         tool: &str,
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> Result<CallToolResult, McpError> {
-        let peer = {
+        let (peer, generation) = {
             let mut state = self.state.lock().await;
             self.ready(&mut state, cwd).await?
         };
@@ -393,7 +402,7 @@ impl Server {
             Err(ServiceError::McpError(data)) => Err(McpError::request(self.name(), data.message)),
             Err(error) => {
                 let mut state = self.state.lock().await;
-                Err(self.broken(&mut state, error))
+                Err(self.broken(&mut state, generation, error))
             }
         }
     }
@@ -417,8 +426,10 @@ impl Server {
                 .and_then(|live| live.stderr.as_ref())
                 .map(|tail| tail.text())
                 .filter(|text| !text.is_empty());
-            state.live = None;
-            state.tools = None;
+            if current.is_some() {
+                state.live = None;
+                state.tools = None;
+            }
             let detail =
                 "the connection closed during the request; run the command again to reconnect";
             return McpError::request(
@@ -505,12 +516,14 @@ impl Connections {
         starter: Arc<dyn Starter>,
     ) -> Self {
         let project_root = resolved.project_root;
+        let lock_dir = resolved.lock_dir;
         let servers = resolved
             .servers
             .into_iter()
             .map(|(name, entry)| {
                 let server = Server::new(entry, secrets.clone(), Arc::clone(&starter))
-                    .with_project_root(project_root.clone());
+                    .with_project_root(project_root.clone())
+                    .with_lock_dir(lock_dir.clone());
                 (name, Arc::new(server))
             })
             .collect();
@@ -999,6 +1012,51 @@ mod tests {
             2,
             "a closed connection is dropped and made again"
         );
+    }
+
+    #[tokio::test]
+    async fn a_stale_failure_does_not_tear_down_a_fresh_connection() {
+        let fake = Arc::new(Fake::serving());
+        let server = server(&fake);
+        server
+            .call(cwd(), "echo", arguments(json!({ "text": "first" })))
+            .await
+            .expect("connects");
+        let mut state = server.state.lock().await;
+        let stale_generation = state.live.as_ref().expect("live").generation;
+        assert_eq!(stale_generation, 1);
+        let live = state.live.take().expect("live");
+        drop(live);
+        state.next_generation = 1;
+        state.live = Some(Live {
+            generation: 2,
+            client: {
+                let (client, _) = fake
+                    .serve("fixture", Arc::new(AtomicBool::new(false)))
+                    .await
+                    .expect("serves");
+                client
+            },
+            stale: Arc::new(AtomicBool::new(false)),
+            stderr: None,
+        });
+        state.tools = Some(Arc::new(Vec::new()));
+        let error = server.broken(&mut state, stale_generation, ServiceError::TransportClosed);
+        assert!(
+            error
+                .problem()
+                .contains("the connection closed during the request")
+        );
+        assert_eq!(state.live.as_ref().map(|live| live.generation), Some(2));
+        assert!(state.tools.is_some());
+        let error = server.broken(&mut state, 2, ServiceError::TransportClosed);
+        assert!(
+            error
+                .problem()
+                .contains("the connection closed during the request")
+        );
+        assert!(state.live.is_none());
+        assert!(state.tools.is_none());
     }
 
     #[tokio::test(start_paused = true)]
