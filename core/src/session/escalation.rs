@@ -287,8 +287,12 @@ impl Session {
             grant: Some(&grant),
             ..call
         };
+        let redaction = self.redaction.pass();
         Escalated {
-            outcome: self.shell.run_with(call, cancel, Some(live)).await,
+            outcome: self
+                .shell
+                .run_with_redaction(call, cancel, Some(live), redaction.as_ref())
+                .await,
             note,
         }
     }

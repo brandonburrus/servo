@@ -445,6 +445,17 @@ impl Shell {
         cancel: &CancellationToken,
         live: Option<&dyn OutputTap>,
     ) -> Result<Outcome, ShellError> {
+        self.run_with_redaction(call, cancel, live, None).await
+    }
+
+    /// Run one call with the session's redaction active for any spilled output.
+    pub(crate) async fn run_with_redaction(
+        &self,
+        call: ShellCall<'_>,
+        cancel: &CancellationToken,
+        live: Option<&dyn OutputTap>,
+        redaction: Option<&crate::plugins::RedactionPass>,
+    ) -> Result<Outcome, ShellError> {
         let cwd = resolve_dir(
             &self.settings.workspace_root,
             call.dir,
@@ -530,7 +541,14 @@ impl Shell {
             self.settings.inline_output_lines,
         );
         let (output_path, output_warning) = if view.left_something_out() {
-            match self.save(&raw).await {
+            let saved;
+            let spill: &[u8] = if let Some(pass) = redaction {
+                saved = redact_output(&raw, pass);
+                &saved
+            } else {
+                &raw
+            };
+            match self.save(spill).await {
                 Ok(path) => (path, None),
                 Err(error) => (
                     None,
@@ -957,6 +975,16 @@ impl<'a> Live<'a> {
         if !text.is_empty() {
             tap.output(&text);
         }
+    }
+}
+
+/// Redact a spill without altering binary output that holds no secret.
+fn redact_output(raw: &[u8], pass: &crate::plugins::RedactionPass) -> Vec<u8> {
+    let mut text = String::from_utf8_lossy(raw).into_owned();
+    if pass.text(&mut text) {
+        text.into_bytes()
+    } else {
+        raw.to_vec()
     }
 }
 
@@ -2289,6 +2317,40 @@ mod tests {
             std::env::temp_dir().join(format!("servo-outputs-{name}-{}", std::process::id()));
         std::fs::remove_dir_all(&path).ok();
         path
+    }
+
+    #[tokio::test]
+    async fn a_saved_binary_output_without_a_secret_is_unchanged_under_a_redactor() {
+        struct Masks;
+        impl servo_agent_sdk::Redactor for Masks {
+            fn id(&self) -> &str {
+                "masks"
+            }
+            fn redact(&self, text: &str, _: &[String]) -> servo_agent_sdk::Redaction {
+                servo_agent_sdk::Redaction {
+                    count: text.matches("hunter2").count(),
+                    text: text.replace("hunter2", "[redacted]"),
+                }
+            }
+        }
+
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let outputs = dir.path().join("outputs");
+        let shell = saving_shell(dir.path(), &outputs);
+        let boundary = crate::plugins::RedactionBoundary::new(Some(Arc::new(Masks)), None);
+        let pass = boundary.pass();
+        let outcome = shell
+            .run_with_redaction(
+                call("for i in $(seq 1 30); do printf '\\377\\376\\n'; done", 30),
+                &CancellationToken::new(),
+                None,
+                pass.as_ref(),
+            )
+            .await
+            .expect("the command runs");
+        let path = outcome.output_path.expect("the output spilled");
+        let saved = std::fs::read(path).expect("the spilled output is readable");
+        assert_eq!(saved, b"\xff\xfe\n".repeat(30));
     }
 
     #[tokio::test]

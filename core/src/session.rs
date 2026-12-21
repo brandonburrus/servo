@@ -3007,10 +3007,8 @@ impl Session {
         // broadcast, never a log record: the log keeps the call's whole output in
         // its `tool.finished`, and a second copy per piece would be the same text
         // written twice.
-        let tap = LiveTap {
-            emitter: &self.emitter,
-            call_id: call_id.clone(),
-        };
+        let pass = self.redaction.pass();
+        let tap = RedactingTap::tool(&self.emitter, call_id.clone(), pass.clone());
         let call = ShellCall {
             call_id: call_id.as_str(),
             command: &args.command,
@@ -3018,7 +3016,10 @@ impl Session {
             timeout_s: args.timeout,
             grant: None,
         };
-        let mut outcome = self.shell.run_with(call, cancel, Some(&tap)).await;
+        let mut outcome = self
+            .shell
+            .run_with_redaction(call, cancel, Some(&tap), pass.as_ref())
+            .await;
         let mut note = None;
         if let Ok(refused) = &outcome
             && !refused.denials.is_empty()
@@ -3029,6 +3030,7 @@ impl Session {
             outcome = escalated.outcome;
             note = Some(escalated.note);
         }
+        tap.finish();
 
         let (payload, content) = match outcome {
             Ok(outcome) => self.ran(&call_id, outcome, note.as_deref(), cancel).await,
@@ -3646,18 +3648,91 @@ fn finish_of(reply: &Reply) -> FinishReason {
 /// The broadcast view of one delta, or `None` for a delta that carries no content
 /// of its own: `finish` is the reply's, and the reply is what `model.response`
 /// records.
-/// A running command's output, sent as it arrives and dropped with the call.
-struct LiveTap<'a> {
-    emitter: &'a Emitter,
-    call_id: CallId,
+/// Where a running command's live output is shown.
+pub(super) enum TapTarget {
+    Tool(CallId),
+    Shell(CallId),
 }
 
-impl OutputTap for LiveTap<'_> {
+/// A running command's output, sent as it arrives and dropped with the command.
+///
+/// Both a model's tool call and a person's `!` command use this tap: the output
+/// is redacted before it is shown, with the stream redactor that holds back a
+/// tail that may still become a secret, so a secret split across two reads is
+/// not shown by the read that completes it.
+pub(super) struct RedactingTap<'a> {
+    emitter: &'a Emitter,
+    target: TapTarget,
+    pass: Option<RedactionPass>,
+    held: Mutex<StreamedField>,
+}
+
+impl<'a> RedactingTap<'a> {
+    pub(super) fn tool(emitter: &'a Emitter, call_id: CallId, pass: Option<RedactionPass>) -> Self {
+        Self::new(emitter, TapTarget::Tool(call_id), pass)
+    }
+
+    pub(super) fn shell(
+        emitter: &'a Emitter,
+        shell_id: CallId,
+        pass: Option<RedactionPass>,
+    ) -> Self {
+        Self::new(emitter, TapTarget::Shell(shell_id), pass)
+    }
+
+    fn new(emitter: &'a Emitter, target: TapTarget, pass: Option<RedactionPass>) -> Self {
+        Self {
+            emitter,
+            target,
+            pass,
+            held: Mutex::default(),
+        }
+    }
+
+    fn show(&self, data: String) {
+        match &self.target {
+            TapTarget::Tool(call_id) => {
+                self.emitter.transient(EventPayload::ToolOutput {
+                    call_id: call_id.clone(),
+                    data,
+                });
+            }
+            TapTarget::Shell(shell_id) => {
+                self.emitter.transient(EventPayload::ShellOutput {
+                    shell_id: shell_id.clone(),
+                    data,
+                });
+            }
+        }
+    }
+
+    /// Show what the redactor was still holding back, now that nothing more comes.
+    pub(super) fn finish(&self) {
+        let Some(pass) = &self.pass else { return };
+        let rest = self
+            .held
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .finish(pass);
+        if let Some(rest) = rest {
+            self.show(rest);
+        }
+    }
+}
+
+impl OutputTap for RedactingTap<'_> {
     fn output(&self, data: &str) {
-        self.emitter.transient(EventPayload::ToolOutput {
-            call_id: self.call_id.clone(),
-            data: data.to_owned(),
-        });
+        let Some(pass) = &self.pass else {
+            return self.show(data.to_owned());
+        };
+        let safe = self
+            .held
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(data, pass);
+        if let Some(safe) = safe {
+            self.show(safe);
+        }
     }
 }
 
@@ -6010,10 +6085,7 @@ mod tests {
     async fn a_command_hands_its_output_to_a_frontend_without_recording_it() {
         let keeps = Keeps::default();
         let emitter = Emitter::new(Arc::new(keeps.clone()));
-        let tap = super::LiveTap {
-            emitter: &emitter,
-            call_id: CallId::from("call_live"),
-        };
+        let tap = super::RedactingTap::tool(&emitter, CallId::from("call_live"), None);
 
         let cwd = std::env::temp_dir();
         Shell::with_env(
@@ -6052,6 +6124,83 @@ mod tests {
             events.iter().all(|event| !event.is_committed()),
             "nothing about a live piece is recorded"
         );
+    }
+
+    /// A tool output stream holds back a tail that may still become a secret,
+    /// and emits the redacted text once it resolves.
+    #[tokio::test]
+    async fn a_tool_output_stream_redacts_a_secret_split_across_pieces() {
+        let keeps = Keeps::default();
+        let emitter = Emitter::new(Arc::new(keeps.clone()));
+        let redaction = streaming_test_redaction();
+        let tap = super::RedactingTap::tool(&emitter, CallId::from("call_live"), redaction.pass());
+
+        crate::shell::OutputTap::output(&tap, "session-");
+        assert!(
+            keeps.events().is_empty(),
+            "a held partial secret is not shown"
+        );
+        crate::shell::OutputTap::output(&tap, "secret done\n");
+        tap.finish();
+
+        let shown: String = keeps
+            .events()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_agent_sdk::EventPayload::ToolOutput { call_id, data }
+                    if call_id.as_str() == "call_live" =>
+                {
+                    Some(data)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shown, "[redacted] done\n");
+        let all = serde_json::to_string(&keeps.events()).expect("events serialize");
+        assert!(!all.contains("session-secret"), "{all}");
+    }
+
+    /// The full output saved when the inline view is shortened is redacted
+    /// before it is written, just as the inline view is.
+    #[tokio::test]
+    async fn a_tool_output_spill_file_is_redacted() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let cwd = dir.path();
+        let outputs = cwd.join("outputs");
+        let mut shell_settings = ShellSettings::new(cwd);
+        shell_settings.outputs_dir = Some(outputs.clone());
+        shell_settings.inline_output_lines = 2;
+        let shell = Shell::new(Arc::new(LocalExecutor::new()), shell_settings);
+
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            running("for i in $(seq 1 10); do echo session-secret $i; done"),
+            saying("done", FinishReason::STOP),
+        ]);
+        let mut session = Session::start(
+            settings(cwd),
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_agent_sdk::Contributions::default(),
+                &[],
+                SYSTEM_PROMPT_WARN_LIMIT,
+            ),
+            provider,
+            shell,
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        session.set_redaction(streaming_test_redaction());
+        session
+            .send("run", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let saved = std::fs::read_to_string(outputs.join("bash-1.txt"))
+            .expect("the spilled output was written");
+        assert!(!saved.contains("session-secret"), "{saved}");
+        assert!(saved.contains("[redacted]"), "{saved}");
+        let all = serde_json::to_string(&keeps.events()).expect("events serialize");
+        assert!(!all.contains("session-secret"), "{all}");
     }
 
     /// A blob store that refuses every write, so the turn has a failure to report.

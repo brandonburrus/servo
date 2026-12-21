@@ -35,6 +35,8 @@ Transient events are broadcast to live subscribers and never written to disk.
 `model.delta` events still stream incrementally: each chunk is emitted with the
 longest safe prefix the redactor can release, holding back only a tail that may
 still complete a secret, so a secret split across chunks cannot be shown.
+`tool.output` and `shell.output` use the same stream redactor, so a secret split
+across output chunks is not shown by the chunk that completes it.
 Tool-call id and name metadata is streamed as it arrives so the live row opens,
 while argument fragments are buffered until the attempt ends and then emitted
 redacted; the committed `model.response` is also redacted. A later committed event captures

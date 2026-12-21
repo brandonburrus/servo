@@ -51,7 +51,7 @@ executor and sandbox apply, with the same environment (the strip list,
 `SESSION`, `TERM=dumb`, a null stdin), the same default timeout, and the same
 saved output: a long result is spilled to `$SESSION/outputs/bash-<n>.txt` under
 the counter a `bash` call uses, so the numbering never repeats and continues after
-a resume.
+a resume, and the spill is redacted before it is written.
 
 `SERVO_BASH=1` stays set. The marker says a command's output reaches the model,
 and this command's output does, so the agent access rule holds: a person's
@@ -104,7 +104,7 @@ Mandatory host redaction does apply, to the command before it is recorded and to
 the output before it is committed, shown, or read: the command runs as typed and
 the log, the broadcast, and the model get the redacted copy. Live output goes
 through the stream redactor, so a secret split across two reads is not shown by
-the read that completes it.
+the read that completes it; the spilled file is written with the redacted text.
 
 ### Escalation is reused
 

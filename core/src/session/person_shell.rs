@@ -7,16 +7,15 @@
 //! executor's sandbox, the environment rules, the timeout, the saved output and the
 //! escalation on a refusal are all the ones a model's command gets.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use servo_agent_sdk::{CallId, EventPayload, Message, MsgId, Result};
 use tokio_util::sync::CancellationToken;
 
-use super::{RedactionPass, Session, StreamedField, hook_output, store_error};
+use super::{RedactingTap, Session, hook_output, store_error};
 use crate::dispatch::CallScope;
-use crate::events::Emitter;
 use crate::fold::shell_message_text;
-use crate::shell::{OutputTap, ShellCall};
+use crate::shell::ShellCall;
 
 impl Session {
     /// Run `command` for the person to its end, and commit what it did.
@@ -68,7 +67,8 @@ impl Session {
             .as_ref()
             .map(|dispatcher| CallScope::new(Arc::clone(dispatcher), shell_id, cancel));
 
-        let tap = ShellTap::new(&self.emitter, shell_id.clone(), self.redaction.pass());
+        let pass = self.redaction.pass();
+        let tap = RedactingTap::shell(&self.emitter, shell_id.clone(), pass.clone());
         let call = ShellCall {
             call_id: shell_id.as_str(),
             command,
@@ -76,7 +76,10 @@ impl Session {
             timeout_s: None,
             grant: None,
         };
-        let mut outcome = self.shell.run_with(call, cancel, Some(&tap)).await;
+        let mut outcome = self
+            .shell
+            .run_with_redaction(call, cancel, Some(&tap), pass.as_ref())
+            .await;
         let mut note = None;
         if let Ok(refused) = &outcome
             && !refused.denials.is_empty()
@@ -179,65 +182,6 @@ struct Finished {
     output_bytes: u64,
     output_lines: u64,
     binary: bool,
-}
-
-/// A person's command's output, sent as it arrives and dropped with the command.
-///
-/// Redacted before it is shown, with the stream redactor that holds back a tail
-/// that may still become a secret, so a secret split across two reads is not shown
-/// by the read that completes it.
-struct ShellTap<'a> {
-    emitter: &'a Emitter,
-    shell_id: CallId,
-    pass: Option<RedactionPass>,
-    held: Mutex<StreamedField>,
-}
-
-impl<'a> ShellTap<'a> {
-    fn new(emitter: &'a Emitter, shell_id: CallId, pass: Option<RedactionPass>) -> Self {
-        Self {
-            emitter,
-            shell_id,
-            pass,
-            held: Mutex::default(),
-        }
-    }
-
-    fn show(&self, data: String) {
-        self.emitter.transient(EventPayload::ShellOutput {
-            shell_id: self.shell_id.clone(),
-            data,
-        });
-    }
-
-    /// Show what the redactor was still holding back, now that nothing more comes.
-    fn finish(&self) {
-        let Some(pass) = &self.pass else { return };
-        let rest = self
-            .held
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .finish(pass);
-        if let Some(rest) = rest {
-            self.show(rest);
-        }
-    }
-}
-
-impl OutputTap for ShellTap<'_> {
-    fn output(&self, data: &str) {
-        let Some(pass) = &self.pass else {
-            return self.show(data.to_owned());
-        };
-        let safe = self
-            .held
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(data, pass);
-        if let Some(safe) = safe {
-            self.show(safe);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -745,6 +689,34 @@ mod tests {
             std::fs::read_to_string(cwd.join("made.txt")).expect("the command ran"),
             "hunter2\n",
             "the command ran as it was typed"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_spilled_output_is_redacted_too() {
+        let (cwd, keeps) = (scratch("redact-spill"), Keeps::default());
+        let outputs = cwd.join("outputs");
+        let mut settings = ShellSettings::new(&cwd);
+        settings.outputs_dir = Some(outputs.clone());
+        settings.inline_output_lines = 2;
+        let mut session = session_with(settings, &keeps);
+        session.set_redaction(RedactionBoundary::new(Some(Arc::new(Masks)), None));
+
+        run(
+            &mut session,
+            "shell_1",
+            "for i in $(seq 1 10); do echo hunter2 $i; done",
+        )
+        .await;
+
+        let saved = std::fs::read_to_string(outputs.join("bash-1.txt"))
+            .expect("the spilled output was written");
+        assert!(!saved.contains("hunter2"), "{saved}");
+        assert!(saved.contains("[redacted]"), "{saved}");
+        assert!(
+            format!("{:?}", keeps.payloads()).contains("bash-1.txt"),
+            "{:?}",
+            keeps.payloads()
         );
     }
 
