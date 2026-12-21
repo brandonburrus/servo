@@ -80,6 +80,14 @@ A server runs because a person put it in config:
   would need a per-server approval stored beside the trust grant, which this decision
   does not add; see Revisit When.
 
+### Remote URLs need TLS unless the person opts in
+
+`http` and `sse` servers require an `https` URL. A plain `http` URL is refused
+at config load and on `/mcp add`, even for loopback, unless the server sets
+`insecure: true` (or `servo mcp add --insecure`), because cleartext MCP traffic
+carries tokens and tool data. The flag is an explicit per-server decision, not a
+trust or loopback shortcut.
+
 ### Config writers may write trusted project config
 
 Amending [ADR-0011](0011-config-shape-and-trust.md): `servo mcp add --scope project`

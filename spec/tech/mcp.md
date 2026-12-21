@@ -58,7 +58,8 @@ Servers live under the top-level `mcp` plugin entry, keyed by server name:
 | `command` | string | stdio, required | Program to start, resolved on Servo's `PATH`. |
 | `args` | array of strings | stdio | Arguments, passed unchanged. Default `[]`. |
 | `env` | object of string → value | stdio | Variables added to the server's environment. |
-| `url` | string | http, sse, required | `http` or `https` URL of the MCP endpoint (`http`) or the SSE stream (`sse`). |
+| `url` | string | http, sse, required | `https` URL of the MCP endpoint (`http`) or the SSE stream (`sse`). A plain `http` URL is accepted only with `insecure`. |
+| `insecure` | boolean | http, sse | Default `false`. When `true`, allows a plain `http` `url`. It is an explicit opt-in, required even for loopback addresses. |
 | `headers` | object of string → value | http, sse | Headers sent with every request. `Accept`, `Content-Type`, `Mcp-Session-Id`, `Mcp-Protocol-Version`, and `Last-Event-Id` are refused. |
 | `oauth` | object | http, sse | Optional pre-registered OAuth client: `client_id` (string), `client_secret` (a secret reference only), `scopes` (array of strings), `callback_port` (integer 1024-65535). |
 | `description` | string | all | The command's index summary, sixty words at most. Default: `Call tools on the <name> MCP server; run mcp-<name> to list them.` |
@@ -75,9 +76,10 @@ fails the same way. `oauth.client_secret` accepts only a reference.
 28 characters, so `mcp-<name>` is a valid command name of at most 32.
 
 **Validation.** Unknown keys, a key that does not apply to the server's `type`,
-a missing required key, a URL that is not `http` or `https`, and a refused header
-are config errors in the standard `error:`/`hint:` shape, naming the file and the
-key path. Each layer's `mcp` block is checked on its own, before precedence is
+a missing required key, a URL that is not `http` or `https` (including an `http`
+URL without `insecure: true`), a non-boolean `insecure`, and a refused header are
+config errors in the standard `error:`/`hint:` shape, naming the file and the key
+path. Each layer's `mcp` block is checked on its own, before precedence is
 applied.
 
 ### Scopes and precedence
@@ -268,7 +270,8 @@ servo mcp [ls] [--json]
 servo mcp tools <name> [--json]
 servo mcp add <name> [--scope user|project] [--description TEXT]
               [--env KEY=VALUE]... [--env-secret KEY=SECRET] ... -- <command> [args...]
-servo mcp add <name> --type http|sse --url URL [--scope user|project] [--description TEXT]
+servo mcp add <name> --type http|sse --url URL [--insecure]
+              [--scope user|project] [--description TEXT]
               [--header NAME=VALUE]... [--header-secret NAME=SECRET]...
               [--oauth-client-id ID] [--oauth-client-secret SECRET]
               [--oauth-scope SCOPE]... [--oauth-callback-port PORT]
@@ -286,7 +289,9 @@ servo mcp login <name>
 - **`tools <name>`** lists the server's tools as `mcp-<name>` does; `--json`
   prints `[{name, title?, description?, input_schema}]`.
 - **`add`** writes `mcp.servers.<name>` with a JSONC-preserving edit. `--type`
-  defaults to `stdio`, or `http` when `--url` is given. `--env-secret`,
+  defaults to `stdio`, or `http` when `--url` is given. `--insecure` is a
+  boolean opt-in that allows a plain `http` URL; absent it, remote URLs must use
+  `https`. `--env-secret`,
   `--header-secret`, and `--oauth-client-secret` name a stored secret; no flag
   takes a secret value. `--scope` defaults to `user`. `--scope project` writes the
   trusted project root's `.servo.json`, creating it if absent, and is refused in
@@ -326,6 +331,8 @@ person starts from a shell does. The boundary is configuration:
 - User config is the user's own.
 - Project config needs a trust grant, and granting trust to a project that
   defines MCP servers grants their programs host execution.
+- Remote URLs are `https` unless the person sets `insecure: true` (or
+  `--insecure`), which allows cleartext `http` even on loopback.
 - The `macos` executor write-protects every `.servo.json` under the working
   directory and from the project root down to it, so a sandboxed command cannot
   ordinarily plant a server in a trusted project and have it run unsandboxed after

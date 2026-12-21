@@ -89,6 +89,7 @@ Options:
       --type TYPE            `stdio`, `http` (Streamable HTTP), or `sse` (legacy
                              HTTP+SSE); `http` when --url is given
       --url URL              The server's address
+      --insecure             Allow a plain http URL, for a trusted local server
       --header NAME=VALUE    Send a header with every request
       --header-secret NAME=SECRET
                              Send a header whose value is a stored secret

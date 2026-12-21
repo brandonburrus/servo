@@ -97,6 +97,7 @@ impl Starter for Transports {
                 url,
                 headers,
                 oauth,
+                insecure: _,
             } => {
                 let headers = resolve(name, headers, secrets).await.map_err(permanent)?;
                 remote::start_http(RemoteRequest {
@@ -114,6 +115,7 @@ impl Starter for Transports {
                 url,
                 headers,
                 oauth,
+                insecure: _,
             } => {
                 let headers = resolve(name, headers, secrets).await.map_err(permanent)?;
                 remote::start_sse(RemoteRequest {

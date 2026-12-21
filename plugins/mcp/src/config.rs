@@ -78,6 +78,8 @@ pub enum Transport {
         headers: BTreeMap<String, ValueSource>,
         /// A pre-registered OAuth client, when the server needs one.
         oauth: Option<OAuthConfig>,
+        /// Whether a plain `http://` URL was explicitly accepted.
+        insecure: bool,
     },
     /// The legacy HTTP+SSE transport (protocol 2024-11-05).
     Sse {
@@ -87,6 +89,8 @@ pub enum Transport {
         headers: BTreeMap<String, ValueSource>,
         /// A pre-registered OAuth client, when the server needs one.
         oauth: Option<OAuthConfig>,
+        /// Whether a plain `http://` URL was explicitly accepted.
+        insecure: bool,
     },
 }
 
@@ -158,11 +162,13 @@ impl ServerDef {
                 url,
                 headers,
                 oauth,
+                insecure,
             }
             | Transport::Sse {
                 url,
                 headers,
                 oauth,
+                insecure,
             } => {
                 entry.insert("type".into(), Value::String(self.transport.kind().into()));
                 entry.insert("url".into(), Value::String(url.to_string()));
@@ -171,6 +177,9 @@ impl ServerDef {
                 }
                 if let Some(oauth) = oauth {
                     entry.insert("oauth".into(), oauth_json(oauth));
+                }
+                if *insecure {
+                    entry.insert("insecure".into(), Value::Bool(true));
                 }
             }
         }
@@ -296,7 +305,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
     };
     let accepted: &[&str] = match kind {
         "stdio" => &["type", "command", "args", "env", "description"],
-        _ => &["type", "url", "headers", "oauth", "description"],
+        _ => &["type", "url", "headers", "oauth", "insecure", "description"],
     };
     for key in entry.keys() {
         if !accepted.contains(&key.as_str()) {
@@ -345,7 +354,18 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
             })?,
         },
         kind => {
-            let url = remote_url(&at, entry)?;
+            let insecure = match entry.get("insecure") {
+                None => false,
+                Some(Value::Bool(insecure)) => *insecure,
+                Some(_) => {
+                    return Err(at.error(
+                        "insecure",
+                        "must be true or false",
+                        "write `\"insecure\": true` to allow a plain http URL",
+                    ));
+                }
+            };
+            let url = remote_url(&at, entry, insecure)?;
             let headers = sources(&at, entry, "headers", valid_header_name)?;
             let oauth = entry
                 .get("oauth")
@@ -356,12 +376,14 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
                     url,
                     headers,
                     oauth,
+                    insecure,
                 }
             } else {
                 Transport::Sse {
                     url,
                     headers,
                     oauth,
+                    insecure,
                 }
             }
         }
@@ -378,7 +400,7 @@ fn is_stdio_only(key: &str) -> bool {
 }
 
 fn is_remote_only(key: &str) -> bool {
-    matches!(key, "url" | "headers" | "oauth")
+    matches!(key, "url" | "headers" | "oauth" | "insecure")
 }
 
 fn required_string(
@@ -486,7 +508,7 @@ fn secret_reference(
     Ok(name.clone())
 }
 
-fn remote_url(at: &Where<'_>, entry: &Map<String, Value>) -> Result<Url, McpError> {
+fn remote_url(at: &Where<'_>, entry: &Map<String, Value>, insecure: bool) -> Result<Url, McpError> {
     let text = required_string(at, entry, "url")?;
     let url = Url::parse(&text).map_err(|error| {
         at.error(
@@ -507,6 +529,13 @@ fn remote_url(at: &Where<'_>, entry: &Map<String, Value>) -> Result<Url, McpErro
             "url",
             "must not carry a user name or password",
             "put credentials in `headers` as a secret reference",
+        ));
+    }
+    if url.scheme() == "http" && !insecure {
+        return Err(at.error(
+            "url",
+            "is a plain http URL; its headers and tokens would travel in cleartext",
+            "use an https URL, or opt in with `\"insecure\": true` (and `--insecure`) for a trusted local server",
         ));
     }
     Ok(url)
@@ -765,11 +794,13 @@ mod tests {
             url,
             headers,
             oauth,
+            insecure,
         } = def.transport
         else {
             panic!("an http server");
         };
         assert_eq!(url.as_str(), "https://mcp.example.com/mcp");
+        assert!(!insecure);
         assert_eq!(headers["X-Api-Key"], ValueSource::Secret("key".into()));
         assert_eq!(
             oauth,
@@ -784,12 +815,21 @@ mod tests {
 
     #[test]
     fn an_sse_server_is_a_remote_server_of_its_own_kind() {
-        let def = parse(json!({ "type": "sse", "url": "http://localhost:9000/sse" })).unwrap();
+        let def = parse(json!({
+            "type": "sse",
+            "url": "http://localhost:9000/sse",
+            "insecure": true
+        }))
+        .unwrap();
         assert_eq!(def.transport.kind(), "sse");
         assert_eq!(
             def.transport.url().map(Url::as_str),
             Some("http://localhost:9000/sse")
         );
+        let Transport::Sse { insecure, .. } = def.transport else {
+            panic!("an sse server");
+        };
+        assert!(insecure);
     }
 
     #[test]
@@ -807,6 +847,7 @@ mod tests {
             json!({ "command": "run", "args": ["a"], "env": { "K": "v", "S": { "secret": "s" } }, "description": "d" }),
             json!({ "type": "http", "url": "https://h.example/mcp", "headers": { "A": "b" } }),
             json!({ "type": "sse", "url": "https://h.example/sse", "oauth": { "client_id": "i", "scopes": ["x"], "callback_port": 4000 } }),
+            json!({ "type": "http", "url": "http://127.0.0.1:9000/mcp", "insecure": true }),
         ] {
             let def = parse(entry.clone()).expect("parses");
             assert_eq!(parse(def.to_json()).expect("reparses"), def);
@@ -883,6 +924,57 @@ mod tests {
             let message = problem(parse(json!({ "type": "http", "url": url })));
             assert!(message.contains(expect), "{url}: {message}");
         }
+    }
+
+    #[test]
+    fn plain_http_is_refused_without_an_explicit_opt_in_even_on_loopback() {
+        for url in [
+            "http://example.com/mcp",
+            "http://127.0.0.1:9000/mcp",
+            "http://[::1]:9000/mcp",
+        ] {
+            let error = parse(json!({ "type": "http", "url": url })).expect_err("refused");
+            let message = error.problem();
+            assert!(
+                message.contains("`mcp.servers.github.url`"),
+                "{url}: {message}"
+            );
+            assert!(message.contains("cleartext"), "{url}: {message}");
+            assert!(error.hint().contains("insecure"), "{url}: {}", error.hint());
+        }
+        let def = parse(json!({
+            "type": "http",
+            "url": "http://127.0.0.1:9000/mcp",
+            "insecure": true
+        }))
+        .expect("opted in");
+        assert_eq!(def.to_json()["insecure"], Value::Bool(true));
+    }
+
+    #[test]
+    fn insecure_must_be_a_boolean_remote_only_and_omitted_when_false() {
+        let message = problem(parse(json!({
+            "type": "http",
+            "url": "https://h.example",
+            "insecure": "yes"
+        })));
+        assert!(
+            message.contains("`mcp.servers.github.insecure`"),
+            "{message}"
+        );
+        let message = problem(parse(json!({ "command": "x", "insecure": true })));
+        assert!(
+            message.contains("`mcp.servers.github.insecure`"),
+            "{message}"
+        );
+        assert!(message.contains("only to `http` and `sse`"), "{message}");
+        let def = parse(json!({
+            "type": "http",
+            "url": "https://h.example",
+            "insecure": false
+        }))
+        .expect("parses");
+        assert!(def.to_json().get("insecure").is_none());
     }
 
     #[test]

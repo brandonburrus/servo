@@ -1148,6 +1148,19 @@ fn mcp_add_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     while let Some(arg) = inner.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpAdd)),
+            Long(flag) if flag == "insecure" => {
+                let flag = flag.to_owned();
+                let value = match inner.optional_value() {
+                    Some(value) => value.into_string().map_err(|_| {
+                        Fail::new(
+                            "`--insecure` takes true or false",
+                            "see `servo mcp add --help`",
+                        )
+                    })?,
+                    None => "true".to_owned(),
+                };
+                given.push((flag.to_owned(), value));
+            }
             Long(flag) => {
                 let flag = flag.to_owned();
                 let value = inner.value()?.into_string().map_err(|_| {
@@ -2278,6 +2291,7 @@ Options:
       --type TYPE            `stdio`, `http` (Streamable HTTP), or `sse` (legacy
                              HTTP+SSE); `http` when --url is given
       --url URL              The server's address
+      --insecure             Allow a plain http URL, for a trusted local server
       --header NAME=VALUE    Send a header with every request
       --header-secret NAME=SECRET
                              Send a header whose value is a stored secret
@@ -4418,6 +4432,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn mcp_add_takes_insecure_as_a_boolean_opt_in_without_swallowing_the_next_flag() {
+        let command = parse_args(&[
+            "mcp",
+            "add",
+            "local",
+            "--insecure",
+            "--url",
+            "http://127.0.0.1:9000/mcp",
+        ])
+        .unwrap();
+        assert_eq!(
+            command,
+            Command::Mcp(McpArgs::Add(Box::new(add_request(
+                "local",
+                &[("insecure", "true"), ("url", "http://127.0.0.1:9000/mcp")],
+                &[]
+            ))))
+        );
+    }
+
     /// Everything after `--` belongs to the program, flags and `--help` included.
     #[test]
     fn mcp_add_leaves_what_follows_the_dashes_to_the_program() {
@@ -4556,6 +4591,7 @@ mod tests {
             "--env-secret",
             "--type",
             "--url",
+            "--insecure",
             "--header ",
             "--header-secret",
             "--oauth-client-id",

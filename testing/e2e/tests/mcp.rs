@@ -253,7 +253,7 @@ fn an_add_that_cannot_make_a_valid_entry_is_refused_and_writes_nothing() {
     let too_long = "a".repeat(29);
     let longest = "a".repeat(28);
 
-    let refused: [(&[&str], &str); 6] = [
+    let refused: [(&[&str], &str); 7] = [
         (
             &["add", "Bad_Name", "--", "x"],
             "the mcp server name Bad_Name is not usable",
@@ -277,6 +277,17 @@ fn an_add_that_cannot_make_a_valid_entry_is_refused_and_writes_nothing() {
                 "ftp://example.com/mcp",
             ],
             "mcp.servers.remote.url must be an http or https URL with a host",
+        ),
+        (
+            &[
+                "add",
+                "remote",
+                "--type",
+                "http",
+                "--url",
+                "http://127.0.0.1:9000/mcp",
+            ],
+            "mcp.servers.remote.url is a plain http URL",
         ),
         (
             &["add", "named", "--scope", "bogus", "--", "x"],

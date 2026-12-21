@@ -19,8 +19,9 @@ use crate::connection::Connections;
 use crate::error::McpError;
 
 /// Every flag `add` takes, for the message that refuses one it does not.
-const ADD_FLAGS: &str = "--scope, --description, --type, --url, --env, --env-secret, --header, \
-    --header-secret, --oauth-client-id, --oauth-client-secret, --oauth-scope, --oauth-callback-port";
+const ADD_FLAGS: &str = "--scope, --description, --type, --url, --insecure, --env, --env-secret, \
+    --header, --header-secret, --oauth-client-id, --oauth-client-secret, --oauth-scope, \
+    --oauth-callback-port";
 
 /// The scope a flag names: `user` or `project`.
 pub fn parse_scope(value: &str) -> Result<ConfigScope, McpError> {
@@ -47,6 +48,7 @@ pub struct AddRequest {
     description: Option<String>,
     kind: Option<String>,
     url: Option<String>,
+    insecure: Option<bool>,
     env: Map<String, Value>,
     headers: Map<String, Value>,
     oauth_client_id: Option<String>,
@@ -81,6 +83,19 @@ impl AddRequest {
                 once(&mut self.kind, flag, value.to_owned())
             }
             "url" => once(&mut self.url, flag, value.to_owned()),
+            "insecure" => {
+                let insecure = match value {
+                    "true" => true,
+                    "false" => false,
+                    _ => {
+                        return Err(McpError::usage(
+                            format!("`--insecure {value}` is not true or false"),
+                            "write `--insecure`, or `--insecure=false` to keep it off",
+                        ));
+                    }
+                };
+                once(&mut self.insecure, flag, insecure)
+            }
             "env" => pair(&mut self.env, flag, value, "KEY=VALUE", Value::String),
             "env-secret" => pair(&mut self.env, flag, value, "KEY=SECRET", secret_reference),
             "header" => pair(&mut self.headers, flag, value, "NAME=VALUE", Value::String),
@@ -144,6 +159,9 @@ impl AddRequest {
         }
         if let Some(url) = self.url {
             entry.insert("url".into(), Value::String(url));
+        }
+        if let Some(insecure) = self.insecure {
+            entry.insert("insecure".into(), Value::Bool(insecure));
         }
         if let Some((command, args)) = self.program.split_first() {
             entry.insert("command".into(), Value::String(command.clone()));
@@ -441,8 +459,8 @@ impl SlashCommand for McpSlash {
          tool count, starting any that have not started. `tools <name>` lists one server's \
          tools. `add` and `rm` take the flags `servo mcp add` and `servo mcp rm` do: \
          `--scope user|project`, and for `add` also `--description`, `--env KEY=VALUE`, \
-         `--env-secret KEY=SECRET`, `--type http|sse`, `--url`, `--header NAME=VALUE`, \
-         `--header-secret NAME=SECRET`, and the `--oauth-*` flags. A stdio server's program \
+         `--env-secret KEY=SECRET`, `--type http|sse`, `--url`, `--insecure`, \
+         `--header NAME=VALUE`, `--header-secret NAME=SECRET`, and the `--oauth-*` flags. A stdio server's program \
          follows `--`, as in `/mcp add github --env-secret GITHUB_TOKEN=github-pat -- \
          github-mcp-server stdio`. No flag takes a secret value: store it with `servo secret \
          set` and name it. A change is written to config and applies after `/reload`. \
@@ -471,7 +489,12 @@ struct Words {
 /// `--flag=value` form and may fall anywhere among the bare words; `--` ends them. A
 /// short flag is refused, because no form has one. `form` and `flags` only word that
 /// refusal.
-fn sort_words(words: &[String], form: &str, flags: &str) -> StdResult<Words, McpError> {
+fn sort_words(
+    words: &[String],
+    form: &str,
+    flags: &str,
+    booleans: &[&str],
+) -> StdResult<Words, McpError> {
     let mut sorted = Words {
         names: Vec::new(),
         flags: Vec::new(),
@@ -486,6 +509,7 @@ fn sort_words(words: &[String], form: &str, flags: &str) -> StdResult<Words, Mcp
         if let Some(flag) = word.strip_prefix("--") {
             let (flag, value) = match flag.split_once('=') {
                 Some((flag, value)) => (flag, value.to_owned()),
+                None if booleans.contains(&flag) => (flag, "true".to_owned()),
                 None => {
                     let value = rest.next().ok_or_else(|| {
                         McpError::usage(
@@ -507,7 +531,7 @@ fn sort_words(words: &[String], form: &str, flags: &str) -> StdResult<Words, Mcp
 }
 
 fn parse_add(words: &[String]) -> StdResult<AddRequest, McpError> {
-    let sorted = sort_words(words, "add", ADD_FLAGS)?;
+    let sorted = sort_words(words, "add", ADD_FLAGS, &["insecure"])?;
     let [name] = sorted.names.as_slice() else {
         return Err(McpError::usage(
             "`/mcp add` takes one server name",
@@ -523,7 +547,7 @@ fn parse_add(words: &[String]) -> StdResult<AddRequest, McpError> {
 }
 
 fn parse_remove(words: &[String]) -> StdResult<(String, ConfigScope), McpError> {
-    let sorted = sort_words(words, "rm", "--scope")?;
+    let sorted = sort_words(words, "rm", "--scope", &[])?;
     let [name] = sorted.names.as_slice() else {
         return Err(McpError::usage(
             "`/mcp rm` takes one server name",
@@ -928,11 +952,13 @@ mod tests {
             url,
             headers,
             oauth,
+            insecure,
         } = def.transport
         else {
             panic!("an http server");
         };
         assert_eq!(url.as_str(), "https://mcp.example.com/mcp");
+        assert!(!insecure);
         assert_eq!(
             headers,
             BTreeMap::from([
@@ -963,6 +989,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(sse.transport.kind(), "sse");
+    }
+
+    #[test]
+    fn plain_http_needs_insecure_and_the_bare_flag_does_not_swallow_the_next_flag() {
+        let refused = refused("local", &[("url", "http://127.0.0.1:9000/mcp")], &[]);
+        assert!(
+            refused.problem().contains("cleartext"),
+            "{}",
+            refused.problem()
+        );
+        assert!(refused.hint().contains("insecure"), "{}", refused.hint());
+
+        let words: Vec<String> = ["local", "--insecure", "--url", "http://127.0.0.1:9000/mcp"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let (def, _) = parse_add(&words).expect("parses").build().expect("builds");
+        let Transport::Http { insecure, .. } = def.transport else {
+            panic!("an http server");
+        };
+        assert!(insecure);
     }
 
     #[test]
@@ -2005,6 +2052,7 @@ mod tests {
                 url: "https://example.com/mcp".parse().expect("a URL"),
                 headers: BTreeMap::new(),
                 oauth: None,
+                insecure: false,
             };
         }
         resolved
