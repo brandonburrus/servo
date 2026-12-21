@@ -53,3 +53,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0039 | [The workspace manifests define the published crate set](0039-published-set-from-manifests.md) | Accepted | 2026-12-20 |
 | 0040 | [Project trust is bound to project content, and hosts enforce manifest-declared narrowing](0040-content-bound-trust-and-host-enforced-narrowing.md) | Accepted, amends 0011, 0017, 0028, 0029 | 2026-12-21 |
 | 0041 | [Hooks stage changes on a scratch copy, and gating points fail closed](0041-hook-fault-policy-and-staged-events.md) | Accepted, amends 0003, 0029, 0034 | 2026-12-21 |
+| 0042 | [Triage of the unverified review leads](0042-unverified-review-leads-triage.md) | Accepted | 2026-12-21 |

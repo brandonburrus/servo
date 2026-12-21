@@ -209,7 +209,7 @@ gitignored.
 ## Testing
 
 - Unit tests live next to the code they test.
-- Deterministic-provider unit tests use the in-process fakes in `servo-agent-testkit`, not a real process. The end-to-end drivers live in `servo-agent-e2e`'s library (`src/common/`), shared by its integration tests.
+- Deterministic-provider tests use the in-process fakes in `servo-agent-testkit` (its own test suite). The end-to-end drivers live in `servo-agent-e2e`'s library (`src/common/`), shared by its integration tests.
 - `servo-agent-e2e` spawns the real binary; use it only where process behavior (signals,
   resume, sandboxing) is the thing under test.
 - `insta` snapshots for the event log and rendered prompts. `task snap` reviews.
