@@ -632,6 +632,7 @@ impl SessionStore {
         let mut copied = Vec::with_capacity(kept.len());
         let mut named = false;
         let mut pending_questions: Vec<servo_agent_sdk::QuestionId> = Vec::new();
+        let mut pending_elicitations: Vec<(String, String, String)> = Vec::new();
         for event in kept {
             let mut event = event.clone();
             match &mut event.payload {
@@ -665,6 +666,21 @@ impl SessionStore {
                 EventPayload::QuestionResolved { question_id, .. } => {
                     pending_questions.retain(|open| open != question_id);
                 }
+                EventPayload::McpElicitationRequested {
+                    server,
+                    request_id,
+                    mode,
+                    ..
+                } => {
+                    pending_elicitations.push((server.clone(), request_id.clone(), mode.clone()));
+                }
+                EventPayload::McpElicitationResolved {
+                    server, request_id, ..
+                } => {
+                    pending_elicitations.retain(|(open_server, open_id, _)| {
+                        open_server != server || open_id != request_id
+                    });
+                }
                 _ => {}
             }
             copied.push(event);
@@ -685,6 +701,21 @@ impl SessionStore {
                 EventPayload::QuestionResolved {
                     question_id,
                     outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
+                },
+            ));
+        }
+        for (server, request_id, mode) in pending_elicitations {
+            seq += 1;
+            copied.push(Event::committed(
+                seq,
+                ts.clone(),
+                EventPayload::McpElicitationResolved {
+                    server,
+                    request_id,
+                    mode,
+                    action: "cancel".to_owned(),
+                    source: "cancel".to_owned(),
+                    reason: Some("cancelled".to_owned()),
                 },
             ));
         }
@@ -5138,6 +5169,74 @@ mod tests {
                 question_id,
                 outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
             } if question_id.as_str() == "q_1"
+        ));
+        assert_eq!(last.seq, Some(14), "the fork numbers its own repair next");
+        let source_events = store.committed(&source).expect("the source's log");
+        assert_eq!(source_events.len(), 13, "the source stays as it was");
+    }
+
+    #[test]
+    fn a_fork_cancels_only_the_elicitations_its_source_left_pending() {
+        let (_home, store) = store();
+        let (source, dir) = forkable(&store);
+        let open = EventPayload::McpElicitationRequested {
+            server: "alpha".to_owned(),
+            request_id: "1".to_owned(),
+            mode: "form".to_owned(),
+            message: "Please answer".to_owned(),
+        };
+        let asked = EventPayload::McpElicitationRequested {
+            server: "beta".to_owned(),
+            request_id: "2".to_owned(),
+            mode: "url".to_owned(),
+            message: "Sign in".to_owned(),
+        };
+        let settled = EventPayload::McpElicitationResolved {
+            server: "beta".to_owned(),
+            request_id: "2".to_owned(),
+            mode: "url".to_owned(),
+            action: "accept".to_owned(),
+            source: "user".to_owned(),
+            reason: None,
+        };
+        let extra = [
+            Event::committed(11, "2026-12-18T10:00:11.000Z", open),
+            Event::committed(12, "2026-12-18T10:00:12.000Z", asked),
+            Event::committed(13, "2026-12-18T10:00:13.000Z", settled),
+        ];
+        append(&dir, &jsonl(&extra));
+
+        let forked = store.fork(&source, None).expect("a fork");
+        let events = store.committed(&forked.id).expect("the fork's log");
+        let (last, earlier) = events.split_last().expect("records");
+        assert!(matches!(
+            &earlier.last().expect("a copied record").payload,
+            EventPayload::McpElicitationResolved {
+                server,
+                request_id,
+                action,
+                source,
+                ..
+            } if server == "beta"
+                && request_id == "2"
+                && action == "accept"
+                && source == "user"
+        ));
+        assert!(matches!(
+            &last.payload,
+            EventPayload::McpElicitationResolved {
+                server,
+                request_id,
+                mode,
+                action,
+                source,
+                reason,
+            } if server == "alpha"
+                && request_id == "1"
+                && mode == "form"
+                && action == "cancel"
+                && source == "cancel"
+                && reason.as_deref() == Some("cancelled")
         ));
         assert_eq!(last.seq, Some(14), "the fork numbers its own repair next");
         let source_events = store.committed(&source).expect("the source's log");

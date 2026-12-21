@@ -654,6 +654,35 @@ pub enum EventPayload {
         point: HookPoint,
         message: String,
     },
+    /// One configured hook handler finished its invocation.
+    #[serde(rename = "hook.completed")]
+    HookCompleted {
+        event: HookPoint,
+        handler: String,
+        outcome: String,
+        duration_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    /// An MCP server asked the session to elicit input.
+    #[serde(rename = "mcp.elicitation.requested")]
+    McpElicitationRequested {
+        server: String,
+        request_id: String,
+        mode: String,
+        message: String,
+    },
+    /// An MCP elicitation was resolved.
+    #[serde(rename = "mcp.elicitation.resolved")]
+    McpElicitationResolved {
+        server: String,
+        request_id: String,
+        mode: String,
+        action: String,
+        source: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// A plugin started a child session. Not a transcript event: the child has its
     /// own log, and the parent records only that it exists.
     #[serde(rename = "child.spawned")]

@@ -4,7 +4,7 @@ description: "The plugins compiled into the default Servo binary, their load ord
 order: 70
 ---
 
-Servo ships its core behavior as plugins. The default build links fifteen: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, and `budgeting`. A build can leave out the terminal interface, and another surface can link its own frontend in its place.
+Servo ships its core behavior as plugins. The default build links sixteen: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`, `btw`, `tui`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`, and `hooks`. A build can leave out the terminal interface, and another surface can link its own frontend in its place.
 
 ## Load order
 
@@ -25,6 +25,7 @@ Plugins register in this fixed order, so contributions that do not set an explic
 13. `skills`
 14. `mcp` (linked in every build)
 15. `budgeting`
+16. `hooks`
 
 Test builds can also link the `fixtures` plugin. It is not part of a released binary.
 
@@ -58,9 +59,11 @@ Test builds can also link the `fixtures` plugin. It is not part of a released bi
 
 `budgeting` is optional: setting `budgeting.disabled` to `true` removes the limits and `servo usage`, which reports the plugin off. With no limit set it registers nothing, so it costs a session nothing until you configure a cap.
 
+`hooks` is optional: setting `hooks.disabled` to `true` removes the user-configured handlers from `hooks.handlers`, and no `hook.completed` events are emitted. Rust plugin hooks remain active.
+
 ## Configuration blocks
 
-Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` are shared blocks: the host owns their domain settings, and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `headless`, `secrets`, `context`, `compaction`, and `worktree` reject unknown keys. `checkpoints` takes [`max_history` and `exclude`](/reference/built-in-plugins/checkpoints/#settings) and rejects any other key. `jobs` takes [`max_log_bytes`](/reference/built-in-plugins/jobs/#settings) and rejects any other key. `context_files` takes its own [settings](/reference/built-in-plugins/context-files/#settings), `skills` takes `global_dirs` and `project_dirs`, `mcp` accepts one plugin-owned key, `servers`, and `budgeting` takes `limits` and `predictive_stopping`. See [Configuration](/reference/configuration/) for host-owned keys.
+Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` are shared blocks: the host owns their domain settings, and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `headless`, `secrets`, `context`, `compaction`, and `worktree` reject unknown keys. `checkpoints` takes [`max_history` and `exclude`](/reference/built-in-plugins/checkpoints/#settings) and rejects any other key. `jobs` takes [`max_log_bytes`](/reference/built-in-plugins/jobs/#settings) and rejects any other key. `context_files` takes its own [settings](/reference/built-in-plugins/context-files/#settings), `skills` takes `global_dirs` and `project_dirs`, `mcp` accepts one plugin-owned key, `servers`, `budgeting` takes `limits` and `predictive_stopping`, and `hooks` takes `handlers`. See [Configuration](/reference/configuration/) for host-owned keys.
 
 ```jsonc
 {
@@ -87,6 +90,7 @@ Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` 
 | [Jobs](/reference/built-in-plugins/jobs/) | The `job` command, `/jobs`, job lifecycle hooks, and per-job metadata |
 | [Sandbox](/reference/built-in-plugins/sandbox/) | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection and one-run grants, `/sandbox` |
 | [Secrets](/reference/built-in-plugins/secrets/) | Keychain secret store, provider key resolution, and redaction |
+| [Hooks](/reference/built-in-plugins/hooks/) | User-configured command and HTTP handlers at lifecycle events, their decisions, and MCP elicitation |
 
 ## Related
 

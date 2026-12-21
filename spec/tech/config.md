@@ -331,6 +331,19 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   applies (the plugin declares 30 seconds, and the key overrides it), and
   `checkpoints.disabled: true` removes the hooks and `/undo`. A project layer sets
   the entry only with a trust grant, like any plugin entry.
+- **Hook settings** (`F51`, [ADR-0040](../adr/0040-user-hooks-and-mcp-elicitation.md)) are
+  the `hooks` plugin's entry: `hooks.handlers`, default `[]`, is a list of command or
+  HTTP handlers. Each entry names an `event` (one of the 18 configurable lifecycle
+  events), `type` (`command` or `http`), and its transport fields: `command` (an
+  absolute path run directly with no shell) plus `args`; or `url` (`https`, or
+  loopback `http`) plus optional `headers` values that are literal strings or
+  `{"secret": "<name>"}` resolved through the secret store. An optional `matcher`
+  is a regular expression over the event subject, and `timeout_s` is 1–600 seconds
+  (default 30). Unknown keys and invalid entries are errors naming the file and
+  key for active layers; the host-owned `hooks.hook_timeout_s` caps every handler
+  and is refused in project config. An untrusted project's `hooks` block is skipped
+  whole; active layers append user handlers then project handlers via
+  `PluginConfig::layers()`. Handler ids are `command#<index>` and `http#<index>`.
 - **Disabled secrets plugin:** with `secrets.disabled: true`, or a build without the `secrets` plugin, there is no keychain storage or retrieval, no default or `api_key_secret` provider key resolution (first use of a provider that needs one fails with an error naming the plugin), no `servo secret` operations (the command reports the disabled plugin), no redaction hooks, and no redactor contribution for the host boundary to apply. Telemetry's credential sanitizer remains independent and still applies to traces.
 - **Experimental and planned keys.** `experimental` is an opaque object accepted
   only in user config and ignored by validation; no known key names inside it
@@ -580,7 +593,7 @@ owning roadmap item; they are not accepted early.
   "compaction": { "auto": false, "auto_threshold_percent": 80 }, // shipped (F11): and `hook_timeout_s`, default 120
   "worktree": { "root": "~/.servo/worktrees", "auto": false, "default_prefix": "agents" }, // shipped (F101): root defaults to <SERVO_HOME>/worktrees
   "checkpoints": { "max_history": 50, "exclude": [] }, // shipped (F52): integer 1 to 1000, gitignore patterns; and `hook_timeout_s`, default 30
-  "hooks": { "handlers": [] },
+  "hooks": { "handlers": [] }, // shipped (F51): command and HTTP lifecycle handlers; `hook_timeout_s`, default 600 cap
   "context_files": {
     // Replaces the default list when set; paths are relative to the workspace root.
     "files": ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"],

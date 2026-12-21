@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CreateOpts, Error, FrontendServices, ListFilter, PickItem, Result, SessionHandle,
-    SessionManager, SlashCommand,
+    CreateOpts, Error, FrontendServices, HookOutcome, HookPayload, HookPoint, ListFilter, PickItem,
+    Result, SessionHandle, SessionManager, SlashCommand,
 };
 
 use crate::git::{self, Checkout, Head, Refusal};
@@ -98,6 +98,18 @@ impl WorktreeCommand {
             return Ok(());
         }
         let dir = directory(&**session).await?;
+        let mut payload = HookPayload::new(HookPoint::WorktreeCreate);
+        payload.source = Some("manual".to_owned());
+        payload.name = name.clone();
+        payload.cwd = Some(dir.display().to_string());
+        payload.root = self.root.as_ref().map(|root| root.display().to_string());
+        payload.branch = name
+            .as_ref()
+            .map(|name| format!("{}{name}", git::BRANCH_PREFIX));
+        if let Some(reason) = hook_refusal(session.fire_hook(payload).await) {
+            services.print(&format!("Worktree creation was blocked: {reason}"));
+            return Ok(());
+        }
         let opened = services
             .manager()
             .create(CreateOpts::none().with_cwd(dir).with_worktree(name))
@@ -331,6 +343,15 @@ impl WorktreeCommand {
         let answer = services.ask(&question).await?;
         if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
             services.print("Nothing was removed");
+            return Ok(());
+        }
+        let mut payload = HookPayload::new(HookPoint::WorktreeRemove);
+        payload.path = Some(entry.path.display().to_string());
+        payload.root = self.root.as_ref().map(|root| root.display().to_string());
+        payload.branch = entry.branch.clone();
+        payload.cwd = Some(dir.display().to_string());
+        if let Some(reason) = hook_refusal(session.fire_hook(payload).await) {
+            services.print(&format!("Worktree removal was blocked: {reason}"));
             return Ok(());
         }
         let removed = manager.remove_worktree(&entry.path).await?;
@@ -619,6 +640,19 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
         .map_err(|error| Error::Process(format!("the git task stopped: {error}")))
 }
 
+/// Why a hook did not let an operation continue, if it did not.
+fn hook_refusal(outcome: HookOutcome) -> Option<String> {
+    match outcome {
+        HookOutcome::Continue => None,
+        HookOutcome::Block { reason }
+        | HookOutcome::Deny { reason }
+        | HookOutcome::Stop { reason }
+        | HookOutcome::Allow { reason }
+        | HookOutcome::Ask { reason } => Some(reason),
+        _ => Some("blocked by a hook".to_owned()),
+    }
+}
+
 fn say(services: &dyn FrontendServices, refusal: &Refusal) {
     let problem = capitalised(&refusal.problem);
     match &refusal.hint {
@@ -675,11 +709,14 @@ mod tests {
     use super::*;
     use crate::git::testing::{commit, repository, run};
 
-    /// A session that answers for its id and directory, and is busy when told to be.
+    /// A session that answers for its id and directory, is busy when told to
+    /// be, and answers hook firings with the outcome it was given.
     struct Session {
         id: SessionId,
         cwd: Option<PathBuf>,
         busy: bool,
+        hook: HookOutcome,
+        fired: Arc<Mutex<Vec<HookPayload>>>,
     }
 
     impl Session {
@@ -688,7 +725,23 @@ mod tests {
                 id: SessionId::new(id),
                 cwd: Some(cwd.to_path_buf()),
                 busy: false,
+                hook: HookOutcome::Continue,
+                fired: Arc::new(Mutex::new(Vec::new())),
             })
+        }
+
+        fn hooking(id: &str, cwd: &Path, outcome: HookOutcome) -> Arc<Self> {
+            Arc::new(Self {
+                id: SessionId::new(id),
+                cwd: Some(cwd.to_path_buf()),
+                busy: false,
+                hook: outcome,
+                fired: Arc::new(Mutex::new(Vec::new())),
+            })
+        }
+
+        fn fired(&self) -> Vec<HookPayload> {
+            self.fired.lock().unwrap().clone()
         }
     }
 
@@ -729,6 +782,10 @@ mod tests {
         }
         async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
             Err(Error::Invalid("not here".to_owned()))
+        }
+        async fn fire_hook(&self, payload: HookPayload) -> HookOutcome {
+            self.fired.lock().unwrap().push(payload);
+            self.hook.clone()
         }
     }
 
@@ -1023,6 +1080,102 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn worktree_new_blocked_by_a_hook_creates_nothing_and_prints_the_reason() {
+        let (_temp, repo, root) = tree();
+        let said = Said::new(Manager::new(&root));
+        let session = Session::hooking(
+            "me",
+            &repo,
+            HookOutcome::Block {
+                reason: "no worktrees today".to_owned(),
+            },
+        );
+        worktree(&root)
+            .run("new fix", &said, session.clone())
+            .await
+            .unwrap();
+        assert!(said.manager.created.lock().unwrap().is_empty());
+        assert!(said.switched.lock().unwrap().is_empty());
+        assert!(
+            said.text().contains("no worktrees today"),
+            "{}",
+            said.text()
+        );
+        let fired = session.fired();
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0].point, HookPoint::WorktreeCreate);
+        assert_eq!(fired[0].source.as_deref(), Some("manual"));
+        assert_eq!(fired[0].name.as_deref(), Some("fix"));
+        assert_eq!(fired[0].cwd, Some(repo.display().to_string()));
+        assert_eq!(fired[0].root, Some(root.display().to_string()));
+        assert_eq!(fired[0].branch.as_deref(), Some("servo/fix"));
+    }
+
+    #[tokio::test]
+    async fn worktree_new_fires_the_create_hook_before_creating_and_continues_when_allowed() {
+        let (_temp, repo, root) = tree();
+        let said = Said::new(Manager::new(&root));
+        let session = Session::hooking("me", &repo, HookOutcome::Continue);
+        worktree(&root)
+            .run("new fix", &said, session.clone())
+            .await
+            .unwrap();
+        let fired = session.fired();
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0].point, HookPoint::WorktreeCreate);
+        assert_eq!(fired[0].source.as_deref(), Some("manual"));
+        assert_eq!(fired[0].name.as_deref(), Some("fix"));
+        assert_eq!(fired[0].cwd, Some(repo.display().to_string()));
+        assert_eq!(fired[0].root, Some(root.display().to_string()));
+        assert_eq!(fired[0].branch.as_deref(), Some("servo/fix"));
+        assert_eq!(
+            said.manager.created.lock().unwrap().clone(),
+            vec![
+                CreateOpts::none()
+                    .with_cwd(&repo)
+                    .with_worktree(Some("fix".to_owned()))
+            ]
+        );
+        assert_eq!(*said.switched.lock().unwrap(), vec![SessionId::new("new")]);
+    }
+
+    #[tokio::test]
+    async fn worktree_new_without_a_name_sends_no_name_or_branch_and_blocks_on_a_deny() {
+        let (_temp, repo, root) = tree();
+        let said = Said::new(Manager::new(&root));
+        let session = Session::hooking(
+            "me",
+            &repo,
+            HookOutcome::Deny {
+                reason: "not this either".to_owned(),
+            },
+        );
+        worktree(&root)
+            .run("new", &said, session.clone())
+            .await
+            .unwrap();
+        assert!(said.manager.created.lock().unwrap().is_empty());
+        assert!(said.text().contains("not this either"), "{}", said.text());
+        let fired = session.fired();
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0].name, None);
+        assert_eq!(fired[0].branch, None);
+        assert_eq!(fired[0].source.as_deref(), Some("manual"));
+    }
+
+    #[tokio::test]
+    async fn worktree_new_refuses_a_bad_name_before_firing_a_hook() {
+        let (_temp, repo, root) = tree();
+        let said = Said::new(Manager::new(&root));
+        let session = Session::hooking("me", &repo, HookOutcome::Continue);
+        worktree(&root)
+            .run("new Bad/Name", &said, session.clone())
+            .await
+            .unwrap();
+        assert!(session.fired().is_empty());
+    }
+
+    #[tokio::test]
     async fn worktree_ls_lists_every_checkout_with_its_holder_and_counts() {
         let (_temp, repo, root) = tree();
         let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
@@ -1098,6 +1251,152 @@ mod tests {
             said.text()
         );
         run(&repo, &["rev-parse", "--verify", "servo/fix"]);
+    }
+
+    #[tokio::test]
+    async fn worktree_remove_blocked_by_a_hook_keeps_the_worktree_and_branch_and_prints_the_reason()
+    {
+        let (_temp, repo, root) = tree();
+        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+        let said = Said::new(Manager::new(&root)).answering("yes");
+        let session = Session::hooking(
+            "me",
+            &repo,
+            HookOutcome::Block {
+                reason: "still need that tree".to_owned(),
+            },
+        );
+        worktree(&root)
+            .run("rm fix", &said, session.clone())
+            .await
+            .unwrap();
+        assert!(said.asked.lock().unwrap().len() == 1, "confirmed first");
+        assert!(said.manager.removed.lock().unwrap().is_empty());
+        assert!(created.path.exists());
+        run(&repo, &["rev-parse", "--verify", "servo/fix"]);
+        assert!(
+            said.text().contains("still need that tree"),
+            "{}",
+            said.text()
+        );
+        let fired = session.fired();
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0].point, HookPoint::WorktreeRemove);
+        assert_eq!(fired[0].path, Some(created.path.display().to_string()));
+        assert_eq!(fired[0].root, Some(root.display().to_string()));
+        assert_eq!(fired[0].branch.as_deref(), Some("servo/fix"));
+        assert_eq!(fired[0].cwd, Some(repo.display().to_string()));
+    }
+
+    #[tokio::test]
+    async fn worktree_remove_fires_the_remove_hook_after_confirmation_and_removes_when_allowed() {
+        let (_temp, repo, root) = tree();
+        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+        let said = Said::new(Manager::new(&root)).answering("yes");
+        let session = Session::hooking("me", &repo, HookOutcome::Continue);
+        worktree(&root)
+            .run("rm fix", &said, session.clone())
+            .await
+            .unwrap();
+        assert!(said.asked.lock().unwrap().len() == 1, "confirmed first");
+        let fired = session.fired();
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0].point, HookPoint::WorktreeRemove);
+        assert_eq!(fired[0].path, Some(created.path.display().to_string()));
+        assert_eq!(fired[0].root, Some(root.display().to_string()));
+        assert_eq!(fired[0].branch.as_deref(), Some("servo/fix"));
+        assert_eq!(fired[0].cwd, Some(repo.display().to_string()));
+        assert_eq!(
+            *said.manager.removed.lock().unwrap(),
+            vec![created.path.clone()]
+        );
+        assert!(!created.path.exists());
+    }
+
+    #[tokio::test]
+    async fn worktree_remove_sends_no_branch_for_a_detached_worktree() {
+        let (_temp, repo, root) = tree();
+        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+        run(&created.path, &["switch", "--quiet", "--detach"]);
+        let said = Said::new(Manager::new(&root)).answering("yes");
+        let session = Session::hooking("me", &repo, HookOutcome::Continue);
+        worktree(&root)
+            .run("rm fix", &said, session.clone())
+            .await
+            .unwrap();
+        let fired = session.fired();
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0].point, HookPoint::WorktreeRemove);
+        assert_eq!(fired[0].branch, None);
+        assert!(!created.path.exists());
+    }
+
+    #[tokio::test]
+    async fn worktree_remove_safety_refusals_and_declines_never_fire_a_hook() {
+        {
+            let (_temp, repo, root) = tree();
+            let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+            fs::write(created.path.join("scratch"), "x").unwrap();
+            let said = Said::new(Manager::new(&root));
+            let session = Session::hooking("me", &repo, HookOutcome::Continue);
+            worktree(&root)
+                .run("rm fix", &said, session.clone())
+                .await
+                .unwrap();
+            assert!(session.fired().is_empty(), "dirty");
+            assert!(said.asked.lock().unwrap().is_empty());
+        }
+        {
+            let (_temp, repo, root) = tree();
+            let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+            let said = Said::new(Manager::new(&root).holding("other", &created.path, 9));
+            let session = Session::hooking("me", &repo, HookOutcome::Continue);
+            worktree(&root)
+                .run("rm fix", &said, session.clone())
+                .await
+                .unwrap();
+            assert!(session.fired().is_empty(), "held");
+            assert!(created.path.exists());
+        }
+        {
+            let (_temp, repo, root) = tree();
+            let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+            let said = Said::new(Manager::new(&root));
+            let session = Session::hooking("me", &created.path, HookOutcome::Continue);
+            worktree(&root)
+                .run("rm fix", &said, session.clone())
+                .await
+                .unwrap();
+            assert!(session.fired().is_empty(), "current directory");
+            assert!(created.path.exists());
+        }
+        {
+            let (_temp, repo, root) = tree();
+            let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+            run(&created.path, &["switch", "--quiet", "--detach"]);
+            commit(&created.path, "a.txt", "a\n", "lost without a branch");
+            let said = Said::new(Manager::new(&root));
+            let session = Session::hooking("me", &repo, HookOutcome::Continue);
+            worktree(&root)
+                .run("rm fix", &said, session.clone())
+                .await
+                .unwrap();
+            assert!(session.fired().is_empty(), "unreachable commits");
+            assert!(said.asked.lock().unwrap().is_empty());
+        }
+        {
+            let (_temp, repo, root) = tree();
+            let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+            let said = Said::new(Manager::new(&root)).answering("no");
+            let session = Session::hooking("me", &repo, HookOutcome::Continue);
+            worktree(&root)
+                .run("rm fix", &said, session.clone())
+                .await
+                .unwrap();
+            assert!(session.fired().is_empty(), "declined");
+            assert!(created.path.exists());
+            assert_eq!(said.asked.lock().unwrap().len(), 1);
+        }
     }
 
     #[tokio::test]
@@ -1352,6 +1651,8 @@ mod tests {
             id: SessionId::new("me"),
             cwd: Some(repo.clone()),
             busy: true,
+            hook: HookOutcome::Continue,
+            fired: Arc::new(Mutex::new(Vec::new())),
         });
         BranchCommand.run("feature", &said, busy).await.unwrap();
         assert!(said.text().contains("A turn is running"), "{}", said.text());
@@ -1399,6 +1700,8 @@ mod tests {
             id: SessionId::new("me"),
             cwd: None,
             busy: false,
+            hook: HookOutcome::Continue,
+            fired: Arc::new(Mutex::new(Vec::new())),
         };
         assert_eq!(
             directory(&session).await.unwrap(),

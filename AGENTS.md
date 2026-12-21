@@ -38,7 +38,7 @@ refactor, and needs an ADR in `spec/adr/`.
   `scripts/okf/LICENSE`), which stay unmodified. Plugins may depend only on the
   SDK (`task deps:rule` enforces this).
 - **Names are prefixed `servo-agent`.** `servo` is Mozilla's on crates.io, so the
-  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The sixteen
+  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The seventeen
   crates named in `spec/adr/0013-publish-the-secrets-plugin.md`,
   `spec/adr/0016-publish-the-sandbox-plugin.md`,
   `spec/adr/0020-publish-the-context-and-compaction-plugins.md`,
@@ -49,7 +49,8 @@ refactor, and needs an ADR in `spec/adr/`.
   `spec/adr/0029-publish-the-budgeting-plugin.md`,
   `spec/adr/0032-btw-plugin-and-ephemeral-forks.md`, and
   `spec/adr/0034-checkpoints-plugin.md`, and
-  `spec/adr/0038-publish-the-jobs-plugin.md` set `publish = true`;
+  `spec/adr/0038-publish-the-jobs-plugin.md`, and
+  `spec/adr/0040-user-hooks-and-mcp-elicitation.md` set `publish = true`;
   everything else, including the test-only crates, stays `publish = false`.
 - **Releases use the `release` skill.** Cut every release with `/release`
   (`.claude/skills/release/SKILL.md`); never publish crates, push a release tag,
@@ -81,6 +82,7 @@ refactor, and needs an ADR in `spec/adr/`.
 | `plugins/worktree/` | `servo-agent-plugin-worktree` | Git checkout detection, worktree creation and removal, `/worktree`, `/branch` |
 | `plugins/checkpoints/` | `servo-agent-plugin-checkpoints` | Snapshots the session's checkout into a session-owned shadow repository after each tool call; `/undo` |
 | `plugins/jobs/` | `servo-agent-plugin-jobs` | Background jobs: the `job` command, `/jobs`, and job lifecycle bookkeeping |
+| `plugins/hooks/` | `servo-agent-plugin-hooks` | User-configured command and HTTP hooks at lifecycle points |
 | `plugins/mcp/` | `servo-agent-plugin-mcp` | MCP client: `mcp-<server>` commands and the `/mcp` slash command |
 | `plugins/sandbox/` | `servo-agent-plugin-sandbox` | Host-process sandbox executors (macOS containment) |
 | `plugins/secrets/` | `servo-agent-plugin-secrets` | Keychain secret store and secret-redaction hooks |

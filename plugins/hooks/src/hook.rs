@@ -1,0 +1,495 @@
+//! One configured handler as a plugin hook.
+
+use std::collections::BTreeMap;
+use std::process::Stdio;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use serde_json::{Map, Value, json};
+use servo_agent_sdk::{
+    Error, Hook, HookEvent, HookOutcome, HookPayload, HookPoint, Result, SecretsHandle, SessionCtx,
+};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::process::Command;
+
+use crate::config::{HandlerEntry, HeaderSource, Transport};
+
+const OUTPUT_CAP: usize = 1024 * 1024;
+const REASON_CAP: usize = 1024;
+
+/// The only environment a command handler inherits: where the process lives
+/// and how to find tools. Provider keys, proxies, session variables, and
+/// anything else ambient stay out.
+pub(crate) fn forwarded_env(
+    vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    vars.into_iter()
+        .filter(|(name, _)| {
+            name.to_str()
+                .is_some_and(|name| FORWARDED_ENV.contains(&name))
+        })
+        .collect()
+}
+
+const FORWARDED_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "USER",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "SYSTEMROOT",
+    "PATHEXT",
+];
+
+pub(crate) struct ConfiguredHandler {
+    index: usize,
+    entry: HandlerEntry,
+    secrets: SecretsHandle,
+}
+
+impl ConfiguredHandler {
+    pub(crate) fn new(index: usize, entry: HandlerEntry, secrets: SecretsHandle) -> Self {
+        Self {
+            index,
+            entry,
+            secrets,
+        }
+    }
+
+    fn handler_id(&self) -> String {
+        let kind = match self.entry.transport {
+            Transport::Command { .. } => "command",
+            Transport::Http { .. } => "http",
+        };
+        format!("{kind}#{}", self.index)
+    }
+
+    async fn invoke(&self, payload: &HookPayload, ctx: &SessionCtx) -> Result<Invocation> {
+        let body = wire_payload(payload, ctx);
+        match &self.entry.transport {
+            Transport::Command { command, args } => {
+                let mut command = Command::new(command);
+                command
+                    .args(args)
+                    .env_clear()
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .kill_on_drop(true);
+                command.envs(forwarded_env(std::env::vars_os()));
+                let mut child = command
+                    .spawn()
+                    .map_err(|error| Error::Invalid(format!("spawn failed: {error}")))?;
+                let bytes = serde_json::to_vec(&body)
+                    .map_err(|error| Error::Invalid(format!("payload failed: {error}")))?;
+                let stdin = child.stdin.take();
+                let stdout = child.stdout.take();
+                let stderr = child.stderr.take();
+                let written =
+                    async {
+                        let Some(mut stdin) = stdin else {
+                            return Ok(());
+                        };
+                        stdin.write_all(&bytes).await.map_err(|error| {
+                            Error::Invalid(format!("stdin write failed: {error}"))
+                        })?;
+                        stdin.shutdown().await.map_err(|error| {
+                            Error::Invalid(format!("stdin close failed: {error}"))
+                        })?;
+                        drop(stdin);
+                        Ok(())
+                    };
+                let (written, stdout, stderr, status) = tokio::join!(
+                    written,
+                    read_capped(stdout),
+                    read_capped(stderr),
+                    child.wait()
+                );
+                written?;
+                let stdout = stdout?;
+                let stderr = stderr?;
+                let status =
+                    status.map_err(|error| Error::Invalid(format!("process failed: {error}")))?;
+                let code = status.code();
+                if code == Some(0) {
+                    return Ok(Invocation::Response(stdout));
+                }
+                if code == Some(2) && block_capable(payload.point) {
+                    let stderr = String::from_utf8_lossy(&stderr);
+                    return Ok(Invocation::ExitBlock(bounded_reason(&stderr, ctx)));
+                }
+                Err(Error::Invalid(format!(
+                    "handler exited with status {}",
+                    code.map_or_else(|| "signal".to_owned(), |code| code.to_string())
+                )))
+            }
+            Transport::Http { url, headers } => {
+                let client = reqwest::Client::builder()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .no_proxy()
+                    .build()
+                    .map_err(|error| Error::Invalid(format!("http client failed: {error}")))?;
+                let resolved = resolve_headers(headers, &self.secrets).await?;
+                let mut request = client.post(url.clone());
+                for (name, value) in resolved {
+                    request = request.header(name, value);
+                }
+                let bytes = serde_json::to_vec(&body)
+                    .map_err(|error| Error::Invalid(format!("payload failed: {error}")))?;
+                let response = request
+                    .header(reqwest::header::CONTENT_TYPE, "application/json")
+                    .body(bytes)
+                    .send()
+                    .await
+                    .map_err(|error| Error::Invalid(format!("http request failed: {error}")))?;
+                let status = response.status();
+                if !status.is_success() {
+                    return Err(Error::Invalid(format!("handler returned {status}")));
+                }
+                let mut response = response;
+                let mut bytes = Vec::new();
+                while let Some(chunk) = response
+                    .chunk()
+                    .await
+                    .map_err(|error| Error::Invalid(format!("http body failed: {error}")))?
+                {
+                    if bytes.len().saturating_add(chunk.len()) > OUTPUT_CAP {
+                        return Err(Error::Invalid("handler response exceeded 1 MiB".to_owned()));
+                    }
+                    bytes.extend_from_slice(&chunk);
+                }
+                Ok(Invocation::Response(bytes))
+            }
+        }
+    }
+}
+
+enum Invocation {
+    Response(Vec<u8>),
+    ExitBlock(String),
+}
+
+/// Read a child pipe without keeping more than [`OUTPUT_CAP`] bytes, draining
+/// the rest so an oversized handler cannot block on a full pipe.
+async fn read_capped<R>(reader: Option<R>) -> Result<Vec<u8>>
+where
+    R: AsyncRead + Unpin,
+{
+    let Some(mut reader) = reader else {
+        return Ok(Vec::new());
+    };
+    let mut kept = Vec::new();
+    let mut overflow = false;
+    let mut chunk = [0u8; 8192];
+    loop {
+        let read = reader
+            .read(&mut chunk)
+            .await
+            .map_err(|error| Error::Invalid(format!("handler pipe failed: {error}")))?;
+        if read == 0 {
+            break;
+        }
+        if !overflow {
+            if kept.len().saturating_add(read) > OUTPUT_CAP {
+                overflow = true;
+            } else {
+                kept.extend_from_slice(&chunk[..read]);
+            }
+        }
+    }
+    if overflow {
+        return Err(Error::Invalid("handler output exceeded 1 MiB".to_owned()));
+    }
+    Ok(kept)
+}
+
+#[async_trait]
+impl Hook for ConfiguredHandler {
+    fn point(&self) -> HookPoint {
+        self.entry.event
+    }
+
+    fn priority(&self) -> i32 {
+        i32::MAX
+    }
+
+    fn timeout(&self) -> Option<Duration> {
+        Some(self.entry.timeout)
+    }
+
+    fn configured_handler(&self) -> bool {
+        true
+    }
+
+    fn handler_id(&self) -> Option<String> {
+        Some(self.handler_id())
+    }
+
+    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
+        match event {
+            HookEvent::Observed { payload } => self.call_payload(payload, ctx).await,
+            HookEvent::UserMessage { input } => {
+                let mut payload = HookPayload::new(HookPoint::UserMessage);
+                payload.prompt = Some(ctx.redact(input));
+                self.call_payload(&payload, ctx).await
+            }
+            _ => Ok(HookOutcome::Continue),
+        }
+    }
+
+    async fn call_payload(&self, payload: &HookPayload, ctx: &SessionCtx) -> Result<HookOutcome> {
+        if let Some(matcher) = &self.entry.matcher
+            && !matcher.is_match(&ctx.redact(&payload.subject()))
+        {
+            return Ok(HookOutcome::Continue);
+        }
+        match self.invoke(payload, ctx).await {
+            Ok(Invocation::ExitBlock(reason)) => Ok(verdict_block(payload.point, reason)),
+            Ok(Invocation::Response(bytes)) => {
+                Ok(parse_response(&bytes, payload.point, ctx)?.unwrap_or(HookOutcome::Continue))
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+fn verdict_block(point: HookPoint, reason: String) -> HookOutcome {
+    if block_capable(point) {
+        HookOutcome::Block { reason }
+    } else {
+        HookOutcome::Continue
+    }
+}
+
+fn block_capable(point: HookPoint) -> bool {
+    matches!(
+        point,
+        HookPoint::UserMessage
+            | HookPoint::ToolBefore
+            | HookPoint::PreCompaction
+            | HookPoint::PermissionRequest
+            | HookPoint::WorktreeCreate
+            | HookPoint::WorktreeRemove
+            | HookPoint::PreModelSwitch
+            | HookPoint::McpElicitation
+    )
+}
+
+fn parse_response(bytes: &[u8], point: HookPoint, ctx: &SessionCtx) -> Result<Option<HookOutcome>> {
+    let text = String::from_utf8_lossy(bytes);
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return Ok(None);
+    };
+    let Some(map) = value.as_object() else {
+        return Ok(None);
+    };
+    if !block_capable(point) {
+        return Ok(None);
+    }
+    let recognized = map.contains_key("decision")
+        || map.contains_key("continue")
+        || map.contains_key("hookSpecificOutput")
+        || map.contains_key("reason")
+        || map.contains_key("stopReason");
+    if !recognized {
+        return Ok(None);
+    }
+    let reason = map
+        .get("reason")
+        .map(|value| expect_string(value, "reason"))
+        .transpose()?
+        .map(|reason| ctx.redact(reason));
+    if let Some(keep_going) = map.get("continue") {
+        if !keep_going.is_boolean() {
+            return Err(Error::Invalid("`continue` must be a boolean".to_owned()));
+        }
+        if keep_going.as_bool() == Some(false) {
+            if !block_capable(point) {
+                return Err(Error::Invalid(
+                    "`continue: false` is only accepted on block-capable events".to_owned(),
+                ));
+            }
+            let stop_reason = map
+                .get("stopReason")
+                .map(|value| expect_string(value, "stopReason"))
+                .transpose()?
+                .map(|reason| ctx.redact(reason));
+            return Ok(Some(verdict_block(
+                point,
+                stop_reason
+                    .or(reason)
+                    .unwrap_or_else(|| "blocked by hook".to_owned()),
+            )));
+        }
+    }
+    if let Some(decision) = map.get("decision") {
+        let decision = expect_string(decision, "decision")?;
+        if decision != "block" {
+            return Err(Error::Invalid(format!(
+                "unknown decision `{decision}`; expected `block`"
+            )));
+        }
+        if !block_capable(point) {
+            return Err(Error::Invalid(
+                "`decision: block` is only accepted on block-capable events".to_owned(),
+            ));
+        }
+        return Ok(Some(verdict_block(
+            point,
+            reason.unwrap_or_else(|| "blocked by hook".to_owned()),
+        )));
+    }
+    if let Some(specific) = map.get("hookSpecificOutput") {
+        let Some(specific) = specific.as_object() else {
+            return Err(Error::Invalid(
+                "`hookSpecificOutput` must be an object".to_owned(),
+            ));
+        };
+        let permission_reason = specific
+            .get("permissionDecisionReason")
+            .map(|value| expect_string(value, "permissionDecisionReason"))
+            .transpose()?
+            .map(|reason| ctx.redact(reason))
+            .or(reason);
+        if let Some(permission) = specific.get("permissionDecision") {
+            let permission = expect_string(permission, "permissionDecision")?;
+            if !matches!(permission, "allow" | "deny" | "ask" | "defer") {
+                return Err(Error::Invalid(format!(
+                    "unknown permissionDecision `{permission}`"
+                )));
+            }
+            if point == HookPoint::PermissionRequest {
+                return Ok(Some(match permission {
+                    "allow" => HookOutcome::Allow {
+                        reason: permission_reason.unwrap_or_else(|| "allowed by hook".to_owned()),
+                    },
+                    "deny" => HookOutcome::Deny {
+                        reason: permission_reason.unwrap_or_else(|| "denied by hook".to_owned()),
+                    },
+                    _ => HookOutcome::Ask {
+                        reason: permission_reason.unwrap_or_else(|| "ask".to_owned()),
+                    },
+                }));
+            }
+            if point == HookPoint::ToolBefore && permission == "deny" {
+                return Ok(Some(HookOutcome::Deny {
+                    reason: permission_reason.unwrap_or_else(|| "denied by hook".to_owned()),
+                }));
+            }
+            if point == HookPoint::McpElicitation && permission == "deny" {
+                return Ok(Some(HookOutcome::Deny {
+                    reason: permission_reason.unwrap_or_else(|| "declined by hook".to_owned()),
+                }));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn expect_string<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
+    value
+        .as_str()
+        .ok_or_else(|| Error::Invalid(format!("`{field}` must be a string")))
+}
+
+async fn resolve_headers(
+    headers: &BTreeMap<String, HeaderSource>,
+    secrets: &SecretsHandle,
+) -> Result<Vec<(String, String)>> {
+    let mut resolved = Vec::with_capacity(headers.len());
+    for (name, source) in headers {
+        let value = match source {
+            HeaderSource::Literal(value) => value.clone(),
+            HeaderSource::Secret(logical) => {
+                let store = secrets.store().ok_or_else(|| {
+                    Error::Invalid(format!("secret `{logical}` needs a secret store"))
+                })?;
+                let lookup = logical.clone();
+                let found = tokio::task::spawn_blocking(move || store.get(&lookup))
+                    .await
+                    .map_err(|error| Error::Invalid(error.to_string()))?
+                    .map_err(|error| Error::Invalid(error.to_string()))?;
+                found
+                    .ok_or_else(|| Error::Invalid(format!("secret `{logical}` not found")))?
+                    .expose_secret()
+                    .to_owned()
+            }
+        };
+        resolved.push((name.clone(), value));
+    }
+    Ok(resolved)
+}
+
+fn wire_payload(payload: &HookPayload, ctx: &SessionCtx) -> Value {
+    let mut map = match serde_json::to_value(payload) {
+        Ok(Value::Object(map)) => map,
+        _ => Map::new(),
+    };
+    map.insert("hook_event_name".into(), json!(payload.point.as_str()));
+    map.insert("session_id".into(), json!(ctx.session_id().to_string()));
+    if !map.contains_key("cwd") {
+        map.insert("cwd".into(), json!(ctx.cwd().to_string_lossy()));
+    }
+    if payload.point == HookPoint::UserMessage && !map.contains_key("source") {
+        map.insert("source".into(), json!("user"));
+    }
+    if payload.point == HookPoint::SessionStart && !map.contains_key("source") {
+        map.insert("source".into(), json!("startup"));
+    }
+    if payload.point == HookPoint::WorktreeCreate && !map.contains_key("source") {
+        map.insert(
+            "source".into(),
+            json!(if payload.name.is_some() {
+                "manual"
+            } else {
+                "auto"
+            }),
+        );
+    }
+    for field in ["prompt", "reason", "message", "url"] {
+        if let Some(text) = map.get(field).and_then(Value::as_str) {
+            map.insert(field.into(), json!(ctx.redact(text)));
+        }
+    }
+    for field in ["detail", "tool_input", "tool_output", "requested_schema"] {
+        if let Some(value) = map.get(field).cloned() {
+            map.insert(field.into(), json!(redact_value(&value, ctx)));
+        }
+    }
+    Value::Object(map)
+}
+
+fn redact_value(value: &Value, ctx: &SessionCtx) -> Value {
+    match value {
+        Value::String(text) => Value::String(ctx.redact(text)),
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|item| redact_value(item, ctx)).collect())
+        }
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| (key.clone(), redact_value(value, ctx)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn bounded_reason(stderr: &str, ctx: &SessionCtx) -> String {
+    let redacted = ctx.redact(stderr.trim());
+    if redacted.len() <= REASON_CAP {
+        return redacted;
+    }
+    let mut end = REASON_CAP;
+    while !redacted.is_char_boundary(end) {
+        end -= 1;
+    }
+    redacted[..end].to_owned()
+}

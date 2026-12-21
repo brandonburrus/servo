@@ -712,6 +712,8 @@ fn permissions_markdown(report: ApprovalReport, approvals: &[ApprovalRecord]) ->
             Some((ApprovalDecision::Deny, _)) | None => continue,
             Some((_, ApprovalBy::User)) => "you",
             Some((_, ApprovalBy::Policy)) => "policy",
+            Some((_, ApprovalBy::Hook)) => "hook",
+            _ => "unknown",
         };
         granted += 1;
         let extent = match (&record.resolution, &record.detail.grant) {
@@ -3254,6 +3256,31 @@ mod tests {
             "{said}"
         );
         assert_eq!(said.matches("Granted by").count(), 2, "{said}");
+    }
+
+    #[test]
+    fn permissions_name_a_hook_as_the_granter() {
+        let report = ApprovalReport {
+            asks: true,
+            headless: ApprovalPolicy::Never,
+        };
+
+        let said = permissions_markdown(
+            report,
+            &[record(
+                ApprovalDecision::AllowOnce,
+                ApprovalBy::Hook,
+                Some(Capabilities {
+                    write: vec!["/opt/out".to_owned()],
+                    network: None,
+                }),
+            )],
+        );
+
+        assert!(
+            said.contains("| Granted by hook, one run | write `/opt/out` |"),
+            "{said}"
+        );
     }
 
     #[test]

@@ -1,0 +1,27 @@
+[package]
+name = "servo-agent-plugin-hooks"
+description = "User-configured command and HTTP hooks at session lifecycle points"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = true
+license = "FSL-1.1-MIT"
+
+[dependencies]
+async-trait.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+servo-agent-sdk.workspace = true
+tokio = { workspace = true, features = ["process", "io-util", "time"] }
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "net", "io-util"] }
+
+[lints]
+workspace = true

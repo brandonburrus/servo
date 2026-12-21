@@ -16,8 +16,8 @@ use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::{
     ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy, EndReason,
-    Error, HookEvent, IdentityContextPolicy, NetworkPolicy, PromptAdornment, Provider, Reaped,
-    RegisteredCommand, RegisteredHook, ReloadReport, Result, SandboxPosture, SlashCommand,
+    Error, HookEvent, HookPayload, IdentityContextPolicy, NetworkPolicy, PromptAdornment, Provider,
+    Reaped, RegisteredCommand, RegisteredHook, ReloadReport, Result, SandboxPosture, SlashCommand,
     StatusContribution,
 };
 use servo_agent_sdk::{
@@ -28,6 +28,7 @@ use servo_agent_sdk::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod elicit;
 mod escalation;
 mod owner;
 mod person_shell;
@@ -130,6 +131,18 @@ pub struct ModelChoice {
 
 /// The provider and model a remembered reasoning effort belongs to.
 type ModelKey = (String, String);
+
+/// A resolved model switch that has passed validation and is ready to commit.
+struct PreparedModelSwitch {
+    provider: Arc<dyn Provider>,
+    choice: ModelChoice,
+    reasoning: ReasoningProfile,
+    redaction: Vec<String>,
+    target: ModelKey,
+    retained: Option<ReasoningEffort>,
+    effort_changed: bool,
+    withdrawn: bool,
+}
 
 /// A provider resolved for a model spec, with the model choice and its reasoning
 /// capability.
@@ -618,6 +631,10 @@ pub struct Session {
     announced: bool,
     /// Whether `session.end` has been asked.
     ended: bool,
+    /// What announces this session: startup, resume, or reload.
+    announce_source: &'static str,
+    /// Why the running turn was cancelled: 0 turn, 1 session end.
+    cancel_source: Arc<std::sync::atomic::AtomicU8>,
     /// The selector a child session inherits, when a surface installed one.
     selector: Option<ModelSelector>,
     /// The reasoning selector a surface installed, so a change is visible through
@@ -764,6 +781,8 @@ impl Session {
             identity,
             announced: false,
             ended: false,
+            announce_source: "startup",
+            cancel_source: Arc::new(std::sync::atomic::AtomicU8::new(0)),
             selector: None,
             reasoning_selector: None,
             reasoning_by_model,
@@ -784,6 +803,7 @@ impl Session {
             steering: Steering::default(),
             aside: AsideSeed::default(),
         };
+        session.install_elicitation();
         session.publish_aside();
         session
     }
@@ -985,6 +1005,8 @@ impl Session {
             identity,
             announced: false,
             ended: false,
+            announce_source: "resume",
+            cancel_source: Arc::new(std::sync::atomic::AtomicU8::new(0)),
             selector: None,
             reasoning_selector: None,
             reasoning_by_model,
@@ -1020,8 +1042,20 @@ impl Session {
                 }
             }
         }
+        session.install_elicitation();
         session.publish_aside();
         session
+    }
+
+    /// Install the reentrant MCP elicitation service on this session's hooks.
+    fn install_elicitation(&self) {
+        let service = Arc::new(elicit::ElicitationService::new(
+            Arc::clone(&self.approvals),
+            self.emitter.clone(),
+            self.ids.clone(),
+            self.hooks.session_state(),
+        ));
+        self.hooks.set_elicitation(service);
     }
 
     /// The id of the session, which is also the name of its store directory.
@@ -1107,16 +1141,117 @@ impl Session {
     ///
     /// A session that has not started yet records nothing: picking a model before
     /// saying anything is not a reason to bring a session into being, and the
-    /// `session.created` the first message commits names the model it chose.
-    pub fn set_model(&mut self, spec: &str) -> Result<ModelChoice> {
+    /// `session.created` the first message commits names the model it chose. Model
+    /// switch hooks run only for a started session, since their completion records
+    /// belong to its log.
+    pub async fn set_model(&mut self, spec: &str) -> Result<ModelChoice> {
+        let Some(prepared) = self.prepare_model_switch(spec)? else {
+            return Ok(self.model_choice());
+        };
+        let started = self.identity.written();
+        let from = serde_json::json!({
+            "provider": self.settings.provider,
+            "model": self.settings.model,
+        });
+        let to = serde_json::json!({
+            "provider": prepared.choice.provider,
+            "model": prepared.choice.model,
+        });
+        let reasoning_changed = prepared.effort_changed || prepared.withdrawn;
+        let mut payload = HookPayload::new(HookPoint::PreModelSwitch);
+        payload.from = Some(from.clone());
+        payload.to = Some(to.clone());
+        payload.reasoning_changed = Some(reasoning_changed);
+        let verdict = if started {
+            self.hooks
+                .run(HookEvent::Observed { payload: &payload }, None)
+                .await
+        } else {
+            Verdict::Continue
+        };
+        if let Verdict::Block { plugin, reason } = verdict {
+            let message = if reason.is_empty() {
+                format!("model switch blocked by {plugin}")
+            } else {
+                format!("model switch blocked by {plugin}: {reason}")
+            };
+            return Err(Error::Invalid(message));
+        }
+        let PreparedModelSwitch {
+            provider,
+            choice,
+            reasoning,
+            redaction,
+            target,
+            retained,
+            effort_changed,
+            withdrawn,
+        } = prepared;
+        self.redaction.add_seeds(redaction);
+        // The check and the seal are one critical section with a commit of the
+        // record: a commit landing between them would write the old model and
+        // nothing would say the session switched, so this waits for it and then
+        // writes the switch, or seals into a record the commit has not taken yet.
+        {
+            let identity = self.identity.clone();
+            let _settling = identity.settling();
+            if self.identity.written() {
+                self.emitter.commit(EventPayload::ModelChanged {
+                    provider: choice.provider.clone(),
+                    model: choice.model.clone(),
+                    api: choice.api.clone(),
+                });
+                if effort_changed || withdrawn {
+                    self.emitter.commit(EventPayload::ReasoningChanged {
+                        reasoning_effort: retained.clone(),
+                    });
+                }
+                if let Some(error) = self.emitter.failure() {
+                    return Err(store_error(error));
+                }
+            }
+            if withdrawn {
+                self.reasoning_by_model.remove(&target);
+            }
+            self.settings.model = choice.model.clone();
+            self.settings.provider = choice.provider.clone();
+            self.settings.api = choice.api.clone();
+            self.settings.reasoning = reasoning;
+            if effort_changed {
+                self.settings.reasoning_effort = retained;
+            }
+            self.provider = provider;
+            // A switch before the first turn is part of what this session is, so the
+            // record waiting to be written says the model it was switched to.
+            self.identity.seal(self.identity_records());
+        }
+        if let Some(selector) = &self.selector {
+            selector.set(self.model_selector());
+        }
+        self.sync_reasoning();
+        self.publish_aside();
+        let mut payload = HookPayload::new(HookPoint::PostModelSwitch);
+        payload.from = Some(from);
+        payload.to = Some(to);
+        payload.reasoning_changed = Some(reasoning_changed);
+        if started {
+            let _ = self
+                .hooks
+                .run(HookEvent::Observed { payload: &payload }, None)
+                .await;
+        }
+        Ok(choice)
+    }
+
+    /// Resolve, validate, and detect a no-op switch without changing the session.
+    fn prepare_model_switch(&self, spec: &str) -> Result<Option<PreparedModelSwitch>> {
         let providers = self.settings.providers.as_ref().ok_or_else(|| {
             Error::Other("this session cannot change model: it was started without one".to_owned())
         })?;
         let (provider, choice, reasoning, redaction) = providers.resolve_with_redaction(spec)?;
         if choice == self.model_choice() {
-            return Ok(choice);
+            return Ok(None);
         }
-        self.redaction.add_seeds(redaction);
         let target = (choice.provider.clone(), choice.model.clone());
         let remembered = self.reasoning_by_model.get(&target).cloned();
         let retained = remembered
@@ -1129,47 +1264,16 @@ impl Session {
         }
         let effort_changed = self.settings.reasoning_effort != retained;
         let withdrawn = remembered.is_some() && retained.is_none();
-        // The check and the seal are one critical section with a commit of the
-        // record: a commit landing between them would write the old model and
-        // nothing would say the session switched, so this waits for it and then
-        // writes the switch, or seals into a record the commit has not taken yet.
-        let identity = self.identity.clone();
-        let _settling = identity.settling();
-        if self.identity.written() {
-            self.emitter.commit(EventPayload::ModelChanged {
-                provider: choice.provider.clone(),
-                model: choice.model.clone(),
-                api: choice.api.clone(),
-            });
-            if effort_changed || withdrawn {
-                self.emitter.commit(EventPayload::ReasoningChanged {
-                    reasoning_effort: retained.clone(),
-                });
-            }
-            if let Some(error) = self.emitter.failure() {
-                return Err(store_error(error));
-            }
-        }
-        if withdrawn {
-            self.reasoning_by_model.remove(&target);
-        }
-        self.settings.model = choice.model.clone();
-        self.settings.provider = choice.provider.clone();
-        self.settings.api = choice.api.clone();
-        self.settings.reasoning = reasoning;
-        if effort_changed {
-            self.settings.reasoning_effort = retained;
-        }
-        self.provider = provider;
-        // A switch before the first turn is part of what this session is, so the
-        // record waiting to be written says the model it was switched to.
-        self.identity.seal(self.identity_records());
-        if let Some(selector) = &self.selector {
-            selector.set(self.model_selector());
-        }
-        self.sync_reasoning();
-        self.publish_aside();
-        Ok(choice)
+        Ok(Some(PreparedModelSwitch {
+            provider,
+            choice,
+            reasoning,
+            redaction,
+            target,
+            retained,
+            effort_changed,
+            withdrawn,
+        }))
     }
 
     /// The reasoning effort the next turn will ask for, and the levels the
@@ -1271,6 +1375,12 @@ impl Session {
     /// hook can start a child or edit the context as a command can.
     pub fn set_session_handle(&mut self, handle: Arc<dyn servo_agent_sdk::SessionHandle>) {
         self.hooks.set_session_handle(handle);
+    }
+
+    /// The reentrant hook runner this session's chain exposes to its command handle.
+    #[must_use]
+    pub fn hook_runner(&self) -> Arc<dyn servo_agent_sdk::HookRunner> {
+        self.hooks.runner()
     }
 
     /// Hand the session the cell a command's handle reads its context from.
@@ -1829,18 +1939,35 @@ impl Session {
         // Last, with the new wiring all in place. A session that has not started
         // owes nobody an end, and announces whatever it holds when it does.
         if self.announced && !self.ended {
-            removed
-                .run(
-                    HookEvent::SessionEnd {
-                        session: &before,
-                        reason: EndReason::Completed,
-                    },
-                    None,
-                )
-                .await;
+            let mut ending = HookEvent::SessionEnd {
+                session: &before,
+                reason: EndReason::Completed,
+            };
+            removed.run_inner_only(&mut ending, None).await;
+            for source in self.prompt.sources() {
+                let mut payload = self.hook_payload(HookPoint::InstructionsLoaded);
+                payload.trigger = Some("reload".to_owned());
+                payload.path = Some(source.path.clone());
+                payload.contribution = Some(source.contribution.clone());
+                payload.kind = Some(source.kind.clone());
+                payload.bytes = Some(source.bytes);
+                payload.truncated = Some(source.truncated);
+                self.hooks
+                    .run_payload(
+                        HookEvent::Observed { payload: &payload },
+                        payload.clone(),
+                        None,
+                    )
+                    .await;
+            }
             let info = self.info();
-            added
-                .run(HookEvent::SessionStart { session: &info }, None)
+            let mut starting = HookEvent::SessionStart { session: &info };
+            added.run_inner_only(&mut starting, None).await;
+            let mut payload = self.hook_payload(HookPoint::SessionStart);
+            payload.source = Some("reload".to_owned());
+            let mut observed = HookEvent::Observed { payload: &payload };
+            self.hooks
+                .run_configured_only(&mut observed, &payload, None)
                 .await;
         }
         Ok(report)
@@ -1968,7 +2095,7 @@ impl Session {
         // so an input that arrives while they run is steered rather than queued.
         // The task that drives the session closes it when the turn is over.
         self.steering.open(turn_id.clone());
-        self.announce_start().await;
+        self.announce_start_cancelled(Some(cancel)).await;
         let outcome = self
             .run_turn(turn_id, input, attachments, origin, cancel)
             .await;
@@ -2026,6 +2153,75 @@ impl Session {
         self.identity = identity.clone();
     }
 
+    /// The shared cell that names why the running turn was cancelled.
+    pub(crate) fn cancel_source(&self) -> Arc<std::sync::atomic::AtomicU8> {
+        Arc::clone(&self.cancel_source)
+    }
+
+    fn interrupt_source(&self) -> &'static str {
+        if self
+            .cancel_source
+            .load(std::sync::atomic::Ordering::Relaxed)
+            == 2
+        {
+            "session_end"
+        } else {
+            "turn"
+        }
+    }
+
+    async fn interrupted(&mut self, turn_id: &TurnId) {
+        let mut payload = self.hook_payload(HookPoint::Interrupt);
+        payload.turn_id = Some(turn_id.to_string());
+        payload.source = Some(self.interrupt_source().to_owned());
+        self.observe(payload, None).await;
+        self.turn_finished(turn_id, TurnReason::Interrupted, None)
+            .await;
+    }
+
+    /// Build a configured-handler payload carrying the common fields.
+    fn hook_payload(&self, point: HookPoint) -> HookPayload {
+        let mut payload = HookPayload::new(point);
+        payload.session_id = Some(self.settings.session_id.to_string());
+        payload.cwd = Some(self.settings.cwd.clone());
+        payload
+    }
+
+    /// Run one event with an explicitly built payload so configured handlers see it.
+    async fn observe(&self, payload: HookPayload, cancel: Option<&CancellationToken>) -> Verdict {
+        self.hooks
+            .run_payload(
+                HookEvent::Observed { payload: &payload },
+                payload.clone(),
+                cancel,
+            )
+            .await
+    }
+
+    /// Run the user-message point, with configured handlers seeing edits the
+    /// internal hooks made to the input.
+    async fn user_message_hooks(
+        &self,
+        input: &mut String,
+        source: &str,
+        cancel: &CancellationToken,
+    ) -> Verdict {
+        let verdict = {
+            let mut event = HookEvent::UserMessage { input };
+            self.hooks.run_inner_only(&mut event, Some(cancel)).await
+        };
+        if !matches!(verdict, Verdict::Continue) {
+            return verdict;
+        }
+        let mut payload = self.hook_payload(HookPoint::UserMessage);
+        payload.prompt = Some(input.clone());
+        payload.source = Some(source.to_owned());
+        let mut event = HookEvent::Observed { payload: &payload };
+        self.hooks
+            .run_configured_only(&mut event, &payload, Some(cancel))
+            .await
+    }
+
     /// Ask the `session.start` hooks, once, before the first turn.
     ///
     /// The constructors are synchronous and a hook is not, so a session announces
@@ -2033,12 +2229,47 @@ impl Session {
     /// opened and never used never announces itself, and so has nothing to tear
     /// down: the pair stays honest at both ends.
     async fn announce_start(&mut self) {
+        self.announce_start_cancelled(None).await;
+    }
+
+    async fn announce_start_cancelled(&mut self, cancel: Option<&CancellationToken>) {
         if std::mem::replace(&mut self.announced, true) {
             return;
         }
+        let report = self.approvals.report();
+        if !report.asks {
+            let mut payload = self.hook_payload(HookPoint::Headless);
+            payload.approval_policy = Some(report.headless.as_str().to_owned());
+            payload.depth = Some(self.settings.depth);
+            self.hooks
+                .run_payload(
+                    HookEvent::Observed { payload: &payload },
+                    payload.clone(),
+                    cancel,
+                )
+                .await;
+        }
+        for source in self.prompt.sources() {
+            let mut payload = self.hook_payload(HookPoint::InstructionsLoaded);
+            payload.trigger = Some(self.announce_source.to_owned());
+            payload.path = Some(source.path.clone());
+            payload.contribution = Some(source.contribution.clone());
+            payload.kind = Some(source.kind.clone());
+            payload.bytes = Some(source.bytes);
+            payload.truncated = Some(source.truncated);
+            self.hooks
+                .run_payload(
+                    HookEvent::Observed { payload: &payload },
+                    payload.clone(),
+                    cancel,
+                )
+                .await;
+        }
         let info = self.info();
+        let mut payload = self.hook_payload(HookPoint::SessionStart);
+        payload.source = Some(self.announce_source.to_owned());
         self.hooks
-            .run(HookEvent::SessionStart { session: &info }, None)
+            .run_payload(HookEvent::SessionStart { session: &info }, payload, cancel)
             .await;
     }
 
@@ -2084,6 +2315,8 @@ impl Session {
         if std::mem::replace(&mut self.ended, true) {
             return Ok(());
         }
+        // Requests waiting on the owner cannot outlive the session.
+        self.approvals.cancel_all_questions();
         // A plugin's session-end hook learns that this is a real close rather
         // than the removal of its hooks during a reload.
         self.hooks.set_ending(true);
@@ -2092,12 +2325,15 @@ impl Session {
         // while the writer is still here to record its `command.finished`.
         let stopped = self.stop_commands().await;
         let info = self.info();
+        let mut payload = self.hook_payload(HookPoint::SessionEnd);
+        payload.reason = Some(reason.as_str().to_owned());
         self.hooks
-            .run(
+            .run_payload(
                 HookEvent::SessionEnd {
                     session: &info,
                     reason,
                 },
+                payload,
                 None,
             )
             .await;
@@ -2189,7 +2425,7 @@ impl Session {
     /// Closed before the record is made: a sink that records the ending and then
     /// unwinds must not leave the turn open, or the unwind that follows would end
     /// a finished turn a second time and say it was an error.
-    fn turn_finished(
+    async fn turn_finished(
         &mut self,
         turn_id: &TurnId,
         reason: TurnReason,
@@ -2199,11 +2435,25 @@ impl Session {
         self.emitter.commit(EventPayload::TurnFinished {
             turn_id: turn_id.clone(),
             reason,
-            stopped_by,
+            stopped_by: stopped_by.clone(),
         });
         // What a surface asks of an idle session is read from here, so it has to
         // include the turn that just ended.
         self.sync_context();
+        let mut payload = self.hook_payload(HookPoint::TurnEnd);
+        payload.turn_id = Some(turn_id.to_string());
+        payload.reason = Some(
+            match reason {
+                TurnReason::Completed => "completed",
+                TurnReason::Interrupted => "interrupted",
+                TurnReason::Error => "error",
+                TurnReason::Stopped => "stopped",
+            }
+            .to_owned(),
+        );
+        payload.stopped_by =
+            stopped_by.and_then(|stopped_by| serde_json::to_value(stopped_by).ok());
+        self.observe(payload, None).await;
     }
 
     /// Finish the turn a panic left open, so the log says how it ended.
@@ -2214,7 +2464,7 @@ impl Session {
     /// next resume as `interrupted` — a person stopping the session and a plugin
     /// panicking would look the same — and its unanswered calls would be repaired
     /// then instead of now, by a process that has to guess what the panic meant.
-    pub(crate) fn abandon_turn(&mut self) {
+    pub(crate) async fn abandon_turn(&mut self) {
         // Before the results are synthesized, because they say the call produced
         // nothing: until its group is stopped that is a claim the workspace can
         // contradict.
@@ -2241,22 +2491,23 @@ impl Session {
         // panicked produce nothing the log can vouch for, which is what the
         // synthesized result says.
         self.answer_unrun_calls(&calls, just_announcing);
-        self.turn_finished(&turn_id, TurnReason::Error, None);
+        self.turn_finished(&turn_id, TurnReason::Error, None).await;
     }
 
     /// The record of a turn a plugin ended before the model was asked: it started,
     /// and who ended it is on the turn.
-    fn stop_turn(&mut self, turn_id: &TurnId, verdict: &Verdict) -> Turn {
+    async fn stop_turn(&mut self, turn_id: &TurnId, verdict: &Verdict) -> Turn {
         self.turn_started(turn_id);
-        self.finish_stopped(turn_id, verdict)
+        self.finish_stopped(turn_id, verdict).await
     }
 
     /// Close a turn a plugin ended, naming the plugin on the record and on the turn
     /// the caller is handed: a surface that never reads the log still learns who
     /// stopped it.
-    fn finish_stopped(&mut self, turn_id: &TurnId, verdict: &Verdict) -> Turn {
+    async fn finish_stopped(&mut self, turn_id: &TurnId, verdict: &Verdict) -> Turn {
         let stopped_by = stopped_by(verdict);
-        self.turn_finished(turn_id, TurnReason::Stopped, stopped_by.clone());
+        self.turn_finished(turn_id, TurnReason::Stopped, stopped_by.clone())
+            .await;
         Turn {
             reason: TurnReason::Stopped,
             stopped_by,
@@ -2467,10 +2718,7 @@ impl Session {
             let mut text = self.steering.pop()?;
             if self.hooks.has(HookPoint::UserMessage) {
                 let typed = text.clone();
-                let verdict = self
-                    .hooks
-                    .run(HookEvent::UserMessage { input: &mut text }, Some(cancel))
-                    .await;
+                let verdict = self.user_message_hooks(&mut text, "steered", cancel).await;
                 // A cancel that landed while the hooks ran leaves the chain
                 // answering `Continue` for hooks that never finished, so the input
                 // cannot be committed as though they had: it goes back as typed,
@@ -2480,7 +2728,7 @@ impl Session {
                     self.steering.restore(typed);
                     return None;
                 }
-                if verdict.is_stop() {
+                if verdict.is_stop() || matches!(verdict, Verdict::Block { .. }) {
                     return Some(verdict);
                 }
             }
@@ -2516,7 +2764,7 @@ impl Session {
                 )
                 .await;
             if verdict.is_stop() {
-                return Ok(self.stop_turn(&turn_id, &verdict));
+                return Ok(self.stop_turn(&turn_id, &verdict).await);
             }
         }
 
@@ -2532,7 +2780,8 @@ impl Session {
                 biased;
                 () = cancel.cancelled() => {
                     self.turn_started(&turn_id);
-                    self.turn_finished(&turn_id, TurnReason::Interrupted, None);
+                    self.turn_finished(&turn_id, TurnReason::Interrupted, None)
+                        .await;
                     return Ok(Turn {
                         reason: TurnReason::Interrupted,
                         stopped_by: None,
@@ -2546,12 +2795,9 @@ impl Session {
             TurnOrigin::User => {
                 let mut text = input.to_owned();
                 if self.hooks.has(HookPoint::UserMessage) {
-                    let verdict = self
-                        .hooks
-                        .run(HookEvent::UserMessage { input: &mut text }, Some(cancel))
-                        .await;
-                    if verdict.is_stop() {
-                        return Ok(self.stop_turn(&turn_id, &verdict));
+                    let verdict = self.user_message_hooks(&mut text, "user", cancel).await;
+                    if verdict.is_stop() || matches!(verdict, Verdict::Block { .. }) {
+                        return Ok(self.stop_turn(&turn_id, &verdict).await);
                     }
                 }
                 // A session with no message from a person yet starts its title
@@ -2575,7 +2821,8 @@ impl Session {
 
         self.turn_started(&turn_id);
         let Some(preparation) = preparation else {
-            self.turn_finished(&turn_id, TurnReason::Interrupted, None);
+            self.turn_finished(&turn_id, TurnReason::Interrupted, None)
+                .await;
             return Ok(Turn {
                 reason: TurnReason::Interrupted,
                 stopped_by: None,
@@ -2595,7 +2842,7 @@ impl Session {
             // before it. Steered input lands here and nowhere in between, so a
             // reply's calls are never split by words the model has not seen.
             if let Some(verdict) = self.deliver_steering(cancel).await {
-                return Ok(self.finish_stopped(&turn_id, &verdict));
+                return Ok(self.finish_stopped(&turn_id, &verdict).await);
             }
 
             let reply = match self.round(&turn_id, cancel, preparation.take()).await {
@@ -2612,7 +2859,7 @@ impl Session {
                     // A call that arrived in full but never ran still needs a
                     // result, or the next request would be an invalid conversation.
                     self.answer_unrun_calls(&calls, false);
-                    self.turn_finished(&turn_id, TurnReason::Interrupted, None);
+                    self.interrupted(&turn_id).await;
                     return Ok(Turn {
                         reason: TurnReason::Interrupted,
                         stopped_by: None,
@@ -2640,14 +2887,14 @@ impl Session {
                         self.record_response(text_only, true, &turn_id, cancel)
                             .await?;
                     }
-                    self.turn_finished(&turn_id, TurnReason::Error, None);
+                    self.turn_finished(&turn_id, TurnReason::Error, None).await;
                     return Err(redacted);
                 }
                 Round::Stopped(verdict) => {
                     // The input is already in the log, so the turn ends with a
                     // reason rather than vanishing: a plugin that caps requests says
                     // so on the turn whose request it refused.
-                    return Ok(self.finish_stopped(&turn_id, &verdict));
+                    return Ok(self.finish_stopped(&turn_id, &verdict).await);
                 }
             };
 
@@ -2665,7 +2912,7 @@ impl Session {
             // and finishing it as completed would lose the interrupt.
             if cancel.is_cancelled() {
                 self.answer_unrun_calls(&calls, false);
-                self.turn_finished(&turn_id, TurnReason::Interrupted, None);
+                self.interrupted(&turn_id).await;
                 return Ok(Turn {
                     reason: TurnReason::Interrupted,
                     stopped_by: None,
@@ -2689,7 +2936,8 @@ impl Session {
                     // inside the turn they were steered into.
                     continue;
                 }
-                self.turn_finished(&turn_id, TurnReason::Completed, None);
+                self.turn_finished(&turn_id, TurnReason::Completed, None)
+                    .await;
                 return Ok(Turn {
                     reason: TurnReason::Completed,
                     stopped_by: None,
@@ -2704,7 +2952,7 @@ impl Session {
             }
             if cancel.is_cancelled() {
                 self.answer_unrun_calls(&calls, false);
-                self.turn_finished(&turn_id, TurnReason::Interrupted, None);
+                self.interrupted(&turn_id).await;
                 return Ok(Turn {
                     reason: TurnReason::Interrupted,
                     stopped_by: None,
@@ -3082,7 +3330,7 @@ impl Session {
         let blob = match self.parsed_reply_blob_for(&reply, &finish) {
             Ok(blob) => blob,
             Err(error) => {
-                self.turn_finished(turn_id, TurnReason::Error, None);
+                self.turn_finished(turn_id, TurnReason::Error, None).await;
                 return Err(error);
             }
         };
@@ -3255,12 +3503,27 @@ impl Session {
             args,
             call_id: call_id.clone(),
         };
-        if self.hooks.has(HookPoint::ToolBefore)
-            && let Verdict::Deny { plugin, reason } = self
-                .hooks
-                .run(HookEvent::ToolBefore { call: &mut call }, Some(cancel))
-                .await
-        {
+        let tool_before = if self.hooks.has(HookPoint::ToolBefore) {
+            let verdict = {
+                let mut event = HookEvent::ToolBefore { call: &mut call };
+                self.hooks.run_inner_only(&mut event, Some(cancel)).await
+            };
+            if matches!(verdict, Verdict::Continue) {
+                let mut payload = self.hook_payload(HookPoint::ToolBefore);
+                payload.call_id = Some(call.call_id.to_string());
+                payload.tool_name = Some("bash".to_owned());
+                payload.tool_input = serde_json::to_value(&call.args).ok();
+                let mut event = HookEvent::Observed { payload: &payload };
+                self.hooks
+                    .run_configured_only(&mut event, &payload, Some(cancel))
+                    .await
+            } else {
+                verdict
+            }
+        } else {
+            Verdict::Continue
+        };
+        if let Verdict::Deny { plugin, reason } | Verdict::Block { plugin, reason } = tool_before {
             let mut plugin = plugin;
             let mut reason = reason;
             if let Some(pass) = self.redaction.pass() {
@@ -3406,6 +3669,29 @@ impl Session {
     ) -> (EventPayload, String) {
         let mut output = self.after_hooks(call_id, &outcome, cancel).await;
         self.keep_output(&mut output, note);
+        if self.hooks.has(HookPoint::ToolAfter) {
+            let mut payload = self.hook_payload(HookPoint::ToolAfter);
+            payload.call_id = Some(call_id.to_string());
+            payload.tool_name = Some("bash".to_owned());
+            payload.tool_output = Some(serde_json::json!({
+                "text": output.text,
+                "binary": output.binary,
+                "output_bytes": output.output_bytes,
+                "output_lines": output.output_lines,
+            }));
+            payload.exit_code = output.exit_code;
+            payload.signal = output.signal;
+            payload.timed_out = Some(output.timed_out);
+            payload.truncated = Some(output.truncated);
+            payload.output_path = output
+                .output_path
+                .as_ref()
+                .map(|path| path.display().to_string());
+            let mut event = HookEvent::Observed { payload: &payload };
+            self.hooks
+                .run_configured_only(&mut event, &payload, Some(cancel))
+                .await;
+        }
         let content = tool_result_text(
             output.exit_code,
             output.signal,
@@ -3464,14 +3750,10 @@ impl Session {
     ) -> BashOutput {
         let mut output = hook_output(call_id, outcome);
         if self.hooks.has(HookPoint::ToolAfter) {
-            self.hooks
-                .run(
-                    HookEvent::ToolAfter {
-                        output: &mut output,
-                    },
-                    Some(cancel),
-                )
-                .await;
+            let mut event = HookEvent::ToolAfter {
+                output: &mut output,
+            };
+            self.hooks.run_inner_only(&mut event, Some(cancel)).await;
         }
         output
     }
@@ -4292,7 +4574,11 @@ fn stopped_by(verdict: &Verdict) -> Option<StoppedBy> {
             plugin: plugin.clone(),
             reason: reason.clone(),
         }),
-        Verdict::Continue | Verdict::Deny { .. } => None,
+        Verdict::Continue
+        | Verdict::Deny { .. }
+        | Verdict::Allow { .. }
+        | Verdict::Ask { .. }
+        | Verdict::Block { .. } => None,
     }
 }
 
@@ -4766,6 +5052,7 @@ mod tests {
 
         let choice = session
             .set_model("beta/other")
+            .await
             .expect("the switch resolves");
 
         assert_eq!(choice.model, "other");
@@ -4806,6 +5093,7 @@ mod tests {
 
         session
             .set_model("beta/other")
+            .await
             .expect("the switch resolves");
         assert!(
             keeps.events().is_empty(),
@@ -5099,6 +5387,7 @@ mod tests {
 
         session
             .set_model("gamma/multi")
+            .await
             .expect("the switch resolves");
         let after_gamma = committed(&keeps);
         assert_eq!(
@@ -5129,6 +5418,7 @@ mod tests {
 
         session
             .set_model("alpha/keep")
+            .await
             .expect("the switch back resolves");
         let after_return = committed(&keeps);
         assert_eq!(
@@ -5151,6 +5441,7 @@ mod tests {
 
         session
             .set_model("gamma/multi")
+            .await
             .expect("the second switch resolves");
         assert_eq!(
             session.reasoning_info().effort.as_deref(),
@@ -5161,9 +5452,11 @@ mod tests {
         session.set_reasoning(None).expect("clearing is allowed");
         session
             .set_model("alpha/keep")
+            .await
             .expect("the switch back resolves");
         session
             .set_model("gamma/multi")
+            .await
             .expect("the switch away resolves");
         assert_eq!(
             session.reasoning_info().effort.as_deref(),
@@ -5287,10 +5580,14 @@ mod tests {
         first
             .set_reasoning(Some("high"))
             .expect("high is supported");
-        first.set_model("gamma/multi").expect("the switch resolves");
+        first
+            .set_model("gamma/multi")
+            .await
+            .expect("the switch resolves");
         first.set_reasoning(Some("low")).expect("low is supported");
         first
             .set_model("alpha/keep")
+            .await
             .expect("the switch back resolves");
         let events = committed(&keeps);
         drop(first);
@@ -5324,6 +5621,7 @@ mod tests {
         );
         resumed
             .set_model("gamma/multi")
+            .await
             .expect("the switch resolves");
         assert_eq!(
             resumed.reasoning_info().effort.as_deref(),
@@ -5523,6 +5821,7 @@ mod tests {
 
         session
             .set_model("gamma/multi")
+            .await
             .expect("the switch resolves");
         events.extend(committed(&keeps));
 
@@ -5553,6 +5852,7 @@ mod tests {
                 .expect("high is supported");
             session
                 .set_model("gamma/multi")
+                .await
                 .expect("the switch resolves");
             if chosen_on_gamma.is_some() {
                 session
@@ -5595,6 +5895,7 @@ mod tests {
 
         let error = session
             .set_model("delta/refusing")
+            .await
             .expect_err("the provider cannot carry the target's default");
 
         assert!(error.to_string().contains("cannot carry"), "{error}");
@@ -5904,8 +6205,8 @@ mod tests {
     /// either lands in the record the commit has not read yet, or follows it as
     /// `model.changed`. A switch that slipped between the two would leave a log
     /// on the old model with nothing saying the session switched.
-    #[test]
-    fn a_switch_made_while_the_record_is_written_lands_after_it() {
+    #[tokio::test]
+    async fn a_switch_made_while_the_record_is_written_lands_after_it() {
         let cwd = std::env::temp_dir();
         let (log, entered, release) = HeldFirst::new();
         let mut set = settings(&cwd);
@@ -5933,6 +6234,7 @@ mod tests {
 
         let choice = session
             .set_model("beta/other")
+            .await
             .expect("the switch resolves");
         assert_eq!(choice.model, "other");
         releasing.join().expect("the releaser finished");
@@ -6100,7 +6402,10 @@ mod tests {
             .send("first", &CancellationToken::new())
             .await
             .expect("the first turn runs");
-        session.set_model("beta/two").expect("the switch resolves");
+        session
+            .set_model("beta/two")
+            .await
+            .expect("the switch resolves");
         session
             .send("second", &CancellationToken::new())
             .await
@@ -6170,7 +6475,10 @@ mod tests {
             Emitter::new(Arc::new(keeps.clone())),
         );
         session.set_redaction(test_redaction());
-        session.set_model("beta/two").expect("the switch resolves");
+        session
+            .set_model("beta/two")
+            .await
+            .expect("the switch resolves");
         session
             .send("ask", &CancellationToken::new())
             .await
@@ -6299,8 +6607,8 @@ mod tests {
 
     /// Asking for the model already in use is not a change, so it costs no event
     /// and no new provider.
-    #[test]
-    fn switching_to_the_model_in_use_commits_nothing() {
+    #[tokio::test]
+    async fn switching_to_the_model_in_use_commits_nothing() {
         let cwd = std::env::temp_dir();
         let keeps = Keeps::default();
         let mut set = settings(&cwd);
@@ -6323,15 +6631,279 @@ mod tests {
 
         session
             .set_model("test/test")
+            .await
             .expect("the model is the one in use");
 
         assert_eq!(keeps.events().len(), before);
     }
 
+    /// A pre-switch hook vetoes the switch before anything changes, and the
+    /// post-switch hook never sees a switch that did not happen.
+    #[tokio::test]
+    async fn pre_model_switch_hook_blocks_before_commit_and_skips_post() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let post_fired = Arc::new(Mutex::new(false));
+        let seen_post = Arc::clone(&post_fired);
+        let mut set = settings(cwd.path());
+        set.providers = Some(Arc::new(AnyModel {
+            refuse: "nobody/none",
+        }));
+        set.reasoning_effort = Some("high".parse().expect("a level"));
+        set.hooks = vec![
+            pointed(
+                "gate",
+                servo_agent_sdk::HookPoint::PreModelSwitch,
+                |_: &mut servo_agent_sdk::HookEvent<'_>| {
+                    Ok(servo_agent_sdk::HookOutcome::Block {
+                        reason: "beta is not available".to_owned(),
+                    })
+                },
+            ),
+            pointed(
+                "observer",
+                servo_agent_sdk::HookPoint::PostModelSwitch,
+                move |_: &mut servo_agent_sdk::HookEvent<'_>| {
+                    *seen_post.lock().unwrap() = true;
+                    Ok(servo_agent_sdk::HookOutcome::Continue)
+                },
+            ),
+        ];
+        let mut session = session_with_settings(cwd.path(), &keeps, set, Arc::new(UnusedProvider));
+        session.ensure_created();
+
+        let error = session
+            .set_model("beta/other")
+            .await
+            .expect_err("the gate refuses the switch");
+
+        assert!(
+            error.to_string().contains("beta is not available"),
+            "{error}"
+        );
+        assert_eq!(session.model_selector(), "test/test");
+        assert_eq!(
+            session.settings.reasoning_effort,
+            Some("high".parse().expect("a level"))
+        );
+        assert!(!*post_fired.lock().unwrap());
+        let events = serde_json::to_string(&keeps.events()).expect("the events serialize");
+        assert!(!events.contains("model.changed"), "{events}");
+    }
+
+    /// The switch hooks see the old and new models, whether reasoning moved, and
+    /// `post_model_switch` runs only after the switch is committed.
+    #[tokio::test]
+    async fn model_switch_hooks_see_the_switch_and_post_runs_after_commit() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let seen: Arc<
+            Mutex<
+                Vec<(
+                    servo_agent_sdk::HookPoint,
+                    servo_agent_sdk::HookPayload,
+                    usize,
+                )>,
+            >,
+        > = Arc::new(Mutex::new(Vec::new()));
+        let record = |point: servo_agent_sdk::HookPoint,
+                      seen: Arc<
+            Mutex<
+                Vec<(
+                    servo_agent_sdk::HookPoint,
+                    servo_agent_sdk::HookPayload,
+                    usize,
+                )>,
+            >,
+        >,
+                      keeps: Keeps| {
+            move |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                let servo_agent_sdk::HookEvent::Observed { payload } = event else {
+                    panic!("asked at an observed point");
+                };
+                let committed = keeps
+                    .events()
+                    .iter()
+                    .filter(|event| {
+                        matches!(
+                            event.payload,
+                            servo_agent_sdk::EventPayload::ModelChanged { .. }
+                        )
+                    })
+                    .count();
+                seen.lock()
+                    .unwrap()
+                    .push((point, (*payload).clone(), committed));
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            }
+        };
+        let mut set = settings(cwd.path());
+        set.providers = Some(Arc::new(AnyModel {
+            refuse: "nobody/none",
+        }));
+        set.reasoning_effort = Some("high".parse().expect("a level"));
+        set.hooks = vec![
+            pointed(
+                "pre",
+                servo_agent_sdk::HookPoint::PreModelSwitch,
+                record(
+                    servo_agent_sdk::HookPoint::PreModelSwitch,
+                    Arc::clone(&seen),
+                    keeps.clone(),
+                ),
+            ),
+            pointed(
+                "post",
+                servo_agent_sdk::HookPoint::PostModelSwitch,
+                record(
+                    servo_agent_sdk::HookPoint::PostModelSwitch,
+                    Arc::clone(&seen),
+                    keeps.clone(),
+                ),
+            ),
+        ];
+        let mut session = session_with_settings(cwd.path(), &keeps, set, Arc::new(UnusedProvider));
+        let cancel = CancellationToken::new();
+        let _ = session.send("hello", &cancel).await;
+
+        session
+            .set_model("beta/other")
+            .await
+            .expect("the switch resolves");
+
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 2, "the pre and post hooks both ran");
+        let (pre_point, pre, committed_before) = &seen[0];
+        assert_eq!(*pre_point, servo_agent_sdk::HookPoint::PreModelSwitch);
+        assert_eq!(*committed_before, 0, "pre runs before the commit");
+        assert_eq!(
+            pre.from
+                .as_ref()
+                .and_then(|value| value["provider"].as_str()),
+            Some("test")
+        );
+        assert_eq!(
+            pre.from.as_ref().and_then(|value| value["model"].as_str()),
+            Some("test")
+        );
+        assert_eq!(
+            pre.to.as_ref().and_then(|value| value["provider"].as_str()),
+            Some("beta")
+        );
+        assert_eq!(
+            pre.to.as_ref().and_then(|value| value["model"].as_str()),
+            Some("other")
+        );
+        assert_eq!(pre.reasoning_changed, Some(true));
+        let (post_point, post, committed_after) = &seen[1];
+        assert_eq!(*post_point, servo_agent_sdk::HookPoint::PostModelSwitch);
+        assert_eq!(*committed_after, 1, "post runs after the commit");
+        assert_eq!(post.from, pre.from);
+        assert_eq!(post.to, pre.to);
+        assert_eq!(post.reasoning_changed, Some(true));
+    }
+
+    /// Switching to the model already in use is not a switch, so neither hook
+    /// runs.
+    #[tokio::test]
+    async fn a_no_op_model_switch_fires_no_model_switch_hooks() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let fired = Arc::new(Mutex::new(Vec::new()));
+        let record = |point: servo_agent_sdk::HookPoint,
+                      fired: Arc<Mutex<Vec<servo_agent_sdk::HookPoint>>>| {
+            move |_: &mut servo_agent_sdk::HookEvent<'_>| {
+                fired.lock().unwrap().push(point);
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            }
+        };
+        let mut set = settings(cwd.path());
+        set.providers = Some(Arc::new(AnyModel {
+            refuse: "nobody/none",
+        }));
+        set.hooks = vec![
+            pointed(
+                "pre",
+                servo_agent_sdk::HookPoint::PreModelSwitch,
+                record(
+                    servo_agent_sdk::HookPoint::PreModelSwitch,
+                    Arc::clone(&fired),
+                ),
+            ),
+            pointed(
+                "post",
+                servo_agent_sdk::HookPoint::PostModelSwitch,
+                record(
+                    servo_agent_sdk::HookPoint::PostModelSwitch,
+                    Arc::clone(&fired),
+                ),
+            ),
+        ];
+        let mut session = session_with_settings(cwd.path(), &keeps, set, Arc::new(UnusedProvider));
+
+        session
+            .set_model("test/test")
+            .await
+            .expect("the model is already in use");
+
+        assert!(fired.lock().unwrap().is_empty());
+    }
+
+    /// A model chosen before the first message is part of `session.created`, so
+    /// it is not a switch and its hooks do not run or record anything.
+    #[tokio::test]
+    async fn a_model_switch_before_the_first_message_fires_no_hooks() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let fired = Arc::new(Mutex::new(Vec::new()));
+        let record = |point: servo_agent_sdk::HookPoint,
+                      fired: Arc<Mutex<Vec<servo_agent_sdk::HookPoint>>>| {
+            move |_: &mut servo_agent_sdk::HookEvent<'_>| {
+                fired.lock().unwrap().push(point);
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            }
+        };
+        let mut set = settings(cwd.path());
+        set.providers = Some(Arc::new(AnyModel {
+            refuse: "nobody/none",
+        }));
+        set.hooks = vec![
+            pointed(
+                "pre",
+                servo_agent_sdk::HookPoint::PreModelSwitch,
+                record(
+                    servo_agent_sdk::HookPoint::PreModelSwitch,
+                    Arc::clone(&fired),
+                ),
+            ),
+            pointed(
+                "post",
+                servo_agent_sdk::HookPoint::PostModelSwitch,
+                record(
+                    servo_agent_sdk::HookPoint::PostModelSwitch,
+                    Arc::clone(&fired),
+                ),
+            ),
+        ];
+        let mut session = session_with_settings(cwd.path(), &keeps, set, Arc::new(UnusedProvider));
+
+        session
+            .set_model("beta/other")
+            .await
+            .expect("the switch resolves");
+
+        assert!(fired.lock().unwrap().is_empty());
+        assert!(
+            keeps.events().is_empty(),
+            "nothing is recorded before session.created"
+        );
+        assert_eq!(session.model_selector(), "beta/other");
+    }
+
     /// A name that does not resolve leaves the session where it was: the switch
     /// fails, and the next turn still asks the model that answered the last one.
-    #[test]
-    fn a_model_that_does_not_resolve_leaves_the_session_alone() {
+    #[tokio::test]
+    async fn a_model_that_does_not_resolve_leaves_the_session_alone() {
         let cwd = std::env::temp_dir();
         let keeps = Keeps::default();
         let mut set = settings(&cwd);
@@ -6354,6 +6926,7 @@ mod tests {
 
         let error = session
             .set_model("nobody/none")
+            .await
             .expect_err("the name does not resolve");
 
         assert!(error.to_string().contains("no model named"), "{error}");
@@ -6363,13 +6936,14 @@ mod tests {
 
     /// A session assembled without a model table cannot switch, and says so
     /// rather than pretending it did.
-    #[test]
-    fn a_session_with_no_model_table_cannot_switch() {
+    #[tokio::test]
+    async fn a_session_with_no_model_table_cannot_switch() {
         let cwd = std::env::temp_dir();
         let mut session = session(&cwd);
 
         let error = session
             .set_model("beta/other")
+            .await
             .expect_err("there is nothing to resolve against");
 
         assert!(error.to_string().contains("cannot change model"), "{error}");
@@ -6402,6 +6976,7 @@ mod tests {
 
         let error = session
             .set_model("beta/other")
+            .await
             .expect_err("the switch cannot be recorded");
 
         assert!(
@@ -6416,8 +6991,8 @@ mod tests {
     /// A child is named from the handle a plugin holds, and the handle cannot read
     /// the session: the selector is what makes a switch reach the children started
     /// after it.
-    #[test]
-    fn a_switch_reaches_the_selector_a_child_inherits() {
+    #[tokio::test]
+    async fn a_switch_reaches_the_selector_a_child_inherits() {
         let cwd = std::env::temp_dir();
         let keeps = Keeps::default();
         let mut set = settings(&cwd);
@@ -6445,6 +7020,7 @@ mod tests {
 
         session
             .set_model("beta/other")
+            .await
             .expect("the switch resolves");
 
         assert_eq!(selector.get(), "beta/other");
@@ -6859,7 +7435,7 @@ mod tests {
             futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(sending)).await
         };
         assert!(unwound.is_err(), "the provider panicked");
-        session.abandon_turn();
+        session.abandon_turn().await;
 
         let events = committed(&keeps);
         let last = events.last().expect("the turn is in the log");
@@ -7031,7 +7607,7 @@ mod tests {
             "the reply never reached the transcript"
         );
 
-        session.abandon_turn();
+        session.abandon_turn().await;
 
         let answered: Vec<CallId> = committed(&keeps)
             .into_iter()
@@ -7198,7 +7774,7 @@ mod tests {
         };
         assert!(unwound.is_err(), "the sink panicked on the second reply");
 
-        session.abandon_turn();
+        session.abandon_turn().await;
 
         let results = committed_of(&keeps, on_result);
         assert_eq!(
@@ -7236,7 +7812,7 @@ mod tests {
         assert!(unwound.is_err(), "the sink panicked on the opening");
         assert_eq!(committed_of(&keeps, on_opening).len(), 1);
 
-        session.abandon_turn();
+        session.abandon_turn().await;
 
         let closes = committed_of(&keeps, on_closing);
         assert_eq!(closes.len(), 1, "the turn is closed exactly once");
@@ -7279,7 +7855,7 @@ mod tests {
         };
         assert!(unwound.is_err(), "the sink panicked on the ending");
 
-        session.abandon_turn();
+        session.abandon_turn().await;
 
         let closes = committed_of(&keeps, on_closing);
         assert_eq!(closes.len(), 1, "the turn is closed exactly once");
@@ -7323,7 +7899,7 @@ mod tests {
         };
         assert!(unwound.is_err(), "the sink panicked on the result");
 
-        session.abandon_turn();
+        session.abandon_turn().await;
 
         let results = committed_of(&keeps, on_result);
         assert_eq!(results.len(), 1, "one result for the one call: {results:?}");
@@ -7385,7 +7961,7 @@ mod tests {
             Emitter::new(Arc::new(keeps.clone())),
         );
 
-        session.abandon_turn();
+        session.abandon_turn().await;
 
         let status = tokio::time::timeout(std::time::Duration::from_secs(10), running.wait())
             .await
@@ -7426,8 +8002,8 @@ mod tests {
             },
         ));
 
-        session.abandon_turn();
-        session.abandon_turn();
+        session.abandon_turn().await;
+        session.abandon_turn().await;
 
         let mut answered: Vec<(CallId, bool)> = committed(&keeps)
             .into_iter()
@@ -7760,6 +8336,178 @@ mod tests {
             + 'static,
     {
         servo_agent_sdk::RegisteredHook::new(plugin, Arc::new(Hooked { point, act }))
+    }
+
+    /// A configured user handler test double: it answers from the owned payload
+    /// and records each one it was handed.
+    struct Configured {
+        point: servo_agent_sdk::HookPoint,
+        handler: String,
+        seen: Arc<Mutex<Vec<servo_agent_sdk::HookPayload>>>,
+        answer: Box<
+            dyn Fn(&servo_agent_sdk::HookPayload) -> servo_agent_sdk::HookOutcome + Send + Sync,
+        >,
+    }
+
+    #[async_trait]
+    impl servo_agent_sdk::Hook for Configured {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            self.point
+        }
+
+        fn priority(&self) -> i32 {
+            i32::MAX
+        }
+
+        fn configured_handler(&self) -> bool {
+            true
+        }
+
+        fn handler_id(&self) -> Option<String> {
+            Some(self.handler.clone())
+        }
+
+        async fn call_payload(
+            &self,
+            payload: &servo_agent_sdk::HookPayload,
+            _ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            self.seen.lock().expect("seen").push(payload.clone());
+            Ok((self.answer)(payload))
+        }
+
+        async fn call(
+            &self,
+            _event: &mut servo_agent_sdk::HookEvent<'_>,
+            _ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            Ok(servo_agent_sdk::HookOutcome::Continue)
+        }
+    }
+
+    fn configured_into<F>(
+        hooks: &mut Vec<servo_agent_sdk::RegisteredHook>,
+        seen: &Arc<Mutex<Vec<servo_agent_sdk::HookPayload>>>,
+        handler: &str,
+        point: servo_agent_sdk::HookPoint,
+        answer: F,
+    ) where
+        F: Fn(&servo_agent_sdk::HookPayload) -> servo_agent_sdk::HookOutcome
+            + Send
+            + Sync
+            + 'static,
+    {
+        hooks.push(servo_agent_sdk::RegisteredHook::new(
+            "hooks",
+            Arc::new(Configured {
+                point,
+                handler: handler.to_owned(),
+                seen: Arc::clone(seen),
+                answer: Box::new(answer),
+            }),
+        ));
+    }
+
+    fn configured<F>(
+        handler: &str,
+        point: servo_agent_sdk::HookPoint,
+        answer: F,
+    ) -> (
+        servo_agent_sdk::RegisteredHook,
+        Arc<Mutex<Vec<servo_agent_sdk::HookPayload>>>,
+    )
+    where
+        F: Fn(&servo_agent_sdk::HookPayload) -> servo_agent_sdk::HookOutcome
+            + Send
+            + Sync
+            + 'static,
+    {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut hooks = Vec::new();
+        configured_into(&mut hooks, &seen, handler, point, answer);
+        (hooks.pop().expect("one hook"), seen)
+    }
+
+    fn take_seen(
+        seen: &Arc<Mutex<Vec<servo_agent_sdk::HookPayload>>>,
+    ) -> Vec<servo_agent_sdk::HookPayload> {
+        std::mem::take(&mut *seen.lock().expect("seen"))
+    }
+
+    fn points(seen: &[servo_agent_sdk::HookPayload]) -> Vec<servo_agent_sdk::HookPoint> {
+        seen.iter().map(|payload| payload.point).collect()
+    }
+
+    struct Instructions;
+
+    impl servo_agent_sdk::PromptContribution for Instructions {
+        fn id(&self) -> &'static str {
+            "instructions"
+        }
+
+        fn order(&self) -> i32 {
+            10
+        }
+
+        fn render(&self, _: &PromptEnv) -> Option<String> {
+            Some("# Rules\n".to_owned())
+        }
+
+        fn render_reporting(
+            &self,
+            env: &PromptEnv,
+            report: &mut dyn FnMut(servo_agent_sdk::InstructionSource),
+        ) -> Option<String> {
+            report(servo_agent_sdk::InstructionSource {
+                path: "AGENTS.md".to_owned(),
+                contribution: "instructions".to_owned(),
+                kind: "context_file".to_owned(),
+                bytes: 5_000,
+                truncated: true,
+            });
+            self.render(env)
+        }
+    }
+
+    fn instructed_prompt() -> crate::prompt::Prompt {
+        let mut registry = servo_agent_sdk::Registry::new("instructions");
+        registry.prompt(Arc::new(Instructions));
+        let mut contributions = servo_agent_sdk::Contributions::default();
+        contributions.add(registry);
+        crate::prompt::render(
+            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &contributions,
+            &[],
+            SYSTEM_PROMPT_WARN_LIMIT,
+        )
+    }
+
+    fn configured_session(
+        cwd: &Path,
+        keeps: &Keeps,
+        provider: Arc<dyn Provider>,
+        hooks: Vec<servo_agent_sdk::RegisteredHook>,
+        prompt: crate::prompt::Prompt,
+        approval: servo_agent_sdk::ApprovalReport,
+    ) -> Session {
+        let mut set = settings(cwd);
+        set.hooks = hooks;
+        let mut session = Session::start(
+            set,
+            prompt,
+            provider,
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        session.set_approvals(approval);
+        session
+    }
+
+    fn asks(
+        asks: bool,
+        headless: servo_agent_sdk::ApprovalPolicy,
+    ) -> servo_agent_sdk::ApprovalReport {
+        servo_agent_sdk::ApprovalReport { asks, headless }
     }
 
     /// A hook that writes down who was asked what, and how many times the
@@ -13168,7 +13916,7 @@ mod tests {
             .send("first", &CancellationToken::new())
             .await
             .expect("turn");
-        session.set_model("beta/b").expect("a switch");
+        session.set_model("beta/b").await.expect("a switch");
         session
             .send("second", &CancellationToken::new())
             .await
@@ -13278,7 +14026,7 @@ mod tests {
             .send("first", &CancellationToken::new())
             .await
             .expect("turn");
-        session.set_model("beta/b").expect("a switch");
+        session.set_model("beta/b").await.expect("a switch");
         session
             .send("second", &CancellationToken::new())
             .await
@@ -13758,5 +14506,567 @@ mod tests {
             |payload: &servo_agent_sdk::EventPayload| matches!(payload, servo_agent_sdk::EventPayload::Warning { code, .. } if code == "probe"),
         );
         assert_eq!(warnings.len(), 2, "one per call: {warnings:?}");
+    }
+    #[tokio::test]
+    async fn configured_lifecycle_hooks_report_startup_reload_and_end() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut hooks = Vec::new();
+        for (index, point) in [
+            servo_agent_sdk::HookPoint::Headless,
+            servo_agent_sdk::HookPoint::InstructionsLoaded,
+            servo_agent_sdk::HookPoint::SessionStart,
+            servo_agent_sdk::HookPoint::SessionEnd,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            configured_into(
+                &mut hooks,
+                &seen,
+                &format!("command#{index}"),
+                point,
+                |_| servo_agent_sdk::HookOutcome::Continue,
+            );
+        }
+        let mut session = configured_session(
+            cwd.path(),
+            &keeps,
+            Arc::new(UnusedProvider),
+            hooks.clone(),
+            instructed_prompt(),
+            asks(false, servo_agent_sdk::ApprovalPolicy::Never),
+        );
+        let next_hooks = hooks.clone();
+        let cwd_for_reload = cwd.path().to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&cwd_for_reload, instructed_prompt());
+            fresh.hooks = next_hooks.clone();
+            Ok(fresh)
+        })));
+
+        session.announce_start().await;
+
+        let startup = take_seen(&seen);
+        assert_eq!(
+            points(&startup),
+            [
+                servo_agent_sdk::HookPoint::Headless,
+                servo_agent_sdk::HookPoint::InstructionsLoaded,
+                servo_agent_sdk::HookPoint::SessionStart,
+            ],
+            "headless, then each instruction file, then session_start"
+        );
+        assert_eq!(startup[0].approval_policy.as_deref(), Some("never"));
+        assert_eq!(startup[0].depth, Some(0));
+        assert_eq!(startup[1].trigger.as_deref(), Some("startup"));
+        assert_eq!(startup[1].path.as_deref(), Some("AGENTS.md"));
+        assert_eq!(startup[1].contribution.as_deref(), Some("instructions"));
+        assert_eq!(startup[1].kind.as_deref(), Some("context_file"));
+        assert_eq!(startup[1].bytes, Some(5_000));
+        assert_eq!(startup[1].truncated, Some(true));
+        assert_eq!(startup[2].source.as_deref(), Some("startup"));
+        for payload in &startup {
+            assert_eq!(payload.session_id.as_deref(), Some("sess_1"));
+            assert_eq!(payload.cwd.as_deref(), Some(cwd.path().to_str().unwrap()));
+        }
+        assert!(
+            startup
+                .iter()
+                .all(|payload| payload.point != servo_agent_sdk::HookPoint::SessionEnd)
+        );
+
+        session.announce_start().await;
+        assert!(take_seen(&seen).is_empty(), "the start pair is spent once");
+
+        session.reload().await.expect("the reload succeeds");
+        let reloaded = take_seen(&seen);
+        assert_eq!(
+            points(&reloaded),
+            [
+                servo_agent_sdk::HookPoint::InstructionsLoaded,
+                servo_agent_sdk::HookPoint::SessionStart,
+            ],
+            "a reload never tells configured handlers the session ended"
+        );
+        assert_eq!(reloaded[0].trigger.as_deref(), Some("reload"));
+        assert_eq!(reloaded[1].source.as_deref(), Some("reload"));
+
+        session
+            .end(EndReason::Completed)
+            .await
+            .expect("the session ends");
+        let ended = take_seen(&seen);
+        assert_eq!(points(&ended), [servo_agent_sdk::HookPoint::SessionEnd]);
+        assert_eq!(ended[0].reason.as_deref(), Some("completed"));
+
+        session
+            .end(EndReason::Completed)
+            .await
+            .expect("ending again is harmless");
+        assert!(take_seen(&seen).is_empty(), "session_end runs once");
+    }
+
+    #[tokio::test]
+    async fn configured_headless_and_end_stay_silent_when_a_person_is_asked_or_nothing_started() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let (headless, heard_headless) =
+            configured("command#0", servo_agent_sdk::HookPoint::Headless, |_| {
+                servo_agent_sdk::HookOutcome::Continue
+            });
+        let (end, heard_end) =
+            configured("command#1", servo_agent_sdk::HookPoint::SessionEnd, |_| {
+                servo_agent_sdk::HookOutcome::Continue
+            });
+        let mut session = configured_session(
+            &cwd,
+            &keeps,
+            Arc::new(UnusedProvider),
+            vec![headless, end],
+            instructed_prompt(),
+            asks(true, servo_agent_sdk::ApprovalPolicy::Always),
+        );
+
+        session
+            .end(EndReason::Completed)
+            .await
+            .expect("ending an unannounced session does nothing");
+        assert!(
+            take_seen(&heard_end).is_empty(),
+            "nothing started, nothing ends"
+        );
+
+        session.announce_start().await;
+        assert!(
+            take_seen(&heard_headless).is_empty(),
+            "a person is asked, so the session is not headless"
+        );
+
+        session
+            .end(EndReason::Interrupted)
+            .await
+            .expect("the session ends");
+        let ended = take_seen(&heard_end);
+        assert_eq!(points(&ended), [servo_agent_sdk::HookPoint::SessionEnd]);
+        assert_eq!(ended[0].reason.as_deref(), Some("interrupted"));
+    }
+
+    #[tokio::test]
+    async fn configured_turn_end_reports_completed_stopped_and_error_once() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let (end, completed) = configured("command#0", servo_agent_sdk::HookPoint::TurnEnd, |_| {
+            servo_agent_sdk::HookOutcome::Continue
+        });
+        let mut session = configured_session(
+            &cwd,
+            &keeps,
+            Plays::new([saying("done", FinishReason::STOP)]),
+            vec![end],
+            instructed_prompt(),
+            asks(true, servo_agent_sdk::ApprovalPolicy::Never),
+        );
+        let turn = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        let seen = take_seen(&completed);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].reason.as_deref(), Some("completed"));
+        assert!(seen[0].turn_id.is_some());
+        assert_eq!(seen[0].stopped_by, None);
+
+        let keeps = Keeps::default();
+        let (end, stopped) = configured("command#1", servo_agent_sdk::HookPoint::TurnEnd, |_| {
+            servo_agent_sdk::HookOutcome::Continue
+        });
+        let gate = pointed("curfew", servo_agent_sdk::HookPoint::TurnStart, |_| {
+            Ok(servo_agent_sdk::HookOutcome::Stop {
+                reason: "quiet hours".to_owned(),
+            })
+        });
+        let mut session = configured_session(
+            &cwd,
+            &keeps,
+            Plays::new([saying("never", FinishReason::STOP)]),
+            vec![end, gate],
+            instructed_prompt(),
+            asks(true, servo_agent_sdk::ApprovalPolicy::Never),
+        );
+        let turn = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Stopped);
+        let seen = take_seen(&stopped);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].reason.as_deref(), Some("stopped"));
+        assert_eq!(
+            seen[0].stopped_by,
+            Some(serde_json::json!({"plugin": "curfew", "reason": "quiet hours"}))
+        );
+
+        let keeps = Keeps::default();
+        let (end, errored) = configured("command#2", servo_agent_sdk::HookPoint::TurnEnd, |_| {
+            servo_agent_sdk::HookOutcome::Continue
+        });
+        let mut session = configured_session(
+            &cwd,
+            &keeps,
+            Arc::new(FallsOver),
+            vec![end],
+            instructed_prompt(),
+            asks(true, servo_agent_sdk::ApprovalPolicy::Never),
+        );
+        let cancel = CancellationToken::new();
+        let unwound = {
+            let sending = session.send("hello", &cancel);
+            futures::pin_mut!(sending);
+            futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(sending)).await
+        };
+        assert!(unwound.is_err(), "the provider panicked");
+        session.abandon_turn().await;
+        let seen = take_seen(&errored);
+        assert_eq!(seen.len(), 1, "the abandoned turn ends once");
+        assert_eq!(seen[0].reason.as_deref(), Some("error"));
+        assert_eq!(seen[0].stopped_by, None);
+    }
+
+    #[tokio::test]
+    async fn configured_interrupt_runs_once_before_turn_end_and_names_its_source() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut hooks = Vec::new();
+        configured_into(
+            &mut hooks,
+            &seen,
+            "command#0",
+            servo_agent_sdk::HookPoint::Interrupt,
+            |_| servo_agent_sdk::HookOutcome::Continue,
+        );
+        configured_into(
+            &mut hooks,
+            &seen,
+            "command#1",
+            servo_agent_sdk::HookPoint::TurnEnd,
+            |_| servo_agent_sdk::HookOutcome::Continue,
+        );
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        let canceller = pointed(
+            "canceller",
+            servo_agent_sdk::HookPoint::ModelResponse,
+            move |_| {
+                trigger.cancel();
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        );
+        let mut all = hooks.clone();
+        all.push(canceller);
+        let mut session = configured_session(
+            &cwd,
+            &keeps,
+            Plays::new([saying("thought", FinishReason::STOP)]),
+            all,
+            instructed_prompt(),
+            asks(true, servo_agent_sdk::ApprovalPolicy::Never),
+        );
+        let turn = session
+            .send("think", &cancel)
+            .await
+            .expect("an interrupted turn is not a failure");
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
+        let first = take_seen(&seen);
+        assert_eq!(
+            points(&first),
+            [
+                servo_agent_sdk::HookPoint::Interrupt,
+                servo_agent_sdk::HookPoint::TurnEnd,
+            ],
+            "interrupt before turn_end"
+        );
+        assert_eq!(first[0].source.as_deref(), Some("turn"));
+        assert_eq!(first[1].reason.as_deref(), Some("interrupted"));
+        assert_eq!(first[0].turn_id, first[1].turn_id);
+        assert_eq!(first[1].stopped_by, None);
+
+        let keeps = Keeps::default();
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        let canceller = pointed(
+            "canceller",
+            servo_agent_sdk::HookPoint::ModelResponse,
+            move |_| {
+                trigger.cancel();
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        );
+        let mut all = hooks;
+        all.push(canceller);
+        let mut session = configured_session(
+            &cwd,
+            &keeps,
+            Plays::new([saying("thought", FinishReason::STOP)]),
+            all,
+            instructed_prompt(),
+            asks(true, servo_agent_sdk::ApprovalPolicy::Never),
+        );
+        session
+            .cancel_source()
+            .store(2, std::sync::atomic::Ordering::Relaxed);
+        let turn = session
+            .send("think", &cancel)
+            .await
+            .expect("an interrupted turn is not a failure");
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
+        let second = take_seen(&seen);
+        assert_eq!(second[0].point, servo_agent_sdk::HookPoint::Interrupt);
+        assert_eq!(second[0].source.as_deref(), Some("session_end"));
+    }
+
+    #[tokio::test]
+    async fn configured_user_message_blockers_refuse_plain_and_steered_input() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let (message, heard) = configured(
+            "command#0",
+            servo_agent_sdk::HookPoint::UserMessage,
+            |payload| {
+                if payload.prompt.as_deref() == Some("block me") {
+                    servo_agent_sdk::HookOutcome::Block {
+                        reason: "not this".to_owned(),
+                    }
+                } else {
+                    servo_agent_sdk::HookOutcome::Continue
+                }
+            },
+        );
+        let mut session = configured_session(
+            &cwd,
+            &keeps,
+            Plays::new([saying("never asked", FinishReason::STOP)]),
+            vec![message.clone()],
+            instructed_prompt(),
+            asks(true, servo_agent_sdk::ApprovalPolicy::Never),
+        );
+        let turn = session
+            .send("block me", &CancellationToken::new())
+            .await
+            .expect("a blocked turn is not a failure");
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Stopped);
+        assert_eq!(
+            turn.stopped_by, None,
+            "a block does not name a plugin on the turn"
+        );
+        let seen = take_seen(&heard);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].prompt.as_deref(), Some("block me"));
+        assert_eq!(seen[0].source.as_deref(), Some("user"));
+        assert!(
+            committed_of(&keeps, on_input).is_empty(),
+            "a blocked input is never committed"
+        );
+        assert_eq!(committed_of(&keeps, on_closing).len(), 1);
+
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            saying("first", FinishReason::STOP),
+            saying("second", FinishReason::STOP),
+        ]);
+        let Steered { mut session, .. } = steered_at(
+            &cwd,
+            &keeps,
+            provider,
+            servo_agent_sdk::HookPoint::ModelRequest,
+            &["block me"],
+            vec![message],
+        );
+        let turn = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("a blocked steered input is not a failure");
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Stopped);
+        let seen = take_seen(&heard);
+        let steered: Vec<_> = seen
+            .iter()
+            .filter(|payload| payload.source.as_deref() == Some("steered"))
+            .collect();
+        assert_eq!(steered.len(), 1);
+        assert_eq!(steered[0].prompt.as_deref(), Some("block me"));
+        assert_eq!(said_by_the_person(&keeps), [("hello".to_owned(), false)]);
+        assert!(
+            session.steering().close().is_empty(),
+            "the refused input is not queued as a turn of its own"
+        );
+    }
+
+    #[tokio::test]
+    async fn configured_tool_hooks_see_the_call_and_final_output_and_can_block() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut hooks = Vec::new();
+        configured_into(
+            &mut hooks,
+            &seen,
+            "command#0",
+            servo_agent_sdk::HookPoint::ToolBefore,
+            |_| servo_agent_sdk::HookOutcome::Continue,
+        );
+        configured_into(
+            &mut hooks,
+            &seen,
+            "command#1",
+            servo_agent_sdk::HookPoint::ToolAfter,
+            |_| servo_agent_sdk::HookOutcome::Continue,
+        );
+        let provider = Plays::new([
+            running("printf 'the whole output'"),
+            saying("done", FinishReason::STOP),
+        ]);
+        let mut session = configured_session(
+            &cwd,
+            &keeps,
+            provider,
+            hooks,
+            instructed_prompt(),
+            asks(true, servo_agent_sdk::ApprovalPolicy::Never),
+        );
+        session
+            .send("run it", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        let seen = take_seen(&seen);
+        assert_eq!(
+            points(&seen),
+            [
+                servo_agent_sdk::HookPoint::ToolBefore,
+                servo_agent_sdk::HookPoint::ToolAfter,
+            ]
+        );
+        assert_eq!(seen[0].call_id.as_deref(), Some("call_1"));
+        assert_eq!(seen[0].tool_name.as_deref(), Some("bash"));
+        assert_eq!(
+            seen[0]
+                .tool_input
+                .as_ref()
+                .and_then(|input| input.get("command")),
+            Some(&serde_json::json!("printf 'the whole output'"))
+        );
+        assert_eq!(seen[1].call_id.as_deref(), Some("call_1"));
+        assert_eq!(seen[1].exit_code, Some(0));
+        assert_eq!(seen[1].timed_out, Some(false));
+        assert_eq!(seen[1].truncated, Some(false));
+        assert_eq!(seen[1].output_path, None);
+        let output = seen[1].tool_output.as_ref().expect("final output");
+        assert_eq!(output["text"], "the whole output");
+        assert_eq!(output["binary"], false);
+        assert!(output["output_bytes"].as_u64().expect("bytes") > 0);
+        assert_eq!(output["output_lines"], 1);
+
+        let keeps = Keeps::default();
+        let (before, blocked) = configured(
+            "command#2",
+            servo_agent_sdk::HookPoint::ToolBefore,
+            |payload| {
+                if payload
+                    .tool_input
+                    .as_ref()
+                    .and_then(|input| input.get("command"))
+                    .and_then(|command| command.as_str())
+                    == Some("printf 'never runs'")
+                {
+                    servo_agent_sdk::HookOutcome::Block {
+                        reason: "blocked by handler".to_owned(),
+                    }
+                } else {
+                    servo_agent_sdk::HookOutcome::Continue
+                }
+            },
+        );
+        let provider = Plays::new([
+            running("printf 'never runs'"),
+            saying("understood", FinishReason::STOP),
+        ]);
+        let mut session = configured_session(
+            &cwd,
+            &keeps,
+            provider.clone(),
+            vec![before],
+            instructed_prompt(),
+            asks(true, servo_agent_sdk::ApprovalPolicy::Never),
+        );
+        session
+            .send("run it", &CancellationToken::new())
+            .await
+            .expect("a blocked call is not a failed turn");
+        let seen = take_seen(&blocked);
+        assert_eq!(points(&seen), [servo_agent_sdk::HookPoint::ToolBefore]);
+        let vetoed = committed_of(&keeps, on_veto);
+        let [
+            servo_agent_sdk::EventPayload::ToolVetoed {
+                call_id,
+                plugin,
+                reason,
+            },
+        ] = &vetoed[..]
+        else {
+            panic!("one refusal: {vetoed:?}");
+        };
+        assert_eq!(call_id, &CallId::from("call_1"));
+        assert_eq!(plugin, "command#2");
+        assert_eq!(reason, "blocked by handler");
+        assert!(
+            committed(&keeps).iter().all(|event| !matches!(
+                event.payload,
+                servo_agent_sdk::EventPayload::ToolStarted { .. }
+            )),
+            "nothing ran"
+        );
+        let asked = provider.asked();
+        assert!(
+            results_in(asked.last().expect("a second request"))
+                .iter()
+                .any(|result| result.contains("denied by command#2: blocked by handler"))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_configured_tool_before_allow_does_not_skip_the_call() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let (before, seen) =
+            configured("command#9", servo_agent_sdk::HookPoint::ToolBefore, |_| {
+                servo_agent_sdk::HookOutcome::Allow {
+                    reason: "let it run".to_owned(),
+                }
+            });
+        let provider = Plays::new([running("printf 'ran'"), saying("done", FinishReason::STOP)]);
+        let mut session = configured_session(
+            &cwd,
+            &keeps,
+            provider,
+            vec![before],
+            instructed_prompt(),
+            asks(true, servo_agent_sdk::ApprovalPolicy::Never),
+        );
+        session
+            .send("run it", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        assert_eq!(
+            take_seen(&seen).len(),
+            1,
+            "the configured handler was asked"
+        );
+        assert_eq!(
+            committed_of(&keeps, on_result).len(),
+            1,
+            "allow at tool_before is ignored, so the call ran"
+        );
     }
 }

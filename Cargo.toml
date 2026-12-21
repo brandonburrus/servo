@@ -9,6 +9,7 @@ members = [
   "plugins/compaction",
   "plugins/context",
   "plugins/context-files",
+  "plugins/hooks",
   "plugins/jobs",
   "plugins/mcp",
   "plugins/sandbox",
@@ -45,6 +46,7 @@ servo-agent-plugin-checkpoints = { path = "plugins/checkpoints", version = "0.10
 servo-agent-plugin-compaction = { path = "plugins/compaction", version = "0.10.0" }
 servo-agent-plugin-context = { path = "plugins/context", version = "0.10.0" }
 servo-agent-plugin-context-files = { path = "plugins/context-files", version = "0.10.0" }
+servo-agent-plugin-hooks = { path = "plugins/hooks", version = "0.10.0" }
 servo-agent-plugin-jobs = { path = "plugins/jobs", version = "0.10.0" }
 servo-agent-plugin-mcp = { path = "plugins/mcp", version = "0.10.0" }
 servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.10.0" }

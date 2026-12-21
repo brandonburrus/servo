@@ -263,6 +263,11 @@ impl OwnerRequests {
             .retain(|_, pending| &pending.call_id != call_id);
     }
 
+    /// Close every pending question, as when the session ends.
+    pub(crate) fn cancel_all_questions(&self) {
+        self.questions().clear();
+    }
+
     /// Number of answers waiting to be read.
     #[cfg(test)]
     pub(crate) fn pending_questions(&self) -> usize {

@@ -7,13 +7,12 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use rmcp::RoleClient;
 use rmcp::model::{CallToolRequestParams, CallToolResult, Tool};
-use rmcp::service::{Peer, ServiceError};
+use rmcp::service::ServiceError;
 use servo_agent_sdk::SecretsHandle;
 use tokio::sync::Mutex as AsyncMutex;
 
-use crate::client::{Client, StartError};
+use crate::client::{Client, ElicitationBridge, StartError};
 use crate::config::{Entry, Resolved, ServerDef, Transport, ValueSource};
 use crate::error::McpError;
 use crate::remote::{self, RemoteRequest};
@@ -45,7 +44,7 @@ const CLOSE_WAIT: Duration = Duration::from_secs(4);
 
 /// What a server connection is made of once it is up.
 struct Live {
-    client: Client,
+    client: Arc<Client>,
     /// Set by the handler when the server says its tool list changed.
     stale: Arc<AtomicBool>,
     /// The program's last words, for stdio servers.
@@ -63,6 +62,7 @@ pub(crate) trait Starter: Send + Sync {
         cwd: &Path,
         secrets: &SecretsHandle,
         stale: Arc<AtomicBool>,
+        elicitation: Arc<ElicitationBridge>,
     ) -> Result<(Client, Option<Arc<StderrTail>>), StartFailure>;
 }
 
@@ -84,12 +84,13 @@ impl Starter for Transports {
         cwd: &Path,
         secrets: &SecretsHandle,
         stale: Arc<AtomicBool>,
+        elicitation: Arc<ElicitationBridge>,
     ) -> Result<(Client, Option<Arc<StderrTail>>), StartFailure> {
         let name = def.name.as_str();
         let started = match &def.transport {
             Transport::Stdio { command, args, env } => {
                 let env = resolve(name, env, secrets).await.map_err(permanent)?;
-                stdio::start(name, command, args, &env, cwd, stale)
+                stdio::start(name, command, args, &env, cwd, stale, elicitation)
                     .await
                     .map(|(client, tail)| (client, Some(tail)))
             }
@@ -106,6 +107,7 @@ impl Starter for Transports {
                     oauth: oauth.as_ref(),
                     secrets,
                     stale,
+                    elicitation: Arc::clone(&elicitation),
                 })
                 .await
                 .map(|client| (client, None))
@@ -123,6 +125,7 @@ impl Starter for Transports {
                     oauth: oauth.as_ref(),
                     secrets,
                     stale,
+                    elicitation,
                 })
                 .await
                 .map(|client| (client, None))
@@ -206,6 +209,7 @@ pub(crate) struct Server {
     entry: Entry,
     secrets: SecretsHandle,
     starter: Arc<dyn Starter>,
+    elicitation: Arc<ElicitationBridge>,
     delays: Vec<Duration>,
     state: AsyncMutex<State>,
 }
@@ -216,9 +220,15 @@ impl Server {
             entry,
             secrets,
             starter,
+            elicitation: Arc::new(ElicitationBridge::default()),
             delays: RETRY_DELAYS.to_vec(),
             state: AsyncMutex::new(State::default()),
         }
+    }
+
+    pub(crate) fn with_elicitation(mut self, elicitation: Arc<ElicitationBridge>) -> Self {
+        self.elicitation = elicitation;
+        self
     }
 
     #[cfg(test)]
@@ -236,24 +246,24 @@ impl Server {
         &self.entry.def.name
     }
 
-    /// A live peer, connecting first when there is none.
-    async fn ready(&self, state: &mut State, cwd: &Path) -> Result<Peer<RoleClient>, McpError> {
+    /// A live client, connecting first when there is none.
+    async fn ready(&self, state: &mut State, cwd: &Path) -> Result<Arc<Client>, McpError> {
         // `is_closed` stays false after the transport ends (the server exited while
         // idle), so the transport is asked as well.
         if let Some(live) = &state.live
             && !live.client.is_closed()
             && !live.client.peer().is_transport_closed()
         {
-            return Ok(live.client.peer().clone());
+            return Ok(Arc::clone(&live.client));
         }
         // A closed connection is dropped before the next is made, so a program
         // that died is not left running half-way.
         state.live = None;
         state.tools = None;
         let live = self.connect(cwd).await?;
-        let peer = live.client.peer().clone();
+        let client = Arc::clone(&live.client);
         state.live = Some(live);
-        Ok(peer)
+        Ok(client)
     }
 
     async fn connect(&self, cwd: &Path) -> Result<Live, McpError> {
@@ -262,12 +272,18 @@ impl Server {
             let stale = Arc::new(AtomicBool::new(false));
             match self
                 .starter
-                .start(&self.entry.def, cwd, &self.secrets, Arc::clone(&stale))
+                .start(
+                    &self.entry.def,
+                    cwd,
+                    &self.secrets,
+                    Arc::clone(&stale),
+                    Arc::clone(&self.elicitation),
+                )
                 .await
             {
                 Ok((client, stderr)) => {
                     return Ok(Live {
-                        client,
+                        client: Arc::new(client),
                         stale,
                         stderr,
                     });
@@ -291,7 +307,7 @@ impl Server {
     /// The server's tools, fetched on first use and again after it says they changed.
     pub(crate) async fn tools(&self, cwd: &Path) -> Result<Arc<Vec<Tool>>, McpError> {
         let mut state = self.state.lock().await;
-        let peer = self.ready(&mut state, cwd).await?;
+        let client = self.ready(&mut state, cwd).await?;
         let changed = state
             .live
             .as_ref()
@@ -302,7 +318,7 @@ impl Server {
         if let Some(tools) = &state.tools {
             return Ok(Arc::clone(tools));
         }
-        let listed = tokio::time::timeout(LIST_TIMEOUT, peer.list_all_tools())
+        let listed = tokio::time::timeout(LIST_TIMEOUT, client.peer().list_all_tools())
             .await
             .map_err(|_| McpError::request(self.name(), "listing its tools took too long"))?;
         match listed {
@@ -323,12 +339,14 @@ impl Server {
         tool: &str,
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> Result<CallToolResult, McpError> {
-        let peer = {
+        let client = {
             let mut state = self.state.lock().await;
             self.ready(&mut state, cwd).await?
         };
         let params = CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments);
-        match peer.call_tool(params).await {
+        // `RunningService::call_tool` drives any input-required rounds the server
+        // asks for, so elicitation requests reach the handler while the call waits.
+        match client.call_tool(params).await {
             Ok(result) => Ok(result),
             Err(ServiceError::McpError(data)) => Err(McpError::request(self.name(), data.message)),
             Err(error) => {
@@ -391,11 +409,29 @@ impl Server {
             state.tools = None;
             state.live.take()
         };
-        if let Some(mut live) = live {
+        if let Some(live) = live {
+            let mut client = live.client;
+            let deadline = tokio::time::Instant::now() + CLOSE_WAIT;
+            // A tool call still in flight holds a clone; cancelling stops the
+            // service and its transport, and the call gives its clone back shortly.
+            if Arc::get_mut(&mut client).is_none() {
+                client.cancellation_token().cancel();
+                while Arc::get_mut(&mut client).is_none() {
+                    if tokio::time::Instant::now() >= deadline {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            }
             // `close` waits for the whole sequence, including the signals to the
             // group; a shorter wait would return at the moment they are due and leave
             // a grandchild running if the process exits right after.
-            let _ = tokio::time::timeout(CLOSE_WAIT, live.client.close()).await;
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if !remaining.is_zero()
+                && let Some(client) = Arc::get_mut(&mut client)
+            {
+                let _ = tokio::time::timeout(remaining, client.close()).await;
+            }
         }
     }
 }
@@ -403,6 +439,7 @@ impl Server {
 /// Every server in effect for a session.
 pub(crate) struct Connections {
     servers: BTreeMap<String, Arc<Server>>,
+    elicitation: Arc<ElicitationBridge>,
     cwd: OnceLock<PathBuf>,
     /// Where `cwd` falls back to when no session started it.
     fallback: Mutex<Option<PathBuf>>,
@@ -414,16 +451,19 @@ impl Connections {
         secrets: &SecretsHandle,
         starter: Arc<dyn Starter>,
     ) -> Self {
+        let elicitation = Arc::new(ElicitationBridge::default());
         let servers = resolved
             .servers
             .into_iter()
             .map(|(name, entry)| {
-                let server = Server::new(entry, secrets.clone(), Arc::clone(&starter));
+                let server = Server::new(entry, secrets.clone(), Arc::clone(&starter))
+                    .with_elicitation(Arc::clone(&elicitation));
                 (name, Arc::new(server))
             })
             .collect();
         Self {
             servers,
+            elicitation,
             cwd: OnceLock::new(),
             fallback: Mutex::new(None),
         }
@@ -431,6 +471,11 @@ impl Connections {
 
     pub(crate) fn get(&self, name: &str) -> Option<Arc<Server>> {
         self.servers.get(name).cloned()
+    }
+
+    /// The bridge every connection asks for elicitation input through.
+    pub(crate) fn elicitation(&self) -> Arc<ElicitationBridge> {
+        Arc::clone(&self.elicitation)
     }
 
     /// Every server, by name.
@@ -1196,6 +1241,19 @@ mod tests {
 
     fn connections(names: &[&str], fake: &Arc<Fake>) -> Connections {
         Connections::new(resolved(names), &SecretsHandle::new(), fake.clone())
+    }
+
+    #[tokio::test]
+    async fn every_server_shares_the_connections_elicitation_bridge() {
+        let fake = Arc::new(Fake::serving());
+        let connections = connections(&["alpha", "beta"], &fake);
+
+        let bridge = connections.elicitation();
+
+        for server in connections.servers() {
+            assert!(Arc::ptr_eq(&server.elicitation, &bridge));
+        }
+        assert!(Arc::ptr_eq(&connections.elicitation(), &bridge));
     }
 
     #[tokio::test]

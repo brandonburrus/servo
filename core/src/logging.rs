@@ -1055,6 +1055,61 @@ impl LocalLogHandle {
                     .string("question_id", question_id.as_str())
                     .string("outcome", outcome.as_str()),
             ),
+            EventPayload::HookCompleted {
+                event,
+                handler,
+                outcome,
+                duration_ms,
+                reason,
+            } => {
+                let mut fields = fields()
+                    .string("event", event.as_str())
+                    .string("handler", handler)
+                    .string("outcome", outcome)
+                    .uint("duration_ms", *duration_ms);
+                if self.include_content
+                    && let Some(reason) = reason
+                {
+                    fields = fields.string("reason", reason);
+                }
+                (LogLevel::Info, "hook.completed", fields)
+            }
+            EventPayload::McpElicitationRequested {
+                server,
+                request_id,
+                mode,
+                message,
+            } => {
+                let mut fields = fields()
+                    .string("server", server)
+                    .string("request_id", request_id)
+                    .string("mode", mode);
+                if self.include_content {
+                    fields = fields.string("message", message);
+                }
+                (LogLevel::Info, "mcp.elicitation.requested", fields)
+            }
+            EventPayload::McpElicitationResolved {
+                server,
+                request_id,
+                mode,
+                action,
+                source,
+                reason,
+            } => {
+                let mut fields = fields()
+                    .string("server", server)
+                    .string("request_id", request_id)
+                    .string("mode", mode)
+                    .string("action", action)
+                    .string("source", source);
+                if self.include_content
+                    && let Some(reason) = reason
+                {
+                    fields = fields.string("reason", reason);
+                }
+                (LogLevel::Info, "mcp.elicitation.resolved", fields)
+            }
             EventPayload::Warning { code, message } => {
                 let mut fields = fields().string("code", code);
                 if self.include_content {
@@ -2643,5 +2698,94 @@ mod tests {
         handle.observe(&session(), &warning("after"));
         assert_eq!(log.take_shutdown_warning(), None);
         assert!(!log_path(&dir).exists());
+    }
+    /// Hook outcomes, a hook-made approval, and MCP elicitation have fixed
+    /// log lines: the event, the actor, and the optional reason or message.
+    #[test]
+    fn hook_approval_and_elicitation_log_lines_are_pinned() {
+        let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+        handle.observe(
+            &session(),
+            &EventPayload::HookCompleted {
+                event: servo_agent_sdk::HookPoint::ToolBefore,
+                handler: "command#0".to_owned(),
+                outcome: "denied".to_owned(),
+                duration_ms: 12,
+                reason: Some("not this command".to_owned()),
+            },
+        );
+        handle.observe(
+            &session(),
+            &EventPayload::ApprovalResolved {
+                approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+                decision: servo_agent_sdk::ApprovalDecision::Deny,
+                by: servo_agent_sdk::ApprovalBy::Hook,
+            },
+        );
+        handle.observe(
+            &session(),
+            &EventPayload::McpElicitationRequested {
+                server: "fixture".to_owned(),
+                request_id: "answer".to_owned(),
+                mode: "form".to_owned(),
+                message: "Need your name".to_owned(),
+            },
+        );
+        handle.observe(
+            &session(),
+            &EventPayload::McpElicitationResolved {
+                server: "fixture".to_owned(),
+                request_id: "answer".to_owned(),
+                mode: "form".to_owned(),
+                action: "decline".to_owned(),
+                source: "policy".to_owned(),
+                reason: Some("no_owner".to_owned()),
+            },
+        );
+        insta::assert_snapshot!(read_log(&dir));
+    }
+
+    /// Without content the log keeps the shape and drops the handler's reason
+    /// and the server's message.
+    #[test]
+    fn hook_and_elicitation_content_is_omitted_unless_wanted() {
+        let (dir, _clock, _log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
+        handle.observe(
+            &session(),
+            &EventPayload::HookCompleted {
+                event: servo_agent_sdk::HookPoint::ToolBefore,
+                handler: "command#0".to_owned(),
+                outcome: "denied".to_owned(),
+                duration_ms: 12,
+                reason: Some("not this command".to_owned()),
+            },
+        );
+        handle.observe(
+            &session(),
+            &EventPayload::McpElicitationRequested {
+                server: "fixture".to_owned(),
+                request_id: "answer".to_owned(),
+                mode: "form".to_owned(),
+                message: "Need your name".to_owned(),
+            },
+        );
+        handle.observe(
+            &session(),
+            &EventPayload::McpElicitationResolved {
+                server: "fixture".to_owned(),
+                request_id: "answer".to_owned(),
+                mode: "form".to_owned(),
+                action: "decline".to_owned(),
+                source: "policy".to_owned(),
+                reason: Some("no_owner".to_owned()),
+            },
+        );
+        let text = read_log(&dir);
+        assert!(text.contains("hook.completed"), "{text}");
+        assert!(text.contains("mcp.elicitation.requested"), "{text}");
+        assert!(text.contains("mcp.elicitation.resolved"), "{text}");
+        assert!(!text.contains("not this command"), "{text}");
+        assert!(!text.contains("Need your name"), "{text}");
+        assert!(!text.contains("no_owner"), "{text}");
     }
 }

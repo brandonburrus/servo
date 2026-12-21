@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::PromptEnv;
-use servo_agent_sdk::{Contributions, PromptContribution};
+use servo_agent_sdk::{Contributions, InstructionSource, PromptContribution};
 
 /// The most tokens the base contribution may spend (tech spec, "System prompt").
 ///
@@ -101,6 +101,7 @@ pub struct Size {
 pub struct Prompt {
     text: String,
     sizes: Vec<Size>,
+    sources: Vec<InstructionSource>,
     system_prompt_warn_limit: u64,
 }
 
@@ -115,6 +116,11 @@ impl Prompt {
         &self.sizes
     }
 
+    /// Instruction files loaded into the prompt, in render order, without contents.
+    pub fn sources(&self) -> &[InstructionSource] {
+        &self.sources
+    }
+
     /// A copy carrying different text, for a caller that must scrub secrets
     /// before the prompt is stored and hashed.
     ///
@@ -126,6 +132,7 @@ impl Prompt {
         Self {
             text: text.into(),
             sizes: self.sizes.clone(),
+            sources: self.sources.clone(),
             system_prompt_warn_limit: self.system_prompt_warn_limit,
         }
     }
@@ -263,6 +270,7 @@ pub fn render_with(
     base: Option<&str>,
 ) -> Prompt {
     let mut replaced = false;
+    let mut sources = Vec::new();
     let mut blocks: Vec<Block> = contributions
         .prompts()
         .iter()
@@ -277,7 +285,9 @@ pub fn render_with(
                     replaced = true;
                     base.to_owned()
                 }
-                _ => registered.contribution().render(env)?,
+                _ => registered
+                    .contribution()
+                    .render_reporting(env, &mut |source| sources.push(source))?,
             };
             Some(Block {
                 order: registered.contribution().order(),
@@ -336,6 +346,7 @@ pub fn render_with(
     Prompt {
         text,
         sizes,
+        sources,
         system_prompt_warn_limit,
     }
 }

@@ -26,6 +26,7 @@ tokio = { workspace = true, features = ["process", "net"] }
 nix = { workspace = true, features = ["signal", "process"] }
 
 [dev-dependencies]
+insta.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "rt"] }
 tempfile = { workspace = true }
 

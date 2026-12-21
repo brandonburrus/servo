@@ -469,8 +469,9 @@ impl SlashCommand for McpSlash {
         &self,
         args: &str,
         services: &dyn FrontendServices,
-        _session: Arc<dyn SessionHandle>,
+        session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
+        self.connections.elicitation().attach(Some(session));
         self.dispatch(args, services).await.map_err(Error::from)
     }
 }

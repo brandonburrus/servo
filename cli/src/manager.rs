@@ -16,10 +16,10 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, Placed,
-    PluginRuntimeView, Presentation, PromptAdornment, Reaped, ReasoningInfo, Result, ResumeOpts,
-    ResumeTarget, SessionHandle, SessionManager, SlashCommand, StartupAnswer, StartupQuestion,
-    StatusContribution, WorktreeChoice, WorktreeRemoved,
+    CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome, HookPayload, HookPoint,
+    ListFilter, Listing, Opened, Placed, PluginRuntimeView, Presentation, PromptAdornment, Reaped,
+    ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionHandle, SessionManager, SlashCommand,
+    StartupAnswer, StartupQuestion, StatusContribution, WorktreeChoice, WorktreeRemoved,
 };
 
 use crate::app;
@@ -873,6 +873,19 @@ impl SessionManager for Sessions {
         let Some(deferred) = self.take_deferred(session)? else {
             return Ok(Placed::Kept { note: None });
         };
+        let mut payload = HookPayload::new(HookPoint::WorktreeCreate);
+        payload.source = Some("auto".to_owned());
+        payload.cwd = Some(deferred.source.display().to_string());
+        payload.root = deferred
+            .worktrees
+            .resolved_root()
+            .map(|root| root.display().to_string());
+        if let Some(reason) = hook_refusal(session.fire_hook(payload).await) {
+            self.restore_deferred(session, deferred)?;
+            return Err(Error::Invalid(format!(
+                "Automatic worktree placement was blocked: {reason}"
+            )));
+        }
         let placing = deferred.clone();
         let placement =
             tokio::task::spawn_blocking(move || placing.worktrees.place(&placing.source))
@@ -1073,6 +1086,19 @@ fn carried_effort(old: &ReasoningInfo, new: &ReasoningInfo) -> Option<String> {
 /// command that prints it still says what to do.
 fn refusal(fail: Fail) -> Error {
     Error::Invalid(fail.message())
+}
+
+/// Why a hook did not let an operation continue, if it did not.
+fn hook_refusal(outcome: HookOutcome) -> Option<String> {
+    match outcome {
+        HookOutcome::Continue => None,
+        HookOutcome::Block { reason }
+        | HookOutcome::Deny { reason }
+        | HookOutcome::Stop { reason }
+        | HookOutcome::Allow { reason }
+        | HookOutcome::Ask { reason } => Some(reason),
+        _ => Some("blocked by a hook".to_owned()),
+    }
 }
 
 /// A failure as the plugin API spells it: the readers of this boundary are
@@ -1806,7 +1832,18 @@ mod tests {
     /// A session `sessions` opened in `dir`, with its first prompt deferred as
     /// given; the store lives under `dir` too.
     async fn open_in(sessions: &Sessions, dir: &Path, deferred: Option<Deferred>) -> Opened {
-        use crate::assemble::tests::{new_session, prepared};
+        use crate::assemble::tests::prepared;
+        open_with(sessions, dir, deferred, prepared(dir)).await
+    }
+
+    /// A session `sessions` opened in `dir` from a prepared composition.
+    async fn open_with(
+        sessions: &Sessions,
+        dir: &Path,
+        deferred: Option<Deferred>,
+        prepared: crate::app::Prepared,
+    ) -> Opened {
+        use crate::assemble::tests::new_session;
 
         let workspace = dir.to_string_lossy().into_owned();
         let store = SessionStore::new(dir.join("store"));
@@ -1821,7 +1858,7 @@ mod tests {
             deferred,
         };
         sessions
-            .build(settled, prepared(dir), open, workspace, false)
+            .build(settled, prepared, open, workspace, false)
             .await
             .expect("a session")
     }
@@ -1941,6 +1978,72 @@ mod tests {
         );
         sessions
             .close(deferred_session.session, EndReason::Completed)
+            .await
+            .expect("closed");
+    }
+
+    /// A hook that blocks automatic placement stops the first send with its
+    /// reason, makes no worktree, and leaves the deferral for the next send.
+    #[tokio::test]
+    async fn an_auto_placement_blocked_by_a_hook_keeps_its_deferral_and_names_the_reason() {
+        let temp = tempfile::tempdir().expect("temp");
+        let dir = temp.path().canonicalize().expect("canonical");
+        let repo = dir.join("proj");
+        crate::worktree::testing::repository(&repo, false);
+        let root = dir.join("trees");
+        let marker = dir.join("invoked");
+        let config = serde_json::json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {
+                "openai": {
+                    "base_url": "https://api.example.test/v1",
+                    "api_key_env": "PATH"
+                }
+            },
+            "hooks": {
+                "handlers": [{
+                    "event": "worktree_create",
+                    "type": "command",
+                    "command": "/bin/sh",
+                    "args": [
+                        "-c",
+                        "touch \"$1\"; echo 'no auto tree' >&2; exit 2",
+                        "sh",
+                        marker.to_string_lossy()
+                    ],
+                    "matcher": "^auto$",
+                    "timeout_s": 5
+                }]
+            }
+        })
+        .to_string();
+        let sessions = manager();
+        let prepared = crate::assemble::tests::prepared_with(&repo, &config);
+        let opened = open_with(
+            &sessions,
+            &repo,
+            Some(deferred(&repo, &root, true)),
+            prepared,
+        )
+        .await;
+
+        for attempt in 0..2 {
+            let error = sessions
+                .before_first_send(&opened.session)
+                .await
+                .expect_err("the hook blocked placement");
+            assert!(marker.exists(), "attempt {attempt}: the handler ran");
+            assert!(
+                matches!(&error, Error::Invalid(message) if message.contains("no auto tree")),
+                "attempt {attempt}: {error:?}"
+            );
+            assert!(
+                !root.exists(),
+                "attempt {attempt}: nothing was made while blocked"
+            );
+        }
+        sessions
+            .close(opened.session, EndReason::Completed)
             .await
             .expect("closed");
     }

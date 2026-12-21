@@ -260,6 +260,20 @@ impl SessionHandle for Driven {
         self.hosted.hooks_active(plugin)
     }
 
+    async fn fire_hook(
+        &self,
+        payload: servo_agent_sdk::HookPayload,
+    ) -> servo_agent_sdk::HookOutcome {
+        self.hosted.fire_hook(payload).await
+    }
+
+    async fn elicit(
+        &self,
+        request: servo_agent_sdk::ElicitationRequest,
+    ) -> servo_agent_sdk::ElicitationOutcome {
+        self.hosted.elicit(request).await
+    }
+
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.hosted.sandbox()
     }
@@ -780,7 +794,7 @@ async fn drive(
             // of why it ended -- a panic is not a person stopping the session --
             // and gives the calls it announced the results a resume would
             // otherwise have to invent.
-            session.abandon_turn();
+            session.abandon_turn().await;
             Closing {
                 reason: EndReason::Error,
                 // The close that was waiting for the turn went with the unwind,
@@ -929,6 +943,8 @@ async fn run(
         answer,
     } = pending;
     let cancel = CancellationToken::new();
+    let cancel_source = session.cancel_source();
+    cancel_source.store(0, std::sync::atomic::Ordering::Relaxed);
     let before = session.messages().len();
     // Open before the turn is first polled: a steer that is already in the mailbox
     // when this turn is picked up is answered by the select below, possibly ahead of
@@ -961,7 +977,15 @@ async fn run(
                         // model switch mid-turn would change the model under the
                         // request already sent.
                         if let Some(waiting) =
-                            serve_while_running(call, &cancel, ids, queue, steering, idle)
+                            serve_while_running(
+                                call,
+                                &cancel,
+                                &cancel_source,
+                                ids,
+                                queue,
+                                steering,
+                                idle,
+                            )
                         {
                             mailbox.deferred.push_back(waiting);
                         }
@@ -971,6 +995,7 @@ async fn run(
                     // completion for no one.
                     None => {
                         left = true;
+                        cancel_source.store(2, std::sync::atomic::Ordering::Relaxed);
                         cancel.cancel();
                     }
                 },
@@ -1070,9 +1095,11 @@ fn closing(mailbox: &mut Mailbox<'_>) -> bool {
 
 /// Answer a call that arrived while a turn was running, or hand it back to be
 /// answered once the turn is over.
+#[allow(clippy::too_many_arguments)]
 fn serve_while_running(
     call: Call,
     cancel: &CancellationToken,
+    cancel_source: &std::sync::atomic::AtomicU8,
     ids: &Ids,
     queue: &mut VecDeque<Pending>,
     steering: &Steering,
@@ -1081,6 +1108,7 @@ fn serve_while_running(
     match call {
         Call::Interrupt { reply } => {
             // Interrupting an idle turn is not an error, and this one is running.
+            cancel_source.store(1, std::sync::atomic::Ordering::Relaxed);
             cancel.cancel();
             let _ = reply.send(Ok(()));
             None
@@ -1113,6 +1141,7 @@ fn serve_while_running(
         // Ending the session also stops the turn it is in the middle of, because
         // a frontend that is closing a session is not asking for the answer.
         Call::End { .. } => {
+            cancel_source.store(2, std::sync::atomic::Ordering::Relaxed);
             cancel.cancel();
             Some(call)
         }
@@ -1229,9 +1258,16 @@ async fn serve_idle(
                     // stops the command, a send queues behind it, and the rest is
                     // refused or waits for it to end.
                     Some(call) => {
-                        if let Some(waiting) =
-                            serve_while_running(call, &cancel, ids, queue, steering, idle)
-                        {
+                        let source = std::sync::atomic::AtomicU8::new(1);
+                        if let Some(waiting) = serve_while_running(
+                            call,
+                            &cancel,
+                            &source,
+                            ids,
+                            queue,
+                            steering,
+                            idle,
+                        ) {
                             mailbox.deferred.push_back(waiting);
                         }
                     }
@@ -1316,11 +1352,12 @@ async fn serve(
             Served::Continue
         }
         Call::SetModel { spec, reply } => {
-            let _ = reply.send(session.set_model(&spec).map(|choice| ModelInfo {
+            let result = session.set_model(&spec).await.map(|choice| ModelInfo {
                 provider: choice.provider,
                 model: choice.model,
                 api: choice.api,
-            }));
+            });
+            let _ = reply.send(result);
             Served::Continue
         }
         Call::Reload { reply } => {
@@ -1616,6 +1653,7 @@ mod tests {
                 reply,
             },
             &CancellationToken::new(),
+            &std::sync::atomic::AtomicU8::new(0),
             &Ids::new(),
             &mut queue,
             &Steering::default(),
@@ -1644,6 +1682,7 @@ mod tests {
                 reply,
             },
             &CancellationToken::new(),
+            &std::sync::atomic::AtomicU8::new(0),
             &Ids::new(),
             &mut queue,
             &Steering::default(),
@@ -1726,6 +1765,7 @@ mod tests {
                 reply,
             },
             &CancellationToken::new(),
+            &std::sync::atomic::AtomicU8::new(0),
             &Ids::new(),
             &mut queue,
             &Steering::default(),
@@ -1748,6 +1788,7 @@ mod tests {
         let held = serve_while_running(
             Call::Interrupt { reply },
             &cancel,
+            &std::sync::atomic::AtomicU8::new(0),
             &Ids::new(),
             &mut std::collections::VecDeque::new(),
             &Steering::default(),
@@ -2337,6 +2378,7 @@ mod tests {
                 reply,
             },
             &CancellationToken::new(),
+            &std::sync::atomic::AtomicU8::new(0),
             &Ids::new(),
             &mut queue,
             &steering,
@@ -2370,6 +2412,7 @@ mod tests {
                 reply,
             },
             &CancellationToken::new(),
+            &std::sync::atomic::AtomicU8::new(0),
             &Ids::new(),
             &mut queue,
             &steering,
@@ -3697,6 +3740,7 @@ mod tests {
         let held = serve_while_running(
             Call::Reload { reply },
             &CancellationToken::new(),
+            &std::sync::atomic::AtomicU8::new(0),
             &Ids::new(),
             &mut queue,
             &Steering::default(),

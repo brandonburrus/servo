@@ -1,15 +1,20 @@
-//! Where in the loop a plugin's hook can be asked to act.
+//! Where in a session a plugin's hook, or a configured handler, can be asked to
+//! act.
 //!
-//! The names are wire values: a `plugin.error` records the point that faulted as
-//! one of these, so renaming a variant breaks stored logs.
+//! The names are wire values: `plugin.error`, `hook.completed`, and configured
+//! handler payloads all spell the point as one of these, so renaming a variant
+//! breaks stored logs and configured handlers.
 
 use serde::{Deserialize, Serialize};
 
-/// The eight points a session offers a plugin a hook at.
+/// The points a session offers a plugin a hook at.
 ///
-/// The order is the order the loop reaches them in within one turn, which is what
-/// makes it useful in a log. `SessionStart` and `SessionEnd` happen once; every
-/// other point happens once per turn, or once per tool call.
+/// The order is the order a session reaches them in: session boundaries first
+/// and last, turn and tool points inside a turn, and the operation points where
+/// the operation happens. `SessionStart` and `SessionEnd` happen once per
+/// session; every other point happens when its operation does, which can be once
+/// per session, once per turn, or once per call.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HookPoint {
@@ -29,6 +34,32 @@ pub enum HookPoint {
     ToolBefore,
     /// The output of a `bash` call that ran.
     ToolAfter,
+    /// A headless session is starting without a person to ask.
+    Headless,
+    /// Instructions were loaded for the model.
+    InstructionsLoaded,
+    /// A turn ended, however it ended.
+    TurnEnd,
+    /// A running turn was interrupted.
+    Interrupt,
+    /// A compaction is about to summarize the transcript.
+    PreCompaction,
+    /// A compaction committed.
+    PostCompaction,
+    /// An approval request is about to be offered.
+    PermissionRequest,
+    /// A worktree is about to be created.
+    WorktreeCreate,
+    /// A worktree is about to be removed.
+    WorktreeRemove,
+    /// A model switch is about to commit.
+    PreModelSwitch,
+    /// A model switch committed.
+    PostModelSwitch,
+    /// An MCP server asked for elicitation.
+    McpElicitation,
+    /// An MCP elicitation was resolved.
+    McpElicitationResult,
 }
 
 impl HookPoint {
@@ -44,6 +75,19 @@ impl HookPoint {
             Self::ModelResponse => "model_response",
             Self::ToolBefore => "tool_before",
             Self::ToolAfter => "tool_after",
+            Self::Headless => "headless",
+            Self::InstructionsLoaded => "instructions_loaded",
+            Self::TurnEnd => "turn_end",
+            Self::Interrupt => "interrupt",
+            Self::PreCompaction => "pre_compaction",
+            Self::PostCompaction => "post_compaction",
+            Self::PermissionRequest => "permission_request",
+            Self::WorktreeCreate => "worktree_create",
+            Self::WorktreeRemove => "worktree_remove",
+            Self::PreModelSwitch => "pre_model_switch",
+            Self::PostModelSwitch => "post_model_switch",
+            Self::McpElicitation => "mcp_elicitation",
+            Self::McpElicitationResult => "mcp_elicitation_result",
         }
     }
 }
@@ -71,6 +115,19 @@ mod tests {
             HookPoint::ModelResponse,
             HookPoint::ToolBefore,
             HookPoint::ToolAfter,
+            HookPoint::Headless,
+            HookPoint::InstructionsLoaded,
+            HookPoint::TurnEnd,
+            HookPoint::Interrupt,
+            HookPoint::PreCompaction,
+            HookPoint::PostCompaction,
+            HookPoint::PermissionRequest,
+            HookPoint::WorktreeCreate,
+            HookPoint::WorktreeRemove,
+            HookPoint::PreModelSwitch,
+            HookPoint::PostModelSwitch,
+            HookPoint::McpElicitation,
+            HookPoint::McpElicitationResult,
         ]
         .iter()
         .map(|point| point.as_str())
@@ -86,6 +143,19 @@ mod tests {
                 "model_response",
                 "tool_before",
                 "tool_after",
+                "headless",
+                "instructions_loaded",
+                "turn_end",
+                "interrupt",
+                "pre_compaction",
+                "post_compaction",
+                "permission_request",
+                "worktree_create",
+                "worktree_remove",
+                "pre_model_switch",
+                "post_model_switch",
+                "mcp_elicitation",
+                "mcp_elicitation_result",
             ]
         );
         assert_eq!(

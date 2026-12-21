@@ -73,8 +73,9 @@ pub use frontend::{
     TranscriptVerbosity,
 };
 pub use hooks::{
-    BashCall, BashOutput, EndReason, Hook, HookEvent, HookOutcome, ModelRef, RedactFn,
-    RegisteredHook, SessionCtx, SessionState, WarnFn,
+    BashCall, BashOutput, ElicitationOutcome, ElicitationRequest, EndReason, Hook, HookEvent,
+    HookOutcome, HookPayload, HookRunner, ModelRef, RedactFn, RegisteredHook, SessionCtx,
+    SessionState, WarnFn,
 };
 pub use manager::{
     CreateOpts, ForkOpts, Forked, ListFilter, Listing, Opened, Placed, Presentation, ResumeOpts,
@@ -92,7 +93,7 @@ pub use plugin::{
 pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
 #[cfg(unix)]
 pub use process::ProcessExecutor;
-pub use prompt::PromptContribution;
+pub use prompt::{InstructionSource, PromptContribution};
 pub use protocol::*;
 pub use provider::{Provider, ProviderEndpoint, ProviderFactory, redacted_url};
 pub use sandbox::{

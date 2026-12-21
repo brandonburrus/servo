@@ -37,7 +37,7 @@ folded into a later committed event. Schema version for this build is `1`.
 | `shell.output` | No | `shell_id`, `data` |
 | `shell.finished` | Yes | `shell_id`, `msg_id`, `command`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
 | `approval.requested` | Yes | `approval_id`, `call_id`, `kind` (`sandbox.escalation`), `detail` |
-| `approval.resolved` | Yes | `approval_id`, `decision` (`allow_once` \| `allow_unsandboxed` \| `deny`), `by` (`user` \| `policy`) |
+| `approval.resolved` | Yes | `approval_id`, `decision` (`allow_once` \| `allow_unsandboxed` \| `deny`), `by` (`user` \| `policy` \| `hook`) |
 | `question.requested` | Yes | `question_id`, `call_id`, `question` (redacted), `title?`, `choices?`, `multiple` |
 | `question.resolved` | Yes | `question_id`, `outcome` (`answered` \| `declined` \| `cancelled`) |
 | `command.invoked` | Yes | `call_id?`, `invocation_id`, `name`, `argv` |
@@ -45,6 +45,9 @@ folded into a later committed event. Schema version for this build is `1`.
 | `command.reaped` | Yes | `pid`, `outcome` (`stopped` \| `unverified`), `reason?`, `session_id?` (the child session the group belonged to; absent when the command was the session's own) |
 | `child.spawned` | Yes | `child_id`, `kind` (`child` \| `fork`), `spec` |
 | `context.edit` | Yes | `op` (`drop` \| `summarize` \| `pin` \| `unpin`), `msg_ids`, `text?` (the summary, for `summarize` only) |
+| `hook.completed` | Yes | `event`, `handler`, `outcome` (`continued` \| `stopped` \| `denied` \| `allowed` \| `asked` \| `error` \| `timeout`), `duration_ms`, `reason?`. One configured handler invocation finished, recorded before its decision is acted on |
+| `mcp.elicitation.requested` | Yes | `server`, `request_id`, `mode` (`form` \| `url`), `message` (redacted) |
+| `mcp.elicitation.resolved` | Yes | `server`, `request_id`, `mode`, `action` (`accept` \| `decline` \| `cancel`), `source` (`user` \| `hook` \| `policy` \| `cancel`), `reason?` |
 | `plugin.error` | Yes | `plugin`, `point`, `message` |
 | `plugin.event` | Yes | `plugin`, `kind`, `data` (plugin-defined object; the `sandbox` plugin's `macos` executor emits `kind: "network.denied"` with a redacted destination `host`, `reason`, `command_id`, `port`, `ts_ms`, and optional `session_id`) |
 | `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`} |
@@ -89,9 +92,9 @@ or both, where `network` is `"open"` or `{"hosts": ["host:port"]}`. `exit_code`
 is absent when the command was ended by a signal. Paths and hosts are redacted
 like other recorded text.
 
-`by` is `user` when a person answered, including by interrupting, and `policy`
-when the headless policy did or when a resume closed a request that was never
-answered. A build that predates these events cannot open a log that holds them.
+`by` is `user` when a person answered, including by interrupting, `hook` when a
+`permission_request` handler decided it, and `policy` when the headless policy
+did or when a resume closed a request that was never answered. A build that predates these events cannot open a log that holds them.
 
 ### Owner questions
 
@@ -189,6 +192,7 @@ The default `core.identity` view builds the next request in log order:
 | `shell.finished` | `{role:"user", content}` at the place the event sits in the log, with the event's `msg_id`: `<shell command="…">`, the result header and `output_inline` as a `tool.finished` writes them, then `</shell>`. A `<shell` or `</shell` in the output is turned into text that is not a tag, in any letter case, so output cannot close the block. A person's command has no call to answer, so it is a user message and not a tool result. |
 | `shell.started` | Nothing; only the end of a command is a message |
 | `approval.requested`, `approval.resolved` | Nothing; the call's result carries what the model is told |
+| `hook.completed`, `mcp.elicitation.requested`, `mcp.elicitation.resolved` | Nothing; hook outcomes and MCP elicitation records are bookkeeping, not transcript messages |
 | `question.requested`, `question.resolved` | Nothing; the answer and context reach the model only as the hosting command's output, and the question records are kept in the snapshot's `questions`, not messages |
 | `command.invoked`, `command.finished` | Nothing; an invocation is a record, not a message |
 | `context.edit` | Nothing; the messages stay whole and the edit is applied to the view, in log order, by the `core.edits` policy of the `context` plugin. A pinned message ignores a later `drop` or `summarize`, and a tool result follows the message that made its call. |

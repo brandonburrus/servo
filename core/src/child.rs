@@ -506,6 +506,41 @@ impl BackgroundSlot {
     }
 }
 
+/// The reentrant hook runner, shared with every handle built over this hosting.
+#[derive(Clone, Default)]
+pub(crate) struct HookService(Arc<Mutex<Option<Arc<dyn servo_agent_sdk::HookRunner>>>>);
+
+impl fmt::Debug for HookService {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HookService")
+            .field(
+                "installed",
+                &self
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .is_some(),
+            )
+            .finish()
+    }
+}
+
+impl HookService {
+    fn get(&self) -> Option<Arc<dyn servo_agent_sdk::HookRunner>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set(&self, runner: Arc<dyn servo_agent_sdk::HookRunner>) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(runner);
+    }
+}
+
 /// What a session is, where it runs, and what it can hand on to a child.
 #[derive(Clone, Debug)]
 pub struct Hosting {
@@ -544,6 +579,8 @@ pub struct Hosting {
     /// The session-owned background process service, installed once the shell
     /// exists and shared with every handle built over this hosting.
     background: BackgroundSlot,
+    /// The session's reentrant hook runner, installed once the session exists.
+    hooks: HookService,
 }
 
 /// Where a handle sits: what it is, the host that builds its children, and the log
@@ -633,6 +670,7 @@ impl Hosting {
             posture: None,
             faults: crate::HookFaults::default(),
             background: BackgroundSlot::default(),
+            hooks: HookService::default(),
         }
     }
 
@@ -662,6 +700,11 @@ impl Hosting {
     #[must_use]
     pub fn faults(&self) -> crate::HookFaults {
         self.faults.clone()
+    }
+
+    /// Install the reentrant hook runner the session's chain exposes.
+    pub fn set_hook_runner(&self, runner: Arc<dyn servo_agent_sdk::HookRunner>) {
+        self.hooks.set(runner);
     }
 
     /// The same session, naming `dir` as its own directory in the store.
@@ -836,6 +879,28 @@ impl SessionHandle for CurrentSession {
 
     fn hooks_active(&self, plugin: &str) -> bool {
         !self.lineage.hosting.faults.is_off(plugin)
+    }
+
+    async fn fire_hook(
+        &self,
+        payload: servo_agent_sdk::HookPayload,
+    ) -> servo_agent_sdk::HookOutcome {
+        match self.lineage.hosting.hooks.get() {
+            Some(runner) => runner.fire(payload).await,
+            None => servo_agent_sdk::HookOutcome::Continue,
+        }
+    }
+
+    async fn elicit(
+        &self,
+        request: servo_agent_sdk::ElicitationRequest,
+    ) -> servo_agent_sdk::ElicitationOutcome {
+        match self.lineage.hosting.hooks.get() {
+            Some(runner) => runner.elicit(request).await,
+            None => {
+                servo_agent_sdk::ElicitationOutcome::declined("policy", Some("no_owner".to_owned()))
+            }
+        }
     }
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
@@ -1025,6 +1090,28 @@ impl SessionHandle for ChildSession {
 
     fn hooks_active(&self, plugin: &str) -> bool {
         !self.lineage.hosting.faults.is_off(plugin)
+    }
+
+    async fn fire_hook(
+        &self,
+        payload: servo_agent_sdk::HookPayload,
+    ) -> servo_agent_sdk::HookOutcome {
+        match self.lineage.hosting.hooks.get() {
+            Some(runner) => runner.fire(payload).await,
+            None => servo_agent_sdk::HookOutcome::Continue,
+        }
+    }
+
+    async fn elicit(
+        &self,
+        request: servo_agent_sdk::ElicitationRequest,
+    ) -> servo_agent_sdk::ElicitationOutcome {
+        match self.lineage.hosting.hooks.get() {
+            Some(runner) => runner.elicit(request).await,
+            None => {
+                servo_agent_sdk::ElicitationOutcome::declined("policy", Some("no_owner".to_owned()))
+            }
+        }
     }
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
@@ -1273,6 +1360,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
                     background: BackgroundSlot::from_option(
                         background.map(|service| service as Arc<dyn BackgroundProcesses>),
                     ),
+                    hooks: HookService::default(),
                 },
                 host,
                 emitter,

@@ -56,7 +56,7 @@ load, and refuses duplicate ids. A different sandbox is still a different
 
 ## Built-in plugins
 
-The default build links fifteen plugins:
+The default build links sixteen plugins:
 
 | Plugin | Required | Contributes |
 |---|---|---|
@@ -74,11 +74,12 @@ The default build links fifteen plugins:
 | [`compaction`](/reference/built-in-plugins/compaction/) | No, enabled by default | `/compact`, the `compaction` context policy, and optional automatic compaction |
 | [`budgeting`](/reference/built-in-plugins/budgeting/) | No, enabled by default | Turns, requests, tokens, and cost limits that stop a session, and `servo usage` |
 | [`sandbox`](/reference/built-in-plugins/sandbox/) | No, enabled by default | The `macos` executor factory (`sandbox-exec`), loopback egress broker, and denial audit |
+| [`hooks`](/reference/built-in-plugins/hooks/) | No, enabled by default | User-configured command and HTTP handlers at lifecycle events |
 | [`secrets`](/reference/built-in-plugins/secrets/) | No, enabled by default | Keychain-backed secret storage, provider key resolution, and redaction |
 
 ## Loading and startup checks
 
-Plugins register in a fixed order: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`, `btw`, `tui` when its feature is compiled in, `sandbox`, `context_files`, `skills`, `mcp`, then `budgeting`. The composition root lists the plugins for the build.
+Plugins register in a fixed order: `core`, `headless`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`, `btw`, `tui` when its feature is compiled in, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`, then `hooks`. The composition root lists the plugins for the build.
 A plugin's manifest priority orders its own contributions within a kind, such as
 prompt blocks or hooks at the same point. It does not reorder the plugin list.
 
@@ -97,7 +98,7 @@ Before a session starts, Servo checks the installed set:
 `tui` is optional. Setting `tui.disabled` turns off the terminal interface and
 its slash commands while `servo run` continues to work. `sandbox` is optional,
 but on macOS the default `sandbox.mode` is `macos`; disabling the plugin while
-keeping that mode makes startup fail with no executor for `macos`. `context_files` is optional, and disabling it only removes the repository context from the prompt. `jobs` is optional; disabling it removes the `job` command, `/jobs`, and the plugin's hooks and metadata, while the host keeps supervising background jobs and reconciles them on resume.
+keeping that mode makes startup fail with no executor for `macos`. `context_files` is optional, and disabling it only removes the repository context from the prompt. `jobs` is optional; disabling it removes the `job` command, `/jobs`, and the plugin's hooks and metadata, while the host keeps supervising background jobs and reconciles them on resume. `hooks` is optional; disabling it removes user-configured handlers while Rust plugin hooks remain active.
 
 ## Inspecting and configuring plugins
 
