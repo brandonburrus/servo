@@ -103,7 +103,7 @@ The feel is float and settle. Elements rise a short distance, decelerate, and st
 - Header: glass opacity and shadow tighten after `12px` of scroll.
 - Dialog: scrim fades, panel slides in slightly from `-10px` and scales from `0.985` to `1`.
 - Page changes: internal navigations swap in place through Astro's ClientRouter and cross-fade the viewport over `180ms` out and `300ms` in over the page ground. Browsers without View Transitions use Astro's animation fallback, and the page ground stays painted on the root canvas throughout.
-- Ambient motion: the cover topography fades in and drifts on a 48 second loop. Two soft accent-light gradient bands sweep across the contour paths over 24 seconds. The landing cover reveals in sequence: the title enters first at `0ms`, the tagline at `80ms`, the install row at `180ms`, then the three area cards rise one by one starting at `320ms` with an `80ms` stagger; each takes `700ms`. Each element takes its timing from `--reveal-duration` and `--reveal-delay`. All motion and the fade stop under `prefers-reduced-motion`.
+- Ambient motion: the cover topography fades in and drifts on a 48 second loop. Two soft accent-light gradient bands sweep across the contour paths over 24 seconds. The landing cover enters in sequence without a visibility flash: the title is visible immediately, the tagline fades in at `140ms`, the install row at `580ms`, the three area cards rise together with a `90ms` stagger starting at `1020ms`, and the titlebar slides down last at `1680ms` alongside the version label. All motion and the fade stop under `prefers-reduced-motion`.
 - Reduced motion: every transform and drift is disabled; state changes remain as instant color and opacity shifts.
 
 ## Iconography

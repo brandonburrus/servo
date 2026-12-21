@@ -21,6 +21,7 @@ interface Props {
   pagefind?: boolean;
   canonicalPath?: string;
   backdrop?: boolean;
+  landingEntrance?: boolean;
 }
 
 const {
@@ -35,6 +36,7 @@ const {
   pagefind = true,
   canonicalPath,
   backdrop = false,
+  landingEntrance = false,
 } = Astro.props;
 
 const site = Astro.site ?? new URL('https://getservo.dev');
@@ -79,7 +81,7 @@ const ogImage = new URL('/og/default.png', site).toString();
     </script>
     <ClientRouter />
   </head>
-  <body class:list={[backdrop && 'has-backdrop']}>
+  <body class:list={[backdrop && 'has-backdrop', landingEntrance && 'has-landing-entrance']}>
     {backdrop && (
       <div class="ambient" aria-hidden="true">
         <TopographyBackdrop />

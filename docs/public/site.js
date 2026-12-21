@@ -10,7 +10,6 @@ function initPage() {
   const controller = new AbortController();
   const { signal } = controller;
   const copyTimers = new Set();
-  let revealObserver = null;
 
   /* ---------- Theme ---------- */
   const themeButtons = Array.from(document.querySelectorAll('.theme-toggle'));
@@ -348,36 +347,6 @@ function initPage() {
     );
   }
 
-  /* ---------- Progressive reveals ---------- */
-  const reveals = Array.from(document.querySelectorAll('.enter, .reveal'));
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-
-  if (reveals.length && !reduceMotion.matches && 'IntersectionObserver' in window) {
-    root.dataset.motion = 'on';
-    revealObserver = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          entry.target.dataset.revealed = 'true';
-          revealObserver.unobserve(entry.target);
-        }
-      },
-      { rootMargin: '0px 0px -8% 0px', threshold: 0.08 },
-    );
-    for (const element of reveals) revealObserver.observe(element);
-    reduceMotion.addEventListener?.(
-      'change',
-      (event) => {
-        if (!event.matches) return;
-        delete root.dataset.motion;
-        revealObserver?.disconnect();
-      },
-      { signal },
-    );
-  } else {
-    delete root.dataset.motion;
-  }
-
   /* ---------- Table of contents active section ---------- */
   const tocNavs = Array.from(document.querySelectorAll('.docs-toc'));
   if (tocNavs.length) {
@@ -713,8 +682,6 @@ function initPage() {
 
   return () => {
     controller.abort();
-    revealObserver?.disconnect();
-    delete root.dataset.motion;
     root.classList.remove('menu-open');
     for (const timer of copyTimers) clearTimeout(timer);
     copyTimers.clear();
