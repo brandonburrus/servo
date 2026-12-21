@@ -56,7 +56,7 @@ file (`SERVO_CONFIG`, otherwise `<servo_home>/config.json`) is protected whereve
 it points. Protected and write-denied paths are canonicalized through their
 longest existing prefix and then appended lexically, so a path that does not
 exist yet is still denied. Writable allows cover the workspace, the session's own
-directory, the session temp directory, `/private/tmp`, and `/dev/null`/`/dev/tty`
+directory, the session temp directory, `/private/tmp`, and only `/dev/null` among devices (`/dev/tty` is not writable, so a sandboxed command cannot reach the frontend terminal)
 (`/dev/random` and `/dev/urandom` are readable). Profile order emits broad
 writable allows (excluding the own session), protected read/write denies, an
 own-session read/write allow, write-only subpath denies, literal entry denies,
@@ -116,8 +116,10 @@ timeout. Upstream connections share a 30-second dial deadline, dialled in short
 slices that observe shutdown, and the accept loop retries transient accept errors
 with bounded 20ms–500ms backoff while stopping on shutdown. `CONNECT` is refused
 with `403` and audited whenever the policy has any non-IP-literal deny rule,
-because a tunnel cannot inspect the hostname inside TLS; IP-literal deny rules are
-enforced against every resolved address before connecting. Plain HTTP accepts only
+because a tunnel cannot inspect the hostname inside TLS. A destination refused
+by the allow/deny rules is refused before resolution, so it is never looked up;
+IP-literal deny rules are enforced against every resolved address of a permitted
+destination before connecting. Plain HTTP accepts only
 `http://` absolute-form, origin-form, or `*` targets with a valid `Host`, rejects
 unsupported targets and malformed headers with `400`, validates the authority,
 rewrites `Host` to the checked destination, strips hop-by-hop headers (including

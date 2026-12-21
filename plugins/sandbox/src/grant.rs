@@ -37,6 +37,11 @@ pub(crate) fn narrow_grant(rules: &Rules<'_>, denials: &[Denial]) -> Option<Capa
     let mut hosts = Vec::new();
     for denial in denials {
         let operation = denial.operation.as_str();
+        if denial.target == "/dev/tty" {
+            // The terminal is never a narrow grant: a command must not be
+            // handed the approval surface or clipboard back on a rerun.
+            continue;
+        }
         if operation == PROXY_DENIED {
             return None;
         }
@@ -253,6 +258,20 @@ mod tests {
                 (PROXY_DENIED, "localhost:80")
             ]),
             None
+        );
+    }
+
+    #[test]
+    fn the_terminal_is_never_offered() {
+        let fixture = Fixture::new(NetworkMode::Off);
+
+        assert_eq!(fixture.grant(&[("file-write-data", "/dev/tty")]), None);
+        assert_eq!(
+            fixture.grant(&[
+                ("file-write-data", "/dev/tty"),
+                ("file-write-create", "/opt/out/a")
+            ]),
+            write(&["/opt/out"])
         );
     }
 

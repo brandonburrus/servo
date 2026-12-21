@@ -900,7 +900,7 @@ impl Profile {
                 quote(pattern)
             ));
         }
-        out.push_str("(allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\"))\n");
+        out.push_str("(allow file-write* (literal \"/dev/null\"))\n");
         out.push_str("(allow file-read* (literal \"/dev/random\") (literal \"/dev/urandom\"))\n");
         if let Some(socket) = socket {
             let path = socket.trim();
@@ -961,6 +961,7 @@ struct Broker {
     credentials: Credentials,
     connections: Connections,
     handlers: Handlers,
+    resolver: Resolver,
 }
 
 impl std::fmt::Debug for Broker {
@@ -976,6 +977,24 @@ impl Broker {
         sink: Option<Arc<dyn AuditSink>>,
         session_id: Option<SessionId>,
         redactor: Option<Arc<dyn TextRedactor>>,
+    ) -> Result<Self> {
+        Self::start_with(
+            policy,
+            audit_path,
+            sink,
+            session_id,
+            redactor,
+            Resolver::system(),
+        )
+    }
+
+    fn start_with(
+        policy: NetworkPolicy,
+        audit_path: Option<PathBuf>,
+        sink: Option<Arc<dyn AuditSink>>,
+        session_id: Option<SessionId>,
+        redactor: Option<Arc<dyn TextRedactor>>,
+        resolver: Resolver,
     ) -> Result<Self> {
         validate_policy(&policy)?;
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|error| {
@@ -1008,6 +1027,7 @@ impl Broker {
             credentials,
             connections: connections.clone(),
             handlers: handlers.clone(),
+            resolver,
         };
         let stop = broker.shutdown.clone();
         let policy = broker.policy.clone();
@@ -1015,6 +1035,7 @@ impl Broker {
         let credentials = broker.credentials.clone();
         let accept_connections = connections;
         let accept_handlers = handlers;
+        let accept_resolver = broker.resolver.clone();
         let handle = std::thread::Builder::new()
             .name("servo-egress-broker".to_owned())
             .spawn(move || {
@@ -1027,6 +1048,7 @@ impl Broker {
                         credentials,
                         connections: accept_connections,
                         handlers: accept_handlers,
+                        resolver: accept_resolver,
                     },
                 );
             })
@@ -1334,6 +1356,7 @@ struct AcceptState {
     credentials: Credentials,
     connections: Connections,
     handlers: Handlers,
+    resolver: Resolver,
 }
 
 fn accept_loop(listener: TcpListener, shutdown: Arc<AtomicBool>, state: AcceptState) {
@@ -1350,6 +1373,7 @@ where
         credentials,
         connections,
         handlers,
+        resolver,
     } = state;
     let mut backoff = Duration::from_millis(20);
     while !shutdown.load(Ordering::SeqCst) {
@@ -1367,14 +1391,21 @@ where
                 let credentials = Arc::clone(&credentials);
                 let connections = connections.clone();
                 let guard_handlers = handlers.clone();
+                let resolver = resolver.clone();
                 let spawned = std::thread::Builder::new()
                     .name("servo-egress-connection".to_owned())
                     .spawn(move || {
                         let _guard = HandlerGuard {
                             handlers: guard_handlers,
                         };
-                        let _ =
-                            handle_connection(stream, &policy, &audit, &credentials, &connections);
+                        let _ = handle_connection(
+                            stream,
+                            &policy,
+                            &audit,
+                            &credentials,
+                            &connections,
+                            &resolver,
+                        );
                     });
                 if spawned.is_err() {
                     handlers.leave();
@@ -1698,17 +1729,22 @@ fn hop_header(name: &str, connection_tokens: &[String]) -> bool {
         || connection_tokens.iter().any(|token| token == &lower)
 }
 
-/// Whether `host` can be reached only at an address an IP deny rule covers, or
-/// cannot be looked up to find out: either way no grant to the host helps.
-fn resolves_to_denied(policy: &NetworkPolicy, host: &str, port: u16) -> bool {
-    if !policy.deny.iter().any(|rule| rule.ip_literal().is_some()) {
-        return false;
+type Lookup = dyn Fn(&str, u16) -> std::io::Result<Vec<SocketAddr>> + Send + Sync;
+
+/// Resolves destination names for the broker, injectable so tests can count
+/// lookups and prove refused names are never resolved.
+#[derive(Clone)]
+struct Resolver(Arc<Lookup>);
+
+impl Resolver {
+    fn system() -> Self {
+        Self(Arc::new(|host, port| {
+            (host, port).to_socket_addrs().map(Iterator::collect)
+        }))
     }
-    match (host, port).to_socket_addrs() {
-        Ok(addresses) => addresses
-            .into_iter()
-            .any(|address| policy.ip_denial_reason(address.ip(), port).is_some()),
-        Err(_) => true,
+
+    fn resolve(&self, host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+        (self.0)(host, port)
     }
 }
 
@@ -1718,6 +1754,7 @@ fn handle_connection(
     audit: &Audit,
     credentials: &Credentials,
     connections: &Connections,
+    resolver: &Resolver,
 ) -> std::io::Result<()> {
     let mut tracked = Tracker::new(connections);
     tracked.track(&client);
@@ -1849,13 +1886,16 @@ fn handle_connection(
         .denial_reason(&host, port)
         .filter(|reason| *reason == "deny rule" || !granted)
     {
-        // Allowing the host would not get it past a rule that names what it
-        // resolves to, so only a destination nothing covers can be granted.
-        let covered = reason == "deny rule" || resolves_to_denied(policy, &host, port);
+        // A name refused before the connection path is never resolved: an IP
+        // deny rule is applied only to candidates of an allowed destination.
         remember(
             &host,
             port,
-            if covered { PROXY_DENIED } else { PROXY_REFUSAL },
+            if reason == "deny rule" {
+                PROXY_DENIED
+            } else {
+                PROXY_REFUSAL
+            },
         );
         audit.record(&host, port, reason, command_id.as_deref());
         return reject(&mut client, 403, "Forbidden");
@@ -1896,10 +1936,7 @@ fn handle_connection(
         }
     }
 
-    let candidates: Vec<SocketAddr> = match (host.as_str(), port).to_socket_addrs() {
-        Ok(addresses) => addresses.collect(),
-        Err(_) => Vec::new(),
-    };
+    let candidates: Vec<SocketAddr> = resolver.resolve(&host, port).unwrap_or_default();
     if candidates.is_empty() {
         return reject(&mut client, 502, "Bad Gateway");
     }
@@ -2289,25 +2326,57 @@ mod tests {
     }
 
     #[test]
-    fn a_host_that_resolves_to_a_denied_address_is_denied_not_merely_refused() {
-        for (allow, host) in [
-            (&["localhost"][..], "localhost"),
-            (&[][..], "localhost"),
-            (&[][..], "never-resolves.invalid"),
-        ] {
-            let broker = start(policy(NetworkMode::Allowlist, allow, &["127.0.0.1"]), None);
-            let token = broker
-                .credential(Some("call-1"), Vec::new())
-                .expect("token");
+    fn an_allowlisted_host_that_resolves_to_a_denied_address_is_denied_not_merely_refused() {
+        let broker = start(
+            policy(NetworkMode::Allowlist, &["localhost"], &["127.0.0.1"]),
+            None,
+        );
+        let token = broker
+            .credential(Some("call-1"), Vec::new())
+            .expect("token");
 
+        assert!(through(&broker, &token, "localhost").contains("403"));
+
+        assert_eq!(
+            broker.refusals(&token),
+            vec![Denial::new(PROXY_DENIED, "localhost:80")]
+        );
+    }
+
+    #[test]
+    fn a_host_off_the_allowlist_is_refused_without_resolving_it() {
+        let resolved = Arc::new(AtomicU32::new(0));
+        let counter = Arc::clone(&resolved);
+        let resolver = Resolver(Arc::new(move |host, port| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            (host, port).to_socket_addrs().map(Iterator::collect)
+        }));
+        let broker = Broker::start_with(
+            policy(NetworkMode::Allowlist, &[], &["127.0.0.1"]),
+            None,
+            None,
+            None,
+            None,
+            resolver,
+        )
+        .expect("broker starts");
+        let token = broker
+            .credential(Some("call-1"), Vec::new())
+            .expect("token");
+
+        for host in ["localhost", "never-resolves.invalid"] {
             assert!(through(&broker, &token, host).contains("403"), "{host}");
-
             assert_eq!(
                 broker.refusals(&token),
-                vec![Denial::new(PROXY_DENIED, format!("{host}:80"))],
-                "{allow:?} {host}"
+                vec![Denial::new(PROXY_REFUSAL, format!("{host}:80"))],
+                "{host}"
             );
         }
+        assert_eq!(
+            resolved.load(Ordering::SeqCst),
+            0,
+            "refused names are not resolved"
+        );
     }
 
     #[test]
@@ -2809,6 +2878,14 @@ mod tests {
 
         let (status, denials) = run_granted(&executor, &workspace, &write, None).await;
         assert!(!status.success());
+        let raw = denials;
+        // The shell also probes the controlling tty; it is denied, but it is
+        // not what this grant is about.
+        let denials: Vec<Denial> = raw
+            .iter()
+            .filter(|denial| denial.target != "/dev/tty")
+            .cloned()
+            .collect();
         assert_eq!(
             denials,
             vec![Denial::new(
@@ -2816,7 +2893,7 @@ mod tests {
                 target.to_string_lossy().into_owned()
             )]
         );
-        let offered = executor.grant_for(&denials).expect("a narrow grant");
+        let offered = executor.grant_for(&raw).expect("a narrow grant");
         assert_eq!(
             offered.write,
             vec![canonical(&outside).to_string_lossy().into_owned()]
@@ -5570,6 +5647,7 @@ mod tests {
             credentials: Arc::new(Mutex::new(HashMap::new())),
             connections: Connections::new(shutdown.clone()),
             handlers: Handlers::new(),
+            resolver: Resolver::system(),
         };
         let mut calls = 0;
         let start = Instant::now();
@@ -5758,9 +5836,7 @@ mod tests {
                     quote(path.to_str().expect("path"))
                 )
             })
-            .chain([
-                "(allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\"))".to_owned(),
-            ])
+            .chain(["(allow file-write* (literal \"/dev/null\"))".to_owned()])
             .collect();
 
         let profile = rendered(layout);

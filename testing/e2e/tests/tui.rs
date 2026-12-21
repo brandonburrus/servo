@@ -3102,6 +3102,57 @@ fn a_refused_command_is_answered_at_the_surface() {
     assert_eq!(resumed.wait_for_exit(), 0);
 }
 
+/// A sandboxed command cannot write to the terminal through `/dev/tty`, so it
+/// cannot set the clipboard with OSC 52 or repaint over the approval box.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_command_cannot_write_to_the_terminal() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let asks = || Reply {
+        assert: Assert::default(),
+        text: None,
+        tool_calls: vec![common::scenario::ToolCall {
+            name: "bash".to_owned(),
+            arguments: serde_json::json!({
+                "command": "printf '\\033]52;c;c2VjcmV0\\007' > /dev/tty",
+                "description": "Ask the terminal to copy a secret",
+            }),
+        }],
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+        usage: None,
+    };
+    let refused = Reply {
+        assert: Assert {
+            last_tool_result: Some("(?s)^exit=1.*Not rerun: refused by the user".to_owned()),
+            ..Assert::default()
+        },
+        text: Some("tty blocked".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+        usage: None,
+    };
+    let mock = Mock::start(vec![asks(), refused]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("try tty\r");
+    surface.wait_for("Run once without the sandbox");
+    std::thread::sleep(Duration::from_millis(600));
+    surface.type_at("\u{1b}");
+    surface.wait_for("tty blocked");
+    assert!(
+        !surface.raw.contains("\u{1b}]52;c;c2VjcmV0\u{7}"),
+        "the sandboxed command wrote an OSC 52 escape to the terminal"
+    );
+    surface.wait_for(SETTLED);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// Run git in `dir` with a configuration of its own.
 fn git_in(dir: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
