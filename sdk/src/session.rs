@@ -323,8 +323,11 @@ pub trait SessionHandle: Send + Sync {
 
     /// Send one turn and return as soon as it has started.
     ///
-    /// A turn already running is not cancelled: this queues behind it, which is
-    /// what makes a frontend's send button safe to press twice. The answer arrives
+    /// A send that opens the next turn returns once its `turn.started` is in the
+    /// log, so a surface that records something after awaiting it lands inside the
+    /// turn. A turn already running is not cancelled: a send then queues behind it
+    /// and returns at once, which is what makes a frontend's send button safe to
+    /// press twice. The answer arrives
     /// as events; [`wait_idle`](SessionHandle::wait_idle) is how a caller that wants it as
     /// one string waits for it.
     async fn send(&self, input: &str) -> Result<TurnId>;

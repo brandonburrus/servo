@@ -485,12 +485,15 @@ fn gone(what: &impl fmt::Display) -> Error {
 /// A turn waiting for the one before it.
 ///
 /// The id was handed back when the turn was queued, so a frontend that sends
-/// while another turn runs is not held until its own turn starts.
+/// while another turn runs is not held until its own turn starts. A send that
+/// will open the next turn is answered once that turn has started instead.
 struct Pending {
     turn: TurnId,
     input: String,
     /// The caller waiting for this turn's answer, when it asked rather than sent.
     answer: Option<oneshot::Sender<Result<String>>>,
+    /// The caller of the send that opens this turn, waiting for it to start.
+    start: Option<oneshot::Sender<Result<TurnId>>>,
 }
 
 /// Queue a turn and hand its id back at once.
@@ -502,6 +505,22 @@ fn enqueue(
 ) {
     let turn = queued(input, ids, queue);
     let _ = reply.send(Ok(turn));
+}
+
+/// Queue the turn that opens the session's next run: its sender hears the id
+/// once the turn's start is in the log.
+fn enqueue_next(
+    input: String,
+    ids: &Ids,
+    queue: &mut VecDeque<Pending>,
+    reply: oneshot::Sender<Result<TurnId>>,
+) {
+    queue.push_back(Pending {
+        turn: TurnId::from(ids.next("turn")),
+        input,
+        answer: None,
+        start: Some(reply),
+    });
 }
 
 /// Queue steered input as a turn of its own, because no running turn can read it:
@@ -523,6 +542,7 @@ fn queued(input: String, ids: &Ids, queue: &mut VecDeque<Pending>) -> TurnId {
         turn: turn.clone(),
         input,
         answer: None,
+        start: None,
     });
     turn
 }
@@ -539,6 +559,7 @@ fn enqueue_ask(
         turn,
         input: task,
         answer: Some(reply),
+        start: None,
     });
 }
 
@@ -840,7 +861,14 @@ async fn run(
         turn,
         input,
         answer,
+        start,
     } = pending;
+    if let Some(reply) = start {
+        let started = turn.clone();
+        session.on_turn_started(move |outcome| {
+            let _ = reply.send(outcome.map(|()| started));
+        });
+    }
     let cancel = CancellationToken::new();
     let before = session.messages().len();
     // Open before the turn is first polled: a steer that is already in the mailbox
@@ -899,6 +927,7 @@ async fn run(
             turn: turn_id,
             input,
             answer: None,
+            start: None,
         });
     }
     let (reason, stopped_by) = match &outcome {
@@ -1201,7 +1230,11 @@ async fn serve(
 ) -> Served {
     match call {
         Call::Send { input, reply } => {
-            enqueue(input, ids, queue, reply);
+            if queue.is_empty() {
+                enqueue_next(input, ids, queue, reply);
+            } else {
+                enqueue(input, ids, queue, reply);
+            }
             Served::Continue
         }
         // Nothing is running to steer, so the input is a turn of its own.
@@ -2808,6 +2841,87 @@ mod tests {
                 driven.closer.close(EndReason::Completed).await.is_ok(),
                 "closing the session it never asked to end still works"
             );
+        }
+
+        /// Holds a turn before its start is recorded.
+        struct Gate {
+            entered: Arc<Notify>,
+            release: Arc<Notify>,
+        }
+
+        #[async_trait]
+        impl Hook for Gate {
+            fn point(&self) -> HookPoint {
+                HookPoint::TurnStart
+            }
+
+            async fn call(
+                &self,
+                _event: &mut servo_agent_sdk::HookEvent<'_>,
+                _ctx: &servo_agent_sdk::SessionCtx,
+            ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+                self.entered.notify_one();
+                self.release.notified().await;
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            }
+        }
+
+        /// A send that opens the next turn is not answered with an id until the
+        /// turn's start is in the log: a surface that processes a command once the
+        /// send returns cannot otherwise record it before `turn.started`.
+        #[tokio::test]
+        async fn a_send_is_answered_only_once_the_turn_is_started() {
+            let entered = Arc::new(Notify::new());
+            let release = Arc::new(Notify::new());
+            let driven = driven_with_hooks(
+                Scripted::new([Reply::Answers]),
+                Arc::new(Ended::default()),
+                None,
+                crate::config::ReasoningProfile::default(),
+                vec![servo_agent_sdk::RegisteredHook::new(
+                    "gate",
+                    Arc::new(Gate {
+                        entered: Arc::clone(&entered),
+                        release: Arc::clone(&release),
+                    }),
+                )],
+            );
+            let mut sending = Box::pin(driven.session.send("hello"));
+            tokio::select! {
+                biased;
+                answer = &mut sending => panic!("the send was answered before its turn started: {answer:?}"),
+                () = entered.notified() => {}
+            }
+            assert!(
+                !driven
+                    .keeps
+                    .events()
+                    .iter()
+                    .any(|event| matches!(event.payload, EventPayload::TurnStarted { .. })),
+                "the turn start reached the log before the gate opened"
+            );
+            assert!(
+                tokio::time::timeout(Duration::from_millis(20), &mut sending)
+                    .await
+                    .is_err(),
+                "the send was answered while the turn was still starting"
+            );
+            release.notify_one();
+            let turn = tokio::time::timeout(Duration::from_secs(5), &mut sending)
+                .await
+                .expect("the started turn is answered")
+                .expect("the turn started");
+            assert!(
+                driven.keeps.events().iter().any(|event| matches!(
+                    &event.payload,
+                    EventPayload::TurnStarted { turn_id } if *turn_id == turn
+                )),
+                "the turn start was not recorded before the send was answered"
+            );
+            tokio::time::timeout(Duration::from_secs(5), driven.session.wait_idle())
+                .await
+                .expect("the turn ends")
+                .expect("a turn ended");
         }
 
         /// A hook that ends the turn at `point` the way the budgeting plugin does.

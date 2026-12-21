@@ -88,6 +88,9 @@ pub struct ModelChoice {
 /// The provider and model a remembered reasoning effort belongs to.
 type ModelKey = (String, String);
 
+/// Told when the running turn has recorded its start.
+type TurnStartedHook = Box<dyn FnOnce(Result<()>) + Send>;
+
 /// A provider resolved for a model spec, with the model choice and its reasoning
 /// capability.
 pub(crate) type ResolvedProvider = (Arc<dyn Provider>, ModelChoice, ReasoningProfile);
@@ -595,6 +598,10 @@ pub struct Session {
     /// The user messages that were steered into a turn rather than opening one,
     /// which the log says and the transcript does not.
     steered: BTreeSet<MsgId>,
+    /// Told once the running turn's start is in the log, or with why it could
+    /// not be. A driver installs it before a turn so the send that opens it is
+    /// answered only after `turn.started` is recorded.
+    turn_started: Mutex<Option<TurnStartedHook>>,
     /// The host's explicit reload entry point, when one was installed.
     refresher: Option<Arc<dyn SessionRefresher>>,
     /// Whether the first message of this session is sent to the summarizer for a
@@ -671,6 +678,7 @@ impl Session {
             tools_refused: false,
             last_reply_truncated: false,
             steered: BTreeSet::new(),
+            turn_started: Mutex::new(None),
             refresher: None,
             auto_title: false,
             title_task: None,
@@ -876,6 +884,7 @@ impl Session {
             tools_refused: false,
             last_reply_truncated: false,
             steered: BTreeSet::new(),
+            turn_started: Mutex::new(None),
             refresher: None,
             auto_title: false,
             title_task: None,
@@ -1725,6 +1734,15 @@ impl Session {
         self.send_as_with(turn_id, input, attachments, cancel).await
     }
 
+    /// Be told once the next turn's start has been recorded, or why it could
+    /// not be.
+    pub(crate) fn on_turn_started(&self, started: impl FnOnce(Result<()>) + Send + 'static) {
+        *self
+            .turn_started
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(started));
+    }
+
     /// Take one user message as the turn `turn_id` names.
     ///
     /// The id is the caller's because a surface reports the turn to a person
@@ -1954,6 +1972,17 @@ impl Session {
         self.emitter.commit(EventPayload::TurnStarted {
             turn_id: turn_id.clone(),
         });
+        let started = self
+            .turn_started
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(started) = started {
+            started(match self.emitter.failure() {
+                Some(error) => Err(store_error(error)),
+                None => Ok(()),
+            });
+        }
     }
 
     /// Commit a turn's ending, whatever the reason it ended for.
