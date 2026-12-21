@@ -52,8 +52,8 @@ impl SlashCommand for WorktreeCommand {
          in it. `ls` (or `list`) shows every worktree of the repository with the session \
          holding it and its dirty and unmerged counts. `rm [name]` (or `remove`, \
          `delete`) removes a worktree Servo created, never forcing it: a worktree with \
-         changes or one a session holds is refused, and its branch is deleted only when \
-         git agrees it is merged."
+         modified or untracked files or one a session holds is refused, and its branch is \
+         deleted only when git agrees it is merged."
     }
 
     async fn run(
@@ -273,8 +273,8 @@ impl WorktreeCommand {
                 entry.head.clone(),
                 main.clone(),
             );
-            move || -> std::result::Result<(Vec<String>, Vec<String>), Refusal> {
-                let dirty = git::dirty_files(&path, true)?;
+            move || -> std::result::Result<(git::Changes, Vec<String>), Refusal> {
+                let changes = git::changes(&path)?;
                 let unmerged = match (&branch, &head) {
                     (Some(branch), _) => git::unmerged(&main, branch)?,
                     // A detached worktree has no branch to keep its commits
@@ -283,23 +283,19 @@ impl WorktreeCommand {
                     (None, Some(head)) => git::unreachable_from_main(&main, head)?,
                     (None, None) => Vec::new(),
                 };
-                Ok((dirty, unmerged))
+                Ok((changes, unmerged))
             }
         })
         .await?;
-        let (dirty, unmerged) = match report {
+        let (changes, unmerged) = match report {
             Ok(report) => report,
             Err(refusal) => {
                 say(services, &refusal);
                 return Ok(());
             }
         };
-        if !dirty.is_empty() {
-            services.print(&format!(
-                "`{}` has changes that are not committed, so it is not removed:\n\n{}\n\nHint: commit or discard them first",
-                shown(&entry.path),
-                listed(&dirty)
-            ));
+        if let Some(message) = removal_blocker(&shown(&entry.path), &changes) {
+            services.print(&message);
             return Ok(());
         }
         if entry.branch.is_none() && !unmerged.is_empty() {
@@ -315,14 +311,15 @@ impl WorktreeCommand {
             .branch
             .clone()
             .unwrap_or_else(|| "detached".to_owned());
+        let ignored = ignored_note(&changes);
         let question = if unmerged.is_empty() {
             format!(
-                "Remove `{}` (branch `{branch}`)? Type `yes` to remove it",
+                "Remove `{}` (branch `{branch}`)?{ignored}\n\nType `yes` to remove it",
                 shown(&entry.path)
             )
         } else {
             format!(
-                "Branch `{branch}` has {} commits nothing else reaches, and it will be kept:\n\n{}\n\nRemove `{}`? Type `yes` to remove it",
+                "Branch `{branch}` has {} commits nothing else reaches, and it will be kept:\n\n{}\n\nRemove `{}`?{ignored}\n\nType `yes` to remove it",
                 unmerged.len(),
                 listed(&unmerged),
                 shown(&entry.path)
@@ -573,8 +570,10 @@ fn counts(
     main: Option<&Path>,
     is_main: bool,
 ) -> (String, String) {
-    let dirty =
-        git::dirty_files(path, true).map_or_else(|_| "?".to_owned(), |d| d.len().to_string());
+    let dirty = git::changes(path).map_or_else(
+        |_| "?".to_owned(),
+        |changes| count_cell(changes.dirty_count, changes.truncated),
+    );
     let unmerged = match (is_main, branch, main) {
         (false, Some(branch), Some(main)) => git::unmerged(main, branch)
             .map_or_else(|_| "?".to_owned(), |commits| commits.len().to_string()),
@@ -634,15 +633,65 @@ fn capitalised(text: &str) -> String {
     })
 }
 
+/// Why [`Changes`](git::Changes) stops removal, or nothing when the worktree
+/// is clean. Truncated status output is not proof of cleanliness: a change
+/// could sit past the cutoff.
+fn removal_blocker(path: &str, changes: &git::Changes) -> Option<String> {
+    if changes.dirty_count > 0 {
+        return Some(format!(
+            "`{path}` has changes that are not committed, so it is not removed:\n\n{}\n\nHint: commit or discard them first",
+            listed_total(&changes.dirty, changes.dirty_count, changes.truncated)
+        ));
+    }
+    changes.truncated.then(|| {
+        format!(
+            "`{path}` has too many entries to inspect completely, so it is not removed:\n\ngit's status output was cut off before every change could be listed.\n\nHint: commit or discard changes, or narrow ignored directories first"
+        )
+    })
+}
+
+/// A count as a table cell; `+` marks a lower bound cut off by git's output
+/// limit.
+fn count_cell(count: usize, truncated: bool) -> String {
+    if truncated {
+        format!("{count}+")
+    } else {
+        count.to_string()
+    }
+}
+
+/// A confirmation sentence for the ignored entries git deletes with the
+/// worktree, or nothing when there are none.
+fn ignored_note(changes: &git::Changes) -> String {
+    if changes.ignored_count == 0 {
+        return String::new();
+    }
+    let count = changes.ignored_count;
+    let lower_bound = if changes.truncated { "at least " } else { "" };
+    let noun = if count == 1 { "entry" } else { "entries" };
+    format!(
+        "\n\nIt also has {lower_bound}{count} ignored {noun}, which git removes with the worktree."
+    )
+}
+
 /// At most [`LISTED`] lines as a list, and how many more there are.
 fn listed(lines: &[String]) -> String {
+    listed_total(lines, lines.len(), false)
+}
+
+/// At most [`LISTED`] lines as a list, and how many more there are. With
+/// `truncated`, the total is a lower bound and the rest says so.
+fn listed_total(lines: &[String], total: usize, truncated: bool) -> String {
     let mut out: Vec<String> = lines
         .iter()
         .take(LISTED)
         .map(|line| format!("- `{}`", line.trim()))
         .collect();
-    if lines.len() > LISTED {
-        out.push(format!("- and {} more", lines.len() - LISTED));
+    let shown = lines.len().min(LISTED);
+    let total = total.max(shown);
+    if total > shown {
+        let at_least = if truncated { "at least " } else { "" };
+        out.push(format!("- and {at_least}{} more", total - shown));
     }
     out.join("\n")
 }
@@ -1025,9 +1074,11 @@ mod tests {
     #[tokio::test]
     async fn worktree_ls_lists_every_checkout_with_its_holder_and_counts() {
         let (_temp, repo, root) = tree();
+        commit(&repo, ".gitignore", "ignored.log\n", "ignore logs");
         let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
         commit(&created.path, "a.txt", "a\n", "ahead");
         fs::write(created.path.join("scratch"), "x").unwrap();
+        fs::write(created.path.join("ignored.log"), "noise\n").unwrap();
         let said = Said::new(Manager::new(&root).holding("held", &created.path, 77));
         worktree(&root)
             .run("list", &said, Session::at("me", &repo))
@@ -1173,6 +1224,50 @@ mod tests {
         assert!(text.contains("not committed"), "{text}");
         assert!(text.contains("`?? scratch`"), "{text}");
         assert!(created.path.exists());
+    }
+
+    #[tokio::test]
+    async fn worktree_remove_names_ignored_files_and_still_refuses_real_changes() {
+        let (_temp, repo, root) = tree();
+        commit(&repo, ".gitignore", "ignored.log\nbig/\n", "ignore logs");
+        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+        fs::write(created.path.join("ignored.log"), "noise\n").unwrap();
+        fs::write(created.path.join("scratch"), "x").unwrap();
+        let said = Said::new(Manager::new(&root)).answering("yes");
+        worktree(&root)
+            .run("rm fix", &said, Session::at("me", &repo))
+            .await
+            .unwrap();
+        assert!(said.asked.lock().unwrap().is_empty());
+        let text = said.text();
+        assert!(text.contains("`?? scratch`"), "{text}");
+        assert!(!text.contains("ignored.log"), "{text}");
+        assert!(created.path.exists());
+        assert!(said.manager.removed.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn worktree_remove_allows_ignored_files_and_names_their_count() {
+        let (_temp, repo, root) = tree();
+        commit(&repo, ".gitignore", "ignored.log\nbig/\n", "ignore logs");
+        let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
+        fs::write(created.path.join("ignored.log"), "noise\n").unwrap();
+        fs::create_dir_all(created.path.join("big")).unwrap();
+        fs::write(created.path.join("big/one"), "x").unwrap();
+        fs::write(created.path.join("big/two"), "y").unwrap();
+        let said = Said::new(Manager::new(&root)).answering("yes");
+        worktree(&root)
+            .run("rm fix", &said, Session::at("me", &repo))
+            .await
+            .unwrap();
+        let asked = said.asked.lock().unwrap()[0].clone();
+        assert!(asked.contains("2 ignored entries"), "{asked}");
+        assert!(asked.contains("git removes with the worktree"), "{asked}");
+        assert_eq!(
+            *said.manager.removed.lock().unwrap(),
+            vec![created.path.clone()]
+        );
+        assert!(!created.path.exists());
     }
 
     #[tokio::test]
@@ -1420,5 +1515,41 @@ mod tests {
             assert_eq!(shown(&home.join("a/b")), "~/a/b");
         }
         assert_eq!(shown(Path::new("/elsewhere")), "/elsewhere");
+    }
+
+    #[test]
+    fn truncated_counts_and_ignored_notes_say_they_are_lower_bounds() {
+        let lines: Vec<String> = (0..25).map(|n| format!("line {n}")).collect();
+        let text = listed_total(&lines, 5_000, true);
+        assert!(text.ends_with("- and at least 4980 more"), "{text}");
+        assert_eq!(count_cell(5_000, true), "5000+");
+        assert_eq!(count_cell(3, false), "3");
+        assert!(ignored_note(&git::Changes::default()).is_empty());
+
+        let one = ignored_note(&git::Changes {
+            ignored_count: 1,
+            ..git::Changes::default()
+        });
+        assert_eq!(
+            one,
+            "\n\nIt also has 1 ignored entry, which git removes with the worktree."
+        );
+        let cut = ignored_note(&git::Changes {
+            ignored_count: 12,
+            truncated: true,
+            ..git::Changes::default()
+        });
+        assert!(cut.contains("at least 12 ignored entries"), "{cut}");
+
+        let blocked = removal_blocker(
+            "/tmp/tree",
+            &git::Changes {
+                truncated: true,
+                ..git::Changes::default()
+            },
+        )
+        .expect("truncated status cannot prove the tree is clean");
+        assert!(blocked.contains("too many entries"), "{blocked}");
+        assert!(removal_blocker("/tmp/tree", &git::Changes::default()).is_none());
     }
 }

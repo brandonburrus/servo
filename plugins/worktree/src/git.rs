@@ -28,6 +28,11 @@ const SUFFIX_LEN: usize = 3;
 /// How long one git invocation may run before it is killed.
 const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// How many bytes of `git status` output are read before treating the rest as
+/// a lower bound. Large ignored trees are matched by directory instead of
+/// listed file by file; this caps everything else a huge checkout can print.
+const STATUS_OUTPUT_LIMIT: usize = 1024 * 1024;
+
 /// How often a running git process is checked against [`GIT_TIMEOUT`].
 const GIT_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
@@ -341,35 +346,54 @@ pub fn drawn_name(prefix: &str) -> Result<String, Refusal> {
     })
 }
 
+/// Read a pipe to EOF, or keep at most `limit` bytes and report that more
+/// followed. Closing the pipe after the limit makes a huge writer stop instead
+/// of blocking on output nobody will read.
+fn read_output(mut pipe: impl Read, limit: Option<usize>) -> (Vec<u8>, bool) {
+    let mut bytes = Vec::new();
+    match limit {
+        Some(limit) => {
+            let _ = pipe
+                .by_ref()
+                .take(limit.saturating_add(1) as u64)
+                .read_to_end(&mut bytes);
+            let truncated = bytes.len() > limit;
+            bytes.truncate(limit);
+            (bytes, truncated)
+        }
+        None => {
+            let _ = pipe.read_to_end(&mut bytes);
+            (bytes, false)
+        }
+    }
+}
+
 enum RunOutcome {
-    Completed(Output),
+    Completed { output: Output, truncated: bool },
     TimedOut,
 }
 
-/// Run `command` with piped output until it exits or `timeout` passes.
+/// Run `command` with piped output until it exits or `timeout` passes,
+/// keeping at most `stdout_limit` bytes of standard output.
 ///
 /// Reading both pipes on their own threads keeps a chatty command from
 /// filling a pipe buffer and waiting for a reader that is itself waiting for
 /// the command to exit. A timeout kills the process and reports it instead of
 /// blocking; the reader threads end with the pipes.
-fn run_command(command: &mut Command, timeout: Duration) -> std::io::Result<RunOutcome> {
+fn run_command_limited(
+    command: &mut Command,
+    timeout: Duration,
+    stdout_limit: Option<usize>,
+) -> std::io::Result<RunOutcome> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let mut stdout = child.stdout.take().expect("stdout was piped");
-    let mut stderr = child.stderr.take().expect("stderr was piped");
-    let stdout_reader = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stdout.read_to_end(&mut bytes);
-        bytes
-    });
-    let stderr_reader = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stderr.read_to_end(&mut bytes);
-        bytes
-    });
+    let stdout = child.stdout.take().expect("stdout was piped");
+    let stderr = child.stderr.take().expect("stderr was piped");
+    let stdout_reader = thread::spawn(move || read_output(stdout, stdout_limit));
+    let stderr_reader = thread::spawn(move || read_output(stderr, None));
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
@@ -390,22 +414,32 @@ fn run_command(command: &mut Command, timeout: Duration) -> std::io::Result<RunO
             }
         }
     };
-    let stdout = stdout_reader.join().unwrap_or_default();
-    let stderr = stderr_reader.join().unwrap_or_default();
-    Ok(RunOutcome::Completed(Output {
-        status,
-        stdout,
-        stderr,
-    }))
+    let (stdout, truncated) = stdout_reader.join().unwrap_or_default();
+    let (stderr, _) = stderr_reader.join().unwrap_or_default();
+    Ok(RunOutcome::Completed {
+        output: Output {
+            status,
+            stdout,
+            stderr,
+        },
+        truncated,
+    })
 }
 
 /// Run `git -C <dir> <args>`: the outer error is git not running at all, the
 /// inner one is git's own refusal, by the first line it wrote.
 ///
+/// With `stdout_limit`, reaching the limit counts as success even when closing
+/// the pipe made git fail, because the partial output is what was asked for.
+///
 /// The environment variables that would point git at some other repository are
 /// removed, so the directory alone decides which repository is meant, and the
 /// locale is fixed so the messages read back are the ones these parsers expect.
-fn run_git(dir: &Path, args: &[&str]) -> Result<Result<String, String>, Refusal> {
+fn run_git_limited(
+    dir: &Path,
+    args: &[&str],
+    stdout_limit: Option<usize>,
+) -> Result<Result<(String, bool), String>, Refusal> {
     let mut command = Command::new("git");
     command
         .arg("-C")
@@ -419,8 +453,8 @@ fn run_git(dir: &Path, args: &[&str]) -> Result<Result<String, String>, Refusal>
         .env_remove("GIT_NAMESPACE")
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0");
-    let output = match run_command(&mut command, GIT_TIMEOUT) {
-        Ok(RunOutcome::Completed(output)) => output,
+    let (output, truncated) = match run_command_limited(&mut command, GIT_TIMEOUT, stdout_limit) {
+        Ok(RunOutcome::Completed { output, truncated }) => (output, truncated),
         Ok(RunOutcome::TimedOut) => {
             return Err(Refusal::hinted(
                 "git did not finish in time",
@@ -435,8 +469,11 @@ fn run_git(dir: &Path, args: &[&str]) -> Result<Result<String, String>, Refusal>
             });
         }
     };
-    if output.status.success() {
-        return Ok(Ok(String::from_utf8_lossy(&output.stdout).into_owned()));
+    if output.status.success() || truncated {
+        return Ok(Ok((
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            truncated,
+        )));
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     let said = stderr
@@ -453,6 +490,12 @@ fn run_git(dir: &Path, args: &[&str]) -> Result<Result<String, String>, Refusal>
         "git {} failed: {said}",
         args.first().unwrap_or(&"")
     )))
+}
+
+/// Run `git -C <dir> <args>`: the outer error is git not running at all, the
+/// inner one is git's own refusal, by the first line it wrote.
+fn run_git(dir: &Path, args: &[&str]) -> Result<Result<String, String>, Refusal> {
+    run_git_limited(dir, args, None).map(|result| result.map(|(output, _)| output))
 }
 
 /// Run `git -C <dir> <args>` and return its standard output, or a refusal
@@ -687,24 +730,17 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>, Refusal> {
 
 /// The changed files in `dir`'s working tree, as `git status --porcelain` lines.
 ///
-/// With `untracked`, files git does not track yet count too, ignored ones
-/// included: `git worktree remove` deletes an ignored file without `--force`,
-/// so a removal preflight must see it to warn rather than lose it silently.
-/// Without `untracked`, only changes to tracked files count (the ones a branch
-/// switch would carry or refuse); ignored files never matter there, since
-/// switching branches never touches them.
+/// With `untracked`, files git does not track yet count too. Ignored files
+/// never count here: switching branches never touches them, and whether git
+/// removes them with a worktree is a separate question for [`changes`].
+/// Without `untracked`, only changes to tracked files count.
 ///
 /// # Errors
 ///
 /// `dir` is not in a working tree, or git refused.
 pub fn dirty_files(dir: &Path, untracked: bool) -> Result<Vec<String>, Refusal> {
     let args: &[&str] = if untracked {
-        &[
-            "status",
-            "--porcelain=v1",
-            "--untracked-files=all",
-            "--ignored",
-        ]
+        &["status", "--porcelain=v1", "--untracked-files=all"]
     } else {
         &["status", "--porcelain=v1", "--untracked-files=no"]
     };
@@ -713,6 +749,90 @@ pub fn dirty_files(dir: &Path, untracked: bool) -> Result<Vec<String>, Refusal> 
         .filter(|line| !line.trim().is_empty())
         .map(str::to_owned)
         .collect())
+}
+
+/// A working tree's changes, with ignored entries counted separately.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    /// Modified and untracked entries, as `git status --porcelain` lines.
+    pub dirty: Vec<String>,
+    /// How many modified or untracked entries git reported. When [`Self::truncated`]
+    /// is true this is a lower bound.
+    pub dirty_count: usize,
+    /// How many ignored entries git reported. When [`Self::truncated`]
+    /// is true this is a lower bound.
+    pub ignored_count: usize,
+    /// Whether git's status output was cut off at [`STATUS_OUTPUT_LIMIT`].
+    pub truncated: bool,
+}
+
+/// The working tree's modified, untracked, and ignored entries.
+///
+/// `--ignored=matching` names an ignored directory once instead of listing
+/// every file under it, and [`STATUS_OUTPUT_LIMIT`] bounds everything else a
+/// huge checkout can list. Ignored entries are counted apart from the changes
+/// that block removal, even though `git worktree remove` deletes them too.
+///
+/// # Errors
+///
+/// `dir` is not in a working tree, or git refused.
+pub fn changes(dir: &Path) -> Result<Changes, Refusal> {
+    let (output, truncated) = run_git_limited(
+        dir,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--ignored=matching",
+        ],
+        Some(STATUS_OUTPUT_LIMIT),
+    )?
+    .map_err(Refusal::new)?;
+    Ok(parse_changes(&output, truncated))
+}
+
+/// Split NUL-terminated porcelain output into ignored and changed entries.
+///
+/// A rename or copy carries its original path as the next NUL-terminated
+/// field; that field is part of the entry, not a second change.
+fn parse_changes(output: &str, truncated: bool) -> Changes {
+    let mut changes = Changes {
+        truncated,
+        ..Changes::default()
+    };
+    let mut rest = output.as_bytes();
+    while let Some(end) = rest.iter().position(|byte| *byte == 0) {
+        let entry = &rest[..end];
+        rest = &rest[end + 1..];
+        if entry.is_empty() {
+            continue;
+        }
+        if entry.starts_with(b"!! ") {
+            changes.ignored_count += 1;
+            continue;
+        }
+        if entry.len() < 3 {
+            changes.truncated = true;
+            continue;
+        }
+        changes.dirty_count += 1;
+        changes
+            .dirty
+            .push(String::from_utf8_lossy(entry).into_owned());
+        if entry[..2].contains(&b'R') || entry[..2].contains(&b'C') {
+            if let Some(end) = rest.iter().position(|byte| *byte == 0) {
+                rest = &rest[end + 1..];
+            } else {
+                changes.truncated = true;
+                break;
+            }
+        }
+    }
+    if !rest.is_empty() {
+        changes.truncated = true;
+    }
+    changes
 }
 
 /// The upstream `dir`'s current branch tracks, such as `origin/main`.
@@ -1226,7 +1346,7 @@ mod tests {
     }
 
     #[test]
-    fn dirty_files_counts_an_ignored_file_only_when_untracked_ones_count() {
+    fn ignored_files_never_count_as_dirty() {
         let (_temp, repo, _) = tree();
         commit(&repo, ".gitignore", "secret.env\n", "ignore secrets");
         fs::write(repo.join("secret.env"), "SECRET=1\n").unwrap();
@@ -1234,11 +1354,68 @@ mod tests {
             dirty_files(&repo, false).unwrap().is_empty(),
             "a branch switch never touches an ignored file"
         );
-        assert_eq!(
-            dirty_files(&repo, true).unwrap(),
-            vec!["!! secret.env".to_owned()],
-            "removal must see it, since git worktree remove would delete it silently"
+        assert!(
+            dirty_files(&repo, true).unwrap().is_empty(),
+            "an ignored file is not a change to commit or discard"
         );
+        let changes = changes(&repo).unwrap();
+        assert!(changes.dirty.is_empty());
+        assert_eq!(changes.dirty_count, 0);
+        assert_eq!(changes.ignored_count, 1);
+        assert!(!changes.truncated);
+    }
+
+    #[test]
+    fn changes_collapse_large_ignored_directories_and_keep_real_changes_separate() {
+        let (_temp, repo, _) = tree();
+        commit(
+            &repo,
+            ".gitignore",
+            "secret.env\nnode_modules/\ntarget/\n",
+            "ignore generated trees",
+        );
+        for directory in ["node_modules/pkg", "target/debug"] {
+            fs::create_dir_all(repo.join(directory)).unwrap();
+            for file in 0..50 {
+                fs::write(repo.join(directory).join(format!("file-{file}.tmp")), "x").unwrap();
+            }
+        }
+        fs::write(repo.join("secret.env"), "SECRET=1\n").unwrap();
+        fs::write(repo.join("scratch"), "x").unwrap();
+
+        let found = changes(&repo).unwrap();
+        assert_eq!(found.dirty, vec!["?? scratch".to_owned()]);
+        assert_eq!(found.dirty_count, 1);
+        assert_eq!(
+            found.ignored_count, 3,
+            "directories collapse to one entry each"
+        );
+        assert!(!found.truncated);
+    }
+
+    #[test]
+    fn status_parser_skips_rename_sources_and_cuts_only_at_entry_boundaries() {
+        let parsed = parse_changes("R  new name\0old name\0?? fresh\0!! target/\0", false);
+        assert_eq!(
+            parsed.dirty,
+            vec!["R  new name".to_owned(), "?? fresh".to_owned()]
+        );
+        assert_eq!(parsed.dirty_count, 2);
+        assert_eq!(parsed.ignored_count, 1);
+        assert!(!parsed.truncated);
+
+        let cut = format!("{}?? cut off", "?? one\0".repeat(30));
+        let parsed = parse_changes(&cut, false);
+        assert_eq!(
+            parsed.dirty_count, 30,
+            "the unterminated entry was not counted"
+        );
+        assert_eq!(parsed.dirty.len(), 30);
+        assert!(parsed.truncated);
+
+        let marked = parse_changes(&format!("{}?? cut off", "?? one\0".repeat(2)), true);
+        assert_eq!(marked.dirty_count, 2);
+        assert!(marked.truncated);
     }
 
     #[test]
@@ -1396,7 +1573,8 @@ mod tests {
         let mut command = Command::new("/bin/sh");
         command.args(["-c", "exec sleep 30"]);
         let started = Instant::now();
-        let outcome = run_command(&mut command, Duration::from_millis(100)).expect("spawn");
+        let outcome =
+            run_command_limited(&mut command, Duration::from_millis(100), None).expect("spawn");
         assert!(matches!(outcome, RunOutcome::TimedOut));
         assert!(
             started.elapsed() < Duration::from_secs(5),
@@ -1409,13 +1587,29 @@ mod tests {
     fn command_output_larger_than_a_pipe_buffer_is_read_without_deadlock() {
         let mut command = Command::new("/bin/sh");
         command.args(["-c", "yes x | head -c 200000"]);
-        let RunOutcome::Completed(output) =
-            run_command(&mut command, Duration::from_secs(5)).expect("spawn")
+        let RunOutcome::Completed { output, truncated } =
+            run_command_limited(&mut command, Duration::from_secs(5), None).expect("spawn")
         else {
             panic!("a command that writes and finishes timed out");
         };
         assert!(output.status.success(), "{:?}", output.status);
         assert_eq!(output.stdout.len(), 200_000);
+        assert!(output.stderr.is_empty());
+        assert!(!truncated);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn command_output_over_a_limit_is_capped_and_reports_truncation() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "yes x | head -c 200000"]);
+        let RunOutcome::Completed { output, truncated } =
+            run_command_limited(&mut command, Duration::from_secs(5), Some(1_000)).expect("spawn")
+        else {
+            panic!("a capped command timed out");
+        };
+        assert_eq!(output.stdout.len(), 1_000);
+        assert!(truncated);
         assert!(output.stderr.is_empty());
     }
 

@@ -61,7 +61,11 @@ Lists every worktree of the repository, one row each, with:
 - its path and branch;
 - whether Servo created it, meaning it sits under `worktree.root`;
 - the live session holding it, with that session's process id;
-- how many files are dirty and how many commits are unmerged.
+- how many files are dirty (modified or untracked; ignored files do not count)
+  and how many commits are unmerged.
+
+A `+` after a dirty count marks a lower bound, used when git's status output is
+cut off at the byte limit on a very large tree.
 
 ## `/worktree rm [name]`
 
@@ -74,11 +78,17 @@ It refuses, and removes nothing, when the worktree is:
 - one Servo did not create, because it is not under `worktree.root`;
 - held by a live session, this session's own included (switch to another session
   first to remove the one you are in);
-- dirty, naming up to twenty of the changed files.
+- dirty, naming up to twenty of the changed files. Ignored files do not make a
+  worktree dirty and do not stop removal.
 
 Otherwise it lists the commits that would stop `git branch -d` from deleting the
 branch: those its upstream does not reach, or, when it has no upstream, those the
-main checkout's HEAD does not reach. It then asks you to confirm. On a yes it:
+main checkout's HEAD does not reach. When the worktree has ignored files, the
+confirmation states their count and that git removes them with the worktree. It
+then asks you to confirm. When git's status output is cut off, the dirty list
+and ignored count say they are lower bounds; a removal with no changes seen
+before the cutoff is still refused, since a change could lie past it. On a yes
+it:
 
 1. removes the worktree with `git worktree remove`, never with `--force`;
 2. deletes its branch with `git branch -d` when the branch is a `servo/` one. When
