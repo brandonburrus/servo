@@ -11,14 +11,14 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::style;
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_core::{
     BlobStore, ChildHost, ChildRequest, Children, CurrentSession, DiscardEvents, Dispatcher,
-    Emitter, HookFaults, Hosting, Identity, ModelSelector, NewSession, PluginSet,
-    ProjectConfigPolicy, ReasoningSelector, RetryPolicy, Session, SessionSettings, SessionStore,
-    SharedContext, commands_from, granted_from,
+    Emitter, HookFaults, Hosting, Identity, LOGGING_WARNING_CODE, ModelSelector, NewSession,
+    PluginSet, ProjectConfigPolicy, ReasoningSelector, RedactionBoundary, RetryPolicy, Session,
+    SessionSettings, SessionStore, SharedContext, TELEMETRY_WARNING_CODE, commands_from,
+    granted_from,
 };
 use servo_agent_sdk::ApprovalReport;
 use servo_agent_sdk::{
@@ -165,9 +165,12 @@ impl ChildSessions {
                 };
             }
         }
-        for warning in prepared.plugins.warnings() {
-            eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
-        }
+        let mut warnings: Vec<(&str, String)> = prepared
+            .plugins
+            .warnings()
+            .iter()
+            .map(|warning| ("plugin", warning.clone()))
+            .collect();
 
         let open = Arc::new(
             self.store
@@ -190,16 +193,16 @@ impl ChildSessions {
             .telemetry
             .resolve(&prepared.config.telemetry, &sensitive);
         if let Some(warning) = telemetry_warning {
-            eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
+            warnings.push((TELEMETRY_WARNING_CODE, warning));
         }
         let (local_log, logging_warning) = self.logging.resolve(
             prepared.home.as_deref(),
             &prepared.config.logging,
             &sensitive,
         );
+        let logging_acknowledged = logging_warning.is_some();
         if let Some(warning) = logging_warning {
-            eprintln!("warning: {warning}");
-            self.logging.acknowledge_warning();
+            warnings.push((LOGGING_WARNING_CODE, warning));
         }
         // Redact before storing and hashing, the same way the top-level session
         // does, so a secret in the spawned prompt never reaches the child log.
@@ -330,11 +333,11 @@ impl ChildSessions {
             hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
             session_dir: Some(open.dir().to_path_buf()),
         };
-        let mut session = Session::start(settings, prompt, provider, shell, emitter);
+        let mut session = Session::start(settings, prompt, provider, shell, emitter.clone());
         if spec.no_tools {
             session.disable_tools();
         }
-        session.set_redaction(redaction);
+        session.set_redaction(redaction.clone());
         session.share_faults(&faults);
         let mut approval = self
             .headless
@@ -347,6 +350,11 @@ impl ChildSessions {
         session.share_reasoning(&reasoning_selector);
         session.share_context(&context);
         session.share_identity(&identity);
+        identity.ensure_created(&emitter);
+        commit_startup_warnings(&emitter, &redaction, warnings);
+        if logging_acknowledged {
+            self.logging.acknowledge_warning();
+        }
         session.set_context_policy(prepared.plugins.context_policy());
         Ok(session)
     }
@@ -558,9 +566,25 @@ fn is_symlink(path: &Path) -> bool {
         .is_ok_and(|metadata| metadata.file_type().is_symlink())
 }
 
+/// Put warnings from building a child into that child's own log, redacted the
+/// same way as everything else stored in it. A child has no surface of its own,
+/// so printing them would draw over the parent's.
+fn commit_startup_warnings(
+    emitter: &Emitter,
+    redaction: &RedactionBoundary,
+    warnings: Vec<(&'static str, String)>,
+) {
+    for (code, warning) in warnings {
+        emitter.commit(EventPayload::Warning {
+            code: code.to_owned(),
+            message: redaction.redact_text(&warning),
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use servo_agent_core::{PluginSettings, SCHEMA_VERSION};
+    use servo_agent_core::{EventSink, PluginSettings, SCHEMA_VERSION};
     use servo_agent_sdk::{BlobRef, SessionId, Sha256Hex};
     use servo_agent_sdk::{
         Command, CommandFilter, CommandIo, CommandSpec, Invocation, Manifest, PluginConfig,
@@ -568,6 +592,89 @@ mod tests {
     };
 
     use super::*;
+
+    #[derive(Default)]
+    struct RecordingSink(Mutex<Vec<Event>>);
+
+    struct TestRedactor;
+
+    impl servo_agent_sdk::Redactor for TestRedactor {
+        fn id(&self) -> &'static str {
+            "test-redactor"
+        }
+
+        fn redact(&self, text: &str, known: &[String]) -> servo_agent_sdk::Redaction {
+            let mut output = text.to_owned();
+            let mut count = 0;
+            for needle in known.iter().map(String::as_str) {
+                if needle.is_empty() {
+                    continue;
+                }
+                let hits = output.matches(needle).count();
+                if hits > 0 {
+                    count += hits;
+                    output = output.replace(needle, "[redacted]");
+                }
+            }
+            servo_agent_sdk::Redaction {
+                text: output,
+                count,
+            }
+        }
+    }
+
+    impl EventSink for RecordingSink {
+        fn write(&self, event: Event) -> std::io::Result<()> {
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(event);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn child_startup_warnings_are_redacted_warning_events() {
+        let sink = Arc::new(RecordingSink::default());
+        let emitter = Emitter::new(sink.clone());
+        let redaction = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None)
+            .with_seeds(["sk-child-startup-secret"]);
+        commit_startup_warnings(
+            &emitter,
+            &redaction,
+            vec![
+                ("plugin", "plugin said sk-child-startup-secret".to_owned()),
+                (
+                    TELEMETRY_WARNING_CODE,
+                    "export sk-child-startup-secret".to_owned(),
+                ),
+                (
+                    LOGGING_WARNING_CODE,
+                    "log sk-child-startup-secret".to_owned(),
+                ),
+            ],
+        );
+
+        let events = sink
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let warnings: Vec<_> = events
+            .iter()
+            .map(|event| match &event.payload {
+                EventPayload::Warning { code, message } => (code.as_str(), message.as_str()),
+                other => panic!("expected a warning, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            warnings.iter().map(|(code, _)| *code).collect::<Vec<_>>(),
+            ["plugin", TELEMETRY_WARNING_CODE, LOGGING_WARNING_CODE]
+        );
+        for (_, message) in warnings {
+            assert!(!message.contains("sk-child-startup-secret"), "{message}");
+            assert!(message.contains("[redacted]"), "{message}");
+        }
+    }
 
     /// A plugin that hosts two commands, so a filter has something to leave out.
     #[derive(Debug)]
@@ -999,7 +1106,7 @@ mod tests {
         )]);
         let source = open.meta();
         let blob = open.write_blob(b"the prompt").expect("a prompt blob");
-        let root = Emitter::new(open.sink(Arc::new(DiscardEvents)));
+        let root = Emitter::resume_from(open.sink(Arc::new(DiscardEvents)), 2);
         let turn = servo_agent_sdk::TurnId::from("turn_1");
         root.commit(EventPayload::UserMessage {
             msg_id: servo_agent_sdk::MsgId::from("msg_1"),
