@@ -28,17 +28,19 @@ const installCommand = 'cargo install servo-agent';
       </div>
 
       <div class="landing-actions">
-        <div class="install-bar">
-          <code><span class="install-prompt" aria-hidden="true">$</span> {installCommand}</code>
-          <button
-            type="button"
-            class="copy-button copy-button--inline copy-button--icon"
-            data-copy-text={installCommand}
-            aria-label="Copy install command"
-          >
-            <Icon name="copy" size={15} class="copy-icon" />
-            <Icon name="check" size={15} class="check-icon" />
-          </button>
+        <div class="liquid-root liquid-root--install">
+          <div class="install-bar">
+            <code><span class="install-prompt" aria-hidden="true">$</span> {installCommand}</code>
+            <button
+              type="button"
+              class="copy-button copy-button--inline copy-button--icon"
+              data-copy-text={installCommand}
+              aria-label="Copy install command"
+            >
+              <Icon name="copy" size={15} class="copy-icon" />
+              <Icon name="check" size={15} class="check-icon" />
+            </button>
+          </div>
         </div>
         <a class="button button--primary" href={docsHref}>
           <Icon name="cog" size={20} class="button-cog" />

@@ -80,6 +80,10 @@ const ogImage = new URL('/og/default.png', site).toString();
         }
         document.documentElement.dataset.theme = savedTheme;
       } catch (error) {}
+      document.documentElement.classList.add('js');
+      window.setTimeout(function () {
+        document.documentElement.classList.add('has-entrance-ready');
+      }, 1800);
     </script>
     <ClientRouter />
   </head>

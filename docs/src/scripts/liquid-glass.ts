@@ -1,5 +1,5 @@
 interface SurfaceSpec {
-  kind: 'header' | 'footer' | 'cards' | 'search';
+  kind: 'header' | 'footer' | 'cards' | 'install' | 'search';
   rootSelector: string;
   glassSelector: string;
   optional?: boolean;
@@ -88,6 +88,7 @@ const SURFACES: SurfaceSpec[] = [
   { kind: 'header', rootSelector: '.liquid-root--header', glassSelector: '.site-header', optional: true },
   { kind: 'footer', rootSelector: '.liquid-root--footer', glassSelector: '.site-footer', optional: true },
   { kind: 'cards', rootSelector: '.liquid-root--cards', glassSelector: '.area-card', optional: true },
+  { kind: 'install', rootSelector: '.liquid-root--install', glassSelector: '.install-bar', optional: true },
   { kind: 'search', rootSelector: '.liquid-root--search', glassSelector: '.search-dialog', optional: true },
 ];
 
@@ -184,6 +185,36 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
       shadowSpread: 16,
       shadowOffsetY: 4,
       accentRing: true,
+    },
+  },
+  install: {
+    light: {
+      tint: 0.42,
+      brightness: -0.01,
+      saturation: 1.06,
+      blurMix: 0.45,
+      refraction: 11,
+      chroma: 1,
+      lens: 14,
+      radius: 14,
+      highlight: 0.42,
+      shadowAlpha: 0.14,
+      shadowSpread: 14,
+      shadowOffsetY: 4,
+    },
+    dark: {
+      tint: 0.4,
+      brightness: 0.015,
+      saturation: 1.06,
+      blurMix: 0.45,
+      refraction: 11,
+      chroma: 1,
+      lens: 14,
+      radius: 14,
+      highlight: 0.11,
+      shadowAlpha: 0.14,
+      shadowSpread: 12,
+      shadowOffsetY: 3,
     },
   },
   search: {
@@ -847,28 +878,6 @@ function waitForPromise(promise: Promise<unknown>, timeoutMs: number, signal: Ab
   });
 }
 
-async function waitForEntrance(signal: AbortSignal): Promise<void> {
-  if (!document.body.classList.contains('has-landing-entrance')) return;
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  if (typeof document.getAnimations !== 'function') return;
-  const nodes = document.querySelectorAll<HTMLElement>(
-    '.landing-tagline, .landing-actions, .landing-areas .area-card',
-  );
-  if (!nodes.length) return;
-  const animations = Array.from(nodes).flatMap((node) =>
-    node.getAnimations().filter((animation) => {
-      const name = (animation as Animation & { animationName?: string }).animationName;
-      return name === 'reveal-fade' || name === 'sheet-rise';
-    }),
-  );
-  if (!animations.length) return;
-  await waitForPromise(
-    Promise.all(animations.map((animation) => animation.finished.catch(() => undefined))),
-    3400,
-    signal,
-  );
-}
-
 async function waitForTopography(signal: AbortSignal): Promise<void> {
   const root = document.querySelector<HTMLElement>('[data-topography]');
   if (!root) return;
@@ -942,11 +951,18 @@ function cleanupSurfaces(entries: SurfaceEntry[]): void {
   }
 }
 
+function markEntranceReady(): void {
+  document.documentElement.classList.add('has-entrance-ready');
+}
+
 let activeDispose: (() => void) | null = null;
 
 async function boot(): Promise<void> {
   if (activeDispose) return;
-  if (!supportsLiquidGlass() || prefersSolidGlass()) return;
+  if (!supportsLiquidGlass() || prefersSolidGlass()) {
+    markEntranceReady();
+    return;
+  }
   const controller = new AbortController();
   const signal = controller.signal;
   let disposed = false;
@@ -957,6 +973,15 @@ async function boot(): Promise<void> {
   let searchObserver: MutationObserver | null = null;
   let frame = 0;
   let scrollFrame = 0;
+  let entranceFrame = 0;
+  let readyTimer = window.setTimeout(markEntranceReady, 1800);
+  const settleEntranceGate = () => {
+    if (readyTimer) {
+      window.clearTimeout(readyTimer);
+      readyTimer = 0;
+    }
+    markEntranceReady();
+  };
   let sceneDirty = false;
   let darkTheme = isDarkTheme();
   let palette = readPalette();
@@ -965,7 +990,7 @@ async function boot(): Promise<void> {
   const targetByElement = new Map<HTMLElement, GlassTarget>();
   const entryByTarget = new Map<GlassTarget, SurfaceEntry>();
 
-  const dispose = () => {
+  const dispose = (markReady = true) => {
     if (disposed) return;
     disposed = true;
     controller.abort();
@@ -976,12 +1001,25 @@ async function boot(): Promise<void> {
     searchObserver?.disconnect();
     renderer?.dispose();
     painter?.dispose();
+    if (entranceFrame) cancelAnimationFrame(entranceFrame);
+    if (readyTimer) {
+      window.clearTimeout(readyTimer);
+      readyTimer = 0;
+    }
     cleanupSurfaces(entries);
     document.documentElement.classList.remove('has-liquid-glass');
     if (activeDispose === dispose) activeDispose = null;
+    if (markReady) markEntranceReady();
   };
   activeDispose = dispose;
-  window.addEventListener('astro:before-swap', dispose, { once: true, signal });
+  document.addEventListener(
+    'astro:before-swap',
+    () => {
+      document.documentElement.classList.remove('has-entrance-ready');
+      dispose(false);
+    },
+    { once: true, signal },
+  );
 
   const flush = () => {
     frame = 0;
@@ -1032,6 +1070,42 @@ async function boot(): Promise<void> {
     if (disposed) return;
     sceneDirty = true;
     schedule();
+  };
+
+  const watchEntrance = () => {
+    if (!document.body.classList.contains('has-landing-entrance')) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (typeof document.getAnimations !== 'function') return;
+    const nodes = document.querySelectorAll<HTMLElement>(
+      '.landing-actions, .landing-areas .area-card',
+    );
+    const animations = Array.from(nodes).flatMap((node) =>
+      node.getAnimations().filter((animation) => {
+        const name = (animation as Animation & { animationName?: string }).animationName;
+        return name === 'reveal-fade' || name === 'sheet-rise';
+      }),
+    );
+    if (!animations.length) return;
+    let settled = false;
+    const tick = () => {
+      entranceFrame = 0;
+      if (disposed || settled) return;
+      markKind('cards');
+      markKind('install');
+      entranceFrame = requestAnimationFrame(tick);
+    };
+    entranceFrame = requestAnimationFrame(tick);
+    void Promise.all(
+      animations.map((animation) => animation.finished.catch(() => undefined)),
+    ).then(() => {
+      settled = true;
+      if (entranceFrame) {
+        cancelAnimationFrame(entranceFrame);
+        entranceFrame = 0;
+      }
+      markKind('cards');
+      markKind('install');
+    });
   };
 
   function renderTarget(target: GlassTarget, entry: SurfaceEntry, force: boolean): void {
@@ -1097,8 +1171,6 @@ async function boot(): Promise<void> {
 
   try {
     await waitForTopography(signal);
-    if (signal.aborted) return;
-    await waitForEntrance(signal);
     if (signal.aborted) return;
 
     for (const spec of SURFACES) {
@@ -1175,6 +1247,7 @@ async function boot(): Promise<void> {
           if (disposed) return;
           markKind('header');
           markKind('cards');
+          markKind('install');
           markKind('footer');
         });
       },
@@ -1245,6 +1318,8 @@ async function boot(): Promise<void> {
       for (const target of entry.targets) renderTarget(target, entry, true);
     }
     document.documentElement.classList.add('has-liquid-glass');
+    settleEntranceGate();
+    watchEntrance();
   } catch {
     dispose();
     return;
@@ -1259,7 +1334,7 @@ async function boot(): Promise<void> {
     query.addEventListener(
       'change',
       () => {
-        dispose();
+        dispose(false);
         void boot();
       },
       { signal },
@@ -1267,8 +1342,11 @@ async function boot(): Promise<void> {
   }
 }
 
-window.addEventListener('astro:after-swap', () => void boot());
-window.addEventListener('page-load', () => void boot());
+document.addEventListener('astro:before-swap', () => {
+  document.documentElement.classList.remove('has-entrance-ready');
+});
+document.addEventListener('astro:after-swap', () => void boot());
+document.addEventListener('astro:page-load', () => void boot());
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', () => void boot(), { once: true });
 } else {

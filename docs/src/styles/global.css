@@ -3532,6 +3532,13 @@ details[open] > summary .ft-icon--open {
   z-index: 0;
 }
 
+.liquid-root--install {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  z-index: 0;
+}
+
 .liquid-root--search > .search-dialog {
   pointer-events: auto;
 }
@@ -3546,14 +3553,16 @@ details[open] > summary .ft-icon--open {
 html.has-liquid-glass .site-header,
 html.has-liquid-glass .site-footer,
 html.has-liquid-glass .search-dialog,
-html.has-liquid-glass .area-card {
+html.has-liquid-glass .area-card,
+html.has-liquid-glass .install-bar {
   background: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   transition: none;
 }
 
-html.has-liquid-glass .area-card {
+html.has-liquid-glass .area-card,
+html.has-liquid-glass .install-bar {
   position: relative;
   isolation: isolate;
 }
@@ -3572,7 +3581,8 @@ html.has-liquid-glass .site-header,
 html.has-liquid-glass .site-footer,
 html.has-liquid-glass .search-dialog,
 html.has-liquid-glass .area-card,
-html.has-liquid-glass .area-card:hover {
+html.has-liquid-glass .area-card:hover,
+html.has-liquid-glass .install-bar {
   corner-shape: round;
 }
 
@@ -3580,7 +3590,8 @@ html.has-liquid-glass .site-header,
 html.has-liquid-glass .site-header[data-scrolled='true'],
 html.has-liquid-glass .site-footer,
 html.has-liquid-glass .search-dialog,
-html.has-liquid-glass .area-card {
+html.has-liquid-glass .area-card,
+html.has-liquid-glass .install-bar {
   border-color: transparent;
   box-shadow: none;
 }
@@ -4348,16 +4359,26 @@ html.has-liquid-glass .area-card {
 /* ---------- Motion ---------- */
 
 .has-landing-entrance .landing-tagline {
-  animation: reveal-fade 760ms var(--ease-entrance) 140ms backwards;
+  animation: reveal-fade 620ms var(--ease-entrance) 80ms backwards;
 }
 
 .has-landing-entrance .landing-actions {
-  animation: reveal-fade 760ms var(--ease-entrance) 580ms backwards;
+  animation: reveal-fade 520ms var(--ease-entrance) 240ms backwards;
 }
 
 .has-landing-entrance .landing-areas .area-card {
-  animation: sheet-rise 540ms var(--ease-entrance) backwards;
-  animation-delay: calc(1280ms + var(--card-index, 0) * 560ms);
+  animation: sheet-rise 360ms var(--ease-entrance) backwards;
+  animation-delay: calc(520ms + var(--card-index, 0) * 380ms);
+}
+
+.js .has-landing-entrance .landing-actions,
+.js .has-landing-entrance .landing-areas .area-card {
+  animation-play-state: paused;
+}
+
+html.has-entrance-ready .has-landing-entrance .landing-actions,
+html.has-entrance-ready .has-landing-entrance .landing-areas .area-card {
+  animation-play-state: running;
 }
 
 @keyframes reveal-fade {
