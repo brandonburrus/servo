@@ -14,6 +14,7 @@ pub trait Frontend: Send + Sync + 'static {
     fn id(&self) -> &str;
     fn install(&self, commands: Vec<Arc<dyn SlashCommand>>) {}
     fn install_prompt_adornments(&self, adornments: Vec<Arc<dyn PromptAdornment>>) {}
+    fn install_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {}
     async fn run(&self, manager: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8>;
 }
 
@@ -51,8 +52,10 @@ end, as before.
 enabled plugins contributed, aliases included; a surface that never routes
 `/name` lines can ignore it. `Frontend::install_prompt_adornments` is called
 once before `run` with every prompt adornment the enabled plugins contributed;
-a surface with no prompt can ignore it. `run` owns the process for the length
-of the call and returns the exit code written to the shell.
+a surface with no prompt can ignore it. `Frontend::install_statuses` is called in the same
+place with the ordered live statuses; see
+[Live statuses](/reference/plugin-sdk/statuses/). `run` owns the process for the length of the call
+and returns the exit code written to the shell.
 
 `FrontendStart` carries `resume`, `model`, `task`, the resolved `commands`
 verbosity (`CommandLevel::Command` by default), `transcript`, `submit_while_running`,
@@ -76,6 +79,7 @@ when the process starts, so it is the same in every workspace the surface opens
 | `slash_docs` | Build `CommandDoc` entries for the `/help` surface, with `CommandDoc::new` and its `with_*` methods: the struct is `#[non_exhaustive]`, so a field added later does not break a frontend. |
 | `replace_slash_commands` | Replace the surface's routable slash commands after a session reload. The default is a no-op. |
 | `replace_prompt_adornments` | Replace the surface's prompt adornments after a reload or session switch. The default is a no-op. |
+| `replace_statuses` | Replace the surface's live statuses after a session reload or session switch. The default is a no-op. |
 | `quit` | Ask the frontend to exit. |
 
 A command that returns a word from `kind`, such as `Skill`, is one of a kind: a
@@ -155,6 +159,9 @@ pub trait SessionManager: Send + Sync + 'static {
     fn prompt_adornments(
         &self, session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<dyn PromptAdornment>>>;
+    fn statuses(
+        &self, session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn StatusContribution>>>;
     fn themes(&self) -> Result<ThemeList>;
     fn theme(&self, name: &str) -> Result<Theme>;
     async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed>;
@@ -181,6 +188,8 @@ the terminal installs when it switches sessions. It defaults to `None`, which
 leaves the frontend's commands as they are. `prompt_adornments` returns the
 prompt adornments of the plugins that session loaded for the same switch; it
 also defaults to `None`, leaving the frontend's adornments as they are.
+`statuses` does the same for the session's live statuses, leaving the
+frontend's statuses as they are when `None`.
 
 `themes` lists what a person can select: a `ThemeList` whose `entries` are the
 built-in themes in their own order, then the user theme files by name. Each
@@ -376,9 +385,9 @@ explicit refresh behind `/reload`: it is refused while a turn is running, rebuil
 config, plugins, prompt, dispatcher, provider, executor, hooks, commands, and
 context policy as one transaction, commits `session.reloaded` on success, and
 returns `ReloadReport` with the new prompt hash/blob, enabled plugins, rebuilt
-slash commands and prompt adornments, and `warnings` for the person at the
-surface. Its default implementation returns an unsupported error so test and
-custom handles need not implement it. A failed reload leaves previous state
+slash commands, prompt adornments, and live statuses, and `warnings` for the person at the
+surface. Its default implementation returns an unsupported error so test
+and custom handles need not implement it. A failed reload leaves previous state
 untouched.
 
 `SessionSnapshot` carries `session`, `messages`, `ids`, `turns`,

@@ -130,6 +130,9 @@ contributions are never registered per turn.
   <Block title="Context policy" icon="book-open">
     A transcript view selected internally by the host, by plugin priority; no config key.
   </Block>
+  <Block title="Live status" icon="activity">
+    A cheap in-process label a frontend polls while drawing, such as a keychain wait.
+  </Block>
   <Block title="External command" icon="terminal" wide>
     An absolute executable registered on the command path, run directly through
     the selected executor with no shell and a filtered environment.
@@ -140,7 +143,9 @@ Each contribution is tagged with the registering plugin's id. That tag appears i
 the prompt budget breakdown and in `servo plugin ls`. Two plugins cannot register
 the same command, slash command, frontend id, executor id, provider `api`,
 context-policy id, secret store, redactor, or external command name; that is a
-startup error naming both plugins.
+startup error naming both plugins. Live status ids are unique within one plugin
+but may repeat across plugins, where plugin priority and registration order pick
+the first non-empty one.
 
 ### Startup checks
 
@@ -175,7 +180,8 @@ that is not compiled into the build is refused with the installed plugin list.
 A plugin does not run its own loop and does not mutate the transcript directly.
 It contributes to the fixed loop through hooks and prompt blocks, or adds a
 command, external command, frontend, slash command, executor factory, provider
-factory, or context policy. The SDK registry exposes all of those contributions.
+factory, context policy, or live status. The SDK registry exposes all of those
+contributions.
 The agent loop, the single `bash` tool, and the canonical transcript stay in core.
 
 ## Where a new capability goes

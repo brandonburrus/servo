@@ -17,6 +17,7 @@ use crate::prompt::PromptContribution;
 use crate::provider::ProviderFactory;
 use crate::sandbox::ExecutorFactory;
 use crate::secrets::{Redactor, SecretStore, SecretsHandle};
+use crate::status::StatusContribution;
 use crate::{Error, Result};
 
 /// One compiled-in plugin.
@@ -404,6 +405,9 @@ impl Registry {
         for policy in &mut self.contributions.context_policies {
             policy.priority = priority;
         }
+        for status in &mut self.contributions.statuses {
+            status.priority = priority;
+        }
         for command in &mut self.contributions.external_commands {
             command.priority = priority;
         }
@@ -569,6 +573,18 @@ impl Registry {
             });
     }
 
+    /// Install a live status shown in the surface's activity row.
+    ///
+    /// The status is polled while the surface draws, so it must only report state
+    /// the plugin already holds and must not block.
+    pub fn status(&mut self, status: Arc<dyn StatusContribution>) {
+        self.contributions.statuses.push(RegisteredStatus {
+            plugin: self.plugin.clone(),
+            priority: self.priority,
+            status,
+        });
+    }
+
     /// Report something a person should be told about this plugin's
     /// contributions without failing the build: a configured item it skipped, or
     /// two sources it had to choose between.
@@ -607,6 +623,7 @@ pub struct Contributions {
     executors: Vec<RegisteredExecutor>,
     providers: Vec<RegisteredProvider>,
     context_policies: Vec<RegisteredContextPolicy>,
+    statuses: Vec<RegisteredStatus>,
     external_commands: Vec<RegisteredExternalCommand>,
     warnings: Vec<PluginWarning>,
 }
@@ -626,6 +643,7 @@ impl Contributions {
             executors,
             providers,
             context_policies,
+            statuses,
             external_commands,
             warnings,
         } = registry.contributions;
@@ -640,6 +658,7 @@ impl Contributions {
         self.executors.extend(executors);
         self.providers.extend(providers);
         self.context_policies.extend(context_policies);
+        self.statuses.extend(statuses);
         self.external_commands.extend(external_commands);
         self.warnings.extend(warnings);
     }
@@ -731,6 +750,15 @@ impl Contributions {
     #[must_use]
     pub fn external_commands(&self) -> &[RegisteredExternalCommand] {
         &self.external_commands
+    }
+
+    /// Every live status a plugin registered, in plugin registration order.
+    ///
+    /// A frontend selects the first non-empty status ordered by priority ascending,
+    /// then registration order.
+    #[must_use]
+    pub fn statuses(&self) -> &[RegisteredStatus] {
+        &self.statuses
     }
 }
 
@@ -1076,6 +1104,50 @@ impl fmt::Debug for RegisteredPrompt {
             .field("priority", &self.priority)
             .field("order", &self.contribution.order())
             .finish_non_exhaustive()
+    }
+}
+
+/// A [`StatusContribution`] and the plugin that registered it.
+#[derive(Clone)]
+pub struct RegisteredStatus {
+    plugin: String,
+    priority: i32,
+    status: Arc<dyn StatusContribution>,
+}
+
+impl RegisteredStatus {
+    /// The id of the plugin that added this status.
+    #[must_use]
+    pub fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// The priority of the plugin that added it, from its manifest.
+    #[must_use]
+    pub fn priority(&self) -> i32 {
+        self.priority
+    }
+
+    /// The status itself.
+    #[must_use]
+    pub fn status(&self) -> &dyn StatusContribution {
+        self.status.as_ref()
+    }
+
+    /// Take the status out, for installation on a frontend.
+    #[must_use]
+    pub fn into_status(self) -> Arc<dyn StatusContribution> {
+        self.status
+    }
+}
+
+impl fmt::Debug for RegisteredStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegisteredStatus")
+            .field("plugin", &self.plugin)
+            .field("priority", &self.priority)
+            .field("id", &self.status.id())
+            .finish()
     }
 }
 

@@ -18,6 +18,7 @@ use servo_agent_sdk::{
     ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy, EndReason,
     Error, HookEvent, IdentityContextPolicy, NetworkPolicy, PromptAdornment, Provider, Reaped,
     RegisteredCommand, RegisteredHook, ReloadReport, Result, SandboxPosture, SlashCommand,
+    StatusContribution,
 };
 use servo_agent_sdk::{
     BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint,
@@ -211,6 +212,8 @@ pub struct SessionRefresh {
     pub slash_commands: Vec<Arc<dyn SlashCommand>>,
     /// Rebuilt prompt adornments for the active surface.
     pub prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
+    /// Rebuilt live statuses for the active surface.
+    pub statuses: Vec<Arc<dyn StatusContribution>>,
     /// Who answers approval requests from now on, when the reloaded config says
     /// differently from what the session started with.
     pub approval: Option<ApprovalReport>,
@@ -882,7 +885,7 @@ impl Session {
                     recorded.as_ref(),
                     &prompt_sha256,
                     &settings.api,
-                    provider.encoder_version(),
+                    provider.known_encoder_version(),
                 )
             })
             .and_then(|causes| cache_reset_note(&causes));
@@ -1558,6 +1561,12 @@ impl Session {
 
     /// Install the host's redaction boundary.
     ///
+    /// The live redaction boundary, shared with handles and the host.
+    #[must_use]
+    pub(crate) fn redaction(&self) -> RedactionBoundary {
+        self.redaction.clone()
+    }
+
     /// The callers that compose plugins apply [`RedactionBoundary::redact_prompt`]
     /// to the prompt before [`Session::start`] or [`Session::resume`], so the
     /// stored prompt blob and its hash already match what the model sees; this
@@ -1727,6 +1736,7 @@ impl Session {
             plugins: refresh.plugins.clone(),
             slash_commands: refresh.slash_commands.clone(),
             prompt_adornments: refresh.prompt_adornments.clone(),
+            statuses: refresh.statuses.clone(),
             warnings: std::mem::take(&mut refresh.warnings),
         };
         let confinement = confinement_changes(&self.shell.posture(), &refresh.shell.posture());
@@ -2510,6 +2520,28 @@ impl Session {
             }
         }
 
+        // A turn cancelled before it starts still records its input, as it did
+        // before preparation existed, and asks nothing of the provider.
+        let preparation = if cancel.is_cancelled() {
+            None
+        } else {
+            // Resolve anything the provider needs, such as a keychain-backed key,
+            // before the input or redaction snapshots are written. The wait runs as
+            // an awaited task off the actor so an interrupt still reaches it.
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => {
+                    self.turn_started(&turn_id);
+                    self.turn_finished(&turn_id, TurnReason::Interrupted, None);
+                    return Ok(Turn {
+                        reason: TurnReason::Interrupted,
+                        stopped_by: None,
+                    });
+                }
+                result = self.provider.prepare() => Some(result),
+            }
+        };
+
         match origin {
             TurnOrigin::User => {
                 let mut text = input.to_owned();
@@ -2542,6 +2574,14 @@ impl Session {
         }
 
         self.turn_started(&turn_id);
+        let Some(preparation) = preparation else {
+            self.turn_finished(&turn_id, TurnReason::Interrupted, None);
+            return Ok(Turn {
+                reason: TurnReason::Interrupted,
+                stopped_by: None,
+            });
+        };
+        let mut preparation = Some(preparation);
 
         loop {
             // Before the model is asked again, not after: a log with a hole in it
@@ -2558,7 +2598,7 @@ impl Session {
                 return Ok(self.finish_stopped(&turn_id, &verdict));
             }
 
-            let reply = match self.round(&turn_id, cancel).await {
+            let reply = match self.round(&turn_id, cancel, preparation.take()).await {
                 Round::Reply(reply) => reply,
                 Round::Interrupted(reply) => {
                     // A cancelled round that produced nothing is not a reply: the
@@ -2675,7 +2715,25 @@ impl Session {
 
     /// One model round: encode, send with retries, and fold the stream back into
     /// a reply. The events it commits are the whole record of the attempt.
-    async fn round(&self, turn_id: &TurnId, cancel: &CancellationToken) -> Round {
+    async fn round(
+        &self,
+        turn_id: &TurnId,
+        cancel: &CancellationToken,
+        preparation: Option<Result<()>>,
+    ) -> Round {
+        if let Some(Err(error)) = preparation {
+            let redacted = self.redaction.redact_error(error);
+            self.emitter.commit(EventPayload::ModelError {
+                req_id: ReqId::from("req_unknown"),
+                error_kind: error_kind(&redacted),
+                status: redacted.status(),
+                message: redacted.to_string(),
+            });
+            return Round::Failed {
+                error: redacted,
+                said: Reply::default(),
+            };
+        }
         let snapshot = self.context_snapshot();
         let mut request = ModelRequest {
             system_prompt: self.prompt.text().to_owned(),
@@ -3555,7 +3613,7 @@ fn resume_cache_causes(
     recorded: Option<&servo_agent_sdk::SessionInfo>,
     prompt_sha256: &Sha256Hex,
     api: &str,
-    encoder_version: u32,
+    encoder_version: Option<u32>,
 ) -> Vec<String> {
     let last_request = events.iter().rev().find_map(|event| match &event.payload {
         EventPayload::ModelRequest {
@@ -3576,7 +3634,9 @@ fn resume_cache_causes(
                 .to_owned(),
         );
     }
-    if last_api == api && last_version != encoder_version {
+    if let (Some(encoder_version), true) = (encoder_version, last_api == api)
+        && last_version != encoder_version
+    {
         causes.push(format!(
             "the encoder is version {encoder_version}, not the {last_version} that wrote the \
              last request"
@@ -4334,6 +4394,7 @@ impl Reply {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
@@ -6129,6 +6190,113 @@ mod tests {
         assert!(!transcript.contains("provider-secret"), "{transcript}");
     }
 
+    #[tokio::test]
+    async fn a_provider_prepare_failure_is_redacted_before_the_first_round() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::failing_to_prepare([], "provider-secret was refused");
+        let mut session = session_with(&cwd, &keeps, provider.clone());
+        session.set_redaction(test_redaction().with_seeds(["provider-secret"]));
+
+        let error = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect_err("the provider could not prepare");
+
+        assert!(error.to_string().contains("[redacted]"), "{error}");
+        assert!(!error.to_string().contains("provider-secret"), "{error}");
+        assert_eq!(
+            provider.prepares(),
+            1,
+            "a failed preparation is not retried in the same turn"
+        );
+        assert!(
+            provider.asked().is_empty(),
+            "nothing is encoded before preparation succeeds"
+        );
+        let events = committed(&keeps);
+        let users = events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event.payload,
+                    servo_agent_sdk::EventPayload::UserMessage { .. }
+                )
+            })
+            .count();
+        assert_eq!(users, 1, "the input the person sent is kept: {events:?}");
+        let errors = events
+            .iter()
+            .filter_map(|event| match &event.payload {
+                servo_agent_sdk::EventPayload::ModelError { message, .. } => Some(message.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(errors.len(), 1, "{events:?}");
+        assert!(errors[0].contains("[redacted]"), "{errors:?}");
+        assert!(!errors[0].contains("provider-secret"), "{errors:?}");
+        assert!(
+            matches!(
+                events.last().map(|event| &event.payload),
+                Some(servo_agent_sdk::EventPayload::TurnFinished {
+                    reason: servo_agent_sdk::TurnReason::Error,
+                    ..
+                })
+            ),
+            "{events:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelling_while_the_provider_prepares_leaves_no_user_message() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::gated([vec![Ok(ModelDelta::Text {
+            text: "never sent".to_owned(),
+        })]]);
+        let mut session = session_with(&cwd, &keeps, provider.clone());
+        let cancel = CancellationToken::new();
+        let mut sending = Box::pin(session.send("hello", &cancel));
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::select! {
+                result = &mut sending => panic!("the turn finished during preparation: {result:?}"),
+                () = async {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    cancel.cancel();
+                } => {}
+            }
+            sending.await
+        })
+        .await
+        .expect("cancellation unblocked the turn")
+        .expect("a cancelled turn is still a completed turn");
+
+        assert_eq!(provider.prepares(), 1);
+        assert!(
+            provider.asked().is_empty(),
+            "nothing is encoded after cancellation"
+        );
+        let events = committed(&keeps);
+        assert!(
+            !events.iter().any(|event| matches!(
+                event.payload,
+                servo_agent_sdk::EventPayload::UserMessage { .. }
+            )),
+            "{events:?}"
+        );
+        assert!(
+            matches!(
+                events.last().map(|event| &event.payload),
+                Some(servo_agent_sdk::EventPayload::TurnFinished {
+                    reason: servo_agent_sdk::TurnReason::Interrupted,
+                    ..
+                })
+            ),
+            "{events:?}"
+        );
+    }
+
     /// Asking for the model already in use is not a change, so it costs no event
     /// and no new provider.
     #[test]
@@ -7298,9 +7466,19 @@ mod tests {
     /// it was asked to encode, so a test can tell what the loop sent the model from
     /// what the log says it sent.
     #[derive(Debug, Default)]
+    enum Prepared {
+        #[default]
+        Ready,
+        Fail(String),
+        Gate(std::sync::Arc<tokio::sync::Notify>),
+    }
+
+    #[derive(Debug, Default)]
     struct Plays {
         attempts: Mutex<std::collections::VecDeque<Vec<super::Result<ModelDelta>>>>,
         asked: Mutex<Vec<ModelRequest>>,
+        prepared: Mutex<Prepared>,
+        prepares: AtomicUsize,
     }
 
     impl Plays {
@@ -7308,7 +7486,30 @@ mod tests {
             Arc::new(Self {
                 attempts: Mutex::new(attempts.into_iter().collect()),
                 asked: Mutex::new(Vec::new()),
+                prepared: Mutex::new(Prepared::Ready),
+                prepares: AtomicUsize::new(0),
             })
+        }
+
+        fn failing_to_prepare(
+            attempts: impl IntoIterator<Item = Vec<super::Result<ModelDelta>>>,
+            error: &str,
+        ) -> Arc<Self> {
+            let provider = Self::new(attempts);
+            *provider.prepared.lock().expect("no test poisons the lock") =
+                Prepared::Fail(error.to_owned());
+            provider
+        }
+
+        fn gated(attempts: impl IntoIterator<Item = Vec<super::Result<ModelDelta>>>) -> Arc<Self> {
+            let provider = Self::new(attempts);
+            *provider.prepared.lock().expect("no test poisons the lock") =
+                Prepared::Gate(std::sync::Arc::new(tokio::sync::Notify::new()));
+            provider
+        }
+
+        fn prepares(&self) -> usize {
+            self.prepares.load(Ordering::SeqCst)
         }
 
         fn asked(&self) -> Vec<ModelRequest> {
@@ -7334,6 +7535,17 @@ mod tests {
 
         fn encoder_version(&self) -> u32 {
             0
+        }
+
+        async fn prepare(&self) -> super::Result<()> {
+            self.prepares.fetch_add(1, Ordering::SeqCst);
+            let gate = match &*self.prepared.lock().expect("no test poisons the lock") {
+                Prepared::Ready => return Ok(()),
+                Prepared::Fail(error) => return Err(super::Error::Other(error.clone())),
+                Prepared::Gate(gate) => gate.clone(),
+            };
+            gate.notified().await;
+            Ok(())
         }
 
         async fn send(
@@ -9354,22 +9566,26 @@ mod tests {
             },
         };
         let prompt = crate::hash::sha256_hex(b"p");
-        let causes = |events: &[servo_agent_sdk::Event], api: &str, version: u32| {
+        let causes = |events: &[servo_agent_sdk::Event], api: &str, version: Option<u32>| {
             super::resume_cache_causes(events, None, &prompt, api, version)
         };
         let log = [request("chat_completions", 3)];
-        let moved = causes(&log, "chat_completions", 4);
+        let moved = causes(&log, "chat_completions", Some(4));
         assert_eq!(moved.len(), 1, "{moved:?}");
         assert!(
             moved[0].contains("version 4") && moved[0].contains("not the 3"),
             "{moved:?}"
         );
-        assert!(causes(&log, "chat_completions", 3).is_empty());
+        assert!(causes(&log, "chat_completions", Some(3)).is_empty());
         assert!(
-            causes(&log, "messages", 9).is_empty(),
+            causes(&log, "chat_completions", None).is_empty(),
+            "an unresolved provider has no encoder version to compare yet"
+        );
+        assert!(
+            causes(&log, "messages", Some(9)).is_empty(),
             "another dialect has no version to compare"
         );
-        assert!(causes(&[], "chat_completions", 4).is_empty());
+        assert!(causes(&[], "chat_completions", Some(4)).is_empty());
         assert_eq!(super::cache_reset_note(&[]), None);
     }
 
@@ -10963,6 +11179,7 @@ mod tests {
             dispatcher: None,
             slash_commands: Vec::new(),
             prompt_adornments: Vec::new(),
+            statuses: Vec::new(),
             approval: None,
             warnings: Vec::new(),
             on_commit: None,

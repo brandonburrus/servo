@@ -20,6 +20,7 @@ use crate::frontend::{
 use crate::palette::Theme;
 use crate::protocol::{ForkedFrom, SessionId, SessionMeta, TurnReason};
 use crate::session::SessionHandle;
+use crate::status::StatusContribution;
 use crate::{EndReason, Error, Result};
 use async_trait::async_trait;
 
@@ -302,6 +303,8 @@ pub struct StartupAnswer {
     pub commands: Option<Vec<Arc<dyn SlashCommand>>>,
     /// The prompt adornments the surface should draw with, when they changed.
     pub prompt_adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
+    /// The live statuses the surface should poll, when they changed.
+    pub statuses: Option<Vec<Arc<dyn StatusContribution>>>,
     /// The command level the surface should show, when it changed.
     pub command_level: Option<CommandLevel>,
     /// The transcript verbosity the surface should show, when it changed.
@@ -320,6 +323,7 @@ impl fmt::Debug for StartupAnswer {
                 "prompt_adornments",
                 &self.prompt_adornments.as_ref().map(Vec::len),
             )
+            .field("statuses", &self.statuses.as_ref().map(Vec::len))
             .field("command_level", &self.command_level)
             .field("transcript", &self.transcript)
             .field("submit_while_running", &self.submit_while_running)
@@ -336,6 +340,7 @@ impl StartupAnswer {
             warnings: Vec::new(),
             commands: None,
             prompt_adornments: None,
+            statuses: None,
             command_level: None,
             transcript: None,
             submit_while_running: None,
@@ -350,6 +355,7 @@ impl StartupAnswer {
             warnings: Vec::new(),
             commands: None,
             prompt_adornments: None,
+            statuses: None,
             command_level: None,
             transcript: None,
             submit_while_running: None,
@@ -481,6 +487,18 @@ pub trait SessionManager: Send + Sync + 'static {
         &self,
         session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<dyn PromptAdornment>>> {
+        let _ = session;
+        None
+    }
+
+    /// The live statuses of the plugins an open session loaded.
+    ///
+    /// A frontend that switches sessions polls these, because the destination's
+    /// plugins need not be the previous one's. `None` leaves them as they are.
+    fn statuses(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn StatusContribution>>> {
         let _ = session;
         None
     }

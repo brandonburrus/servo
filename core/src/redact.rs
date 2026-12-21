@@ -2,18 +2,25 @@
 
 use opentelemetry::{KeyValue, StringValue, Value};
 
+use crate::plugins::RedactionBoundary;
+
 pub(crate) const REDACTED: &str = "[redacted]";
 pub(crate) const REDACTED_URL: &str = "[redacted-url]";
 
 /// Configured values and credential patterns stripped from free-form content.
+#[derive(Clone)]
 pub(crate) struct Redactions {
     values: Vec<String>,
+    /// A live boundary so keys resolved after the log or telemetry handle was
+    /// built are redacted too, without reading any store up front.
+    boundary: Option<RedactionBoundary>,
 }
 
 impl std::fmt::Debug for Redactions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Redactions")
             .field("values", &format_args!("<{} redacted>", self.values.len()))
+            .field("boundary", &self.boundary.is_some())
             .finish()
     }
 }
@@ -54,17 +61,37 @@ impl Redactions {
     {
         let mut all = self.values.clone();
         all.extend(values.into_iter().map(|value| value.as_ref().to_owned()));
-        Self::from_values(all)
+        Self {
+            values: ordered(all),
+            boundary: self.boundary.clone(),
+        }
     }
 
-    pub(crate) fn from_values(mut values: Vec<String>) -> Self {
-        values.retain(|value| !value.is_empty());
-        values.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-        values.dedup();
-        Self { values }
+    pub(crate) fn with_boundary(self, boundary: &RedactionBoundary) -> Self {
+        Self {
+            boundary: Some(boundary.clone()),
+            ..self
+        }
+    }
+
+    pub(crate) fn from_values(values: Vec<String>) -> Self {
+        Self {
+            values: ordered(values),
+            boundary: None,
+        }
+    }
+
+    fn snapshot(&self) -> Vec<String> {
+        let Some(boundary) = &self.boundary else {
+            return self.values.clone();
+        };
+        let mut values = self.values.clone();
+        values.extend(boundary.known_values());
+        ordered(values)
     }
 
     pub(crate) fn filter_attrs(&self, attrs: Vec<KeyValue>) -> Vec<KeyValue> {
+        let values = self.snapshot();
         attrs
             .into_iter()
             .map(|mut attr| {
@@ -79,7 +106,7 @@ impl Redactions {
                     return attr;
                 };
                 let original = value.as_str();
-                let sanitized = self.sanitize(original);
+                let sanitized = sanitize_with(&values, original);
                 attr.value = if sanitized == original {
                     Value::String(value)
                 } else {
@@ -91,50 +118,58 @@ impl Redactions {
     }
 
     pub(crate) fn sanitize(&self, input: &str) -> String {
-        if input.is_empty() {
-            return String::new();
-        }
-        let mut out = String::with_capacity(input.len());
-        let mut index = 0;
-        while index < input.len() {
-            let rest = &input[index..];
-            if let Some(end) = url_end(input, index) {
-                out.push_str(REDACTED_URL);
-                index = end;
-                continue;
-            }
-            if let Some(value) = self
-                .values
-                .iter()
-                .find(|value| rest.starts_with(value.as_str()))
-            {
-                out.push_str(REDACTED);
-                index += value.len();
-                continue;
-            }
-            if let Some((token_start, token_end)) = credential_scheme_token(input, index) {
-                out.push_str(&input[index..token_start]);
-                out.push_str(REDACTED);
-                index = token_end;
-                continue;
-            }
-            if let Some((value_start, value_end)) = named_credential(input, index) {
-                out.push_str(&input[index..value_start]);
-                out.push_str(REDACTED);
-                index = value_end;
-                continue;
-            }
-            if let Some(end) = secret_token_end(input, index) {
-                out.push_str(REDACTED);
-                index = end;
-                continue;
-            }
-            let ch = rest.chars().next().expect("index is a char boundary");
-            out.push(ch);
-            index += ch.len_utf8();
-        }
-        out
+        let values = self.snapshot();
+        sanitize_with(&values, input)
     }
+}
+
+fn ordered(mut values: Vec<String>) -> Vec<String> {
+    values.retain(|value| !value.is_empty());
+    values.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    values.dedup();
+    values
+}
+
+fn sanitize_with(values: &[String], input: &str) -> String {
+    if input.is_empty() {
+        return String::new();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut index = 0;
+    while index < input.len() {
+        let rest = &input[index..];
+        if let Some(end) = url_end(input, index) {
+            out.push_str(REDACTED_URL);
+            index = end;
+            continue;
+        }
+        if let Some(value) = values.iter().find(|value| rest.starts_with(value.as_str())) {
+            out.push_str(REDACTED);
+            index += value.len();
+            continue;
+        }
+        if let Some((token_start, token_end)) = credential_scheme_token(input, index) {
+            out.push_str(&input[index..token_start]);
+            out.push_str(REDACTED);
+            index = token_end;
+            continue;
+        }
+        if let Some((value_start, value_end)) = named_credential(input, index) {
+            out.push_str(&input[index..value_start]);
+            out.push_str(REDACTED);
+            index = value_end;
+            continue;
+        }
+        if let Some(end) = secret_token_end(input, index) {
+            out.push_str(REDACTED);
+            index = end;
+            continue;
+        }
+        let ch = rest.chars().next().expect("index is a char boundary");
+        out.push(ch);
+        index += ch.len_utf8();
+    }
+    out
 }
 
 fn is_secret_env_name(name: &str) -> bool {

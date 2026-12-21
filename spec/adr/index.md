@@ -48,3 +48,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0036 | [Session-owned background jobs](0036-session-owned-background-jobs.md) | Proposed, amends 0008, 0027 | 2026-12-21 |
 | 0037 | [Modular prompt adornments, with the session clock always last](0037-modular-prompt-adornments.md) | Proposed, builds on 0036 | 2026-12-21 |
 | 0038 | [Publish the jobs plugin as the sixteenth crate](0038-publish-the-jobs-plugin.md) | Proposed, amends 0013 | 2026-12-21 |
+| 0039 | [Credentials load lazily, and plugins contribute live statuses instead of surfaces special-casing the keychain](0039-lazy-keychain-and-plugin-statuses.md) | Proposed | 2026-12-21 |

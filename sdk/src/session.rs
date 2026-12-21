@@ -550,6 +550,8 @@ pub struct ReloadReport {
     pub slash_commands: Vec<std::sync::Arc<dyn crate::SlashCommand>>,
     /// The rebuilt prompt adornments for the active surface.
     pub prompt_adornments: Vec<std::sync::Arc<dyn crate::PromptAdornment>>,
+    /// The rebuilt live status list for the active surface.
+    pub statuses: Vec<std::sync::Arc<dyn crate::StatusContribution>>,
     /// What a person should be told about the reloaded session, one line each:
     /// what startup would have warned about, and what the reload changed under
     /// them. A warning never stops a reload.
@@ -564,6 +566,7 @@ impl std::fmt::Debug for ReloadReport {
             .field("plugins", &self.plugins)
             .field("slash_commands", &self.slash_commands.len())
             .field("prompt_adornments", &self.prompt_adornments.len())
+            .field("statuses", &self.statuses.len())
             .field("warnings", &self.warnings)
             .finish()
     }

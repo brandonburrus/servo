@@ -96,8 +96,8 @@ Bare ids use a family table:
 The inferred provider must be defined in config, or supplied by the
 environment-only default. An unmatched or undefined bare id is an error whose
 hint suggests the `<provider>/<model-id>` form. Each explicitly configured role
-validates its provider, `base_url`, its key source (`api_key_env` or
-`api_key_secret`), and the key's presence at startup.
+validates its provider, `base_url`, and its key source (`api_key_env` or
+`api_key_secret`) at startup, without reading the key.
 
 `SERVO_MODEL` and `-m` replace only the `default` role. Configured `summarizer`
 and `decision` roles stay where they are.
@@ -403,9 +403,9 @@ Provider credential variables named by `api_key_env` are always stripped from
 command environments, independently of `env_strip`. One that a `/reload` no
 longer names stays stripped for the rest of the session and in the children it
 spawns. A provider with no key
-source resolves the default keychain secret `provider/<name>`; a missing secret
-or a disabled/missing `secrets` plugin fails at startup with an error naming the
-secret and the plugin.
+source resolves the default keychain secret `provider/<name>` on first use; a
+missing secret or a disabled/missing `secrets` plugin fails that use with an
+error naming the secret and the plugin.
 
 ## `tui`
 
@@ -734,10 +734,11 @@ Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
 
 
 The startup checks run before the first request: required `model.default`, every
-explicit role's provider, `base_url`, key source, and a usable key (non-empty
-credential variable or keychain secret), plus every configured reasoning effort
-list and default. `servo run --effort` validates the requested level against the
-resolved model before the session is built.
+explicit role's provider, `base_url`, and key source, plus every configured
+reasoning effort list and default. Credential values — environment variables or
+keychain secrets — are resolved only on first use, so an unset variable or
+locked keychain does not block startup. `servo run --effort` validates the
+requested level against the resolved model before the session is built.
 `servo session inspect --system-prompt` and `servo plugin ls` load
 config with the model and key checks relaxed, so they can report what the build
 would assemble without a configured provider.

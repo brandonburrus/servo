@@ -7,7 +7,7 @@
 
 use servo_agent_sdk::{
     HookListing, PluginAdornmentListing, PluginApply, PluginContributionsListing, PluginListing,
-    PluginPromptListing, PluginRuntimeView, PluginToggle,
+    PluginPromptListing, PluginRuntimeView, PluginStatusListing, PluginToggle,
 };
 
 use crate::config::{self, Sources, StoredKey};
@@ -126,6 +126,17 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
                 .contributions
                 .context_policies
                 .push(policy.policy.id().to_owned());
+        }
+    }
+    for status in contributions.statuses() {
+        if let Some(index) = row_for(&mut rows, status.plugin()) {
+            rows[index]
+                .contributions
+                .statuses
+                .push(PluginStatusListing {
+                    id: status.status().id().to_owned(),
+                    priority: status.priority(),
+                });
         }
     }
     for external in contributions.external_commands() {

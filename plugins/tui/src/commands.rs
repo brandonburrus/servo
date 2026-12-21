@@ -1346,6 +1346,7 @@ impl SlashCommand for Reload {
             Ok(report) => {
                 services.replace_slash_commands(report.slash_commands.clone());
                 services.replace_prompt_adornments(report.prompt_adornments.clone());
+                services.replace_statuses(report.statuses.clone());
                 services.print(&reloaded_markdown(&report));
                 Ok(())
             }
@@ -1530,6 +1531,14 @@ fn contributions_markdown(contributions: &PluginContributionsListing) -> String 
                     adornment.id, adornment.slot, adornment.order
                 )
             })
+            .collect(),
+    );
+    add(
+        "statuses",
+        contributions
+            .statuses
+            .iter()
+            .map(|status| format!("`{}` ({})", status.id, status.priority))
             .collect(),
     );
     add("frontends", code_list(&contributions.frontends));
@@ -1948,7 +1957,8 @@ mod tests {
 
     use futures::StreamExt as _;
     use servo_agent_sdk::{
-        ChildSpec, EndReason, EventStream, ModelInfo, SessionManager, Spawned, TurnOutcome,
+        ChildSpec, EndReason, EventStream, ModelInfo, SessionManager, Spawned, StatusContribution,
+        TurnOutcome,
     };
     use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
 
@@ -2267,6 +2277,7 @@ mod tests {
                 }],
                 slash_commands: builtins(),
                 prompt_adornments: Vec::new(),
+                statuses: vec![Arc::new(LiveStatus)],
                 warnings: vec!["the sandbox executor changed from `macos` to `none`".into()],
             })
         }
@@ -2493,6 +2504,7 @@ mod tests {
         switched: Mutex<Vec<String>>,
         quit: Mutex<bool>,
         replaced: Mutex<Option<Vec<Arc<dyn SlashCommand>>>>,
+        replaced_statuses: Mutex<Option<Vec<Arc<dyn StatusContribution>>>>,
     }
 
     impl Said {
@@ -2510,6 +2522,7 @@ mod tests {
                 switched: Mutex::new(Vec::new()),
                 quit: Mutex::new(false),
                 replaced: Mutex::new(None),
+                replaced_statuses: Mutex::new(None),
             }
         }
 
@@ -2554,6 +2567,13 @@ mod tests {
 
         fn replaced(&self) -> Option<Vec<Arc<dyn SlashCommand>>> {
             self.replaced
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn replaced_statuses(&self) -> Option<Vec<Arc<dyn StatusContribution>>> {
+            self.replaced_statuses
                 .lock()
                 .expect("the record is not poisoned")
                 .clone()
@@ -2606,6 +2626,13 @@ mod tests {
 
         fn replace_slash_commands(&self, commands: Vec<Arc<dyn SlashCommand>>) {
             *self.replaced.lock().expect("the record is not poisoned") = Some(commands);
+        }
+
+        fn replace_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
+            *self
+                .replaced_statuses
+                .lock()
+                .expect("the record is not poisoned") = Some(statuses);
         }
 
         fn quit(&self) {
@@ -4298,6 +4325,18 @@ mod tests {
         }
     }
 
+    struct LiveStatus;
+
+    impl StatusContribution for LiveStatus {
+        fn id(&self) -> &'static str {
+            "waiting"
+        }
+
+        fn status(&self) -> Option<String> {
+            Some("Testing...".to_owned())
+        }
+    }
+
     #[tokio::test]
     async fn reload_reports_what_it_refreshed_and_replaces_the_slash_commands() {
         let surface = Said::new();
@@ -4324,6 +4363,12 @@ mod tests {
                 .replaced()
                 .is_some_and(|commands| commands.iter().any(|command| command.name() == "reload")),
             "the refreshed command list is installed"
+        );
+        assert!(
+            surface
+                .replaced_statuses()
+                .is_some_and(|statuses| statuses.len() == 1 && statuses[0].id() == "waiting"),
+            "the refreshed status list is installed"
         );
     }
 
@@ -4368,6 +4413,10 @@ mod tests {
                 slot: servo_agent_sdk::PromptAdornmentSlot::AboveLeft,
                 order: 0,
             }],
+            statuses: vec![servo_agent_sdk::PluginStatusListing {
+                id: "waiting".into(),
+                priority: 3,
+            }],
             frontends: vec!["tui".into()],
             secret_stores: vec!["store".into()],
             redactors: vec!["redactor".into()],
@@ -4405,6 +4454,12 @@ mod tests {
         );
         assert!(said[0].contains("prompts: `base` (0)"), "{}", said[0]);
         assert!(said[0].contains("slash: `slash`"), "{}", said[0]);
+        assert!(
+            said[0].contains("adornments: `banner` (above-left, 0)"),
+            "{}",
+            said[0]
+        );
+        assert!(said[0].contains("statuses: `waiting` (3)"), "{}", said[0]);
         assert!(said[0].contains("frontends: `tui`"), "{}", said[0]);
         assert!(said[0].contains("secret stores: `store`"), "{}", said[0]);
         assert!(said[0].contains("redactors: `redactor`"), "{}", said[0]);

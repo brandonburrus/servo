@@ -24,7 +24,7 @@ use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendServices, FrontendStart, Opened,
     Placed, PromptAdornment, Result, ResumeOpts, SessionHandle, SessionManager, SlashCommand,
-    StartupQuestion, StreamItem, TurnOutcome,
+    StartupQuestion, StatusContribution, StreamItem, TurnOutcome,
 };
 use servo_agent_sdk::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
 
@@ -59,6 +59,8 @@ pub(crate) struct Interactive {
     /// The commands the build registered, set once before the surface runs.
     commands: OnceLock<Vec<Arc<dyn SlashCommand>>>,
     adornments: OnceLock<Vec<Arc<dyn PromptAdornment>>>,
+    /// The build's live statuses, set once before the surface runs.
+    statuses: OnceLock<Vec<Arc<dyn StatusContribution>>>,
 }
 
 impl fmt::Debug for Interactive {
@@ -66,6 +68,7 @@ impl fmt::Debug for Interactive {
         f.debug_struct("Interactive")
             .field("commands", &self.commands.get().map(Vec::len))
             .field("adornments", &self.adornments.get().map(Vec::len))
+            .field("statuses", &self.statuses.get().map(Vec::len))
             .finish()
     }
 }
@@ -86,6 +89,10 @@ impl Frontend for Interactive {
         let _ = self.adornments.set(adornments);
     }
 
+    fn install_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
+        let _ = self.statuses.set(statuses);
+    }
+
     async fn run(&self, manager: Arc<dyn SessionManager>, mut start: FrontendStart) -> Result<u8> {
         // Read before anything is drawn: the startup question is answered with these
         // keys too. What is wrong with the file is said once the surface is up.
@@ -93,6 +100,7 @@ impl Frontend for Interactive {
         let keymap = Arc::new(keymap);
         let mut refreshed = None;
         let mut refreshed_adornments = None;
+        let mut refreshed_statuses = None;
         let mut startup_warnings = Vec::new();
         let mut kept_terminal = None;
         if let Some(question) = manager.startup_question() {
@@ -116,12 +124,15 @@ impl Frontend for Interactive {
             }
             refreshed = answer.commands;
             refreshed_adornments = answer.prompt_adornments;
+            refreshed_statuses = answer.statuses;
         }
         let commands =
             refreshed.unwrap_or_else(|| self.commands.get().cloned().unwrap_or_default());
         let prompt_adornments = refreshed_adornments
             .or_else(|| self.adornments.get().cloned())
             .unwrap_or_default();
+        let statuses =
+            refreshed_statuses.unwrap_or_else(|| self.statuses.get().cloned().unwrap_or_default());
         let here = here()?;
         let Opened {
             session: opened,
@@ -142,6 +153,7 @@ impl Frontend for Interactive {
                 Handoff {
                     commands,
                     prompt_adornments,
+                    statuses,
                     terminal: kept_terminal,
                     keymap,
                 },
@@ -243,8 +255,34 @@ struct KeptTerminal {
 struct Handoff {
     commands: Vec<Arc<dyn SlashCommand>>,
     prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
+    statuses: Vec<Arc<dyn StatusContribution>>,
     terminal: Option<KeptTerminal>,
     keymap: Arc<Keymap>,
+}
+
+/// Prefer what the opened session's manager reports over the bootstrap handoff,
+/// keeping the handoff for a manager that cannot say.
+fn adopt(
+    handoff: Handoff,
+    manager: &dyn SessionManager,
+    session: &Arc<dyn SessionHandle>,
+) -> Handoff {
+    let Handoff {
+        commands,
+        prompt_adornments,
+        statuses,
+        terminal,
+        keymap,
+    } = handoff;
+    Handoff {
+        commands: manager.slash_commands(session).unwrap_or(commands),
+        prompt_adornments: manager
+            .prompt_adornments(session)
+            .unwrap_or(prompt_adornments),
+        statuses: manager.statuses(session).unwrap_or(statuses),
+        terminal,
+        keymap,
+    }
 }
 
 impl Interactive {
@@ -265,6 +303,7 @@ impl Interactive {
         app.set_theme(start.theme.clone());
         app.asking(question);
         let shared = Shared::new(app, screen, terminal, None, Vec::new(), Vec::new(), manager);
+        shared.set_statuses(self.statuses.get().cloned().unwrap_or_default());
         let accept = shared.startup().await?;
         let (screen, terminal, keys) = shared.into_terminal();
         Ok((
@@ -286,6 +325,10 @@ impl Interactive {
         session: &mut Arc<dyn SessionHandle>,
         handoff: Handoff,
     ) -> Result<u8> {
+        // The bootstrap handoff was built before the session opened; the opened
+        // session's own plugins are what its first frame must show.
+        let handoff = adopt(handoff, &*manager, session);
+
         // One read of the session says both what model it is on and where it
         // runs, and the second is the one a resume of another project's session
         // needs: the title belongs to the session, not to the directory `servo`
@@ -347,6 +390,7 @@ impl Interactive {
             handoff.prompt_adornments,
             Arc::clone(&manager),
         );
+        shared.set_statuses(handoff.statuses);
         // The replay was folded before the surface existed, so the first frame
         // says how long that batch waited for a terminal to draw it in.
         shared.folded_at(folded);
@@ -528,7 +572,7 @@ impl Interactive {
                                 let ran = if slash_is_cancellable(&shared, &line) {
                                     slash_cancellable(&shared, session, &line, &mut signals).await
                                 } else {
-                                    slash(&shared, session, &line).await
+                                    slash_while_running(&shared, session, &line).await
                                 };
                                 if let Some((next, said)) = ran {
                                     stream =
@@ -1059,6 +1103,30 @@ async fn race<T>(running: impl Future<Output = T>, cancel: impl Future<Output = 
     }
 }
 
+/// [`slash`] for a command that cannot be cancelled.
+///
+/// The screen keeps its clock and redraws while the command runs, so a command
+/// blocked on the keychain shows that wait and keeps its mark turning. Keys are
+/// left alone: a command that asks may read them through the surface itself.
+async fn slash_while_running(
+    shared: &Shared,
+    session: &Arc<dyn SessionHandle>,
+    line: &str,
+) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
+    let ticking = async {
+        let mut tick = tokio::time::interval(TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            shared.app().spin();
+            let _ = shared.draw();
+        }
+    };
+    race(slash(shared, session, line), ticking)
+        .await
+        .expect("the tick loop never ends")
+}
+
 /// [`slash`] for a command that says it can be cancelled.
 ///
 /// The command is not the only thing the surface waits on any more: the loop that
@@ -1199,6 +1267,9 @@ async fn switch(
     }
     if let Some(adornments) = manager.prompt_adornments(&next) {
         shared.replace_prompt_adornments(adornments);
+    }
+    if let Some(statuses) = manager.statuses(&next) {
+        shared.replace_statuses(statuses);
     }
     let old = std::mem::replace(session, next);
     shared.replace(app);
@@ -2092,6 +2163,10 @@ mod tests {
         closed: std::sync::Mutex<Vec<SessionId>>,
         /// The prompt adornments the destination session reports, if any.
         adornments: std::sync::Mutex<Option<Vec<Arc<dyn PromptAdornment>>>>,
+        /// The slash commands the opened session reports, if any.
+        commands: std::sync::Mutex<Option<Vec<Arc<dyn SlashCommand>>>>,
+        /// The live statuses the opened session reports, if any.
+        statuses: std::sync::Mutex<Option<Vec<Arc<dyn StatusContribution>>>>,
     }
 
     impl Where {
@@ -2191,6 +2266,26 @@ mod tests {
                 .clone()
         }
 
+        fn slash_commands(
+            &self,
+            _session: &Arc<dyn SessionHandle>,
+        ) -> Option<Vec<Arc<dyn SlashCommand>>> {
+            self.commands
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn statuses(
+            &self,
+            _session: &Arc<dyn SessionHandle>,
+        ) -> Option<Vec<Arc<dyn StatusContribution>>> {
+            self.statuses
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
         async fn before_first_send(&self, _session: &Arc<dyn SessionHandle>) -> Result<Placed> {
             *self.asked.lock().expect("the record is not poisoned") += 1;
             self.placements
@@ -2199,6 +2294,88 @@ mod tests {
                 .pop_front()
                 .unwrap_or(Ok(Placed::Kept { note: None }))
         }
+    }
+
+    /// A status with a fixed label, so a test can tell whose status won.
+    struct Fixed(&'static str);
+
+    impl StatusContribution for Fixed {
+        fn id(&self) -> &'static str {
+            self.0
+        }
+
+        fn status(&self) -> Option<String> {
+            Some(self.0.to_owned())
+        }
+    }
+
+    fn handed_off(command: &'static str, adornment: &'static str, status: &'static str) -> Handoff {
+        let (adornment, _) = counting(adornment);
+        Handoff {
+            commands: vec![Arc::new(Quiet(command))],
+            prompt_adornments: vec![adornment],
+            statuses: vec![Arc::new(Fixed(status))],
+            terminal: None,
+            keymap: Arc::new(Keymap::default()),
+        }
+    }
+
+    /// The bootstrap handoff was built before the session opened, so the opened
+    /// session's manager answers what the first frame shows; a manager that
+    /// cannot say keeps the handoff.
+    #[test]
+    fn an_opened_session_replaces_the_handoff_surface_data() {
+        let manager = Where::default();
+        *manager.commands.lock().expect("not poisoned") = Some(vec![Arc::new(Quiet("session"))]);
+        let (session_adornment, _) = counting("session");
+        *manager.adornments.lock().expect("not poisoned") = Some(vec![session_adornment]);
+        *manager.statuses.lock().expect("not poisoned") = Some(vec![Arc::new(Fixed("session"))]);
+        let session: Arc<dyn SessionHandle> = Taking::named("s");
+
+        let adopted = adopt(
+            handed_off("bootstrap", "bootstrap", "bootstrap"),
+            &manager,
+            &session,
+        );
+        assert_eq!(
+            adopted
+                .commands
+                .iter()
+                .map(|command| command.name())
+                .collect::<Vec<_>>(),
+            vec!["session"],
+            "the opened session's commands replace the bootstrap ones"
+        );
+        assert_eq!(
+            adopted
+                .prompt_adornments
+                .iter()
+                .map(|adornment| adornment.id())
+                .collect::<Vec<_>>(),
+            vec!["session"],
+            "the opened session's adornments replace the bootstrap ones"
+        );
+        assert_eq!(
+            adopted
+                .statuses
+                .iter()
+                .map(|status| status.id())
+                .collect::<Vec<_>>(),
+            vec!["session"],
+            "the opened session's statuses replace the bootstrap ones"
+        );
+
+        *manager.commands.lock().expect("not poisoned") = None;
+        *manager.adornments.lock().expect("not poisoned") = None;
+        *manager.statuses.lock().expect("not poisoned") = None;
+        let kept = adopt(
+            handed_off("bootstrap", "bootstrap", "bootstrap"),
+            &manager,
+            &session,
+        );
+        assert_eq!(kept.commands[0].name(), "bootstrap");
+        assert_eq!(kept.prompt_adornments[0].id(), "bootstrap");
+        assert_eq!(kept.statuses[0].id(), "bootstrap");
     }
 
     /// The manager's answer that the session was rebuilt as `session`, in a new
@@ -3082,6 +3259,91 @@ mod tests {
         let shared = surface(&Arc::new(Where::default()), None);
         shared.replace_slash_commands(vec![Floats::with(reply)]);
         (shared, Taking::named("s"))
+    }
+
+    /// A command that cannot be cancelled still lets the screen tick: the loop is
+    /// not reading keys, but the frame keeps moving while the command blocks.
+    #[tokio::test]
+    async fn a_non_cancellable_command_keeps_the_screen_ticking() {
+        struct Holding {
+            release: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+            started: Arc<tokio::sync::Notify>,
+        }
+
+        #[async_trait]
+        impl SlashCommand for Holding {
+            fn name(&self) -> &str {
+                "hold"
+            }
+
+            fn summary(&self) -> &str {
+                "holds the screen for a tick"
+            }
+
+            async fn run(
+                &self,
+                _args: &str,
+                _services: &dyn FrontendServices,
+                _session: Arc<dyn SessionHandle>,
+            ) -> Result<()> {
+                let release = self
+                    .release
+                    .lock()
+                    .expect("the record is not poisoned")
+                    .take()
+                    .expect("run once");
+                self.started.notify_one();
+                release.await.expect("the test lets go");
+                Ok(())
+            }
+        }
+
+        struct Blocked(Arc<std::sync::atomic::AtomicBool>);
+
+        impl servo_agent_sdk::StatusContribution for Blocked {
+            fn id(&self) -> &'static str {
+                "blocked"
+            }
+
+            fn status(&self) -> Option<String> {
+                self.0
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    .then(|| "Waiting for OS Keychain...".to_owned())
+            }
+        }
+
+        let waiting = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let shared = surface(&Arc::new(Where::default()), None);
+        shared.set_statuses(vec![Arc::new(Blocked(Arc::clone(&waiting)))]);
+        let started = Arc::new(tokio::sync::Notify::new());
+        let (release, held) = tokio::sync::oneshot::channel();
+        shared.replace_slash_commands(vec![Arc::new(Holding {
+            release: std::sync::Mutex::new(Some(held)),
+            started: Arc::clone(&started),
+        })]);
+        let session: Arc<dyn SessionHandle> = Taking::named("s");
+        let before = shared.app().ticks;
+        let run = slash_while_running(&shared, &session, "/hold");
+        let probe = async {
+            started.notified().await;
+            tokio::time::sleep(Duration::from_millis(190)).await;
+            let ticks = shared.app().ticks;
+            let blocked = shared.app().plugin_status.is_some();
+            waiting.store(false, std::sync::atomic::Ordering::SeqCst);
+            release.send(()).expect("the command is waiting");
+            (ticks, blocked)
+        };
+        let (finished, (ticks, blocked)) = tokio::join!(run, probe);
+        assert!(finished.is_none(), "it asked for no session switch");
+        assert!(blocked, "the keychain wait was sampled onto the frame");
+        assert!(
+            shared.app().plugin_status.is_none(),
+            "the frame drops the wait once the store answers"
+        );
+        assert!(
+            ticks >= before.wrapping_add(2),
+            "the clock advanced while the command blocked: before={before}, ticks={ticks}"
+        );
     }
 
     /// A command that floats a box is back in the loop at once, with the box up and

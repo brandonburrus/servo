@@ -949,6 +949,11 @@ pub(crate) struct App {
     /// What the last reply said it cost, which the title row shows.
     pub(crate) usage: Option<Usage>,
     pub(crate) status: Status,
+    /// The live status a plugin reports, ready to show above the prompt.
+    ///
+    /// Sampled from the installed statuses on every draw rather than held by the
+    /// loop: a status can begin and end inside a command the loop is awaiting.
+    pub(crate) plugin_status: Option<String>,
     /// The first row of the transcript the view shows, once it is scrolled up.
     pub(crate) scroll: usize,
     /// The bottom row the last draw reported, used to leave follow mode from a
@@ -1172,6 +1177,7 @@ impl App {
             palette: Palette::default(),
             usage: None,
             status: Status::Idle,
+            plugin_status: None,
             scroll: 0,
             bottom: 0,
             window: 0,
@@ -1388,6 +1394,9 @@ impl App {
         self.clock();
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
         if !self.status.busy() {
+            if self.plugin_status.is_some() {
+                self.ticks = self.ticks.wrapping_add(1);
+            }
             return;
         }
         self.ticks = self.ticks.wrapping_add(1);
@@ -9804,6 +9813,26 @@ last line\n",
         app.force_stop = true;
         app.set_background_jobs(0);
         assert!(!app.force_stop);
+    }
+
+    #[test]
+    fn an_idle_spinner_turns_while_the_keychain_waits_only() {
+        let mut app = app();
+        let before = app.ticks;
+        app.spin();
+        assert_eq!(app.ticks, before, "an idle surface is still");
+
+        app.plugin_status = Some("Waiting for OS Keychain...".to_owned());
+        app.spin();
+        assert_eq!(
+            app.ticks,
+            before.wrapping_add(1),
+            "a plugin status turns the mark without a busy turn"
+        );
+
+        app.plugin_status = None;
+        app.spin();
+        assert_eq!(app.ticks, before.wrapping_add(1), "it settles when done");
     }
 
     /// What a frame drew of the answer reaches the box, so the keys scroll through

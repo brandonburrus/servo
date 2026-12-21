@@ -744,7 +744,7 @@ fn recording_fixture(pid_file: &Path) -> Value {
 }
 
 #[tokio::test]
-async fn starting_the_session_starts_every_server_before_any_command_runs() {
+async fn starting_the_session_starts_no_server_until_a_command_uses_it() {
     let dir = tempfile::tempdir().expect("a directory");
     let pid_file = dir.path().join("server.pid");
     let harness = Harness::new(&user_config(
@@ -753,7 +753,13 @@ async fn starting_the_session_starts_every_server_before_any_command_runs() {
     assert!(!pid_file.exists(), "registering starts nothing");
 
     harness.start_session(dir.path()).await;
+    assert!(
+        !pid_file.exists(),
+        "session start must not spawn a server before a command needs it"
+    );
 
+    let ran = harness.run(&["cwd"]).await;
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
     eventually(
         "the server was started in the background",
         Duration::from_secs(10),

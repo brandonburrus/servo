@@ -452,17 +452,6 @@ impl Connections {
         fallback.get_or_insert_with(|| caller.to_path_buf()).clone()
     }
 
-    /// Start every server in the background, so the first command finds it up.
-    pub(crate) fn warm(&self, cwd: &Path) {
-        for server in self.servers.values() {
-            let server = Arc::clone(server);
-            let cwd = cwd.to_path_buf();
-            tokio::spawn(async move {
-                let _ = server.status(&cwd).await;
-            });
-        }
-    }
-
     /// Close every connection at once, within a fixed budget; what is still open
     /// after that is killed when it is dropped.
     pub(crate) async fn shutdown(&self) {
@@ -1277,47 +1266,21 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn warming_starts_every_server_in_the_background_in_the_given_directory() {
-        let fake = Arc::new(Fake::serving());
-        let connections = connections(&["alpha", "beta"], &fake);
-
-        connections.warm(Path::new("/session"));
-
-        eventually("both servers were started", || async { fake.open() == 2 }).await;
-        assert_eq!(fake.attempts(), 2);
-        assert_eq!(
-            fake.cwds(),
-            [PathBuf::from("/session"), PathBuf::from("/session")]
-        );
-    }
-
-    #[tokio::test]
-    async fn warming_does_not_fail_when_a_server_will_not_start() {
-        let fake = Arc::new(Fake::serving().with_server("beta", Step::Refuse { retry: false }));
-        let connections = connections(&["alpha", "beta"], &fake);
-
-        connections.warm(cwd());
-
-        eventually("both servers were tried", || async { fake.attempts() == 2 }).await;
-        eventually("the healthy server is up", || async { fake.open() == 1 }).await;
-    }
-
-    #[tokio::test]
-    async fn warming_with_no_servers_does_nothing() {
-        let fake = Arc::new(Fake::serving());
-        let connections = connections(&[], &fake);
-
-        connections.warm(cwd());
-
-        assert_eq!(fake.attempts(), 0);
+    async fn start_every_server(connections: &Connections, directory: &Path) {
+        for server in connections.servers() {
+            let server = Arc::clone(server);
+            let directory = directory.to_path_buf();
+            tokio::spawn(async move {
+                let _ = server.tools(&directory).await;
+            });
+        }
     }
 
     #[tokio::test]
     async fn shutting_down_closes_every_server_at_once() {
         let fake = Arc::new(Fake::serving());
         let connections = connections(&["alpha", "beta", "gamma"], &fake);
-        connections.warm(cwd());
+        start_every_server(&connections, cwd()).await;
         eventually("all three are up", || async { fake.open() == 3 }).await;
 
         connections.shutdown().await;
@@ -1329,7 +1292,7 @@ mod tests {
     async fn shutting_down_every_server_does_not_hang_on_one_that_is_still_connecting() {
         let fake = Arc::new(Fake::serving().with_server("beta", Step::Hang));
         let connections = connections(&["alpha", "beta"], &fake);
-        connections.warm(cwd());
+        start_every_server(&connections, cwd()).await;
         eventually("both were started", || async { fake.attempts() == 2 }).await;
         let started = Instant::now();
 

@@ -131,8 +131,9 @@ No config key holds a secret. A provider names its key source with exactly one
 of `api_key_env` (an environment variable) or `api_key_secret` (a logical secret
 in the OS keychain). If neither is set, Servo reads the default keychain secret
 `provider/<name>`. `SERVO_API_KEY_ENV` overrides either source with an
-environment variable name. Keys are resolved at startup, so a missing variable
-or secret fails before the first request.
+environment variable name. Keys are resolved on first use, so startup never
+reads or unlocks the keychain and a missing variable or secret fails on that
+first use.
 
 Store keychain secrets with [`servo secret`](/reference/commands/secret/):
 
