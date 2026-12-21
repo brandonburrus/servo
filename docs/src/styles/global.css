@@ -1560,6 +1560,10 @@ body.has-no-chrome {
   min-width: 0;
 }
 
+[data-theme='light'] .docs-toc {
+  border-left-color: var(--rule-strong);
+}
+
 [data-theme='light'] .docs-toc p {
   color: color-mix(in srgb, var(--dim) 68%, var(--prose));
 }
