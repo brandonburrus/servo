@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::TurnReason;
+use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, Frontend, FrontendStart, Opened, Placed, Result, ResumeOpts,
     ResumeTarget, SessionHandle, SessionManager,
@@ -119,10 +120,10 @@ impl Frontend for Headless {
             return Ok(1);
         }
         // A turn nothing can stop runs until the process is killed, which is not
-        // what Ctrl-C means anywhere else in this build.
+        // what a termination signal means anywhere else in this build.
         // Watched until the session is closed, not just until the turn ends:
         // closing stops the children's turns too, and that is where a second
-        // Ctrl-C is most likely to be needed.
+        // signal is most likely to be needed.
         let watcher = watch_interrupt(Arc::clone(&session));
         let outcome = session.wait_idle().await;
         let outcome = match outcome {
@@ -241,7 +242,7 @@ fn end_reason(reason: TurnReason) -> EndReason {
     }
 }
 
-/// What a Ctrl-C means to a turn that is already running.
+/// What a termination signal means to a turn that is already running.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CtrlC {
     /// Ask the turn to stop, so it can finish as interrupted and be closed that
@@ -251,7 +252,7 @@ enum CtrlC {
     Exit,
 }
 
-/// The first Ctrl-C is an ask, the second is a decision.
+/// The first signal is an ask, the second is a decision.
 fn on_ctrl_c(seen: &mut bool) -> CtrlC {
     if *seen {
         CtrlC::Exit
@@ -261,35 +262,25 @@ fn on_ctrl_c(seen: &mut bool) -> CtrlC {
     }
 }
 
-/// Give Ctrl-C to the running turn, the way `servo run` does.
+/// Give the first termination signal to the running turn, the way `servo run`
+/// does.
 ///
 /// The signal may be the only thing that can stop a process with no frontend to
 /// close it, so it is handed to the session rather than left to the default
 /// handler.
 fn watch_interrupt(session: Arc<dyn SessionHandle>) -> JoinHandle<()> {
+    let watcher = SignalWatcher::install();
     tokio::spawn(async move {
-        let mut seen = false;
-        #[cfg(unix)]
-        let mut signals = {
-            use tokio::signal::unix::{SignalKind, signal};
-            match signal(SignalKind::interrupt()) {
-                Ok(signals) => signals,
-                Err(_) => return,
-            }
+        let Some(mut signals) = watcher else {
+            return;
         };
-        loop {
-            #[cfg(unix)]
-            let arrived = signals.recv().await.is_some();
-            #[cfg(not(unix))]
-            let arrived = tokio::signal::ctrl_c().await.is_ok();
-            if !arrived {
-                return;
-            }
+        let mut seen = false;
+        while signals.recv().await.is_some() {
             match on_ctrl_c(&mut seen) {
                 CtrlC::Interrupt => {
                     // Dispatched rather than awaited: the actor answers an
                     // interrupt only while it is between turns, and the wait for
-                    // one to land must not stand in front of the second Ctrl-C.
+                    // one to land must not stand in front of the second signal.
                     let session = Arc::clone(&session);
                     tokio::spawn(async move {
                         let _ = session.interrupt().await;

@@ -482,6 +482,77 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
 }
 
+/// Send an OS termination signal to the surface process, not a key to its pty.
+fn signal(surface: &Surface, flag: &str) {
+    let pid = surface.child.process_id().expect("the surface's pid");
+    let sent = std::process::Command::new("kill")
+        .arg(flag)
+        .arg(pid.to_string())
+        .status()
+        .expect("running kill");
+    assert!(sent.success(), "kill {flag} {pid} failed");
+}
+
+/// A terminal keeps the alternate screen and the raw mode until the surface
+/// restores it. `timeout`, CI cancellation, and `docker stop` send SIGTERM;
+/// a terminal sends SIGHUP or SIGQUIT. Every one must leave the terminal usable
+/// and exit 3 rather than die of the signal.
+#[test]
+fn termination_signals_restore_the_terminal_and_exit_three() {
+    for flag in ["-TERM", "-HUP", "-QUIT"] {
+        let scratch = tempfile::TempDir::new().expect("a scratch directory");
+        let mock = Mock::start(Vec::new());
+        let mut surface = Surface::start(scratch.path(), &mock);
+        surface.wait_for(SETTLED);
+
+        signal(&surface, flag);
+        assert_eq!(surface.wait_for_exit(), 3, "{flag} exits 3");
+        surface.printed();
+        assert!(
+            surface.raw.contains("\u{1b}[?1049l"),
+            "{flag} never left the alternate screen; it wrote:\n{}",
+            surface.raw
+        );
+        assert!(
+            surface.raw.contains("\u{1b}[?25h"),
+            "{flag} never showed the cursor again; it wrote:\n{}",
+            surface.raw
+        );
+        assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    }
+}
+
+/// An OS signal landing mid-turn stops the turn and closes the session as
+/// interrupted, the same way Ctrl-C does.
+#[test]
+fn a_termination_signal_interrupts_a_running_turn() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![slow_reply()]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("ask something slow\r");
+    surface.wait_for("\u{25c6} ask something slow");
+
+    signal(&surface, "-TERM");
+    assert_eq!(surface.wait_for_exit(), 3, "a signalled session exits 3");
+    let id = only_session(scratch.path());
+    let log = std::fs::read_to_string(
+        scratch
+            .path()
+            .join(".servo/sessions")
+            .join(&id)
+            .join("events.jsonl"),
+    )
+    .expect("the session log");
+    assert!(
+        log.lines().any(|line| {
+            line.contains(r#""type":"turn.finished""#) && line.contains(r#""reason":"interrupted""#)
+        }),
+        "the signalled turn never finished as interrupted; its log:\n{log}"
+    );
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
 /// Ctrl-C reaches the child a `delegate` is waiting on, even through a shim that
 /// ignores SIGINT: the child's command stops while the surface is still open,
 /// rather than once the parent's shell gives up and kills the shim.

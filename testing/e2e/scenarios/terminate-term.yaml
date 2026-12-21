@@ -1,0 +1,28 @@
+# SIGTERM lands while a hosted command is still running. `timeout`, CI cancellation, and `docker stop` all send this.
+# The process must close the session gracefully, stop the command, and exit 3.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "while :; do echo beat >> beats.txt; sleep 0.05; done"
+          description: "Write for a while"
+actions:
+  - run: ["run", "--json", "run the command"]
+    wait_ms: 15000
+    signals:
+      - after: request
+        after_ms: 400
+        signal: term
+expect:
+  requests: 1
+  quiet: beats.txt
+  processes:
+    - exit: 3
+      stdout_contains:
+        - '"type":"tool.started"'
+  events:
+    - type: session.created
+    - type: turn.started
+    - type: tool.started
+    - type: turn.finished
+      reason: interrupted

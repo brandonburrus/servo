@@ -217,6 +217,10 @@ pub enum Name {
     Term,
     /// The one that cannot be caught.
     Kill,
+    /// A terminal hangup.
+    Hup,
+    /// A terminal quit.
+    Quit,
 }
 
 /// What must be true once every process has exited.

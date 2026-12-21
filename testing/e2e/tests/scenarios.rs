@@ -428,3 +428,18 @@ fn an_mcp_servers_secret_reaches_the_server_and_never_the_model_or_the_log() {
 fn an_mcp_server_that_cannot_start_fails_its_own_command_and_nothing_else() {
     servo_agent_e2e::common::run("mcp-failed-start");
 }
+
+#[test]
+fn sigterm_stops_a_running_command_and_exits_three() {
+    servo_agent_e2e::common::run("terminate-term");
+}
+
+#[test]
+fn sighup_stops_a_running_command_and_exits_three() {
+    servo_agent_e2e::common::run("terminate-hup");
+}
+
+#[test]
+fn sigquit_stops_a_running_command_and_exits_three() {
+    servo_agent_e2e::common::run("terminate-quit");
+}

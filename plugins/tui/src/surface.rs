@@ -7,6 +7,7 @@
 //! loop resumes from inside itself, and the two cannot both hold it.
 
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -19,6 +20,7 @@ use futures::future::BoxFuture;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
+use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, Error, FrontendServices, PickItem, Result, SessionHandle,
     SessionManager, SlashCommand, StreamItem,
@@ -46,6 +48,64 @@ pub(crate) fn tty() -> io::Result<Tty> {
     Terminal::new(CrosstermBackend::new(Box::new(io::stdout())))
 }
 
+/// The termination signals the process was sent, shared by every wait the surface
+/// owns.
+///
+/// One watcher covers the loop, the startup question, pickers, prompts, and a
+/// cancelled command. The first signal is remembered so every waiter that starts
+/// after it sees it at once instead of blocking for a second one.
+#[derive(Debug)]
+pub(crate) struct Signals {
+    watcher: tokio::sync::Mutex<Option<SignalWatcher>>,
+    shutdown: AtomicBool,
+}
+
+impl Signals {
+    /// Watch the process's termination signals, when the runtime can.
+    pub(crate) fn install() -> Arc<Self> {
+        Arc::new(Self {
+            watcher: tokio::sync::Mutex::new(SignalWatcher::install()),
+            shutdown: AtomicBool::new(false),
+        })
+    }
+
+    /// A surface that owns no signal watcher, for a test with no process signals.
+    #[cfg(test)]
+    fn none() -> Self {
+        Self {
+            watcher: tokio::sync::Mutex::new(None),
+            shutdown: AtomicBool::new(false),
+        }
+    }
+
+    /// Whether a termination signal has already asked the surface to leave.
+    pub(crate) fn shutdown_requested(&self) -> bool {
+        self.shutdown.load(Ordering::Acquire)
+    }
+
+    /// Wait for a termination signal, or return at once when one already arrived.
+    ///
+    /// A closed channel counts as a request rather than a stream to spin on: the
+    /// watcher cannot deliver another signal, and a surface that kept running would
+    /// ignore every later one.
+    pub(crate) async fn shutdown(&self) {
+        if self.shutdown_requested() {
+            return;
+        }
+        let mut watcher = self.watcher.lock().await;
+        if self.shutdown_requested() {
+            return;
+        }
+        match watcher.as_mut() {
+            Some(watcher) => {
+                let _ = watcher.recv().await;
+            }
+            None => std::future::pending::<()>().await,
+        }
+        self.shutdown.store(true, Ordering::Release);
+    }
+}
+
 /// The terminal, the app, and the keys, as a command sees them.
 pub(crate) struct Shared {
     app: Mutex<App>,
@@ -69,10 +129,13 @@ pub(crate) struct Shared {
     /// Every frame the surface draws goes through here, so a command's frames
     /// are measured as well as the loop's.
     frames: Mutex<Frames>,
+    /// The process's termination signals, watched once for every wait below.
+    signals: Arc<Signals>,
 }
 
 impl Shared {
     /// The surface, before the first frame is drawn.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         app: App,
         screen: Screen,
@@ -80,6 +143,7 @@ impl Shared {
         keys: Option<EventStream>,
         commands: Vec<Arc<dyn SlashCommand>>,
         manager: Arc<dyn SessionManager>,
+        signals: Arc<Signals>,
     ) -> Self {
         let level = app.commands;
         let app = adopted(app, &commands, level);
@@ -95,6 +159,7 @@ impl Shared {
             submitted: Submitted::default(),
             parked: Mutex::new(None),
             frames: Mutex::new(Frames::new()),
+            signals,
         }
     }
 
@@ -159,7 +224,15 @@ impl Shared {
             },
         )
         .expect("a fixed viewport needs no terminal");
-        Self::new(app, Screen::untaken(), terminal, None, Vec::new(), manager)
+        Self::new(
+            app,
+            Screen::untaken(),
+            terminal,
+            None,
+            Vec::new(),
+            manager,
+            Arc::new(Signals::none()),
+        )
     }
 
     /// The app, for a caller that might be holding nothing else.
@@ -356,13 +429,17 @@ impl Shared {
     /// Wait for the startup question to be answered: `true` takes the first
     /// choice, `false` declines with Esc or Ctrl-C. Nothing else reaches the
     /// prompt while it is up.
-    pub(crate) async fn startup(&self) -> Result<bool> {
+    pub(crate) async fn startup(&self) -> Result<Option<bool>> {
         loop {
             self.draw()?;
-            let event = match tokio::time::timeout(TICK, self.next_key()).await {
-                Ok(Some(event)) => event,
-                Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
-                Err(_) => continue,
+            let event = tokio::select! {
+                biased;
+                _ = self.signals.shutdown() => return Ok(None),
+                event = tokio::time::timeout(TICK, self.next_key()) => match event {
+                    Ok(Some(event)) => event,
+                    Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
+                    Err(_) => continue,
+                },
             };
             match event {
                 Input::Key(key) => {
@@ -371,9 +448,9 @@ impl Shared {
                     }
                     let action = self.app().keymap.picker(&key);
                     match action {
-                        Some(KeyAction::PickerCancel) => return Ok(false),
+                        Some(KeyAction::PickerCancel) => return Ok(Some(false)),
                         Some(KeyAction::PickerChoose) => {
-                            return Ok(self.app().startup_choice().unwrap_or(false));
+                            return Ok(Some(self.app().startup_choice().unwrap_or(false)));
                         }
                         Some(KeyAction::PickerNext) => self.app().startup_move(true),
                         Some(KeyAction::PickerPrevious) => self.app().startup_move(false),
@@ -437,13 +514,17 @@ impl Shared {
     ) -> Result<Option<usize>> {
         loop {
             self.draw()?;
-            let event = match tokio::time::timeout(TICK, self.next_key()).await {
-                Ok(Some(event)) => event,
-                Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
-                // Nothing was typed: the wait is resumed rather than ended, for the
-                // same reasons an ask's is. Drawing also takes the terminal back,
-                // which is what lets a ctrl-c in cooked mode arrive as a key.
-                Err(_) => continue,
+            let event = tokio::select! {
+                biased;
+                _ = self.signals.shutdown() => return Ok(None),
+                event = tokio::time::timeout(TICK, self.next_key()) => match event {
+                    Ok(Some(event)) => event,
+                    Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
+                    // Nothing was typed: the wait is resumed rather than ended, for the
+                    // same reasons an ask's is. Drawing also takes the terminal back,
+                    // which is what lets a ctrl-c in cooked mode arrive as a key.
+                    Err(_) => continue,
+                },
             };
             match event {
                 Input::Key(key) => {
@@ -503,10 +584,14 @@ impl Shared {
     async fn editing(&self) -> Result<()> {
         loop {
             self.draw()?;
-            let event = match tokio::time::timeout(TICK, self.next_key()).await {
-                Ok(Some(event)) => event,
-                Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
-                Err(_) => continue,
+            let event = tokio::select! {
+                biased;
+                _ = self.signals.shutdown() => return Ok(()),
+                event = tokio::time::timeout(TICK, self.next_key()) => match event {
+                    Ok(Some(event)) => event,
+                    Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
+                    Err(_) => continue,
+                },
             };
             match event {
                 Input::Key(key) => {
@@ -604,20 +689,24 @@ impl FrontendServices for Shared {
         }
         self.draw()?;
         loop {
-            let event = match tokio::time::timeout(TICK, self.next_key()).await {
-                Ok(Some(event)) => event,
-                Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
-                // Nothing was typed, and an answer is still wanted: the wait is
-                // resumed rather than ended. A panic elsewhere in the process can
-                // have given the terminal away while this waited, and a terminal in
-                // cooked mode sends ctrl-c to the process rather than to the keys —
-                // the wait would never end with the cancellation the prompt offers.
-                // Drawing takes the terminal back, which is what lets the next
-                // ctrl-c arrive here to be read as no answer at all.
-                Err(_) => {
-                    self.draw()?;
-                    continue;
-                }
+            let event = tokio::select! {
+                biased;
+                _ = self.signals.shutdown() => return Ok(self.unanswered()),
+                event = tokio::time::timeout(TICK, self.next_key()) => match event {
+                    Ok(Some(event)) => event,
+                    Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
+                    // Nothing was typed, and an answer is still wanted: the wait is
+                    // resumed rather than ended. A panic elsewhere in the process can
+                    // have given the terminal away while this waited, and a terminal in
+                    // cooked mode sends ctrl-c to the process rather than to the keys —
+                    // the wait would never end with the cancellation the prompt offers.
+                    // Drawing takes the terminal back, which is what lets the next
+                    // ctrl-c arrive here to be read as no answer at all.
+                    Err(_) => {
+                        self.draw()?;
+                        continue;
+                    }
+                },
             };
             match event {
                 Input::Key(key) => {

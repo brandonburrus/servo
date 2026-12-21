@@ -35,7 +35,7 @@ use crate::history::{self, History};
 use crate::keymap::Keymap;
 use crate::keymap_file;
 use crate::notice;
-use crate::surface::{Shared, Tty, terminal_error, tty};
+use crate::surface::{Shared, Signals, Tty, terminal_error, tty};
 use crate::terminal::Screen;
 use crate::trace;
 
@@ -87,13 +87,26 @@ impl Frontend for Interactive {
         let keymap = Arc::new(keymap);
         let mut refreshed = None;
         let mut startup_warnings = Vec::new();
+        let signals = Signals::install();
         let mut kept_terminal = None;
         if let Some(question) = manager.startup_question() {
-            let (accept, kept) = self
-                .startup(Arc::clone(&manager), &start, question, &keymap)
-                .await?;
+            let Some((accept, kept)) = self
+                .startup(
+                    Arc::clone(&manager),
+                    &start,
+                    question,
+                    &keymap,
+                    Arc::clone(&signals),
+                )
+                .await?
+            else {
+                return Ok(3);
+            };
             kept_terminal = Some(kept);
             let answer = manager.answer_startup(accept).await?;
+            if signals.shutdown_requested() {
+                return Ok(3);
+            }
             if !answer.proceed {
                 return Ok(0);
             }
@@ -133,6 +146,7 @@ impl Frontend for Interactive {
                     terminal: kept_terminal,
                     keymap,
                 },
+                signals,
             )
             .await
         {
@@ -145,76 +159,6 @@ impl Frontend for Interactive {
                 let _ = manager.close(kept, EndReason::Error).await;
                 Err(error)
             }
-        }
-    }
-}
-
-/// The Ctrl-Cs the process is sent, one message per signal.
-///
-/// A typed Ctrl-C is a keypress here, so what arrives on this channel is a signal:
-/// without a handler for it the process would end by the default one, with the
-/// terminal in raw mode and the session still open. A process that cannot watch
-/// for the signal is one the default handler already ends, which is where it was.
-fn watch_interrupt() -> tokio::sync::mpsc::UnboundedReceiver<()> {
-    let (sent, received) = tokio::sync::mpsc::unbounded_channel();
-    tokio::spawn(async move {
-        #[cfg(unix)]
-        let mut signals = {
-            use tokio::signal::unix::{SignalKind, signal};
-            match signal(SignalKind::interrupt()) {
-                Ok(signals) => signals,
-                Err(_) => return,
-            }
-        };
-        loop {
-            #[cfg(unix)]
-            let arrived = signals.recv().await.is_some();
-            #[cfg(not(unix))]
-            let arrived = tokio::signal::ctrl_c().await.is_ok();
-            if !arrived || sent.send(()).is_err() {
-                return;
-            }
-        }
-    });
-    received
-}
-
-/// What a signal the process was sent asks the surface to do.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Ask {
-    /// Stop the turn it landed in.
-    Interrupt,
-    /// Leave, because the turn did not stop.
-    Quit,
-}
-
-/// The signals sent to stop a turn, counted within the turn they land in.
-///
-/// The first one a turn is sent stops that turn; a second is a turn that will not
-/// stop, and the surface leaves rather than waiting on it. The count belongs to
-/// one turn: it starts again where a turn does, or the first signal of the next
-/// turn would quit instead of stopping it.
-#[derive(Default)]
-struct Stops(u8);
-
-impl Stops {
-    /// The turn the surface is showing, before and after an event was folded: a
-    /// turn the surface has moved on to is where the count starts again. A prompt
-    /// typed while a turn runs only queues, so it is that turn's own start and not
-    /// the keypress that puts it in line.
-    fn reached(&mut self, was: Option<&TurnId>, now: Option<&TurnId>) {
-        if was != now {
-            self.0 = 0;
-        }
-    }
-
-    /// What the signal that just arrived asks for.
-    fn asked(&mut self) -> Ask {
-        if self.0 == 0 {
-            self.0 = 1;
-            Ask::Interrupt
-        } else {
-            Ask::Quit
         }
     }
 }
@@ -243,7 +187,8 @@ impl Interactive {
         start: &FrontendStart,
         question: StartupQuestion,
         keymap: &Arc<Keymap>,
-    ) -> Result<(bool, KeptTerminal)> {
+        signals: Arc<Signals>,
+    ) -> Result<Option<(bool, KeptTerminal)>> {
         trace::install();
         let screen = Screen::enter().map_err(terminal_error)?;
         let terminal = tty().map_err(terminal_error)?;
@@ -251,20 +196,31 @@ impl Interactive {
         app.keymap = Arc::clone(keymap);
         app.set_theme(start.theme.clone());
         app.asking(question);
-        let shared = Shared::new(app, screen, terminal, None, Vec::new(), manager);
-        let accept = shared.startup().await?;
+        let shared = Shared::new(
+            app,
+            screen,
+            terminal,
+            None,
+            Vec::new(),
+            manager,
+            Arc::clone(&signals),
+        );
+        let Some(accept) = shared.startup().await? else {
+            return Ok(None);
+        };
         let (screen, terminal, keys) = shared.into_terminal();
-        Ok((
+        Ok(Some((
             accept,
             KeptTerminal {
                 screen,
                 terminal,
                 keys,
             },
-        ))
+        )))
     }
 
     /// Draw, fold, and answer keys until the surface quits.
+    #[allow(clippy::too_many_arguments)]
     async fn attend(
         &self,
         manager: Arc<dyn SessionManager>,
@@ -272,6 +228,7 @@ impl Interactive {
         warnings: Vec<String>,
         session: &mut Arc<dyn SessionHandle>,
         handoff: Handoff,
+        signals: Arc<Signals>,
     ) -> Result<u8> {
         // One read of the session says both what model it is on and where it
         // runs, and the second is the one a resume of another project's session
@@ -327,13 +284,12 @@ impl Interactive {
             keys,
             handoff.commands,
             Arc::clone(&manager),
+            Arc::clone(&signals),
         );
         // The replay was folded before the surface existed, so the first frame
         // says how long that batch waited for a terminal to draw it in.
         shared.folded_at(folded);
 
-        let mut signals = watch_interrupt();
-        let mut stops = Stops::default();
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut dirty = true;
@@ -353,6 +309,9 @@ impl Interactive {
         // that never began, which would drop the only pointer to what the run kept.
         let failure = async {
             loop {
+                if signals.shutdown_requested() {
+                    shared.app().quit = true;
+                }
                 if dirty {
                     // Taking the terminal back from a hook that panicked belongs to
                     // the draw rather than to the loop: a command prints and asks on
@@ -418,16 +377,11 @@ impl Interactive {
                     // next tick, not one redraw each.
                     item = stream.next() => match item {
                         Some(item) => {
-                            // Read either side of the fold: a prompt typed while a
-                            // turn runs queues, so only the turn the surface moved
-                            // on to starts the signals over.
-                            let was = shared.app().turn();
                             let refresh = touches_reasoning(&item);
                             shared.fold(item);
                             if refresh {
                                 refresh_reasoning(&shared, &**session);
                             }
-                            stops.reached(was.as_ref(), shared.app().turn().as_ref());
                         }
                         None => break,
                     },
@@ -507,10 +461,15 @@ impl Interactive {
                             Action::Slash(line) => {
                                 echo(&shared, &line);
                                 let ran = if slash_is_cancellable(&shared, &line) {
-                                    slash_cancellable(&shared, session, &line, &mut signals).await
+                                    slash_cancellable(&shared, session, &line, &signals).await
                                 } else {
                                     slash(&shared, session, &line).await
                                 };
+                                if signals.shutdown_requested() {
+                                    shared.app().quit = true;
+                                    dirty = true;
+                                    continue;
+                                }
                                 if let Some((next, said)) = ran {
                                     stream =
                                         switch(&shared, &mut *session, next, said, &*manager).await?;
@@ -598,22 +557,14 @@ impl Interactive {
                         shared.app().landed(landed);
                         dirty = true;
                     }
-                    // A Ctrl-C the process was sent rather than typed: raw mode
-                    // turns a typed one into a keypress, so this is a supervisor's or
-                    // a `kill`. Stopping the turn is what a typed one does; a second
-                    // ends the surface on the ordinary path, so a turn that will not
-                    // stop is still something the user can leave with the terminal
-                    // given back.
-                    arrived = signals.recv() => {
-                        if arrived.is_none() {
-                            break;
-                        }
-                        if stops.asked() == Ask::Interrupt {
-                            session.interrupt().await?;
-                            dirty = true;
-                        } else {
-                            shared.app().quit = true;
-                        }
+                    // A termination signal the process was sent rather than
+                    // typed: raw mode turns a typed Ctrl-C into a keypress. A
+                    // supervisor's or a `kill` stops the surface on the ordinary
+                    // path, so the turn is interrupted and closed and the
+                    // terminal is given back.
+                    _ = signals.shutdown() => {
+                        shared.app().quit = true;
+                        dirty = true;
                     }
                     _ = tick.tick() => {
                         shared.app().spin();
@@ -642,6 +593,7 @@ impl Interactive {
         //
         // A session that cannot be asked leaves the turn unreported rather than
         // reading as one that went well: the surface is about to exit on that answer.
+        let signalled = signals.shutdown_requested();
         let left = shared.app().quit;
         // Asked of the session rather than of the screen: the display is a fold of
         // the events drawn so far, so a turn that ended a moment ago still reads as
@@ -687,6 +639,7 @@ impl Interactive {
         // fold thought of the last one before it went.
         let reason = match failure {
             Some(_) => TurnReason::Error,
+            None if signalled => TurnReason::Interrupted,
             None => last_turn(left, busy, shared.app().last),
         };
         let id = session.id();
@@ -1024,8 +977,8 @@ async fn race<T>(running: impl Future<Output = T>, cancel: impl Future<Output = 
 ///
 /// The command is not the only thing the surface waits on any more: the loop that
 /// would read keys is not running while it is awaited, so this one does, and redraws
-/// on the tick so the screen does not freeze. Esc or Ctrl-C (or the process being sent
-/// an interrupt) drops the command and says nothing changed. Every other key typed
+/// on the tick so the screen does not freeze. Esc or Ctrl-C (or a termination
+/// signal the process was sent) drops the command and says nothing changed. Every other key typed
 /// meanwhile is ignored, not queued and not applied: the prompt is not being edited,
 /// and replaying keys afterwards would act on a line the person typed blind. A cancellable
 /// command does not read keys of its own, so nothing competes for them.
@@ -1033,7 +986,7 @@ async fn slash_cancellable(
     shared: &Shared,
     session: &Arc<dyn SessionHandle>,
     line: &str,
-    signals: &mut tokio::sync::mpsc::UnboundedReceiver<()>,
+    signals: &Signals,
 ) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
     let (name, _) = route(line);
     shared
@@ -1054,14 +1007,7 @@ async fn slash_cancellable(
                     // The terminal is gone: nothing will ever answer, so stop waiting.
                     None => return,
                 },
-                arrived = signals.recv() => {
-                    // A signal is an interrupt, which is what Ctrl-C asks for here;
-                    // a closed channel never wakes again, so it must not spin.
-                    if arrived.is_some() {
-                        return;
-                    }
-                    std::future::pending::<()>().await;
-                }
+                _ = signals.shutdown() => return,
                 _ = tick.tick() => {
                     shared.app().spin();
                     let _ = shared.draw();
@@ -1498,19 +1444,6 @@ mod tests {
         assert_eq!(outcome, Some(7));
     }
 
-    /// A signal stops the turn it lands in, and only a second one in the same turn
-    /// quits: a prompt sent after one was stopped gets its own first signal.
-    #[test]
-    fn a_signal_stops_the_turn_it_lands_in_and_not_the_next() {
-        let mut stops = Stops::default();
-        let first = TurnId::from("t1".to_owned());
-        let next = TurnId::from("t2".to_owned());
-        stops.reached(None, Some(&first));
-        assert_eq!(stops.asked(), Ask::Interrupt);
-        assert_eq!(stops.asked(), Ask::Quit);
-        stops.reached(Some(&first), Some(&next));
-        assert_eq!(stops.asked(), Ask::Interrupt);
-    }
     use servo_agent_sdk::{
         ChildSpec, FrontendServices, ListFilter, Listing, ModelInfo, Placed, ResumeTarget, Spawned,
     };
@@ -1528,25 +1461,6 @@ mod tests {
         assert_eq!(route("/model gpt-5"), ("model".to_owned(), "gpt-5"));
         assert_eq!(route("/resume   abc  "), ("resume".to_owned(), "abc"));
         assert_eq!(route("/"), ("".to_owned(), ""));
-    }
-
-    /// A prompt typed while a turn runs is queued, not started: folding events of
-    /// the turn already running keeps its count, and only the queued prompt's own
-    /// turn starts it again. Otherwise its first signal would quit the surface.
-    #[test]
-    fn a_queued_prompt_starts_the_count_at_its_own_turn() {
-        let mut stops = Stops::default();
-        let running = TurnId::from("t1".to_owned());
-        let queued = TurnId::from("t2".to_owned());
-        stops.reached(None, Some(&running));
-        assert_eq!(stops.asked(), Ask::Interrupt);
-        // The prompt was typed here, and the running turn goes on saying things.
-        stops.reached(Some(&running), Some(&running));
-        assert_eq!(stops.asked(), Ask::Quit);
-        // The queued turn's own start is where a signal stops it instead.
-        stops.reached(Some(&running), Some(&queued));
-        assert_eq!(stops.asked(), Ask::Interrupt);
-        assert_eq!(stops.asked(), Ask::Quit);
     }
 
     /// Leaving mid-turn is leaving, not waiting: the turn is abandoned, and the

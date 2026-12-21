@@ -170,6 +170,8 @@ fn deliver(child: &mut Child, signal: Name) {
         Name::Int => "-INT",
         Name::Term => "-TERM",
         Name::Kill => "-KILL",
+        Name::Hup => "-HUP",
+        Name::Quit => "-QUIT",
     };
     let sent = Command::new("kill")
         .arg(flag)

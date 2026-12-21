@@ -137,6 +137,12 @@ plain answer stream stays empty. `model.error` and `command.reaped` also print a
 human line on stderr in JSON mode so a failure or a reaped command is not hidden
 inside the log, while stdout remains parseable JSONL.
 
+A termination signal (`SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT` on Unix, or
+Ctrl-C elsewhere) stops the running turn, cancels its running command, closes
+the session so `session.end` hooks run, and exits `3`. A second signal exits `3`
+at once. This covers `timeout`, CI cancellation, and `docker stop` the same way
+as Ctrl-C.
+
 A turn stopped by the [budget](/docs/concepts/budgets/) exits `4`, and `servo run`
 says why on stderr whatever `--quiet` or `--json` asks for: an `Error:` line with
 the limit that was reached, then a `Hint:` line saying to raise or remove it under
@@ -160,7 +166,7 @@ which `-q` keeps and `--json` keeps off stdout.
 | `0` | The turn completed. |
 | `1` | A model or tool failure. |
 | `2` | Usage or configuration problem. |
-| `3` | Interrupted (`Ctrl-C`). |
+| `3` | Interrupted (`Ctrl-C` or a termination signal). |
 | `4` | A budget limit stopped the turn. |
 
 ## Event JSON lines

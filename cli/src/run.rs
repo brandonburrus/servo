@@ -14,6 +14,7 @@ use servo_agent_plugin_budgeting::{PLUGIN_ID, UNCHECKABLE_PREFIX, UNPRICED_COST_
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::Reaped;
 use servo_agent_sdk::StoppedBy;
+use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{EndReason, Error};
 use servo_agent_sdk::{Message, TurnReason, WorktreeChoice};
 use tokio_util::sync::CancellationToken;
@@ -751,30 +752,19 @@ fn budget_stop(reason: TurnReason, stopped_by: Option<&StoppedBy>) -> Option<&St
     stopped_by.filter(|stop| reason == TurnReason::Stopped && stop.plugin == PLUGIN_ID)
 }
 
-/// Turn the first Ctrl-C into a cancel and the second into a hard exit.
+/// Turn the first termination signal into a cancel and the second into a hard
+/// exit.
 ///
 /// The loop unwinds on the token, which is what gives the tool's process group
-/// its chance to be signalled; a person pressing Ctrl-C twice does not want to
-/// wait for that.
+/// its chance to be signalled; a person pressing Ctrl-C twice, or a supervisor
+/// asking twice, does not want to wait for that.
 fn watch_interrupt(cancel: CancellationToken) {
+    let Some(mut signals) = SignalWatcher::install() else {
+        return;
+    };
     tokio::spawn(async move {
         let mut seen = false;
-        #[cfg(unix)]
-        let mut signals = {
-            use tokio::signal::unix::{SignalKind, signal};
-            match signal(SignalKind::interrupt()) {
-                Ok(signals) => signals,
-                Err(_) => return,
-            }
-        };
-        loop {
-            #[cfg(unix)]
-            let arrived = signals.recv().await.is_some();
-            #[cfg(not(unix))]
-            let arrived = tokio::signal::ctrl_c().await.is_ok();
-            if !arrived {
-                return;
-            }
+        while signals.recv().await.is_some() {
             if seen {
                 std::process::exit(3);
             }

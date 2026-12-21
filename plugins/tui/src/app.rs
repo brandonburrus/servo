@@ -3026,15 +3026,6 @@ impl App {
         });
     }
 
-    /// The turn the surface is showing, if one is running.
-    ///
-    /// Read either side of an event to see whether the surface moved on to
-    /// another turn: a prompt typed while one runs queues rather than starting a
-    /// turn, so this changes when the queued prompt's own turn does.
-    pub(crate) fn turn(&self) -> Option<TurnId> {
-        self.turn.clone()
-    }
-
     /// The turn that is over, once it is.
     pub(crate) fn finished(&mut self, outcome: &TurnOutcome) {
         self.last = Some(outcome.reason);

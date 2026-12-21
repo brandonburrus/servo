@@ -17,6 +17,10 @@ it works whether or not a terminal frontend is linked.
 - Closes with the reason the turn ended and the same exit codes as `servo run`, so a
   build without a terminal frontend is scriptable the same way. A turn the budget
   stopped exits `4` and says why on stderr first.
+- Treats `SIGINT`, `SIGTERM`, `SIGHUP`, and `SIGQUIT` (or Ctrl-C on other
+  platforms) as one interrupt: the running turn is cancelled, its command is
+  stopped, the session is closed, and the process exits `3`. A second signal
+  exits `3` immediately.
 - Reads the same configuration layers as the terminal surface.
 
 ## Configuration

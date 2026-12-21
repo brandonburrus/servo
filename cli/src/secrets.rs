@@ -13,6 +13,7 @@ use std::sync::Mutex;
 use std::thread::JoinHandle;
 
 use servo_agent_core::PluginSet;
+use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{Error as SdkError, SecretStore, SecretValue};
 
 use crate::args::{Fail, SecretArgs};
@@ -238,7 +239,8 @@ fn trim_value(mut raw: String) -> Result<String, Fail> {
     Ok(raw)
 }
 
-/// Restore terminal settings however the read ends, including on Ctrl-C.
+/// Restore terminal settings however the read ends, including on a termination
+/// signal.
 struct EchoGuard {
     #[cfg(unix)]
     active: Option<ActiveEcho>,
@@ -364,14 +366,15 @@ impl InterruptWatcher {
                     return;
                 };
                 runtime.block_on(async move {
-                    let Ok(mut interrupt) =
-                        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
-                    else {
+                    let Some(mut signals) = SignalWatcher::install() else {
                         return;
                     };
                     let _ = ready.send(());
                     tokio::select! {
-                        _ = interrupt.recv() => {
+                        arrived = signals.recv() => {
+                            if arrived.is_none() {
+                                return;
+                            }
                             restore.restore();
                             let mut stderr = io::stderr();
                             let _ = writeln!(stderr);

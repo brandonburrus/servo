@@ -41,6 +41,7 @@ pub mod redaction;
 mod sandbox;
 mod secrets;
 mod session;
+pub mod signals;
 
 pub mod palette;
 pub mod protocol;

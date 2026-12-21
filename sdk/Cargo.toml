@@ -19,7 +19,7 @@ futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 regex.workspace = true
-tokio = { workspace = true, features = ["io-util", "time", "sync"] }
+tokio = { workspace = true, features = ["io-util", "time", "sync", "signal", "rt"] }
 tokio-util = { workspace = true, features = ["rt"] }
 
 [target.'cfg(unix)'.dependencies]
