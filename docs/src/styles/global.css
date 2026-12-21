@@ -506,9 +506,7 @@ svg {
 /* ---------- Header ---------- */
 
 .site-header {
-  position: sticky;
-  top: 0;
-  z-index: 30;
+  position: relative;
   border-bottom: 1px solid color-mix(in srgb, var(--rule) 72%, transparent);
   background: color-mix(in srgb, var(--surface-strong) 72%, transparent);
   -webkit-backdrop-filter: blur(20px) saturate(1.35);
@@ -3197,7 +3195,6 @@ details[open] > summary .ft-icon--open {
 .site-footer {
   position: relative;
   z-index: 1;
-  margin-top: 28px;
   border-top: 1px solid color-mix(in srgb, var(--rule) 72%, transparent);
   background: color-mix(in srgb, var(--surface-strong) 62%, transparent);
   -webkit-backdrop-filter: blur(18px) saturate(1.3);
@@ -3491,6 +3488,138 @@ details[open] > summary .ft-icon--open {
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+/* ---------- Liquid glass surfaces ---------- */
+
+.liquid-root {
+  position: relative;
+}
+
+.liquid-root--header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+
+.liquid-root--footer {
+  position: relative;
+  z-index: 1;
+  margin-top: 28px;
+}
+
+.liquid-root--search {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+}
+
+.liquid-root--search > .search-dialog {
+  pointer-events: auto;
+}
+
+.liquid-ground {
+  position: fixed;
+  top: 0;
+  left: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+html.has-liquid-glass .site-header,
+html.has-liquid-glass .site-footer,
+html.has-liquid-glass .search-dialog {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html.has-liquid-glass .site-header,
+html.has-liquid-glass .site-footer {
+  position: relative;
+  z-index: 1;
+}
+
+html.has-liquid-glass .search-dialog {
+  overflow: clip !important;
+}
+
+.liquid-surface {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: clip !important;
+  pointer-events: none;
+}
+
+html.has-liquid-glass .site-header,
+html.has-liquid-glass .site-header[data-scrolled='true'] {
+  background: transparent;
+  box-shadow: 0 10px 26px -22px rgba(0, 0, 0, 0.55);
+}
+
+html.has-liquid-glass .site-footer {
+  box-shadow: 0 -12px 28px -24px rgba(0, 0, 0, 0.45);
+}
+
+html.has-liquid-glass .search-dialog {
+  box-shadow: 0 28px 70px -28px rgba(0, 0, 0, 0.5);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .site-header,
+  .site-header[data-scrolled='true'],
+  .site-footer,
+  .search-dialog,
+  .glass-chrome,
+  .glass-reading,
+  .glass-floating,
+  .docs-sidebar,
+  .docs-main > .prose,
+  .docs-toc-inline,
+  .standalone:not(.glass-reading),
+  .version-menu {
+    background: var(--surface-strong);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .callout {
+    background: var(--callout-bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .wordmark-mark,
+  .button--primary,
+  .area-card:hover,
+  .mobile-nav-backdrop,
+  .search-dialog::backdrop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .site-header,
+  .site-header[data-scrolled='true'],
+  .site-footer,
+  .search-dialog,
+  .glass-chrome,
+  .glass-reading,
+  .glass-floating,
+  .docs-sidebar,
+  .docs-main > .prose,
+  .docs-toc-inline,
+  .standalone:not(.glass-reading),
+  .version-menu {
+    background: var(--surface-strong);
+  }
+
+  .callout {
+    background: var(--callout-bg);
   }
 }
 

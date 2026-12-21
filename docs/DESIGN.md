@@ -43,14 +43,21 @@ Code scopes alias `--surface`, `--band`, `--selected`, `--rule`, and `--dim` as 
 
 ## Glass material
 
-One material, three strengths. Blur radius stays under 28px.
+One material, three CSS strengths plus a refracted liquid-glass treatment on the chrome. CSS blur radius stays under 28px.
 
 | Layer | Blur | Background | Used on |
 |---|---|---|---|
-| Chrome glass | `20px`, saturate `1.35` | `color-mix(in srgb, var(--surface-strong) 72%, transparent)` | Sticky header, sidebar rail, area cards |
+| Chrome glass | `20px`, saturate `1.35` | `color-mix(in srgb, var(--surface-strong) 72%, transparent)` | Sidebar rail, area cards, and the CSS fallback for the header |
 | Reading glass | `16px`, saturate `1.25` | `color-mix(in srgb, var(--surface-strong) 90%, transparent)` | Article sheet, standalone pages, inline table of contents |
-| Footer band | `18px`, saturate `1.3` | `color-mix(in srgb, var(--surface-strong) 62%, transparent)` | Footer only |
-| Floating glass | `24px` to `28px`, saturate `1.4` | `color-mix(in srgb, var(--surface-strong) 82% to 94%, transparent)` | Search dialog, mobile nav sheet, version menus |
+| Footer band | `18px`, saturate `1.3` | `color-mix(in srgb, var(--surface-strong) 62%, transparent)` | CSS fallback for the footer |
+| Floating glass | `24px` to `28px`, saturate `1.4` | `color-mix(in srgb, var(--surface-strong) 82% to 94%, transparent)` | Mobile nav sheet, version menus, and the CSS fallback for the search dialog |
+
+Liquid glass: when WebGL is available, the header, footer, and search dialog render their glass with `@ybouane/liquidglass` instead of `backdrop-filter`. A hidden, fixed full-viewport ground canvas paints the page grain and topography at 1:1, and each surface samples that ground through the shader. The header and footer host the canvas in an absolutely positioned `.liquid-surface` element beside the header and footer; it sits directly under `.liquid-root` because the library requires glass elements to be direct children of its root, and it clips the library's 20px shadow padding with `overflow: clip`, so version menus and the mobile sheet are not clipped. The search dialog is its own glass element and overrides the library's inline `overflow: visible` with `overflow: clip`.
+
+- Shared shader settings: `blurAmount: 0.16`, `refraction: 0.3`, `chromAberration: 0.012`, `edgeHighlight: 0.07`, `specular: 0.12`, `fresnel: 0.22`, `distortion: 0.01`, `saturation: 0.03`, `zRadius: 9`, `cornerRadius: 16`.
+- Theme tuning: light uses `brightness: -0.06`, `tintStrength: 0.06`; dark uses `brightness: 0.03`, `tintStrength: 0.16`. The header and footer are square (`cornerRadius: 0`) with a 14px spread shadow. The search dialog raises corner radius to 22px, `zRadius: 16`, `blurAmount: 0.2`, `refraction: 0.32`, `fresnel: 0.26`, `edgeHighlight: 0.08`, `specular: 0.14`, and a 20px shadow. Settings are stored on `data-config` and rewritten when the theme changes.
+- Lifecycle: the ground repaints on theme change, resize, font load, route swap, and footer scroll; the shader redraws only dirty frames and has no time-based animation. On the landing cover, boot waits for the header entrance animation to finish so the titlebar's slide-in is not disturbed.
+- Reduced motion stops the landing entrance and ambient motion, but keeps the static liquid glass; only transparency, contrast, and forced-color preferences, or missing WebGL, skip it.
 
 Edges and light:
 
@@ -59,14 +66,14 @@ Edges and light:
 - Soft shadow, light: `0 1px 2px rgba(28, 36, 48, 0.05), 0 18px 40px -20px rgba(28, 36, 48, 0.28)`.
 - Soft shadow, dark: `0 1px 0 rgba(255, 255, 255, 0.03), 0 22px 48px -24px rgba(0, 0, 0, 0.7)`.
 - Topography and grain backdrop: every page draws a contour field directly on the page ground through the body's `has-backdrop` class. The landing cover shows it at full strength, while docs pages use a more transparent version at 42% opacity so it stays quiet behind the glass. The landing cover adds two low-opacity `--accent` light bands that sweep along the contour paths as ambient motion; docs pages keep flat contours with no gradient sweep. A faint fractal-noise grain layer fills the same fixed ambient layer at 6% soft-light in light mode and 9% in dark mode. Contours use flat `--dim` strokes: minor contours hold 26% light or 15% dark stroke opacity and index contours 38% light or 22% dark. Twenty evenly spaced elevation levels trace a fresh random surface on each load. Each landscape has a peak and a valley. All such features stay outside the central 75% of the frame and at least 45% of the frame height apart. A radial mask quiets the field behind the hero and lets it settle toward the edges. The contour field is hidden under `prefers-contrast: more`.
-- Fallback: when `backdrop-filter` is unsupported or the visitor asks for reduced transparency or more contrast, glass surfaces become solid `--surface` with the same border and shadow. Text contrast never depends on the blur.
+- Fallback: when WebGL is unavailable the header, footer, and search dialog keep CSS frosted glass; when `backdrop-filter` is unsupported, or the visitor asks for reduced transparency, more contrast, or forced colors, glass surfaces become solid `--surface-strong` (callouts use `--callout-bg`) with the same border and shadow. Text contrast never depends on the blur.
 
 ## Layering
 
 1. Ground: `--page`, with the grain and topography backdrop on every page; the landing cover carries the contour field at full strength and docs pages at reduced opacity.
 2. Reading plane: article sheet and standalone pages at reading glass strength, `22px` radius, soft shadow; the inline table of contents uses the same glass over a `14px` radius.
-3. Chrome: sticky header at chrome glass strength, hairline bottom border, deeper shadow once the page scrolls. The sidebar sits on a glass rail. The footer is a quiet glass band with a hairline top border, not a dark bar.
-4. Floating: search dialog over a blurred scrim, mobile nav sheet over a blurred scrim, header, footer, and mobile-sheet version menus, copy feedback tooltip.
+3. Chrome: sticky header in liquid glass with a hairline bottom border and a tighter shadow once the page scrolls. The sidebar sits on a CSS glass rail. The footer is a quiet liquid-glass band with a hairline top border, not a dark bar.
+4. Floating: search dialog in liquid glass over a blurred scrim, mobile nav sheet over a blurred scrim, header, footer, and mobile-sheet version menus, copy feedback tooltip.
 
 ## Radii and spacing
 
@@ -147,8 +154,8 @@ The top nav is flat across the three areas: Documentation, Reference, and Change
 - Body text holds at least 7:1 contrast on the composited reading pane. Secondary text holds 4.5:1. Accent text holds 4.5:1 on the page, glass, and band surfaces; full `--accent-soft` fills carry prose, icons, or a lighter tint behind accent text rather than accent text directly.
 - Focus rings are `2px` `--accent` with a `3px` offset. Mobile targets are at least `44px`, including the version and theme controls in the mobile menu.
 - Client-side navigations move focus to `#main` without scrolling and announce the new page title through a polite live region. Heading permalinks are keyboard focusable and named. The search dialog exposes combobox/listbox/option roles, expanded state, and the active option; the mobile menu closes on Escape and restores focus to its toggle.
-- At most four blurred layers render in one viewport: header, sidebar, one sheet, and a dialog when open. Rows inside lists do not each get their own blur.
-- `prefers-reduced-motion` stops drift, reveals, page transitions, and smooth scrolling in scripts. `prefers-contrast: more` and `prefers-reduced-transparency: reduce` drop blur and raise opacity to solid.
+- At most four blurred layers render in one viewport: header, sidebar, one sheet, and a dialog when open. Rows inside lists do not each get their own blur. Liquid glass replaces the CSS blur on the header, footer, and search dialog rather than stacking on top of it, and only redraws dirty frames.
+- `prefers-reduced-motion` stops drift, reveals, page transitions, and smooth scrolling in scripts. `prefers-reduced-transparency: reduce`, `prefers-contrast: more`, and `forced-colors: active` skip liquid glass entirely and drop CSS blur so glass surfaces render solid `--surface-strong`.
 - Glass never wraps a scrolling container's content in a filtered ancestor that would break sticky positioning. Ambient motion uses `transform` only.
 - No client framework. Existing script hooks and behavior stay as they are.
 

@@ -634,6 +634,16 @@ function initPage() {
     { signal },
   );
   dialog?.addEventListener('close', () => setExpanded(false), { signal });
+  dialog?.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeSearch();
+      }
+    },
+    { signal },
+  );
   input?.addEventListener(
     'input',
     () => {

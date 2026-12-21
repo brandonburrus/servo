@@ -14,6 +14,8 @@ const { version = manifest.current, options } = Astro.props;
 const switcherOptions = options ?? versionOptions(manifest, version, 'home', new Map());
 ---
 
+<div class="liquid-root liquid-root--footer">
+<div class="liquid-surface liquid-surface--footer" aria-hidden="true"></div>
 <footer class="site-footer" data-pagefind-ignore="all">
   <div class="footer-inner">
     <p class="footer-brand">
@@ -28,3 +30,4 @@ const switcherOptions = options ?? versionOptions(manifest, version, 'home', new
     </div>
   </div>
 </footer>
+</div>

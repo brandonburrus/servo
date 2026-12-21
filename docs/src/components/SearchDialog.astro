@@ -6,6 +6,7 @@ import { manifest } from '../lib/site';
 const releases = allReleases(manifest);
 ---
 
+<div class="liquid-root liquid-root--search">
 <dialog class="search-dialog" id="search-dialog" aria-label="Search documentation">
   <div class="search-bar">
     <span class="search-icon-wrap" aria-hidden="true"><Icon name="search" size={18} class="search-icon" /></span>
@@ -56,3 +57,4 @@ const releases = allReleases(manifest);
     <span class="search-engine"><Icon name="search" size={12} /> Pagefind</span>
   </div>
 </dialog>
+</div>
