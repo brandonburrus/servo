@@ -9,17 +9,14 @@
 
 #![cfg(unix)]
 
-#[allow(unused_imports)]
-mod common;
-
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use common::harness;
-use common::mock::Mock;
-use common::scenario::{Assert, Reply, ToolCall};
 use serde_json::{Value, json};
+use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::mock::Mock;
+use servo_agent_e2e::common::scenario::{Assert, Reply, ToolCall};
 
 /// How long a stopped process may take to disappear once the `servo` that stopped
 /// it has exited. The stop is awaited before `servo` exits, so this only covers

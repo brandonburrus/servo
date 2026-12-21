@@ -7,16 +7,13 @@
 
 #![cfg(unix)]
 
-#[allow(unused_imports)]
-mod common;
-
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
 
-use common::harness;
-use common::mock::Mock;
-use common::scenario::{Assert, Reply};
 use serde_json::Value;
+use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::mock::Mock;
+use servo_agent_e2e::common::scenario::{Assert, Reply};
 
 fn reply(text: &str) -> Reply {
     Reply {

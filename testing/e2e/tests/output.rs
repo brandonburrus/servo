@@ -3,14 +3,11 @@
 
 #![cfg(unix)]
 
-#[allow(unused_imports)]
-mod common;
-
 use std::io::{BufRead, BufReader};
 use std::process::Stdio;
 
-use common::harness;
 use serde_json::{Map, Value};
+use servo_agent_e2e::common::harness;
 
 /// Output larger than a pipe buffer, written to a reader that closes after one
 /// line, exits successfully without a panic or a diagnostic.

@@ -3190,7 +3190,6 @@ version = "0.9.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
- "insta",
  "portable-pty",
  "regex",
  "serde",
@@ -3201,7 +3200,6 @@ dependencies = [
  "servo-agent-fixture-plugin",
  "servo-agent-plugin-secrets",
  "servo-agent-sdk",
- "servo-agent-testkit",
  "tempfile",
  "tokio",
  "unicode-width",

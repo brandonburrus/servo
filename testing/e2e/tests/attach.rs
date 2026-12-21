@@ -7,18 +7,15 @@
 
 #![cfg(unix)]
 
-#[allow(unused_imports)]
-mod common;
-
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use common::harness;
-use common::mock::Mock;
-use common::scenario::{Assert, Reply};
 use serde_json::{Value, json};
+use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::mock::Mock;
+use servo_agent_e2e::common::scenario::{Assert, Reply};
 
 /// The smallest PNG there is: one transparent pixel.
 const PNG: &[u8] = &[

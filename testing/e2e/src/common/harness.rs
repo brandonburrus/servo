@@ -482,14 +482,21 @@ fn check_quiet(cwd: &Path, name: &str, since: &str) -> Vec<String> {
             )];
         }
     };
-    std::thread::sleep(QUIET_MS);
-    let after = std::fs::metadata(&path).map_or(before, |meta| meta.len());
-    if after == before {
-        return Vec::new();
+    // Poll rather than sample twice: a writer that writes and truncates between
+    // the two samples still gets caught, and a change reports immediately.
+    let deadline = Instant::now() + QUIET_MS;
+    loop {
+        std::thread::sleep(Duration::from_millis(25));
+        let after = std::fs::metadata(&path).map_or(before, |meta| meta.len());
+        if after != before {
+            return vec![format!(
+                "`{name}` grew from {before} to {after} bytes after {since}, so a command that outlived its process is still running"
+            )];
+        }
+        if Instant::now() >= deadline {
+            return Vec::new();
+        }
     }
-    vec![format!(
-        "`{name}` grew from {before} to {after} bytes after {since}, so a command that outlived its process is still running"
-    )]
 }
 
 fn check_process(

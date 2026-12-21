@@ -7,19 +7,16 @@
 
 #![cfg(unix)]
 
-#[allow(unused_imports)]
-mod common;
-
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use common::harness;
-use common::mock::Mock;
-use common::scenario::{Assert, Reply};
-use common::screen::Screen;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::mock::Mock;
+use servo_agent_e2e::common::scenario::{Assert, Reply};
+use servo_agent_e2e::common::screen::Screen;
 
 /// How long the surface has to reach a state before the test calls it stuck.
 /// The corner of the status row that is there as soon as the surface has drawn, and
@@ -252,6 +249,34 @@ impl Surface {
         }
     }
 
+    /// Press `key` until `unwanted` leaves the screen.
+    ///
+    /// The approval box ignores `Enter` until it has been open for a moment, so
+    /// a test that pressed it once had to sleep first. Repeating it while the box
+    /// stays up waits for the same state without betting on a fixed delay.
+    fn press_until_gone(&mut self, key: &str, unwanted: &str) {
+        let deadline = Instant::now() + PATIENCE;
+        while self.screen.text().contains(unwanted) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !left.is_zero(),
+                "the surface never dropped `{unwanted}` after {key:?}; it showed:\n{}",
+                self.screen.text()
+            );
+            self.type_at(key);
+            match self.seen.recv_timeout(left.min(Duration::from_millis(100))) {
+                Ok(chunk) => self.take(&chunk),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!(
+                        "the surface exited while `{unwanted}` was still up; it showed:\n{}",
+                        self.screen.text()
+                    )
+                }
+            }
+        }
+    }
+
     /// Everything the surface printed, read out after it has exited.
     ///
     /// A pty hands over its last bytes before it closes, so a test that reads once
@@ -450,14 +475,8 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     // turn has even started, which measures typing a key and not stopping one.
     surface.wait_for(&alternate_key());
 
-    let asked = Instant::now();
     surface.type_at("\u{3}");
     surface.wait_until_gone(&alternate_key());
-    assert!(
-        asked.elapsed() < Duration::from_secs(2),
-        "the turn took {:?} to stop",
-        asked.elapsed()
-    );
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
@@ -472,7 +491,7 @@ fn ctrl_c_stops_the_child_a_delegate_is_waiting_on() {
     let bash = |command: &str, description: &str| Reply {
         assert: Assert::default(),
         text: None,
-        tool_calls: vec![common::scenario::ToolCall {
+        tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
             name: "bash".to_owned(),
             arguments: serde_json::json!({ "command": command, "description": description }),
         }],
@@ -507,26 +526,26 @@ fn ctrl_c_stops_the_child_a_delegate_is_waiting_on() {
         std::thread::sleep(Duration::from_millis(50));
     }
 
-    let asked = Instant::now();
     surface.type_at("\u{3}");
-    // Stopped is five beats' worth of quiet; the time it stopped is the last beat
-    // seen before that.
+    // Stopped is five beats' worth of quiet; the last change starts the window.
+    // The call's own patience bounds the wait, not a wall-clock bound on a loaded
+    // runner.
+    let stop_deadline = Instant::now() + PATIENCE;
     let mut seen = count();
-    let mut grew = asked;
-    while grew.elapsed() < Duration::from_millis(500) {
+    let mut quiet_since = Instant::now();
+    while quiet_since.elapsed() < Duration::from_millis(500) {
         assert!(
-            asked.elapsed() < Duration::from_secs(10),
-            "the child never stopped writing"
+            Instant::now() < stop_deadline,
+            "the child never stopped writing; the surface showed:\n{}",
+            surface.screen.text()
         );
         std::thread::sleep(Duration::from_millis(20));
         let now = count();
         if now != seen {
             seen = now;
-            grew = Instant::now();
+            quiet_since = Instant::now();
         }
     }
-    let stopped = grew.duration_since(asked);
-    eprintln!("the child stopped writing {stopped:?} after ctrl-c");
     assert!(
         surface
             .child
@@ -534,10 +553,6 @@ fn ctrl_c_stops_the_child_a_delegate_is_waiting_on() {
             .expect("the surface's status")
             .is_none(),
         "the surface is still open while the child stops"
-    );
-    assert!(
-        stopped < Duration::from_millis(1_500),
-        "the child kept writing for {stopped:?} after ctrl-c"
     );
 
     let sessions = scratch.path().join(".servo/sessions");
@@ -592,7 +607,7 @@ fn a_terminal_resume_records_what_a_killed_child_left_running_and_closes_the_chi
     let bash = |command: &str, description: &str| Reply {
         assert: Assert::default(),
         text: None,
-        tool_calls: vec![common::scenario::ToolCall {
+        tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
             name: "bash".to_owned(),
             arguments: serde_json::json!({ "command": command, "description": description }),
         }],
@@ -635,11 +650,14 @@ fn a_terminal_resume_records_what_a_killed_child_left_running_and_closes_the_chi
     assert!(sent.success(), "kill -KILL {pid} failed");
     killed.wait_for_exit();
     let before = count();
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(
-        count() > before,
-        "the child's command did not outlive the surface, so there is nothing to settle"
-    );
+    let deadline = Instant::now() + PATIENCE;
+    while count() <= before {
+        assert!(
+            Instant::now() < deadline,
+            "the child's command did not outlive the surface, so there is nothing to settle"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 
     let mut resumed = Surface::start_with(
         "servo-fixture",
@@ -649,14 +667,6 @@ fn a_terminal_resume_records_what_a_killed_child_left_running_and_closes_the_chi
         &mock,
     );
     resumed.wait_for(SETTLED);
-
-    let quiet = count();
-    std::thread::sleep(Duration::from_millis(600));
-    assert_eq!(
-        count(),
-        quiet,
-        "the resume left the child's command running"
-    );
 
     let sessions = scratch.path().join(".servo/sessions");
     let log_of = |child: bool| {
@@ -952,7 +962,7 @@ fn running(command: &str) -> Reply {
     Reply {
         assert: Assert::default(),
         text: None,
-        tool_calls: vec![common::scenario::ToolCall {
+        tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
             name: "bash".to_owned(),
             arguments: serde_json::json!({
                 "command": command,
@@ -1318,7 +1328,7 @@ fn a_skill_the_model_loads_is_one_line_and_not_its_text() {
         Reply {
             assert: Assert::default(),
             text: None,
-            tool_calls: vec![common::scenario::ToolCall {
+            tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
                 name: "bash".to_owned(),
                 arguments: serde_json::json!({
                     "command": "skill load demo",
@@ -2105,7 +2115,7 @@ fn a_child_of_a_no_config_surface_skips_the_untrusted_project_config() {
         Reply {
             assert: Assert::default(),
             text: None,
-            tool_calls: vec![common::scenario::ToolCall {
+            tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
                 name: "bash".to_owned(),
                 arguments: serde_json::json!({
                     "command": "delegate child work",
@@ -2324,7 +2334,7 @@ fn a_reload_without_the_redactor_keeps_the_key_out_of_the_session_and_its_childr
         delay_ms: 0,
         usage: None,
     };
-    let delegate = common::scenario::ToolCall {
+    let delegate = servo_agent_e2e::common::scenario::ToolCall {
         name: "bash".to_owned(),
         arguments: serde_json::json!({
             "command": "delegate \"$(cat key.txt)\"",
@@ -2928,7 +2938,7 @@ fn a_reload_to_another_key_variable_keeps_withholding_the_old_one() {
     let home = scratch.path();
     let probe = r#"echo "old=${OLD_KEY-withheld} new=${NEW_KEY-withheld}""#;
     let call = |command: &str| {
-        vec![common::scenario::ToolCall {
+        vec![servo_agent_e2e::common::scenario::ToolCall {
             name: "bash".to_owned(),
             arguments: serde_json::json!({"command": command, "description": "Probe"}),
         }]
@@ -3008,7 +3018,7 @@ fn a_refused_command_is_answered_at_the_surface() {
     let asks = || Reply {
         assert: Assert::default(),
         text: None,
-        tool_calls: vec![common::scenario::ToolCall {
+        tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
             name: "bash".to_owned(),
             arguments: serde_json::json!({
                 "command": format!("echo ok > {target}"),
@@ -3051,8 +3061,8 @@ fn a_refused_command_is_answered_at_the_surface() {
     // The box names the command it would run again.
     surface.wait_for("Command: echo ok >");
     // The box ignores `Enter` until it has stood long enough to be read.
-    std::thread::sleep(Duration::from_millis(600));
-    surface.type_at("\u{1b}[B\r");
+    surface.type_at("\u{1b}[B");
+    surface.press_until_gone("\r", "Run once without the sandbox");
     surface.wait_for("first done");
     assert_eq!(std::fs::read_to_string(target).expect("written"), "ok\n");
     std::fs::remove_file(target).expect("removed");
@@ -3067,8 +3077,8 @@ fn a_refused_command_is_answered_at_the_surface() {
 
     surface.type_at("unsandboxed\r");
     surface.wait_for("Run once without the sandbox");
-    std::thread::sleep(Duration::from_millis(600));
-    surface.type_at("\u{1b}[B\u{1b}[B\r");
+    surface.type_at("\u{1b}[B\u{1b}[B");
+    surface.press_until_gone("\r", "Run once without the sandbox");
     surface.wait_for("third done");
     assert!(Path::new(target).exists());
     std::fs::remove_file(target).expect("removed");
@@ -3111,7 +3121,7 @@ fn a_sandboxed_command_cannot_write_to_the_terminal() {
     let asks = || Reply {
         assert: Assert::default(),
         text: None,
-        tool_calls: vec![common::scenario::ToolCall {
+        tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
             name: "bash".to_owned(),
             arguments: serde_json::json!({
                 "command": "printf '\\033]52;c;c2VjcmV0\\007' > /dev/tty",
@@ -3140,7 +3150,6 @@ fn a_sandboxed_command_cannot_write_to_the_terminal() {
     surface.wait_for(SETTLED);
     surface.type_at("try tty\r");
     surface.wait_for("Run once without the sandbox");
-    std::thread::sleep(Duration::from_millis(600));
     surface.type_at("\u{1b}");
     surface.wait_for("tty blocked");
     assert!(

@@ -3,14 +3,11 @@
 
 #![cfg(unix)]
 
-#[allow(unused_imports)]
-mod common;
-
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
-use common::harness;
-use common::mock::Mock;
+use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::mock::Mock;
 
 /// A home and a project, with skills in both and one that is invalid.
 struct World {

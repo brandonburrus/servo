@@ -3,14 +3,11 @@
 
 #![cfg(unix)]
 
-#[allow(unused_imports)]
-mod common;
-
 use std::path::Path;
 use std::process::{Output, Stdio};
 
-use common::harness;
-use common::mock::Mock;
+use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::mock::Mock;
 
 fn servo(cwd: &Path, mock: &Mock, args: &[&str], env: &[(&str, &str)]) -> Output {
     harness::command(cwd, &mock.base_url())
@@ -107,8 +104,8 @@ fn a_bad_theme_in_the_environment_is_a_configuration_error() {
 fn the_old_light_spelling_and_an_empty_value_both_still_run() {
     for value in ["light", ""] {
         let scratch = tempfile::TempDir::new().expect("a scratch directory");
-        let mock = Mock::start(vec![common::scenario::Reply {
-            assert: common::scenario::Assert::default(),
+        let mock = Mock::start(vec![servo_agent_e2e::common::scenario::Reply {
+            assert: servo_agent_e2e::common::scenario::Assert::default(),
             text: Some("ok".to_owned()),
             tool_calls: Vec::new(),
             status: None,

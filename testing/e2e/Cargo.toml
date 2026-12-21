@@ -17,15 +17,11 @@ path = "src/bin/servo-fixture.rs"
 servo-agent.workspace = true
 servo-agent-core = { workspace = true, features = ["otlp"] }
 servo-agent-sdk.workspace = true
-servo-agent-testkit.workspace = true
 servo-agent-fixture-plugin.workspace = true
 # Enable the explicit fixture-only secret backend constructor for `servo-fixture`.
 servo-agent-plugin-secrets = { workspace = true, features = ["fixtures"] }
-
-[dev-dependencies]
 axum.workspace = true
 base64.workspace = true
-insta.workspace = true
 portable-pty.workspace = true
 regex.workspace = true
 serde-saphyr.workspace = true
