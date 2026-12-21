@@ -396,6 +396,8 @@ fn a_project_server_needs_trust_and_shadows_a_user_server_of_the_same_name() {
         !install.user_config().exists(),
         "a project add does not write the user config"
     );
+    let regranted = install.servo(cwd, &["trust", "grant"]);
+    assert_eq!(regranted.code, Some(0), "{regranted:?}");
 
     let rows = listing(&install.servo(cwd, &["mcp", "ls", "--json"]));
     assert_eq!(rows.len(), 1, "{rows:?}");

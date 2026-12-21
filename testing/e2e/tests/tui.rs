@@ -1911,11 +1911,21 @@ fn a_tui_prompt_can_grant_trust_for_an_untrusted_project() {
 
     let trust = std::fs::read_to_string(home.join(".servo/trust.json")).expect("a trust store");
     let value: serde_json::Value = serde_json::from_str(&trust).expect("json");
-    assert_eq!(value["version"], 1);
+    assert_eq!(value["version"], 2);
     let root = project.canonicalize().expect("canonical project");
     assert_eq!(
-        value["trusted_roots"][0],
+        value["trusted"][0]["root"],
         root.to_string_lossy().as_ref(),
+        "{trust}"
+    );
+    let digest = value["trusted"][0]["content_sha256"]
+        .as_str()
+        .expect("a content digest");
+    assert_eq!(digest.len(), 64, "{trust}");
+    assert!(
+        digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
         "{trust}"
     );
 }
@@ -1947,8 +1957,9 @@ fn a_tui_prompt_asks_trust_for_an_untrusted_repository_with_safe_config() {
 
     let trust = std::fs::read_to_string(home.join(".servo/trust.json")).expect("a trust store");
     let value: serde_json::Value = serde_json::from_str(&trust).expect("json");
+    assert_eq!(value["version"], 2);
     let root = project.canonicalize().expect("canonical project");
-    assert_eq!(value["trusted_roots"][0], root.to_string_lossy().as_ref());
+    assert_eq!(value["trusted"][0]["root"], root.to_string_lossy().as_ref());
 }
 
 /// The startup question and the session share one alternate screen, so taking

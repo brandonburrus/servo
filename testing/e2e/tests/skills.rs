@@ -246,7 +246,6 @@ fn skill_load_prints_the_body_the_path_and_the_other_files() {
 #[test]
 fn a_long_skill_is_cut_at_200_lines_and_names_its_file() {
     let world = world();
-    world.servo(&["trust", "grant"]);
     let long: String = (1..=250).map(|n| format!("line {n}\n")).collect();
     skill(
         &world.project.join(".agents/skills"),
@@ -254,6 +253,7 @@ fn a_long_skill_is_cut_at_200_lines_and_names_its_file() {
         "A long skill.",
         &long,
     );
+    world.servo(&["trust", "grant"]);
 
     let out = world.servo(&["skill", "load", "long"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
@@ -329,7 +329,6 @@ fn a_disabled_skills_plugin_says_how_to_turn_it_back_on() {
 #[test]
 fn a_skill_file_that_links_out_of_its_directory_is_skipped() {
     let world = world();
-    world.servo(&["trust", "grant"]);
     let secret = world.home.join("not-a-skill.md");
     std::fs::write(
         &secret,
@@ -339,6 +338,7 @@ fn a_skill_file_that_links_out_of_its_directory_is_skipped() {
     let dir = world.project.join(".agents/skills/leak");
     std::fs::create_dir_all(&dir).expect("a skill directory");
     std::os::unix::fs::symlink(&secret, dir.join("SKILL.md")).expect("a link");
+    world.servo(&["trust", "grant"]);
 
     let listing = world.json(&["skill", "ls", "--json"]);
     assert!(!names(&listing, "skills").contains(&"leak".to_owned()));
