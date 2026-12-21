@@ -35,6 +35,7 @@ use servo_agent_sdk::{
 };
 
 use crate::clock::utc_now;
+use crate::durable::{self, SyncMode};
 use crate::events::EventSink;
 use crate::fold::fold;
 use crate::fork::{ForkRefusal, cited_blobs, cited_prompt, cut};
@@ -190,6 +191,7 @@ pub struct NewSession {
 #[derive(Clone, Debug)]
 pub struct SessionStore {
     root: PathBuf,
+    sync: SyncMode,
 }
 
 /// A session directory a listing had to leave out, and what stopped it.
@@ -227,7 +229,23 @@ impl SessionStore {
     /// A store whose root is the sessions directory itself.
     #[must_use]
     pub fn at(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            sync: SyncMode::default(),
+        }
+    }
+
+    /// Use full drive-cache sync for this store's writes.
+    #[must_use]
+    pub fn with_sync_mode(mut self, mode: SyncMode) -> Self {
+        self.sync = mode;
+        self
+    }
+
+    /// The sync strength this store applies.
+    #[must_use]
+    pub fn sync_mode(&self) -> SyncMode {
+        self.sync
     }
 
     /// The directory holding every session.
@@ -348,6 +366,8 @@ impl SessionStore {
             named: AtomicBool::new(false),
             _discard: discard,
             _lock: lock,
+            log_file: Mutex::new(None),
+            sync: self.sync,
         })
     }
 
@@ -589,7 +609,7 @@ impl SessionStore {
         let lock = self.lock(&id, &dir)?;
         let discard = Discard::made(dir.clone());
         for file in &files {
-            copy_private(&from_dir.join(file), &dir.join(file))?;
+            copy_private(&from_dir.join(file), &dir.join(file), self.sync)?;
         }
         // The copies are on disk, and so are the names they are under, before the
         // log that cites them is: a crash after the log is published must not
@@ -597,7 +617,7 @@ impl SessionStore {
         for folder in [BLOBS_DIR, OUTPUTS_DIR] {
             let folder = dir.join(folder);
             if folder.is_dir() {
-                sync_dir(&folder)?;
+                sync_dir(&folder, self.sync)?;
             }
         }
 
@@ -639,9 +659,9 @@ impl SessionStore {
             }
             copied.push(event);
         }
-        publish_fork(&dir, &rebuild_meta(&id, &copied), &copied)?;
+        publish_fork(&dir, &rebuild_meta(&id, &copied), &copied, self.sync)?;
         // The session is only listed once its directory entry is durable too.
-        sync_dir(&self.root)?;
+        sync_dir(&self.root, self.sync)?;
 
         // The log is there, so the discard keeps the directory; the lock goes
         // after it, as it does for every handle.
@@ -677,6 +697,7 @@ impl SessionStore {
             id: id.clone(),
             dir,
             _lock: lock,
+            sync: self.sync,
         })
     }
 
@@ -888,7 +909,10 @@ impl SessionStore {
         ] {
             create_dir_private(&sub).map_err(|error| StoreError::io(&sub, error))?;
         }
-        Ok(())
+        // The session directory and the folders inside it are entries whose
+        // survival a later blob or log depends on.
+        sync_dir(dir, self.sync)?;
+        sync_dir(&self.root, self.sync)
     }
 
     /// Take the exclusive lock, or say who has it.
@@ -936,6 +960,7 @@ pub struct LockedDir {
     dir: PathBuf,
     /// Dropped last: the lock is released after everything else is gone.
     _lock: Flock<File>,
+    sync: SyncMode,
 }
 
 impl LockedDir {
@@ -964,7 +989,7 @@ impl LockedDir {
 
     /// [`OpenSession::remember_reaped`], on a session that has not been read.
     pub fn remember_reaped(&self, reaped: &[(Reaped, Option<String>)]) -> Result<(), StoreError> {
-        write_reaped(&self.dir, reaped)
+        write_reaped(&self.dir, reaped, self.sync)
     }
 
     /// [`OpenSession::forget_reaped`], on a session that has not been read.
@@ -985,8 +1010,10 @@ impl LockedDir {
                 named: AtomicBool::new(false),
                 _discard: Discard::kept(),
                 _lock: self._lock,
+                log_file: Mutex::new(None),
+                sync: self.sync,
             }),
-            _ => scan(&self.id, self.dir, self._lock),
+            _ => scan(&self.id, self.dir, self._lock, self.sync),
         }
     }
 }
@@ -1012,6 +1039,10 @@ pub struct OpenSession {
     _discard: Discard,
     /// Dropped last: the lock is released after everything else is gone.
     _lock: Flock<File>,
+    /// The open append descriptor, shared by every log append this session makes.
+    log_file: Mutex<Option<File>>,
+    /// Sync strength used for log and index writes.
+    sync: SyncMode,
 }
 
 /// Removes a session's directory when its handle goes and nothing was ever
@@ -1086,7 +1117,7 @@ impl OpenSession {
             return Ok(self);
         }
         let id = self.meta().id;
-        scan(&id, self.dir, self._lock)
+        scan(&id, self.dir, self._lock, self.sync)
     }
 
     /// The index entry as it stands now.
@@ -1153,7 +1184,7 @@ impl OpenSession {
     /// written back still names the record it settled and the next resume can
     /// match a fresh verdict against it rather than adding a second opinion.
     pub fn remember_reaped(&self, reaped: &[(Reaped, Option<String>)]) -> Result<(), StoreError> {
-        write_reaped(&self.dir, reaped)
+        write_reaped(&self.dir, reaped, self.sync)
     }
 
     /// Forget the pending outcomes, once the log records them.
@@ -1161,7 +1192,8 @@ impl OpenSession {
         clear_reaped(&self.dir);
     }
 
-    /// The sink the session writes through: append and fsync the log, keep the
+    /// The sink the session writes through: append the log, flush it at turn
+    /// boundaries, keep the
     /// index current, then hand the event to the frontend.
     ///
     /// The sink holds the session itself, not a copy of its path and metadata:
@@ -1235,12 +1267,41 @@ impl OpenSession {
         self.dir.join(SESSION_TMP_DIR)
     }
 
+    /// The sync strength this session's store uses.
+    #[must_use]
+    pub fn sync_mode(&self) -> SyncMode {
+        self.sync
+    }
+
+    /// Append one complete log line through the session's shared descriptor.
+    fn append_log(&self, line: &[u8]) -> io::Result<()> {
+        let mut slot = self.log_file.lock().unwrap_or_else(PoisonError::into_inner);
+        if slot.is_none() {
+            let path = self.dir.join(EVENTS_FILE);
+            let file = durable::open_log(&path).map_err(|error| {
+                io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+            })?;
+            *slot = Some(file);
+        }
+        let file = slot.as_mut().expect("just opened");
+        file.write_all(line)
+    }
+
+    /// Flush the log descriptor, if one is open.
+    pub(crate) fn sync_log(&self) -> io::Result<()> {
+        let slot = self.log_file.lock().unwrap_or_else(PoisonError::into_inner);
+        match slot.as_ref() {
+            Some(file) => durable::sync_all(file, self.sync),
+            None => Ok(()),
+        }
+    }
+
     /// Rewrite the index, for fields a caller owns rather than the log.
     pub fn update_meta(&self, change: impl FnOnce(&mut SessionMeta)) -> Result<(), StoreError> {
         let mut guard = self.meta.lock().unwrap_or_else(PoisonError::into_inner);
         let mut meta = guard.clone();
         change(&mut meta);
-        write_meta(&self.dir, &meta)?;
+        write_meta(&self.dir, &meta, self.sync)?;
         *guard = meta;
         Ok(())
     }
@@ -1248,10 +1309,12 @@ impl OpenSession {
 
 /// The store's sink: the log first, whoever is next second.
 ///
-/// The log is the record, so it is written and fsynced before anything else sees
-/// the event: a frontend that crashes, or a stdout consumer that goes away,
-/// cannot cost the session its history. The index is updated after that and its
-/// failure is not fatal, because it is rebuildable from the log.
+/// The log is the record, so its complete line is handed to the OS before
+/// anything else sees the event: a frontend that crashes, or a stdout consumer
+/// that goes away, cannot cost the session its history. A turn boundary syncs
+/// the log before the frontend is told the turn is over; the index is updated
+/// after each write and its failure is not fatal, because it is rebuildable
+/// from the log.
 struct LogSink {
     /// The session as well as its path and metadata: the lock lives here.
     open: Arc<OpenSession>,
@@ -1405,12 +1468,19 @@ impl LogSink {
         }
         // A failed index write costs a rebuild, not the session; the change it
         // carried stays in memory either way, so a later write cannot lose it.
-        let _ = write_meta(self.open.dir(), &meta);
+        // The cache is atomically replaced now and synced at the turn boundary.
+        let _ = write_meta_cache(self.open.dir(), &meta);
         *guard = meta;
     }
 }
 
 impl EventSink for LogSink {
+    fn sync(&self) -> io::Result<()> {
+        self.open.sync_log()?;
+        write_meta(self.open.dir(), &self.open.meta(), self.open.sync)
+            .map_err(|error| io::Error::other(error.to_string()))
+    }
+
     fn write(&self, event: Event) -> io::Result<()> {
         if event.is_committed() {
             let mut line =
@@ -1420,13 +1490,7 @@ impl EventSink for LogSink {
             // in, and a terminator that arrives after someone else's bytes ends
             // the wrong line.
             line.push(b'\n');
-            let path = self.open.dir().join(EVENTS_FILE);
-            let mut log = open_private(&path, OpenOptions::new().append(true).create(true))
-                .map_err(|error| {
-                    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
-                })?;
-            log.write_all(&line)?;
-            log.sync_data()?;
+            self.open.append_log(&line)?;
             if matches!(&event.payload, EventPayload::SessionResumed { .. }) {
                 // The record now carries the count, so the sidecar is done. It
                 // is cleared only here, after the append is durable, so the
@@ -1434,6 +1498,12 @@ impl EventSink for LogSink {
                 clear_dropped(self.open.dir());
             }
             self.note(&event);
+            // A turn boundary is the record's durability point: the whole
+            // turn is in the OS before the frontend hears it is over, and a
+            // power loss after this cannot take back a turn already reported.
+            if matches!(&event.payload, EventPayload::TurnFinished { .. }) {
+                <Self as EventSink>::sync(self)?;
+            }
         }
         match &self.forward {
             Some(forward) => forward.write(event),
@@ -1457,7 +1527,12 @@ fn first_text(content: &[ContentPart]) -> Option<String> {
 /// The lock comes in already held: [`SessionStore::open`] and
 /// [`SessionStore::open_locked`] both take it, and a lock cannot be taken twice
 /// in one process.
-fn scan(id: &SessionId, dir: PathBuf, lock: Flock<File>) -> Result<OpenSession, StoreError> {
+fn scan(
+    id: &SessionId,
+    dir: PathBuf,
+    lock: Flock<File>,
+    sync: SyncMode,
+) -> Result<OpenSession, StoreError> {
     let read = read_log(&dir)?;
     if !is_initialized(&read.events) {
         return Err(StoreError::NotInitialized(id.clone()));
@@ -1483,6 +1558,7 @@ fn scan(id: &SessionId, dir: PathBuf, lock: Flock<File>) -> Result<OpenSession, 
                 tail_len: read.dropped,
                 total: dropped_bytes,
             },
+            sync,
         )?;
     }
     let (events, _) = truncate(&dir, read)?;
@@ -1502,6 +1578,7 @@ fn scan(id: &SessionId, dir: PathBuf, lock: Flock<File>) -> Result<OpenSession, 
                 tail_len: 0,
                 total: dropped_bytes,
             },
+            sync,
         )?;
     }
 
@@ -1510,7 +1587,7 @@ fn scan(id: &SessionId, dir: PathBuf, lock: Flock<File>) -> Result<OpenSession, 
     if cached.as_ref() != Some(&meta) {
         // A failed write costs nothing here: the rebuilt entry is already the
         // truth, and the next open rebuilds it again.
-        let _ = write_meta(&dir, &meta);
+        let _ = write_meta(&dir, &meta, sync);
     }
 
     let named = events.iter().any(|event| {
@@ -1532,6 +1609,8 @@ fn scan(id: &SessionId, dir: PathBuf, lock: Flock<File>) -> Result<OpenSession, 
         named: AtomicBool::new(named),
         _discard: Discard::kept(),
         _lock: lock,
+        log_file: Mutex::new(None),
+        sync,
     })
 }
 
@@ -1546,16 +1625,24 @@ fn read_meta(dir: &Path) -> Result<SessionMeta, StoreError> {
 }
 
 /// Write `meta.json` in one step: a reader sees the old file or the new one.
-fn write_meta(dir: &Path, meta: &SessionMeta) -> Result<(), StoreError> {
+fn write_meta_cache(dir: &Path, meta: &SessionMeta) -> Result<(), StoreError> {
     let path = dir.join(META_FILE);
-    let temp = dir.join(format!("{META_FILE}.tmp"));
     let mut bytes = serde_json::to_vec_pretty(meta).map_err(|error| StoreError::Corrupt {
         path: path.clone(),
         reason: error.to_string(),
     })?;
     bytes.push(b'\n');
-    write_private(&temp, &bytes).map_err(|error| StoreError::io(&temp, error))?;
-    fs::rename(&temp, &path).map_err(|error| StoreError::io(&path, error))
+    durable::atomic_write_unsynced(&path, &bytes).map_err(|error| StoreError::io(&path, error))
+}
+
+fn write_meta(dir: &Path, meta: &SessionMeta, sync: SyncMode) -> Result<(), StoreError> {
+    let path = dir.join(META_FILE);
+    let mut bytes = serde_json::to_vec_pretty(meta).map_err(|error| StoreError::Corrupt {
+        path: path.clone(),
+        reason: error.to_string(),
+    })?;
+    bytes.push(b'\n');
+    durable::atomic_write(&path, &bytes, sync).map_err(|error| StoreError::io(&path, error))
 }
 
 /// The index entry the log implies, for a `meta.json` that is gone or wrong.
@@ -1851,12 +1938,10 @@ fn read_dropped(dir: &Path) -> DroppedRecord {
 
 /// Write the record in one step, so a crash leaves either the previous one or
 /// the new one and never half of either.
-fn write_dropped(dir: &Path, record: DroppedRecord) -> Result<(), StoreError> {
+fn write_dropped(dir: &Path, record: DroppedRecord, sync: SyncMode) -> Result<(), StoreError> {
     let path = dir.join(DROPPED_FILE);
-    let temp = dir.join(format!("{DROPPED_FILE}.tmp"));
-    write_private(&temp, format!("{record}\n").as_bytes())
-        .map_err(|error| StoreError::io(&temp, error))?;
-    fs::rename(&temp, &path).map_err(|error| StoreError::io(&path, error))
+    durable::atomic_write(&path, format!("{record}\n").as_bytes(), sync)
+        .map_err(|error| StoreError::io(&path, error))
 }
 
 /// Forget the count once the resume that reports it is committed.
@@ -1957,9 +2042,12 @@ fn read_reaped(dir: &Path) -> Result<Vec<(Reaped, Option<String>)>, StoreError> 
 
 /// Record the outcomes in one step, so a crash leaves either the previous list
 /// or the new one and never a torn file.
-fn write_reaped(dir: &Path, reaped: &[(Reaped, Option<String>)]) -> Result<(), StoreError> {
+fn write_reaped(
+    dir: &Path,
+    reaped: &[(Reaped, Option<String>)],
+    sync: SyncMode,
+) -> Result<(), StoreError> {
     let path = dir.join(REAPED_FILE);
-    let temp = dir.join(format!("{REAPED_FILE}.tmp"));
     let stored: Vec<StoredOutcome> = reaped
         .iter()
         .map(|(verdict, record)| StoredOutcome {
@@ -1971,8 +2059,7 @@ fn write_reaped(dir: &Path, reaped: &[(Reaped, Option<String>)]) -> Result<(), S
         path: path.clone(),
         reason: error.to_string(),
     })?;
-    write_private(&temp, &bytes).map_err(|error| StoreError::io(&temp, error))?;
-    fs::rename(&temp, &path).map_err(|error| StoreError::io(&path, error))
+    durable::atomic_write(&path, &bytes, sync).map_err(|error| StoreError::io(&path, error))
 }
 
 /// Forget the outcomes once the log records them.
@@ -2203,7 +2290,7 @@ fn spill_file<'a>(path: &'a str, session: &SessionId) -> Option<&'a str> {
 
 /// Copy a session-owned file into another session, owner-only and never over an
 /// existing file, without following a symlink at either end.
-fn copy_private(from: &Path, to: &Path) -> Result<(), StoreError> {
+fn copy_private(from: &Path, to: &Path, sync: SyncMode) -> Result<(), StoreError> {
     let mut read = OpenOptions::new();
     read.read(true);
     let mut source = open_private(from, &mut read).map_err(|error| StoreError::io(from, error))?;
@@ -2211,15 +2298,13 @@ fn copy_private(from: &Path, to: &Path) -> Result<(), StoreError> {
     write.write(true).create_new(true);
     let mut target = open_private(to, &mut write).map_err(|error| StoreError::io(to, error))?;
     io::copy(&mut source, &mut target).map_err(|error| StoreError::io(to, error))?;
-    target.sync_all().map_err(|error| StoreError::io(to, error))
+    durable::sync_all(&target, sync).map_err(|error| StoreError::io(to, error))
 }
 
 /// Make a directory's entries durable: a file that was synced is only reachable
 /// after a crash once the name it is under is on disk as well.
-fn sync_dir(path: &Path) -> Result<(), StoreError> {
-    File::open(path)
-        .and_then(|dir| dir.sync_all())
-        .map_err(|error| StoreError::io(path, error))
+fn sync_dir(path: &Path, sync: SyncMode) -> Result<(), StoreError> {
+    durable::sync_dir(path, sync).map_err(|error| StoreError::io(path, error))
 }
 
 /// Put a fork's index and log in its directory, the log last.
@@ -2228,18 +2313,22 @@ fn sync_dir(path: &Path) -> Result<(), StoreError> {
 /// directory with none, so every step that can fail comes before it: a failed
 /// index write leaves nothing a listing shows and nothing a retry would make a
 /// second fork of. The directory is synced after the log is renamed into place.
-fn publish_fork(dir: &Path, meta: &SessionMeta, events: &[Event]) -> Result<(), StoreError> {
-    write_meta(dir, meta)?;
-    write_log(dir, events)?;
-    sync_dir(dir)
+fn publish_fork(
+    dir: &Path,
+    meta: &SessionMeta,
+    events: &[Event],
+    sync: SyncMode,
+) -> Result<(), StoreError> {
+    write_meta(dir, meta, sync)?;
+    write_log(dir, events, sync)?;
+    sync_dir(dir, sync)
 }
 
 /// Write a whole log at once: synced to a file beside it, then renamed into
 /// place, so a crash leaves either no log or all of it. A log cut short would be
 /// read as a torn tail and silently repaired into a shorter fork.
-fn write_log(dir: &Path, events: &[Event]) -> Result<(), StoreError> {
+fn write_log(dir: &Path, events: &[Event], sync: SyncMode) -> Result<(), StoreError> {
     let path = dir.join(EVENTS_FILE);
-    let temp = dir.join(format!("{EVENTS_FILE}.tmp"));
     let mut bytes = Vec::new();
     for event in events {
         serde_json::to_writer(&mut bytes, event).map_err(|error| StoreError::Corrupt {
@@ -2248,14 +2337,7 @@ fn write_log(dir: &Path, events: &[Event]) -> Result<(), StoreError> {
         })?;
         bytes.push(b'\n');
     }
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    let mut file =
-        open_private(&temp, &mut options).map_err(|error| StoreError::io(&temp, error))?;
-    file.write_all(&bytes)
-        .and_then(|()| file.sync_data())
-        .map_err(|error| StoreError::io(&temp, error))?;
-    fs::rename(&temp, &path).map_err(|error| StoreError::io(&path, error))
+    durable::atomic_write(&path, &bytes, sync).map_err(|error| StoreError::io(&path, error))
 }
 
 /// Replace a file's contents with `bytes`, owner-only when it is new.
@@ -2968,6 +3050,7 @@ mod tests {
                 tail_len: torn.len() as u64,
                 total: torn.len() as u64,
             },
+            SyncMode::Data,
         )
         .expect("record the tail");
 
@@ -3042,6 +3125,7 @@ mod tests {
                 tail_len: 26,
                 total: 26,
             },
+            SyncMode::Data,
         )
         .expect("stale record");
 
@@ -3707,7 +3791,7 @@ mod tests {
         stale.provider = "wrong-provider".to_owned();
         stale.title = Some("wrong title".to_owned());
         stale.status = SessionStatus::Active;
-        write_meta(&dir, &stale).expect("write stale index");
+        write_meta(&dir, &stale, SyncMode::Data).expect("write stale index");
 
         let reopened = store.open(&id).expect("open");
         let meta = reopened.meta();
@@ -4177,6 +4261,64 @@ mod tests {
             ))
             .expect("write");
         assert_eq!(open.meta().status, SessionStatus::Interrupted);
+    }
+
+    #[derive(Default)]
+    struct RecordingSink(Mutex<Vec<Event>>);
+
+    impl RecordingSink {
+        fn events(&self) -> Vec<Event> {
+            self.0.lock().expect("no test poisons the lock").clone()
+        }
+    }
+
+    impl EventSink for RecordingSink {
+        fn write(&self, event: Event) -> io::Result<()> {
+            self.0.lock().expect("no test poisons the lock").push(event);
+            Ok(())
+        }
+    }
+
+    /// A turn is not handed to the frontend until the log and index are synced:
+    /// a boundary that cannot sync fails the write and stops at the record.
+    #[test]
+    fn a_boundary_that_cannot_sync_is_not_broadcast() {
+        let sink = Arc::new(RecordingSink::default());
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let events = open.sink(sink.clone());
+        events
+            .write(Event::committed(
+                1,
+                "2026-12-09T10:00:00.000Z",
+                EventPayload::UserMessage {
+                    msg_id: MsgId::from("msg_1"),
+                    content: Vec::new(),
+                    steered: false,
+                },
+            ))
+            .expect("write before the boundary");
+
+        let meta = open.dir().join(META_FILE);
+        fs::remove_file(&meta).expect("remove the cache");
+        fs::create_dir(&meta).expect("a directory where the index goes");
+        let error = events
+            .write(Event::committed(
+                2,
+                "2026-12-09T10:00:01.000Z",
+                EventPayload::TurnFinished {
+                    turn_id: servo_agent_sdk::TurnId::from("turn_1"),
+                    reason: TurnReason::Completed,
+                    stopped_by: None,
+                },
+            ))
+            .expect_err("a failed boundary sync is an error");
+        assert_eq!(error.kind(), io::ErrorKind::Other);
+        assert_eq!(
+            sink.events().len(),
+            1,
+            "the turn is not announced before its boundary is durable"
+        );
     }
 
     /// Every way the store can refuse a caller says what went wrong in one line,
@@ -5041,11 +5183,16 @@ mod tests {
     #[test]
     fn a_fork_whose_index_cannot_be_written_has_no_log() {
         let dir = tempfile::tempdir().expect("a directory");
-        fs::create_dir(dir.path().join(format!("{META_FILE}.tmp"))).expect("a blocker");
+        fs::create_dir(dir.path().join(META_FILE)).expect("a blocker");
         let id = SessionId::from("fork");
         let events = vec![created(&id, "/work")];
 
-        let failed = publish_fork(dir.path(), &rebuild_meta(&id, &events), &events);
+        let failed = publish_fork(
+            dir.path(),
+            &rebuild_meta(&id, &events),
+            &events,
+            SyncMode::Data,
+        );
 
         assert!(failed.is_err());
         assert!(
@@ -5060,7 +5207,13 @@ mod tests {
         let id = SessionId::from("fork");
         let events = vec![created(&id, "/work"), user(2, "hello")];
 
-        publish_fork(dir.path(), &rebuild_meta(&id, &events), &events).expect("published");
+        publish_fork(
+            dir.path(),
+            &rebuild_meta(&id, &events),
+            &events,
+            SyncMode::Data,
+        )
+        .expect("published");
 
         assert!(dir.path().join(META_FILE).is_file());
         assert_eq!(

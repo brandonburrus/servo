@@ -8,9 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, OpenOptions};
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
@@ -33,8 +31,6 @@ const MAX_PROJECT_DIRS: usize = 100_000;
 /// store from carrying unbounded labels.
 const MAX_APPROVAL_FIELD_LEN: usize = 200;
 const MAX_PLUGIN_ID_LEN: usize = 64;
-
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// A trust store failure with a user-facing problem and hint.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -533,7 +529,6 @@ impl TrustStore {
     }
 
     fn write_state(&self, state: &StoreState) -> Result<(), TrustError> {
-        let parent = self.path.parent().unwrap_or_else(|| Path::new("."));
         let mut serialized = Vec::new();
         for (root, digest) in &state.grants {
             let root = root.to_str().ok_or_else(|| {
@@ -579,23 +574,11 @@ impl TrustStore {
         })?;
         text.push('\n');
 
-        let temp_path = parent.join(format!(
-            ".{TRUST_FILE}.{}.{}.tmp",
-            std::process::id(),
-            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        let write_result = (|| -> std::io::Result<()> {
-            let mut file = open_new_private(&temp_path)?;
-            file.write_all(text.as_bytes())?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&temp_path, &self.path)?;
-            let directory = fs::File::open(parent)?;
-            directory.sync_all()?;
-            Ok(())
-        })();
-        if let Err(error) = write_result {
-            let _ = fs::remove_file(&temp_path);
+        if let Err(error) = crate::durable::atomic_write(
+            &self.path,
+            text.as_bytes(),
+            crate::durable::SyncMode::Data,
+        ) {
             return Err(TrustError::new(
                 format!(
                     "could not write the trust store `{}`: {error}",
@@ -837,14 +820,6 @@ fn open_private(path: &Path, options: &mut OpenOptions) -> std::io::Result<fs::F
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     }
     Ok(file)
-}
-
-fn open_new_private(path: &Path) -> std::io::Result<fs::File> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    options.mode(0o600);
-    options.open(path)
 }
 
 /// Resolved trust for one project root, and the guard future project-scoped

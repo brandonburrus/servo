@@ -34,6 +34,12 @@ pub trait EventSink: Send + Sync {
     /// one: a sink that promised durability has failed. The emitter latches the
     /// first such error, which is what stops the turn.
     fn write(&self, event: Event) -> io::Result<()>;
+
+    /// Flush anything the sink still holds. Called when a session ends, before
+    /// the sink is released.
+    fn sync(&self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// A sink that throws events away, for a caller that only wants the result.
@@ -494,11 +500,17 @@ impl Emitter {
     /// process. A commit after this latches the same `the session has ended` a
     /// write through a released [`Fanout`] does, so a late writer still hears it.
     pub fn release(&self) {
-        self.inner
+        let sink = self
+            .inner
             .sink
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
+        if let Some(sink) = sink
+            && let Err(error) = sink.sync()
+        {
+            self.latch(SinkError::from(error));
+        }
     }
 
     /// The sink's first failure, if it has had one.
@@ -743,10 +755,12 @@ impl Fanout {
     /// when the last handle drops, because a frontend's `Arc` on this fanout is
     /// not the record's owner and must not hold the log's lock.
     pub fn release(&self) {
-        self.inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(sink) = inner.as_ref() {
+            let _ = sink.sync();
+        }
+        inner.take();
+        drop(inner);
         // The frontend goes with the log: a handle or a subscription a surface
         // still holds must not keep its writer, and whatever that writer flushes
         // on the way out, alive past the session that drew through it.
@@ -820,6 +834,14 @@ impl Fanout {
 }
 
 impl EventSink for Fanout {
+    fn sync(&self) -> io::Result<()> {
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        inner
+            .as_ref()
+            .ok_or_else(|| io::Error::other("the session has ended"))?
+            .sync()
+    }
+
     fn write(&self, event: Event) -> io::Result<()> {
         // Held for the whole write, the history update, the broadcast and the hand
         // to the frontend, and it is the lock `release` takes: a close waits for
@@ -1605,6 +1627,40 @@ mod tests {
         assert!(
             failure.to_string().contains("the session has ended"),
             "{failure}"
+        );
+    }
+
+    struct SyncFails(Mutex<usize>);
+
+    impl EventSink for SyncFails {
+        fn write(&self, _event: Event) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn sync(&self) -> io::Result<()> {
+            *self.0.lock().expect("no test poisons the lock") += 1;
+            Err(io::Error::new(io::ErrorKind::Other, "flush failed"))
+        }
+    }
+
+    /// Ending a session flushes the sink, and a failed flush is recorded rather
+    /// than dropped with the sink.
+    #[test]
+    fn a_release_latches_a_failed_sync() {
+        let sink = Arc::new(SyncFails(Mutex::new(0)));
+        let emitter = Emitter::new(sink.clone());
+        emitter.commit(payload());
+
+        emitter.release();
+
+        assert_eq!(*sink.0.lock().expect("no test poisons the lock"), 1);
+        let failure = emitter.failure().expect("the failed flush is latched");
+        assert!(failure.to_string().contains("flush failed"), "{failure}");
+        emitter.commit(payload());
+        assert_eq!(
+            emitter.next_seq(),
+            2,
+            "nothing is written after the flush failed"
         );
     }
 

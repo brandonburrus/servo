@@ -1285,11 +1285,17 @@ impl Spill {
             red.changed |= red.stream.changed();
             if let Some(file) = red.file.as_mut() {
                 file.flush().await?;
+                file.sync_all().await?;
             }
         }
         if let Some(file) = self.file.as_mut() {
             file.flush().await?;
+            file.sync_all().await?;
         }
+        let dir = self
+            .path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."));
         if let Some(red) = self.redacted.as_mut() {
             if red.changed {
                 red.file = None;
@@ -1300,6 +1306,7 @@ impl Spill {
                     return Err(error);
                 }
                 let _ = tokio::fs::remove_file(&red.path).await;
+                crate::durable::sync_dir(dir, crate::durable::SyncMode::Data)?;
                 return Ok((self.path.clone(), red.capped));
             }
             red.file = None;
@@ -1307,6 +1314,7 @@ impl Spill {
             self.redacted = None;
         }
         self.file = None;
+        crate::durable::sync_dir(dir, crate::durable::SyncMode::Data)?;
         Ok((self.path.clone(), self.raw_capped))
     }
 }
