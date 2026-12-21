@@ -7,6 +7,7 @@ use servo_agent_core::{SandboxSetup, Sources, load_sandbox_config};
 use servo_agent_sdk::SandboxPosture;
 
 use crate::args::Fail;
+use crate::out::Out;
 use crate::plugins;
 
 const SCHEMA_VERSION: u32 = 1;
@@ -59,19 +60,17 @@ pub(crate) fn status(json_output: bool) -> Result<u8, Fail> {
     };
     let report = describe(&mode, &setup, &set, &paths);
     drop(set);
+    let mut out = Out::stdout();
     if json_output {
         let value = report.json();
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&value).map_err(|error| {
-                Fail::new(
-                    format!("the sandbox report could not be serialized: {error}"),
-                    "this is a bug in servo",
-                )
-            })?
-        );
+        out.line(serde_json::to_string_pretty(&value).map_err(|error| {
+            Fail::new(
+                format!("the sandbox report could not be serialized: {error}"),
+                "this is a bug in servo",
+            )
+        })?)?;
     } else {
-        print!("{}", report.human());
+        out.text(report.human())?;
     }
     Ok(0)
 }

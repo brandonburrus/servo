@@ -17,16 +17,18 @@ use servo_agent_sdk::{ConfigApply, ConfigChange, ConfigEntry, PluginToggle};
 
 use crate::app;
 use crate::args::{ConfigArgs, Fail};
+use crate::out::Out;
 use crate::plugins;
 
 /// Run one `servo config` command and return the exit code.
 pub(crate) fn run(args: ConfigArgs) -> Result<u8, Fail> {
     let sources = Sources::from_process()?;
     let toggle = |id: &str, enabled: bool| plugins::toggle(id, enabled);
+    let mut out = Out::stdout();
     match args {
         ConfigArgs::Get { key } => Ok(match get(&sources, &key)? {
             Some(value) => {
-                println!("{}", plain(&value));
+                out.line(plain(&value))?;
                 0
             }
             // Nothing on stdout, as `servo secret get` does for a missing name:
@@ -37,32 +39,31 @@ pub(crate) fn run(args: ConfigArgs) -> Result<u8, Fail> {
             let entries = entries(&sources)?;
             if json {
                 for entry in &entries {
-                    println!(
-                        "{}",
-                        serde_json::json!({ "key": entry.key, "value": entry.value })
-                    );
+                    out.line(
+                        serde_json::json!({ "key": entry.key, "value": entry.value }).to_string(),
+                    )?;
+                    if out.is_closed() {
+                        break;
+                    }
                 }
             } else if entries.is_empty() {
-                println!(
-                    "{}",
-                    crate::style::stdout(format_args!(
-                        "`{}` sets nothing",
-                        user_path(&sources)?.display()
-                    ))
-                );
+                out.line(crate::style::stdout(format_args!(
+                    "`{}` sets nothing",
+                    user_path(&sources)?.display()
+                )))?;
             } else {
-                print!("{}", table(&entries));
+                out.text(table(&entries))?;
             }
             Ok(0)
         }
         ConfigArgs::Set { key, value } => {
             let change = set(&sources, &key, &value, toggle)?;
-            print!("{}", crate::style::stdout(report(&change, true)));
+            out.text(crate::style::stdout(report(&change, true)))?;
             Ok(0)
         }
         ConfigArgs::Unset { key } => {
             let change = unset(&sources, &key, toggle)?;
-            print!("{}", crate::style::stdout(report(&change, false)));
+            out.text(crate::style::stdout(report(&change, false)))?;
             Ok(0)
         }
         ConfigArgs::Edit => {
@@ -72,7 +73,7 @@ pub(crate) fn run(args: ConfigArgs) -> Result<u8, Fail> {
                     "set one, such as `EDITOR=vi`, or use `servo config set`",
                 )
             })?;
-            print!("{}", crate::style::stdout(edit(&sources, &editor)?));
+            out.text(crate::style::stdout(edit(&sources, &editor)?))?;
             Ok(0)
         }
     }

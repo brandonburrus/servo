@@ -16,6 +16,7 @@ use servo_agent_sdk::PriceTable;
 
 use crate::app::{fail_from, fail_plugin, sources_at};
 use crate::args::{Access, Fail, UsageArgs};
+use crate::out::Out;
 use crate::{plugins, sessions, table};
 
 /// The variable the host sets in every command a session runs.
@@ -251,7 +252,8 @@ pub(crate) fn run(args: UsageArgs) -> Result<u8, Fail> {
             crate::style::stderr(format_args!("warning: {warning}"))
         );
     }
-    print!("{}", said.stdout);
+    let mut out = Out::stdout();
+    out.text(said.stdout)?;
     Ok(0)
 }
 

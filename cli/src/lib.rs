@@ -14,6 +14,7 @@ mod inspect;
 mod logging;
 mod manager;
 mod mcp;
+mod out;
 mod plugins;
 mod run;
 mod sandbox;
@@ -89,14 +90,8 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
     }
     servo_agent_core::set_config_overrides(overrides);
     match command {
-        Command::Help(topic) => {
-            print!("{}", style::stdout(args::help(topic, access)));
-            ExitCode::SUCCESS
-        }
-        Command::Version => {
-            println!("{}", version::line());
-            ExitCode::SUCCESS
-        }
+        Command::Help(topic) => printed(|out| out.text(style::stdout(args::help(topic, access)))),
+        Command::Version => printed(|out| out.line(version::line())),
         Command::Run(run_args) => match runtime() {
             Ok(runtime) => match runtime.block_on(run::run(run_args, access)) {
                 Ok(code) => ExitCode::from(code),
@@ -239,10 +234,7 @@ fn inspect_prompt(json: bool) -> ExitCode {
     // reports the prompt, which none of them are part of.
     if json {
         match serde_json::to_string_pretty(&inspect::report(&prompt, &tools, &commands)) {
-            Ok(text) => {
-                println!("{text}");
-                ExitCode::SUCCESS
-            }
+            Ok(text) => printed(|out| out.line(text)),
             Err(error) => missing(
                 &format!("the report could not be serialized: {error}"),
                 "this is a bug in servo",
@@ -251,8 +243,17 @@ fn inspect_prompt(json: bool) -> ExitCode {
     } else {
         // The report already ends with the budget warning, so saying it here too
         // would print it twice on a terminal.
-        print!("{}", inspect::human(&prompt, &tools));
-        ExitCode::SUCCESS
+        printed(|out| out.text(inspect::human(&prompt, &tools)))
+    }
+}
+
+/// Run one write to stdout, printing a real write failure as the usual error
+/// and treating a closed pipe as the quiet end of output.
+fn printed(write: impl FnOnce(&mut out::Out) -> Result<(), Fail>) -> ExitCode {
+    let mut stream = out::Out::stdout();
+    match write(&mut stream) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(fail) => usage(fail),
     }
 }
 

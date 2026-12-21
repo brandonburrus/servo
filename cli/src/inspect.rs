@@ -14,6 +14,7 @@ use servo_agent_core::{
 use servo_agent_sdk::{SessionId, ToolDefinition};
 
 use crate::args::Fail;
+use crate::out::Out;
 use crate::sessions;
 use crate::table::{printable, printable_lines};
 
@@ -120,7 +121,8 @@ pub(crate) fn request(session: &str, seq: u64) -> Result<u8, Fail> {
     let (store, _cwd) = sessions::store()?;
     let id = store.resolve(session).map_err(sessions::fail)?;
     let replayed = replay_of(&store, &id, seq)?;
-    print!("{}", human_request(&replayed));
+    let mut out = Out::stdout();
+    out.text(human_request(&replayed))?;
     Ok(0)
 }
 
@@ -213,10 +215,11 @@ pub(crate) fn response(session: &str, seq: u64, json: bool) -> Result<u8, Fail> 
     let (store, _cwd) = sessions::store()?;
     let id = store.resolve(session).map_err(sessions::fail)?;
     let reply = read_response(&store, &id, seq).map_err(response_fail)?;
+    let mut out = Out::stdout();
     if json {
         let report = response_report(id.as_str(), &reply);
         match serde_json::to_string_pretty(&report) {
-            Ok(text) => println!("{text}"),
+            Ok(text) => out.line(text)?,
             Err(error) => {
                 return Err(Fail::new(
                     format!("the response report could not be serialized: {error}"),
@@ -225,7 +228,7 @@ pub(crate) fn response(session: &str, seq: u64, json: bool) -> Result<u8, Fail> 
             }
         }
     } else {
-        print!("{}", human_response(&reply));
+        out.text(human_response(&reply))?;
     }
     Ok(0)
 }

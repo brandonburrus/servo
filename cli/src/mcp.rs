@@ -22,19 +22,28 @@ use servo_agent_sdk::{ConfigScope, SecretsHandle};
 
 use crate::app;
 use crate::args::{Fail, McpArgs};
+use crate::out::{self, Out};
 use crate::{plugins, style, table};
 
 /// Run one `servo mcp` form.
 pub(crate) fn run(args: McpArgs) -> Result<u8, Fail> {
     let sources = Sources::from_process().map_err(app::fail_from)?;
     let loaded = load(&sources)?;
-    run_loaded(
-        args,
-        &loaded,
-        &mut io::stdout(),
-        &mut io::stderr(),
-        &|text| println!("{}", style::stdout(text)),
-    )
+    let mut stdout = Out::stdout();
+    let mut stderr = io::stderr();
+    let announced = std::sync::Mutex::new(None);
+    let announce = |text: &str| {
+        if let Err(fail) = out::line(style::stdout(text))
+            && let Ok(mut slot) = announced.lock()
+        {
+            *slot = Some(fail);
+        }
+    };
+    let code = run_loaded(args, &loaded, &mut stdout, &mut stderr, &announce)?;
+    if let Ok(Some(fail)) = announced.into_inner() {
+        return Err(fail);
+    }
+    Ok(code)
 }
 
 /// The config an invocation works from.

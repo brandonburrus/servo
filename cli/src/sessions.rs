@@ -13,6 +13,7 @@ use servo_agent_plugin_worktree::git;
 use servo_agent_sdk::{SessionMeta, SessionStatus, TurnReason};
 
 use crate::args::Fail;
+use crate::out::Out;
 
 /// Where sessions live, and the directory this process was started in.
 ///
@@ -161,10 +162,16 @@ pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
         );
     }
     let rows = rows(&listed.entries);
+    let mut out = Out::stdout();
     if json {
         for row in &rows {
             match serde_json::to_string(row) {
-                Ok(line) => println!("{line}"),
+                Ok(line) => {
+                    out.line(line)?;
+                    if out.is_closed() {
+                        break;
+                    }
+                }
                 Err(error) => {
                     return Err(Fail::new(
                         format!("a session could not be serialized: {error}"),
@@ -174,7 +181,7 @@ pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
             }
         }
     } else {
-        print!("{}", table(&rows, all));
+        out.text(table(&rows, all))?;
     }
     Ok(0)
 }
@@ -214,22 +221,17 @@ pub(crate) fn fork(id: &str, at: Option<u32>) -> Result<u8, Fail> {
     let (store, _) = store()?;
     let source = store.resolve(id).map_err(fail)?;
     let forked = store.fork(&source, at).map_err(fail)?;
-    println!(
-        "{}",
-        crate::style::stdout(format_args!(
-            "Forked `{source}` at turn {}{} into `{}`.",
-            forked.from.turn,
-            ended(forked.reason),
-            forked.id
-        ))
-    );
-    println!(
-        "{}",
-        crate::style::stdout(format_args!(
-            "Resume with: `servo session resume {}`",
-            forked.id
-        ))
-    );
+    let mut out = Out::stdout();
+    out.line(crate::style::stdout(format_args!(
+        "Forked `{source}` at turn {}{} into `{}`.",
+        forked.from.turn,
+        ended(forked.reason),
+        forked.id
+    )))?;
+    out.line(crate::style::stdout(format_args!(
+        "Resume with: `servo session resume {}`",
+        forked.id
+    )))?;
     Ok(0)
 }
 
@@ -241,10 +243,10 @@ pub(crate) fn rename(id: &str, name: &str) -> Result<u8, Fail> {
     let (store, _) = store()?;
     let session = store.resolve(id).map_err(fail)?;
     let title = store.rename(&session, name).map_err(fail)?;
-    println!(
-        "{}",
-        crate::style::stdout(format_args!("Renamed `{session}` to `{title}`."))
-    );
+    let mut out = Out::stdout();
+    out.line(crate::style::stdout(format_args!(
+        "Renamed `{session}` to `{title}`."
+    )))?;
     Ok(0)
 }
 

@@ -21,6 +21,7 @@ use servo_agent_sdk::{
 };
 
 use crate::args::Fail;
+use crate::out::Out;
 #[cfg(test)]
 use servo_agent_core::PluginSettings;
 
@@ -294,12 +295,16 @@ pub(crate) fn ls(json: bool) -> Result<u8, Fail> {
         servo_agent_core::ProjectConfigPolicy::RequireTrust,
     )?;
     let rows = rows(&set);
+    let mut out = Out::stdout();
     if json {
         for row in &rows {
-            println!("{}", row.json());
+            out.line(row.json())?;
+            if out.is_closed() {
+                break;
+            }
         }
     } else {
-        print!("{}", render_table(&rows));
+        out.text(render_table(&rows))?;
     }
     Ok(0)
 }
@@ -307,10 +312,11 @@ pub(crate) fn ls(json: bool) -> Result<u8, Fail> {
 /// `servo plugin enable|disable <name>`.
 pub(crate) fn set(name: &str, enabled: bool, json: bool) -> Result<u8, Fail> {
     let toggle = toggle(name, enabled)?;
+    let mut out = Out::stdout();
     if json {
-        println!("{}", toggle_json(&toggle));
+        out.line(toggle_json(&toggle))?;
     } else {
-        print!("{}", render_toggle(&toggle, enabled));
+        out.text(render_toggle(&toggle, enabled))?;
     }
     Ok(0)
 }
