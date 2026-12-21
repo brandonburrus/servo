@@ -141,16 +141,6 @@ impl Client {
     ///
     /// Returns the exit code the command earned, or why it never produced one.
     pub(crate) fn call(&self, name: &str, argv: &[String]) -> Result<i32, ShimError> {
-        let mut socket = UnixStream::connect(&self.socket).map_err(|error| {
-            ShimError::new(
-                format!(
-                    "session not reachable (SERVO_SOCKET={}, {error})",
-                    self.socket.display()
-                ),
-                UNREACHABLE,
-            )
-        })?;
-        let stdin = read_stdin()?;
         let mut params = InvokeParams::new(&self.token, name);
         params.argv = argv.to_vec();
         // The session runs the command in the shim's directory rather than its
@@ -175,28 +165,25 @@ impl Client {
                 )
             })?;
         params.env = session_env();
-        params.stdin_b64 = stdin.map(|bytes| BASE64.encode(bytes));
 
-        let request = Request {
-            jsonrpc: VERSION.to_owned(),
-            id: 1,
-            method: METHOD_INVOKE.to_owned(),
-            params,
-        };
-        let mut line = serde_json::to_string(&request).map_err(|error| {
-            ShimError::new(format!("the request could not be built: {error}"), 1)
-        })?;
-        line.push('\n');
-        if line.len() > REQUEST_LIMIT {
-            // A request the session will not read is not a refusal it can answer,
-            // so the arguments are refused here, where there is someone to tell.
-            return Err(ShimError::new(
+        // Arguments that are too large without stdin are refused before the
+        // session is contacted, so a broken socket does not hide the refusal.
+        build_request_line(&params)?;
+
+        let mut socket = UnixStream::connect(&self.socket).map_err(|error| {
+            ShimError::new(
                 format!(
-                    "the arguments are over the {REQUEST_LIMIT} byte limit this protocol carries"
+                    "session not reachable (SERVO_SOCKET={}, {error})",
+                    self.socket.display()
                 ),
-                2,
-            ));
-        }
+                UNREACHABLE,
+            )
+        })?;
+        // Read stdin only once the session is reachable, so a dead session fails
+        // immediately instead of waiting on a pipe that may never close.
+        let stdin = read_stdin()?;
+        params.stdin_b64 = stdin.map(|bytes| BASE64.encode(bytes));
+        let line = build_request_line(&params)?;
 
         socket
             .write_all(line.as_bytes())
@@ -334,6 +321,29 @@ fn from_env(
 /// A terminal is not read: the command would be handed nothing either way, and
 /// waiting for an end-of-file that a person has no reason to type would hang a
 /// command that asked for none.
+/// Serializes the invocation into the single newline-terminated request line,
+/// refusing one the session would not read.
+fn build_request_line(params: &InvokeParams) -> Result<String, ShimError> {
+    let request = Request {
+        jsonrpc: VERSION.to_owned(),
+        id: 1,
+        method: METHOD_INVOKE.to_owned(),
+        params: params.clone(),
+    };
+    let mut line = serde_json::to_string(&request)
+        .map_err(|error| ShimError::new(format!("the request could not be built: {error}"), 1))?;
+    line.push('\n');
+    if line.len() > REQUEST_LIMIT {
+        // A request the session will not read is not a refusal it can answer,
+        // so the arguments are refused here, where there is someone to tell.
+        return Err(ShimError::new(
+            format!("the arguments are over the {REQUEST_LIMIT} byte limit this protocol carries"),
+            2,
+        ));
+    }
+    Ok(line)
+}
+
 fn read_stdin() -> Result<Option<Vec<u8>>, ShimError> {
     let stdin = io::stdin();
     if stdin.is_terminal() {
