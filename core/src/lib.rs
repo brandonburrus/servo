@@ -40,6 +40,7 @@ mod session;
 mod shell;
 mod steer;
 mod store;
+mod supervisor;
 mod telemetry;
 mod title;
 mod titler;

@@ -91,7 +91,8 @@ and invalid allowlists are rejected naming both plugins. On invocation the host
 runs the executable directly through the session's selected executor — no shell,
 exact `SERVO_*` + allowlist environment, caller cwd, stdin, merged streamed
 stdout/stderr, exit status or signal, process-group guard, and cancellation
-cleanup. `--help` and `-h` are still answered by the host from the spec. A
+cleanup. On cancellation the host sends SIGINT to the process group, gives it up
+to 2 seconds to exit, then sends SIGKILL. `--help` and `-h` are still answered by the host from the spec. A
 missing or non-executable executable reports a clear command error naming the
 command and path.
 

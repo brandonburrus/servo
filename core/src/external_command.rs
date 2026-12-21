@@ -7,18 +7,17 @@
 //! executor returns, streamed out as it arrives.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Command, CommandIo, CommandSpec, Error, ExecChild, Executor, Invocation, Result, Signal,
-    SpawnSpec, Stdin,
+    Command, CommandIo, CommandSpec, Error, Executor, Invocation, Result, SpawnSpec, Stdin,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use crate::shell::DRAIN;
+use crate::shell::{DEFAULT_GRACE, DRAIN};
+use crate::supervisor::{GuardFailure, GuardFailureKind, Supervisor};
 
 const CHUNK: usize = 8 * 1024;
 
@@ -42,7 +41,6 @@ pub struct ExternalCommand {
     program: PathBuf,
     executor: Arc<dyn Executor>,
     guard_dir: Option<PathBuf>,
-    calls: AtomicU64,
 }
 
 impl std::fmt::Debug for ExternalCommand {
@@ -74,7 +72,6 @@ impl ExternalCommand {
             program: program.into(),
             executor,
             guard_dir,
-            calls: AtomicU64::new(0),
         }
     }
 
@@ -119,29 +116,25 @@ impl ExternalCommand {
         ))
     }
 
-    /// Reserve the record path for this invocation, exclusively.
-    fn reserve_guard(&self, dir: &Path) -> Result<PathBuf> {
-        loop {
-            let ordinal = self.calls.fetch_add(1, Ordering::Relaxed);
-            let path = dir.join(format!("{}-{ordinal}.guard", std::process::id()));
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt as _;
-                options.mode(0o600);
-            }
-            match options.open(&path) {
-                Ok(_) => return Ok(path),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(error) => {
-                    return Err(Error::Process(format!(
-                        "command `{}` could not be recorded at `{}`: {error}",
-                        self.spec.name,
-                        path.display()
-                    )));
-                }
-            }
+    fn wait_error(&self, error: Error) -> Error {
+        Error::Process(format!(
+            "command `{}` could not be waited for: {error}",
+            self.spec.name
+        ))
+    }
+
+    fn guard_failure(&self, failure: GuardFailure) -> Error {
+        match failure.kind {
+            GuardFailureKind::Reserve(error) => Error::Process(format!(
+                "command `{}` could not be recorded at `{}`: {error}",
+                self.spec.name,
+                failure.path.display()
+            )),
+            GuardFailureKind::Record(error) => Error::Process(format!(
+                "command `{}` could not be recorded for `{}`: {error}",
+                self.spec.name,
+                self.program.display()
+            )),
         }
     }
 }
@@ -172,7 +165,7 @@ impl Command for ExternalCommand {
             Stdin::Null
         };
         self.executor.prepare().await;
-        let mut child = self
+        let child = self
             .executor
             .spawn(SpawnSpec {
                 program,
@@ -196,53 +189,19 @@ impl Command for ExternalCommand {
         // Record the process group before anything is read or written, matching
         // the shell manager's invariant: a killed servo has to be able to find
         // this group from the moment the spawn returns.
-        let guard = match self.guard_dir.as_deref() {
-            Some(dir) => {
-                let path = match self.reserve_guard(dir) {
-                    Ok(path) => path,
-                    Err(error) => {
-                        let _ = child.signal_group(Signal::Kill);
-                        let _ = child.wait().await;
-                        return Err(error);
-                    }
-                };
-                if let Err(error) = child.guard(&path) {
-                    let _ = std::fs::remove_file(&path);
-                    let _ = child.signal_group(Signal::Kill);
-                    let _ = child.wait().await;
-                    return Err(Error::Process(format!(
-                        "command `{}` could not be recorded for `{}`: {error}",
-                        self.spec.name,
-                        self.program.display()
-                    )));
-                }
-                Some(path)
-            }
-            None => None,
-        };
-        let mut child = ChildGuard {
-            child: Some(child),
-            guard,
-        };
+        let mut child = Supervisor::start(child, self.guard_dir.as_deref())
+            .await
+            .map_err(|failure| self.guard_failure(failure))?;
 
-        let mut output = child
-            .child
-            .as_mut()
-            .expect("the child is held until the call ends")
-            .output();
+        let mut output = child.output();
         let mut stdin_task = None;
         if let Some(bytes) = invocation.stdin {
-            let mut writer = child
-                .child
-                .as_mut()
-                .expect("the child is held until the call ends")
-                .stdin()
-                .ok_or_else(|| {
-                    Error::Process(format!(
-                        "command `{}` could not be given stdin",
-                        self.spec.name
-                    ))
-                })?;
+            let mut writer = child.stdin().ok_or_else(|| {
+                Error::Process(format!(
+                    "command `{}` could not be given stdin",
+                    self.spec.name
+                ))
+            })?;
             stdin_task = Some(tokio::spawn(async move {
                 // A program that exits without reading its stdin closes the
                 // pipe under this write; that is its choice, not this task's
@@ -253,18 +212,37 @@ impl Command for ExternalCommand {
         }
 
         let stdout = io.stdout();
-        let running = child
-            .child
-            .as_mut()
-            .expect("the child is held until the call ends");
         let mut buf = [0u8; CHUNK];
         // The call is over when the program exits, not when the pipe closes: a
         // process it left in the background holds the pipe for as long as it runs.
         let mut open = true;
+        let mut cancelled = false;
         let status = loop {
             tokio::select! {
                 biased;
-                status = running.wait() => break status,
+                _ = invocation.cancel.cancelled() => {
+                    cancelled = true;
+                    let stopping = child.stop(DEFAULT_GRACE);
+                    tokio::pin!(stopping);
+                    let status = loop {
+                        tokio::select! {
+                            biased;
+                            status = stopping.as_mut() => break status,
+                            read = output.read(&mut buf), if open => {
+                                let read = read
+                                    .map_err(|error| self.output_error("read", &error))?;
+                                open = read > 0;
+                                stdout
+                                    .write_all(&buf[..read])
+                                    .await
+                                    .map_err(|error| self.output_error("written", &error))?;
+                            }
+                        }
+                    }
+                    .map_err(|error| self.wait_error(error))?;
+                    break status;
+                }
+                status = child.wait() => break status.map_err(|error| self.wait_error(error))?,
                 read = output.read(&mut buf), if open => {
                     let read = read.map_err(|error| self.output_error("read", &error))?;
                     open = read > 0;
@@ -274,13 +252,7 @@ impl Command for ExternalCommand {
                         .map_err(|error| self.output_error("written", &error))?;
                 }
             }
-        }
-        .map_err(|error| {
-            Error::Process(format!(
-                "command `{}` could not be waited for: {error}",
-                self.spec.name
-            ))
-        })?;
+        };
         // What the program wrote before exiting may still be in the pipe. It is
         // collected before it is written, so a slow reader cannot use up the
         // window and lose the tail.
@@ -308,46 +280,13 @@ impl Command for ExternalCommand {
             .map_err(|error| self.output_error("flushed", &error))?;
         if let Some(task) = stdin_task {
             task.abort();
+            let _ = task.await;
         }
         child.disarm();
-        Ok(status.code_or_signal())
-    }
-}
-
-/// Owns the child; dropping it stops the whole group and reaps it in the
-/// background. Cancellation drops the future running `invoke`, which lands here.
-struct ChildGuard {
-    child: Option<Box<dyn ExecChild>>,
-    guard: Option<PathBuf>,
-}
-
-impl ChildGuard {
-    /// The call finished normally: remove the guard record and stop owning the
-    /// already-reaped child.
-    fn disarm(&mut self) {
-        self.child = None;
-        if let Some(path) = self.guard.take() {
-            let _ = std::fs::remove_file(path);
+        if cancelled {
+            return Ok(1);
         }
-    }
-}
-
-impl Drop for ChildGuard {
-    fn drop(&mut self) {
-        let Some(mut child) = self.child.take() else {
-            return;
-        };
-        let _ = child.signal_group(Signal::Kill);
-        let guard = self.guard.take();
-        let Ok(handle) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        handle.spawn(async move {
-            let _ = child.wait().await;
-            if let Some(path) = guard {
-                let _ = tokio::fs::remove_file(path).await;
-            }
-        });
+        Ok(status.code_or_signal())
     }
 }
 
@@ -355,9 +294,12 @@ impl Drop for ChildGuard {
 mod tests {
     use std::io;
     use std::os::unix::fs::PermissionsExt as _;
+    use std::path::Path;
     use std::pin::Pin;
     use std::sync::Mutex;
     use std::task::{Context, Poll};
+
+    use servo_agent_sdk::{ExecChild, Signal};
 
     use super::*;
     use crate::exec::LocalExecutor;
@@ -780,6 +722,85 @@ mod tests {
             );
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
+    }
+
+    #[tokio::test]
+    async fn cancelling_an_external_command_token_stops_it_cooperatively() {
+        let dir = tempfile::tempdir().unwrap();
+        let guards = dir.path().join("guards");
+        std::fs::create_dir(&guards).unwrap();
+        let program = script(
+            dir.path(),
+            "trap 'printf bye; exit 0' INT; printf hi; while :; do sleep 0.05; done",
+        );
+        let command = ExternalCommand::new(
+            spec(&[]),
+            program,
+            Arc::new(LocalExecutor::new()),
+            Some(guards.clone()),
+        );
+        let out = Capture::default();
+        let io = CommandIo::new(out.clone(), Capture::default());
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let mut request = invocation(&[], &[], None);
+        request.cancel = cancel.clone();
+        let running = tokio::spawn(async move { command.invoke(request, io).await });
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::fs::read_dir(&guards).unwrap().count() != 1 || !out.text().contains("hi") {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the child never started writing"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        cancel.cancel();
+        let code = tokio::time::timeout(std::time::Duration::from_secs(5), running)
+            .await
+            .expect("cancellation is bounded")
+            .unwrap()
+            .expect("a cancelled command completes");
+        assert_eq!(code, 1);
+        assert_eq!(out.text(), "hibye");
+        assert_eq!(std::fs::read_dir(&guards).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn cancelling_an_external_command_that_ignores_sigint_kills_it_after_grace() {
+        let dir = tempfile::tempdir().unwrap();
+        let guards = dir.path().join("guards");
+        std::fs::create_dir(&guards).unwrap();
+        let program = script(dir.path(), "trap '' INT; printf hi; sleep 30");
+        let command = ExternalCommand::new(
+            spec(&[]),
+            program,
+            Arc::new(LocalExecutor::new()),
+            Some(guards.clone()),
+        );
+        let out = Capture::default();
+        let io = CommandIo::new(out.clone(), Capture::default());
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let mut request = invocation(&[], &[], None);
+        request.cancel = cancel.clone();
+        let running = tokio::spawn(async move { command.invoke(request, io).await });
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::fs::read_dir(&guards).unwrap().count() != 1 || !out.text().contains("hi") {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the child never started writing"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let cancelled_at = std::time::Instant::now();
+        cancel.cancel();
+        let code = tokio::time::timeout(std::time::Duration::from_secs(5), running)
+            .await
+            .expect("the kill is bounded")
+            .unwrap()
+            .expect("a cancelled command completes");
+        assert_eq!(code, 1);
+        assert!(cancelled_at.elapsed() >= crate::external_command::DEFAULT_GRACE);
+        assert_eq!(out.text(), "hi");
+        assert_eq!(std::fs::read_dir(&guards).unwrap().count(), 0);
     }
 
     #[tokio::test]
