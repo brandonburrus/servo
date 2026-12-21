@@ -413,6 +413,7 @@ async fn write_answer(text: &str) -> Option<String> {
 /// The write itself, which is the part that can block on a reader.
 fn write_answer_blocking(text: &str) -> std::io::Result<()> {
     use std::io::Write as _;
+    let text = servo_agent_sdk::display_safe(text);
     let mut out = std::io::stdout().lock();
     out.write_all(text.as_bytes())
         .and_then(|()| {

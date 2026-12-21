@@ -198,7 +198,7 @@ async fn explanation(stderr: Option<&mut tokio::process::ChildStderr>) -> String
         return String::new();
     };
     let line = String::from_utf8_lossy(&said[..count]);
-    let line = servo_agent_sdk::without_escapes(&line);
+    let line = servo_agent_sdk::display_safe(&line);
     line.lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
@@ -233,12 +233,7 @@ fn send(sequence: &str) -> std::io::Result<()> {
 /// and no link target), so a copy that kept them would paste something the
 /// person never saw. Line breaks and tabs stay, and so does every word.
 pub(crate) fn plain(text: &str) -> (String, usize) {
-    let kept: String = servo_agent_sdk::without_escapes(text)
-        .chars()
-        // Text that reads right to left in the middle of a line, or hides what
-        // follows it, is a control of the text that draws nothing of its own.
-        .filter(|ch| !matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
-        .collect();
+    let kept = servo_agent_sdk::display_safe(text).into_owned();
     let left_out = text.chars().count() - kept.chars().count();
     (kept, left_out)
 }

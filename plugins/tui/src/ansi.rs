@@ -127,6 +127,7 @@ impl Painter {
                     Some(_) | None => {}
                 },
                 '\r' | '\u{0}' => {}
+                '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {}
                 c if c.is_control() && c != '\t' => {}
                 c => out.push((c, self.shown())),
             }
@@ -430,6 +431,16 @@ mod tests {
         assert_eq!(green.fg, base().fg);
         assert_eq!(green.bg, base().bg);
         assert!(green.add_modifier.contains(Modifier::BOLD));
+    }
+
+    /// Direction overrides draw nothing of their own and must not reorder the
+    /// colour a program asked for around them.
+    #[test]
+    fn a_direction_override_is_not_a_character() {
+        let mut painter = Painter::new(base(), false);
+        let painted = painter.paint("\u{1b}[32mok\u{202e}\u{2066}\u{1b}[0m");
+        assert_eq!(text(&painted), "ok");
+        assert_eq!(painted[0].1.fg, Some(Color::Indexed(2)));
     }
 
     #[test]

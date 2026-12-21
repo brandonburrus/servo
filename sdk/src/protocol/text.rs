@@ -23,14 +23,31 @@ const ESC: char = '\u{1b}';
 /// line of text, and a tab stays because it is the one that lines text up.
 #[must_use]
 pub fn without_escapes(text: &str) -> Cow<'_, str> {
-    if !text.contains(ESC) && !text.contains(|c: char| is_control(c)) {
+    clean(text, false)
+}
+
+/// `text` as a terminal surface may safely draw it: [`without_escapes`], with
+/// bidirectional formatting characters removed too.
+///
+/// The direction overrides control the order the words are drawn in without
+/// changing the words themselves, so the screen can show one thing while the
+/// text is another. A surface draws the text it was given, in the direction it
+/// lays out, and never carries these through.
+#[must_use]
+pub fn display_safe(text: &str) -> Cow<'_, str> {
+    clean(text, true)
+}
+
+fn clean(text: &str, strip_bidi: bool) -> Cow<'_, str> {
+    let unsafe_char = |c: char| is_control(c) || (strip_bidi && is_bidi(c));
+    if !text.contains(ESC) && !text.contains(unsafe_char) {
         return Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
         if c != ESC {
-            if !is_control(c) {
+            if !unsafe_char(c) {
                 out.push(c);
             }
             continue;
@@ -81,6 +98,11 @@ fn is_control(c: char) -> bool {
         '\n' | '\t' => false,
         c => c.is_control(),
     }
+}
+
+/// Directional formatting characters that reorder what the reader sees.
+fn is_bidi(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 #[cfg(test)]
@@ -146,5 +168,15 @@ mod tests {
     fn a_carriage_return_is_not_part_of_the_line() {
         assert_eq!(without_escapes("one\r\ntwo\r\n"), "one\ntwo\n");
         assert_eq!(without_escapes("a\u{7}b"), "ab");
+    }
+
+    #[test]
+    fn display_safe_removes_bidi_formatting_too() {
+        assert_eq!(
+            super::display_safe("plain\nwords\ttab"),
+            "plain\nwords\ttab"
+        );
+        let text = "a\u{202e}b\u{2066}c\u{1b}[31md\u{2069}e\u{202a}f\u{2067}g\u{202b}h\u{2068}i\u{202c}j\u{202d}k";
+        assert_eq!(super::display_safe(text), "abcdefghijk");
     }
 }

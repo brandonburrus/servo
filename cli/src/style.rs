@@ -55,6 +55,9 @@ pub(crate) fn naming(words: &str, command: impl Display) -> String {
 }
 
 fn render_naming(words: &str, command: &dyn Display, color_on: bool) -> String {
+    let words = servo_agent_sdk::display_safe(words);
+    let command_text = command.to_string();
+    let command = servo_agent_sdk::display_safe(&command_text);
     match color_on {
         true => format!("{words}{CYAN}{command}{RESET}"),
         false => format!("{words}{command}"),
@@ -74,6 +77,7 @@ fn render(label: &str, color: &str, text: &dyn Display, color_on: bool) -> Strin
 /// tone is restored after each value so a value inside an error stays inside
 /// the red block and the reset does not drop the block's color early.
 fn inline(text: &str, base: Option<&str>, color_on: bool) -> String {
+    let text = servo_agent_sdk::display_safe(text);
     if !color_on {
         return text.replace('`', "");
     }
@@ -148,6 +152,22 @@ fn stream_color_on(stream: impl IsTerminal) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rendered_lines_drop_controls_and_bidi_before_styling() {
+        let error = render("Error: ", RED, &"bad \u{202e}\u{1b}[31mred", true);
+        assert_eq!(error, format!("{RED}Error: bad red{RESET}"));
+        let naming = render_naming(
+            "Resume with: ",
+            &"servo \u{202e}\u{1b}]0;owned\u{7}run",
+            true,
+        );
+        assert_eq!(naming, format!("Resume with: {CYAN}servo run{RESET}"));
+        assert_eq!(
+            inline("bad `\u{202e}x` \u{1b}[31mred", None, false),
+            "bad x red"
+        );
+    }
 
     #[test]
     fn a_line_is_the_label_and_the_text() {

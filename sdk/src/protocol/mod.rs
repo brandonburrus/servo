@@ -51,7 +51,7 @@ pub use session::{ForkedFrom, SessionMeta, SessionStatus};
 pub use snapshot::{
     ContextEdit, ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord, answered_calls,
 };
-pub use text::without_escapes;
+pub use text::{display_safe, without_escapes};
 pub use tool::{
     BASH_TOOL_NAME, BashArgs, DEFAULT_TIMEOUT_S, FunctionDefinition, ToolDefinition, ToolKind,
     bash_tool_description, bash_tool_schema, resolve_dir,

@@ -362,6 +362,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
             self.break_line();
             return;
         }
+        let text = servo_agent_sdk::display_safe(text);
         let _ = writeln!(self.answer, "{text}");
         let _ = self.answer.flush();
     }
@@ -377,6 +378,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
             return;
         }
         let _ = self.out.flush();
+        let text = servo_agent_sdk::display_safe(text);
         let _ = write!(self.answer, "{text}");
         let _ = self.answer.flush();
         self.open = true;
@@ -436,6 +438,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 // metadata: the description is the sentence, the command is the
                 // evidence under it, and the glyphs do the structure, so this
                 // reads the same with every hue gone.
+                let description = servo_agent_sdk::display_safe(description);
                 let _ = writeln!(out, "\n{} {description}", ink.paint(Role::Accent, "$"));
                 if commands != CommandLevel::Description {
                     for line in command.lines() {
@@ -519,11 +522,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                      session: {message}",
                     point.as_str()
                 );
-                let _ = writeln!(
-                    out,
-                    "{}",
-                    ink.paint_inline(Role::Warn, &servo_agent_sdk::without_escapes(&line))
-                );
+                let _ = writeln!(out, "{}", ink.paint_inline(Role::Warn, &line));
             }
             EventPayload::ApprovalRequested { detail, .. } => {
                 self.offered.clone_from(&detail.grant);
@@ -533,10 +532,9 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                     .map(|denial| format!("{} {}", denial.operation, denial.target))
                     .collect();
                 // The paths are the refused command's own words.
-                let line = format!(
-                    "warning: sandbox denied: {}",
-                    servo_agent_sdk::without_escapes(&denied.join(", "))
-                );
+                let denied_text = denied.join(", ");
+                let denied = servo_agent_sdk::display_safe(&denied_text);
+                let line = format!("warning: sandbox denied: {denied}");
                 let _ = writeln!(out, "{}", ink.paint_inline(Role::Warn, &line));
             }
             EventPayload::ApprovalResolved { decision, .. } => match decision {
@@ -593,7 +591,7 @@ fn granted(grant: Option<&Capabilities>) -> String {
         }
         None => {}
     }
-    servo_agent_sdk::without_escapes(&parts.join(", ")).into_owned()
+    servo_agent_sdk::display_safe(&parts.join(", ")).into_owned()
 }
 
 /// What to say about a command a killed servo left behind: the workspace may
@@ -617,20 +615,21 @@ fn reaped(
     let owner = match session {
         Some(session) => format!(
             "left by session {}",
-            servo_agent_sdk::without_escapes(session.as_str())
+            servo_agent_sdk::display_safe(session.as_str())
         ),
         None => "from the interrupted turn".to_owned(),
     };
-    match outcome {
-        ReapOutcome::Stopped => Some(format!(
-            "a command {owner} was still running (pid {pid}) and was stopped"
-        )),
-        ReapOutcome::Unverified => Some(format!(
+    let line = match outcome {
+        ReapOutcome::Stopped => {
+            format!("a command {owner} was still running (pid {pid}) and was stopped")
+        }
+        ReapOutcome::Unverified => format!(
             "a command {owner} (pid {pid}) could not be confirmed stopped \
              and may still be running: {}",
             reason.unwrap_or("no reason given")
-        )),
-    }
+        ),
+    };
+    Some(servo_agent_sdk::display_safe(&line).into_owned())
 }
 
 /// The escapes a human block is written in, resolved once for the stream it
@@ -679,9 +678,10 @@ impl Ink {
     }
 
     fn paint(&self, role: Role, text: &str) -> String {
+        let text = servo_agent_sdk::display_safe(text);
         let open = self.open(role);
         if open.is_empty() {
-            text.to_owned()
+            text.into_owned()
         } else {
             format!("{open}{text}{}", self.reset)
         }
@@ -691,6 +691,7 @@ impl Ink {
     /// takes the accent, restoring the outer tone before the prose continues;
     /// plain output drops the ticks instead of leaving the markup behind.
     fn paint_inline(&self, role: Role, text: &str) -> String {
+        let text = servo_agent_sdk::display_safe(text);
         let open = self.open(role);
         if self.accent.is_empty() {
             return text.replace('`', "");
@@ -1175,6 +1176,56 @@ mod tests {
 
     /// The block a redirected stream gets: the description, the command under
     /// it, and not one escape — a log or a pipe is read as plain text.
+    #[test]
+    fn human_output_drops_controls_and_bidi_but_keeps_its_own_style() {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Output,
+        });
+        out.stream = false;
+        out.out_ink = Ink::of(Palette::new(Theme::dark(), true, false));
+        let hostile = "\u{1b}]0;owned\u{7}\u{202e}";
+        out.event(&Event::committed(
+            5,
+            "2026-01-01T00:00:00Z",
+            EventPayload::ToolStarted {
+                call_id: "call_1".into(),
+                description: format!("Run {hostile}it"),
+                command: format!("echo {hostile}it"),
+                timeout_s: 30,
+                shell: None,
+            },
+        ));
+        out.event(&printed(&format!("{hostile}out\n")));
+        let text = String::from_utf8(out.out).expect("the block is text");
+        for removed in ["owned", "\u{202e}", "\u{7}"] {
+            assert!(!text.contains(removed), "{text:?}");
+        }
+        assert!(text.contains("Run it"), "{text:?}");
+        assert!(text.contains("echo it"), "{text:?}");
+        assert!(text.contains("out"), "{text:?}");
+        assert!(text.contains('\u{1b}'), "its own styling remains: {text:?}");
+    }
+
+    #[test]
+    fn streamed_and_final_answers_drop_controls_and_bidi() {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Command,
+        });
+        out.event(&delta("stream \u{1b}]0;owned\u{7}\u{202e}ok"));
+        let text = String::from_utf8(out.answer).expect("the answer is text");
+        assert_eq!(text, "stream ok");
+
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Command,
+        });
+        out.answer("final \u{202e}ok \u{1b}[31mred");
+        let text = String::from_utf8(out.answer).expect("the answer is text");
+        assert_eq!(text, "final ok red\n");
+    }
+
     #[test]
     fn a_piped_run_draws_the_block_with_no_hue() {
         let mut out = writer(Mode::Human {

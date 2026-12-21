@@ -8,7 +8,7 @@
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode, MouseEvent, MouseEventKind,
 };
-use servo_agent_sdk::without_escapes;
+use servo_agent_sdk::display_safe;
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, CallId, ContentPart, Escalation, Event, EventPayload,
     NetworkGrant, ReapOutcome, StartupQuestion, ToolCallDelta, TurnId, TurnReason, Usage,
@@ -705,7 +705,7 @@ pub(crate) const SETTLE: Duration = Duration::from_millis(500);
 /// `text` on one line, with nothing in it a terminal would act on and no run of
 /// spaces to push what follows onto a row of its own.
 pub(crate) fn plain(text: &str) -> String {
-    without_escapes(text)
+    display_safe(text)
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -758,7 +758,7 @@ impl Approval {
     /// are named so that the choices stay on screen.
     fn new(id: ApprovalId, detail: &Escalation, command: Option<&str>) -> Self {
         let command = command.map(|command| {
-            without_escapes(command)
+            display_safe(command)
                 .replace('\t', "    ")
                 .trim_end_matches('\n')
                 .to_owned()
@@ -1157,7 +1157,12 @@ impl App {
     }
 
     /// Put `question` in the prompt slot until it is answered.
-    pub(crate) fn asking(&mut self, question: StartupQuestion) {
+    pub(crate) fn asking(&mut self, mut question: StartupQuestion) {
+        Self::safe(&mut question.detail);
+        Self::safe(&mut question.question);
+        for choice in &mut question.choices {
+            Self::safe(choice);
+        }
         self.startup = Some(question);
         self.startup_pick = 0;
     }
@@ -1619,7 +1624,193 @@ impl App {
         }
     }
 
-    fn event(&mut self, event: Event) -> bool {
+    /// Replace `text` with the characters a surface may safely draw.
+    fn safe(text: &mut String) {
+        if let std::borrow::Cow::Owned(clean) = display_safe(text) {
+            *text = clean;
+        }
+    }
+
+    fn safe_option(text: &mut Option<String>) {
+        if let Some(text) = text {
+            Self::safe(text);
+        }
+    }
+
+    fn safe_content(part: &mut ContentPart) {
+        match part {
+            ContentPart::Text { text } => Self::safe(text),
+            ContentPart::Image {
+                media_type, name, ..
+            } => {
+                Self::safe(media_type);
+                if let Some(name) = name {
+                    Self::safe(name);
+                }
+            }
+            ContentPart::Document {
+                media_type, name, ..
+            } => {
+                Self::safe(media_type);
+                Self::safe(name);
+            }
+            _ => {}
+        }
+    }
+
+    fn safe_escalation(detail: &mut Escalation) {
+        for denial in &mut detail.denials {
+            Self::safe(&mut denial.operation);
+            Self::safe(&mut denial.target);
+        }
+        if let Some(grant) = &mut detail.grant {
+            for path in &mut grant.write {
+                Self::safe(path);
+            }
+            if let Some(NetworkGrant::Hosts(hosts)) = &mut grant.network {
+                for host in hosts {
+                    Self::safe(host);
+                }
+            }
+        }
+    }
+
+    /// Remove terminal-acting characters from every string a surface will draw,
+    /// while leaving raw tool output to the painter that renders its colours.
+    fn sanitize(payload: &mut EventPayload) {
+        match payload {
+            EventPayload::SessionCreated {
+                cwd,
+                model,
+                provider,
+                api,
+                executor,
+                servo_version,
+                ..
+            } => {
+                for text in [cwd, model, provider, api, executor, servo_version] {
+                    Self::safe(text);
+                }
+            }
+            EventPayload::SessionResumed {
+                model,
+                provider,
+                servo_version,
+                ..
+            } => {
+                Self::safe(servo_version);
+                Self::safe_option(model);
+                Self::safe_option(provider);
+            }
+            EventPayload::SessionReloaded { api, executor, .. } => {
+                Self::safe_option(api);
+                Self::safe_option(executor);
+            }
+            EventPayload::ModelChanged {
+                provider,
+                model,
+                api,
+            } => {
+                Self::safe(provider);
+                Self::safe(model);
+                Self::safe(api);
+            }
+            EventPayload::SessionRenamed { title, .. } => Self::safe(title),
+            EventPayload::UserMessage { content, .. } => {
+                for part in content {
+                    Self::safe_content(part);
+                }
+            }
+            EventPayload::ModelDelta {
+                reasoning,
+                text,
+                tool_call_delta,
+                ..
+            } => {
+                Self::safe_option(reasoning);
+                Self::safe_option(text);
+                if let Some(delta) = tool_call_delta {
+                    Self::safe_option(&mut delta.name);
+                    Self::safe_option(&mut delta.arguments);
+                }
+            }
+            EventPayload::ModelResponse {
+                text,
+                reasoning,
+                tool_calls,
+                ..
+            } => {
+                Self::safe(text);
+                Self::safe_option(reasoning);
+                for call in tool_calls {
+                    Self::safe(&mut call.name);
+                    Self::safe(&mut call.arguments_raw);
+                }
+            }
+            EventPayload::ModelError { message, .. } => Self::safe(message),
+            EventPayload::ToolStarted {
+                description,
+                command,
+                shell,
+                ..
+            } => {
+                Self::safe(description);
+                Self::safe(command);
+                Self::safe_option(shell);
+            }
+            EventPayload::ToolFinished {
+                cwd,
+                output_inline,
+                output_path,
+                ..
+            } => {
+                Self::safe_option(cwd);
+                Self::safe(output_inline);
+                Self::safe_option(output_path);
+            }
+            EventPayload::ToolVetoed { plugin, reason, .. } => {
+                Self::safe(plugin);
+                Self::safe(reason);
+            }
+            EventPayload::ShellStarted { command, .. } => Self::safe(command),
+            EventPayload::CommandReaped {
+                reason, session_id, ..
+            } => {
+                Self::safe_option(reason);
+                if let Some(id) = session_id {
+                    *id = display_safe(id.as_str()).into_owned().into();
+                }
+            }
+            EventPayload::PluginError {
+                plugin, message, ..
+            } => {
+                Self::safe(plugin);
+                Self::safe(message);
+            }
+            EventPayload::TurnFinished {
+                stopped_by: Some(stopped),
+                ..
+            } => {
+                Self::safe(&mut stopped.plugin);
+                Self::safe(&mut stopped.reason);
+            }
+            EventPayload::Warning { code, message } => {
+                Self::safe(code);
+                Self::safe(message);
+            }
+            EventPayload::ApprovalRequested { kind, detail, .. } => {
+                Self::safe(kind);
+                Self::safe_escalation(detail);
+            }
+            EventPayload::ContextEdit { text, .. } => Self::safe_option(text),
+            // Tool output stays raw here: the painter parses its colour sequences
+            // and strips direction overrides as it draws.
+            _ => {}
+        }
+    }
+
+    fn event(&mut self, mut event: Event) -> bool {
+        Self::sanitize(&mut event.payload);
         // A command the person ran with `!` is the same block as one the model ran,
         // told by `person`: it starts, prints and finishes the same way, so it is
         // folded as the one it is a copy of rather than by a second set of arms.
@@ -2077,7 +2268,9 @@ impl App {
                 // The id comes out of a log file, so a terminal sequence in it is
                 // dropped rather than drawn.
                 let owner = match session_id {
-                    Some(session) => format!("session {}", without_escapes(session.as_str())),
+                    Some(session) => {
+                        format!("session {}", display_safe(session.as_str()))
+                    }
                     None => "the last session".to_owned(),
                 };
                 // Stopping the leftover is the machine tidying up after itself,
@@ -8585,6 +8778,36 @@ last line\n",
 
         app.apply(started("c1"));
         assert!(matches!(app.blocks.as_slice(), [Block::Tool(_)]));
+    }
+
+    /// A live event bypasses the core fold, so the text it carries is cleaned
+    /// here before any block draws it.
+    #[test]
+    fn live_text_loses_terminal_controls_and_direction_overrides() {
+        let noisy = "left\u{202e}right\u{1b}[31m red\u{1b}[0m\u{7}";
+        let mut app = app();
+        app.apply(event(EventPayload::ModelError {
+            req_id: ReqId::from("r1".to_owned()),
+            error_kind: ErrorKind::new(ErrorKind::STREAM),
+            status: None,
+            message: noisy.to_owned(),
+        }));
+        let Some(Block::Failure { problem, .. }) = app.blocks.first() else {
+            panic!("a failure block");
+        };
+        assert_eq!(problem, "the model failed: leftright red");
+
+        // Raw output keeps its colour sequences for the painter, which drops
+        // the direction override without losing the colour.
+        let mut payload = EventPayload::ToolOutput {
+            call_id: "c1".into(),
+            data: "\u{1b}[32mok\u{202e}\u{1b}[0m".to_owned(),
+        };
+        App::sanitize(&mut payload);
+        assert!(matches!(
+            payload,
+            EventPayload::ToolOutput { data, .. } if data == "\u{1b}[32mok\u{202e}\u{1b}[0m"
+        ));
     }
 
     #[test]

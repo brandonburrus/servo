@@ -7,8 +7,9 @@
 //! purpose rather than guessed.
 
 use servo_agent_sdk::{
-    ApprovalRecord, ContextEdit, Event, EventPayload, Message, ReapedRecord, SessionInfo,
-    SessionSnapshot, TurnRecord, answered_calls,
+    ApprovalRecord, ContentPart, ContextEdit, Escalation, Event, EventPayload, Message,
+    NetworkGrant, ReapedRecord, SessionInfo, SessionSnapshot, ToolCall, TurnRecord, answered_calls,
+    display_safe,
 };
 
 use crate::shell::result_header;
@@ -28,7 +29,7 @@ pub fn tool_result_text(
     // The model reads the words a command wrote, not the terminal's instructions
     // about how to draw them: a coloured test run would otherwise be tokens spent
     // on a colour no model can see. The surface keeps them, because it can.
-    let output = servo_agent_sdk::without_escapes(output);
+    let output = display_safe(output);
     let output = output.as_ref();
     if interrupted {
         // The interrupt line says why there is no exit code; whatever the command
@@ -88,6 +89,7 @@ pub(crate) fn shell_message_text(
         output,
     );
     let result = neutralised(result.trim_end_matches('\n'));
+    let command = display_safe(command);
     let command = command
         .replace('&', "&amp;")
         .replace('"', "&quot;")
@@ -126,6 +128,67 @@ fn neutralised(text: &str) -> String {
     out
 }
 
+/// Replace one recorded string with the text a surface may safely draw.
+fn safe(value: &mut String) {
+    if let std::borrow::Cow::Owned(clean) = display_safe(value) {
+        *value = clean;
+    }
+}
+
+fn safe_string(value: String) -> String {
+    display_safe(&value).into_owned()
+}
+
+fn safe_content(mut content: Vec<ContentPart>) -> Vec<ContentPart> {
+    for part in &mut content {
+        match part {
+            ContentPart::Text { text } => safe(text),
+            ContentPart::Image {
+                media_type, name, ..
+            } => {
+                safe(media_type);
+                if let Some(name) = name {
+                    safe(name);
+                }
+            }
+            ContentPart::Document {
+                media_type, name, ..
+            } => {
+                safe(media_type);
+                safe(name);
+            }
+            _ => {}
+        }
+    }
+    content
+}
+
+fn safe_calls(mut calls: Vec<ToolCall>) -> Vec<ToolCall> {
+    for call in &mut calls {
+        safe(&mut call.name);
+        safe(&mut call.arguments_raw);
+    }
+    calls
+}
+
+fn safe_escalation(mut detail: Escalation) -> Escalation {
+    for denial in &mut detail.denials {
+        safe(&mut denial.operation);
+        safe(&mut denial.target);
+    }
+    if let Some(grant) = &mut detail.grant {
+        for path in &mut grant.write {
+            safe(path);
+        }
+        if let Some(NetworkGrant::Hosts(hosts)) = &mut grant.network {
+            for host in hosts {
+                safe(host);
+            }
+        }
+    }
+    detail
+}
+
 /// Fold a log into a snapshot. Order the log cannot express is skipped rather
 /// than made fatal: a reader must not refuse a whole session over one event.
 #[must_use]
@@ -150,12 +213,12 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
             } => {
                 snapshot.session = Some(SessionInfo {
                     session_id,
-                    cwd,
-                    model,
-                    provider,
-                    api,
-                    executor,
-                    servo_version,
+                    cwd: safe_string(cwd),
+                    model: safe_string(model),
+                    provider: safe_string(provider),
+                    api: safe_string(api),
+                    executor: safe_string(executor),
+                    servo_version: safe_string(servo_version),
                     system_prompt_sha256,
                     reasoning_effort,
                 });
@@ -172,13 +235,13 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                 // prompt this run sends, and the model, which `-m` may have
                 // changed. Everything else is `session.created`'s.
                 if let Some(session) = snapshot.session.as_mut() {
-                    session.servo_version = servo_version;
+                    session.servo_version = safe_string(servo_version);
                     session.system_prompt_sha256 = system_prompt_sha256;
                     if let Some(model) = model {
-                        session.model = model;
+                        session.model = safe_string(model);
                     }
                     if let Some(provider) = provider {
-                        session.provider = provider;
+                        session.provider = safe_string(provider);
                     }
                     if let Some(reasoning_effort) = reasoning_effort {
                         session.reasoning_effort = Some(reasoning_effort);
@@ -203,10 +266,10 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                         session.reasoning_effort = None;
                     }
                     if let Some(api) = api {
-                        session.api = api;
+                        session.api = safe_string(api);
                     }
                     if let Some(executor) = executor {
-                        session.executor = executor;
+                        session.executor = safe_string(executor);
                     }
                 }
             }
@@ -218,9 +281,9 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                 // The latest switch is what the session uses now, so a resume
                 // reaches the same model the run that wrote it ended on.
                 if let Some(session) = snapshot.session.as_mut() {
-                    session.model = model;
-                    session.provider = provider;
-                    session.api = api;
+                    session.model = safe_string(model);
+                    session.provider = safe_string(provider);
+                    session.api = safe_string(api);
                 }
             }
             // `steered` is deliberately not read: where a message sits in the log
@@ -231,7 +294,9 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
             } => {
                 snapshot.last_message_id = Some(msg_id.clone());
                 snapshot.ids.push(Some(msg_id));
-                snapshot.messages.push(Message::User { content });
+                snapshot.messages.push(Message::User {
+                    content: safe_content(content),
+                });
             }
             EventPayload::ModelResponse {
                 msg_id,
@@ -252,9 +317,9 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                 snapshot.last_message_id = Some(msg_id.clone());
                 snapshot.ids.push(Some(msg_id));
                 snapshot.messages.push(Message::Assistant {
-                    content: text,
-                    tool_calls,
-                    reasoning,
+                    content: safe_string(text),
+                    tool_calls: safe_calls(tool_calls),
+                    reasoning: reasoning.map(safe_string),
                 });
             }
             // A person's command has no call to answer, so it is a message of its
@@ -314,7 +379,11 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                 snapshot.ids.push(None);
                 snapshot.messages.push(Message::Tool {
                     tool_call_id: call_id,
-                    content: format!("denied by {plugin}: {reason}"),
+                    content: format!(
+                        "denied by {}: {}",
+                        display_safe(&plugin),
+                        display_safe(&reason)
+                    ),
                 });
             }
             payload => record(&mut snapshot, payload),
@@ -371,12 +440,16 @@ pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: EventPayload) {
         } => snapshot.reaped.push(ReapedRecord {
             pid,
             outcome,
-            reason,
-            session_id,
+            reason: reason.map(safe_string),
+            session_id: session_id.map(|id| display_safe(id.as_str()).into_owned().into()),
         }),
-        EventPayload::Warning { message, .. } => snapshot.warnings.push(message),
+        EventPayload::Warning { message, .. } => snapshot.warnings.push(safe_string(message)),
         EventPayload::ContextEdit { op, msg_ids, text } => {
-            snapshot.edits.push(ContextEdit { op, msg_ids, text });
+            snapshot.edits.push(ContextEdit {
+                op,
+                msg_ids,
+                text: text.map(safe_string),
+            });
         }
         EventPayload::ApprovalRequested {
             approval_id,
@@ -386,7 +459,7 @@ pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: EventPayload) {
         } => snapshot.approvals.push(ApprovalRecord {
             approval_id,
             call_id,
-            detail,
+            detail: safe_escalation(detail),
             resolution: None,
         }),
         EventPayload::ApprovalResolved {
@@ -410,7 +483,7 @@ pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: EventPayload) {
         } => {
             snapshot
                 .model_errors
-                .push(format!("{}: {message}", kind.as_str()));
+                .push(format!("{}: {}", kind.as_str(), display_safe(&message)));
         }
         EventPayload::ModelRetry {
             error_kind: kind,
@@ -1227,5 +1300,76 @@ mod tests {
         let session = fold(events).session.unwrap();
         assert_eq!(session.provider, "second");
         assert_eq!(session.model, "two");
+    }
+
+    #[test]
+    fn display_unsafe_characters_are_removed_where_a_surface_reads_them() {
+        let output = "ok\u{202e}ay\u{1b}[31m red\u{2066} left\u{7}";
+        let snapshot = fold(vec![
+            committed(1, created()),
+            committed(2, user("msg_1", "ask \u{202e}now")),
+            committed(
+                3,
+                EventPayload::ToolFinished {
+                    call_id: CallId::from("call_1"),
+                    exit_code: Some(0),
+                    signal: None,
+                    timed_out: false,
+                    interrupted: false,
+                    shell_reset: false,
+                    cwd: None,
+                    duration_ms: 1,
+                    output_inline: output.to_owned(),
+                    output_path: None,
+                    output_bytes: output.len() as u64,
+                    output_lines: 1,
+                    binary: false,
+                },
+            ),
+            committed(
+                4,
+                EventPayload::Warning {
+                    code: "test".to_owned(),
+                    message: "warn \u{2067}here".to_owned(),
+                },
+            ),
+            committed(
+                5,
+                EventPayload::ApprovalRequested {
+                    approval_id: servo_agent_sdk::ApprovalId::from("apr_1"),
+                    call_id: CallId::from("call_1"),
+                    kind: servo_agent_sdk::ESCALATION_KIND.to_owned(),
+                    detail: servo_agent_sdk::Escalation {
+                        exit_code: Some(1),
+                        denials: vec![servo_agent_sdk::Denial::new(
+                            "write \u{202a}file",
+                            "/tmp/\u{2068}target",
+                        )],
+                        grant: Some(servo_agent_sdk::Capabilities {
+                            write: vec!["/tmp/\u{202b}allowed".to_owned()],
+                            network: Some(NetworkGrant::Hosts(vec!["\u{2069}host".to_owned()])),
+                        }),
+                    },
+                },
+            ),
+        ]);
+        assert_eq!(snapshot.messages[0], Message::user("ask now"));
+        assert_eq!(
+            snapshot.messages[1],
+            Message::Tool {
+                tool_call_id: CallId::from("call_1"),
+                content: "exit=0 0.0s\nokay red left".to_owned(),
+            }
+        );
+        assert_eq!(snapshot.warnings, ["warn here"]);
+        let detail = &snapshot.approvals[0].detail;
+        assert_eq!(detail.denials[0].operation, "write file");
+        assert_eq!(detail.denials[0].target, "/tmp/target");
+        let grant = detail.grant.as_ref().expect("a grant");
+        assert_eq!(grant.write, ["/tmp/allowed"]);
+        assert_eq!(
+            grant.network,
+            Some(NetworkGrant::Hosts(vec!["host".to_owned()]))
+        );
     }
 }

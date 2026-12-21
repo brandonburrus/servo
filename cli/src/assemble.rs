@@ -198,7 +198,7 @@ fn settle_below(store: &SessionStore, parent: &SessionId, recovery: &mut Vec<Str
 /// A line for the person, with nothing in it a terminal would act on: the ids and
 /// paths in it come out of files a person can edit.
 fn said(line: String) -> String {
-    servo_agent_sdk::without_escapes(&line).into_owned()
+    servo_agent_sdk::display_safe(&line).into_owned()
 }
 
 fn walk(
