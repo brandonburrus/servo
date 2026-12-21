@@ -5,24 +5,25 @@
 //! again with the results in the transcript. Nothing here branches on the model,
 //! the provider, or the frontend, and nothing runs a loop of its own.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Write as _};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
+use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::{
     ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy, EndReason,
-    Error, HookEvent, IdentityContextPolicy, NetworkPolicy, Provider, Reaped, RegisteredCommand,
-    RegisteredHook, ReloadReport, Result, SandboxPosture, SlashCommand,
+    Error, HookEvent, IdentityContextPolicy, NetworkPolicy, PromptAdornment, Provider, Reaped,
+    RegisteredCommand, RegisteredHook, ReloadReport, Result, SandboxPosture, SlashCommand,
 };
 use servo_agent_sdk::{
     BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint,
     Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, ReapOutcome, ReasoningEffort,
     ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, StoppedBy, ToolCall, ToolCallDelta,
-    ToolDefinition, TurnId, TurnReason, Usage,
+    ToolDefinition, TurnId, TurnReason, Usage, WakeTrigger,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -35,6 +36,7 @@ pub(crate) use owner::OwnerRequests;
 
 use crate::aside::{AsideSeed, Seed};
 use crate::attachment::Attachment;
+use crate::background::{Background, BackgroundReconciliation};
 use crate::child::{ModelSelector, ReasoningSelector, SharedContext};
 use crate::config::{CacheMode, PARTS_CAPABILITIES_HINT, Part, ReasoningProfile};
 use crate::dispatch::{CallScope, Dispatcher};
@@ -50,6 +52,44 @@ use crate::steer::Steering;
 
 /// The version of the `events.jsonl` shape this core writes.
 pub const SCHEMA_VERSION: u32 = 1;
+
+struct HandedBackground {
+    service: Arc<Background>,
+    reconciliation: BackgroundReconciliation,
+}
+
+/// Background reconciliation already done before a session was rebuilt. The CLI
+/// settles process groups and background guards before it can read the log or
+/// build the live shell, so it hands the reconciled service across that boundary
+/// instead of reconciling the same guards a second time and losing the job ids
+/// and unverified statuses the first pass found.
+static HANDED_BACKGROUNDS: LazyLock<Mutex<HashMap<SessionId, HandedBackground>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// The service a resumed session adopted from the early pass. Weak because the
+/// session's shell owns it; a handle that asks for the session's background uses
+/// this instead of the fresh service its shell was built with before resume.
+static ADOPTED_BACKGROUNDS: LazyLock<Mutex<HashMap<SessionId, Weak<Background>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub(crate) fn adopted_background(id: &SessionId) -> Option<Arc<Background>> {
+    let mut adopted = ADOPTED_BACKGROUNDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match adopted.get(id).and_then(Weak::upgrade) {
+        Some(background) => Some(background),
+        None => {
+            adopted.remove(id);
+            None
+        }
+    }
+}
+
+fn forget_adopted_background(id: &SessionId) {
+    ADOPTED_BACKGROUNDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(id);
+}
 
 /// Where a `model.response`'s parsed reply bytes are written before the event
 /// that cites them is committed, so its blob reference in the log always resolves.
@@ -169,6 +209,8 @@ pub struct SessionRefresh {
     pub dispatcher: Option<Arc<Dispatcher>>,
     /// Rebuilt slash commands for the active surface.
     pub slash_commands: Vec<Arc<dyn SlashCommand>>,
+    /// Rebuilt prompt adornments for the active surface.
+    pub prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
     /// Who answers approval requests from now on, when the reloaded config says
     /// differently from what the session started with.
     pub approval: Option<ApprovalReport>,
@@ -510,6 +552,17 @@ impl Drop for QuestionCleanup {
     }
 }
 
+/// Who supplied the input a turn runs.
+///
+/// A person's turn is a user message, with `UserMessage` hooks and title
+/// derivation. A turn the harness wakes itself for carries a developer message
+/// instead: the model reads it as conversation, but it is not someone typing.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum TurnOrigin {
+    User,
+    Developer { trigger: Option<WakeTrigger> },
+}
+
 /// One running conversation.
 ///
 /// Every message it sends, and every result it gets back, is in the event log;
@@ -541,9 +594,10 @@ pub struct Session {
     /// Whether this turn already said it left attachments out of a request, so a
     /// turn of many rounds says it once.
     degrade_noted: AtomicBool,
-    /// The ids a `user.message` or `model.response` committed: the ones a reader
-    /// of the log can resolve, and so the only ones a request may cite. A tool
-    /// message carries its `tool_call_id` instead and is not among them.
+    /// The ids a `user.message`, `developer.message`, or `model.response`
+    /// committed: the ones a reader of the log can resolve, and so the only ones
+    /// a request may cite. A tool message carries its `tool_call_id` instead and
+    /// is not among them.
     logged: Vec<MsgId>,
     /// The session's hooks, in run order, with the session they run in.
     hooks: HookChain,
@@ -640,6 +694,37 @@ impl fmt::Debug for Session {
 }
 
 impl Session {
+    /// Hand background reconciliation done before this session was rebuilt to the
+    /// session that will adopt it.
+    #[doc(hidden)]
+    pub fn remember_background_handoff(
+        id: SessionId,
+        service: Arc<Background>,
+        reconciliation: BackgroundReconciliation,
+    ) {
+        HANDED_BACKGROUNDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                id,
+                HandedBackground {
+                    service,
+                    reconciliation,
+                },
+            );
+    }
+
+    /// Take the background reconciliation handed to `id`, if this process has one.
+    #[doc(hidden)]
+    pub fn take_background_handoff(
+        id: &SessionId,
+    ) -> Option<(Arc<Background>, BackgroundReconciliation)> {
+        HANDED_BACKGROUNDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id)
+            .map(|handed| (handed.service, handed.reconciliation))
+    }
     /// Open a session, and commit its `session.created` when it is first used.
     pub fn start(
         settings: SessionSettings,
@@ -723,7 +808,7 @@ impl Session {
         mut settings: SessionSettings,
         prompt: Prompt,
         provider: Arc<dyn Provider>,
-        shell: Shell,
+        mut shell: Shell,
         emitter: Emitter,
         log: &crate::recover::StoredLog,
         findings: ResumeFindings,
@@ -831,6 +916,22 @@ impl Session {
         // resumed session's log is the one the person and the model read, and a
         // middle level does not repeat what a grandchild left.
         record_descendants(&emitter, &descendants);
+        let handoff = Self::take_background_handoff(&settings.session_id);
+        let background = match &handoff {
+            Some((_, reconciliation)) => reconciliation.clone(),
+            None => shell
+                .background()
+                .map(|service| service.reconcile())
+                .unwrap_or_default(),
+        };
+        report_background(&emitter, &background);
+        if let Some((service, _)) = handoff {
+            shell.adopt_background(Some(Arc::clone(&service)));
+            ADOPTED_BACKGROUNDS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(settings.session_id.clone(), Arc::downgrade(&service));
+        }
 
         // `fold` reads payloads only, so the repairs go in unnumbered rather than
         // through a second clock read to stamp them.
@@ -942,6 +1043,12 @@ impl Session {
     #[must_use]
     pub fn session_dir(&self) -> Option<&std::path::Path> {
         self.settings.session_dir.as_deref()
+    }
+
+    /// The session-owned background process service, when the shell has one.
+    #[must_use]
+    pub fn background(&self) -> Option<Arc<crate::Background>> {
+        self.shell.background()
     }
 
     /// The emitter this session's events go through.
@@ -1211,6 +1318,7 @@ impl Session {
             logged += 1;
             let (role, bytes) = match message {
                 Message::User { .. } => ("user", message.text().len()),
+                Message::Developer { .. } => ("developer", message.text().len()),
                 Message::Assistant {
                     content,
                     tool_calls,
@@ -1618,6 +1726,7 @@ impl Session {
             system_prompt_blob: prompt_blob.clone(),
             plugins: refresh.plugins.clone(),
             slash_commands: refresh.slash_commands.clone(),
+            prompt_adornments: refresh.prompt_adornments.clone(),
             warnings: std::mem::take(&mut refresh.warnings),
         };
         let confinement = confinement_changes(&self.shell.posture(), &refresh.shell.posture());
@@ -1645,7 +1754,11 @@ impl Session {
         self.prompt = refresh.prompt;
         self.prompt_sha256 = prompt_sha256;
         self.provider = refresh.provider;
+        // Adopt the surviving background service only once nothing fallible is
+        // left: a failed reload must leave the old shell's service untouched.
+        refresh.shell.adopt_background(self.shell.background());
         self.shell = refresh.shell;
+        self.hooks.set_ending(false);
         let (removed, added) = self.hooks.replace(&refresh.hooks, &refresh.hook_timeouts);
         self.redaction = refresh.redaction;
         self.hooks.set_redaction(&self.redaction);
@@ -1790,13 +1903,65 @@ impl Session {
         // Before the turn is open or `session.created` is written: a refusal here
         // must leave nothing behind but a blob no record cites.
         let attachments = self.prepare_attachments(attachments)?;
+        self.begin_turn(turn_id, input, attachments, TurnOrigin::User, cancel)
+            .await
+    }
+
+    /// Take a message the harness composed on its own.
+    ///
+    /// `trigger` names what activated the harness for a transcript to show; a
+    /// developer message that is not a wake leaves it `None`.
+    pub async fn send_developer(
+        &mut self,
+        input: &str,
+        trigger: Option<WakeTrigger>,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
+        let turn_id = TurnId::from(self.mint("turn"));
+        self.send_developer_as(turn_id, input, trigger, cancel)
+            .await
+    }
+
+    /// Take a message the harness sends the model on its own, as the turn
+    /// `turn_id` names.
+    ///
+    /// It is a developer message: the model reads it as part of the
+    /// conversation, but it did not come from a person. It runs no
+    /// `UserMessage` hooks, takes no attachments, and does not name the session.
+    pub(crate) async fn send_developer_as(
+        &mut self,
+        turn_id: TurnId,
+        input: &str,
+        trigger: Option<WakeTrigger>,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
+        self.begin_turn(
+            turn_id,
+            input,
+            Vec::new(),
+            TurnOrigin::Developer { trigger },
+            cancel,
+        )
+        .await
+    }
+
+    async fn begin_turn(
+        &mut self,
+        turn_id: TurnId,
+        input: &str,
+        attachments: Vec<ContentPart>,
+        origin: TurnOrigin,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
         self.ensure_created();
         // Open from the first moment the turn is running, start hooks included,
         // so an input that arrives while they run is steered rather than queued.
         // The task that drives the session closes it when the turn is over.
         self.steering.open(turn_id.clone());
         self.announce_start().await;
-        let outcome = self.run_turn(turn_id, input, attachments, cancel).await;
+        let outcome = self
+            .run_turn(turn_id, input, attachments, origin, cancel)
+            .await;
         if let Some(error) = self.emitter.failure() {
             return Err(store_error(error));
         }
@@ -1885,8 +2050,9 @@ impl Session {
         // `session.start`/`session.end` pair must not be spent on a close that
         // never began anything.
         if !self.announced {
-            // Nothing began, so there is nothing to stop: a command is invoked by a
-            // turn, and no turn has run.
+            // Nothing announced the session, so no hook pair is spent. Background
+            // jobs are not commands a turn started: a plugin may have started one
+            // before the first turn, and this close still sweeps them.
             //
             // The trace stays open too. This close is not final -- the session is
             // still usable -- so finishing its span now would take away the parent
@@ -1900,11 +2066,17 @@ impl Session {
             // that turn ran would reach a shim that cannot connect. It is stopped by
             // the close that follows the first turn, and its socket is unlinked when
             // it is dropped.
-            return Ok(());
+            return match self.shell.background() {
+                Some(background) => background.stop_all().await,
+                None => Ok(()),
+            };
         }
         if std::mem::replace(&mut self.ended, true) {
             return Ok(());
         }
+        // A plugin's session-end hook learns that this is a real close rather
+        // than the removal of its hooks during a reload.
+        self.hooks.set_ending(true);
         // Before the hooks, because this is the expensive one: a shim outlives the
         // `bash` call that started it, and a command still running is waited for
         // while the writer is still here to record its `command.finished`.
@@ -1919,6 +2091,12 @@ impl Session {
                 None,
             )
             .await;
+        // Core's sweep does not depend on the jobs plugin being installed, enabled,
+        // reloaded cleanly, or finishing inside its hook timeout.
+        let swept = match self.shell.background() {
+            Some(background) => background.stop_all().await,
+            None => Ok(()),
+        };
         self.emitter
             .end_telemetry(
                 reason.as_str(),
@@ -1929,7 +2107,12 @@ impl Session {
         // emitter that a plugin kept would otherwise hold the log's lock, and the
         // session could not be resumed in this process.
         self.emitter.release();
-        stopped
+        forget_adopted_background(&self.settings.session_id);
+        match (stopped, swept) {
+            (Err(first), Err(second)) => Err(Error::Other(format!("{first}; {second}"))),
+            (Err(error), _) | (_, Err(error)) => Err(error),
+            (Ok(()), Ok(())) => Ok(()),
+        }
     }
 
     /// Stop the plugin commands this session hosts and wait for the ones still
@@ -2121,6 +2304,33 @@ impl Session {
         text
     }
 
+    /// Commit `text` as a developer message: words the harness put in the
+    /// conversation, such as a settled job's wake-up. Redacted and recorded like
+    /// any other message, but not steered and with no attachments of its own.
+    fn record_developer_message(
+        &mut self,
+        mut text: String,
+        trigger: Option<WakeTrigger>,
+    ) -> String {
+        if let Some(pass) = self.redaction.pass() {
+            pass.text(&mut text);
+        }
+        let msg_id = MsgId::from(self.mint("msg"));
+        self.emitter.commit(EventPayload::DeveloperMessage {
+            msg_id: msg_id.clone(),
+            content: text.clone(),
+            trigger,
+        });
+        self.logged.push(msg_id.clone());
+        self.transcript.push((
+            msg_id,
+            Message::Developer {
+                content: text.clone(),
+            },
+        ));
+        text
+    }
+
     /// Check each attachment, then store it and keep its bytes for the requests
     /// that will cite it.
     ///
@@ -2274,6 +2484,7 @@ impl Session {
         turn_id: TurnId,
         input: &str,
         attachments: Vec<ContentPart>,
+        origin: TurnOrigin,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         self.last_reply_truncated = false;
@@ -2299,25 +2510,35 @@ impl Session {
             }
         }
 
-        let mut text = input.to_owned();
-        if self.hooks.has(HookPoint::UserMessage) {
-            let verdict = self
-                .hooks
-                .run(HookEvent::UserMessage { input: &mut text }, Some(cancel))
-                .await;
-            if verdict.is_stop() {
-                return Ok(self.stop_turn(&turn_id, &verdict));
+        match origin {
+            TurnOrigin::User => {
+                let mut text = input.to_owned();
+                if self.hooks.has(HookPoint::UserMessage) {
+                    let verdict = self
+                        .hooks
+                        .run(HookEvent::UserMessage { input: &mut text }, Some(cancel))
+                        .await;
+                    if verdict.is_stop() {
+                        return Ok(self.stop_turn(&turn_id, &verdict));
+                    }
+                }
+                // A session with no message from a person yet starts its title
+                // here, even if a developer turn ran first: a resume or a fork
+                // brings a person's history with it and keeps the title it has.
+                let first = !self
+                    .transcript
+                    .iter()
+                    .any(|(_, message)| matches!(message, Message::User { .. }));
+                let text = self.record_user_message(text, attachments, false);
+                if first {
+                    self.title_from(&text);
+                } else {
+                    self.auto_title = false;
+                }
             }
-        }
-
-        // A transcript that is empty is a session that starts here: a resume or a
-        // fork brings its history with it and keeps the title it has.
-        let first = self.transcript.is_empty();
-        let text = self.record_user_message(text, attachments, false);
-        if first {
-            self.title_from(&text);
-        } else {
-            self.auto_title = false;
+            TurnOrigin::Developer { trigger } => {
+                self.record_developer_message(input.to_owned(), trigger);
+            }
         }
 
         self.turn_started(&turn_id);
@@ -3529,6 +3750,28 @@ fn hook_output(call_id: &CallId, outcome: &Outcome) -> BashOutput {
     }
 }
 
+/// Report what background reconciliation found in the guard directory.
+fn report_background(emitter: &Emitter, background: &BackgroundReconciliation) {
+    record_reaped(emitter, &background.reaped, None);
+    if !background.unverified.is_empty() || !background.failed.is_empty() {
+        let mut parts: Vec<String> = background
+            .unverified
+            .iter()
+            .map(|item| format!("job {} could not be verified: {}", item.id, item.reason))
+            .collect();
+        parts.extend(
+            background
+                .failed
+                .iter()
+                .map(|failure| format!("background guard could not be read: {failure}")),
+        );
+        emitter.commit(EventPayload::Warning {
+            code: "background_jobs".to_owned(),
+            message: parts.join("; "),
+        });
+    }
+}
+
 /// Commit what became of the groups a set of records named.
 ///
 /// Both a resume and a turn that unwound settle records, and both owe the log the
@@ -3605,6 +3848,10 @@ impl crate::recover::Descendant {
             &self.children,
         );
         record_reaped(emitter, &self.reaped, None);
+        let background = Session::take_background_handoff(&self.id)
+            .map(|(_, reconciliation)| reconciliation)
+            .unwrap_or_default();
+        report_background(emitter, &background);
     }
 }
 
@@ -7974,6 +8221,135 @@ mod tests {
         assert_eq!(committed_of(&keeps, on_closing).len(), 1);
     }
 
+    /// A harness wake is conversation for the model, but no person typed it:
+    /// it closes no user hooks, takes no user identity, and records a developer
+    /// message instead of a user one.
+    #[tokio::test]
+    async fn a_developer_turn_skips_user_hooks_and_commits_a_developer_message() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("woken reply", FinishReason::STOP)]);
+        let turn_starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let user_hooks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let started = Arc::clone(&turn_starts);
+        let user = Arc::clone(&user_hooks);
+        let hooks = vec![
+            pointed(
+                "watcher",
+                servo_agent_sdk::HookPoint::TurnStart,
+                move |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                    assert!(matches!(
+                        event,
+                        servo_agent_sdk::HookEvent::TurnStart { .. }
+                    ));
+                    started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(servo_agent_sdk::HookOutcome::Continue)
+                },
+            ),
+            pointed(
+                "filter",
+                servo_agent_sdk::HookPoint::UserMessage,
+                move |_event: &mut servo_agent_sdk::HookEvent<'_>| {
+                    user.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(servo_agent_sdk::HookOutcome::Stop {
+                        reason: "a person did not say this".to_owned(),
+                    })
+                },
+            ),
+        ];
+        let mut set = settings(&cwd);
+        set.hooks = hooks;
+        let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+
+        let trigger = servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 };
+        let turn = session
+            .send_developer_as(
+                servo_agent_sdk::TurnId::from("turn_wake"),
+                "a job settled",
+                Some(trigger.clone()),
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the wake runs");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+        assert_eq!(
+            turn_starts.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "turn lifecycle hooks still run"
+        );
+        assert_eq!(
+            user_hooks.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "user hooks never see a harness wake"
+        );
+        assert_eq!(
+            committed_of(&keeps, on_input).len(),
+            0,
+            "the wake is not a user message"
+        );
+        let developer = committed_of(&keeps, |payload| {
+            matches!(
+                payload,
+                servo_agent_sdk::EventPayload::DeveloperMessage { .. }
+            )
+        });
+        assert!(
+            matches!(
+                developer.as_slice(),
+                [servo_agent_sdk::EventPayload::DeveloperMessage { content, trigger: event_trigger, .. }]
+                    if content == "a job settled" && *event_trigger == Some(trigger.clone())
+            ),
+            "one developer message names the wake: {developer:?}"
+        );
+        assert_eq!(provider.asked().len(), 1);
+        assert!(matches!(
+            provider.asked()[0].messages.as_slice(),
+            [Message::Developer { content }] if content == "a job settled"
+        ));
+    }
+
+    /// A wake that runs before the person says anything must not consume the
+    /// session's one generated title.
+    #[tokio::test]
+    async fn a_developer_turn_leaves_the_first_user_message_to_title_the_session() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let main = Plays::new([
+            saying("woken reply", FinishReason::STOP),
+            saying("human reply", FinishReason::STOP),
+        ]);
+        let summarizer = Plays::new([saying("Human title", FinishReason::STOP)]);
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+        let mut session = session_with_settings(&cwd, &keeps, set, main);
+        session.set_auto_title(true);
+
+        session
+            .send_developer_as(
+                servo_agent_sdk::TurnId::from("turn_wake"),
+                "a job settled",
+                None,
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the wake runs");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(
+            generated(&keeps).is_empty(),
+            "a harness wake does not title the session"
+        );
+        assert!(summarizer.asked().is_empty());
+
+        session
+            .send("a person speaking", &CancellationToken::new())
+            .await
+            .expect("the human turn runs");
+        until_titled(&keeps).await;
+        assert_eq!(generated(&keeps), vec!["Human title".to_owned()]);
+        assert_eq!(summarizer.asked().len(), 1);
+    }
+
     /// A `model.request` hook runs after the input is committed, so a turn it stops
     /// still ends with a reason: a plugin that caps requests says so on the turn
     /// whose request it refused.
@@ -10586,6 +10962,7 @@ mod tests {
             commands: Vec::new(),
             dispatcher: None,
             slash_commands: Vec::new(),
+            prompt_adornments: Vec::new(),
             approval: None,
             warnings: Vec::new(),
             on_commit: None,

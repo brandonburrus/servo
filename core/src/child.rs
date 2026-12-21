@@ -15,12 +15,12 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    ChildKind, ContextEdit, ContextInfo, EventPayload, Message, MsgId, SessionId, SessionSnapshot,
-    TurnId, TurnReason,
+    BackgroundProcesses, ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo,
+    ReasoningInfo, ReplyEnd, Result, SessionHandle, Spawned, TurnOutcome, WakeTrigger,
 };
 use servo_agent_sdk::{
-    ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo, ReasoningInfo, ReplyEnd,
-    Result, SessionHandle, Spawned, TurnOutcome,
+    ChildKind, ContextEdit, ContextInfo, EventPayload, Message, MsgId, SessionId, SessionSnapshot,
+    TurnId, TurnReason,
 };
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -425,7 +425,7 @@ impl SharedContext {
                         let _ = writeln!(text, "result: {}", shortened(content));
                     }
                 }
-                Message::User { .. } | Message::Assistant { .. } => {
+                Message::User { .. } | Message::Developer { .. } | Message::Assistant { .. } => {
                     reading = ids.contains(id);
                     if !reading {
                         continue;
@@ -436,6 +436,10 @@ impl SharedContext {
                     match message {
                         Message::User { .. } => {
                             let _ = writeln!(text, "[{id} user]\n{}", shortened(&message.text()));
+                        }
+                        Message::Developer { .. } => {
+                            let _ =
+                                writeln!(text, "[{id} developer]\n{}", shortened(&message.text()));
                         }
                         Message::Assistant {
                             content,
@@ -468,6 +472,38 @@ fn shortened(text: &str) -> String {
     }
     let kept: String = text.chars().take(READ_LIMIT).collect();
     format!("{kept}[... {} more bytes]", text.len() - kept.len())
+}
+
+/// The background service slot shared by a session's handles and its children.
+#[derive(Clone, Default)]
+struct BackgroundSlot(Arc<Mutex<Option<Arc<dyn BackgroundProcesses>>>>);
+
+impl fmt::Debug for BackgroundSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BackgroundSlot")
+            .field("installed", &self.get().is_some())
+            .finish()
+    }
+}
+
+impl BackgroundSlot {
+    fn get(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set(&self, background: Arc<dyn BackgroundProcesses>) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(background);
+    }
+
+    fn from_option(background: Option<Arc<dyn BackgroundProcesses>>) -> Self {
+        Self(Arc::new(Mutex::new(background)))
+    }
 }
 
 /// What a session is, where it runs, and what it can hand on to a child.
@@ -505,6 +541,9 @@ pub struct Hosting {
     /// The plugins whose hooks the session has turned off, written by its hook
     /// chain and read here to answer `hooks_active`.
     faults: crate::HookFaults,
+    /// The session-owned background process service, installed once the shell
+    /// exists and shared with every handle built over this hosting.
+    background: BackgroundSlot,
 }
 
 /// Where a handle sits: what it is, the host that builds its children, and the log
@@ -593,7 +632,22 @@ impl Hosting {
             redaction: Arc::new(Mutex::new(RedactionBoundary::default())),
             posture: None,
             faults: crate::HookFaults::default(),
+            background: BackgroundSlot::default(),
         }
+    }
+
+    /// Install the background process service the session's shell owns.
+    pub fn set_background(&self, background: Arc<dyn BackgroundProcesses>) {
+        self.background.set(background);
+    }
+
+    /// The session's background process service, when it has one.
+    #[must_use]
+    pub fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        if let Some(adopted) = crate::session::adopted_background(&self.id) {
+            return Some(adopted);
+        }
+        self.background.get()
     }
 
     /// The same session, reading hook faults from `faults`, which the session is
@@ -788,6 +842,14 @@ impl SessionHandle for CurrentSession {
         self.lineage.hosting.posture()
     }
 
+    fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        self.lineage.hosting.background()
+    }
+
+    fn redact_text(&self, text: &str) -> String {
+        self.lineage.hosting.redaction().redact_text(text)
+    }
+
     fn reasoning(&self) -> ReasoningInfo {
         self.lineage.hosting.reasoning().get()
     }
@@ -911,8 +973,18 @@ impl CurrentSession {
     }
 }
 
-/// What a plugin asks a child it started for.
-type Ask = (String, oneshot::Sender<Result<String>>);
+/// A turn queued for a child: an ask from a plugin, or a developer turn a
+/// settled background job woke it for.
+enum Ask {
+    User {
+        task: String,
+        reply: oneshot::Sender<Result<String>>,
+    },
+    Wake {
+        input: String,
+        trigger: WakeTrigger,
+    },
+}
 
 /// A session a plugin started, driven one turn at a time by the task that owns it.
 pub struct ChildSession {
@@ -959,6 +1031,14 @@ impl SessionHandle for ChildSession {
         self.lineage.hosting.posture()
     }
 
+    fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        self.lineage.hosting.background()
+    }
+
+    fn redact_text(&self, text: &str) -> String {
+        self.lineage.hosting.redaction().redact_text(text)
+    }
+
     fn reasoning(&self) -> ReasoningInfo {
         self.lineage.hosting.reasoning().get()
     }
@@ -981,7 +1061,10 @@ impl SessionHandle for ChildSession {
         }
         let (reply, answer) = oneshot::channel();
         self.asks
-            .send((task.to_owned(), reply))
+            .send(Ask::User {
+                task: task.to_owned(),
+                reply,
+            })
             .map_err(|_| Error::Other(format!("session {} is gone", self.lineage.hosting.id)))?;
         answer
             .await
@@ -1135,6 +1218,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         )));
     }
 
+    let background = session.background();
     // The opening turn runs inside the driver task, so that every turn of the
     // child is serialized by the task that owns it. Its outcome comes back
     // through its own channel: `spawn` reports it, no `ask` does.
@@ -1143,14 +1227,15 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // A shutdown cancels this, so the turn the child is running -- the opening one
     // included -- is interrupted rather than waited for.
     let interrupt = CancellationToken::new();
-    let driver = lineage.children.spawn_driver(drive(
+    let driver = lineage.children.spawn_driver(drive(ChildDriver {
         session,
-        spec.task.clone(),
-        opening,
-        rx,
-        lineage.children.clone(),
-        interrupt.clone(),
-    ));
+        opening: spec.task.clone(),
+        started: opening,
+        asks: rx,
+        wake_sender: asks.downgrade(),
+        children: lineage.children.clone(),
+        interrupt: interrupt.clone(),
+    }));
     // A caller that stops waiting (its hook timed out, its own turn was interrupted)
     // drops this future; the child's opening turn is then interrupted rather than
     // run to the end for an answer nobody will read.
@@ -1184,6 +1269,9 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
                     redaction: Arc::new(Mutex::new(lineage.hosting.redaction())),
                     posture: None,
                     faults,
+                    background: BackgroundSlot::from_option(
+                        background.map(|service| service as Arc<dyn BackgroundProcesses>),
+                    ),
                 },
                 host,
                 emitter,
@@ -1195,19 +1283,57 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     })
 }
 
+/// Clears a child's background wake listener on teardown, including an unwind.
+struct WakeListenerGuard(Arc<crate::Background>);
+
+impl Drop for WakeListenerGuard {
+    fn drop(&mut self) {
+        self.0.set_wake_listener(None);
+    }
+}
+
 /// Run the child's turns one at a time until every handle on it is gone.
 ///
 /// The task it was started with is the first turn, and its outcome goes to the
 /// caller waiting in `spawn`. Dropping the last handle ends the session, which is
 /// where its `session.end` hooks run.
-async fn drive(
-    mut session: Session,
+struct ChildDriver {
+    session: Session,
     opening: String,
     started: oneshot::Sender<Result<(String, ReplyEnd)>>,
-    mut asks: mpsc::UnboundedReceiver<Ask>,
+    asks: mpsc::UnboundedReceiver<Ask>,
+    wake_sender: mpsc::WeakUnboundedSender<Ask>,
     children: Children,
     interrupt: CancellationToken,
-) -> Option<Error> {
+}
+
+async fn drive(driver: ChildDriver) -> Option<Error> {
+    let ChildDriver {
+        mut session,
+        opening,
+        started,
+        mut asks,
+        wake_sender,
+        children,
+        interrupt,
+    } = driver;
+    // Background jobs a child starts can wake it into a developer turn too. The
+    // weak sender is what keeps the listener from holding the queue open after
+    // the last handle is dropped, so the child still ends when its plugin lets go.
+    let background = session.background();
+    let _wake_listener = background.as_ref().map(|background| {
+        let guard = WakeListenerGuard(Arc::clone(background));
+        background.set_wake_listener(Some(Arc::new(move |event| {
+            let Some(asks) = wake_sender.upgrade() else {
+                return;
+            };
+            let _ = asks.send(Ask::Wake {
+                input: crate::background::wake_prompt(&event),
+                trigger: event.trigger(),
+            });
+        })));
+        guard
+    });
     let mut last;
     {
         let cancel = interrupt.child_token();
@@ -1232,13 +1358,33 @@ async fn drive(
         if *stopping.borrow_and_update() {
             break;
         }
-        let (task, mut reply) = tokio::select! {
+        let ask = tokio::select! {
+            biased;
             // Between turns, so the last thing a child was asked is answered.
             _ = stopping.changed() => break,
             ask = asks.recv() => match ask {
                 Some(ask) => ask,
                 None => break,
             },
+        };
+        let (task, mut reply) = match ask {
+            Ask::User { task, reply } => (task, reply),
+            Ask::Wake { input, trigger } => {
+                // A wake has no caller to answer: its failure belongs in the
+                // child's own log, as it does when a frontend session wakes.
+                let cancel = interrupt.child_token();
+                last = match session.send_developer(&input, Some(trigger), &cancel).await {
+                    Ok(ran) => ran.reason,
+                    Err(error) => {
+                        session.emitter().commit(EventPayload::Warning {
+                            code: "turn.failed".to_owned(),
+                            message: error.to_string(),
+                        });
+                        TurnReason::Error
+                    }
+                };
+                continue;
+            }
         };
         // An ask given up on while it queued behind another turn is not started:
         // the turn would be run, and written to the log, for nobody.
@@ -1268,6 +1414,9 @@ async fn drive(
         };
         last = reason;
         let _ = reply.send(outcome);
+    }
+    if let Some(background) = &background {
+        background.set_wake_listener(None);
     }
     // A child whose last turn failed ended on an error, and its `session.end` hooks
     // are the one place that can see it: the plugin that asked already got the error.
@@ -1327,13 +1476,14 @@ pub(crate) fn answered(
 /// what a caller waiting on a session wants.
 ///
 /// Sliced at the length the transcript had before the turn was sent, and then at
-/// the message the turn asked: a turn a hook stopped asked nothing, so it has no
-/// answer -- and one it does not have must not be taken from an earlier turn.
+/// the message the turn asked: a user message or a developer wake, since both
+/// open turns. A turn a hook stopped asked nothing, so it has no answer -- and
+/// one it does not have must not be taken from an earlier turn.
 pub(crate) fn answer_since(messages: &[Message], before: usize) -> Option<String> {
     let asked = messages
         .get(before..)?
         .iter()
-        .rposition(|message| matches!(message, Message::User { .. }))?;
+        .rposition(|message| matches!(message, Message::User { .. } | Message::Developer { .. }))?;
     messages[before + asked + 1..]
         .iter()
         .rev()
@@ -3634,6 +3784,10 @@ mod tests {
         shared.sync_transcript(&[
             ("msg_2".into(), Message::user("go")),
             (
+                "msg_3".into(),
+                Message::developer("a background job settled"),
+            ),
+            (
                 "msg_4".into(),
                 Message::Assistant {
                     content: String::new(),
@@ -3660,10 +3814,14 @@ mod tests {
             },
         };
         let text = long
-            .context_text(&["msg_4".into()])
+            .context_text(&["msg_3".into(), "msg_4".into()])
             .await
             .expect("readable");
         assert!(text.len() < 10_000, "{}", text.len());
+        assert!(
+            text.contains("[msg_3 developer]\na background job settled"),
+            "{text}"
+        );
         assert!(text.contains("more bytes"), "says it cut: {text}");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -3755,7 +3913,9 @@ mod tests {
             asks,
         };
         let answering = tokio::spawn(async move {
-            let (_task, reply) = rx.recv().await.expect("the ask arrives");
+            let super::Ask::User { reply, .. } = rx.recv().await.expect("the ask arrives") else {
+                panic!("an ask is queued as a user ask");
+            };
             drop(reply);
         });
         assert_eq!(

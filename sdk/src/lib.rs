@@ -22,6 +22,7 @@
 //! the `/name` lines typed at it to the [`SlashCommand`]s the build registered.
 
 mod admin;
+mod background;
 mod command;
 mod context;
 mod error;
@@ -47,9 +48,13 @@ pub use futures::stream::BoxStream;
 pub use tokio_util::sync::CancellationToken;
 
 pub use admin::{
-    ConfigApply, ConfigChange, ConfigEntry, HookListing, PluginApply, PluginContributionsListing,
-    PluginListing, PluginPromptListing, PluginRuntimeView, PluginToggle, SettingChange,
-    SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
+    ConfigApply, ConfigChange, ConfigEntry, HookListing, PluginAdornmentListing, PluginApply,
+    PluginContributionsListing, PluginListing, PluginPromptListing, PluginRuntimeView,
+    PluginToggle, SettingChange, SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
+};
+pub use background::{
+    BackgroundProcesses, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
+    BackgroundWakeEvent, BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP,
 };
 pub use command::{Command, CommandIo, CommandSpec, Invocation, QuestionHost};
 pub use context::{
@@ -58,11 +63,12 @@ pub use context::{
 };
 pub use error::{Error, Result};
 pub use executor::{
-    ExecChild, Executor, ExecutorInfo, ExitStatus, Reaped, Signal, SpawnSpec, Stdin,
+    ExecChild, Executor, ExecutorInfo, ExitStatus, ProcessSignal, Reaped, Signal, SpawnSpec, Stdin,
 };
 pub use frontend::{
-    CommandDoc, CommandLevel, Frontend, FrontendServices, FrontendStart, PickItem, SlashCommand,
-    SubmitWhileRunning, TranscriptVerbosity,
+    CommandDoc, CommandLevel, Frontend, FrontendServices, FrontendStart, PickItem, PromptAdornment,
+    PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SubmitWhileRunning,
+    TranscriptVerbosity,
 };
 pub use hooks::{
     BashCall, BashOutput, EndReason, Hook, HookEvent, HookOutcome, ModelRef, RedactFn,
@@ -77,8 +83,9 @@ pub use palette::{Paint, Palette, Role, Tone};
 pub use plugin::{
     BuildInfo, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin, PluginConfig,
     PluginWarning, RegisteredCommand, RegisteredContextPolicy, RegisteredExecutor,
-    RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt, RegisteredProvider,
-    RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand, Registry, SettingsLayer,
+    RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt, RegisteredPromptAdornment,
+    RegisteredProvider, RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand,
+    Registry, SettingsLayer,
 };
 pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
 #[cfg(unix)]

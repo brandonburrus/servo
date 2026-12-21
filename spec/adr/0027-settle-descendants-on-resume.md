@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-18T00:00:00Z" }
 
 # ADR-0027: Resuming a session settles the work its descendants left running
 
-**Status**: Proposed
+**Status**: Proposed, amended by [ADR-0036](0036-session-owned-background-jobs.md)
 **Date**: 2026-12-18
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0008](0008-reconcile-an-orphaned-command.md) · [ADR-0009](0009-record-a-reaped-command-in-the-log.md)
@@ -301,4 +301,4 @@ the ancestor until it expires.
 
 ## Related
 
-[Tech spec: Resume and recovery](../tech/sessions.md#resume-and-recovery) · [Tech spec: Plugin system, child sessions](../tech/plugin-system.md) · [Event schema](../tech/protocols.md#event-schema) · [ADR-0008](0008-reconcile-an-orphaned-command.md) · [ADR-0009](0009-record-a-reaped-command-in-the-log.md) · [ADR-0005](0005-process-per-session.md) · [ADR-0003](0003-fixed-loop-drivable-sessions.md)
+[Tech spec: Resume and recovery](../tech/sessions.md#resume-and-recovery) · [Tech spec: Plugin system, child sessions](../tech/plugin-system.md) · [Event schema](../tech/protocols.md#event-schema) · [ADR-0008](0008-reconcile-an-orphaned-command.md) · [ADR-0009](0009-record-a-reaped-command-in-the-log.md) · [ADR-0036](0036-session-owned-background-jobs.md) · [ADR-0005](0005-process-per-session.md) · [ADR-0003](0003-fixed-loop-drivable-sessions.md)

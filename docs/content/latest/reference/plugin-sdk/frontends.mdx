@@ -13,6 +13,7 @@ A frontend owns the interactive loop for a session. It receives the slash comman
 pub trait Frontend: Send + Sync + 'static {
     fn id(&self) -> &str;
     fn install(&self, commands: Vec<Arc<dyn SlashCommand>>) {}
+    fn install_prompt_adornments(&self, adornments: Vec<Arc<dyn PromptAdornment>>) {}
     async fn run(&self, manager: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8>;
 }
 
@@ -48,8 +49,10 @@ end, as before.
 
 `Frontend::install` is called once before `run` with every slash command the
 enabled plugins contributed, aliases included; a surface that never routes
-`/name` lines can ignore it. `run` owns the process for the length of the call
-and returns the exit code written to the shell.
+`/name` lines can ignore it. `Frontend::install_prompt_adornments` is called
+once before `run` with every prompt adornment the enabled plugins contributed;
+a surface with no prompt can ignore it. `run` owns the process for the length
+of the call and returns the exit code written to the shell.
 
 `FrontendStart` carries `resume`, `model`, `task`, the resolved `commands`
 verbosity (`CommandLevel::Command` by default), `transcript`, `submit_while_running`,
@@ -72,6 +75,7 @@ when the process starts, so it is the same in every workspace the surface opens
 | `switch_to` | Move the frontend to another session. |
 | `slash_docs` | Build `CommandDoc` entries for the `/help` surface, with `CommandDoc::new` and its `with_*` methods: the struct is `#[non_exhaustive]`, so a field added later does not break a frontend. |
 | `replace_slash_commands` | Replace the surface's routable slash commands after a session reload. The default is a no-op. |
+| `replace_prompt_adornments` | Replace the surface's prompt adornments after a reload or session switch. The default is a no-op. |
 | `quit` | Ask the frontend to exit. |
 
 A command that returns a word from `kind`, such as `Skill`, is one of a kind: a
@@ -88,6 +92,46 @@ returns an error sends nothing.
 `CommandLevel` is `Description`, `Command`, or `Output`; it parses
 case-insensitively and has `as_str()` and `ALL`. The `--bash-verbosity` values are
 lowercase names.
+
+## Prompt adornments
+
+A plugin adds prompt adornments around the input field with
+`Registry::prompt_adornment`. Each `PromptAdornment` renders styled spans into
+one of four slots from the live session state:
+
+| Type | Surface |
+|---|---|
+| `PromptAdornmentSlot` | `AboveLeft`, `AboveRight`, `BelowLeft`, or `BelowRight`; `ALL` lists all four, and `as_str()` spells them `above-left`, `above-right`, `below-left`, `below-right`. |
+| `PromptAdornmentSpan` | `new(text, role)` builds one span; `text` is a single line and `role` is the palette role it is drawn in. |
+| `PromptAdornmentEnv` | Per-frame state: `cwd`, `model`, `effort`, `busy`, `turn_ms`, `background_jobs`, and `tick`. |
+| `PromptAdornment` | `Send + Sync`; `id()`, `slot()`, `order()` (default `0`), and `render(&PromptAdornmentEnv) -> Option<Vec<PromptAdornmentSpan>>`. |
+
+Rendering must be a pure function of the environment: the same environment
+renders the same spans, and drawing a frame changes nothing. `render` returns
+`None`, or an empty list, to draw nothing in that state.
+
+Within a slot, lower `order` draws first, to the left of higher orders, and ties
+keep registration order. Each adornment's spans draw contiguously as one piece,
+with at least one cell between separate pieces; left slots align to the left
+edge and right slots align to the right edge. A frontend may flatten control
+characters in span text to spaces.
+
+The terminal draws all four slots around the prompt. `above-left` follows the
+activity readout, `above-right` sits before the total session work clock so the
+clock is always visually last at the right edge, and the two below slots use the
+reserved blank row under the field, hidden while `/keybinds` is open. Its
+built-in `BackgroundJobs` adornment draws the accent wedge spinner and dim
+`Background Job(s): N` in `above-right` while background jobs run; the terminal
+merges it before plugin adornments. On a narrow terminal the clock sheds first,
+then whole right-edge pieces from the front, then trailing left-row pieces while
+more than one remains; the last left piece clips to the available cells rather
+than vanishing.
+
+`Frontend::install_prompt_adornments` installs the initial set before `run`.
+After `/reload`, the terminal replaces its set with
+`ReloadReport::prompt_adornments` through `replace_prompt_adornments`; when it
+switches sessions it asks `SessionManager::prompt_adornments` for the
+destination and replaces the set the same way.
 
 ## Session manager and handles
 
@@ -108,6 +152,9 @@ pub trait SessionManager: Send + Sync + 'static {
     fn slash_commands(
         &self, session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<dyn SlashCommand>>>;
+    fn prompt_adornments(
+        &self, session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn PromptAdornment>>>;
     fn themes(&self) -> Result<ThemeList>;
     fn theme(&self, name: &str) -> Result<Theme>;
     async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed>;
@@ -131,7 +178,9 @@ with no store.
 
 `slash_commands` returns the commands of the plugins an open session loaded, which
 the terminal installs when it switches sessions. It defaults to `None`, which
-leaves the frontend's commands as they are.
+leaves the frontend's commands as they are. `prompt_adornments` returns the
+prompt adornments of the plugins that session loaded for the same switch; it
+also defaults to `None`, leaving the frontend's adornments as they are.
 
 `themes` lists what a person can select: a `ThemeList` whose `entries` are the
 built-in themes in their own order, then the user theme files by name. Each
@@ -195,6 +244,12 @@ pub trait SessionHandle: Send + Sync {
     fn dir(&self) -> Option<PathBuf> {
         None
     }
+    fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+        None
+    }
+    fn redact_text(&self, text: &str) -> String {
+        text.to_owned()
+    }
     fn plugin_dir(&self, plugin: &str) -> Option<PathBuf> {
         self.dir().map(|dir| dir.join(PLUGIN_STATE_DIR).join(plugin))
     }
@@ -220,6 +275,9 @@ pub trait SessionHandle: Send + Sync {
         ))
     }
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
+    fn sandbox(&self) -> Option<SandboxPosture> {
+        None
+    }
     fn approval_report(&self) -> Option<ApprovalReport> {
         None
     }
@@ -280,6 +338,19 @@ handle names the child's own directory, never its parent's. The `macos` executor
 write-denies `plugins/`, so a command the model runs cannot change what a plugin
 kept there, and a fork does not copy it.
 
+`background` returns the host's session-owned background process service, or
+`None` on a handle that does not have one, such as a test stub or a handle
+reproducing a stored log. A plugin uses the service to start, inspect, wait for,
+kill, and stop a session's jobs, and can arm a non-blocking `wake` watch that
+calls the listener installed with `set_wake_listener` when the selected jobs
+settle; the host turns that wake into a developer message the model reads as a
+developer-role turn. The
+[background jobs concept](/docs/concepts/background-jobs/) describes the
+lifecycle. `redact_text` removes what the host would scrub from
+text a plugin read itself, such as a job log, before showing it to a person or
+the model. `sandbox` returns the selected executor's posture for a live session
+and `None` when the handle cannot say.
+
 `hooks_active(plugin)` says whether `plugin`'s hooks are still being called in this
 session. A hook that errors, panics, or runs past its timeout turns off every hook of
 its plugin for the rest of the session, and the host records a `plugin.error`. A slash
@@ -305,8 +376,9 @@ explicit refresh behind `/reload`: it is refused while a turn is running, rebuil
 config, plugins, prompt, dispatcher, provider, executor, hooks, commands, and
 context policy as one transaction, commits `session.reloaded` on success, and
 returns `ReloadReport` with the new prompt hash/blob, enabled plugins, rebuilt
-slash commands, and `warnings` for the person at the surface. Its default implementation returns an unsupported error so test
-and custom handles need not implement it. A failed reload leaves previous state
+slash commands and prompt adornments, and `warnings` for the person at the
+surface. Its default implementation returns an unsupported error so test and
+custom handles need not implement it. A failed reload leaves previous state
 untouched.
 
 `SessionSnapshot` carries `session`, `messages`, `ids`, `turns`,

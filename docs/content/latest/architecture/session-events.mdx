@@ -62,6 +62,7 @@ The default view maps each event to at most one message:
 | `session.created`, latest `session.reloaded`, latest `session.resumed` | The system message, pointing at the stored system prompt blob. |
 | `reasoning.changed` | No message. It updates the session's stored reasoning-effort override; an absent `reasoning_effort` clears it. |
 | `user.message` | A user message with its content parts. A message steered into a running turn is the same message at the position it was committed. |
+| `developer.message` | A developer message with its content parts. The harness writes it, not the person: it starts a turn and encodes in the developer role without user hooks, attachments, mentions, skills, steering markers, or title derivation. A background wake carries an optional trigger (`background_jobs` with the settled count), which the terminal draws as a primary cyan `↵` activation note (`Servo activated from N background job(s) completing`) in italic dim text instead of a user message. |
 | `model.response` | An assistant message with text, reasoning when present, and any tool calls. |
 | `tool.finished`, `tool.vetoed` | A tool result keyed by call ID. A vetoed call reads `denied by <plugin>: <reason>`. |
 | `shell.finished` | A user message at the position of the event, `<shell command="…">` around the result, with the id the event carries. A command a person ran has no call to answer, so it is not a tool result. `shell.started` adds no message. |
@@ -96,7 +97,8 @@ prompt remains current. The prompt never appears in `message_ids`.
 
 ## A turn in the log
 
-A normal turn follows a fixed event sequence:
+A normal turn follows a fixed event sequence; a background wake starts the same
+sequence with `developer.message` in place of `user.message`:
 
 <Steps>
 

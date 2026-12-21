@@ -1,4 +1,8 @@
-use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+use serde::de::Error as _;
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::protocol::{
@@ -225,6 +229,81 @@ impl Event {
     }
 }
 
+/// What caused the harness to activate an agent turn by itself.
+///
+/// A developer message carries the instruction the model receives; this names
+/// the event for the transcript, which says why the harness spoke without
+/// repeating the model-facing prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WakeTrigger {
+    /// The requested background jobs settled.
+    BackgroundJobs {
+        /// How many jobs settled in this wake.
+        count: usize,
+    },
+    /// A trigger kind this build does not know, kept so a newer build's log
+    /// stays readable and rewrites without dropping its metadata.
+    Unknown {
+        /// The `kind` the newer build wrote.
+        kind: String,
+        /// Every other field the trigger carried, ordered deterministically.
+        fields: BTreeMap<String, Value>,
+    },
+}
+
+impl Serialize for WakeTrigger {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match self {
+            Self::BackgroundJobs { count } => {
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("kind", "background_jobs")?;
+                map.serialize_entry("count", count)?;
+                map.end()
+            }
+            Self::Unknown { kind, fields } => {
+                let mut map = serializer.serialize_map(Some(1 + fields.len()))?;
+                map.serialize_entry("kind", kind)?;
+                for (name, value) in fields {
+                    if name != "kind" {
+                        map.serialize_entry(name, value)?;
+                    }
+                }
+                map.end()
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for WakeTrigger {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let mut map = Map::<String, Value>::deserialize(deserializer)?;
+        let kind = map
+            .remove("kind")
+            .ok_or_else(|| D::Error::missing_field("kind"))?;
+        let kind = kind
+            .as_str()
+            .ok_or_else(|| D::Error::custom("wake trigger `kind` must be a string"))?
+            .to_owned();
+        if kind == "background_jobs" {
+            let count = map
+                .remove("count")
+                .ok_or_else(|| D::Error::missing_field("count"))?;
+            let count = serde_json::from_value::<usize>(count).map_err(D::Error::custom)?;
+            return Ok(Self::BackgroundJobs { count });
+        }
+        Ok(Self::Unknown {
+            kind,
+            fields: map.into_iter().collect(),
+        })
+    }
+}
+
 /// The event vocabulary this slice can emit. Names and fields come from
 /// `spec/tech/protocols.md`; renaming one breaks stored logs.
 ///
@@ -363,6 +442,19 @@ pub enum EventPayload {
         /// steering existed reads as it always did.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         steered: bool,
+    },
+    /// Instruction text the harness delivered to the model on its own, such as
+    /// a background job's wake-up. It is conversation, but not words a person
+    /// typed: it runs no `UserMessage` hooks and names no session title.
+    ///
+    /// `trigger` names what activated the harness when it spoke on its own;
+    /// absent for a developer message that was not a wake.
+    #[serde(rename = "developer.message")]
+    DeveloperMessage {
+        msg_id: MsgId,
+        content: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trigger: Option<WakeTrigger>,
     },
     #[serde(rename = "turn.started")]
     TurnStarted { turn_id: TurnId },
@@ -747,6 +839,163 @@ mod tests {
             panic!("a user message");
         };
         assert!(!steered, "an absent flag is a message that opened a turn");
+    }
+
+    #[test]
+    fn a_developer_message_round_trips_as_its_own_event() {
+        let payload = EventPayload::DeveloperMessage {
+            msg_id: MsgId::from("msg_2"),
+            content: "a job settled".to_owned(),
+            trigger: None,
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "type": "developer.message",
+                "msg_id": "msg_2",
+                "content": "a job settled"
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            payload
+        );
+    }
+
+    #[test]
+    fn a_wake_trigger_round_trips_and_is_absent_when_none() {
+        let payload = EventPayload::DeveloperMessage {
+            msg_id: MsgId::from("msg_3"),
+            content: "the job settled".to_owned(),
+            trigger: Some(WakeTrigger::BackgroundJobs { count: 2 }),
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(
+            json["trigger"],
+            serde_json::json!({"kind": "background_jobs", "count": 2})
+        );
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            payload
+        );
+        let plain = EventPayload::DeveloperMessage {
+            msg_id: MsgId::from("msg_4"),
+            content: "not a wake".to_owned(),
+            trigger: None,
+        };
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(json.get("trigger").is_none());
+    }
+
+    #[test]
+    fn a_background_jobs_wake_trigger_keeps_its_wire_shape() {
+        let trigger = WakeTrigger::BackgroundJobs { count: 2 };
+        assert_eq!(
+            serde_json::to_string(&trigger).unwrap(),
+            r#"{"kind":"background_jobs","count":2}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<WakeTrigger>(r#"{"kind":"background_jobs","count":2}"#).unwrap(),
+            trigger
+        );
+        assert_eq!(
+            serde_json::from_str::<WakeTrigger>(
+                r#"{"kind":"background_jobs","count":2,"from_a_newer_build":true}"#
+            )
+            .unwrap(),
+            trigger,
+            "extra fields on a known trigger stay ignored as before"
+        );
+    }
+
+    #[test]
+    fn an_unknown_wake_trigger_keeps_its_kind_and_metadata() {
+        let raw =
+            r#"{"kind":"future_trigger","zeta":1,"alpha":{"nested":[true,"x"]},"label":"new"}"#;
+        let trigger =
+            serde_json::from_str::<WakeTrigger>(raw).expect("unknown trigger is readable");
+        let WakeTrigger::Unknown {
+            ref kind,
+            ref fields,
+        } = trigger
+        else {
+            panic!("an unknown kind does not become a known trigger");
+        };
+        assert_eq!(kind, "future_trigger");
+        assert_eq!(fields.get("label"), Some(&Value::String("new".to_owned())));
+        assert_eq!(fields.get("zeta"), Some(&Value::from(1)));
+        assert_eq!(
+            fields.get("alpha"),
+            Some(&serde_json::json!({"nested": [true, "x"]}))
+        );
+        let rewritten = serde_json::to_string(&trigger).unwrap();
+        assert_eq!(
+            rewritten,
+            r#"{"kind":"future_trigger","alpha":{"nested":[true,"x"]},"label":"new","zeta":1}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<WakeTrigger>(&rewritten).unwrap(),
+            trigger
+        );
+        assert_eq!(
+            serde_json::to_string(&trigger).unwrap(),
+            rewritten,
+            "rewriting an unknown trigger is deterministic"
+        );
+
+        let payload = EventPayload::DeveloperMessage {
+            msg_id: MsgId::from("msg_5"),
+            content: "a newer trigger spoke".to_owned(),
+            trigger: Some(trigger),
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(
+            json["trigger"],
+            serde_json::json!({
+                "kind": "future_trigger",
+                "alpha": {"nested": [true, "x"]},
+                "label": "new",
+                "zeta": 1
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            payload
+        );
+    }
+
+    #[test]
+    fn an_unknown_wake_trigger_may_carry_no_extra_fields() {
+        let trigger = serde_json::from_str::<WakeTrigger>(r#"{"kind":"bare_future"}"#).unwrap();
+        assert_eq!(
+            trigger,
+            WakeTrigger::Unknown {
+                kind: "bare_future".to_owned(),
+                fields: BTreeMap::new(),
+            }
+        );
+        assert_eq!(
+            serde_json::to_string(&trigger).unwrap(),
+            r#"{"kind":"bare_future"}"#
+        );
+    }
+
+    #[test]
+    fn a_wake_trigger_without_a_valid_kind_or_count_is_refused() {
+        for raw in [
+            r#"{"count":2}"#,
+            r#"{"kind":4}"#,
+            r#"{"kind":null}"#,
+            r#"{"kind":"background_jobs"}"#,
+            r#"{"kind":"background_jobs","count":"two"}"#,
+            r#"{"kind":"background_jobs","count":-1}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<WakeTrigger>(raw).is_err(),
+                "{raw} is not a valid wake trigger"
+            );
+        }
     }
 
     /// The flag is written only when set, and survives a round trip.

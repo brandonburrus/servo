@@ -87,8 +87,10 @@ impl Outcome {
 
 /// Summarize everything before the last turn that is not pinned, and replace it.
 ///
-/// The last turn is the last user message that opened a turn and what followed it,
-/// steered messages included: it stays as it is, and so do pinned messages. Summaries an earlier compaction left are read in as
+/// The last turn is the last user or developer message that opened a turn and
+/// what followed it, steered messages included: it stays as it is, and so do
+/// pinned messages. Developer wakes open turns too, so they mark a boundary the
+/// same way. Summaries an earlier compaction left are read in as
 /// part of the input and replaced by the new one, so a session's older context stays
 /// one summary however often it is compacted. Nothing is committed unless the summarizer answered,
 /// so a failure leaves the session exactly as it was.
@@ -108,7 +110,7 @@ pub(crate) async fn compact(session: &dyn SessionHandle) -> Result<Outcome, Stri
     let Some(last_turn) = info
         .entries
         .iter()
-        .rposition(|entry| entry.role == "user" && !entry.steered)
+        .rposition(|entry| matches!(entry.role, "user" | "developer") && !entry.steered)
     else {
         return Ok(Outcome::Nothing);
     };
@@ -479,6 +481,24 @@ mod tests {
             !spec.task.contains("text of msg_5"),
             "the last turn is not summarized: {}",
             spec.task
+        );
+    }
+
+    #[tokio::test]
+    async fn a_developer_wake_opens_the_last_turn_like_a_user_message() {
+        let mut info = conversation();
+        info.entries[4] = entry("msg_5", "developer", 40);
+        let session = Fake::new(info, answers("the build was fixed"));
+
+        compact(&*session).await.expect("compacts");
+
+        assert_eq!(
+            *session.edits.lock().unwrap(),
+            [ContextEdit::summarize(
+                ids(&["msg_1", "msg_2", "msg_3", "msg_4"]),
+                "the build was fixed"
+            )],
+            "the last turn opens at the developer wake"
         );
     }
 

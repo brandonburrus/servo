@@ -814,6 +814,7 @@ pub struct SessionTrace {
     tools: HashMap<String, Active>,
     commands: HashMap<String, Active>,
     pending_user: Vec<String>,
+    pending_developer: Vec<String>,
     order: u64,
 }
 
@@ -856,6 +857,7 @@ impl SessionTrace {
             tools: HashMap::new(),
             commands: HashMap::new(),
             pending_user: Vec::new(),
+            pending_developer: Vec::new(),
             order: 0,
         }
     }
@@ -1068,6 +1070,13 @@ impl SessionTrace {
                     }
                 }
             }
+            EventPayload::DeveloperMessage { content: text, .. } => {
+                // Developer input is always the message that opens its turn, so
+                // it waits for that turn's span like a user message does.
+                if content && !text.is_empty() {
+                    self.pending_developer.push(text.clone());
+                }
+            }
             EventPayload::TurnStarted { turn_id } => {
                 let id = turn_id.to_string();
                 let parent = self.session.as_ref().map_or_else(
@@ -1097,6 +1106,12 @@ impl SessionTrace {
                     span.add_event(
                         "user.message",
                         vec![KeyValue::new("servo.content.user", text)],
+                    );
+                }
+                for text in self.pending_developer.drain(..) {
+                    span.add_event(
+                        "developer.message",
+                        vec![KeyValue::new("servo.content.developer", text)],
                     );
                 }
                 let order = self.next_order();
@@ -1966,6 +1981,11 @@ mod tests {
             }],
             steered: false,
         });
+        trace.observe(&EventPayload::DeveloperMessage {
+            msg_id: MsgId::from("msg-dev"),
+            content: format!("DEVELOPER_{suffix}"),
+            trigger: None,
+        });
         trace.observe(&EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-1"),
         });
@@ -2066,6 +2086,11 @@ mod tests {
         {
             let mut trace = trace.lock().unwrap();
             trace.observe(&with_effort(session_created("sess-effort"), "high"));
+            trace.observe(&EventPayload::DeveloperMessage {
+                msg_id: "msg_dev".into(),
+                content: "DEVELOPER_VISIBLE CONFIG_SECRET_VALUE".into(),
+                trigger: None,
+            });
             trace.observe(&EventPayload::TurnStarted {
                 turn_id: TurnId::from("turn-1"),
             });
@@ -2261,6 +2286,7 @@ mod tests {
         let rendered = format!("{:?}", collector.spans());
         for sentinel in [
             "USER_SECRET",
+            "DEVELOPER_SECRET",
             "ASSISTANT_SECRET",
             "REASONING_SECRET",
             "DESC_SECRET",
@@ -2288,6 +2314,7 @@ mod tests {
         let rendered = format!("{:?}", collector.spans());
         for sentinel in [
             "USER_VISIBLE",
+            "DEVELOPER_VISIBLE",
             "ASSISTANT_VISIBLE",
             "REASONING_VISIBLE",
             "DESC_VISIBLE",

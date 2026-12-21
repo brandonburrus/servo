@@ -11,7 +11,7 @@ use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::protocol::{
@@ -195,6 +195,13 @@ impl SessionState {
             .store(tokens.unwrap_or(0), Ordering::Relaxed);
     }
 
+    /// Record whether the session is closing for good, so a `SessionEnd`
+    /// hook that is also called when a reload removes its plugin can tell the
+    /// two apart.
+    pub fn set_ending(&self, ending: bool) {
+        self.cells.ending.store(ending, Ordering::Release);
+    }
+
     /// Record the model the session asks now, or that it is not known yet.
     ///
     /// The host sets it at start and again when a model switch changes it, so a
@@ -304,6 +311,17 @@ impl SessionCtx {
         }
     }
 
+    /// Whether this `SessionEnd` belongs to a session closing for good rather
+    /// than a reload removing the plugin that registered the hook.
+    ///
+    /// The host sets it before the session-end hooks of a real close. A reload
+    /// that drops a plugin runs that plugin's `SessionEnd` while this is false,
+    /// so a hook that owns session-scoped cleanup can leave live state alone.
+    #[must_use]
+    pub fn session_ending(&self) -> bool {
+        self.state.ending.load(Ordering::Acquire)
+    }
+
     /// The id of the plugin this context is tagged with.
     #[must_use]
     pub fn plugin(&self) -> &str {
@@ -381,6 +399,8 @@ struct StateMap {
     warner: Mutex<Option<Warner>>,
     /// How the host scrubs text it records.
     redactor: Mutex<Option<Scrubber>>,
+    /// Whether the session is closing for good.
+    ending: AtomicBool,
 }
 
 /// How the host takes a plugin's warning: the plugin's id, then the text.

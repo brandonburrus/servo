@@ -21,6 +21,8 @@ sessions/<ulid>/
   blobs/<sha256>         # content-addressed prompts, parsed replies, and attached files
   outputs/bash-<n>.txt   # full bash output the log truncated
   run/<pid>-<n>.guard    # process group of a command still running
+  jobs/<id>.log          # merged stdout and stderr of a background job
+  jobs/run/<id>.guard    # process group of a background job still running
   plugins/<id>/          # a plugin's own state for this session
   bin/                   # command shims, rebuilt at each start
 ```
@@ -43,8 +45,10 @@ for example the [checkpoints plugin](/reference/built-in-plugins/checkpoints/)'s
 restore-point repository in `plugins/checkpoints/`. Servo creates nothing there:
 a plugin makes its own directory, mode `0700`, when it first writes. Under the
 `macos` executor, commands the model runs cannot write, rename, or remove anything
-in `plugins/`, so what a plugin finds there is what it left. The directory goes with
-the session when the session is removed, and a fork does not copy it.
+in `plugins/`, so what a plugin finds there is what it left. The jobs plugin keeps
+per-job metadata in `plugins/jobs/<id>.json`, while the host-owned job logs and
+guards stay under `jobs/`. Both directories go with the session when the session
+is removed, and a fork does not copy either.
 
 ## Forks
 
@@ -59,7 +63,7 @@ The fork holds its own copies of every blob and saved output its log cites, so
 `$SESSION/outputs/bash-<n>.txt` in a copied result reads the fork's file and
 `servo session inspect` verifies copied records. `run/`, `jobs/`, `plugins/`,
 `dropped`, and `reaped` are not copied, so a fork starts with none of its
-source's plugin state, such as restore points. The source directory is never
+source's plugin state, background jobs, or restore points. The source directory is never
 written, and the log is written whole, so a crash leaves either no fork or a
 complete one.
 
@@ -84,6 +88,14 @@ it.
   stops what the child left running and finishes the turn it left open. The
   resumed session's log records each group with `session_id` naming the child;
   the child's own log records its own groups without one.
+- Background job guards in `jobs/run/` are checked through the selected
+  executor's `reap`. A group confirmed stopped is recorded as killed and its
+  guard removed; a group that cannot be confirmed is not signalled, its guard
+  stays, and the job is reported as unverified with a reason rather than running
+  or stopped. Descendant sessions' job guards are checked on the same resume, and
+  unresolved guards produce a `background_jobs` warning. At the end of a real
+  session, every background job is stopped regardless of whether the jobs plugin
+  is enabled.
 - `meta.json` is rebuilt from the log if missing or behind.
 
 The resume starts with the configuration and surface resolved from the
@@ -119,5 +131,6 @@ session directory.
 ## Related
 
 - [Servo Events](/reference/servo-events/)
+- [Background jobs](/docs/concepts/background-jobs/)
 - [Servo Protocol](/reference/servo-protocol/)
 - [servo session](/reference/commands/session/)

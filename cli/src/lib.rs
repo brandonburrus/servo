@@ -350,6 +350,9 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
     // The commands go in before the surface can accept a typed line, so a
     // `/name` line always has somewhere to go.
     chosen.frontend.install(chosen.commands);
+    chosen
+        .frontend
+        .install_prompt_adornments(chosen.prompt_adornments);
     let manager: Arc<dyn SessionManager> = Arc::new(manager::Sessions::with_startup(
         at.as_ref().map(std::path::PathBuf::from),
         policy,

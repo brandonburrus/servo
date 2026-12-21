@@ -17,7 +17,8 @@ use serde_json::Map;
 use servo_agent_core::{CorePlugin, PluginError, PluginSet, Sources, admin};
 use servo_agent_sdk::{
     Frontend, Manifest, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable,
-    RegisteredSlashCommand, Registry, Result, SlashCommand,
+    PromptAdornment, PromptAdornmentSlot, RegisteredPromptAdornment, RegisteredSlashCommand,
+    Registry, Result, SlashCommand,
 };
 
 use crate::args::Fail;
@@ -87,6 +88,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
         servo_agent_plugin_compaction::plugin(),
         servo_agent_plugin_worktree::plugin(),
         servo_agent_plugin_checkpoints::plugin(),
+        servo_agent_plugin_jobs::plugin(),
         servo_agent_plugin_btw::plugin(),
     ];
     plugins.extend(tui());
@@ -157,6 +159,8 @@ pub(crate) struct Surface {
     pub(crate) frontend: Arc<dyn Frontend>,
     /// Every slash command the build's plugins registered, in load order.
     pub(crate) commands: Vec<Arc<dyn SlashCommand>>,
+    /// Every prompt adornment the build's plugins registered, in load order.
+    pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
 }
 
 /// The surface this build has under `id`, when it linked one.
@@ -174,6 +178,7 @@ pub(crate) struct Surface {
 pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
     let contributions = plugins.contributions();
     let commands = commands(plugins);
+    let prompt_adornments = adornments(plugins);
     contributions
         .frontends()
         .iter()
@@ -183,6 +188,7 @@ pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
             id: id.to_owned(),
             frontend: registered.into_frontend(),
             commands,
+            prompt_adornments,
         })
 }
 
@@ -194,6 +200,17 @@ pub(crate) fn commands(plugins: &PluginSet) -> Vec<Arc<dyn SlashCommand>> {
         .iter()
         .cloned()
         .map(RegisteredSlashCommand::into_command)
+        .collect()
+}
+
+/// Every prompt adornment the loaded plugins registered, in load order.
+pub(crate) fn adornments(plugins: &PluginSet) -> Vec<Arc<dyn PromptAdornment>> {
+    plugins
+        .contributions()
+        .prompt_adornments()
+        .iter()
+        .cloned()
+        .map(RegisteredPromptAdornment::into_adornment)
         .collect()
 }
 
@@ -234,6 +251,8 @@ struct Row {
     prompts: Vec<(String, i32)>,
     /// Slash-command names, in registration order.
     slash_commands: Vec<String>,
+    /// Prompt-adornment id, slot and order, in registration order.
+    prompt_adornments: Vec<(String, PromptAdornmentSlot, i32)>,
     /// Frontend ids.
     frontends: Vec<String>,
     /// Secret-store ids.
@@ -271,6 +290,11 @@ impl From<PluginListing> for Row {
                 .map(|prompt| (prompt.id, prompt.order))
                 .collect(),
             slash_commands: contributions.slash_commands,
+            prompt_adornments: contributions
+                .prompt_adornments
+                .into_iter()
+                .map(|adornment| (adornment.id, adornment.slot, adornment.order))
+                .collect(),
             frontends: contributions.frontends,
             secret_stores: contributions.secret_stores,
             redactors: contributions.redactors,
@@ -526,6 +550,7 @@ fn render_table(rows: &[Row]) -> String {
         "HOOKS",
         "PROMPTS",
         "SLASH",
+        "ADORNMENTS",
         "FRONTENDS",
         "STORES",
         "REDACTORS",
@@ -558,6 +583,12 @@ fn render_table(rows: &[Row]) -> String {
                         .collect::<Vec<_>>(),
                 ),
                 column(&row.slash_commands),
+                column(
+                    &row.prompt_adornments
+                        .iter()
+                        .map(|(id, slot, order)| format!("{id}@{slot}:{order}"))
+                        .collect::<Vec<_>>(),
+                ),
                 column(&row.frontends),
                 column(&row.secret_stores),
                 column(&row.redactors),
@@ -603,6 +634,13 @@ impl Row {
             .iter()
             .map(|(id, order)| serde_json::json!({ "id": id, "order": order }))
             .collect();
+        let prompt_adornments: Vec<serde_json::Value> = self
+            .prompt_adornments
+            .iter()
+            .map(|(id, slot, order)| {
+                serde_json::json!({ "id": id, "slot": slot.as_str(), "order": order })
+            })
+            .collect();
         serde_json::json!({
             "id": self.id,
             "version": self.version,
@@ -613,6 +651,7 @@ impl Row {
             "hooks": hooks,
             "prompts": prompts,
             "slash_commands": self.slash_commands,
+            "prompt_adornments": prompt_adornments,
             "frontends": self.frontends,
             "secret_stores": self.secret_stores,
             "redactors": self.redactors,
@@ -682,6 +721,13 @@ mod tests {
             Some(&servo_agent_plugin_checkpoints::ID),
             "{ids:?}"
         );
+    }
+
+    /// The jobs plugin is linked like the other shipped plugins, so the `job`
+    /// command and `/jobs` exist in every build and `jobs.disabled` works.
+    #[test]
+    fn the_build_links_the_jobs_plugin() {
+        assert!(ids().contains(&servo_agent_plugin_jobs::ID), "{:?}", ids());
     }
 
     /// The side-question plugin is linked like the other shipped plugins, so
@@ -809,6 +855,7 @@ mod tests {
                 "HOOKS",
                 "PROMPTS",
                 "SLASH",
+                "ADORNMENTS",
                 "FRONTENDS",
                 "STORES",
                 "REDACTORS",
@@ -1066,6 +1113,11 @@ mod tests {
                 }],
                 frontends: vec!["tui".to_owned()],
                 slash_commands: vec!["thing".to_owned()],
+                prompt_adornments: vec![servo_agent_sdk::PluginAdornmentListing {
+                    id: "jobs".to_owned(),
+                    slot: servo_agent_sdk::PromptAdornmentSlot::AboveRight,
+                    order: 5,
+                }],
                 secret_stores: vec!["store".to_owned()],
                 redactors: vec!["redactor".to_owned()],
                 executors: vec!["mode".to_owned()],
@@ -1089,6 +1141,10 @@ mod tests {
             serde_json::json!([{"id": "block", "order": 10}])
         );
         assert_eq!(value["slash_commands"], serde_json::json!(["thing"]));
+        assert_eq!(
+            value["prompt_adornments"],
+            serde_json::json!([{"id": "jobs", "slot": "above-right", "order": 5}])
+        );
         assert_eq!(value["frontends"], serde_json::json!(["tui"]));
         assert_eq!(value["secret_stores"], serde_json::json!(["store"]));
         assert_eq!(value["redactors"], serde_json::json!(["redactor"]));

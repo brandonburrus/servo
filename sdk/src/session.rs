@@ -248,6 +248,23 @@ pub trait SessionHandle: Send + Sync {
         None
     }
 
+    /// The session's background process service, when the host has one.
+    ///
+    /// A handle that only reproduces a stored log or a test's stub answers
+    /// `None`.
+    fn background(&self) -> Option<Arc<dyn crate::BackgroundProcesses>> {
+        None
+    }
+
+    /// `text` with what the host would scrub from it removed.
+    ///
+    /// A plugin reading its own files, such as a job log, passes what it read
+    /// through here before showing a person or the model. A handle without a
+    /// redactor returns the text unchanged.
+    fn redact_text(&self, text: &str) -> String {
+        text.to_owned()
+    }
+
     /// Where `plugin` keeps this session's state: `<session>/plugins/<plugin>`.
     ///
     /// The directory is not created. The host write-protects the parent from the
@@ -531,6 +548,8 @@ pub struct ReloadReport {
     pub plugins: Vec<crate::PluginRef>,
     /// The rebuilt slash-command list for the active surface.
     pub slash_commands: Vec<std::sync::Arc<dyn crate::SlashCommand>>,
+    /// The rebuilt prompt adornments for the active surface.
+    pub prompt_adornments: Vec<std::sync::Arc<dyn crate::PromptAdornment>>,
     /// What a person should be told about the reloaded session, one line each:
     /// what startup would have warned about, and what the reload changed under
     /// them. A warning never stops a reload.
@@ -544,6 +563,7 @@ impl std::fmt::Debug for ReloadReport {
             .field("system_prompt_blob", &self.system_prompt_blob)
             .field("plugins", &self.plugins)
             .field("slash_commands", &self.slash_commands.len())
+            .field("prompt_adornments", &self.prompt_adornments.len())
             .field("warnings", &self.warnings)
             .finish()
     }

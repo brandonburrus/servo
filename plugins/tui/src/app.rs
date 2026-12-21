@@ -11,14 +11,14 @@ use crossterm::event::{
 use servo_agent_sdk::without_escapes;
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, CallId, ContentPart, Escalation, Event, EventPayload,
-    NetworkGrant, QuestionId, QuestionReply, ReapOutcome, StartupQuestion, ToolCallDelta, TurnId,
-    TurnReason, Usage,
+    InvocationId, NetworkGrant, QuestionId, QuestionReply, ReapOutcome, StartupQuestion,
+    ToolCallDelta, TurnId, TurnReason, Usage, WakeTrigger,
 };
 use servo_agent_sdk::{
     CommandLevel, Delivery, StreamItem, SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
 };
 use std::borrow::Cow;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -73,6 +73,8 @@ pub(crate) enum NoteKind {
     Question,
     /// Something to look twice at, where the surface carried on regardless.
     Warning,
+    /// The harness activated itself, such as when a background job settled.
+    Wake,
 }
 
 /// The kind of file a turn carried, which is the word the transcript draws for it.
@@ -237,6 +239,11 @@ pub(crate) struct Tool {
     /// call that asks more than once counts each one and the summary can keep
     /// questions apart from ordinary commands.
     pub(crate) questions: usize,
+    /// How many background jobs this call started cleanly.
+    ///
+    /// Counted when the nested `job start` invocation records a zero exit, so a
+    /// failed or unclosed start is not rolled up as a job.
+    pub(crate) background_jobs: usize,
 }
 
 /// How a command ended.
@@ -520,10 +527,12 @@ pub(crate) struct Summary {
     /// How long the model thought.
     pub(crate) thought: Option<Duration>,
     /// How many commands finished cleanly, not counting the ones that loaded a
-    /// skill or asked the owner a question.
+    /// skill, asked the owner a question, or started background jobs.
     pub(crate) commands: usize,
     /// How many questions the model asked the owner through finished calls.
     pub(crate) questions: usize,
+    /// How many background jobs were started cleanly.
+    pub(crate) background_jobs: usize,
     /// How many skills were loaded, by the person or by the model.
     pub(crate) skills: usize,
 }
@@ -531,7 +540,11 @@ pub(crate) struct Summary {
 impl Summary {
     /// Whether there is anything to say.
     fn says_something(&self) -> bool {
-        self.thought.is_some() || self.commands > 0 || self.questions > 0 || self.skills > 0
+        self.thought.is_some()
+            || self.commands > 0
+            || self.questions > 0
+            || self.background_jobs > 0
+            || self.skills > 0
     }
 }
 
@@ -557,7 +570,8 @@ pub(crate) fn group_summary_stats(
 }
 
 /// What a folded stretch of blocks adds up to: how long was thought, how many
-/// commands finished cleanly, and how many skills were loaded.
+/// commands finished cleanly, how many background jobs were started, how many
+/// questions were asked, and how many skills were loaded.
 pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
     let mut thought = Duration::ZERO;
     let mut summary = Summary::default();
@@ -568,11 +582,20 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                 ..
             } if *wait >= crate::view::THOUGHT_FLOOR => thought += *wait,
             Block::Tool(tool) if tool.state == ToolState::Ok => {
+                let mut ordinary = true;
                 if tool.skill_load().is_some() {
                     summary.skills += 1;
-                } else if tool.questions > 0 {
+                    ordinary = false;
+                }
+                if tool.questions > 0 {
                     summary.questions += tool.questions;
-                } else {
+                    ordinary = false;
+                }
+                if tool.background_jobs > 0 {
+                    summary.background_jobs += tool.background_jobs;
+                    ordinary = false;
+                }
+                if ordinary {
                     summary.commands += 1;
                 }
             }
@@ -700,6 +723,8 @@ pub(crate) enum Action {
     Resolve(ApprovalId, ApprovalDecision),
     /// Answer or decline the owner question on screen.
     ResolveQuestion(QuestionId, QuestionReply),
+    /// Stop every background job the session has running.
+    ForceStop,
 }
 
 /// The refusals an approval box names, at most.
@@ -1079,8 +1104,11 @@ pub(crate) struct App {
     pub(crate) dirty: usize,
     /// The transcript as the view last drew it.
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
-    /// How many idle ticks the surface has seen, for the spinner's own cadence.
+    /// How many ticks the transcript has seen while busy, for its spinners.
     pub(crate) ticks: u64,
+    /// How many ticks the surface has seen, for prompt adornments; unlike the
+    /// transcript's spinners, these advance while the session is idle.
+    pub(crate) adornment_ticks: u64,
     reply: Option<usize>,
     /// The calls of the round in flight, as the model writes them.
     ///
@@ -1103,6 +1131,30 @@ pub(crate) struct App {
     /// function of numbers the surface already has: a snapshot of the screen is
     /// reproducible, and a test sets this to a value instead of waiting for one.
     pub(crate) turn_ms: Option<u64>,
+    /// How many background jobs the session has running, as last read from it.
+    pub(crate) background_jobs: usize,
+    /// Whether the pop-up asking to force-stop them is open.
+    pub(crate) force_stop: bool,
+    /// Whether the last draw actually showed the force-stop question, so Enter
+    /// cannot confirm a prompt the reader has not seen.
+    pub(crate) force_stop_shown: bool,
+    /// Nested `job start` invocations waiting for their completion, by call.
+    job_starts: HashMap<InvocationId, CallId>,
+}
+
+/// The transcript's words for what activated the harness.
+fn wake_caption(trigger: &WakeTrigger) -> String {
+    match trigger {
+        WakeTrigger::BackgroundJobs { count } => {
+            let jobs = if *count == 1 {
+                "background job"
+            } else {
+                "background jobs"
+            };
+            format!("Servo activated from {count} {jobs} completing")
+        }
+        WakeTrigger::Unknown { .. } => "Servo activated".to_owned(),
+    }
 }
 
 impl App {
@@ -1169,11 +1221,26 @@ impl App {
             dirty: 0,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             ticks: 0,
+            adornment_ticks: 0,
             reply: None,
             composing: Vec::new(),
             turn_since: None,
             thinking: None,
             turn_ms: None,
+            background_jobs: 0,
+            force_stop: false,
+            force_stop_shown: false,
+            job_starts: HashMap::new(),
+        }
+    }
+
+    /// Record how many background jobs the session has running, closing the
+    /// force-stop pop-up when there is nothing left to stop.
+    pub(crate) fn set_background_jobs(&mut self, count: usize) {
+        self.background_jobs = count;
+        if count == 0 {
+            self.force_stop = false;
+            self.force_stop_shown = false;
         }
     }
 
@@ -1319,6 +1386,7 @@ impl App {
             open.tick();
         }
         self.clock();
+        self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
         if !self.status.busy() {
             return;
         }
@@ -1507,6 +1575,7 @@ impl App {
             self.frozen_high = settled.high;
             self.unseen = settled.unseen;
         }
+        self.force_stop_shown = self.force_stop && settled.force_stop_shown;
         self.dirty = self.blocks.len();
     }
 
@@ -1763,6 +1832,21 @@ impl App {
                 self.effort = None;
                 true
             }
+            EventPayload::DeveloperMessage {
+                content, trigger, ..
+            } => {
+                // A harness wake is not a line the person typed: it has no user
+                // mark, carries no attachments or slash commands, and is drawn
+                // as what activated the harness rather than as the full prompt
+                // the model received.
+                let (kind, text) = match trigger {
+                    Some(trigger) => (NoteKind::Wake, wake_caption(&trigger)),
+                    None => (NoteKind::Remark, content),
+                };
+                self.push_block(Block::Note { kind, text });
+                self.reply = None;
+                true
+            }
             EventPayload::UserMessage {
                 content, steered, ..
             } => {
@@ -1968,6 +2052,7 @@ impl App {
                     started: Some(Instant::now()),
                     person,
                     questions: 0,
+                    background_jobs: 0,
                 };
                 match self.started_call(&tool.call_id) {
                     Some(at) => {
@@ -2112,6 +2197,25 @@ impl App {
             // and the next surface to open it either stopped it or could not say
             // it did. Both are worth a line: the second one may still be changing
             // the workspace, and nothing else in this transcript says so.
+            EventPayload::CommandInvoked {
+                call_id: Some(call_id),
+                invocation_id,
+                name,
+                argv,
+            } if name == "job" && argv.first().is_some_and(|arg| arg == "start") => {
+                self.job_starts.insert(invocation_id, call_id);
+                false
+            }
+            EventPayload::CommandFinished {
+                invocation_id,
+                exit_code,
+                ..
+            } => {
+                let Some(call_id) = self.job_starts.remove(&invocation_id) else {
+                    return false;
+                };
+                exit_code == 0 && self.count_background_job(&call_id)
+            }
             EventPayload::CommandReaped {
                 pid,
                 outcome,
@@ -2344,6 +2448,27 @@ impl App {
         self.questions.clear();
     }
 
+    /// Count a nested `job start` invocation against the call that hosted it.
+    ///
+    /// The invocation can close just after its bash call has finished, so both a
+    /// running and a succeeded call are still eligible.
+    fn count_background_job(&mut self, call_id: &CallId) -> bool {
+        let Some(at) = self.blocks.iter().rposition(|block| {
+            matches!(block, Block::Tool(tool)
+                if &tool.call_id == call_id
+                    && matches!(tool.state, ToolState::Running | ToolState::Ok))
+        }) else {
+            return false;
+        };
+        let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
+            return false;
+        };
+        tool.background_jobs += 1;
+        let from = group_start_at(&self.blocks, self.transcript, at);
+        self.mark(from);
+        true
+    }
+
     /// The thought being written, started if the model has begun a reply.
     ///
     /// A thought and a reply body are one block, because they are one turn: the
@@ -2483,6 +2608,7 @@ impl App {
                     started: None,
                     person: false,
                     questions: 0,
+                    background_jobs: 0,
                 }));
                 self.mark(self.blocks.len());
                 true
@@ -2736,7 +2862,7 @@ impl App {
                 question.answer.paste(text);
                 question.blank = false;
             }
-        } else if self.aside.is_none() {
+        } else if self.aside.is_none() && !self.force_stop {
             self.input.paste(text);
         }
     }
@@ -3123,6 +3249,23 @@ impl App {
         }
         if self.question.is_some() {
             return self.question_key(&keymap, &key);
+        }
+        if self.force_stop {
+            let action = keymap.force_stop(&key);
+            return match action {
+                Some(KeyAction::ForceStopConfirm) if self.force_stop_shown => {
+                    self.force_stop = false;
+                    self.force_stop_shown = false;
+                    Action::ForceStop
+                }
+                // A question that has not been drawn cannot be confirmed.
+                Some(KeyAction::ForceStopConfirm) => Action::None,
+                _ => {
+                    self.force_stop = false;
+                    self.force_stop_shown = false;
+                    Action::None
+                }
+            };
         }
         if let Some(open) = &mut self.aside {
             if open.key(&keymap, &key) {
@@ -3559,6 +3702,10 @@ impl App {
             KeyAction::Edit => return self.edit(),
             KeyAction::Interrupt => return self.interrupt(),
             KeyAction::Cancel if self.status.busy() => return self.interrupt(),
+            KeyAction::Cancel if self.background_jobs > 0 => {
+                self.force_stop = true;
+                self.force_stop_shown = false;
+            }
             KeyAction::Cancel => self.collapse(),
             KeyAction::ToggleOutput => self.toggle_output(),
             // Scrolling, in the three steps a reader reaches for: a page for the
@@ -3606,7 +3753,9 @@ impl App {
             | KeyAction::AsideBottom
             | KeyAction::QuestionSubmit
             | KeyAction::QuestionNewline
-            | KeyAction::QuestionDecline => {}
+            | KeyAction::QuestionDecline
+            | KeyAction::ForceStopConfirm
+            | KeyAction::ForceStopCancel => {}
         }
         Action::None
     }
@@ -5193,6 +5342,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         assert_eq!(app.dirty, app.blocks.len(), "nothing is left to build");
 
@@ -5339,6 +5489,7 @@ mod tests {
                 frozen: None,
                 unseen: 0,
                 high: 0,
+                force_stop_shown: false,
             });
             let built = app.blocks.len();
             add(app);
@@ -5617,6 +5768,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         let settled = app.dirty;
         app.spin();
@@ -6004,6 +6156,55 @@ mod tests {
         })
     }
 
+    /// A background-job wake tells the person what activated the harness and
+    /// not the internal prompt the model was handed to resume itself.
+    #[test]
+    fn a_wake_is_shown_as_what_activated_the_harness() {
+        for (count, caption) in [
+            (1, "Servo activated from 1 background job completing"),
+            (2, "Servo activated from 2 background jobs completing"),
+        ] {
+            let mut app = app();
+            assert!(app.apply(event(EventPayload::DeveloperMessage {
+                msg_id: MsgId::from("m_wake".to_owned()),
+                content: "Background jobs you asked to wake on settled: - build".to_owned(),
+                trigger: Some(WakeTrigger::BackgroundJobs { count }),
+            })));
+            assert_eq!(notes(&app), [caption]);
+            assert!(matches!(
+                app.blocks.as_slice(),
+                [Block::Note {
+                    kind: NoteKind::Wake,
+                    ..
+                }]
+            ));
+            assert!(user_blocks(&app).is_empty());
+        }
+    }
+
+    /// A wake trigger this build does not know still shows that Servo was
+    /// activated, rather than being refused or shown as nothing.
+    #[test]
+    fn an_unknown_wake_trigger_is_shown_generically() {
+        let mut app = app();
+        assert!(app.apply(event(EventPayload::DeveloperMessage {
+            msg_id: MsgId::from("m_wake".to_owned()),
+            content: "A future wake prompt".to_owned(),
+            trigger: Some(WakeTrigger::Unknown {
+                kind: "future_trigger".to_owned(),
+                fields: std::collections::BTreeMap::new(),
+            }),
+        })));
+        assert_eq!(notes(&app), ["Servo activated"]);
+        assert!(matches!(
+            app.blocks.as_slice(),
+            [Block::Note {
+                kind: NoteKind::Wake,
+                ..
+            }]
+        ));
+    }
+
     fn user_blocks(app: &App) -> Vec<&str> {
         app.blocks
             .iter()
@@ -6368,6 +6569,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         app.apply(delta(" and goes on"));
         assert_eq!(app.scroll, 30, "the reader is left where they were reading");
@@ -6385,6 +6587,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         app.apply(delta(" and on"));
         assert!(app.follow, "a reader at the bottom follows the reply");
@@ -6406,6 +6609,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         let key = |ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL);
         app.key(key('u'));
@@ -6442,6 +6646,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         let notch = |kind| MouseEvent {
             kind,
@@ -6487,6 +6692,7 @@ mod tests {
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         app.apply(delta("the new reply"));
         assert_eq!(
@@ -6937,6 +7143,7 @@ last line\n",
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
         assert_eq!(app.list().map(|menu| menu.picked), Some(0));
@@ -8133,6 +8340,7 @@ last line\n",
             frozen: None,
             unseen: 0,
             high: 0,
+            force_stop_shown: false,
         });
         key(&mut app, KeyCode::PageUp);
         assert_eq!(app.scroll, 15, "a page is the rows the draw showed");
@@ -8252,6 +8460,7 @@ last line\n",
             started: None,
             person: false,
             questions: 0,
+            background_jobs: 0,
         };
         let mut app = app();
         app.blocks = vec![
@@ -8359,6 +8568,7 @@ last line\n",
             started: None,
             person: false,
             questions: 0,
+            background_jobs: 0,
         };
         let mut app = app();
         app.blocks = vec![Block::Tool(tool("old")), Block::Tool(tool("new"))];
@@ -8402,6 +8612,7 @@ last line\n",
             started: None,
             person: false,
             questions: 0,
+            background_jobs: 0,
         };
         let finish = || {
             event(EventPayload::TurnFinished {
@@ -8478,6 +8689,7 @@ last line\n",
             started: None,
             person: false,
             questions: 0,
+            background_jobs: 0,
         };
         let mut app = app();
         app.blocks = vec![
@@ -8548,6 +8760,7 @@ last line\n",
                 frozen: app.frozen.clone(),
                 unseen: app.unseen,
                 high: app.frozen_high,
+                force_stop_shown: false,
             };
             terminal
                 .draw(|frame| {
@@ -8803,6 +9016,7 @@ last line\n",
                 thought: Some(Duration::from_millis(6_576)),
                 commands: 5,
                 questions: 0,
+                background_jobs: 0,
                 skills: 0,
             })
         );
@@ -8846,10 +9060,119 @@ last line\n",
                 thought: Some(Duration::from_millis(6_600)),
                 commands: 6,
                 questions: 2,
+                background_jobs: 0,
                 skills: 0,
             }),
             "questions have their own count and the asking call is not a command"
         );
+    }
+
+    fn command_started(host: Option<&str>, invocation: &str, argv: &[&str]) -> StreamItem {
+        event(EventPayload::CommandInvoked {
+            call_id: host.map(call),
+            invocation_id: InvocationId::from(invocation),
+            name: "job".to_owned(),
+            argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),
+        })
+    }
+
+    fn command_finished(invocation: &str, exit_code: i32) -> StreamItem {
+        event(EventPayload::CommandFinished {
+            invocation_id: InvocationId::from(invocation),
+            exit_code,
+            duration_ms: 1,
+        })
+    }
+
+    #[test]
+    fn a_group_counts_only_successful_background_job_starts() {
+        let mut app = app();
+        app.apply(turn_started("t1"));
+        app.apply(started("c1"));
+        app.apply(command_started(Some("c1"), "j1", &["start", "tests"]));
+        app.apply(command_finished("j1", 0));
+        app.apply(finished("c1", Some(0), "job-1\n"));
+
+        app.apply(started("c2"));
+        app.apply(command_started(Some("c2"), "j2", &["start", "missing"]));
+        app.apply(command_finished("j2", 1));
+        app.apply(finished("c2", Some(1), "no such command\n"));
+
+        app.apply(started("c3"));
+        app.apply(command_started(Some("c3"), "j3", &["list"]));
+        app.apply(command_finished("j3", 0));
+        app.apply(finished("c3", Some(0), "job-1 running\n"));
+
+        app.apply(started("c4"));
+        app.apply(command_started(Some("c4"), "j4", &["start", "lost"]));
+        app.apply(finished("c4", Some(0), "job-4\n"));
+
+        app.apply(started("c5"));
+        app.apply(command_started(Some("c5"), "j5", &["start", "one"]));
+        app.apply(command_started(Some("c5"), "j6", &["start", "two"]));
+        app.apply(command_finished("j5", 0));
+        app.apply(command_finished("j6", 0));
+        app.apply(finished("c5", Some(0), "job-5\njob-6\n"));
+
+        app.apply(command_started(None, "j7", &["start", "standalone"]));
+        app.apply(command_finished("j7", 0));
+        app.apply(started("c6"));
+        app.apply(finished("c6", Some(0), "ok\n"));
+        app.apply(turn_finished("t1"));
+
+        let summary = summary_stats(&app.blocks).expect("something to say");
+        assert_eq!(summary.background_jobs, 3);
+        assert_eq!(
+            summary.commands, 3,
+            "list, the unclosed start, and the unaffected call stay commands"
+        );
+        assert_eq!(summary.questions, 0);
+        assert_eq!(summary.skills, 0);
+    }
+
+    #[test]
+    fn a_job_start_counts_when_its_invocation_closes_after_the_call() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(command_started(Some("c1"), "j1", &["start", "late"]));
+        app.apply(finished("c1", Some(0), "job-1\n"));
+        app.apply(command_finished("j1", 0));
+
+        let summary = summary_stats(&app.blocks).expect("something to say");
+        assert_eq!(summary.background_jobs, 1);
+        assert_eq!(summary.commands, 0);
+    }
+
+    #[test]
+    fn a_call_that_starts_a_job_and_asks_a_question_counts_both() {
+        let mut app = app();
+        app.apply(started("call_q"));
+        app.apply(command_started(Some("call_q"), "j1", &["start", "tests"]));
+        app.apply(command_finished("j1", 0));
+        app.apply(owner_question("q1", "Run the rest too?"));
+        app.apply(question_resolved(
+            "q1",
+            servo_agent_sdk::QuestionOutcome::Answered,
+        ));
+        app.apply(finished("call_q", Some(0), "job-1\n"));
+
+        let summary = summary_stats(&app.blocks).expect("something to say");
+        assert_eq!(summary.background_jobs, 1);
+        assert_eq!(summary.questions, 1);
+        assert_eq!(
+            summary.commands, 0,
+            "a call that both started a job and asked a question is neither kind of command"
+        );
+    }
+
+    #[test]
+    fn a_successful_invocation_inside_a_failed_call_is_not_a_job_start() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(command_started(Some("c1"), "j1", &["start", "tests"]));
+        app.apply(command_finished("j1", 0));
+        app.apply(finished("c1", Some(1), "trailing failure\n"));
+        assert_eq!(summary_stats(&app.blocks), None);
     }
 
     #[test]
@@ -8871,6 +9194,7 @@ last line\n",
                 thought: None,
                 commands: 0,
                 questions: 1,
+                background_jobs: 0,
                 skills: 0,
             })
         );
@@ -9323,6 +9647,163 @@ last line\n",
         app.landed(Ok("because".to_owned()));
         app.spin();
         assert_eq!(app.aside.as_ref().expect("a box").frame(), pending);
+    }
+
+    /// An idle session with background jobs still running opens a force-stop
+    /// pop-up on Esc: Enter asks for the stop and every other key leaves the jobs
+    /// running. A busy session still stops its turn instead, and an idle one with
+    /// no jobs has nothing to ask about.
+    #[test]
+    fn escape_with_running_jobs_asks_before_force_stopping_them() {
+        let mut app = app();
+        assert_eq!(pressed(&mut app, KeyCode::Esc), Action::None);
+        assert!(!app.force_stop, "no jobs, no question");
+
+        app.set_background_jobs(2);
+        app.input.insert("draft");
+        assert_eq!(pressed(&mut app, KeyCode::Esc), Action::None);
+        assert!(app.force_stop, "Esc asks while the session is idle");
+        assert_eq!(app.input.text(), "draft", "the draft is not thrown away");
+
+        app.paste("more");
+        assert_eq!(app.input.text(), "draft", "a paste waits for the answer");
+        for code in [
+            KeyCode::Char('x'),
+            KeyCode::Backspace,
+            KeyCode::Tab,
+            KeyCode::Esc,
+            KeyCode::Char('c'),
+        ] {
+            app.force_stop = true;
+            let event = if code == KeyCode::Char('c') {
+                KeyEvent::new(code, KeyModifiers::CONTROL)
+            } else {
+                KeyEvent::new(code, KeyModifiers::NONE)
+            };
+            assert_eq!(app.key(event), Action::None, "{code:?}");
+            assert!(!app.force_stop, "{code:?} closes the question");
+            assert_eq!(app.input.text(), "draft", "{code:?} is not typed");
+        }
+
+        app.force_stop = true;
+        app.force_stop_shown = true;
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::ForceStop,
+            "Enter is the way to stop them"
+        );
+        assert!(!app.force_stop, "the question closes on its answer");
+        assert!(!app.force_stop_shown, "the shown state closes with it");
+
+        app.force_stop = true;
+        app.status = Status::Thinking;
+        assert_eq!(pressed(&mut app, KeyCode::Esc), Action::None);
+        assert!(!app.force_stop);
+        assert_eq!(pressed(&mut app, KeyCode::Esc), Action::Interrupt);
+    }
+
+    /// Enter confirms the force-stop question only after a frame drew it, so a
+    /// terminal too small to show the pop-up cannot stop jobs unseen.
+    #[test]
+    fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
+        let mut app = app();
+        app.set_background_jobs(1);
+        assert_eq!(pressed(&mut app, KeyCode::Esc), Action::None);
+        assert!(app.force_stop, "an idle Esc asks to stop the running job");
+
+        app.settle(crate::view::Settled {
+            top: 0,
+            bottom: 0,
+            window: 0,
+            follow: true,
+            height: 0,
+            command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
+            force_stop_shown: false,
+        });
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::None,
+            "a question no frame showed cannot be confirmed"
+        );
+        assert!(app.force_stop, "the unseen question stays open");
+        assert_eq!(app.input.text(), "", "Enter is not typed while it waits");
+
+        app.settle(crate::view::Settled {
+            top: 0,
+            bottom: 0,
+            window: 0,
+            follow: true,
+            height: 0,
+            command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
+            force_stop_shown: true,
+        });
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::ForceStop,
+            "once drawn, Enter stops the jobs"
+        );
+        assert!(!app.force_stop);
+        assert!(!app.force_stop_shown);
+    }
+
+    /// Prompt adornments advance on every tick, including while the session is
+    /// idle with background jobs, while the transcript's spinner and clocks only
+    /// turn during a turn.
+    #[test]
+    fn prompt_adornments_turn_while_idle_and_the_transcript_waits_for_a_turn() {
+        let mut app = app();
+        let resting = app.ticks;
+        let resting_adornments = app.adornment_ticks;
+        app.spin();
+        assert_eq!(app.ticks, resting, "an idle transcript rests");
+        assert_eq!(
+            app.adornment_ticks,
+            resting_adornments + 1,
+            "an idle surface still advances prompt adornments"
+        );
+
+        app.set_background_jobs(1);
+        app.spin();
+        assert_eq!(
+            app.ticks, resting,
+            "a running job does not turn the idle transcript"
+        );
+        assert_eq!(
+            app.adornment_ticks,
+            resting_adornments + 2,
+            "the job's adornment spinner keeps moving while idle"
+        );
+
+        app.set_background_jobs(0);
+        app.spin();
+        assert_eq!(app.ticks, resting);
+        assert_eq!(app.adornment_ticks, resting_adornments + 3);
+
+        app.apply(turn_started("t1"));
+        app.spin();
+        assert_eq!(app.ticks, resting + 1, "a busy transcript turns");
+        assert_eq!(app.adornment_ticks, resting_adornments + 4);
+        app.set_background_jobs(1);
+        app.spin();
+        assert_eq!(app.ticks, resting + 2, "both turn while busy with jobs");
+        assert_eq!(app.adornment_ticks, resting_adornments + 5);
+    }
+
+    /// When the last job settles while the question is up there is nothing left
+    /// to stop, so the pop-up closes with the count.
+    #[test]
+    fn the_force_stop_popup_closes_when_the_last_job_settles() {
+        let mut app = app();
+        app.set_background_jobs(1);
+        app.force_stop = true;
+        app.set_background_jobs(0);
+        assert!(!app.force_stop);
     }
 
     /// What a frame drew of the answer reaches the box, so the keys scroll through

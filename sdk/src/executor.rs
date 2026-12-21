@@ -3,6 +3,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -146,6 +147,19 @@ pub enum Reaped {
     },
 }
 
+/// A cloneable handle for signalling a running child's process group from
+/// another task.
+///
+/// The shell manager owns `wait` on an [`ExecChild`], so a background job
+/// service cannot keep that child mutably borrowed while it also has to stop
+/// the job on request. An executor that can signal its children hands out this
+/// handle with [`ExecChild::signal_handle`]; one that cannot leaves it `None`
+/// and its jobs can still be observed and reaped.
+pub trait ProcessSignal: Send + Sync {
+    /// Signal the whole process group, as [`ExecChild::signal_group`] does.
+    fn signal_group(&self, sig: Signal) -> Result<()>;
+}
+
 /// What an executor says about itself, for `servo session inspect` and the prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExecutorInfo {
@@ -265,6 +279,16 @@ pub trait ExecChild: Send {
 
     /// Signal the whole group, so a shell's children go too.
     fn signal_group(&self, sig: Signal) -> Result<()>;
+
+    /// A cloneable handle for signalling this child's group after ownership of
+    /// [`wait`](ExecChild::wait) moves to another task.
+    ///
+    /// The default returns `None`, which matches an executor whose children
+    /// cannot outlive the call. A process executor returns a handle that sends
+    /// the same signal as [`signal_group`](ExecChild::signal_group).
+    fn signal_handle(&self) -> Option<Arc<dyn ProcessSignal>> {
+        None
+    }
 
     /// Write `path` so a later servo can stop this command's group.
     ///

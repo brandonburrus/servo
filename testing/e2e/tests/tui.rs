@@ -3422,9 +3422,9 @@ fn a_server_added_in_the_surface_starts_after_a_reload_and_is_gone_after_its_rem
 
     surface.type_at("/reload\r");
     // The reload report now lists every plugin and slash command, long enough that its
-    // `Reloaded` heading has scrolled off by the time the screen is read, so the wait is
+    // opening lines have scrolled off by the time the screen is read, so the wait is
     // on a line of the body.
-    surface.wait_for("The system prompt was re-rendered");
+    surface.wait_for("contributions, commands, provider");
     surface.wait_for(SETTLED);
     surface.type_at("/mcp ls\r");
     surface.wait_for("│ added │ stdio │ user  │ ready  │ 12");
@@ -3506,6 +3506,27 @@ fn a_session_is_renamed_while_a_turn_is_running() {
     surface.wait_for(SETTLED);
 
     surface.type_at("ask something slow\r");
+    // The screen echoes a sent line before the session has logged the turn, so wait
+    // for the turn itself; the slow reply keeps it open for the rename to land in.
+    let sessions = scratch.path().join(".servo/sessions");
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let started = std::fs::read_dir(&sessions)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|entry| std::fs::read_to_string(entry.path().join("events.jsonl")).ok())
+            .any(|log| log.contains(r#""type":"turn.started""#));
+        if started {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the turn never started; the surface showed:\n{}",
+            surface.screen.text()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     surface.wait_for(&alternate_key());
     surface.type_at("/rename mid turn\r");
     surface.wait_for("The session is now named");
@@ -3520,7 +3541,7 @@ fn a_session_is_renamed_while_a_turn_is_running() {
         scratch
             .path()
             .join(".servo/sessions")
-            .join(session)
+            .join(&session)
             .join("events.jsonl"),
     )
     .expect("the log");

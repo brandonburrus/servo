@@ -26,7 +26,7 @@ use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, Error, ReasoningEffort, ReasoningInfo, SessionId,
 };
 use servo_agent_sdk::{
-    Reaped, RegisteredCommand, Result as PluginResult, SessionHandle, SlashCommand,
+    PromptAdornment, Reaped, RegisteredCommand, Result as PluginResult, SessionHandle, SlashCommand,
 };
 
 use crate::app;
@@ -587,6 +587,7 @@ pub(crate) struct Installed {
     env: BTreeMap<String, String>,
     pub(crate) context_policy: String,
     pub(crate) slash_commands: Vec<Arc<dyn SlashCommand>>,
+    pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
 }
 
 impl Installed {
@@ -596,6 +597,7 @@ impl Installed {
             env: prepared.env.clone(),
             context_policy: prepared.plugins.context_policy().id().to_owned(),
             slash_commands: crate::plugins::commands(&prepared.plugins),
+            prompt_adornments: crate::plugins::adornments(&prepared.plugins),
         }
     }
 
@@ -883,6 +885,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         &extra_env,
     );
     hosting.set_posture(shell.posture());
+    if let Some(background) = shell.background() {
+        hosting.set_background(background);
+    }
 
     // The prompt is stored as well as hashed, so the one this session ran with
     // can be read back. A record pointing at a blob that was never written
@@ -1176,6 +1181,7 @@ impl SessionRefresher for CliRefresher {
             commands,
             dispatcher,
             slash_commands: crate::plugins::commands(&prepared.plugins),
+            prompt_adornments: crate::plugins::adornments(&prepared.plugins),
             approval: Some(approval),
             warnings,
             on_commit: Some(on_commit),

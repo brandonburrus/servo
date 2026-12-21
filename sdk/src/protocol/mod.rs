@@ -40,7 +40,7 @@ pub use dispatch::{
 pub use event::{
     BlobRef, CallId, ChildKind, ContextOp, ErrorKind, Event, EventPayload, InvocationId, MsgId,
     PluginRef, ReapOutcome, ReqId, SessionId, Sha256Hex, StoppedBy, ToolCallDelta, TurnId,
-    TurnReason,
+    TurnReason, WakeTrigger,
 };
 pub use hook::HookPoint;
 pub use message::{

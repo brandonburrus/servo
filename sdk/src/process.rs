@@ -11,9 +11,11 @@
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::Arc;
 
 use crate::{
-    Error, ExecChild, Executor, ExecutorInfo, ExitStatus, Reaped, Result, Signal, SpawnSpec, Stdin,
+    Error, ExecChild, Executor, ExecutorInfo, ExitStatus, ProcessSignal, Reaped, Result, Signal,
+    SpawnSpec, Stdin,
 };
 use async_trait::async_trait;
 use nix::sys::signal::killpg;
@@ -276,13 +278,12 @@ impl ExecChild for ProcessChild {
     }
 
     fn signal_group(&self, signal: Signal) -> Result<()> {
-        let Some(pgid) = self.pgid else {
-            return Err(Error::Process(
-                "the command has no process group to signal".to_owned(),
-            ));
-        };
-        killpg(pgid, nix_signal(signal))
-            .map_err(|error| Error::Process(format!("could not send {}: {error}", signal.name())))
+        signal_pgid(self.pgid, signal)
+    }
+
+    fn signal_handle(&self) -> Option<Arc<dyn ProcessSignal>> {
+        self.pgid
+            .map(|pgid| Arc::new(ProcessSignalHandle { pgid }) as Arc<dyn ProcessSignal>)
     }
 
     fn guard(&self, path: &Path) -> Result<()> {
@@ -307,6 +308,28 @@ impl ExecChild for ProcessChild {
             signal: status.signal(),
         })
     }
+}
+
+/// A process-group handle that outlives the borrow of its [`ProcessChild`].
+struct ProcessSignalHandle {
+    pgid: Pid,
+}
+
+impl ProcessSignal for ProcessSignalHandle {
+    fn signal_group(&self, signal: Signal) -> Result<()> {
+        signal_pgid(Some(self.pgid), signal)
+    }
+}
+
+/// Signal the group, or say there was none to signal.
+fn signal_pgid(pgid: Option<Pid>, signal: Signal) -> Result<()> {
+    let Some(pgid) = pgid else {
+        return Err(Error::Process(
+            "the command has no process group to signal".to_owned(),
+        ));
+    };
+    killpg(pgid, nix_signal(signal))
+        .map_err(|error| Error::Process(format!("could not send {}: {error}", signal.name())))
 }
 
 /// Write the record owner-only, the same promise the store makes for session files.

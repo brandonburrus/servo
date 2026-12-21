@@ -91,7 +91,8 @@ pub(crate) struct Cut {
 /// Turns are counted by `turn.started`, from 1, because a turn id is minted from
 /// the counter message and request ids share and so is not a turn number. The cut
 /// keeps the turn's `turn.finished` and everything committed after it until the
-/// next turn is asked for (a `user.message` or a `turn.started`): a `/model`, an
+/// next turn is asked for (a `user.message`, a `developer.message`, or a
+/// `turn.started`): a `/model`, an
 /// `/effort`, or a compaction between turns is part of how the session stood
 /// before the next question, and it is the next question the fork replaces.
 ///
@@ -145,7 +146,9 @@ pub(crate) fn cut(events: &[Event], asked: Option<u32>) -> Result<Cut, ForkRefus
         .position(|event| {
             matches!(
                 event.payload,
-                EventPayload::UserMessage { .. } | EventPayload::TurnStarted { .. }
+                EventPayload::UserMessage { .. }
+                    | EventPayload::DeveloperMessage { .. }
+                    | EventPayload::TurnStarted { .. }
             )
         })
         .map_or(events.len(), |offset| finished + 1 + offset);
@@ -240,7 +243,8 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
                 _ => None,
             })
             .collect(),
-        EventPayload::ModelChanged { .. }
+        EventPayload::DeveloperMessage { .. }
+        | EventPayload::ModelChanged { .. }
         | EventPayload::ReasoningChanged { .. }
         | EventPayload::SessionRenamed { .. }
         | EventPayload::TurnStarted { .. }
@@ -276,7 +280,8 @@ mod tests {
 
     use super::*;
 
-    /// A log built from shorthand: `u` a user message, `s` a turn started, `f`
+    /// A log built from shorthand: `u` a user message, `d` a developer message,
+    /// `s` a turn started, `f`
     /// a turn finished (`completed`), `i` one interrupted, `m` a model change.
     /// Turns are named in order, so `s` and `f` pair up the way a session
     /// writes them.
@@ -293,6 +298,11 @@ mod tests {
                             text: "hello".to_owned(),
                         }],
                         steered: false,
+                    },
+                    'd' => EventPayload::DeveloperMessage {
+                        msg_id: MsgId::from(format!("msg_{index}")),
+                        content: "wake".to_owned(),
+                        trigger: None,
                     },
                     's' => {
                         turn += 1;
@@ -349,6 +359,13 @@ mod tests {
             cut.end, 4,
             "the model change is kept and the next message is not"
         );
+    }
+
+    #[test]
+    fn a_developer_wake_is_the_next_turn_and_is_not_kept() {
+        let events = log("usfdsf");
+        let cut = cut(&events, Some(1)).expect("a cut");
+        assert_eq!(cut.end, 3, "the wake is left to the fork's own turns");
     }
 
     #[test]
