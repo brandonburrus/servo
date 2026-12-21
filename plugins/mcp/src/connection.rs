@@ -8,7 +8,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use rmcp::RoleClient;
-use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorCode, ErrorData, Tool};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ErrorCode, ErrorData, InputRequest,
+    InputRequiredResult, Task, TaskStatus, Tool,
+};
 use rmcp::service::{Peer, ServiceError};
 use servo_agent_sdk::{ConfigScope, SecretsHandle};
 use tokio::sync::{Mutex as AsyncMutex, watch};
@@ -17,6 +20,7 @@ use tokio::time::Instant;
 use crate::client::{Client, StartError};
 use crate::config::{Entry, Resolved, ServerDef, Transport, ValueSource};
 use crate::error::{Kind, McpError};
+use crate::pids;
 use crate::remote::{self, RemoteRequest};
 use crate::stdio::{self, StderrTail};
 
@@ -75,6 +79,7 @@ pub(crate) struct StartContext<'a> {
     pub cwd: &'a Path,
     pub project_root: Option<&'a Path>,
     pub lock_dir: Option<&'a Path>,
+    pub pid_dir: Option<&'a Path>,
     pub secrets: &'a SecretsHandle,
     pub stale: Arc<AtomicBool>,
 }
@@ -108,6 +113,7 @@ impl Starter for Transports {
             cwd,
             project_root,
             lock_dir,
+            pid_dir,
             secrets,
             stale,
         }: StartContext<'_>,
@@ -128,6 +134,7 @@ impl Starter for Transports {
                         args,
                         env: &env,
                         cwd,
+                        pid_dir,
                     },
                     project_root,
                     stale,
@@ -273,6 +280,7 @@ pub(crate) struct Server {
     starter: Arc<dyn Starter>,
     project_root: Option<PathBuf>,
     lock_dir: Option<PathBuf>,
+    pid_dir: Option<PathBuf>,
     delays: Vec<Duration>,
     failure_cache: Duration,
     state: AsyncMutex<State>,
@@ -286,6 +294,75 @@ pub(crate) struct Server {
     shutdown: watch::Sender<u64>,
 }
 
+fn interpret_call_response(
+    server: &str,
+    tool: &str,
+    response: CallToolResponse,
+) -> Result<CallToolResult, McpError> {
+    match response {
+        CallToolResponse::Complete(result) => Ok(result),
+        CallToolResponse::InputRequired(result) => Err(McpError::request(
+            server,
+            incomplete_input_message(tool, &result),
+        )),
+        CallToolResponse::Task(result) => Err(McpError::request(
+            server,
+            incomplete_task_message(tool, &result.task),
+        )),
+        _ => Err(McpError::request(
+            server,
+            format!(
+                "calling tool `{tool}` returned a result type this client does not recognize; the call was not sent again"
+            ),
+        )),
+    }
+}
+
+fn incomplete_input_message(tool: &str, result: &InputRequiredResult) -> String {
+    let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+    for request in result
+        .input_requests
+        .iter()
+        .flat_map(|requests| requests.values())
+    {
+        let kind = match request {
+            InputRequest::CreateMessage(_) => "sampling",
+            InputRequest::Elicitation(_) => "elicitation",
+            InputRequest::ListRoots(_) => "roots",
+            _ => "an unrecognized request",
+        };
+        *kinds.entry(kind).or_default() += 1;
+    }
+    let asks = if kinds.is_empty() {
+        "with opaque request state".to_owned()
+    } else {
+        let listed = kinds
+            .iter()
+            .map(|(kind, count)| format!("{kind} ×{count}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("asking for {listed}")
+    };
+    format!(
+        "the server requires more input before tool `{tool}` can complete ({asks}); Servo does not answer MCP tool input requests, so the call did not complete; retry with an operation that does not need this input"
+    )
+}
+
+fn incomplete_task_message(tool: &str, task: &Task) -> String {
+    let status = match task.status {
+        TaskStatus::Working => "working",
+        TaskStatus::InputRequired => "waiting for input",
+        TaskStatus::Completed => "completed",
+        TaskStatus::Failed => "failed",
+        TaskStatus::Cancelled => "cancelled",
+        _ => "in an unknown state",
+    };
+    format!(
+        "the server returned an asynchronous task for tool `{tool}` (task `{}`, {status}); Servo does not poll MCP tasks, so the call produced no result here; the task may still be running, do not retry the call automatically, and check it through the server or an operation that returns a result synchronously",
+        task.task_id
+    )
+}
+
 impl Server {
     pub(crate) fn new(entry: Entry, secrets: SecretsHandle, starter: Arc<dyn Starter>) -> Self {
         Self {
@@ -294,6 +371,7 @@ impl Server {
             starter,
             project_root: None,
             lock_dir: None,
+            pid_dir: None,
             delays: RETRY_DELAYS.to_vec(),
             failure_cache: FAILURE_CACHE,
             state: AsyncMutex::new(State::default()),
@@ -310,6 +388,11 @@ impl Server {
 
     fn with_lock_dir(mut self, lock_dir: Option<PathBuf>) -> Self {
         self.lock_dir = lock_dir;
+        self
+    }
+
+    fn with_pid_dir(mut self, pid_dir: Option<PathBuf>) -> Self {
+        self.pid_dir = pid_dir;
         self
     }
 
@@ -451,6 +534,7 @@ impl Server {
                     cwd: &cwd,
                     project_root: self.project_root.as_deref(),
                     lock_dir: self.lock_dir.as_deref(),
+                    pid_dir: self.pid_dir.as_deref(),
                     secrets: &self.secrets,
                     stale: Arc::clone(&stale),
                 })
@@ -550,8 +634,8 @@ impl Server {
     ) -> Result<CallToolResult, McpError> {
         let (peer, generation) = self.ready(cwd).await?;
         let params = CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments);
-        match tokio::time::timeout(CALL_TIMEOUT, peer.call_tool(params)).await {
-            Ok(Ok(result)) => Ok(result),
+        match tokio::time::timeout(CALL_TIMEOUT, peer.call_tool_once(params)).await {
+            Ok(Ok(response)) => interpret_call_response(self.name(), tool, response),
             Ok(Err(error)) => {
                 let mut state = self.state.lock().await;
                 Err(self.broken(&mut state, generation, error))
@@ -728,6 +812,7 @@ fn stdio_cwd(entry: &Entry, cwd: &Path) -> Result<PathBuf, McpError> {
 /// Every server in effect for a session.
 pub(crate) struct Connections {
     servers: BTreeMap<String, Arc<Server>>,
+    pid_dir: Option<PathBuf>,
     cwd: OnceLock<PathBuf>,
     /// Where `cwd` falls back to when no session started it.
     fallback: Mutex<Option<PathBuf>>,
@@ -741,20 +826,41 @@ impl Connections {
     ) -> Self {
         let project_root = resolved.project_root;
         let lock_dir = resolved.lock_dir;
+        let pid_dir = resolved.pid_dir;
         let servers = resolved
             .servers
             .into_iter()
             .map(|(name, entry)| {
                 let server = Server::new(entry, secrets.clone(), Arc::clone(&starter))
                     .with_project_root(project_root.clone())
-                    .with_lock_dir(lock_dir.clone());
+                    .with_lock_dir(lock_dir.clone())
+                    .with_pid_dir(pid_dir.clone());
                 (name, Arc::new(server))
             })
             .collect();
         Self {
             servers,
+            pid_dir,
             cwd: OnceLock::new(),
             fallback: Mutex::new(None),
+        }
+    }
+
+    /// Reap stdio server groups left behind by a `servo` process that was killed.
+    pub(crate) async fn reap_stale_pids(&self) {
+        let Some(dir) = self.pid_dir.clone() else {
+            return;
+        };
+        match tokio::task::spawn_blocking(move || pids::reap_stale(&dir)).await {
+            Ok(0) => {}
+            Ok(count) => tracing::info!(
+                target: "servo_mcp",
+                count,
+                "reaped stale MCP server process groups"
+            ),
+            Err(error) => {
+                tracing::warn!(target: "servo_mcp", "could not reap stale MCP servers: {error}")
+            }
         }
     }
 
@@ -811,7 +917,7 @@ mod tests {
     use crate::error::Kind;
     use crate::testing::store::MemoryStore;
     use crate::testing::{Fake, Step, entry, entry_with_env, eventually, resolved, shadowed};
-    use rmcp::model::ContentBlock;
+    use rmcp::model::{ContentBlock, CreateTaskResult};
     use serde_json::{Value, json};
     use servo_agent_sdk::ConfigScope;
     use tokio::time::Instant;
@@ -920,6 +1026,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_server_with_a_hundred_tools_lists_them_all_and_calls_one() {
+        let fake = Arc::new(Fake::serving());
+        let server = server(&fake);
+        let before = server.tools(cwd()).await.expect("lists");
+        assert!(!before.iter().any(|tool| tool.name.starts_with("bulk-")));
+
+        server
+            .call(cwd(), "many", serde_json::Map::new())
+            .await
+            .expect("adds the bulk tools");
+        eventually("all hundred tools are listed", || async {
+            let listed = server.tools(cwd()).await.expect("lists");
+            (0..100).all(|index| {
+                listed
+                    .iter()
+                    .any(|tool| tool.name == format!("bulk-{index:03}"))
+            })
+        })
+        .await;
+
+        let tools = server.tools(cwd()).await.expect("lists");
+        assert_eq!(
+            tools
+                .iter()
+                .filter(|tool| tool.name.starts_with("bulk-"))
+                .count(),
+            100
+        );
+        let result = server
+            .call(cwd(), "bulk-099", serde_json::Map::new())
+            .await
+            .expect("calls one of the later tools");
+        assert_eq!(text_of(&result), "bulk-099");
+        assert_eq!(fake.attempts(), 1, "listing and calling use one connection");
+    }
+
+    #[tokio::test]
     async fn a_call_returns_what_the_tool_returned() {
         let fake = Arc::new(Fake::serving());
         let server = server(&fake);
@@ -977,6 +1120,59 @@ mod tests {
             fake.attempts(),
             1,
             "an error from the server is not a reason to reconnect"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_input_required_response_is_an_actionable_failure_and_keeps_the_connection() {
+        let fake = Arc::new(Fake::serving());
+        let server = server(&fake);
+
+        let error = server
+            .call(cwd(), "ask", serde_json::Map::new())
+            .await
+            .expect_err("the call did not complete");
+
+        assert_eq!(error.kind(), Kind::Request);
+        assert!(
+            error.problem().contains("requires more input"),
+            "{}",
+            error.problem()
+        );
+        assert!(error.problem().contains("roots ×1"), "{}", error.problem());
+        assert!(
+            !error.problem().contains("unexpected response"),
+            "{}",
+            error.problem()
+        );
+        let result = server
+            .call(cwd(), "echo", arguments(json!({ "text": "still here" })))
+            .await
+            .expect("the same connection answers the next call");
+        assert_eq!(text_of(&result), "still here");
+        assert_eq!(fake.attempts(), 1, "the incomplete call is not replayed");
+    }
+
+    #[test]
+    fn a_task_response_is_an_actionable_failure() {
+        let task =
+            Task::new("async-7", TaskStatus::Working, "now", "now").with_poll_interval_ms(1000);
+        let response = CallToolResponse::Task(CreateTaskResult::new(task));
+        let error = interpret_call_response("fixture", "task", response)
+            .expect_err("the call produced no result");
+
+        assert_eq!(error.kind(), Kind::Request);
+        assert!(
+            error.problem().contains("asynchronous task"),
+            "{}",
+            error.problem()
+        );
+        assert!(error.problem().contains("async-7"), "{}", error.problem());
+        assert!(error.problem().contains("working"), "{}", error.problem());
+        assert!(
+            !error.problem().contains("unexpected response"),
+            "{}",
+            error.problem()
         );
     }
 
@@ -1368,6 +1564,45 @@ mod tests {
             .expect("reconnects");
         assert_eq!(text_of(&result), "next");
         assert_eq!(fake.dies(), 1, "the call that died was not repeated");
+        assert_eq!(fake.attempts(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn concurrent_in_flight_failures_do_not_replay_and_the_next_call_reconnects() {
+        let fake = Arc::new(Fake::serving());
+        let server = server(&fake);
+        server.tools(cwd()).await.expect("connects");
+
+        let (slow, dying) = tokio::join!(
+            server.call(cwd(), "slow", arguments(json!({ "ms": 300_000 }))),
+            async {
+                tokio::task::yield_now().await;
+                server.call(cwd(), "die", serde_json::Map::new()).await
+            },
+        );
+
+        for (result, name) in [(slow, "slow"), (dying, "die")] {
+            let error = result.expect_err("the connection goes away");
+            assert!(
+                error
+                    .problem()
+                    .contains("run the command again to reconnect"),
+                "the {name} call was not replayed: {}",
+                error.problem()
+            );
+        }
+        assert_eq!(fake.dies(), 1);
+        assert_eq!(
+            fake.attempts(),
+            1,
+            "neither failed call started a connection"
+        );
+        let result = server
+            .call(cwd(), "echo", arguments(json!({ "text": "next" })))
+            .await
+            .expect("reconnects");
+        assert_eq!(text_of(&result), "next");
+        assert_eq!(fake.dies(), 1);
         assert_eq!(fake.attempts(), 2);
     }
 

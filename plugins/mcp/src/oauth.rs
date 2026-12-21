@@ -29,6 +29,44 @@ pub(crate) fn credential_name(server: &str) -> String {
     format!("mcp/{server}")
 }
 
+/// The name of the secret holding a dynamically registered client.
+fn registration_name(server: &str) -> String {
+    format!("mcp/{server}/client")
+}
+
+/// A dynamic client registration reused across logins to one server and issuer.
+///
+/// Deliberately not `Debug`: it may carry a client secret. A registration is bound
+/// to the exact redirect URI it was created for, so a new redirect URI needs a new
+/// registration even though the old one cannot be deleted without RFC 7592 support.
+#[derive(Serialize, Deserialize)]
+struct Registration {
+    url: String,
+    issuer: String,
+    client_id: String,
+    client_secret: Option<String>,
+    redirect_uri: String,
+}
+
+impl Registration {
+    fn usable_for(&self, url: &Url, issuer: &str, redirect_uri: &str) -> bool {
+        self.url == url.as_str() && self.issuer == issuer && self.redirect_uri == redirect_uri
+    }
+
+    /// The loopback port this registration's redirect URI requires, when it is one
+    /// of Servo's callback URIs.
+    fn redirect_port(&self) -> Option<u16> {
+        let redirect = Url::parse(&self.redirect_uri).ok()?;
+        (redirect.scheme() == "http"
+            && redirect.host_str() == Some("127.0.0.1")
+            && redirect.path() == "/callback"
+            && redirect.query().is_none()
+            && redirect.fragment().is_none())
+        .then(|| redirect.port())
+        .flatten()
+    }
+}
+
 /// What one secret holds: the credentials and the server URL they were issued for.
 ///
 /// Tokens are valid for one resource, so credentials that no longer match the
@@ -230,9 +268,17 @@ enum WaitError {
 /// The longest request head the listener reads before refusing the connection.
 const MAX_REQUEST_HEAD: usize = 8 * 1024;
 
+/// The most connections served at once. A browser opens a handful; anything beyond
+/// this is refused without spawning another task, so local processes cannot grow
+/// the listener's task set without bound.
+const MAX_CALLBACK_CONNECTIONS: usize = 32;
+
+/// How long refusing an excess connection may wait on the peer.
+const REFUSE_TIMEOUT: Duration = Duration::from_millis(100);
+
 /// How long a connection has to deliver its request head. A browser may open a
-/// connection ahead of the request and never use it; each connection is served on
-/// its own task, so an idle one costs nothing but this timer.
+/// connection ahead of the request and never use it; idle connections are capped
+/// and released after this timer.
 const REQUEST_HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Serve the loopback listener until the browser delivers the callback for `expected_state`.
@@ -250,7 +296,24 @@ async fn await_callback(
     loop {
         tokio::select! {
             accepted = listener.accept() => {
-                let (stream, _) = accepted.map_err(WaitError::Failed)?;
+                let (mut stream, _) = accepted.map_err(WaitError::Failed)?;
+                while let Some(finished) = connections.try_join_next() {
+                    if let Ok(Some(callback)) = finished {
+                        return Ok(callback);
+                    }
+                }
+                if connections.len() >= MAX_CALLBACK_CONNECTIONS {
+                    let _ = tokio::time::timeout(
+                        REFUSE_TIMEOUT,
+                        reply(
+                            &mut stream,
+                            "503 Service Unavailable",
+                            "Servo is busy with another request. Try again.",
+                        ),
+                    )
+                    .await;
+                    continue;
+                }
                 connections.spawn(serve_connection(stream, expected_state.to_owned()));
             }
             Some(finished) = connections.join_next() => {
@@ -380,6 +443,11 @@ async fn reply(stream: &mut TcpStream, status: &str, text: &str) {
     );
     // A browser that has gone away is not a failure of the login.
     let _ = stream.write_all(response.as_bytes()).await;
+    // An excess connection's request has not been read. Draining what has arrived
+    // before closing keeps the kernel from resetting the socket and swallowing the
+    // refusal the peer is about to read.
+    let mut discard = [0u8; 1024];
+    while matches!(stream.try_read(&mut discard), Ok(read) if read > 0) {}
     let _ = stream.shutdown().await;
 }
 
@@ -463,6 +531,55 @@ pub(crate) async fn load_manager(
     Ok(Some(manager))
 }
 
+/// The stored dynamic client for `server`, when one was registered for this URL and
+/// authorization server identity.
+async fn load_registration(
+    server: &str,
+    url: &Url,
+    issuer: &str,
+    secrets: &SecretsHandle,
+) -> Result<Option<Registration>, McpError> {
+    let Some(store) = secrets.store() else {
+        return Ok(None);
+    };
+    let name = registration_name(server);
+    let Some(value) = blocking(move || store.get(&name))
+        .await
+        .map_err(|error| auth_error(server, &error))?
+    else {
+        return Ok(None);
+    };
+    // Like credentials, a malformed registration is ignored without echoing it:
+    // the parse error could quote a client secret.
+    let Ok(registration) = serde_json::from_str::<Registration>(value.expose_secret()) else {
+        return Ok(None);
+    };
+    Ok((registration.url == url.as_str() && registration.issuer == issuer).then_some(registration))
+}
+
+/// Persist a dynamic client before the browser opens, so a denied or interrupted
+/// login does not leave an unusable registration behind on the next attempt.
+async fn save_registration(
+    server: &str,
+    registration: &Registration,
+    secrets: &SecretsHandle,
+) -> Result<(), McpError> {
+    let store = secrets
+        .store()
+        .ok_or_else(|| McpError::missing_secret(server, &registration_name(server)))?;
+    let value = SecretValue::new(serde_json::to_string(registration).map_err(|_| {
+        McpError::new(
+            Kind::Request,
+            format!("mcp server `{server}` login failed: could not encode its client registration"),
+            "run the login again",
+        )
+    })?);
+    let name = registration_name(server);
+    blocking(move || store.set(&name, &value))
+        .await
+        .map_err(|error| auth_error(server, &error))
+}
+
 /// Everything an interactive login needs.
 pub(crate) struct LoginPlan<'a> {
     /// The server's name.
@@ -518,13 +635,6 @@ async fn login_within(plan: LoginPlan<'_>, timeout: Duration) -> Result<LoginOut
         ));
     }
     let preregistered = preregistered(server, oauth, secrets).await?;
-    let listener = bind_callback(server, oauth).await?;
-    let port = listener
-        .local_addr()
-        .map_err(|error| failed(server, error, "run the login again"))?
-        .port();
-    let redirect_uri = format!("http://127.0.0.1:{port}/callback");
-
     let mut manager = AuthorizationManager::new_with_oauth_http_client(url.as_str(), http)
         .await
         .map_err(|error| auth_error(server, &error))?;
@@ -533,7 +643,26 @@ async fn login_within(plan: LoginPlan<'_>, timeout: Duration) -> Result<LoginOut
         .resolve_metadata()
         .await
         .map_err(|error| auth_error(server, &error))?;
+    // Credentials are recorded against this identity, and a dynamic client must
+    // not be sent to an authorization server other than the one that issued it.
+    let issuer = resolution
+        .metadata
+        .issuer
+        .clone()
+        .unwrap_or_else(|| resolution.metadata.token_endpoint.clone());
     manager.set_metadata(resolution.metadata);
+
+    let saved = match preregistered {
+        Some(_) => None,
+        None => load_registration(server, url, &issuer, secrets).await?,
+    };
+    let preferred_port = saved.as_ref().and_then(Registration::redirect_port);
+    let listener = bind_callback(server, oauth, preferred_port).await?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| failed(server, error, "run the login again"))?
+        .port();
+    let redirect_uri = format!("http://127.0.0.1:{port}/callback");
 
     let mut scopes = manager.select_initial_scopes(&[]).await;
     for scope in oauth
@@ -555,6 +684,40 @@ async fn login_within(plan: LoginPlan<'_>, timeout: Duration) -> Result<LoginOut
     {
         request = request.with_preregistered_client(client_id);
         if let Some(client_secret) = client_secret {
+            request = request.with_client_secret(client_secret);
+        }
+    } else if let Some(registration) =
+        saved.filter(|registration| registration.usable_for(url, &issuer, &redirect_uri))
+    {
+        request = request.with_preregistered_client(registration.client_id);
+        if let Some(client_secret) = registration.client_secret {
+            request = request.with_client_secret(client_secret);
+        }
+    } else {
+        let scopes: Vec<&str> = request.scopes.iter().map(String::as_str).collect();
+        let config = manager
+            .register_client("Servo", &redirect_uri, &scopes)
+            .await
+            .map_err(|error| {
+                auth_error(
+                    server,
+                    &AuthError::RegistrationFailed(format!("Dynamic registration failed: {error}")),
+                )
+            })?;
+        save_registration(
+            server,
+            &Registration {
+                url: url.as_str().to_owned(),
+                issuer,
+                client_id: config.client_id.clone(),
+                client_secret: config.client_secret.clone(),
+                redirect_uri: redirect_uri.clone(),
+            },
+            secrets,
+        )
+        .await?;
+        request = request.with_preregistered_client(config.client_id);
+        if let Some(client_secret) = config.client_secret {
             request = request.with_client_secret(client_secret);
         }
     }
@@ -639,24 +802,39 @@ async fn login_within(plan: LoginPlan<'_>, timeout: Duration) -> Result<LoginOut
     })
 }
 
-/// Listen on loopback for the browser's redirect: on `oauth.callback_port`, or any free port.
-async fn bind_callback(server: &str, oauth: Option<&OAuthConfig>) -> Result<TcpListener, McpError> {
-    let port = oauth.and_then(|oauth| oauth.callback_port);
-    TcpListener::bind((Ipv4Addr::LOCALHOST, port.unwrap_or(0)))
+/// Listen on loopback for the browser's redirect: on `oauth.callback_port`, on the
+/// port a reusable registration requires, or on any free port.
+async fn bind_callback(
+    server: &str,
+    oauth: Option<&OAuthConfig>,
+    preferred: Option<u16>,
+) -> Result<TcpListener, McpError> {
+    if let Some(port) = oauth.and_then(|oauth| oauth.callback_port) {
+        return TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+            .await
+            .map_err(|error| {
+                McpError::new(
+                    Kind::Config,
+                    format!(
+                        "mcp server `{server}` cannot listen on port {port} (`oauth.callback_port`): {error}"
+                    ),
+                    "free the port, or choose another one in `oauth.callback_port`",
+                )
+            });
+    }
+    if let Some(port) = preferred.filter(|port| *port != 0)
+        && let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await
+    {
+        return Ok(listener);
+    }
+    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
-        .map_err(|error| match port {
-            Some(port) => McpError::new(
-                Kind::Config,
-                format!(
-                    "mcp server `{server}` cannot listen on port {port} (`oauth.callback_port`): {error}"
-                ),
-                "free the port, or choose another one in `oauth.callback_port`",
-            ),
-            None => failed(
+        .map_err(|error| {
+            failed(
                 server,
                 format!("could not listen for the browser's redirect on 127.0.0.1: {error}"),
                 "check that local connections are allowed, then run the login again",
-            ),
+            )
         })
 }
 
@@ -717,13 +895,24 @@ pub(crate) fn forget(server: &str, secrets: &SecretsHandle) -> Result<bool, McpE
     let Some(store) = secrets.store() else {
         return Ok(false);
     };
-    store.remove(&credential_name(server)).map_err(|error| {
-        McpError::new(
+    let mut removed = false;
+    let mut failure = None;
+    for name in [credential_name(server), registration_name(server)] {
+        match store.remove(&name) {
+            Ok(existed) => removed |= existed,
+            Err(error) => {
+                failure.get_or_insert(error);
+            }
+        }
+    }
+    if let Some(error) = failure {
+        return Err(McpError::new(
             Kind::Request,
             format!("mcp server `{server}`: could not delete its stored login: {error}"),
             "check that the secret store is available, then try again",
-        )
-    })
+        ));
+    }
+    Ok(removed)
 }
 
 #[cfg(test)]
@@ -752,6 +941,7 @@ mod tests {
     struct FakeSecretStore {
         entries: StdMutex<BTreeMap<String, String>>,
         fault: StdMutex<Fault>,
+        fail_remove_for: StdMutex<Option<String>>,
     }
 
     impl FakeSecretStore {
@@ -759,6 +949,7 @@ mod tests {
             Arc::new(Self {
                 entries: StdMutex::new(BTreeMap::new()),
                 fault: StdMutex::new(Fault::None),
+                fail_remove_for: StdMutex::new(None),
             })
         }
 
@@ -770,6 +961,10 @@ mod tests {
 
         fn fault(&self, fault: Fault) {
             *self.fault.lock().unwrap() = fault;
+        }
+
+        fn fail_remove(&self, name: &str) {
+            *self.fail_remove_for.lock().unwrap() = Some(name.to_owned());
         }
 
         fn raw(&self, name: &str) -> Option<String> {
@@ -821,7 +1016,9 @@ mod tests {
         }
 
         fn remove(&self, name: &str) -> servo_agent_sdk::Result<bool> {
-            if *self.fault.lock().unwrap() == Fault::FailWrites {
+            if *self.fault.lock().unwrap() == Fault::FailWrites
+                || self.fail_remove_for.lock().unwrap().as_deref() == Some(name)
+            {
                 return Err(Error::Secret {
                     problem: "the keychain refused the delete".into(),
                     hint: "unlock it".into(),
@@ -1114,17 +1311,39 @@ mod tests {
             .save(credentials("client-1", "access-1", "refresh-1"))
             .await
             .unwrap();
+        secrets.put("mcp/linear/client", "{\"client_id\":\"dynamic-client\"}");
         store_for("other", "https://mcp.example/other", &handle)
             .save(credentials("client-2", "access-2", "refresh-2"))
             .await
             .unwrap();
+        secrets.put("mcp/other/client", "{\"client_id\":\"other-client\"}");
 
         assert!(forget("linear", &handle).unwrap());
         assert!(!forget("linear", &handle).unwrap());
+        assert!(secrets.raw("mcp/linear/client").is_none());
         assert!(
             secrets.raw("mcp/other").is_some(),
             "another server's login stays"
         );
+        assert!(secrets.raw("mcp/other/client").is_some());
+    }
+
+    #[test]
+    fn forgetting_removes_the_registration_even_when_credentials_cannot_be_deleted() {
+        let secrets = FakeSecretStore::new();
+        let handle = secrets.handle();
+        secrets.put("mcp/linear", "{}");
+        secrets.put("mcp/linear/client", "{}");
+        secrets.fail_remove("mcp/linear");
+
+        let error = forget("linear", &handle).expect_err("the credentials fail to delete");
+
+        assert!(error.problem().contains("keychain refused"), "{error}");
+        assert!(
+            secrets.raw("mcp/linear/client").is_none(),
+            "the other stored key is still removed"
+        );
+        assert!(secrets.raw("mcp/linear").is_some());
     }
 
     #[test]
@@ -1317,6 +1536,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn excess_callback_connections_are_refused_and_the_wait_continues() {
+        let (addr, waiting) = waiting_for("state-1", Duration::from_secs(10)).await;
+        let mut idle = Vec::new();
+        for _ in 0..MAX_CALLBACK_CONNECTIONS {
+            idle.push(TcpStream::connect(addr).await.unwrap());
+        }
+
+        assert_eq!(
+            fetch(addr, "/callback?code=forged&state=other").await.0,
+            503,
+            "the connection cap refuses work without spawning another task"
+        );
+        assert!(
+            !waiting.is_finished(),
+            "a refused connection does not end the wait"
+        );
+
+        drop(idle);
+        let mut delivered = false;
+        for _ in 0..100 {
+            let (status, _) = fetch(addr, "/callback?code=code-1&state=state-1").await;
+            if status == 200 {
+                delivered = true;
+                break;
+            }
+            assert_eq!(status, 503, "the cap is full until an idle connection ends");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            delivered,
+            "a real callback succeeds once connections are released"
+        );
+        assert!(matches!(
+            finished(waiting).await,
+            Ok(Callback::Granted { .. })
+        ));
+    }
+
+    #[tokio::test]
     async fn a_request_head_that_never_ends_is_refused_and_the_wait_continues() {
         let (addr, waiting) = waiting_for("state-1", Duration::from_secs(10)).await;
         let mut stream = TcpStream::connect(addr).await.unwrap();
@@ -1431,6 +1689,9 @@ mod tests {
         /// The one client allowed to authenticate at `/token`, when it is confidential.
         confidential: Option<(String, String)>,
         registrations: StdMutex<Vec<Value>>,
+        registration_ids: AtomicUsize,
+        alternate_issuer: AtomicBool,
+        callback_issuer: StdMutex<Option<String>>,
         authorizations: StdMutex<Vec<BTreeMap<String, String>>>,
         token_requests: StdMutex<Vec<BTreeMap<String, String>>>,
         grants: StdMutex<HashMap<String, Grant>>,
@@ -1490,17 +1751,27 @@ mod tests {
     }
 
     async fn resource_metadata(State(fake): State<Arc<Fake>>) -> Json<Value> {
+        let authorization_server = if fake.alternate_issuer.load(Ordering::SeqCst) {
+            format!("{}/other-issuer", fake.base)
+        } else {
+            fake.base.clone()
+        };
         Json(json!({
             "resource": format!("{}/mcp", fake.base),
-            "authorization_servers": [fake.base],
+            "authorization_servers": [authorization_server],
             "scopes_supported": ["read", "write"],
         }))
     }
 
     async fn server_metadata(State(fake): State<Arc<Fake>>) -> Json<Value> {
         let base = &fake.base;
+        let issuer = if fake.alternate_issuer.load(Ordering::SeqCst) {
+            format!("{base}/other-issuer")
+        } else {
+            base.clone()
+        };
         Json(json!({
-            "issuer": base,
+            "issuer": issuer,
             "authorization_endpoint": format!("{base}/authorize"),
             "token_endpoint": format!("{base}/token"),
             "registration_endpoint": format!("{base}/register"),
@@ -1514,9 +1785,15 @@ mod tests {
     async fn register(State(fake): State<Arc<Fake>>, Json(body): Json<Value>) -> Response {
         let redirect_uris = body["redirect_uris"].clone();
         fake.registrations.lock().unwrap().push(body);
+        let n = fake.registration_ids.fetch_add(1, Ordering::SeqCst) + 1;
+        let client_id = if n == 1 {
+            "dynamic-client".to_owned()
+        } else {
+            format!("dynamic-client-{n}")
+        };
         (
             StatusCode::CREATED,
-            Json(json!({ "client_id": "dynamic-client", "redirect_uris": redirect_uris })),
+            Json(json!({ "client_id": client_id, "redirect_uris": redirect_uris })),
         )
             .into_response()
     }
@@ -1541,10 +1818,14 @@ mod tests {
             },
         );
         let mut location = Url::parse(&get("redirect_uri")).unwrap();
-        location
-            .query_pairs_mut()
+        let mut location_query = location.query_pairs_mut();
+        location_query
             .append_pair("code", &code)
             .append_pair("state", &get("state"));
+        if let Some(issuer) = fake.callback_issuer.lock().unwrap().clone() {
+            location_query.append_pair("iss", &issuer);
+        }
+        drop(location_query);
         (
             StatusCode::FOUND,
             [(header::LOCATION, location.to_string())],
@@ -1617,6 +1898,9 @@ mod tests {
             base: format!("http://{}", listener.local_addr().unwrap()),
             confidential: confidential.map(|(id, secret)| (id.to_owned(), secret.to_owned())),
             registrations: StdMutex::default(),
+            registration_ids: AtomicUsize::new(0),
+            alternate_issuer: AtomicBool::new(false),
+            callback_issuer: StdMutex::new(None),
             authorizations: StdMutex::default(),
             token_requests: StdMutex::default(),
             grants: StdMutex::default(),
@@ -1633,6 +1917,10 @@ mod tests {
             )
             .route(
                 "/.well-known/oauth-authorization-server",
+                get(server_metadata),
+            )
+            .route(
+                "/.well-known/oauth-authorization-server/other-issuer",
                 get(server_metadata),
             )
             .route("/register", post(register))
@@ -1818,6 +2106,163 @@ mod tests {
             "access-1"
         );
         assert_eq!(entry["credentials"]["issuer"], harness.fake.base.as_str());
+    }
+
+    #[tokio::test]
+    async fn a_denied_login_keeps_its_registration_for_the_next_login_to_reuse() {
+        let harness = harness().await;
+        let person = |authorization_url: String| async move {
+            let callback = authorize_at(&authorization_url).await;
+            assert_eq!(visit(&denial(&callback, "try later")).await.0, 400);
+        };
+        let denied = run_login(&harness, None, Duration::from_secs(10), true, person).await;
+        denied.result.expect_err("the person denied the login");
+        assert!(
+            harness.secrets.raw("mcp/linear/client").is_some(),
+            "the registration is preserved across a denied attempt"
+        );
+        assert!(harness.secrets.raw("mcp/linear").is_none());
+
+        log_in(&harness).await;
+
+        assert_eq!(
+            harness.fake.registrations.lock().unwrap().len(),
+            1,
+            "the second login reuses the saved registration"
+        );
+        let authorizations = harness.fake.authorizations.lock().unwrap();
+        assert_eq!(authorizations.len(), 2);
+        assert_eq!(authorizations[0]["client_id"], "dynamic-client");
+        assert_eq!(authorizations[1]["client_id"], "dynamic-client");
+        assert_eq!(
+            authorizations[0]["redirect_uri"],
+            authorizations[1]["redirect_uri"]
+        );
+        assert_eq!(
+            stored_entry(&harness)["credentials"]["client_id"],
+            "dynamic-client"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_issuer_registers_a_new_client_instead_of_reusing_the_old_one() {
+        let harness = harness().await;
+        log_in(&harness).await;
+        assert!(harness.secrets.raw("mcp/linear/client").is_some());
+        harness.fake.alternate_issuer.store(true, Ordering::SeqCst);
+        log_in(&harness).await;
+
+        assert_eq!(
+            harness.fake.registrations.lock().unwrap().len(),
+            2,
+            "a client registered with one authorization server is not handed to another"
+        );
+        let authorizations = harness.fake.authorizations.lock().unwrap();
+        assert_eq!(authorizations[0]["client_id"], "dynamic-client");
+        assert_eq!(authorizations[1]["client_id"], "dynamic-client-2");
+        drop(authorizations);
+        let entry = stored_entry(&harness);
+        assert_eq!(entry["credentials"]["client_id"], "dynamic-client-2");
+        assert_eq!(
+            entry["credentials"]["issuer"],
+            format!("{}/other-issuer", harness.fake.base)
+        );
+        let saved: Value =
+            serde_json::from_str(&harness.secrets.raw("mcp/linear/client").unwrap()).unwrap();
+        assert_eq!(
+            saved["issuer"],
+            format!("{}/other-issuer", harness.fake.base)
+        );
+        assert_eq!(saved["client_id"], "dynamic-client-2");
+    }
+
+    #[tokio::test]
+    async fn a_redirected_callback_with_another_issuer_neither_exchanges_nor_stores() {
+        let harness = harness().await;
+        *harness.fake.callback_issuer.lock().unwrap() =
+            Some("https://other-auth.example/issuer".to_owned());
+
+        let run = run_login(&harness, None, Duration::from_secs(10), true, approve).await;
+
+        let error = run
+            .result
+            .expect_err("the issuer is not the one discovered");
+        assert!(
+            error.problem().contains("issuer mismatch"),
+            "{}",
+            error.problem()
+        );
+        assert!(
+            harness.fake.token_requests.lock().unwrap().is_empty(),
+            "a callback from another issuer is never exchanged"
+        );
+        assert!(harness.secrets.raw("mcp/linear").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_saved_registration_is_usable_only_for_its_url_issuer_and_redirect() {
+        let harness = harness().await;
+        let registration = Registration {
+            url: harness.url.as_str().to_owned(),
+            issuer: harness.fake.base.clone(),
+            client_id: "saved-client".to_owned(),
+            client_secret: Some("saved-secret".to_owned()),
+            redirect_uri: "http://127.0.0.1:43210/callback".to_owned(),
+        };
+        assert!(registration.usable_for(
+            &harness.url,
+            &harness.fake.base,
+            "http://127.0.0.1:43210/callback"
+        ));
+        assert!(!registration.usable_for(
+            &url(&format!("{}/other", harness.fake.base)),
+            &harness.fake.base,
+            "http://127.0.0.1:43210/callback"
+        ));
+        assert!(!registration.usable_for(
+            &harness.url,
+            "https://other-auth.example",
+            "http://127.0.0.1:43210/callback"
+        ));
+        assert!(!registration.usable_for(
+            &harness.url,
+            &harness.fake.base,
+            "http://127.0.0.1:43211/callback"
+        ));
+        assert_eq!(registration.redirect_port(), Some(43210));
+
+        save_registration("linear", &registration, &harness.secrets.handle())
+            .await
+            .unwrap();
+        let handle = harness.secrets.handle();
+        assert!(
+            load_registration("linear", &harness.url, &harness.fake.base, &handle)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            load_registration(
+                "linear",
+                &url(&format!("{}/other", harness.fake.base)),
+                &harness.fake.base,
+                &handle
+            )
+            .await
+            .unwrap()
+            .is_none()
+        );
+
+        harness
+            .secrets
+            .put("mcp/linear/client", "{\"client_secret\": \"not-json");
+        assert!(
+            load_registration("linear", &harness.url, &harness.fake.base, &handle)
+                .await
+                .unwrap()
+                .is_none(),
+            "malformed registrations are ignored"
+        );
     }
 
     async fn manager_for(harness: &Harness) -> Option<AuthorizationManager> {

@@ -205,14 +205,19 @@ JSON Schema pretty-printed under `Input schema:`.
 A result's `structuredContent` prints as pretty JSON, but only when no `text`
 block was printed: servers are asked to mirror structured results as text, and
 printing both would spend the context twice. When the result sets `isError`, its
-content goes to stderr and stdout stays empty.
+content goes to stderr and stdout stays empty. Server requests for input and
+asynchronous tasks are not supported: a call that asks for input fails naming
+the requested kinds (sampling, elicitation, or roots), and a call that returns a
+task fails naming its id and status. Neither is retried automatically, and a
+task may still be running on the server. Any other unrecognized result type also
+fails without repeating the call.
 
 **Exit codes.**
 
 | Code | When |
 |---|---|
 | `0` | The call returned a result without `isError`. |
-| `1` | The result set `isError`, the server returned a JSON-RPC error, the connection closed during the call, or the server could not be started or reached, or needs authorization. The message names the server. A failed start includes the last lines the server wrote to stderr. |
+| `1` | The result set `isError`, the server returned a JSON-RPC error, asked for input, returned a task or unrecognized result, the connection closed during the call, or the server could not be started or reached, or needs authorization. The message names the server. A failed start includes the last lines the server wrote to stderr. |
 | `2` | Usage: an unknown tool (with a hint to run `mcp-<server>`), a bad flag, or invalid JSON. |
 
 A failure of the call itself prints `error:` and `hint:` lines on stderr. A tool's
@@ -242,8 +247,13 @@ The plugin keeps one connection per effective server for a session.
   `2024-11-05`), so it reaches servers on any revision in that range.
 - **stdio.** The program runs in the session's working directory with Servo's
   environment plus `env`, as the leader of its own process group, with stdin and
-  stdout carrying MCP. Servo reads its stderr line by line and keeps the last 20
-  lines to explain a failure.
+  stdout carrying MCP. Servo reads stderr in bounded chunks: each line keeps at
+  most 4096 bytes plus a truncation marker, invalid UTF-8 is replaced, and the
+  last 20 lines explain a failure. When `SERVO_HOME` is set, the child group is
+  recorded under `SERVO_HOME/mcp/pids`; at the next session start, groups left by
+  a Servo process that died are sent `SIGTERM`, then `SIGKILL` after 250 ms, if
+  the recorded child identity still matches. A reused process number is never
+  signaled.
 - **Streamable HTTP.** Requests use the workspace HTTP client, which does TLS with
   rustls and a set of root certificates compiled into Servo, with the configured
   `headers` and, when logged in, a bearer token. A TCP connect is limited to 15
@@ -291,7 +301,9 @@ A remote server (`http` or `sse`) that answers `401` needs a login. A session
 cannot start one, because the flow is interactive: run
 [`servo mcp login <name>`](/reference/commands/mcp/) in a
 terminal, or [`/mcp login <name>`](/reference/slash-commands/mcp/) in the terminal
-interface. The flow follows the MCP authorization specification:
+interface. The flow follows the MCP authorization specification. Its HTTP requests
+use the compiled-in roots, default to a 30-second timeout, and fail on a response
+over 1 MiB.
 
 1. **Discovery.** Servo asks the server's URL for its `WWW-Authenticate` challenge,
    then reads the protected-resource metadata (from the challenge or the
@@ -302,21 +314,34 @@ interface. The flow follows the MCP authorization specification:
    when the server itself is on a private address. Redirects are checked the same
    way.
 2. **Client identity.** The configured `oauth.client_id`, with `oauth.client_secret`
-   read from the secret store when set, or else dynamic client registration. Each
-   login registers a new client. Client ID metadata documents are not used.
+   read from the secret store when set, or else dynamic client registration.
+   Servo saves a dynamic registration under `mcp/<server>/client` before opening
+   the browser, so a denied or interrupted login keeps it for the next attempt.
+   It is reused only while the server URL, issuer, and redirect URI match; a
+   changed value registers a new client. Client ID metadata documents are not
+   used.
 3. **Authorization.** Servo uses PKCE (`S256`) and the `resource` parameter. It
-   listens on `127.0.0.1` at `/callback`, on `oauth.callback_port` or an ephemeral
-   port, opens the system browser (`open` on macOS, `xdg-open` elsewhere), and
-   always prints the authorization URL as well, in case no browser opens. It waits
-   up to five minutes for the redirect. A request to the callback with a wrong or
-   missing `state` gets a 400 and the wait goes on, because any local process can
-   reach the port. A provider error with the right `state` ends the login.
-4. **Storage.** The credentials (client id, tokens, granted scopes, and the server
-   URL they were issued for) are one JSON value in the secret store under the name
-   `mcp/<server>`. A stored credential is ignored when its URL no longer matches
-   the server's `url`, or when its client id differs from a pinned
-   `oauth.client_id`, so a re-pointed server asks for a new login. A client secret
-   is read from its own secret each time and is never written into `mcp/<server>`.
+   listens on `127.0.0.1` at `/callback`, on `oauth.callback_port` if set, else
+   on the saved registration's port when free, else on an ephemeral port. The
+   listener serves at most 32 connections at once; extra connections get a fixed
+   503 page. Each has 10 seconds to send a request head of at most 8 KiB:
+   oversized requests get 400 and other paths get 404. A callback with a wrong or
+   missing `state`, or a malformed one, gets a fixed 400 and the wait goes on,
+   because any local process can reach the port. A supplied `iss` must match the
+   resolved issuer, or the code is not exchanged and nothing is stored. A provider
+   error with the right `state` ends the login. Servo opens the system browser
+   (`open` on macOS, `xdg-open` elsewhere) and always prints the authorization URL
+   as well, in case no browser opens. The URL is shown to you in the terminal or
+   command output, not saved in the session transcript or sent to the model. Servo
+   waits up to five minutes for the redirect.
+4. **Storage.** The credentials (client id, tokens, granted scopes, issuer, and the
+   server URL they were issued for) are one JSON value in the secret store under
+   the name `mcp/<server>`. A dynamic registration, including its client secret if
+   one was issued, stays in `mcp/<server>/client` and is never printed. A
+   configured client secret is read from its own secret each time and is never
+   written into `mcp/<server>`. A stored credential is ignored when its URL no
+   longer matches the server's `url`, or when its client id differs from a pinned
+   `oauth.client_id`, so a re-pointed server asks for a new login.
 5. **Use.** A connection loads the credential and sends the access token as a
    bearer token, refreshing it shortly before it expires and writing the refreshed
    token back. Refreshes are serialized across Servo processes with a file lock
@@ -325,8 +350,9 @@ interface. The flow follows the MCP authorization specification:
    server needing a login.
 
 Login needs the [`secrets`](/reference/built-in-plugins/secrets/) plugin, because
-the credentials have nowhere else to live. `servo mcp rm` deletes `mcp/<server>`
-when no remaining file defines the name.
+the credentials have nowhere else to live. `servo mcp rm` deletes both
+`mcp/<server>` and `mcp/<server>/client` when no remaining file defines the name,
+attempting both even if one fails and reporting the failure.
 
 ## Containment
 
@@ -367,9 +393,14 @@ boundary.
   trusted.
 - The plugin exposes a server's tools only. Its prompts and resources are not
   reachable, and the client declares no capabilities of its own, so a server cannot
-  ask Servo for sampling.
+  ask Servo for sampling. Servo does not answer other input requests or poll
+  tasks; calls that need them fail, and a task may still be running.
 - A tool call that fails because the connection closed is never repeated
   automatically.
+- Servo cannot update or remove a dynamically registered OAuth client: changing
+  the server URL, issuer, or redirect URI registers a new one and leaves the old
+  one at the authorization server. Removing a server deletes the stored
+  registration, not the server-side record.
 
 ## Related
 

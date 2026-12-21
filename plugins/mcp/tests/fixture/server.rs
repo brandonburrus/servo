@@ -19,15 +19,21 @@
 //! | `die` | a server that goes away mid-call |
 //! | `sleeper` | a grandchild in the server's process group |
 //! | `cwd`, `pid` | where, and in which process, the server runs |
+//!
+//! `ask` and `many` are callable without being listed: they exercise protocol
+//! responses and a hundred-tool listing without changing the twelve server tools
+//! the user-facing help scenarios count.
 #![allow(dead_code)]
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+    InputRequest, InputRequests, InputRequiredResult, ListToolsResult, PaginatedRequestParams,
+    ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ErrorData, ServerHandler};
@@ -45,6 +51,8 @@ pub(crate) struct Fixture {
     grown: Arc<AtomicBool>,
     /// While set, `tools/list` is never answered.
     stall: Arc<AtomicBool>,
+    /// Whether `many` has run, so the hundred `bulk-*` tools are listed.
+    many: AtomicBool,
     die: Die,
 }
 
@@ -60,6 +68,7 @@ impl Fixture {
         Self {
             grown,
             stall: Arc::default(),
+            many: AtomicBool::new(false),
             die,
         }
     }
@@ -142,11 +151,25 @@ impl Fixture {
                 no_arguments(),
             ));
         }
+        if self.many.load(Ordering::SeqCst) {
+            for index in 0..100 {
+                let name = format!("bulk-{index:03}");
+                tools.push(tool(
+                    name,
+                    "A tool in a hundred-tool listing.",
+                    no_arguments(),
+                ));
+            }
+        }
         tools
     }
 }
 
-fn tool(name: &'static str, description: &'static str, schema: Value) -> Tool {
+fn tool(
+    name: impl Into<Cow<'static, str>>,
+    description: impl Into<Cow<'static, str>>,
+    schema: Value,
+) -> Tool {
     let Value::Object(schema) = schema else {
         unreachable!("every schema in this file is an object");
     };
@@ -227,6 +250,16 @@ impl ServerHandler for Fixture {
                     std::env::var(name).unwrap_or_else(|_| "<unset>".to_owned()),
                 ))
             }
+            "ask" => {
+                let requests: InputRequests = [(
+                    "roots".to_owned(),
+                    InputRequest::ListRoots(Default::default()),
+                )]
+                .into();
+                Ok(CallToolResponse::InputRequired(
+                    InputRequiredResult::from_input_requests(requests),
+                ))
+            }
             "slow" => {
                 let ms = integer_argument(&arguments, "ms")?;
                 tokio::time::sleep(Duration::from_millis(ms.unsigned_abs())).await;
@@ -249,6 +282,21 @@ impl ServerHandler for Fixture {
             "grown" if self.grown.load(Ordering::SeqCst) => {
                 Ok(text_result("the tool that appeared"))
             }
+            "many" => {
+                self.many.store(true, Ordering::SeqCst);
+                context
+                    .peer
+                    .notify_tool_list_changed()
+                    .await
+                    .map_err(|error| {
+                        ErrorData::internal_error(
+                            format!("could not announce the bulk tools: {error}"),
+                            None,
+                        )
+                    })?;
+                Ok(text_result("many"))
+            }
+            name if name.starts_with("bulk-") => Ok(text_result(name.to_owned())),
             "die" => {
                 (self.die)();
                 // An in-process server only hangs up, so the call is simply never answered.

@@ -11,6 +11,7 @@ pub use escape::escape_json;
 mod escape;
 mod http;
 mod oauth;
+mod pids;
 mod plugin;
 mod remote;
 mod render;

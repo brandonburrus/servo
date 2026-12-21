@@ -709,6 +709,8 @@ pub struct Resolved {
     pub project_root: Option<PathBuf>,
     /// Where processes coordinate credential refreshes, when the host names a home.
     pub lock_dir: Option<PathBuf>,
+    /// Where stdio-server process records are kept for reaping by a later start.
+    pub pid_dir: Option<PathBuf>,
 }
 
 /// Read each file's `mcp` block on its own and apply the precedence: the file
@@ -738,6 +740,7 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
     let mut resolved = Resolved {
         project_root: host.project_root().map(PathBuf::from),
         lock_dir: host.servo_home().map(|home| home.join("locks").join("mcp")),
+        pid_dir: host.servo_home().map(|home| home.join("mcp").join("pids")),
         ..Resolved::default()
     };
     for layer in layers {

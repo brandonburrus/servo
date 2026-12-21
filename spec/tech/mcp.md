@@ -175,7 +175,13 @@ pretty-printed.
 
 `structuredContent` prints as pretty JSON, but only when no `text` block was
 printed: servers are asked to mirror structured results as text, and printing
-both would spend the context twice.
+both would spend the context twice. Servo does not answer MCP input requests or
+poll asynchronous task results. A call whose response requires input fails with
+exit code 1 and names the kinds requested (`sampling`, `elicitation`, `roots`,
+or opaque state); a task response fails with the task id and status. Neither is
+retried automatically, and a task may still be running on the server. Any
+response variant other than a completed result, input-required, or task fails as
+unrecognized without repeating the call.
 
 **Rendering server text.** Names, titles, descriptions, schema labels, results,
 stderr tails, error details, scopes, and authorization URLs are server data and
@@ -189,7 +195,10 @@ those characters with JSON `\uXXXX` escapes so the document stays valid JSON and
 parses to the original values. A Markdown fence around `/mcp tools` output is
 longer than every backtick run in it, and table cells escape pipes and wrap
 server names and source paths in dynamically sized inline code spans. The OAuth
-login prompt escapes the announcement while opening the real URL in the browser.
+login prompt escapes server text and the authorization URL's control characters.
+The URL is shown to the person (terminal output or the interactive frontend's
+command block) and is not written to the session transcript, sent to the model,
+or logged.
 
 **Exit codes.**
 
@@ -229,10 +238,18 @@ parent's ([ADR-0005](../adr/0005-process-per-session.md)).
   (`SERVO_HOME`, else `~/.servo`), which must exist, and a project-scope server
   uses the session or caller directory; a session's announced working directory
   replaces the caller's for project scope. A missing neutral directory fails the
-  connection with a hint to set `SERVO_HOME` or `HOME`. Its stderr is read line
-  by line, and the last 20 lines are kept to explain a failed start or a
-  connection that closed during a request. A program that cannot be started, or
-  that exits during the handshake, is not retried.
+  connection with a hint to set `SERVO_HOME` or `HOME`. Its stderr is read in
+  bounded chunks: each line keeps at most 4096 bytes followed by a truncation
+  marker, invalid UTF-8 is replaced lossily, and the last 20 lines are kept to
+  explain a failed start or a connection that closed during a request. When
+  `SERVO_HOME` is known, the child's process group and the start identities of
+  both the child and the Servo process are recorded under
+  `SERVO_HOME/mcp/pids` (directory `0700`, record `0600`). At the next session
+  start, records whose owning Servo process is gone (including a reused owner
+  PID with a different start identity) and whose group still belongs to the
+  recorded child get `SIGTERM`, then `SIGKILL` after 250 ms; a reused child
+  number is never signaled. A program that cannot be started, or that exits
+  during the handshake, is not retried.
 - **Roots.** When the host supplies a project root, the client advertises the
   `roots` capability and answers `roots/list` with a `file://` URI for that
   root. It is advisory context for a server that asks, not a filesystem
@@ -276,7 +293,11 @@ parent's ([ADR-0005](../adr/0005-process-per-session.md)).
 ## OAuth
 
 Remote servers (`http`, `sse`) that answer `401` need a login. Servo implements
-the MCP authorization flow through rmcp's `AuthorizationManager`:
+the MCP authorization flow through rmcp's `AuthorizationManager`. OAuth discovery,
+metadata, registration, and token requests go through Servo's workspace `reqwest`
+client (rustls with compiled-in roots and ring, never the system certificate
+store): requests default to a 30-second timeout and responses over 1 MiB fail.
+rmcp's own reqwest 0.13 is built without TLS features and is not called.
 
 1. **Discovery:** an unauthenticated GET of the server URL for its `WWW-Authenticate`
    challenge, then protected-resource metadata (from the challenge or the well-known
@@ -285,21 +306,37 @@ the MCP authorization flow through rmcp's `AuthorizationManager`:
    in to.
 2. **Client identity:** the configured `oauth.client_id` (with `oauth.client_secret`
    read from the secret store when set), else dynamic client registration. Client ID
-   metadata documents are not used, because Servo hosts no document to point at.
-   Each login registers a new client.
-3. **Authorization:** PKCE (`S256`) with the `resource` parameter. Servo listens on
-   `127.0.0.1` (port `oauth.callback_port`, or an ephemeral one) at `/callback`,
-   opens the system browser (`open` on macOS, `xdg-open` elsewhere), and always
-   prints the URL too. It waits up to five minutes and exchanges the code. A request
-   to the callback with a wrong or missing `state` gets a 400 and the wait goes on,
-   because any local process can reach the port; a provider `error` with the right
-   `state` ends the login.
+   metadata documents are not used, because Servo hosts no document to point at. A
+   dynamically registered client is saved under `mcp/<server>/client` before the
+   browser opens, so a denied or interrupted login leaves it for the next attempt.
+   It is reused only when the server URL, resolved issuer, and exact redirect URI
+   all still match; if its saved loopback port cannot bind, the login uses an
+   ephemeral port and registers again. rmcp has no RFC 7592 client update or delete,
+   so a replaced or abandoned dynamic registration remains at the authorization
+   server and Servo cannot revoke it.
+3. **Authorization:** PKCE (`S256`) with the `resource` parameter. After resolving
+   metadata, Servo listens on `127.0.0.1` at `/callback`: on `oauth.callback_port`
+   when configured (a bind failure is a config error), else on a saved
+   registration's redirect port when free, else on an ephemeral port. The listener
+   serves at most 32 connections at once and refuses excess connections with a
+   fixed 503 page. Each connection gets 10 seconds to send a request head of at
+   most 8 KiB; an oversized request gets 400, another path gets 404, and a
+   wrong/missing `state` or malformed callback gets 400 while the wait continues.
+   Responses are fixed HTML and never echo request data. Servo opens the system
+   browser (`open` on macOS, `xdg-open` elsewhere) and always announces the URL
+   with server text and URL control characters escaped; it waits up to five
+   minutes. A provider `error` with the right `state` ends the login; a granted
+   code is exchanged only when `state` and any supplied callback `iss` match the
+   expected state and resolved issuer, so an issuer mismatch neither exchanges the
+   code nor stores credentials.
 4. **Storage:** the credentials (client id, tokens, scopes, issuer, and the server
    URL they belong to) are one JSON value in the secret store under
    `mcp/<server>`. A credential whose URL no longer matches the server's `url`, or
    whose client id differs from a pinned `oauth.client_id`, is ignored, so a
-   re-pointed server asks for a new login. A client secret is read from its own
-   secret each time and is never written into `mcp/<server>`.
+   re-pointed server asks for a new login. A configured client secret is read from
+   its own secret each time and is never written into `mcp/<server>`; a dynamically
+   registered client's secret, if any, stays in `mcp/<server>/client`, which is
+   never printed or debug-formatted.
 5. **Use:** a connection loads the credential and sends the access token,
    refreshing it within 30 seconds of expiry and once on a `401`; a refreshed
    token is written back. Refreshes are serialized across processes by a file lock
@@ -308,7 +345,8 @@ the MCP authorization flow through rmcp's `AuthorizationManager`:
    server in `needs login`.
 
 `servo mcp login <name>` and `/mcp login <name>` run the flow. `servo mcp rm`
-deletes `mcp/<name>` when no remaining file defines the name.
+deletes both `mcp/<name>` and `mcp/<name>/client` when no remaining file defines
+the name, attempting both deletions even if one fails and reporting any failure.
 
 ## Surfaces
 
@@ -426,10 +464,13 @@ the [plugin system](plugin-system.md):
 ## Testing
 
 - Unit tests cover config parsing and precedence, argument conversion, output
-  rendering, the legacy SSE transport, and the OAuth credential store.
+  rendering, bounded stdio stderr, the PID registry, the legacy SSE transport,
+  the OAuth credential store, registration reuse, and the callback listener.
 - Integration tests in the plugin drive real connections against fixture servers:
   a stdio server binary and in-process Streamable HTTP, legacy SSE, and OAuth
-  authorization servers on loopback.
+  authorization servers on loopback. They cover protocol result variants, a
+  hundred-tool listing and refresh, concurrent in-flight failure without replay
+  followed by reconnect, and callback issuer mismatch.
 - End-to-end tests run the real `servo` binary: a scripted model calls
   `mcp-<server>` against the stdio fixture, and `servo mcp add`, `ls`, `tools`,
   and `rm` round-trip config.

@@ -195,6 +195,7 @@ impl Starter for Fake {
             cwd,
             project_root,
             lock_dir: _,
+            pid_dir: _,
             secrets,
             stale,
         }: StartContext<'_>,
@@ -281,6 +282,7 @@ pub(crate) fn resolved(names: &[&str]) -> Resolved {
         shadowed: Vec::new(),
         project_root: None,
         lock_dir: None,
+        pid_dir: None,
     }
 }
 

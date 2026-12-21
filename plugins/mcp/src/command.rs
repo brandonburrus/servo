@@ -191,6 +191,7 @@ mod tests {
                 shadowed: Vec::new(),
                 project_root: Some(PathBuf::from("/project")),
                 lock_dir: None,
+                pid_dir: None,
             },
             &SecretsHandle::new(),
             fake.clone(),

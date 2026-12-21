@@ -93,6 +93,7 @@ impl Hook for Lifecycle {
     async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
         match event {
             HookEvent::SessionStart { .. } => {
+                self.connections.reap_stale_pids().await;
                 self.connections.set_cwd(ctx.cwd());
                 // Started in the background: a hook that waits on a slow server
                 // would be timed out and switched off for the session.
