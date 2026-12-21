@@ -1147,7 +1147,7 @@ impl RedactionBoundary {
         Some(RedactionPass { redactor, known })
     }
 
-    fn known_values(&self) -> Vec<String> {
+    pub(crate) fn known_values(&self) -> Vec<String> {
         let mut values: Vec<String> = self.seeds.read().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(store) = &self.store {
             values.extend(store.known_values());

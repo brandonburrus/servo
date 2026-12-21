@@ -24,6 +24,7 @@ use servo_agent_sdk::{
 
 use crate::clock::{local_date, next_local_midnight, rfc3339_millis};
 use crate::config::LogLevel;
+use crate::plugins::RedactionBoundary;
 use crate::redact::Redactions;
 
 /// The fixed text used for the one warning a failed local log reports.
@@ -163,11 +164,37 @@ impl LocalLog {
         include_content: bool,
         sensitive_values: Vec<String>,
     ) -> LocalLogHandle {
+        self.session_with_redactions(level, include_content, Redactions::new(sensitive_values))
+    }
+
+    /// Build a per-session view whose redaction also observes values a live
+    /// boundary learns later, such as a provider key resolved on first use.
+    #[must_use]
+    pub fn session_with_boundary(
+        &self,
+        level: LogLevel,
+        include_content: bool,
+        sensitive_values: Vec<String>,
+        boundary: &RedactionBoundary,
+    ) -> LocalLogHandle {
+        self.session_with_redactions(
+            level,
+            include_content,
+            Redactions::new(sensitive_values).with_boundary(boundary),
+        )
+    }
+
+    fn session_with_redactions(
+        &self,
+        level: LogLevel,
+        include_content: bool,
+        redactions: Redactions,
+    ) -> LocalLogHandle {
         LocalLogHandle {
             log: self.clone(),
             level,
             include_content,
-            redactions: Arc::new(Redactions::new(sensitive_values)),
+            redactions: Arc::new(redactions),
         }
     }
 
@@ -1283,6 +1310,20 @@ mod tests {
             let now = self.0.clone();
             Arc::new(move || *now.lock().expect("clock"))
         }
+    }
+
+    #[test]
+    fn late_boundary_values_are_redacted_from_local_logs() {
+        let dir = tempfile::tempdir().expect("temp");
+        let log = LocalLog::at(dir.path());
+        let boundary = RedactionBoundary::new(None, None);
+        let handle = log.session_with_boundary(LogLevel::Info, true, Vec::new(), &boundary);
+
+        boundary.add_seeds(["sk-late-secret"]);
+        assert_eq!(
+            handle.redactions.sanitize("value sk-late-secret here"),
+            "value [redacted] here"
+        );
     }
 
     fn setup(

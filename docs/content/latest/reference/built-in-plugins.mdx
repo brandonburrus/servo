@@ -32,7 +32,7 @@ Test builds can also link the `fixtures` plugin. It is not part of a released bi
 
 `core` and `headless` are required. Setting `core.disabled` or `headless.disabled` is an error, because a build without the agent loop or a surface cannot start a session.
 
-`secrets` is optional as a setting: setting `secrets.disabled` to `true` removes keychain storage and lookup, `servo secret` operations, and redaction. Providers that need a keychain key then fail at startup with an error naming the plugin.
+`secrets` is optional as a setting: setting `secrets.disabled` to `true` removes keychain storage and lookup, `servo secret` operations, and redaction. A provider that needs a keychain key then fails on first use with an error naming the plugin.
 
 `context` is optional: setting `context.disabled` to `true` removes the `context` command, the tool-result meter, and the `core.edits` policy, and the model is sent the whole transcript.
 

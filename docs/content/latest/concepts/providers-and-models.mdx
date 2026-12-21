@@ -64,7 +64,7 @@ When neither `api_key_env` nor `api_key_secret` is set, Servo uses the secret
 stored entries.
 
 Every explicit model role is validated at startup, including its provider,
-endpoint, and credential source. Every configured provider's `api` is validated
+endpoint, and credential source; the credential itself is resolved on first use. Every configured provider's `api` is validated
 against the enabled plugin registrations, even one you do not select. `SERVO_BASE_URL` and
 `SERVO_API_KEY_ENV` override the resolved provider's `base_url` and key source
 for a run; `SERVO_API_KEY_ENV` always names an environment variable. The

@@ -186,30 +186,34 @@ impl ChildSessions {
         );
         let id = open.meta().id;
         let sensitive = prepared.sensitive_values();
-        let (telemetry, telemetry_warning) = self
-            .telemetry
-            .resolve(&prepared.config.telemetry, &sensitive);
+        // Redact before storing and hashing, the same way the top-level session
+        // does, so a secret in the spawned prompt never reaches the child log.
+        // The parent's redactor comes too when this child's set has none, as
+        // after a reload that disabled its plugin.
+        let providers = prepared.providers();
+        let redaction = providers.redaction();
+        redaction.inherit_from(request.parent_redaction);
+        // Keep the parent's handle in step with what this child resolved, so a
+        // grandchild started through that handle still inherits the values.
+        request.parent_redaction.add_known_values_from(&redaction);
+        let (telemetry, telemetry_warning) = self.telemetry.resolve_with_boundary(
+            &prepared.config.telemetry,
+            &sensitive,
+            Some(&redaction),
+        );
         if let Some(warning) = telemetry_warning {
             eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
         }
-        let (local_log, logging_warning) = self.logging.resolve(
+        let (local_log, logging_warning) = self.logging.resolve_with_boundary(
             prepared.home.as_deref(),
             &prepared.config.logging,
             &sensitive,
+            Some(&redaction),
         );
         if let Some(warning) = logging_warning {
             eprintln!("warning: {warning}");
             self.logging.acknowledge_warning();
         }
-        // Redact before storing and hashing, the same way the top-level session
-        // does, so a secret in the spawned prompt never reaches the child log.
-        // The parent's redactor comes too when this child's set has none, as
-        // after a reload that disabled its plugin.
-        let redaction = prepared.redaction();
-        redaction.inherit_from(request.parent_redaction);
-        // Keep the parent's handle in step with what this child resolved, so a
-        // grandchild started through that handle still inherits the values.
-        request.parent_redaction.add_known_values_from(&redaction);
         // A child's events are written to its own log and nowhere else: what a
         // plugin sees of a child is the reply it asked for.
         let emitter = Emitter::new(open.sink(Arc::new(DiscardEvents)));
@@ -244,7 +248,7 @@ impl ChildSessions {
 
         // Everything that can fail without a socket is done before one exists.
         store_prompt(&open, prompt.text())?;
-        let provider = prepared.provider()?;
+        let provider = prepared.lazy_provider(&providers)?;
         let blobs: Arc<dyn BlobStore> = open.clone();
 
         // A child with no commands of its own gets no socket: there would be
@@ -327,7 +331,7 @@ impl ChildSessions {
             params: self.params.clone(),
             reasoning,
             reasoning_effort: None,
-            providers: Some(Arc::new(prepared.providers())),
+            providers: Some(Arc::new(providers)),
             retry: RetryPolicy::default(),
             blobs: Some(blobs),
             dispatcher,

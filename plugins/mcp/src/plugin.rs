@@ -70,7 +70,7 @@ impl Plugin for Mcp {
     }
 }
 
-/// Starts the servers when the session begins and stops them when it ends.
+/// Remembers the session directory and stops the servers when the session ends.
 struct Lifecycle {
     point: HookPoint,
     connections: Arc<Connections>,
@@ -84,12 +84,7 @@ impl Hook for Lifecycle {
 
     async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome> {
         match event {
-            HookEvent::SessionStart { .. } => {
-                self.connections.set_cwd(ctx.cwd());
-                // Started in the background: a hook that waits on a slow server
-                // would be timed out and switched off for the session.
-                self.connections.warm(ctx.cwd());
-            }
+            HookEvent::SessionStart { .. } => self.connections.set_cwd(ctx.cwd()),
             HookEvent::SessionEnd { .. } => self.connections.shutdown().await,
             _ => {}
         }
@@ -101,7 +96,7 @@ impl Hook for Lifecycle {
 mod tests {
     use super::*;
     use crate::testing::store::MemoryStore;
-    use crate::testing::{Fake, Step, capture, eventually};
+    use crate::testing::{Fake, capture, eventually};
     use serde_json::{Map, Value, json};
     use servo_agent_sdk::{
         API_VERSION, Command, ConfigScope, Contributions, EndReason, Invocation, SecretsHandle,
@@ -359,18 +354,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_session_start_hook_warms_every_server_in_the_session_directory() {
+    async fn the_session_start_hook_does_not_start_servers_or_read_their_secrets() {
+        let config = user_config(json!({
+            "alpha": { "command": "x", "env": { "TOKEN": { "secret": "alpha-token" } } },
+            "beta": { "command": "y" }
+        }));
         let fake = Arc::new(Fake::serving());
-        let contributions = register(&fake, &two_servers());
+        let handle = SecretsHandle::new();
+        handle.provide(Some(Arc::new(
+            MemoryStore::new().with("alpha-token", "s3cret"),
+        )));
+        let contributions = register_with(&fake, &config, handle).expect("registers");
         let start = hook_at(&contributions, HookPoint::SessionStart);
 
         let outcome = session_start(&start, "/session").await;
+        tokio::time::sleep(Duration::from_millis(25)).await;
 
         assert_eq!(outcome, HookOutcome::Continue);
-        eventually("both servers are up", || async { fake.open() == 2 }).await;
+        assert_eq!(
+            fake.attempts(),
+            0,
+            "startup neither started a server nor read a secret"
+        );
+        assert_eq!(fake.open(), 0);
+
+        let (code, _, stderr) = run(
+            &command_named(&contributions, "mcp-alpha"),
+            &["pid"],
+            "/somewhere/else",
+        )
+        .await;
+        assert_eq!(code, 0, "{stderr}");
+        assert_eq!(fake.attempts(), 1, "the first command started its server");
         assert_eq!(
             fake.cwds(),
-            [PathBuf::from("/session"), PathBuf::from("/session")]
+            [PathBuf::from("/session")],
+            "the command ran in the session directory"
+        );
+        assert_eq!(
+            fake.resolved_envs(),
+            vec![vec![("TOKEN".to_owned(), "s3cret".to_owned())]]
         );
     }
 
@@ -380,54 +403,13 @@ mod tests {
         let contributions = register(&fake, &two_servers());
         let start = hook_at(&contributions, HookPoint::SessionStart);
         session_start(&start, "/session").await;
-        eventually("both servers are up", || async { fake.open() == 2 }).await;
         let alpha = command_named(&contributions, "mcp-alpha");
 
         let (code, _, _) = run(&alpha, &["pid"], "/somewhere/else").await;
 
         assert_eq!(code, 0);
-        assert_eq!(fake.attempts(), 2, "the warmed connection was reused");
-        assert!(fake.cwds().iter().all(|cwd| cwd == Path::new("/session")));
-    }
-
-    #[tokio::test]
-    async fn a_server_whose_warm_start_failed_is_started_again_by_the_next_command_in_the_session_directory()
-     {
-        let fake = Arc::new(Fake::scripted([Step::Refuse { retry: false }]));
-        let contributions = register(&fake, &user_config(json!({ "alpha": { "command": "x" } })));
-        session_start(
-            &hook_at(&contributions, HookPoint::SessionStart),
-            "/session",
-        )
-        .await;
-        eventually("the warm start was tried", || async {
-            fake.attempts() == 1
-        })
-        .await;
-        let alpha = command_named(&contributions, "mcp-alpha");
-
-        let (code, _, stderr) = run(&alpha, &["pid"], "/somewhere/else").await;
-
-        assert_eq!(code, 0, "{stderr}");
-        assert_eq!(
-            fake.cwds(),
-            [PathBuf::from("/session"), PathBuf::from("/session")],
-            "the second start was made for a caller elsewhere, in the session's directory"
-        );
-    }
-
-    #[tokio::test]
-    async fn the_session_start_hook_returns_without_waiting_for_a_server_that_is_slow_to_start() {
-        let fake = Arc::new(Fake::serving().with_server("alpha", Step::Hang));
-        let contributions = register(&fake, &two_servers());
-        let start = hook_at(&contributions, HookPoint::SessionStart);
-
-        let outcome =
-            tokio::time::timeout(Duration::from_secs(5), session_start(&start, "/session"))
-                .await
-                .expect("the hook did not wait for the server");
-
-        assert_eq!(outcome, HookOutcome::Continue);
+        assert_eq!(fake.attempts(), 1, "only the command started a server");
+        assert_eq!(fake.cwds(), [PathBuf::from("/session")]);
     }
 
     #[tokio::test]
@@ -448,6 +430,18 @@ mod tests {
         session_start(
             &hook_at(&contributions, HookPoint::SessionStart),
             "/session",
+        )
+        .await;
+        run(
+            &command_named(&contributions, "mcp-alpha"),
+            &["pid"],
+            "/work",
+        )
+        .await;
+        run(
+            &command_named(&contributions, "mcp-beta"),
+            &["pid"],
+            "/work",
         )
         .await;
         eventually("both servers are up", || async { fake.open() == 2 }).await;
@@ -493,7 +487,7 @@ mod tests {
             .expect("the hook does not fail");
 
         assert_eq!(outcome, HookOutcome::Continue);
-        assert_eq!(fake.attempts(), 0, "nothing was warmed");
+        assert_eq!(fake.attempts(), 0, "nothing was started");
         assert_eq!(input, "hello");
     }
 

@@ -27,6 +27,7 @@ use opentelemetry_sdk::trace::{
 use servo_agent_sdk::{EventPayload, HookPoint, SessionId, TurnReason, Usage};
 
 use crate::config::{OtlpConfig, OtlpProtocol};
+use crate::plugins::RedactionBoundary;
 use crate::redact::Redactions;
 
 /// The one warning a process emits when trace export fails.
@@ -289,6 +290,17 @@ impl Telemetry {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
+        self.with_redactions(self.inner.redactions.with_values(values))
+    }
+
+    /// The same shared exporter redacting values a live boundary learns later,
+    /// such as a provider key resolved on first use.
+    #[must_use]
+    pub fn with_redaction_boundary(&self, boundary: &RedactionBoundary) -> Self {
+        self.with_redactions((*self.inner.redactions).clone().with_boundary(boundary))
+    }
+
+    fn with_redactions(&self, redactions: Redactions) -> Self {
         Self {
             inner: Arc::new(TelemetryInner {
                 tracer: self.inner.tracer.clone(),
@@ -296,7 +308,7 @@ impl Telemetry {
                 sender: self.inner.sender.clone(),
                 include_content: self.inner.include_content,
                 latch: Arc::clone(&self.inner.latch),
-                redactions: Arc::new(self.inner.redactions.with_values(values)),
+                redactions: Arc::new(redactions),
             }),
         }
     }
@@ -2394,6 +2406,40 @@ mod tests {
         };
         assert_eq!(words_of("turn-1"), ["FIRST_OPENING", "STEERED_IN"]);
         assert_eq!(words_of("turn-2"), ["SECOND_OPENING"]);
+    }
+
+    #[tokio::test]
+    async fn boundary_values_resolved_after_setup_are_redacted_from_telemetry() {
+        let collector = Collector::default();
+        let boundary = RedactionBoundary::new(None, None);
+        let telemetry = telemetry(collector.clone(), true).with_redaction_boundary(&boundary);
+        let session = telemetry.session(SessionId::from("sess-late"));
+        boundary.add_seeds(["LATE_PROVIDER_KEY_123"]);
+        {
+            let mut trace = session.lock().unwrap();
+            trace.observe(&session_created("sess-late"));
+            trace.observe(&EventPayload::UserMessage {
+                msg_id: MsgId::from("msg-late"),
+                content: vec![servo_agent_sdk::ContentPart::Text {
+                    text: "VISIBLE LATE_PROVIDER_KEY_123".into(),
+                }],
+                steered: false,
+            });
+            trace.observe(&EventPayload::TurnStarted {
+                turn_id: TurnId::from("turn-late"),
+            });
+            trace.observe(&EventPayload::TurnFinished {
+                turn_id: TurnId::from("turn-late"),
+                reason: TurnReason::Completed,
+                stopped_by: None,
+            });
+            trace.finish("completed", true);
+        }
+        telemetry.flush().await;
+        let rendered = format!("{:?}", collector.spans());
+        assert!(rendered.contains("VISIBLE"), "{rendered}");
+        assert!(rendered.contains("[redacted]"), "{rendered}");
+        assert!(!rendered.contains("LATE_PROVIDER_KEY_123"), "{rendered}");
     }
 
     #[tokio::test]

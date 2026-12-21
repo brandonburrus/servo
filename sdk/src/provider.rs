@@ -99,6 +99,12 @@ pub trait ProviderFactory: Send + Sync {
 
     /// Build a provider serving one configured endpoint and model.
     fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>>;
+
+    /// The encoder version this factory produces, when it can say without
+    /// reading any secret or building a provider.
+    fn known_encoder_version(&self) -> Option<u32> {
+        None
+    }
 }
 
 /// One endpoint dialect, encoding the canonical transcript for the wire.
@@ -126,6 +132,13 @@ pub trait Provider: Send + Sync {
     /// Bumped whenever `encode` output changes. Bump it in the same commit as any
     /// change that would alter bytes, so stored hashes stay interpretable.
     fn encoder_version(&self) -> u32;
+
+    /// The encoder version when it is known without resolving the provider's
+    /// credentials. Providers that defer resolution return a factory hint or
+    /// `None`.
+    fn known_encoder_version(&self) -> Option<u32> {
+        Some(self.encoder_version())
+    }
 
     /// Whether this dialect can ask for `effort` on the wire.
     ///

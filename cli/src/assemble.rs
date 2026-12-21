@@ -714,13 +714,19 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     let headless: HeadlessPolicy = Arc::new(Mutex::new(approval.headless));
     let mut warnings = Vec::new();
     let sensitive = prepared.sensitive_values();
-    let (telemetry, telemetry_warning) =
-        telemetry_cell.resolve(&prepared.config.telemetry, &sensitive);
+    let providers = prepared.providers();
+    let redaction = providers.redaction();
+    let (telemetry, telemetry_warning) = telemetry_cell.resolve_with_boundary(
+        &prepared.config.telemetry,
+        &sensitive,
+        Some(&redaction),
+    );
     warnings.extend(telemetry_warning);
-    let (local_log, logging_warning) = logging_cell.resolve(
+    let (local_log, logging_warning) = logging_cell.resolve_with_boundary(
         prepared.home.as_deref(),
         &prepared.config.logging,
         &sensitive,
+        Some(&redaction),
     );
     warnings.extend(logging_warning);
 
@@ -758,7 +764,6 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // Redact before the prompt is stored and hashed, so the blob, its hash in
     // `session.created` / `session.resumed`, and the bytes sent to the model all
     // agree and no secret from a contribution reaches the session log.
-    let redaction = prepared.redaction();
     let prompt = redaction.redact_prompt(&prompt);
     warnings.extend(app::budget_warning(&prompt));
     warnings.extend(ignored_effort_warnings(&prepared.config.providers));
@@ -894,18 +899,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // cannot be rebuilt once the date or the directory changes, so this fails
     // before the first event is committed or any request is sent.
     store_prompt(&open, prompt.text())?;
-    let provider = prepared.provider()?;
-    if let Some(effort) = &effort {
-        provider.accepts_reasoning_effort(effort).map_err(|error| {
-            Fail::new(
-                format!(
-                    "provider `{}` cannot carry reasoning effort `{effort}`",
-                    prepared.config.model.provider
-                ),
-                error.to_string(),
-            )
-        })?;
-    }
+    let provider = prepared.lazy_provider(&providers)?;
 
     let blobs: Arc<dyn BlobStore> = open.clone();
     let workspace_for_reload = workspace.clone();
@@ -926,7 +920,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         params,
         reasoning: reasoning.clone(),
         reasoning_effort: effort,
-        providers: Some(Arc::new(prepared.providers())),
+        providers: Some(Arc::new(providers)),
         retry: servo_agent_core::RetryPolicy::default(),
         blobs: Some(blobs),
         dispatcher,
@@ -1086,7 +1080,8 @@ impl SessionRefresher for CliRefresher {
                 prepared.child_prompt(&self.workspace, &hosted_names, base.as_deref())
             }
         };
-        let redaction = prepared.redaction();
+        let providers = prepared.providers();
+        let redaction = providers.redaction();
         let prompt = redaction.redact_prompt(&prompt);
         // Everything a start on this config would have said; the session adds
         // what only it can see.
@@ -1094,7 +1089,7 @@ impl SessionRefresher for CliRefresher {
         warnings.extend(app::budget_warning(&prompt));
         warnings.extend(ignored_effort_warnings(&prepared.config.providers));
         let provider = prepared
-            .provider()
+            .lazy_provider(&providers)
             .map_err(|fail| Error::Other(fail.message()))?;
         let executor = prepared
             .create_executor_with_redaction(
@@ -1174,7 +1169,7 @@ impl SessionRefresher for CliRefresher {
             hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
             plugins: prepared.plugins.refs(),
             context_policy: prepared.plugins.context_policy(),
-            providers: Some(Arc::new(prepared.providers())),
+            providers: Some(Arc::new(providers)),
             redaction,
             api: prepared.config.endpoint.api.clone(),
             executor: prepared.config.sandbox.mode.clone(),
@@ -1353,7 +1348,7 @@ pub(crate) mod tests {
     use serde_json::json;
     use servo_agent_core::StoreError;
     use servo_agent_core::{
-        DiscardEvents, NewSession, OpenSession, PluginSet, SessionStore, Sources, load, resolve_key,
+        DiscardEvents, NewSession, OpenSession, PluginSet, SessionStore, Sources, load,
     };
     use servo_agent_sdk::Error;
     use servo_agent_sdk::{Reaped, ReasoningEffort, ReasoningInfo, SessionId};
@@ -1414,8 +1409,10 @@ pub(crate) mod tests {
         )
         .expect("the required plugins");
         let store = plugins.secret_store();
-        let key = resolve_key(&config.endpoint, &sources.env, store.as_deref())
-            .expect("the test key resolves");
+        let redaction = plugins
+            .redaction()
+            .with_seeds(config.credential_values_from_env(&sources.env));
+        redaction.withhold(config.secret_env_names());
         Prepared {
             config,
             cwd: dir.to_path_buf(),
@@ -1424,8 +1421,7 @@ pub(crate) mod tests {
             user_config: Some(user_config),
             env: sources.env,
             store,
-            key,
-            secondary_keys: Vec::new(),
+            redaction,
             policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
         }
     }
@@ -3460,8 +3456,10 @@ pub(crate) mod tests {
         let plugins = PluginSet::load(&builtins, &config.plugins, plugins::REQUIRED, "servo")
             .expect("the required plugins");
         let store = plugins.secret_store();
-        let key = resolve_key(&config.endpoint, &sources.env, store.as_deref())
-            .expect("the test key resolves");
+        let redaction = plugins
+            .redaction()
+            .with_seeds(config.credential_values_from_env(&sources.env));
+        redaction.withhold(config.secret_env_names());
         Prepared {
             config,
             cwd: dir.to_path_buf(),
@@ -3470,8 +3468,7 @@ pub(crate) mod tests {
             user_config: Some(user_config),
             env: sources.env,
             store,
-            key,
-            secondary_keys: Vec::new(),
+            redaction,
             policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
         }
     }

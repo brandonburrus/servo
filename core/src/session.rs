@@ -882,7 +882,7 @@ impl Session {
                     recorded.as_ref(),
                     &prompt_sha256,
                     &settings.api,
-                    provider.encoder_version(),
+                    provider.known_encoder_version(),
                 )
             })
             .and_then(|causes| cache_reset_note(&causes));
@@ -3555,7 +3555,7 @@ fn resume_cache_causes(
     recorded: Option<&servo_agent_sdk::SessionInfo>,
     prompt_sha256: &Sha256Hex,
     api: &str,
-    encoder_version: u32,
+    encoder_version: Option<u32>,
 ) -> Vec<String> {
     let last_request = events.iter().rev().find_map(|event| match &event.payload {
         EventPayload::ModelRequest {
@@ -3576,7 +3576,9 @@ fn resume_cache_causes(
                 .to_owned(),
         );
     }
-    if last_api == api && last_version != encoder_version {
+    if let (Some(encoder_version), true) = (encoder_version, last_api == api)
+        && last_version != encoder_version
+    {
         causes.push(format!(
             "the encoder is version {encoder_version}, not the {last_version} that wrote the \
              last request"
@@ -9354,22 +9356,26 @@ mod tests {
             },
         };
         let prompt = crate::hash::sha256_hex(b"p");
-        let causes = |events: &[servo_agent_sdk::Event], api: &str, version: u32| {
+        let causes = |events: &[servo_agent_sdk::Event], api: &str, version: Option<u32>| {
             super::resume_cache_causes(events, None, &prompt, api, version)
         };
         let log = [request("chat_completions", 3)];
-        let moved = causes(&log, "chat_completions", 4);
+        let moved = causes(&log, "chat_completions", Some(4));
         assert_eq!(moved.len(), 1, "{moved:?}");
         assert!(
             moved[0].contains("version 4") && moved[0].contains("not the 3"),
             "{moved:?}"
         );
-        assert!(causes(&log, "chat_completions", 3).is_empty());
+        assert!(causes(&log, "chat_completions", Some(3)).is_empty());
         assert!(
-            causes(&log, "messages", 9).is_empty(),
+            causes(&log, "chat_completions", None).is_empty(),
+            "an unresolved provider has no encoder version to compare yet"
+        );
+        assert!(
+            causes(&log, "messages", Some(9)).is_empty(),
             "another dialect has no version to compare"
         );
-        assert!(causes(&[], "chat_completions", 4).is_empty());
+        assert!(causes(&[], "chat_completions", Some(4)).is_empty());
         assert_eq!(super::cache_reset_note(&[]), None);
     }
 

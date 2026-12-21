@@ -4,13 +4,14 @@
 mod chat_completions;
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use servo_agent_sdk::{
     Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretStore, SecretValue,
 };
 
 use crate::config::{Config, Endpoint, KeySource};
+use crate::plugins::RedactionBoundary;
 use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderWithRedaction};
 
 pub use chat_completions::ChatCompletions;
@@ -41,6 +42,10 @@ impl ProviderFactory for ChatCompletionsFactory {
             endpoint.api_key.clone().unwrap_or_default(),
         )?;
         Ok(Arc::new(provider))
+    }
+
+    fn known_encoder_version(&self) -> Option<u32> {
+        Some(ENCODER_VERSION)
     }
 }
 pub(crate) use chat_completions::{ENCODER_VERSION, encode_body};
@@ -127,11 +132,13 @@ fn scrub(mut message: String, endpoint: &ProviderEndpoint) -> String {
 /// `/model` has to answer before anything is sent, so resolution re-runs the same
 /// code startup used: the same spec form, the same api check, the same "is the key
 /// set". A switch that would fail on its first request fails at the switch instead.
+#[derive(Clone)]
 pub struct ConfiguredProviders {
-    config: Config,
-    env: BTreeMap<String, String>,
+    config: Arc<Config>,
+    env: Arc<BTreeMap<String, String>>,
     store: Option<Arc<dyn SecretStore>>,
-    factories: BTreeMap<String, Arc<dyn ProviderFactory>>,
+    factories: Arc<BTreeMap<String, Arc<dyn ProviderFactory>>>,
+    redaction: RedactionBoundary,
 }
 
 /// A provider table holds the environment it resolves against, and that
@@ -159,12 +166,33 @@ impl ConfiguredProviders {
         env: BTreeMap<String, String>,
         store: Option<Arc<dyn SecretStore>>,
     ) -> Self {
+        let redaction = RedactionBoundary::new(None, store.clone());
+        redaction.add_seeds(config.credential_values_from_env(&env));
+        redaction.withhold(config.secret_env_names());
         Self {
-            config,
-            env,
+            config: Arc::new(config),
+            env: Arc::new(env),
             store,
-            factories: BTreeMap::new(),
+            factories: Arc::new(BTreeMap::new()),
+            redaction,
         }
+    }
+
+    /// Use `redaction` as the shared boundary this table seeds as credentials
+    /// resolve. Metadata seeds and withheld variable names are added without
+    /// reading the secret store.
+    #[must_use]
+    pub fn with_redaction(mut self, redaction: RedactionBoundary) -> Self {
+        redaction.add_seeds(self.config.credential_values_from_env(&self.env));
+        redaction.withhold(self.config.secret_env_names());
+        self.redaction = redaction;
+        self
+    }
+
+    /// The shared redaction boundary for this table.
+    #[must_use]
+    pub fn redaction(&self) -> RedactionBoundary {
+        self.redaction.clone()
     }
 
     /// Replace the provider factories with the enabled plugins' registrations.
@@ -173,17 +201,19 @@ impl ConfiguredProviders {
         mut self,
         factories: impl IntoIterator<Item = Arc<dyn ProviderFactory>>,
     ) -> Self {
-        self.factories = factories
-            .into_iter()
-            .map(|factory| (factory.api().to_owned(), factory))
-            .collect();
+        self.factories = Arc::new(
+            factories
+                .into_iter()
+                .map(|factory| (factory.api().to_owned(), factory))
+                .collect(),
+        );
         self
     }
 
     /// The registered factories keyed by api id.
     #[must_use]
     pub fn factories(&self) -> &BTreeMap<String, Arc<dyn ProviderFactory>> {
-        &self.factories
+        self.factories.as_ref()
     }
 }
 
@@ -238,14 +268,44 @@ impl ConfiguredProviders {
         self.build(model, endpoint)
     }
 
+    fn factory_for(
+        &self,
+        model: &crate::config::ResolvedModel,
+        endpoint: &Endpoint,
+    ) -> Result<Arc<dyn ProviderFactory>> {
+        self.factories.get(&endpoint.api).cloned().ok_or_else(|| {
+            let known: Vec<&str> = self.factories.keys().map(String::as_str).collect();
+            Error::Invalid(format!(
+                "provider `{0}` uses api `{1}`, which no enabled plugin implements (registered: {2})",
+                model.provider,
+                endpoint.api,
+                known.join(", ")
+            ))
+        })
+    }
+
+    fn build_lazy_provider(&self, target: &LazyTarget) -> Result<Arc<dyn Provider>> {
+        let key = resolve_key(&target.endpoint, &self.env, self.store.as_deref())?;
+        self.redaction.add_seeds([key.expose_secret()]);
+        create_provider(
+            target.factory.as_ref(),
+            &ProviderEndpoint {
+                api: target.endpoint.api.clone(),
+                base_url: Some(target.endpoint.base_url.clone()),
+                api_key: Some(key.expose_secret().to_owned()),
+                extra_body: target.endpoint.extra_body.clone(),
+                headers: target.endpoint.headers.clone(),
+            },
+            &target.model,
+        )
+    }
+
     /// The provider that serves `model` from `endpoint`, with its key resolved.
     fn build(
         &self,
         model: crate::config::ResolvedModel,
         endpoint: Endpoint,
     ) -> Result<ResolvedProviderWithRedaction> {
-        let key = resolve_key(&endpoint, &self.env, self.store.as_deref())?;
-        let values = redaction_values_for(&endpoint, &self.env, Some(key.expose_secret()));
         let Some(factory) = self.factories.get(&endpoint.api) else {
             let known: Vec<&str> = self.factories.keys().map(String::as_str).collect();
             return Err(Error::Invalid(format!(
@@ -255,6 +315,9 @@ impl ConfiguredProviders {
                 known.join(", ")
             )));
         };
+        let key = resolve_key(&endpoint, &self.env, self.store.as_deref())?;
+        self.redaction.add_seeds([key.expose_secret()]);
+        let values = redaction_values_for(&endpoint, &self.env, Some(key.expose_secret()));
         let provider = create_provider(
             factory.as_ref(),
             &ProviderEndpoint {
@@ -277,6 +340,130 @@ impl ConfiguredProviders {
             reasoning,
             values,
         ))
+    }
+
+    fn lazy_provider(
+        &self,
+        model: crate::config::ResolvedModel,
+        endpoint: Endpoint,
+    ) -> Result<Arc<dyn Provider>> {
+        let factory = self.factory_for(&model, &endpoint)?;
+        let known_encoder_version = factory.known_encoder_version();
+        let provider = LazyProvider {
+            providers: self.clone(),
+            id: endpoint.api.clone(),
+            target: LazyTarget {
+                model: model.id,
+                endpoint,
+                factory,
+            },
+            known_encoder_version,
+            resolved: OnceLock::new(),
+        };
+        Ok(Arc::new(provider))
+    }
+
+    /// A primary provider that resolves its key and factory on first use.
+    ///
+    /// Building this reads only config and the environment snapshot, so a
+    /// session starts without an unlocked keychain.
+    ///
+    /// # Errors
+    ///
+    /// The configured api has no enabled factory.
+    pub fn lazy_primary(&self) -> Result<Arc<dyn Provider>> {
+        self.lazy_provider(self.config.model.clone(), self.config.endpoint.clone())
+    }
+
+    /// A summarizer provider that resolves its role endpoint on first use.
+    ///
+    /// # Errors
+    ///
+    /// The summarizer role endpoint is invalid or its api has no enabled
+    /// factory.
+    pub fn lazy_summarizer(&self) -> Result<ResolvedProvider> {
+        let (model, endpoint) = self
+            .config
+            .resolve_role(servo_agent_sdk::ModelRole::Summarizer, &self.env)
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+        let reasoning = self.config.reasoning_profile(&model);
+        let choice = ModelChoice {
+            provider: model.provider.clone(),
+            model: model.id.clone(),
+            api: endpoint.api.clone(),
+        };
+        let provider = self.lazy_provider(model, endpoint)?;
+        Ok((provider, choice, reasoning))
+    }
+}
+
+struct LazyTarget {
+    model: String,
+    endpoint: Endpoint,
+    factory: Arc<dyn ProviderFactory>,
+}
+
+struct LazyProvider {
+    providers: ConfiguredProviders,
+    id: String,
+    target: LazyTarget,
+    known_encoder_version: Option<u32>,
+    resolved: OnceLock<Result<Arc<dyn Provider>>>,
+}
+
+impl LazyProvider {
+    fn get(&self) -> Result<Arc<dyn Provider>> {
+        let result = self
+            .resolved
+            .get_or_init(|| self.providers.build_lazy_provider(&self.target));
+        result
+            .as_ref()
+            .map(Arc::clone)
+            .map_err(|error| match error {
+                Error::Invalid(message) => {
+                    Error::Invalid(format!("the provider could not be set up: {message}"))
+                }
+                other => other.clone(),
+            })
+    }
+}
+
+impl std::fmt::Debug for LazyProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LazyProvider")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for LazyProvider {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn encode(&self, req: &servo_agent_sdk::ModelRequest) -> Result<servo_agent_sdk::WireRequest> {
+        self.get()?.encode(req)
+    }
+
+    fn encoder_version(&self) -> u32 {
+        self.get().map_or(0, |provider| provider.encoder_version())
+    }
+
+    fn known_encoder_version(&self) -> Option<u32> {
+        self.known_encoder_version
+    }
+
+    fn accepts_reasoning_effort(&self, effort: &servo_agent_sdk::ReasoningEffort) -> Result<()> {
+        self.get()?.accepts_reasoning_effort(effort)
+    }
+
+    async fn send(
+        &self,
+        wire: servo_agent_sdk::WireRequest,
+        cancel: servo_agent_sdk::CancellationToken,
+    ) -> Result<servo_agent_sdk::BoxStream<'static, Result<servo_agent_sdk::ModelDelta>>> {
+        self.get()?.send(wire, cancel).await
     }
 }
 
@@ -321,12 +508,7 @@ impl Providers for ConfiguredProviders {
     }
 
     fn resolve_summarizer(&self) -> Result<ResolvedProvider> {
-        let (model, endpoint) = self
-            .config
-            .resolve_role(servo_agent_sdk::ModelRole::Summarizer, &self.env)
-            .map_err(|error| Error::Invalid(error.to_string()))?;
-        let (provider, choice, reasoning, _) = self.build(model, endpoint)?;
-        Ok((provider, choice, reasoning))
+        self.lazy_summarizer()
     }
 }
 #[cfg(test)]
@@ -764,5 +946,59 @@ mod tests {
 
         assert!(!error.to_string().contains("sk-switch-secret"), "{error}");
         assert!(error.to_string().contains("cannot start qwen3"), "{error}");
+    }
+
+    #[test]
+    fn a_lazy_provider_does_not_read_the_store_until_first_use() {
+        let mut sources = Sources::new(std::env::temp_dir());
+        sources = sources.with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
+        let config = load(&sources, Some("local/qwen3")).expect("loads");
+        let store = Arc::new(MemoryStore::with("provider/local", "sk-lazy"));
+        let providers = ConfiguredProviders::new(
+            config,
+            sources.env,
+            Some(Arc::clone(&store) as Arc<dyn SecretStore>),
+        )
+        .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
+
+        let provider = providers.lazy_primary().expect("a lazy provider");
+        assert_eq!(provider.id(), "chat_completions");
+        assert!(provider.known_encoder_version().is_some());
+        assert_eq!(
+            store.gets.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "constructing a lazy provider must not read the keychain"
+        );
+        assert!(
+            !providers
+                .redaction()
+                .known_values()
+                .contains(&"sk-lazy".to_owned()),
+            "an unresolved key is not yet known to the redactor"
+        );
+
+        provider
+            .accepts_reasoning_effort(
+                &servo_agent_sdk::ReasoningEffort::parse("high").expect("effort"),
+            )
+            .expect("the stored key resolves on first use");
+        assert_eq!(store.gets.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(
+            providers
+                .redaction()
+                .known_values()
+                .contains(&"sk-lazy".to_owned())
+        );
+
+        provider
+            .accepts_reasoning_effort(
+                &servo_agent_sdk::ReasoningEffort::parse("low").expect("effort"),
+            )
+            .expect("the resolution is cached");
+        assert_eq!(store.gets.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(
+            provider.encoder_version() > 0,
+            "the resolved provider reports its encoder version"
+        );
     }
 }
